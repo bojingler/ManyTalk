@@ -47,16 +47,32 @@
 //!   that workload before `ResourceExhausted` at admission. Gated on `RuntimeDiagnostics
 //!   respondsTo: #tagBudget` (slice WS-A11.1).
 //!
+//! Slice WS-P1.2's sections (ADR-021 E.4 b, f; F.4):
+//!
+//! - `strings` (E.4 b): `String >> at:` and `size` in a character loop over Strings of 16, 1 024
+//!   and 16 384 characters, ASCII and non-ASCII (`ä`, two bytes in UTF-8), on one worker; ns per
+//!   call, and the rule's measure: the word-at-a-time prefix check's share of the ASCII loop at
+//!   16 K — an `at:` there against one over 16 characters.
+//! - `subdivisions` (E.4 f): ADR-018 G.5's program with compute-only callbacks against callbacks
+//!   that each allocate one small object (the default lease's fresh subdivision created under the
+//!   authority tables' write lock), on 1 to 15 workers, medians of 3; each program's speed-up
+//!   over its own inline loop, and the allocating callbacks' share of the compute-only speed-up.
+//! - `classSide` (F.4; §4.9.2): the same datum read through a shared region's object (ADR-014's
+//!   item 4) against the region-0 shared cells, the class-side forms of items 1 and 2
+//!   (`ProcessLocal`, `DynamicBinding`, `WriteOnce`), a `SharedCache` lookup (item 3) and a
+//!   `SharedDictionary` read, on one worker; ns per read beyond the loop's.
+//!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench sched_costs --
-//! --runs 5` (`--quick` is the smoke run; `--only futures,contexts,publication,horizon`;
-//! `--workers 1,2,4,8,15`; `--manytalk PATH`, `--image PATH`). The scaling rows of `futures-demo`
-//! are medians of 3 whatever `--runs` says (ADR-018 G.5's method).
+//! --runs 5` (`--quick` is the smoke run; `--only
+//! futures,contexts,publication,horizon,strings,subdivisions,classSide`; `--workers 1,2,4,8,15`;
+//! `--manytalk PATH`, `--image PATH`). The scaling rows of `futures-demo` and `subdivisions` are
+//! medians of 3 whatever `--runs` says (ADR-018 G.5's method).
 
 mod support;
 
-use std::path::Path;
-
-use support::image::{Cli, executor, flags, rounds, worker_counts, zeros};
+use support::image::{
+    Cli, executor, flags, rounds, selection_statements, soak_filters, worker_counts, zeros,
+};
 use support::{Args, Section, f1, f2};
 
 // ------------------------------------------------------------------------------------------
@@ -569,53 +585,6 @@ fn demo_budget(l: u64, k: u64, b: u64) -> String {
         )
 }
 
-/// The filters of the stage-6 soak's selection, read from `scripts/stage6-gate.sh`'s
-/// `soak_filters=( … )` (the gate's own list, so the bench follows it).
-fn soak_filters() -> Vec<String> {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stage6-gate.sh");
-    let Ok(text) = std::fs::read_to_string(script) else {
-        return Vec::new();
-    };
-    let Some(start) = text.find("soak_filters=(") else {
-        return Vec::new();
-    };
-    let body = &text[start + "soak_filters=(".len()..];
-    let body = &body[..body.find("\n)").unwrap_or(body.len())];
-    let words = body
-        .split_whitespace()
-        .map(|w| w.trim_matches('\'').trim_matches('"').to_string());
-    let mut filters = Vec::new();
-    let mut take = false;
-    for word in words {
-        if take {
-            filters.push(word);
-            take = false;
-        } else if word == "--filter" {
-            take = true;
-        }
-    }
-    filters
-}
-
-/// The statements that bind `selection`: the selection's test classes, sorted by name, each with
-/// its selected selectors, `{ class. selectors }` — computed in the image as `manytalk test` names
-/// a test, `Package.Class>>selector`, and matched by substring as its `--filter` does. The doit
-/// declares `filters` and `selection`.
-fn selection_statements(filters: &[String]) -> String {
-    let literal = filters
-        .iter()
-        .map(|f| format!("'{}'", f.replace('\'', "''")))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(
-        "filters := #({literal}). \
-         selection := (((TestCase allSubclasses reject: [ :c | c isAbstract ]) asArray sorted: [ :a :b | a name <= b name ]) \
-             collect: [ :c | {{ c. (c testSelectors select: [ :s | | name | name := c package , '.' , c name , '>>' , s. \
-                 filters anySatisfy: [ :f | name includesSubstring: f ] ]) asArray sorted: [ :a :b | a <= b ] }} ]) \
-             select: [ :pair | (pair at: 2) notEmpty ]."
-    )
-}
-
 /// One `manytalk run` per test class of the selection (`index` among them): every selected test of
 /// the class, `repeats` times, each as a `Task` of its own whose outcome is awaited as data (as
 /// `manytalk test` runs a test in a process of its own, one after the other; the task answers
@@ -762,6 +731,292 @@ fn hours(remaining: f64, rate: f64) -> String {
     }
 }
 
+// ------------------------------------------------------------------------------------------
+// strings: constant-time indexing of long strings (E.4 b)
+// ------------------------------------------------------------------------------------------
+
+/// A doit that builds a String of `n` copies of the character `code` (a code point) with a
+/// `StringBuilder`, checks it, then sends `op` (`at: i` or `size`) `calls` times in a character
+/// loop — `n` characters a pass, `calls / n` passes — timed; answers `{ ms }`.
+fn string_doit(n: u64, code: u32, op: &str, calls: u64) -> String {
+    let passes = (calls / n).max(1);
+    let send = if op == "at:" { "s at: i" } else { "s size" };
+    format!(
+        "| b s t0 e | b := StringBuilder new. 1 to: {n} do: [ :i | b nextPut: (Character value: {code}) ]. \
+         s := b contents. \
+         ((s size = {n}) & ((s at: {n}) = (Character value: {code}))) ifFalse: [ Error signal: 'strings check' ]. \
+         t0 := SystemClock monotonicMillis. \
+         1 to: {passes} do: [ :r | 1 to: {n} do: [ :i | {send} ] ]. \
+         e := SystemClock monotonicMillis - t0. {{ e }}"
+    )
+}
+
+fn strings(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "constant-time indexing of long strings (E.4 b): `String >> at:` and `size` in a character loop over 16, 1 024 and 16 384 characters, ASCII and not, through `manytalk run` (one worker)",
+    );
+    // The calls each row times: a million where a call is O(1) or O(n / 8); fewer where the
+    // decoding is O(n) per call, so that every row stays near a second.
+    let rows: Vec<(&str, u32, &str, u64, u64)> = vec![
+        ("ASCII (`a`)", 97, "at:", 16, 1 << 20),
+        ("ASCII (`a`)", 97, "at:", 1_024, 1 << 20),
+        ("ASCII (`a`)", 97, "at:", 16_384, 1 << 20),
+        ("non-ASCII (`ä`, two bytes)", 228, "at:", 16, 1 << 20),
+        ("non-ASCII (`ä`, two bytes)", 228, "at:", 1_024, 1 << 18),
+        ("non-ASCII (`ä`, two bytes)", 228, "at:", 16_384, 1 << 14),
+        ("ASCII (`a`)", 97, "size", 16, 1 << 20),
+        ("ASCII (`a`)", 97, "size", 1_024, 1 << 20),
+        ("ASCII (`a`)", 97, "size", 16_384, 1 << 17),
+        ("non-ASCII (`ä`, two bytes)", 228, "size", 16, 1 << 20),
+        ("non-ASCII (`ä`, two bytes)", 228, "size", 1_024, 1 << 16),
+        ("non-ASCII (`ä`, two bytes)", 228, "size", 16_384, 1 << 12),
+    ];
+    let fl = flags(Some(1), &[]);
+    let doits: Vec<_> = rows
+        .iter()
+        .map(|&(_, code, op, n, calls)| {
+            (
+                fl.clone(),
+                string_doit(n, code, op, args.scaled(calls).max(n)),
+            )
+        })
+        .collect();
+    let t = rounds(cli, args.runs, &doits);
+    let per: Vec<f64> = rows
+        .iter()
+        .zip(&t)
+        .map(|(&(_, _, _, n, calls), r)| {
+            let calls = args.scaled(calls).max(n);
+            let done = (calls / n).max(1) * n;
+            r[0] * 1e6 / done as f64
+        })
+        .collect();
+    println!("| string | send | characters | calls | ms | ns per call |");
+    println!("|---|---|---:|---:|---:|---:|");
+    for ((&(name, _, op, n, calls), r), p) in rows.iter().zip(&t).zip(&per) {
+        let calls = args.scaled(calls).max(n);
+        println!(
+            "| {name} | `{op}` | {n} | {} | {} | {} |",
+            (calls / n).max(1) * n,
+            f1(r[0]),
+            f1(*p)
+        );
+    }
+    // E.4 (b)'s rule: the prefix check's share of the ASCII loop at 16 K — what an `at:` at 16 K
+    // costs beyond one at 16 characters, whose prefix is at most two words — against the loop's
+    // whole cost per character at 16 K.
+    let prefix = per[2] - per[0];
+    println!(
+        "\nE.4 (b): an ASCII `at:` costs {} ns in a loop over 16 characters and {} ns over 16 384, so the word-at-a-time prefix check costs about {} ns a character at 16 K on average (index 8 K: 1 K words): **{} % of the ASCII loop at 16 K** (the rule adopts the ASCII mark above 10 %). A non-ASCII `at:` decodes its prefix: {} ns at 16 characters, {} at 1 024, {} at 16 384; `size` scans the whole string: ASCII {} / {} / {} ns, non-ASCII {} / {} / {} ns.",
+        f1(per[0]),
+        f1(per[2]),
+        f1(prefix),
+        f1(prefix / per[2] * 100.0),
+        f1(per[3]),
+        f1(per[4]),
+        f1(per[5]),
+        f1(per[6]),
+        f1(per[7]),
+        f1(per[8]),
+        f1(per[9]),
+        f1(per[10]),
+        f1(per[11])
+    );
+    println!(
+        "\nMedians of {}, the rows alternating run by run, one parallel worker; every row's loop is `1 to: n do: [ :i | s at: i ]` (or `s size`) over a String built with `StringBuilder`, passes repeated to the calls given.",
+        args.runs
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// subdivisions: fresh subdivisions and the tables' write lock (E.4 f)
+// ------------------------------------------------------------------------------------------
+
+/// ADR-018 G.5's program over `k` bodies of `l` iterations, each body answering `answer` (an
+/// expression of `acc`): the inline loop and the operation timed; answers `{ inline. elapsed }`.
+fn g5_bodies(l: u64, k: u64, answer: &str) -> String {
+    format!(
+        "| k l t0 inline t1 results elapsed var total | k := {k}. l := {l}. \
+         t0 := SystemClock monotonicMillis. total := 0. \
+         1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + {answer} ]. \
+         inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. \
+         results := (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. {answer} ]. \
+         elapsed := SystemClock monotonicMillis - t1. \
+         total = (results inject: 0 into: [ :a :b | a + b ]) ifFalse: [ Error signal: 'G.5 check' ]. \
+         {{ inline. elapsed }}"
+    )
+}
+
+fn subdivisions(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "fresh subdivisions and the tables' write lock (E.4 f): G.5's program with compute-only and with allocating callbacks, through `manytalk run`",
+    );
+    let runs = if args.quick { 1 } else { 3 };
+    let k = args.scaled(100_000);
+    let workers = worker_counts(args, &[1, 2, 4, 8, 15]);
+    println!(
+        "| workers | compute-only: inline, ms | elapsed, ms | speed-up | allocating: inline, ms | elapsed, ms | speed-up | allocating / compute-only speed-up |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|");
+    let mut last = f64::NAN;
+    for &w in &workers {
+        let doits = vec![
+            (flags(Some(w), &[]), g5_bodies(50, k, "acc")),
+            (
+                flags(Some(w), &[]),
+                g5_bodies(50, k, "(Array with: acc) first"),
+            ),
+        ];
+        let t = rounds(cli, runs, &doits);
+        let (compute, allocating) = (t[0][0] / t[0][1], t[1][0] / t[1][1]);
+        last = allocating / compute;
+        println!(
+            "| {w} | {} | {} | {}× | {} | {} | {}× | {} % |",
+            f1(t[0][0]),
+            f1(t[0][1]),
+            f2(compute),
+            f1(t[1][0]),
+            f1(t[1][1]),
+            f2(allocating),
+            f1(last * 100.0)
+        );
+    }
+    println!(
+        "\nE.4 (f)'s precondition on {} workers: allocating callbacks reach **{} %** of compute-only callbacks' speed-up (the remedy is not needed at 90 % or more).",
+        workers.last().copied().unwrap_or(0),
+        f1(last * 100.0)
+    );
+    println!(
+        "\nMedians of {runs} (ADR-018 G.5's method), the two programs alternating run by run; K = {k} bodies of L = 50 iterations (10 µs). An allocating body answers `(Array with: acc) first`: one small object, the callback's first allocation, which creates its default lease's fresh subdivision (ADR-018 A9.1, G.3) under the authority tables' write lock; its inline loop allocates the same object in the invoker's own region, so that each program's speed-up is over its own work."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// classSide: shared allocation for class-side objects against the other forms (F.4)
+// ------------------------------------------------------------------------------------------
+
+fn class_side(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "shared allocation for class-side objects (F.4; §4.9.2, ADR-014's item 4): a shared region's object against the class-side forms, a `SharedCache` and a `SharedDictionary`, the same datum read, through `manytalk run` (one worker)",
+    );
+    let n = args.scaled(1_000_000);
+    // Every row reads the SmallInteger 42 n times through one form, held by the doit as a
+    // constant would hold it on a class side; the region-0 forms through Kernel-Tests' fixtures
+    // (`TransactionRegionZeroBindings`' `var` class variable, `TransactionRegionZeroClassSide`'s
+    // class-side `var` slot), whose class method is the read's send.
+    let read = |temps: &str, setup: &str, each: &str| {
+        format!(
+            "| t0 e var x {temps} | {setup} \
+             t0 := SystemClock monotonicMillis. \
+             1 to: {n} do: [ :i | x := {each} ]. \
+             e := SystemClock monotonicMillis - t0. x = 42 ifFalse: [ Error signal: 'classSide check' ]. {{ e }}"
+        )
+    };
+    let rows: Vec<(&str, String)> = vec![
+        (
+            "the loop with a constant read (a literal)",
+            read("", "", "42"),
+        ),
+        (
+            "a constant binding of the doit (a temporary)",
+            read("k", "k := 42.", "k"),
+        ),
+        (
+            "item 4: a slot of an object allocated in a shared region (§4.14.5), a shared access",
+            read(
+                "shared obj",
+                "shared := SharedRegion create. obj := shared allocateDuring: [ Array with: 42 ].",
+                "obj at: 1",
+            ),
+        ),
+        (
+            "a shared cell: a `var` class variable read by its class method (`TransactionRegionZeroBindings at: 1`)",
+            read(
+                "",
+                "TransactionRegionZeroBindings at: 1 put: 42.",
+                "TransactionRegionZeroBindings at: 1",
+            ),
+        ),
+        (
+            "a shared cell: a class-side `var` slot read by its class method (`TransactionRegionZeroClassSide at: 1`)",
+            read(
+                "",
+                "TransactionRegionZeroClassSide at: 1 put: 42.",
+                "TransactionRegionZeroClassSide at: 1",
+            ),
+        ),
+        (
+            "item 1: a process-local value (`ProcessLocal default: 42`, `value`)",
+            read("local", "local := ProcessLocal default: 42.", "local value"),
+        ),
+        (
+            "item 1: a dynamic binding's default (`DynamicBinding default: 42`, `value`)",
+            read(
+                "dynamic",
+                "dynamic := DynamicBinding default: 42.",
+                "dynamic value",
+            ),
+        ),
+        (
+            "item 2: a bound write-once cell (`WriteOnce rule: [ 42 ]`, `value`)",
+            read(
+                "once",
+                "once := WriteOnce rule: [ 42 ]. once value.",
+                "once value",
+            ),
+        ),
+        (
+            "item 3: a `SharedCache` lookup (`at: #datum ifAbsent:`)",
+            read(
+                "cache",
+                "cache := SharedCache new: 64. cache at: #datum ifAbsentPut: [ 42 ].",
+                "cache at: #datum ifAbsent: [ 0 ]",
+            ),
+        ),
+        (
+            "a `SharedDictionary` read (`at: #datum`)",
+            read(
+                "dict",
+                "dict := SharedDictionary new. dict at: #datum put: 42.",
+                "dict at: #datum",
+            ),
+        ),
+    ];
+    let fl = flags(Some(1), &[]);
+    let doits: Vec<_> = rows
+        .iter()
+        .map(|(_, doit)| (fl.clone(), doit.clone()))
+        .collect();
+    let t = rounds(cli, args.runs, &doits);
+    let floor = t[0][0] * 1e6 / n as f64;
+    println!("| read of the datum ({n} per run) | ms | ns per read | beyond the loop's, ns |");
+    println!("|---|---:|---:|---:|");
+    for ((name, _), r) in rows.iter().zip(&t) {
+        let per = r[0] * 1e6 / n as f64;
+        println!(
+            "| {name} | {} | {} | {} |",
+            f1(r[0]),
+            f1(per),
+            f1(per - floor)
+        );
+    }
+    let beyond = |k: usize| t[k][0] * 1e6 / n as f64 - floor;
+    let best_other = [5, 6, 7, 8]
+        .iter()
+        .map(|&k| beyond(k))
+        .fold(f64::INFINITY, f64::min);
+    println!(
+        "\nF.4: a shared region's object costs {} ns a read beyond the loop's, the cheapest of items 1–3 {} ns — {}× (adoption asks for at least 2× in favour of the shared region where a kernel class has such state; none has, F.3). Medians of {}, the rows alternating run by run.",
+        f1(beyond(2)),
+        f1(best_other),
+        f2(best_other / beyond(2)),
+        args.runs
+    );
+    s.end();
+}
+
 fn main() {
     let args = Args::parse();
     support::header(
@@ -796,5 +1051,14 @@ fn main() {
     }
     if args.wants("horizon") {
         horizon(&cli, &args);
+    }
+    if args.wants("strings") {
+        strings(&cli, &args);
+    }
+    if args.wants("subdivisions") {
+        subdivisions(&cli, &args);
+    }
+    if args.wants("classSide") {
+        class_side(&cli, &args);
     }
 }

@@ -127,6 +127,20 @@ authority before its first effect. The trusted accessors serve runtime-protected
 completed values, and storage that is fresh or already authorized. The host has no authority
 context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
 
+**The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
+direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never
+shipped; each context remembering the last 8 tags of each way since its flush) counted collisions
+on at most 0.000 49 % of the probes over the suite, G.5's program, the stage-6 soak's selection and
+a browser session, the other misses a tag's first use and its first use after a flush. The heap's
+header and slot accessors a shared read crosses crates for are `#[inline]` (ADR-019 D.9
+"Inlining"), so the barrier's and the bytecodes' code reads the heap without a call, as thin LTO
+would have it, and the release profile keeps `lto = false`. A per-method flag that skips the
+barrier for an owned receiver's slots was measured and dropped (what it saves on dispatch-bound
+code its activation check costs elsewhere). A subdivision with a live range grant is decided per
+access, and that decision walks the region's grants and the object's range grants, so a family of
+thousands of members each holding a range grant over one object pays a walk as long as the family
+at every access (`family_costs`' `parks`; an index for M8).
+
 Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
 grant is marked pending, every worker executing an affected principal flushes its authority
 cache at its next safepoint, then the grant becomes active. The same handshake serves transfer

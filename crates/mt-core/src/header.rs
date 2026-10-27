@@ -46,6 +46,7 @@ impl Format {
     ];
 
     /// The format with this numeric value, or `None`.
+    #[inline]
     pub const fn from_u8(v: u8) -> Option<Format> {
         match v {
             0 => Some(Format::Pointers),
@@ -59,6 +60,7 @@ impl Format {
 
     /// `true` when the body words are oops that the collector must scan (`Pointers`,
     /// `CompiledCode`, `Weak`).
+    #[inline]
     pub const fn holds_oops(self) -> bool {
         matches!(self, Format::Pointers | Format::CompiledCode | Format::Weak)
     }
@@ -82,6 +84,7 @@ impl ClassIndex {
     }
 
     /// The numeric index.
+    #[inline]
     pub const fn get(self) -> u32 {
         self.0
     }
@@ -220,11 +223,13 @@ impl Header0 {
     }
 
     /// Wraps a raw word.
+    #[inline]
     pub const fn from_raw(raw: u64) -> Header0 {
         Header0(raw)
     }
 
     /// The raw word.
+    #[inline]
     pub const fn raw(self) -> u64 {
         self.0
     }
@@ -267,6 +272,7 @@ impl Header0 {
     }
 
     /// The branch (bit 3).
+    #[inline]
     pub const fn branch(self) -> Branch {
         if self.0 & Self::BRANCH != 0 {
             Branch::Value
@@ -276,6 +282,7 @@ impl Header0 {
     }
 
     /// COMPLETED bit.
+    #[inline]
     pub const fn completed(self) -> bool {
         self.0 & Self::COMPLETED != 0
     }
@@ -291,26 +298,31 @@ impl Header0 {
     }
 
     /// REFERENCE_FREE bit (ADR-016 §2): a completed value without identity references.
+    #[inline]
     pub const fn reference_free(self) -> bool {
         self.0 & Self::REFERENCE_FREE != 0
     }
 
     /// OVERFLOW_LENGTH bit.
+    #[inline]
     pub const fn overflow_length(self) -> bool {
         self.0 & Self::OVERFLOW_LENGTH != 0
     }
 
     /// The format, or `None` for an unassigned format value (corrupt header).
+    #[inline]
     pub const fn format(self) -> Option<Format> {
         Format::from_u8(((self.0 & Self::FORMAT_MASK) >> Self::FORMAT_SHIFT) as u8)
     }
 
     /// The class index.
+    #[inline]
     pub const fn class_index(self) -> ClassIndex {
         ClassIndex(((self.0 & Self::CLASS_MASK) >> Self::CLASS_SHIFT) as u32)
     }
 
     /// The SIZE field (element count unless OVERFLOW_LENGTH is set).
+    #[inline]
     pub const fn size(self) -> u32 {
         ((self.0 & Self::SIZE_MASK) >> Self::SIZE_SHIFT) as u32
     }
@@ -429,21 +441,25 @@ impl Header1 {
     }
 
     /// Wraps a raw word.
+    #[inline]
     pub const fn from_raw(raw: u64) -> Header1 {
         Header1(raw)
     }
 
     /// The raw word.
+    #[inline]
     pub const fn raw(self) -> u64 {
         self.0
     }
 
     /// The identity hash (for a completed value: its semantic hash, §1.1).
+    #[inline]
     pub const fn ident_hash(self) -> u32 {
         self.0 as u32
     }
 
     /// The ownership tag.
+    #[inline]
     pub const fn tag(self) -> Tag {
         Tag((self.0 >> 32) as u32)
     }

@@ -188,3 +188,51 @@ pub fn medians(samples: &[Vec<Vec<f64>>]) -> Vec<Vec<f64>> {
 pub fn zeros(n: usize) -> String {
     format!("#({})", vec!["0"; n].join(" "))
 }
+
+/// The filters of the stage-6 soak's selection, read from `scripts/stage6-gate.sh`'s
+/// `soak_filters=( … )` (the gate's own list, so the benches follow it; `sched_costs`' horizon,
+/// `gc_costs`' soak).
+pub fn soak_filters() -> Vec<String> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stage6-gate.sh");
+    let Ok(text) = std::fs::read_to_string(script) else {
+        return Vec::new();
+    };
+    let Some(start) = text.find("soak_filters=(") else {
+        return Vec::new();
+    };
+    let body = &text[start + "soak_filters=(".len()..];
+    let body = &body[..body.find("\n)").unwrap_or(body.len())];
+    let words = body
+        .split_whitespace()
+        .map(|w| w.trim_matches('\'').trim_matches('"').to_string());
+    let mut filters = Vec::new();
+    let mut take = false;
+    for word in words {
+        if take {
+            filters.push(word);
+            take = false;
+        } else if word == "--filter" {
+            take = true;
+        }
+    }
+    filters
+}
+
+/// The statements that bind `selection`: the selection's test classes, sorted by name, each with
+/// its selected selectors, `{ class. selectors }` — computed in the image as `manytalk test` names
+/// a test, `Package.Class>>selector`, and matched by substring as its `--filter` does. The doit
+/// declares `filters` and `selection`.
+pub fn selection_statements(filters: &[String]) -> String {
+    let literal = filters
+        .iter()
+        .map(|f| format!("'{}'", f.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "filters := #({literal}). \
+         selection := (((TestCase allSubclasses reject: [ :c | c isAbstract ]) asArray sorted: [ :a :b | a name <= b name ]) \
+             collect: [ :c | {{ c. (c testSelectors select: [ :s | | name | name := c package , '.' , c name , '>>' , s. \
+                 filters anySatisfy: [ :f | name includesSubstring: f ] ]) asArray sorted: [ :a :b | a <= b ] }} ]) \
+             select: [ :pair | (pair at: 2) notEmpty ]."
+    )
+}

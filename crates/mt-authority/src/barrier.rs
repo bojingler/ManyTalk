@@ -57,6 +57,20 @@ use crate::mode::{AccessMode, ModeFault};
 use crate::shared_tables::SharedTables;
 use crate::tm::{Decided, Location, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 
+#[cfg(feature = "barrier-stats")]
+use stats::{Counter, Outcome, count, pick};
+
+/// Runs its statements in the `barrier-stats` measuring build only ([`stats`]; ADR-021 E.4 a):
+/// the default build compiles none of them.
+macro_rules! stat {
+    ($($body:tt)*) => {
+        #[cfg(feature = "barrier-stats")]
+        {
+            $($body)*
+        }
+    };
+}
+
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
 /// the interpreter reading its own structures). Application-level accesses never hold one, so
 /// a `Tag::RUNTIME` object is unreachable from bytecodes and reflection.
@@ -276,21 +290,26 @@ fn dispatch<M: AccessMode>(
     at: Option<At<'_>>,
 ) -> Result<Admit, Denied> {
     if tag == Tag::VALUE {
+        stat!(count(pick(op, Counter::ValueRead, Counter::ValueWrite)));
         return match op {
             Access::Read => Ok(Admit::Owned),
             Access::Write => Err(Denied::Fault(AccessFault::Immutable)),
         };
     }
     if tag == Tag::RUNTIME {
+        stat!(count(Counter::Runtime));
         return Err(Denied::Fault(AccessFault::Ownership));
     }
     if tag.0 == IMAGE_SHARED_TAG {
         // Region 0 (ADR-011 E.3; ADR-019 D.7): every execution reads and writes it, each access
         // a shared one under its orec; a write is boundary validated by the caller before the
         // mode writes (shared storage, §3.3–3.4).
+        stat!(count(pick(op, Counter::Region0Read, Counter::Region0Write)));
         return Ok(Admit::Shared);
     }
+    stat!(count(pick(op, Counter::ProbeRead, Counter::ProbeWrite)));
     if ctx.permits(tag, op) {
+        stat!(count(pick(op, Counter::HitRead, Counter::HitWrite)));
         return Ok(Admit::Owned);
     }
     dispatch_miss(mode, tables, ctx, tag, op, at)
@@ -312,9 +331,27 @@ fn dispatch_miss<M: AccessMode>(
 ) -> Result<Admit, Denied> {
     ctx.sync_shared(tables.shared_epoch());
     if ctx.permits_shared(tag) {
+        stat!(count(pick(
+            op,
+            Counter::SharedHitRead,
+            Counter::SharedHitWrite
+        )));
         return Ok(Admit::Shared);
     }
-    match barrier_miss(mode, tables, ctx, tag, op, at) {
+    #[cfg(feature = "barrier-stats")]
+    let probe = stats::probe(ctx, tag, op);
+    let miss = barrier_miss(mode, tables, ctx, tag, op, at);
+    stat!(stats::missed(
+        probe,
+        match miss {
+            // A refill of the read or write set; otherwise the third set's.
+            Miss::Retry if ctx.permits(tag, op) => Outcome::Refilled,
+            Miss::Retry => Outcome::SharedRefilled,
+            Miss::Proceed | Miss::ProceedShared => Outcome::Uncached,
+            Miss::Fault(_) => Outcome::Refused,
+        }
+    ));
+    match miss {
         Miss::Retry => Err(Denied::Retry),
         Miss::Proceed => Ok(Admit::Owned),
         Miss::ProceedShared => Ok(Admit::Shared),
@@ -597,10 +634,18 @@ pub fn resolve_object_in<M: AccessMode>(
     }
     // ADR-019 J.3: a shared region's tag the context cached since the last install round over a
     // shared region (J.6).
+    stat!(count(pick(op, Counter::ProbeRead, Counter::ProbeWrite)));
     ctx.sync_shared(tables.shared_epoch());
     if ctx.permits_shared(tag) {
+        stat!(count(pick(
+            op,
+            Counter::SharedHitRead,
+            Counter::SharedHitWrite
+        )));
         return Ok(Resolution::Shared);
     }
+    #[cfg(feature = "barrier-stats")]
+    let probe = stats::probe(ctx, tag, op);
     let at = At {
         heap,
         oop,
@@ -609,9 +654,13 @@ pub fn resolve_object_in<M: AccessMode>(
     };
     let decided = tables.verdict_at(ctx, tag, op, || Some(at.probe()));
     if mode.awaits_turn(decided.decider) {
+        stat!(stats::missed(probe, Outcome::Refused));
         return Err(AccessFault::Turn);
     }
     mode.record_verdict(access_entry(tag, op, Some(at), decided));
+    stat!(if decided.verdict.is_err() {
+        stats::missed(probe, Outcome::Refused);
+    });
     let verdict = decided.verdict?;
     match verdict {
         Verdict::Owner => ctx.admit(tag, op),
@@ -619,6 +668,17 @@ pub fn resolve_object_in<M: AccessMode>(
         Verdict::Shared { cached: true } => ctx.admit_shared(tag),
         Verdict::Lease(_) | Verdict::RangeChecked(_) | Verdict::Shared { cached: false } => {}
     }
+    stat!(stats::missed(
+        probe,
+        match verdict {
+            Verdict::Owner => Outcome::Refilled,
+            Verdict::Lease(_) if op == Access::Read => Outcome::Refilled,
+            Verdict::Shared { cached: true } => Outcome::SharedRefilled,
+            Verdict::Lease(_) | Verdict::RangeChecked(_) | Verdict::Shared { cached: false } => {
+                Outcome::Uncached
+            }
+        }
+    ));
     Ok(match (verdict, op, verdict.lease_domain()) {
         (Verdict::Shared { .. }, _, _) => Resolution::Shared,
         (_, Access::Write, Some(domain)) => Resolution::ValidateStores(domain),
@@ -1675,6 +1735,404 @@ pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessF
     Ok(heap.bytes(oop))
 }
 
+/// The `barrier-stats` feature's counters (ADR-021 E.4 a; slice WS-P1.2): a **measuring build,
+/// never shipped**, that counts the dispatch's protected accesses and the slow path's entries by
+/// cause, so that the placement of the per-process caches (ADR-002's open question:
+/// direct-mapped by `tag & 15`) is decided by a measured collision rate. The default build
+/// compiles none of it; `scripts/check.sh` lints it once with the feature on, so it does not
+/// rot.
+///
+/// **What is counted.** Every application-level access the dispatch decides
+/// ([`dispatch`], and [`resolve_object_in`]'s own miss path): by its tag a completed value's read
+/// (or an immutable write), a runtime-protected object's refusal, a region-0 location; every other
+/// tag **probes** the read or write set, and a probe either hits or misses. A miss is classified
+/// by the state the probe met, read before the slow path refills the way, and by what the slow
+/// path answered:
+///
+/// - refilled into the read or write set (an owner's verdict, a lease's read): the tag's **first
+///   use** since the context was created, its first use **after a flush** (a park, a safepoint, a
+///   grant's acceptance or return, a lease's return: the runtime's way of carrying a verdict
+///   change to the caches), or a **collision** — the tag was admitted at its way since the last
+///   flush and another tag that maps to the same `tag & 15` evicted it; the misses whose way held
+///   another tag are counted apart (*occupied*: a collision, or a first use into a taken way);
+/// - the third set's (`cache_sh`) hit, or its refill, for a shared region's tag;
+/// - a verdict the slow path never caches (a write under a lease, a subdivision with live range
+///   grants, a shared region a grant covers), admitted for this access alone;
+/// - a refusal (with the waits for a transaction-local grant and for a candidate's turn).
+///
+/// A context remembers, per way of each set, the last [`HISTORY`] distinct tags it admitted
+/// there since its last flush ([`CacheHistory`]); a tag a way forgot is counted
+/// ([`Counter::Forgotten`]) and a later miss of it is a first use or after a flush, not a
+/// collision, so the collision count is exact while that counter stays 0.
+///
+/// **The counters** are rows of relaxed atomics, one row per thread that counted (up to
+/// [`THREADS`]; beyond, threads share rows), summed by [`totals`]. **The report**:
+/// [`report_from_env`], which `manytalk`'s `main` calls as its command returns, writes one line
+/// `barrier-stats: <the command line> key=value …` — to standard error when
+/// `MANYTALK_BARRIER_STATS` is `1` or `stderr`, appended to the file it names otherwise, nothing
+/// when it is unset (`docs/development.md`).
+#[cfg(feature = "barrier-stats")]
+pub mod stats {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    use mt_core::Tag;
+
+    use crate::context::{Access, AuthorityContext, CACHE_WAYS, EMPTY};
+
+    /// Distinct tags a context remembers per way of each set since its last flush.
+    pub const HISTORY: usize = 8;
+
+    /// Rows of counters: threads beyond this many share rows (their counts stay right; only
+    /// their relaxed adds may meet another thread's).
+    pub const THREADS: usize = 256;
+
+    /// What a context remembers of its own admissions to classify a later miss: per way of the
+    /// read and write sets, the last [`HISTORY`] distinct tags admitted there since the last
+    /// flush, and whether the context was ever flushed. Part of [`AuthorityContext`] only in the
+    /// measuring build; it never takes part in the context's equality.
+    #[derive(Clone, Debug)]
+    pub struct CacheHistory {
+        flushed: bool,
+        rd: [[u32; HISTORY]; CACHE_WAYS],
+        wr: [[u32; HISTORY]; CACHE_WAYS],
+        next_rd: [u8; CACHE_WAYS],
+        next_wr: [u8; CACHE_WAYS],
+    }
+
+    impl Default for CacheHistory {
+        fn default() -> CacheHistory {
+            CacheHistory {
+                flushed: false,
+                rd: [[EMPTY; HISTORY]; CACHE_WAYS],
+                wr: [[EMPTY; HISTORY]; CACHE_WAYS],
+                next_rd: [0; CACHE_WAYS],
+                next_wr: [0; CACHE_WAYS],
+            }
+        }
+    }
+
+    impl PartialEq for CacheHistory {
+        /// Always equal: the history is the measurement's, not the context's.
+        fn eq(&self, _: &CacheHistory) -> bool {
+            true
+        }
+    }
+
+    impl Eq for CacheHistory {}
+
+    impl CacheHistory {
+        /// `tag` was admitted for `op` (a write admits the read set too, as
+        /// [`AuthorityContext::admit`] does).
+        pub(crate) fn admitted(&mut self, tag: Tag, op: Access) {
+            let way = (tag.0 as usize) & (CACHE_WAYS - 1);
+            remember(&mut self.rd[way], &mut self.next_rd[way], tag.0);
+            if op == Access::Write {
+                remember(&mut self.wr[way], &mut self.next_wr[way], tag.0);
+            }
+        }
+
+        /// The context's caches were flushed: nothing is remembered since.
+        pub(crate) fn flushed(&mut self) {
+            *self = CacheHistory {
+                flushed: true,
+                ..CacheHistory::default()
+            };
+            count(Counter::Flushes);
+        }
+    }
+
+    fn remember(history: &mut [u32; HISTORY], next: &mut u8, tag: u32) {
+        if history.contains(&tag) {
+            return;
+        }
+        let slot = *next as usize % HISTORY;
+        if history[slot] != EMPTY {
+            count(Counter::Forgotten);
+        }
+        history[slot] = tag;
+        *next = next.wrapping_add(1);
+    }
+
+    /// The counters, by their index in a row.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Counter {
+        /// A read of tag-1 storage (a completed value, a read-only literal), admitted by its tag.
+        ValueRead,
+        /// A write of tag-1 storage, refused by its tag (`ImmutableError`).
+        ValueWrite,
+        /// An access to a runtime-protected object, refused by its tag.
+        Runtime,
+        /// A read of a region-0 location, a shared access by its tag.
+        Region0Read,
+        /// A write of a region-0 location.
+        Region0Write,
+        /// A probe of the read set.
+        ProbeRead,
+        /// A probe of the write set.
+        ProbeWrite,
+        /// A probe of the read set that hit.
+        HitRead,
+        /// A probe of the write set that hit.
+        HitWrite,
+        /// A read miss refilled: the tag's first use since the context was created.
+        FirstUseRead,
+        /// A write miss refilled: the tag's first write since the context was created.
+        FirstUseWrite,
+        /// A read miss refilled: the tag's first use since the context's last flush.
+        AfterFlushRead,
+        /// A write miss refilled: the tag's first write since the context's last flush.
+        AfterFlushWrite,
+        /// A read miss refilled: the tag was admitted at its way since the last flush and another
+        /// tag evicted it.
+        CollisionRead,
+        /// A write miss refilled after another tag evicted it from the write set.
+        CollisionWrite,
+        /// A read miss refilled whose way held another tag (a collision or a first use).
+        OccupiedRead,
+        /// A write miss refilled whose way held another tag.
+        OccupiedWrite,
+        /// The third set answered a shared region's tag after the two missed (a read).
+        SharedHitRead,
+        /// The same for a write.
+        SharedHitWrite,
+        /// The slow path admitted a shared region's tag into the third set (a read).
+        SharedRefillRead,
+        /// The same for a write.
+        SharedRefillWrite,
+        /// The slow path admitted this one read and cached nothing.
+        UncachedRead,
+        /// The slow path admitted this one write and cached nothing (a write under a lease, a
+        /// subdivision with live range grants, a shared region a grant covers).
+        UncachedWrite,
+        /// The slow path refused a read, or answered a wait or a turn.
+        RefusedRead,
+        /// The slow path refused a write, or answered a wait or a turn.
+        RefusedWrite,
+        /// A flush of a context's caches.
+        Flushes,
+        /// A tag a way's history forgot: more than [`HISTORY`] distinct tags admitted at one way
+        /// since the last flush.
+        Forgotten,
+    }
+
+    /// Counters per row.
+    pub const COUNTERS: usize = Counter::Forgotten as usize + 1;
+
+    /// The counters' names in the report, by index.
+    pub const NAMES: [&str; COUNTERS] = [
+        "value_read",
+        "value_write",
+        "runtime",
+        "region0_read",
+        "region0_write",
+        "probe_read",
+        "probe_write",
+        "hit_read",
+        "hit_write",
+        "first_use_read",
+        "first_use_write",
+        "after_flush_read",
+        "after_flush_write",
+        "collision_read",
+        "collision_write",
+        "occupied_read",
+        "occupied_write",
+        "shared_hit_read",
+        "shared_hit_write",
+        "shared_refill_read",
+        "shared_refill_write",
+        "uncached_read",
+        "uncached_write",
+        "refused_read",
+        "refused_write",
+        "flushes",
+        "forgotten",
+    ];
+
+    /// One thread's row, on lines of its own.
+    #[repr(align(128))]
+    struct Row([AtomicU64; COUNTERS]);
+
+    static ROWS: [Row; THREADS] = [const { Row([const { AtomicU64::new(0) }; COUNTERS]) }; THREADS];
+
+    static NEXT_ROW: AtomicUsize = AtomicUsize::new(0);
+
+    thread_local! {
+        static ROW: usize = NEXT_ROW.fetch_add(1, Ordering::Relaxed) % THREADS;
+    }
+
+    /// Counts one event in the calling thread's row.
+    #[inline]
+    pub fn count(counter: Counter) {
+        ROW.with(|&row| {
+            ROWS[row].0[counter as usize].fetch_add(1, Ordering::Relaxed);
+        });
+    }
+
+    /// `read` or `write` by the operation.
+    #[inline]
+    pub(crate) fn pick(op: Access, read: Counter, write: Counter) -> Counter {
+        match op {
+            Access::Read => read,
+            Access::Write => write,
+        }
+    }
+
+    /// Why a probe missed, by the state of its way before the refill.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Cause {
+        /// Not admitted since the context was created.
+        FirstUse,
+        /// Not admitted since the context's last flush.
+        AfterFlush,
+        /// Admitted since the last flush and evicted by another tag at its way.
+        Collision,
+    }
+
+    /// What a missed probe met: its cause, whether its way held another tag, the operation.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Probe {
+        /// The cause by the context's history.
+        pub cause: Cause,
+        /// Whether the way held another tag.
+        pub occupied: bool,
+        op: Access,
+    }
+
+    /// The state the probe of `tag` for `op` missed on, read before the slow path refills it.
+    pub fn probe(ctx: &AuthorityContext, tag: Tag, op: Access) -> Probe {
+        let way = (tag.0 as usize) & (CACHE_WAYS - 1);
+        let (held, history) = match op {
+            Access::Read => (ctx.cache_rd[way], &ctx.stats.rd[way]),
+            Access::Write => (ctx.cache_wr[way], &ctx.stats.wr[way]),
+        };
+        let cause = if history.contains(&tag.0) {
+            Cause::Collision
+        } else if ctx.stats.flushed {
+            Cause::AfterFlush
+        } else {
+            Cause::FirstUse
+        };
+        Probe {
+            cause,
+            occupied: held != EMPTY && held != tag.0,
+            op,
+        }
+    }
+
+    /// What the slow path did with a missed probe.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Outcome {
+        /// Refilled the read or write set.
+        Refilled,
+        /// Admitted a shared region's tag into the third set.
+        SharedRefilled,
+        /// Admitted the access alone, caching nothing.
+        Uncached,
+        /// Refused it, or answered a wait or a turn.
+        Refused,
+    }
+
+    /// Counts a missed probe by its outcome, a refill by its cause.
+    pub fn missed(probe: Probe, outcome: Outcome) {
+        use Counter as C;
+        let op = probe.op;
+        match outcome {
+            Outcome::Refilled => {
+                count(match probe.cause {
+                    Cause::FirstUse => pick(op, C::FirstUseRead, C::FirstUseWrite),
+                    Cause::AfterFlush => pick(op, C::AfterFlushRead, C::AfterFlushWrite),
+                    Cause::Collision => pick(op, C::CollisionRead, C::CollisionWrite),
+                });
+                if probe.occupied {
+                    count(pick(op, C::OccupiedRead, C::OccupiedWrite));
+                }
+            }
+            Outcome::SharedRefilled => count(pick(op, C::SharedRefillRead, C::SharedRefillWrite)),
+            Outcome::Uncached => count(pick(op, C::UncachedRead, C::UncachedWrite)),
+            Outcome::Refused => count(pick(op, C::RefusedRead, C::RefusedWrite)),
+        }
+    }
+
+    /// The counters summed over every row.
+    pub fn totals() -> [u64; COUNTERS] {
+        let mut sum = [0u64; COUNTERS];
+        for row in &ROWS {
+            for (total, counter) in sum.iter_mut().zip(&row.0) {
+                *total += counter.load(Ordering::Relaxed);
+            }
+        }
+        sum
+    }
+
+    /// Zeroes every counter (a test's start).
+    pub fn reset() {
+        for row in &ROWS {
+            for counter in &row.0 {
+                counter.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The report's `key=value` pairs for `totals`, then the derived ones: the probes, the misses
+    /// refilled, and the collision rate — collisions per probe, in per cent.
+    pub fn summary(totals: &[u64; COUNTERS]) -> String {
+        let at = |c: Counter| totals[c as usize];
+        let probes = at(Counter::ProbeRead) + at(Counter::ProbeWrite);
+        let collisions = at(Counter::CollisionRead) + at(Counter::CollisionWrite);
+        let refilled: u64 = [
+            Counter::FirstUseRead,
+            Counter::FirstUseWrite,
+            Counter::AfterFlushRead,
+            Counter::AfterFlushWrite,
+            Counter::CollisionRead,
+            Counter::CollisionWrite,
+        ]
+        .iter()
+        .map(|&c| at(c))
+        .sum();
+        let mut line: Vec<String> = NAMES
+            .iter()
+            .zip(totals)
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        line.push(format!("probes={probes}"));
+        line.push(format!("refilled={refilled}"));
+        line.push(format!(
+            "collision_rate_percent={:.4}",
+            if probes == 0 {
+                0.0
+            } else {
+                collisions as f64 * 100.0 / probes as f64
+            }
+        ));
+        line.join(" ")
+    }
+
+    /// Writes the report for the run `label` (the command line) when `MANYTALK_BARRIER_STATS`
+    /// is set: one line to standard error for `1` or `stderr`, else appended to the file the
+    /// variable names. A failed write is reported on standard error and changes nothing else.
+    pub fn report_from_env(label: &str) {
+        let Some(target) = std::env::var_os("MANYTALK_BARRIER_STATS") else {
+            return;
+        };
+        let line = format!("barrier-stats: {label} {}\n", summary(&totals()));
+        if target == "1" || target == "stderr" {
+            eprint!("{line}");
+            return;
+        }
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&target)
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+        if let Err(e) = written {
+            eprintln!("barrier-stats: cannot append to {}: {e}", target.display());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1705,6 +2163,58 @@ mod tests {
         let ca = AuthorityContext::new(1, a, SubdivisionId(tables.root_tag(a).0));
         let cb = AuthorityContext::new(2, b, SubdivisionId(tables.root_tag(b).0));
         (tables, ca, cb)
+    }
+
+    #[cfg(feature = "barrier-stats")]
+    #[test]
+    fn the_measuring_build_classifies_a_miss_by_its_ways_history() {
+        // ADR-021 E.4 (a), slice WS-P1.2: a miss is a first use, a first use after a flush, or a
+        // collision — the tag was admitted at its way since the last flush and another tag that
+        // maps to the same `tag & 15` evicted it; the way's occupant is told apart.
+        use stats::{Cause, Counter, probe, totals};
+        let mut c = AuthorityContext::new(7, crate::tables::RegionId(1), SubdivisionId(3));
+        let p = probe(&c, Tag(3), Access::Read);
+        assert_eq!((p.cause, p.occupied), (Cause::FirstUse, false));
+        c.admit(Tag(3), Access::Read);
+        c.admit(Tag(19), Access::Read); // 19 & 15 = 3: evicts 3
+        let p = probe(&c, Tag(3), Access::Read);
+        assert_eq!((p.cause, p.occupied), (Cause::Collision, true));
+        let p = probe(&c, Tag(35), Access::Read); // never admitted, its way taken
+        assert_eq!((p.cause, p.occupied), (Cause::FirstUse, true));
+        c.flush();
+        let p = probe(&c, Tag(3), Access::Read);
+        assert_eq!((p.cause, p.occupied), (Cause::AfterFlush, false));
+        c.admit(Tag(3), Access::Read);
+        let p = probe(&c, Tag(3), Access::Write); // a read verdict admits no write
+        assert_eq!((p.cause, p.occupied), (Cause::AfterFlush, false));
+        // A way remembers HISTORY distinct tags; the ninth forgets the first, whose later miss is
+        // no longer a collision.
+        let forgotten = totals()[Counter::Forgotten as usize];
+        for k in 0..stats::HISTORY as u32 {
+            c.admit(Tag(3 + 16 * (k + 1)), Access::Read);
+        }
+        assert!(totals()[Counter::Forgotten as usize] > forgotten);
+        let p = probe(&c, Tag(3), Access::Read);
+        assert_eq!(p.cause, Cause::AfterFlush, "forgotten");
+        let p = probe(&c, Tag(3 + 16), Access::Read);
+        assert_eq!(p.cause, Cause::Collision, "still remembered");
+        assert_eq!(c, c.clone(), "the history takes no part in equality");
+        // Through the dispatch: an owned object's first read is a first use, the next ones hit.
+        let (tables, mut ca, _) = world();
+        let (mut h, mut roots) = (heap(), RootSet::new());
+        let o = object(&mut h, &mut roots, ca.home_tag(), Format::Pointers, 2);
+        let before = totals();
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &h, o, 0),
+            Err(Denied::Retry)
+        );
+        for _ in 0..10 {
+            assert!(read_slot(&mut Plain, &tables, &mut ca, &h, o, 0).is_ok());
+        }
+        let after = totals();
+        let grew = |c: Counter| after[c as usize] - before[c as usize];
+        assert!(grew(Counter::ProbeRead) >= 11 && grew(Counter::HitRead) >= 10);
+        assert!(grew(Counter::FirstUseRead) >= 1);
     }
 
     #[test]

@@ -473,12 +473,31 @@ fn parks(cli: &Cli, args: &Args) {
     let s = Section::start(
         "the authority witness (Q.1, ADR-020 J.3; D35 question 10): candidates parked at a preceding position's grant, through `manytalk run`",
     );
-    // 10 000 members. Until slice WS-A11.1 (ADR-021 E.4 e) registering k footprints in one
-    // region, before the timed operation, took time quadratic in k (3.5 s for 2 000; a run with
-    // 10 000 was stopped after more than 80 s), which held the size at 2 000 — the rows of
+    // 10 000 members, or the sizes of `--parks-members a,b,…` (slice WS-P1.2: 2 000 and 10 000,
+    // the growth with the family). Until slice WS-A11.1 (ADR-021 E.4 e) registering k footprints
+    // in one region, before the timed operation, took time quadratic in k (3.5 s for 2 000; a run
+    // with 10 000 was stopped after more than 80 s), which held the size at 2 000 — the rows of
     // `RESULTS.md` measured before that slice are of 2 000 members; the registration is O(log n)
     // per footprint since.
-    let k = args.scaled(10_000);
+    let sizes: Vec<u64> = args
+        .option("parks-members")
+        .map(|list| list.split(',').filter_map(|w| w.parse().ok()).collect())
+        .unwrap_or_else(|| vec![10_000]);
+    println!(
+        "| members | workers | predecessor's slot, window 0, ms | predecessor's slot, window 16, ms | successor's slot, window 0, ms | successor's slot, window 16, ms | the parks, µs per member | predecessor's slot, window 0, µs per member | successor's slot, window 0, µs per member |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for &size in &sizes {
+        parks_of(cli, args, args.scaled(size));
+    }
+    println!(
+        "\nThe four operations alternating run by run. Under window 0 every member is the head and nobody parks; under window 16 a candidate reading its predecessor's slot parks there for its turn (J.3: under a `ReExecute` frame, woken at the turn, promoted, the access run again), one reading its successor's is denied at once. Both reads end in `OwnershipError`, by different paths, so the parks' column compares what the window does to each: (predecessor's, window 16 − window 0) − (successor's, window 16 − window 0), per member; the last two columns are the two denials under window 0 per member."
+    );
+    s.end();
+}
+
+/// The `parks` rows of a family of `k` members, on 1 and 15 workers.
+fn parks_of(cli: &Cli, args: &Args, k: u64) {
     // A plan lends slot j of a shared region's Array to member j (`BorrowRequest exclusiveEach:`,
     // transaction-local grants held from the admission to each establishment). Member j reads
     // slot j + offset: its predecessor's (offset −1, a preceding position's grant: a candidate
@@ -497,10 +516,6 @@ fn parks(cli: &Cli, args: &Args) {
              r size = k ifFalse: [ Error signal: 'lost results' ]. {{ e }}"
         )
     };
-    println!(
-        "| workers | predecessor's slot, window 0, ms | predecessor's slot, window 16, ms | successor's slot, window 0, ms | successor's slot, window 16, ms | the parks, µs per member |"
-    );
-    println!("|---:|---:|---:|---:|---:|---:|");
     for n in [1u32, 15] {
         let doits = vec![
             (flags(Some(n), Some(0)), doit(-1)),
@@ -511,18 +526,16 @@ fn parks(cli: &Cli, args: &Args) {
         let t = rounds(cli, args.runs, &doits);
         let parks = ((t[1][0] - t[0][0]) - (t[3][0] - t[2][0])) * 1e3 / k as f64;
         println!(
-            "| {n} | {} | {} | {} | {} | {} |",
+            "| {k} | {n} | {} | {} | {} | {} | {} | {} | {} |",
             f1(t[0][0]),
             f1(t[1][0]),
             f1(t[2][0]),
             f1(t[3][0]),
-            f2(parks)
+            f2(parks),
+            f2(t[0][0] * 1e3 / k as f64),
+            f2(t[2][0] * 1e3 / k as f64)
         );
     }
-    println!(
-        "\n{k} members, the four operations alternating run by run. Under window 0 every member is the head and nobody parks; under window 16 a candidate reading its predecessor's slot parks there for its turn (J.3: under a `ReExecute` frame, woken at the turn, promoted, the access run again), one reading its successor's is denied at once. Both reads end in `OwnershipError`, by different paths, so the last column compares what the window does to each: (predecessor's, window 16 − window 0) − (successor's, window 16 − window 0), per member."
-    );
-    s.end();
 }
 
 // ------------------------------------------------------------------------------------------

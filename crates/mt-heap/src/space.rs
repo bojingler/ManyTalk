@@ -404,7 +404,9 @@ impl Space {
         self.bump.store(0, Ordering::Release);
     }
 
-    /// Reads the shape of the object whose H0 is at `index`.
+    /// Reads the shape of the object whose H0 is at `index` (inlined across crates: every slot
+    /// accessor of `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c).
+    #[inline]
     pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
         let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
         let format = header.format()?;
@@ -446,12 +448,14 @@ pub(crate) struct Shape {
 
 impl Shape {
     /// Total words occupied by the object.
+    #[inline]
     pub(crate) fn total_words(&self) -> usize {
         self.body_offset.saturating_add(self.body_words)
     }
 }
 
 /// Body words needed for `len` elements of `format`.
+#[inline]
 pub(crate) fn body_words(format: Format, len: usize) -> usize {
     match format {
         Format::Bytes => len.div_ceil(8),

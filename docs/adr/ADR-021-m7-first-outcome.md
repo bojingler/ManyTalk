@@ -6626,3 +6626,269 @@ from the unpacked directory and from an unrelated one) and `verify corpus kernel
 The throw-away server on port 8797 over the fresh image, stopped by its stop line (status 0), with
 `tools/browser_check.py` under `MT_DEVTOOLS_PORT=9342`: the default leg, `--edit` (`ok` and
 `complete` true) and `--two-tabs` pass with no console problem.
+
+## Implementation notes of slice P1.2 (the baseline's experiments and the release profile, 2026-10-27)
+
+Slice WS-P1.2 (K "WS-P1", P1.2; E.4 a, b, c, f, g and F.4; D34; D37 questions 3 and 5) on main
+1d12046, merged with main 1e8a3b9 (slice WS-A11.4: documents and tools only) and then with main
+2b8b868 (slice WS-K7: the corpus four methods larger, `crates/manytalk`'s output; no runtime crate)
+before its final verification; the rows a corpus change can move were measured again on the merged
+tree (departure 13). Every experiment ran as E.4 describes it, every rule decided as written; what a
+rule adopts is built here when it is local (`#[inline]`, the profile), and otherwise handed to slice
+A11.3 with its threshold. The numbers, with their commits, binaries, commands and readings, are in
+`crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the release profile (slice
+WS-P1.2, main 1d12046)".
+
+**What landed** on the slice's branch (the experiments' builds are on branches of their own, below):
+
+- **The `barrier-stats` measuring build** (E.4 a; `mt-authority`'s feature, forwarded by
+  `manytalk`'s; never shipped). The dispatch counts every application-level access it decides —
+  by the tag (a completed value's read or an immutable write, a runtime-protected object's refusal,
+  a region-0 location) or by a probe of the read or write set, hit or miss — and the slow path's
+  entries by cause, read before the refill: a tag's first use since the context was created, its
+  first use after a flush, a collision (the tag admitted at its way since the last flush and
+  evicted by another tag of the same `tag & 15`), the misses whose way held another tag apart, the
+  third set's hits and refills, the verdicts never cached, the refusals (with the waits and turns).
+  A context remembers the last 8 distinct tags each way admitted since its last flush
+  (`barrier_stats::CacheHistory`, a field of `AuthorityContext` in the measuring build only,
+  outside its equality) and counts a tag a way forgot, so the collision count is exact while that
+  counter stays 0. Per-thread rows of relaxed counters (`barrier::stats`); `manytalk`'s `main`
+  writes one line `barrier-stats: <command line> key=value …` as its command returns when
+  `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; any other value a file to
+  append to — a served image reports at its clean stop). The default build compiles none of it
+  (the hooks are `#[cfg]` statements behind a `stat!` macro); a unit test of the classification
+  under the feature; **`scripts/check.sh` gains one line** (D7's file): `cargo clippy -p
+  mt-authority -p manytalk --all-targets --features
+  mt-authority/barrier-stats,manytalk/barrier-stats --quiet -- -D warnings`.
+- **`#[inline]` on the heap accessors** a shared read crosses crates for (E.4 c's rule adopted it;
+  f520bc9): `SharedHeap`'s `header0`, `header1`, `format`, `class_index`, `len`, `object_words`,
+  `branch`, `is_completed`, `tag`, `ident_hash`, `word`, `set_word`, `byte`; `Space::shape_at`,
+  behind every inlined slot accessor, with `body_words` and `Shape::total_words`; `mt-core`'s
+  `Header0` and `Header1` field reads, `Format::from_u8`, `holds_oops`, `ClassIndex::get` — with
+  ADR-019's Evidence ("Inlining"), D34's question 2 and its ADR-021 amendment in the same commit.
+- **The release profile** written out in `Cargo.toml` (E.4 c; D37 question 5): `[profile.release]`
+  with `opt-level = 3`, `lto = false`, `codegen-units = 16`, `debug = false`, and
+  `[profile.profiling]` inheriting it with `debug = "line-tables-only"` (`cargo build --profile
+  profiling -p manytalk`, into `target/profiling/`).
+- **The benches' new sections**: `sched_costs`' `strings` (E.4 b), `subdivisions` (E.4 f) and
+  `classSide` (F.4); `gc_costs`' `burst` and `soak` (E.4 g), the soak composition's helpers moved
+  into `support::image` (`soak_filters`, `selection_statements`, shared with `sched_costs`'
+  horizon); `tx_costs`' `--build NAME=MANYTALK,IMAGE`, repeated — `rollback`, `detection`,
+  `failures` and `plain` on several builds, alternating round by round — and its `g5` section
+  (ADR-018 G.5's program on 1 and 15 workers on every build); `family_costs`' `--parks-members`.
+- **Documents**: `RESULTS.md`'s section and its title and bench table; `docs/development.md`'s rows
+  (below, for H1); ADR-019's three places; `CHANGELOG.md`; `docs/roadmap.md`'s M7 progress; the
+  README's status; `docs/architecture.md`'s paragraph on the caches measured (§3); these notes.
+
+**The side branches**, never to be merged: `p1.2-home-tag-flag` — the home-tag flag's prototype,
+the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2-home-tag-flag-inline`
+— the same two rebuilt on the slice's `#[inline]` (d2cbc0b, 4fdb0c3) —, and `p1.2-inline` — the
+`#[inline]` experiment as measured (0b4bf2d), the commit f520bc9 took over.
+
+**The rules' outcomes:**
+
+- **E.4 (a), the cache placement: stays.** The measuring build counted the whole suite under each
+  executor (99.7 million probes of the read and write sets each), G.5's program outside a
+  transaction on 15 and on one worker and inside one on 15 (100 thousand each), the stage-6 soak's
+  selection over seeds 1..20 (116 million) and a browser session's `--edit` leg (13.4 million):
+  collisions 31, 38, 0, 0, 0, 567 and 0 — **at most 0.000 49 % of the probes (the soak's)**, against
+  the rule's 0.5 %. No way forgot a tag, so the count is exact. The misses that occur are first uses
+  and first uses after a flush, the third set's shared tags and the verdicts never cached, together
+  under 0.4 % of the probes in the busiest workload. Direct-mapped by `tag & 15` stays; nothing is
+  built, no amendment.
+- **E.4 (a), the home-tag flag: dropped.** Read on the sound variant, the one a build could ship. On
+  the merged tree, where a build would land, it runs C.1's `Plain` loop **2.3 %** faster (the median
+  over four environments, 2 901 against 2 969 ms) but G.5's operation **2.0 % slower on one worker
+  and 2.1 % on 15** — the mechanism (its control 1.5 % and 0.5 %) and its check at the activation of
+  flagged code, which the code that runs G.5's bodies has —, and gains nothing on the tight owned
+  loop, whose accesses are primitives the flag leaves to their own barrier: a loss elsewhere. On the
+  slice's tree before the merge it gained 0.9 % (the upper bound 2.3 %, by skipping the check
+  soundness needs), on main 1d12046 3.7 % with the tight loop's writes 1.2–2.5 % slower: on no tree
+  2 % without a loss elsewhere. Recorded, not built; the branches stay, nothing goes to A11.3.
+- **E.4 (b): the ASCII mark is adopted, for A11.3 to build.** The prefix check costs 48.6 ns a call
+  at 16 384 characters — an ASCII `at:` 265.1 ns there against 216.5 ns at 16 —, **18.3 %** of the
+  ASCII loop at 16 K (17.7 % on the merged tree), over the rule's 10 %. A non-ASCII `at:` decodes
+  its prefix (11.4 µs a call at 16 K) and keeps doing so.
+- **E.4 (c): `#[inline]` adopted, thin LTO not.** Over `tm_costs`' six shared-read rows (the
+  ordinary and the transactional read of a binding, a cell and a stripe) thin LTO gains 17.58 ns and
+  `#[inline]` 19.13: **109 %** recovered, every row 93–129 %. Built on the branch (f520bc9), with
+  ADR-019's Evidence ("Inlining"), D34's question 2 and its decided paragraph. The release build
+  takes 7.13 s with it, 7.22 s without, 7.27 s under thin LTO. At the image level C.1's `Plain` loop
+  runs **13.7 %** faster with `#[inline]` (16.9 % under thin LTO: the 3.8 % between them is for the
+  owner, the rule weighing the shared reads), every `tx_costs` loop 10–15 %, an exported failure
+  2–8 µs cheaper — on the merged tree, main 2b8b868 against the slice merged, `Plain` **14.2 %**
+  (the median over four environments), the owned loops 8–12 %, a failure 2.2–8.0 µs —; one
+  `tm_costs` row is slower, a stripe's read-version extension at 64 reads
+  (112.7 → 122.5 ns). **The profile as written**: `[profile.release] opt-level = 3, lto = false,
+  codegen-units = 16, debug = false` and `[profile.profiling] inherits = "release", debug =
+  "line-tables-only"`.
+- **Round 1's in-attempt access cost: recovered by `#[inline]`.** On the M6 pair itself over the
+  X2.1 merge's image and four environment sizes, WS-A10.2's binary runs the owned loops 1.5–2.7 %
+  slower inside an attempt (0.8–1.0 % outside); with the same `#[inline]` patch on both trees,
+  0.0–0.5 % (outside 0.8–1.5 %: placement). The cause is the code generation ADR-020 supposed: the
+  in-attempt path's out-of-line calls into `mt-heap` (the attempt's mode asks `heap.tag` before an
+  owned write's undo entry), whose placement WS-A10.2's larger crates moved; inlined, nothing is
+  left to move. No bisection inside 9082790 was needed, nothing else to fix.
+- **E.4 (f): the worker-local batch is A11.3's to build.** Allocating callbacks reach **69.5 %** of
+  compute-only callbacks' speed-up on 15 workers (7.09× against 10.20×, on the merged tree), under
+  the 90 % at which
+  the remedy is not needed; the table is A11.3's "before".
+- **E.4 (g): every root recorded, none fixed.** The largest share of a pause after a burst is the
+  actor table's high-water mark, **0.04 %** (1.1 µs of a 3.06 ms pause; rerun on the slice's tree,
+  0.039 %), then the regions map 0.02 %, the slot shards 0.006 %, `by_lease` 0 — against the rule's
+  5 %; the first collection after a burst of G.5's members — 100 000 first chunks — carries at most
+  0.1 ms (3 %) beyond the rows without them, within a pause's noise. The stage-6 soak's selection
+  pauses **8.9 %** of its tests' time (186 collections of 3.24 ms in 6.75 s of tests; the merged
+  tree's, 8.9 % again), beside G.5's 4.3 %.
+- **F.4: recorded, nothing adopted.** A shared region's slot costs 200 ns a read beyond the loop, a
+  `SharedCache` lookup 1 827 ns, a `SharedDictionary` read 1 965, a process-local value 306, a bound
+  write-once cell 325, a dynamic binding's default 145: no 2× gain over items 1–3 (9× over item 3's
+  cache, 1.5–1.6× over items 1 and 2's cells, 0.7× a dynamic binding's), and no kernel class has
+  such state (F.3).
+- **`parks` (no rule): the growth stays, and its cause is located.** A park costs 14.5–16 µs a
+  member at 2 000 members and 81–96 µs at 10 000 (P1.1: 80–101), the denials alike (22.5 → 61.1 and
+  32.5 → 115.0 µs a member under window 0, one worker). A profile of the profiling build (macOS
+  `sample`, one worker) puts 67–72 % of the interpreter thread's time at 10 000 members in the
+  barrier's slow path and 20–22 % in the operation's admission; the park's own machinery is under
+  0.1 %. Every access to the lent Array is decided per access (a live range grant over the
+  subdivision is never cached), and the decision walks every live grant of the shared region
+  (`shared_region_verdict` over `GrantTable::of_region`, `covers_sub` each), every live range grant
+  over the object's identity hash (`decide` over `ranges_of`, `range_overlaps` and a `by_lease`
+  lookup each) and, refused, the transaction-local exclusions (`local_exclusion`): one grant a
+  member, so each walk is as long as the family; the admission validates the members' grants in
+  pairs (`validate_grants`, `coverages_overlap`). A park costs one more walk, its access run again.
+  **Named for M8**: index the grants so that an access finds those over its own slots without
+  walking the rest — range grants apart from a region's subtree grants, an object's range grants
+  ordered by first slot (O(log n), as WS-A11.1 made the registration), the admission validated
+  against the same index —, measured by `family_costs --only parks --parks-members 2000,10000`: the
+  cost a member at 10 000 within the 2 000 members'. Not A11.3's: no rule of E.4 asks for it, no 0.1
+  row depends on thousands of per-member range grants over one object, and the change is in the
+  grant decision every protected access shares (`crates/mt-authority/src/grants.rs`).
+
+**Departures from E.4 and the brief, decided conservatively:**
+
+1. **E.4 (a)'s causes.** The counters tell a tag's first use, its first use after a flush and a
+   collision; E.4 names "a cold cache, a tag collision, a verdict change". A cold cache is the
+   first use; a verdict change reaches the caches only as a flush, which the runtime also makes at
+   every park and safepoint, so "after a flush" holds the verdict changes and those flushes together
+   — telling them apart would need a hook at each of the runtime's flush sites in `mt-interp` and
+   `mt-sched`, other streams' files. A collision is counted only for a tag that was in the cache:
+   a miss into a way another tag holds, the tag new since the flush, is a first use (and counted
+   apart as "the way held another tag"), since no placement would have kept it. The verdicts never
+   cached and the refusals are counted apart.
+2. **The collision rate's denominator** is the probes of the read and write sets — the accesses the
+   placement serves —, not every access the barrier decides: the stricter of the two.
+3. **The browser session** is one `browser_check.py --edit` leg, as the brief names it, not P1.1's
+   ten minutes of legs.
+4. **The flag's prototype** computes the flag at lowering from the bytecodes
+   (`mt_bytecode::layout::home_tag_flag`, called by `mt-boot`'s `lower_method` and `lower_block`)
+   rather than in `mt-compiler`'s scope analysis — equivalent for a prototype: every protected
+   access a method's own bytecodes make is to `self`'s slots (a global is region 0 or immutable, an
+   outer temporary a runtime-protected context), so the flag marks the code that has a
+   receiver-variable bytecode — and carries it in bit 16 of `NUM_TEMPS`, masked by every reader, so
+   the image's objects keep their places. The in-image compiler does not set it. Two variants were
+   measured: the **upper bound**, E.4 (a)'s words as they stand — the receiver's tag compared with
+   the process's own (its home's, or a structured child's default lease's) once at activation, the
+   barrier skipped for the whole activation —, which does not honour a grant accepted during the
+   activation that suspends the owner's own access; and the **sound variant**, which also asks the
+   write set at activation and skips only while the context's caches have not been flushed since (a
+   flush count in `AuthorityContext`, compared at each access), so a suspending grant's acceptance,
+   which flushes the caches, ends the skipping. The rule is read on the sound variant — the one a
+   build could ship —, the upper bound reported beside it; each prototype's binary also ran the
+   unflagged image (its control). The prototypes were measured on the slice's tree with `#[inline]`
+   (the one A11.3 would build on) and on the base.
+5. **E.4 (b)'s share** is read from the loop: an ASCII `at:` at 16 384 characters against one at 16
+   (whose prefix is at most two words), over the 16 K loop's cost per character.
+6. **E.4 (c)'s `tm_costs`** alternates the three builds invocation by invocation, round by round
+   (each its own bench binary: the in-process bench is built with each profile), not run by run
+   inside one process; the shared-read rows the rule weighs are the ordinary and the transactional
+   read of a binding, a cell and a stripe. The marked rounds are left out of each median, not
+   repeated one by one (three more rounds of the section that had lost most).
+7. **E.4 (c)'s release profile** writes `codegen-units = 16` as the brief asks; written out, the
+   default's own value changes the release binary's code by 0.1 % (RESULTS.md: most likely the
+   metadata hash that seeds the codegen-unit partitioning), the other three lines nothing.
+8. **Round 1's in-attempt cost** was measured on the M6 pair itself — the X2.1 merge (92b886f) and
+   WS-A10.2's merge (31c3341), which ADR-020's integrator had found it between — each with and
+   without the same `#[inline]` patch, over one image (92b886f's) and several environment sizes;
+   the "bisection of M6's round-1 merges" is that pair, WS-A10.2's code being one commit (9082790).
+9. **E.4 (f)'s allocating body** answers `(Array with: acc) first` — one small object, the
+   callback's first allocation in its default lease — and its inline loop allocates the same object
+   in the invoker's own region, so each program's speed-up is over its own work (P1.1's horizon
+   divided both by the compute-only loop). Its table is the merged tree's, the tree A11.3 builds on:
+   the two runs on main 1d12046 were each marked at their closing reading (73.3 and 74.6 %, not
+   rows), and four single runs with the lock free showed that the allocating program leaves the
+   machine quiet when it exits.
+10. **E.4 (g)**: P1.1's `roots` table decides the four named roots as it stands (cited); this slice
+    reran `roots` on its tree (`gc_costs`' in-process section runs the bench's own runtime, the
+    slice's with `#[inline]`), measured the collection after a burst of G.5's members (WS-A11.2's
+    hand-over: 100 000 first chunks until the next collection) as a new row, and published the
+    soak's share from the selection composed as the horizon composes it (one `manytalk run` per
+    test class, every test a `Task`), not from `manytalk test`, which reads no diagnostic after its
+    last test.
+11. **F.4** reads the same datum at the image level through every form ADR-014's items name, a
+    shared region's object (item 4) against them, and cites `tm_costs`' per-access costs beside.
+12. **The holds**: macOS's media analysis held about 3.4 cores for most of the evening, so quiet
+    came in short windows; after the first holds the groups were cut short — a section or two each
+    — and a group that met no quiet reading in five minutes ended its hold, the rest moving to the
+    next. Two other checkouts' test runs that had started before a hold ran during its wait for
+    quiet.
+13. **Main moved twice.** 1e8a3b9 (WS-A11.4) changed documents and tools only. 2b8b868 (WS-K7)
+    grew the corpus by four methods (6 313) — which moves the dispatch-bound loop's placement — and
+    changed `crates/manytalk`'s output, no runtime crate; merged (7cce792), and the rows a corpus
+    change can move were measured again on the merged tree in Hold M1: C.1's `Plain` loop and the
+    owned loops and failures of main 2b8b868 against the slice merged (what the slice changes on
+    main as it stands), the home-tag flag's sound variant rebuilt on the merged tree
+    (f520bc9..4fdb0c3 applied) over its own flagged image, with `Plain` and G.5 over four
+    environment sizes, E.4 (f)
+    (its table), and as cross-checks (b), F.4, `parks`, (g)'s burst and the soak's pauses on main
+    2b8b868's binary and image. The counts of E.4 (a), the in-process `tm_costs` and `roots` and
+    the M6 pair's in-attempt cost do not depend on the corpus and were not rerun.
+14. **`parks`' profiles** ran with the lock free but not taken (20:37–20:39): a profile's shares
+    need no quiet machine, and each ran one worker for 4 to 8 seconds; `sample` attaches only once
+    the time limit's wrapper has exec'd into `manytalk`, so the script waits for that.
+
+**For A11.3, P1.3, D7 and H1:**
+
+- **A11.3 builds two remedies**, each measured again after its build against its rule's threshold
+  (the tables in RESULTS.md are their "before"):
+  1. **The ASCII mark** (E.4 b; ADR-001's amendment, ADR-005's format kinds): a format kind set at
+     completion only, so that `at:` and `size` are O(1) on an all-ASCII `String`, `Symbol` or
+     `ByteArray`. Measured on `sched_costs --only strings`: the prefix check's share of the ASCII
+     loop at 16 K at most 10 % after (18.3 % before).
+  2. **The worker-local batch of subdivision records and tag credits** (E.4 f; ADR-018 A9.6, G.3):
+     measured on `sched_costs --only subdivisions` — allocating callbacks at 90 % or more of
+     compute-only callbacks' speed-up on 15 workers after (69.5 % before) — with no `tx_costs` or
+     `family_costs` row slower.
+  Nothing else: the placement stays, the flag is dropped, thin LTO is not adopted, no root reaches
+  5 %, F.4 adopts nothing. **`parks`' cause** (no rule of E.4) — every access walking the family's
+  grants, the admission validating them in pairs — is named for M8, not A11.3 (above).
+- **P1.3** reruns the baseline on the release candidate, which carries `#[inline]` and the profile
+  written out: the image-level rows moved with `#[inline]` (on the merged tree `Plain` 14.2 %
+  faster, the owned loops 8–12 %, `tm_costs`' shared reads 3–4 ns), so the candidate is compared
+  with pass 1 through this section's tables of builds side by side, not row by row; that the corpus
+  alone moves `Plain` and the flag's gain by a point or more is this slice's lesson again (the flag:
+  0.9 % over 1d12046's corpus, 2.3 % over 2b8b868's); writing out `codegen-units = 16` laid the code
+  out anew (0.1 % of `__text`), so a row that moves 2–3 % on a path whose code is identical is the
+  layout until measured over environment sizes; and A11.3's two after-measurements beside the
+  baseline's rows.
+- **D7**: `scripts/check.sh` gains one step, "cargo clippy --features barrier-stats (ADR-021 E.4 a's
+  measuring build, never shipped)": `cargo clippy -p mt-authority -p manytalk --all-targets
+  --features mt-authority/barrier-stats,manytalk/barrier-stats --quiet -- -D warnings`.
+- **H1**: `Cargo.toml`'s `[profile.release]` is what `scripts/package.sh` builds (no change in what
+  ships: Cargo's defaults made explicit, `lto = false`), `[profile.profiling]` the sample profiles'
+  build; `docs/development.md` gains the rows "`cargo build --release --features barrier-stats -p
+  manytalk`" and "`cargo build --profile profiling -p manytalk`", and its rows of `tx_costs`,
+  `family_costs`, `sched_costs` and `gc_costs` name the new sections and options.
+
+**Verification** (on the merged tree, main 2b8b868 merged, before the final commit's documents):
+`scripts/check.sh` green with its new `barrier-stats` step (21:45); 1600 SUnit tests, 1556 passing
+and 44 skipped, under each executor — main's counts: the slice adds no test — and all 1600 in the
+fault-injection build under both; the image 546 classes and 6 313 methods, layout 8; `mt-heap`'s
+tests plain and under `MANYTALK_GC_STRESS=7`; `tx_rows`, `tx_stress`, `tx_grants` and
+`shared_cells` in release; the measuring build's unit tests under the feature (`cargo test -p
+mt-authority --features barrier-stats --lib -- barrier`, 13); `cargo bench --workspace --no-run`;
+and the new sections end to end under a time limit (`sched_costs --quick --only
+strings,subdivisions,classSide`, `gc_costs --quick --only burst,soak`, `tx_costs --quick --only
+plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-members 200,400`). The
+prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
+they were measured.
