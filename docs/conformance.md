@@ -2850,6 +2850,21 @@ WS-A11.1 builds its second leg), step 8 failed on the CHANGELOG's missing `## [0
 4 was skipped and steps 2, 5, 6 and 9 reported "not built yet"; the numbers are in ADR-021's
 "Implementation notes of slice D7.1", with the run after the merge of C8.0.
 
+**Slice D7.2's rehearsal** (2026-10-27; the slice's final tree on main 2fbb428, `MT_DEVTOOLS_PORT`
+9346, a machine other slices' runs kept busy): `scripts/release-gate.sh --seeds 100 --out
+<scratch>` took 1399 s and exited 1 for the three failures the round's state predicts — step 4's
+`--edit` leg, whose class-header half (`edit.complete`) is WS-E8.2's; step 5, `RESULTS.md` having no
+§34.4 baseline section until P1.1's pass merges (and then "re-measure" and the owner's target under
+8× until P1.3 measures the release candidate after A11.2); step 8, the CHANGELOG's `## [0.1.0]`
+until round 3 —, every other step passed: the stage-6 gate as a dry run with every one of its steps
+green (560 s, 66.5 GB peak: stage gate 5 all 236 rows, stage gate 6 all 286, the soak's 927 tests
+over parallel seeds 1..100 in 232 s), the fixpoint (6008 methods, 0 differences, 24 s), the
+statement under both executors, six of the seven browser legs (`--inspect` and `--attempts` among
+them; seven throw-away servers, each stopped by its `stop` line with status 0), the quickstart on a
+fresh clone (61 s), `scripts/check.sh` (683 s) and the archive (7 506 530 bytes, its smoke test
+passed). No log held a session token. The table is in ADR-021's "Implementation notes of slice
+D7.2".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).
