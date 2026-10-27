@@ -1254,19 +1254,20 @@ impl Interpreter {
     /// result Array, their members' default allocation leases ended (the authority tables' read
     /// lock once, and the write lock once for those whose fresh storage is not shared), the
     /// positions established in the ledger with the window opened once
-    /// (`Ledger::establish_run`: the scope slab's lock once) —; then, position by position in
-    /// logical order, its slot established with its parked mark taken under the slot's lock and
-    /// the frontier moved past it, its member woken when it parked (a member that waited without
-    /// parking is not, `await_establishment`, nor the one at `establishing`, which holds the role
-    /// and settles at once): the frontier moves one position at a time, each after every state
-    /// its member may read on seeing it — its position `Succeeded` in the ledger, its slot
-    /// established —, as before. Then the next position's running candidate is told of its turn
-    /// (J.3) — the run's own positions after the first have handed in, so the establishments one
-    /// by one told none of them —, drivers are requested once for every position ready now, up to
-    /// the pool's workers (K.4 as amended), and `#childEstablished` is passed once per position in
-    /// the owner's name — no script is installed, so the pass holds nothing (P). Nothing of the
-    /// parent's record is touched: `member_may_establish` admitted no contribution that would
-    /// append to it. Answers whether the position at `establishing` was among the run's.
+    /// (`Ledger::establish_run`: the scope slab's lock once), and drivers requested once for every
+    /// position ready now, up to the pool's workers (K.4 as amended; the driver table's lock once)
+    /// —; then, position by position in logical order, its slot established with its parked mark
+    /// taken under the slot's lock and the frontier moved past it, its member woken when it
+    /// parked (a member that waited without parking is not, `await_establishment`, nor the one at
+    /// `establishing`, which holds the role and settles at once): the frontier moves one position
+    /// at a time, each after every state its member may read on seeing it — its position
+    /// `Succeeded` in the ledger, its slot established —, as before. Then the next position's
+    /// running candidate is told of its turn (J.3) — the run's own positions after the first have
+    /// handed in, so the establishments one by one told none of them —, and `#childEstablished`
+    /// is passed once per position in the owner's name — no script is installed, so the pass
+    /// holds nothing (P). Nothing of the parent's record is touched: `member_may_establish`
+    /// admitted no contribution that would append to it. Answers whether the position at
+    /// `establishing` was among the run's.
     ///
     /// [`collect_run`]: Interpreter::collect_run
     fn establish_run(
@@ -1313,6 +1314,16 @@ impl Interpreter {
             }
         }
         let done = self.ledger.establish_run(scope, first, count);
+        // K.4 as amended (slice WS-A11.2): a driver for every position ready now, up to the
+        // pool's workers — requested as soon as the window has opened, outside every lock.
+        if let Some(done) = done.filter(|done| done.ready > 0) {
+            let want = done
+                .ready_total
+                .max(done.ready)
+                .min(self.sched.pool_workers(pool))
+                .max(1);
+            self.sched.request_drivers(scope, want, band, pool);
+        }
         for position in first..first + count {
             // The parked mark is taken with the slot's establishment, under its lock: a member
             // that waited without parking is not woken (`await_establishment`).
@@ -1332,16 +1343,6 @@ impl Interpreter {
             }
         }
         self.signal_turn(family, first + count);
-        // K.4 as amended (slice WS-A11.2): a driver for every position ready now, up to the
-        // pool's workers.
-        if let Some(done) = done.filter(|done| done.ready > 0) {
-            let want = done
-                .ready_total
-                .max(done.ready)
-                .min(self.sched.pool_workers(pool))
-                .max(1);
-            self.sched.request_drivers(scope, want, band, pool);
-        }
         for _ in 0..count {
             if !self.sched.pass_if_unscripted("childEstablished") {
                 let _ = self.sched.pass(
