@@ -405,11 +405,14 @@ impl Space {
     }
 
     /// Reads the shape of the object whose H0 is at `index` (inlined across crates: every slot
-    /// accessor of `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c).
+    /// accessor of `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c). The format
+    /// is the runtime's decode of a header the heap holds, `Header0::live_format` — the ASCII
+    /// kind of ADR-021 E.4 b at no cost to the decode of the others —; the image loader
+    /// validates every header with the exact `Header0::format` ([`shape_at`]).
     #[inline]
     pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
         let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
-        let format = header.format()?;
+        let format = header.live_format()?;
         let (body_offset, len) = if header.overflow_length() {
             (
                 HEADER_WORDS + 1,

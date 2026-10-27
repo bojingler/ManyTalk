@@ -6902,13 +6902,18 @@ against the rule's threshold.
 
 **What landed:**
 
-- **The format kind** `variableByteAscii` (`mt-core`): `Format::BYTES_ASCII_KIND` = 5, the sixth of
-  the 64 kinds; `Format::from_kind` and `Header0::format` read it as `Format::Bytes`, so that every
-  reader of the format — the collector, which copies H0 with the object, image save and load,
-  `become:`'s refusal (which no primitive reaches), the barrier, the boundary's validation, value
-  equality, hashing and representation identity — treats it as `Bytes` unchanged, without a line
-  of theirs touched; `Header0::kind`, `Header0::ascii` and `Header0::with_ascii` (a byte header
-  only) tell it apart and write it. **ADR-001's amendment** records it.
+- **The format kind** `variableByteAscii` (`mt-core`): `Format::BYTES_ASCII_KIND` = 33 — the
+  `Bytes` kind (1) with the kind's high bit, FORMAT bit 13, set —, the sixth of the 64 kinds.
+  `Format::from_kind` and `Header0::format` (exact: every other kind but the five formats'
+  corrupt; the loader's) and `Header0::live_format` (the runtime's decode of the headers its heap
+  holds: the kind's low five bits, the code the five formats alone needed; `Space::shape_at`) read
+  it as `Format::Bytes`, so that every reader of the format — the collector, which copies H0 with
+  the object, image save and load, `become:`'s refusal (which no primitive reaches), the barrier,
+  the boundary's validation, value equality, hashing and representation identity — treats it as
+  `Bytes` unchanged, without a line of theirs touched; `Header0::kind`, `Header0::ascii` and
+  `Header0::with_ascii` (a byte header only) tell it apart and write it. **ADR-001's amendment**
+  records it. (The first build took kind 5, mapped onto `Bytes` in the one decode; departure 6
+  says what that cost and why 33.)
 - **Set at completion only** (`mt-heap`): `SharedHeap::complete_value` gives a byte value the kind
   when one pass over its bytes, a word at a time (`<[u8]>::is_ascii`), finds them all below 0x80 —
   every completer fills a value before completing it, its semantic hash computed from the bytes —,
@@ -6963,7 +6968,7 @@ against the rule's threshold.
 **Departures from E.4 (b) and the brief, decided conservatively:**
 
 1. **Runtime layout version 9**, where E.4 (b) expected "the same runtime layout version": a binary
-   of layout 8 reads kind 5 as a corrupt header while its `verify`, which compares the header's
+   of layout 8 reads kind 33 as a corrupt header while its `verify`, which compares the header's
    versions only, would answer "ok" for the image — the misreading ADR-005's version is there to
    report, and what the brief's "bump what ADR-005 says to bump" asks. A layout-9 binary reads a
    layout-8 image correctly (its values carry the plain kind, "not known to be all ASCII"), but
@@ -6986,5 +6991,40 @@ against the rule's threshold.
    can exist, so `AsciiKindTest` checks equality and hashing across ways of building one String.
 5. **`manytalk inspect`** gained one line (the byte values and those of the kind) —
    `crates/mt-boot`'s report, not the CLI's code.
+6. **Kind 33, not the next free value 5.** The first build took kind 5 and read it as `Bytes` in
+   the one decode, `Header0::format`. Measured against the base (Hold 1, 23:36–23:41, the builds
+   alternating run by run), every `tx_costs` row ran 2–6 % slower — C.1's `Plain` loop 3.3 %, all
+   five of the head's runs above all five of the base's, and G.5's inline loop, which reads no
+   string, 5.7 %: the decode sits in every slot access (`Space::shape_at`, inlined everywhere
+   since E.4 c), and mapping a sixth value onto `Bytes` made LLVM compute both body sizes and
+   select between them, about twelve instructions where the base's pointer path has seven (read
+   in the assembly of the three candidate decodes). Kind 33 — the `Bytes` kind with the kind's high
+   bit set — lets the runtime decode the low five bits (`Header0::live_format`), the base's code
+   instruction for instruction; the exact decode (`Header0::format`, every unassigned kind
+   corrupt) stays where headers come from outside the heap, the image loader's validation. The
+   measurement below is of the second build (@@HEAD2@@).
 
-@@HANDOVER@@
+**For P1.3 and the integrator:**
+
+- **P1.3** measures the release candidate with the kind built: `sched_costs --only strings` (the
+  rule's measure as before, an `at:` at 16 384 characters against one at 16; each row says
+  whether its String has the kind; the two rows ASCII but their last character time the unchanged
+  prefix-check path; `--build` puts P1.2's binary beside the candidate's if the baseline wants
+  both). The table above is the "after" for RESULTS.md's E.4 (b), RESULTS.md being P1.3's. Every
+  image of layout 8 is rebuilt (`manytalk build`), the baseline's included.
+- **The integrator**: runtime layout version 9 means every image built before this merge — a
+  worktree's `build/`, a bench's image beside its binary, the owner's served image when its binary
+  is replaced — is refused by `verify` and rebuilt by `build`; a layout-9 binary still runs a
+  layout-8 image correctly (its strings without the kind). Files other streams share: one row and
+  the count of `crates/mt-interp/src/primitives/mod.rs` (`133 + 20 + 13 + 12`) and the count test
+  of `crates/mt-tx/src/lib.rs` (249 rows, 25 diagnostics), which every slice adding a primitive
+  touches; `corpus/PRIMITIVES.md`; `crates/manytalk/tests/cli.rs`'s version assertions and
+  `tools/tests/test_package.py`'s version line (WS-D7's file, one word); `docs/development.md`'s
+  rows of `inspect`, `version` and `sched_costs`; the README's status and quickstart lines, the
+  CHANGELOG and the roadmap. Slice A11.5, beside this one, works in `mt-authority` and the
+  first-allocation path, which this slice does not touch.
+- **The lock** (the brief's rule): at 23:25 this slice built its completion benchmark's two test
+  binaries (about a minute) while slice A11.5 held the measuring lock (taken at 23:11, while this
+  slice's `check.sh`, already going, finished); A11.5's readings around 23:25 may show it.
+
+@@VERIFICATION@@

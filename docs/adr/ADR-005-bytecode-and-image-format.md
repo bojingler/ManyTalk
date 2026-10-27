@@ -521,15 +521,16 @@ format version 1 (the segments are unchanged). ADR-021 E.4 (b)'s rule adopted th
 slice WS-A11.3 built it as a format kind (ADR-001's amendment):
 
 - **The image's format kinds.** H0's FORMAT bits 8–13 hold six kinds: pointers 0, bytes 1, words
-  2, compiled code 3, weak 4 and **`variableByteAscii` 5** — a completed byte value whose bytes
-  are all ASCII, written by completion only —; 6 to 63 stay unassigned and make the image
-  corrupt. An image built by this layout carries kind 5 on most of its byte values (the kernel
+  2, compiled code 3, weak 4 and **`variableByteAscii` 33** — the bytes kind with bit 13 set: a
+  completed byte value whose bytes are all ASCII, written by completion only —; 5 to 32 and 34
+  to 63 stay unassigned and make the image corrupt. An image built by this layout carries kind
+  33 on most of its byte values (the kernel
   image: 35 421 of its 37 727 completed byte values — the Symbols, the ASCII Strings of the
   sources and literals, the bytecode arrays with no byte from 0x80 on); a binary of layout 8 would
   read it as a corrupt header, which is why the version moves although no slot index, object
   size, well-known class or other header bit changed. (ADR-021 E.4 b expected "the same runtime
   layout version"; this note's reason is ADR-005's: an older binary would misread the image.)
-- **The loader** checks every object of kind 5 as it checks the reference-free mark: a completed
+- **The loader** checks every object of kind 33 as it checks the reference-free mark: a completed
   value of the value branch whose bytes are all ASCII, a word at a time; otherwise
   `ImageError::Corrupt("ASCII kind on an object that is not an all-ASCII byte value")`. A
   completed byte value of kind 1 is valid whatever its bytes, so a layout-9 binary reads an image

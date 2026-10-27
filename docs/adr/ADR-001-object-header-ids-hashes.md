@@ -277,9 +277,15 @@ save and a restore of the image, since the `IdTable` travels in the protected-me
 *Built in slice WS-A11.3 (2026-10-27; ADR-021 "Implementation notes of slice A11.3"), E.4 (b)'s
 rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop at 16 K):*
 
-- **FORMAT kind 5 is `variableByteAscii`** (`mt_core::Format::BYTES_ASCII_KIND`), the sixth of
+- **FORMAT kind 33 is `variableByteAscii`** (`mt_core::Format::BYTES_ASCII_KIND`), the sixth of
   the 64 kinds of bits 8–13: a completed byte value whose bytes are all ASCII (below 0x80), so
-  that each byte is one character.
+  that each byte is one character. 33 is the `Bytes` kind (1) with the kind's high bit (FORMAT
+  bit 13) set, so that the runtime decodes a header its heap holds from the kind's low five bits
+  (`Header0::live_format`) with exactly the code the five formats alone needed; the first build
+  took kind 5 and mapped it onto `Bytes`, which cost every slot access's decode some five
+  instructions (C.1's `Plain` loop 3.3 % slower; ADR-021's notes of slice A11.3). Kinds 5–32 and
+  34–63 stay unassigned: `Header0::format`, which the loader validates every header with, reads
+  them as corrupt.
 - **Set at completion only** (ADR-015 §5.1). `SharedHeap::complete_value` writes it with
   COMPLETED when one pass over the bytes, a word at a time, finds them so; every path that
   completes a byte value reaches that function — the image builder's literals, the live
@@ -288,10 +294,11 @@ rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop
   LargeInteger or a nominal value class's byte value may carry it too, which nothing reads).
   Nothing changes it afterwards: a value's bytes never change (debug builds check every byte
   write into the heap), and no reader sets it.
-- **Treated exactly as `Bytes`** by every reader of the format: `Header0::format` reads kind 5 as
-  `Bytes`, so the collector (which copies H0 with the object), image save and load, `become:`'s
-  refusal, the barrier, the boundary's validation, value equality, hashing and representation
-  identity (`==`) never tell it apart (`mt-values`' test of a marked and an unmarked twin).
+- **Treated exactly as `Bytes`** by every reader of the format: `Header0::format` and
+  `Header0::live_format` read kind 33 as `Bytes`, so the collector (which copies H0 with the
+  object), image save and load, `become:`'s refusal, the barrier, the boundary's validation,
+  value equality, hashing and representation identity (`==`) never tell it apart (`mt-values`'
+  test of a marked and an unmarked twin).
   `Header0::ascii` (`SharedHeap::is_ascii`) does, for `String >> at:` and `size` — the byte at
   the index and the byte count, in O(1) — and `StringBuilder >> nextPutAll:`'s character count;
   the §31 diagnostic `RuntimeDiagnostics isAscii:` reads it for the tests and for the bootstrap
@@ -303,7 +310,7 @@ rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop
   (`ImageError::Corrupt`), so a hand-made image cannot make `at:` answer a byte of a longer
   character.
 - **Runtime layout version 9** (ADR-005 notes), not "the same runtime layout version" ADR-021 E.4
-  (b) expected: a binary of layout 8 reads kind 5 as a corrupt header while its `verify`, which
+  (b) expected: a binary of layout 8 reads kind 33 as a corrupt header while its `verify`, which
   compares the header's versions only, would answer "ok" — the misreading ADR-005's version
   exists to report. A layout-9 binary reads an image of layout 8 correctly (its values carry the
   plain kind); `verify` refuses it and `manytalk build` rebuilds it, as for every layout change.

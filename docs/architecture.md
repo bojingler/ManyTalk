@@ -61,10 +61,13 @@ set = SmallInteger (63-bit), `000` reference, `010` Character, `100` SmallFloat 
 deferred (reserved). FORMAT bits 8–13 hold the kind, bit 14 marks a completed value as
 reference-free (no identity reference at any depth; set at completion, ADR-016 §2) and bit 15
 flags an overflow length word. The kinds are the five formats and, since slice WS-A11.3 (runtime
-layout version 9), a sixth, `variableByteAscii` (5): a completed byte value whose bytes are all
-ASCII, written by completion only (`SharedHeap::complete_value`, one pass over the bytes, ADR-015
-§5.1) and read as `Bytes` by every reader of the format — the collector, the image, the barrier,
-the boundary, equality, hashing and `==` —, so that only `Header0::ascii` tells it apart.
+layout version 9), a sixth, `variableByteAscii` (33, the bytes kind with bit 13 set): a completed
+byte value whose bytes are all ASCII, written by completion only (`SharedHeap::complete_value`,
+one pass over the bytes, ADR-015 §5.1) and read as `Bytes` by every reader of the format — the
+collector, the image, the barrier, the boundary, equality, hashing and `==` —, so that only
+`Header0::ascii` tells it apart. The runtime decodes its heap's headers from the kind's low five
+bits (`Header0::live_format`), the five formats' own code; the loader validates every kind
+exactly (`Header0::format`).
 
 A String is a byte value holding UTF-8; `at:` and `size` count characters. The primitives read
 the bytes in place: a String or Symbol of the ASCII kind (ADR-021 E.4 b, the ADR-001 amendment)

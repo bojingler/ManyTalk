@@ -74,8 +74,9 @@ use crate::Format;
 ///
 /// 9 since slice WS-A11.3, the ASCII kind (ADR-021 E.4 b; the ADR-001 amendment; ADR-005 notes
 /// "runtime layout version 9"): FORMAT bits 8–13 of H0 take a sixth format kind,
-/// `variableByteAscii` (`crate::Format::BYTES_ASCII_KIND`, 5) — a completed byte value whose
-/// bytes are all ASCII, written by completion only —, which an image built by this layout carries
+/// `variableByteAscii` (`crate::Format::BYTES_ASCII_KIND`, 33: the `Bytes` kind with bit 13 set)
+/// — a completed byte value whose bytes are all ASCII, written by completion only —, which an
+/// image built by this layout carries
 /// on its ASCII strings, symbols and byte arrays and which a binary of layout 8 would read as a
 /// corrupt header. An image of layout 8 is still read correctly — its values carry the plain
 /// `Bytes` kind, "not known to be all ASCII" —, but `manytalk verify` refuses it (layout
@@ -1991,10 +1992,10 @@ mod tests {
 
     #[test]
     fn layout_version_9_adds_the_ascii_kind_and_moves_nothing() {
-        // ADR-021 E.4 b (slice WS-A11.3): FORMAT kind 5 is `variableByteAscii`, read as `Bytes`;
+        // ADR-021 E.4 b (slice WS-A11.3): FORMAT kind 33 is `variableByteAscii`, read as `Bytes`;
         // no slot index, object size or well-known class moved.
         assert_eq!(RUNTIME_LAYOUT_VERSION, 9);
-        assert_eq!(Format::BYTES_ASCII_KIND, 5);
+        assert_eq!(Format::BYTES_ASCII_KIND, 33);
         assert_eq!(
             crate::Header0::from_raw(u64::from(Format::BYTES_ASCII_KIND) << 8).format(),
             Some(Format::Bytes)

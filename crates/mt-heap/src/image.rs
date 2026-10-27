@@ -527,6 +527,15 @@ impl Heap {
     }
 }
 
+/// Whether the first `len` bytes held by the little-endian `body` words are all ASCII (below
+/// 0x80), a word at a time; the bytes past `len` are not looked at.
+fn all_ascii(body: &[u64], len: usize) -> bool {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let (full, rest) = (len / 8, len % 8);
+    body[..full].iter().all(|w| w & HIGH == 0)
+        && (rest == 0 || body[full] & HIGH & ((1u64 << (8 * rest)) - 1) == 0)
+}
+
 /// Structural validation of a loaded heap before relocation: every chunk is a sequence of
 /// well-formed objects, every reference (in pointer objects, roots and the `IdTable`) points at
 /// an object start, no deferred reference exists, HAS_ID agrees with the `IdTable`, every
@@ -537,15 +546,6 @@ impl Heap {
 /// a word at a time —, so that none can make `String >> at:` answer a byte of a longer character.
 /// A completed byte value of the plain kind is valid whatever its bytes: an image of layout 8 or
 /// a value with other bytes.
-/// Whether the first `len` bytes held by the little-endian `body` words are all ASCII (below
-/// 0x80), a word at a time; the bytes past `len` are not looked at.
-fn all_ascii(body: &[u64], len: usize) -> bool {
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    let (full, rest) = (len / 8, len % 8);
-    body[..full].iter().all(|w| w & HIGH == 0)
-        && (rest == 0 || body[full] & HIGH & ((1u64 << (8 * rest)) - 1) == 0)
-}
-
 fn validate(
     words: &[u64],
     chunks: &[Chunk],
