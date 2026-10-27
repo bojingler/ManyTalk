@@ -1,0 +1,328 @@
+"""Tests for tools/baseline_check.py, the release gate's step 5 (ADR-021 J.1, E.1, E.3, E.6; D37,
+question 3; slice WS-D7.2), over fixtures: a ``RESULTS.md`` whose §34.4 baseline section follows
+the contract — the last level-2 section naming the baseline, its commit in a ``**Commit:**`` line
+or in the heading's parentheses, the category table with every category of E.1 filled and
+fallback progress "not applicable", the checks table with the two ratified numbers and the
+owner's target — in a temporary git repository, where the commit must be an ancestor of HEAD with
+no change since to ``*.rs``, ``Cargo.*``, ``corpus/`` or ``web/`` (Markdown excluded); every way
+the contract can be broken; the parsing of ``family_costs --only scaling``'s rows for
+``--with-benches``; and the tool's category list against ADR-021 E.1's table."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+from helpers import REPO
+
+import baseline_check
+
+CATEGORY_ROWS = {
+    "explicit scheduling overhead": "a future 4.1 µs on one worker",
+    "context establishment": "`childCreate` 1.7 µs",
+    "ownership checks": "`Plain` +1 %",
+    "transaction tracking": "an empty transaction 0.98 µs",
+    "speculative bookkeeping": "a member 1.50 µs",
+    "conflict recovery": "a retry 0.12 µs",
+    "fallback progress": "not applicable: Level 0 disabled (A.2)",
+    "result and failure publication": "a future's result 2.35 µs",
+    "garbage collection": "0.35 ms of pause per MB live",
+}
+
+CHECK_ROWS = (
+    ("G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5)", "**10.17×**", "at least 8×"),
+    ("G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2)", "**7.86×**", "at least 7×"),
+    ("**the owner's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity",
+     "**8.40×** (window 16; 0.54× under window 0)", "at least 8×"),
+)
+
+
+def section(heading: str, commit_line: str | None = None, rows: dict[str, str] | None = None,
+            checks: tuple = CHECK_ROWS, fallback: str | None = None) -> str:
+    """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3)."""
+    rows = dict(CATEGORY_ROWS if rows is None else rows)
+    if fallback is not None:
+        rows["fallback progress"] = fallback
+    lines = [heading, "", "The pass's preamble.", ""]
+    if commit_line is not None:
+        lines += [commit_line, ""]
+    lines += ["### The categories at a glance", "", "| §34.4 category | program | this pass | last recorded |",
+              "|---|---|---|---|"]
+    for name, measured in rows.items():
+        if isinstance(measured, tuple):  # every cell after the first given
+            lines.append(f"| {name} | " + " | ".join(measured) + " |")
+            continue
+        program = "—" if name == "fallback progress" else "`a_bench`"
+        lines.append(f"| {name} | {program} | {measured} | — |")
+    lines += ["", "### The two ratified numbers and the owner's target", "",
+              "| check | measured | criterion | WS-F4.3 (cf05b81) |", "|---|---:|---:|---:|"]
+    for name, measured, criterion in checks:
+        lines.append(f"| {name} | {measured} | {criterion} | 1.00× |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def results(*sections: str) -> str:
+    return "\n".join(["# Bench results", "", "## Method", "", "Quiet machines.", "", *sections,
+                      "## Commands", "", "```", "## not a heading inside a fence", "```", ""])
+
+
+class Repository:
+    """A temporary git repository with a crate, a corpus, a web directory and RESULTS.md."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "baseline test")
+        self.write("Cargo.toml", "[workspace]\n")
+        self.write("crates/a/src/lib.rs", "pub fn a() {}\n")
+        self.write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n")
+        self.write("corpus/K/K.class.st", "Class { #name : #K }\n")
+        self.write("corpus/README.md", "the corpus\n")
+        self.write("web/app.js", "export {};\n")
+        self.write("RESULTS.md", "# Bench results\n")
+        self.commit("the measured tree")
+        self.measured = self.head()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD")
+
+    def check(self, text: str) -> baseline_check.Report:
+        self.write("RESULTS.md", text)
+        return baseline_check.check(self.root / "RESULTS.md", self.root)
+
+
+class BaselineCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Repository(Path(tmp.name))
+        self.short = self.repo.measured[:7]
+
+    def assert_passes(self, report: baseline_check.Report) -> None:
+        self.assertEqual(report.failures, [], "\n".join(report.lines))
+
+    def assert_fails(self, report: baseline_check.Report, *fragments: str) -> None:
+        self.assertTrue(report.failures, "\n".join(report.lines))
+        text = "\n".join(report.failures)
+        for fragment in fragments:
+            self.assertIn(fragment, text)
+
+    def test_a_complete_section_on_the_measured_tree_passes(self):
+        text = results(section("## ManyTalk 0.1: the §34.4 baseline", f"**Commit:** `{self.short}` (the release candidate)"))
+        report = self.repo.check(text)
+        self.assert_passes(report)
+        joined = "\n".join(report.lines)
+        self.assertIn("from its **Commit:** line", joined)
+        self.assertEqual(sum(1 for line in report.lines if line.startswith("category ")), 9)
+        self.assertEqual(sum(1 for line in report.lines if line.startswith("recorded check ")), 3)
+        self.assertIn("fallback progress: not applicable", joined)
+
+    def test_the_commit_may_stand_in_the_headings_parentheses(self):
+        report = self.repo.check(results(section(f"## The §34.4 baseline, pass 1 (M7.0 base {self.short})")))
+        self.assert_passes(report)
+        self.assertIn("from its heading", "\n".join(report.lines))
+
+    def test_a_section_without_a_commit_fails(self):
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline"))), "names no commit")
+        two = section("## The §34.4 baseline", f"**Commit:** `{self.short}`\n**Commit:** `{self.short}`")
+        self.assert_fails(self.repo.check(results(two)), "names 2 commits")
+
+    def test_the_last_section_is_the_one_checked(self):
+        old = section("## The §34.4 baseline, pass 1 (M7.0 base 0123456)")
+        new = section("## ManyTalk 0.1: the §34.4 baseline", f"**Commit:** `{self.short}`")
+        self.assert_passes(self.repo.check(results(old, new)))
+        self.assert_fails(self.repo.check(results(new, old)), "does not resolve")
+
+    def test_a_change_to_what_was_measured_asks_for_a_re_measure(self):
+        text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`"))
+        for rel, content in (("crates/a/src/lib.rs", "pub fn a() { }\n"), ("crates/a/Cargo.toml", "[package]\n"),
+                             ("Cargo.toml", "[workspace]\nmembers = []\n"), ("corpus/K/K.class.st", "Class { }\n"),
+                             ("web/app.js", "export const x = 1;\n")):
+            with self.subTest(changed=rel):
+                original = (self.repo.root / rel).read_text(encoding="utf-8")
+                self.repo.write(rel, content)
+                self.repo.commit(f"change {rel}")
+                self.assert_fails(self.repo.check(text), "re-measure", rel)
+                self.repo.write(rel, original)
+                self.repo.commit(f"restore {rel}")
+        # Markdown — RESULTS.md itself, the corpus's README — and other files do not count, and a
+        # commit restoring the measured content leaves nothing changed.
+        self.repo.write("corpus/README.md", "the corpus, documented\n")
+        self.repo.write("docs/notes.txt", "notes\n")
+        self.repo.commit("documents only")
+        self.assert_passes(self.repo.check(text))
+
+    def test_an_uncommitted_change_counts_too(self):
+        text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`"))
+        self.repo.write("crates/a/src/lib.rs", "pub fn changed() {}\n")
+        self.assert_fails(self.repo.check(text), "re-measure", "crates/a/src/lib.rs")
+
+    def test_a_commit_off_the_history_of_head_asks_for_a_re_measure(self):
+        self.repo.git("checkout", "-q", "-b", "side")
+        self.repo.write("docs/side.txt", "side\n")
+        self.repo.commit("a side commit")
+        side = self.repo.head()[:7]
+        self.repo.git("checkout", "-q", "main")
+        report = self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{side}`")))
+        self.assert_fails(report, "not an ancestor of HEAD", "re-measure")
+
+    def test_every_category_needs_a_row_that_is_not_empty(self):
+        for name in baseline_check.CATEGORIES:
+            with self.subTest(missing=name):
+                rows = {k: v for k, v in CATEGORY_ROWS.items() if k != name}
+                text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", rows=rows))
+                self.assert_fails(self.repo.check(text), f"category {name}: no row")
+        for empty in (("—", "—", "—"), ("", " ", "-"), ("–", "−", "")):
+            with self.subTest(empty=empty):
+                rows = dict(CATEGORY_ROWS, **{"garbage collection": empty})
+                text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", rows=rows))
+                report = self.repo.check(text)
+                self.assertIn("category garbage collection: the row is empty", report.failures)
+        for placeholder in ("PENDING", "TODO", "TBD"):
+            with self.subTest(placeholder=placeholder):
+                rows = dict(CATEGORY_ROWS, **{"ownership checks": f"{placeholder}: measured later"})
+                text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", rows=rows))
+                self.assert_fails(self.repo.check(text), f"ownership checks: the row holds a placeholder ({placeholder})")
+
+    def test_fallback_progress_says_not_applicable(self):
+        text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", fallback="0.1 µs"))
+        self.assert_fails(self.repo.check(text), "fallback progress: the row does not say")
+
+    def test_a_category_may_carry_e1s_whole_name(self):
+        rows = {("transaction tracking: rollback coverage of owner-only storage; conflict detection on shared storage (§3.4.1)"
+                 if k == "transaction tracking" else f"**{k}**" if k == "garbage collection" else k): v
+                for k, v in CATEGORY_ROWS.items()}
+        self.assert_passes(self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", rows=rows))))
+
+    def test_the_checks_hold_their_criteria(self):
+        commit = f"**Commit:** `{self.short}`"
+        under = (CHECK_ROWS[0], ("G.5's 100 µs bodies inside one transaction on 15 workers", "6.90×", "at least 7×"), CHECK_ROWS[2])
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=under))),
+                          "Q.2's 100 µs bodies inside one transaction", "6.90× is under 7×")
+        target = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "**1.79×**", "at least 8×"))
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=target))),
+                          "the owner's target", "1.79× is under 8×")
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=CHECK_ROWS[1:]))),
+                          "G.5's 10 µs bodies outside a transaction", "no row")
+        # The micro sign and the Greek mu alike; 100 µs is never 10 µs.
+        greek = tuple((n.replace("µ", "μ"), m, c) for n, m, c in CHECK_ROWS)
+        self.assert_passes(self.repo.check(results(section("## The §34.4 baseline", commit, checks=greek))))
+
+    def test_no_section_fails(self):
+        report = self.repo.check(results())
+        self.assert_fails(report, "no level-2 section")
+
+    def test_a_heading_inside_a_fence_is_not_a_section(self):
+        fenced = "```\n" + section("## The §34.4 baseline", f"**Commit:** `{self.short}`") + "\n```\n"
+        self.assert_fails(self.repo.check(results(fenced)), "no level-2 section")
+
+    def test_the_command_line(self):
+        self.repo.write("RESULTS.md", results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
+        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+                         "--repo", str(self.repo.root)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("every check holds", out)
+        self.repo.write("crates/a/src/lib.rs", "pub fn changed() {}\n")
+        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+                         "--repo", str(self.repo.root)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("re-measure the baseline on this tree", out)
+        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), "--help"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("--with-benches", out)
+
+
+BENCH_OUTPUT = textwrap.dedent("""
+    # ADR-020 Q: closed child transactions
+
+    ## scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`
+
+    | body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |
+    |---|---:|---|---:|---:|---:|---:|
+    | 10 µs | 1 | outside a transaction (M4) | 1027.0 | 1091.0 | 0.94× | 0.61 |
+    | 10 µs | 15 | outside a transaction (M4) | 1027.0 | 101.0 | 10.17× | - |
+    | 10 µs | 15 | inside, window 0 | 1027.0 | 1902.0 | 0.54× | - |
+    | 10 µs | 15 | inside, window 16 | 1027.0 | 573.0 | 1.79× | - |
+    | 100 µs | 15 | outside a transaction (M4) | 1013.0 | 84.0 | 12.06× | - |
+    | 100 µs | 15 | inside, window 0 | 1013.0 | 400.0 | 2.53× | - |
+    | 100 µs | 15 | inside, window 16 | 1013.0 | 129.0 | 7.86× | - |
+
+    _scaling (Q.1, Q.2): CPU usage (user + sys) 4.2 % before, 6.2 % after; load 3.10 before, 3.40 after; 300.0 s — **marked: CPU usage 5 % or more, repeat**_
+    """)
+
+
+class BenchOutputTests(unittest.TestCase):
+    def test_the_bench_rows_on_15_workers_give_the_three_checks(self):
+        report = baseline_check.Report()
+        baseline_check.parse_bench(BENCH_OUTPUT, report)
+        joined = "\n".join(report.lines)
+        self.assertIn("bench check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 G.5, ratified): 10.17× passes", joined)
+        self.assertIn("bench check Q.2's 100 µs bodies inside one transaction (at least 7× on 15 workers, ADR-020 Q.2, ratified): 7.86× passes", joined)
+        self.assertEqual(len(report.failures), 1, joined)
+        self.assertIn("the owner's target", report.failures[0])
+        self.assertIn("1.79× is under 8×", report.failures[0])
+        self.assertIn("the bench marked the run", joined)
+
+    def test_the_measuring_lock_is_taken_with_the_pid_and_released(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "MEASURING"
+            report = baseline_check.Report()
+            self.assertTrue(baseline_check.take_lock(lock, time.monotonic() + 5, report))
+            self.assertEqual(lock.read_text().strip(), str(os.getpid()))
+            # Held: a second taker waits (polling every 2 s) and gives up at its deadline.
+            self.assertFalse(baseline_check.take_lock(lock, time.monotonic() + 1, report))
+            baseline_check.release_lock(lock)
+            self.assertFalse(lock.exists())
+            # Another measurer's lock is never removed.
+            lock.write_text("1\n")
+            baseline_check.release_lock(lock)
+            self.assertTrue(lock.exists())
+
+    def test_a_missing_row_fails(self):
+        report = baseline_check.Report()
+        baseline_check.parse_bench("\n".join(line for line in BENCH_OUTPUT.splitlines() if "| 100 µs | 15 |" not in line), report)
+        self.assertTrue(any("printed no row for 100 µs on 15 workers" in f for f in report.failures), report.lines)
+
+
+class ContractTests(unittest.TestCase):
+    def test_the_categories_are_e1s(self):
+        text = (REPO / "docs" / "adr" / "ADR-021-m7-first-outcome.md").read_text(encoding="utf-8")
+        start = text.index("**E.1 The categories and their programs.**")
+        rows = re.findall(r"^\| ([^|]+?) \|", text[start:text.index("**E.2", start)], re.MULTILINE)
+        names = [baseline_check.normalise(r) for r in rows if not r.startswith(("§34.4 category", "---"))]
+        self.assertEqual(len(names), len(baseline_check.CATEGORIES))
+        for name, category in zip(names, baseline_check.CATEGORIES):
+            self.assertTrue(name.startswith(category), (name, category))
+
+    def test_the_criteria_are_the_ratified_numbers_and_the_owners_target(self):
+        self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 8.0])
+
+
+def run(argv: list[str]) -> tuple[int, str]:
+    result = subprocess.run(argv, capture_output=True, text=True)
+    return result.returncode, result.stdout + result.stderr
+
+
+if __name__ == "__main__":
+    unittest.main()

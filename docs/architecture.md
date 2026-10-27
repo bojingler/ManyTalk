@@ -1324,7 +1324,7 @@ that may be lost but never leaves a bucket inconsistent, deferred to the commit 
 transaction (K.2).
 
 *Class definition, the classifier and new versions (ADR-021 C.3–C.6, C.8; slice WS-C8.2,
-2026-10-26).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
+2026-10-27).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
 package — one of the registry's, never the kernel's —, the Tonel header text, the comment, the
 methods, `newVersion`) is read by `Kernel-Compiler`'s `ClassDefinitionReader`; every method is
 compiled first against the definition — `ScopeAnalyser forDefinition:superclass:meta:` gives the

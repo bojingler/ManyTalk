@@ -527,7 +527,7 @@ reads the privilege.
 `PackageManager`'s use of the sequence is WS-C8.2's; it does not send `initializeDeclaredBindings`
 to a run-time class.
 
-*Built in slice WS-C8.2 (2026-10-26; ADR-021 "Implementation notes of slice C8.2"):* §5's third
+*Built in slice WS-C8.2 (2026-10-27; ADR-021 "Implementation notes of slice C8.2"):* §5's third
 service is complete for 0.1 — `PackageManager` defines classes of every kind at run time, classifies
 a proposed header (C.4), applies the ordinary header changes in place, makes new versions and
 removes classes, beside the method and package changes of WS-C8.1 —, and §3's "re-running a

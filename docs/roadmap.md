@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 and WS-C8.2 (2026-10-26) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2 and WS-C8.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1493,7 +1493,29 @@ K.2's order (4 of 12 runs passed before, 18 of 18 after). 1536 SUnit tests (1492
 skipped) under each executor — main's 1524 plus 12 `ToolSessionTest` tests —, all 1536 passing in
 the fault-injection build (ADR-021 "Implementation notes of slice E8.3").
 
-Round 2, WS-C8.2 (2026-10-26): class definition, the classifier and new versions in `PackageManager`
+Slice WS-D7.2 (2026-10-27), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3, E.6,
+I, A.2): `scripts/release-gate.sh` runs all ten steps with their real commands — the whole-corpus
+fixpoint without its guard; the browser checks through `tools/browser_legs.py`, every leg of
+`tools/browser_check.py` but the cut `--cancel`, each against a throw-away server of its own, the
+session token kept out of every log and each leg judged by its summary, a leg the check does not
+offer "not built yet"; the baseline through `tools/baseline_check.py`, whose contract for
+`RESULTS.md`'s §34.4 section (the last section naming the baseline, its commit an ancestor of `HEAD`
+with nothing measured changed since, every category of E.1 filled, the two ratified numbers and the
+owner's target as checks) P1.1 and P1.3 write to, `--with-benches` rerunning the regression rows
+under the measuring lock; the clean-machine quickstart through `scripts/quickstart-check.sh`,
+README.md's block run line by line in a fresh clone with the developer's cargo home read-only and
+offline, the serve line's round trips over a standard-library WebSocket client; the archive through
+`scripts/package.sh --no-build`. F-34.3-187 gains M7's declaration route (a run-time exception
+class's schema validated completely before the class exists, refused inside a transaction,
+immutable afterwards) and F-34.3-186 its layout-change leg over `PackageManager`'s new versions,
+skipping until WS-C8.2; the stage-6 soak selects C8.1's three suites; the statement states
+`fileWrite` under `--sources-dir` as a fact. 1539 SUnit tests (1493 passing, 46 skipped) under each
+executor, main's 1536 plus the three legs. The gate's rehearsal over 100 seeds (23 minutes) passed
+every step but the three the round's state fails: `--edit`'s class-header half (WS-E8.2), the
+baseline (P1.1, P1.3) and the CHANGELOG's `## [0.1.0]` (round 3) (ADR-021's "Implementation notes
+of slice D7.2").
+
+Round 2, WS-C8.2 (2026-10-27): class definition, the classifier and new versions in `PackageManager`
 (ADR-021 C.2–C.6, C.8, F.3, F.5, F.6) — the one writer now applies `ClassSave`, `ClassUpdate` and
 `ClassRemoval` over A11.1's primitives. A class of any kind — identity, value, abstract value,
 exception — is defined into a package of the registry (never a kernel package): every method

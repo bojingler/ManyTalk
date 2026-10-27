@@ -4669,7 +4669,265 @@ at once on `--port 0` with DevTools ports 9347 and 9348), each stopped by its pi
   paths)"* (`mt-inspector.js` is the ninth). `docs/development.md`'s `browser_check.py` row names
   `--edit` (E8.1) and `--inspect` (this slice) beside the other legs.
 
-## Implementation notes of slice C8.2 (class definition, the classifier, new versions, `lint`'s comment checks, 2026-10-26)
+## Implementation notes of slice D7.2 (WS-D7, round 2, 2026-10-27)
+
+Slice WS-D7.2 (K "WS-D7", D7.2; J.1, G.5 as amended, E.1, E.3, E.6, I, A.2; the brief
+`plans/m7/ws-d7.2-brief.md`) on main 1919179 (round 1 merged, `shared_cells`' clock race fixed),
+with main 2fbb428 (slice WS-E8.3, the inspector and `--inspect`) merged before its final
+verification. The release gate is complete: every step runs its command, none is a stub, and a
+step that cannot pass yet fails for a named reason. What landed, and where:
+
+- **`scripts/release-gate.sh`** (J.1): step 2 runs `manytalk verify corpus DIR/kernel.mtimage
+  --fixpoint --parallel` without D7.1's `help verify` guard (B6.3's hand-over); step 4 runs
+  `python3 tools/browser_legs.py --manytalk … --image DIR/kernel.mtimage --out DIR/browser
+  --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect` under 600 s
+  and 600 s per leg (`--no-browser` skips it); step 5 `python3 tools/baseline_check.py
+  crates/mt-conformance/benches/RESULTS.md` under 120 s, with `--with-benches` the regression rows
+  under 3600 s; step 6 `scripts/quickstart-check.sh` under 1800 s; step 9 `scripts/package.sh --out
+  DIR/package --no-build` under 1800 s, the archive's smoke test being the script's own (H1.1's
+  hand-over; D7.1's unpacking shell is gone). Every step's log has its `token=…` redacted once the
+  step has ended; the summary repeats the lines of a step's log that say why (`summary_re`: the test
+  counts, the ingestion gates, the fixpoint's differences, the browser legs' verdicts, the
+  baseline's commit, rows and checks, the quickstart's lines, the archive's size and digest).
+  `--dry-run` lists the ten steps in fourteen lines, each with its command and limit, and names a
+  browser leg `browser_check.py` does not offer.
+- **`tools/browser_legs.py`** (new; step 4's driver): every leg against a throw-away server of its
+  own — the release binary over the gate's fresh image, `serve --port 0` with a pipe as standard
+  input, in a process group of its own —, its URL read from the `serving` line and handed to
+  `tools/browser_check.py` as its argument without being printed (`<the URL, not shown>` in the
+  log), `MT_DEVTOOLS_PORT` passed through, each leg in a process group of its own under its limit,
+  its output and its server's standard error (`serve-<leg>.err`) shown with every `token=…` and the
+  token itself redacted, its JSON summary saved redacted as `DIR/browser/<leg>.json`, its verdict
+  read from the summary (the default leg: connected before and after, the Browser first, `3 + 4` →
+  7 with the transcript's text, the click → 42, `1 / 0` an error, `actors.ok`, the system browser's
+  definition, heading and source; a flagged leg: its section's `ok` true and, where reported,
+  `complete` true; every leg: no `error`, no console problem); a flag the check's `main` does not
+  offer is "not built yet" and fails; after its leg each server gets a `stop` line, then its
+  process group; a TERM to the driver stops the running leg and its server first. `--offered`
+  lists the check's flags.
+- **`tools/baseline_check.py`** (new; step 5) and its contract (`docs/conformance.md` "The baseline
+  check", sent to the coordinator for P1.1 while it was writing; P1.1's section fits it through the
+  heading's commit): the last level-2 section naming the §34.4 baseline; its commit in a
+  `**Commit:**` line before its first `###` or as the one hex word in the heading's parentheses
+  (`(M7.0 base 4ff745d)`), an ancestor of `HEAD` with no change since to `**/*.rs`, `**/Cargo.*`,
+  `corpus/` or `web/` against the working tree, Markdown excluded, else "re-measure"; a `§34.4
+  category` table with a row per category of E.1, none empty or holding `PENDING`/`TODO`/`TBD`,
+  fallback progress "not applicable"; a `check` table with a `measured` column carrying the two
+  ratified numbers (≥ 8×, ≥ 7×) and the owner's target (≥ 8×), each reported as a check.
+  `--with-benches` rebuilds the release binary and runs `family_costs -- --runs 3 --only scaling` on
+  a quiet machine (below 5 %, waited for up to 1800 s) under the measuring lock (`--lock` or
+  `$MT_MEASURING_LOCK`; waited for, created with its pid, removed, also on a TERM), the 15-worker
+  rows checked against the same criteria; `--bench-output` reads a saved run. On P1.1's draft
+  (`worktree-agent-a6f1cf3521c270865`, read-only) the tool finds the section, every category filled,
+  fallback progress not applicable, the ratified numbers passing (10.17×, 7.86×) and fails as it
+  should: the commit 4ff745d with every measured file changed since (re-measure) and the owner's
+  target at 1.79×; over P1.1's saved scaling output it reads the same three numbers.
+- **`scripts/quickstart-check.sh`** (new; step 6) with **`tools/quickstart_check.py`** (new; the
+  block's reading and running): a fresh clone (`mktemp` under `$TMPDIR`, `git clone`, `git checkout
+  --detach` at `HEAD` by default; `--repo`, `--commit`), a clone with a `target/` refused; `rustup`,
+  `cargo`, `python3`, `git` asserted, `rustc --version` and `cargo --version` recorded; the
+  developer's `CARGO_HOME` under `CARGO_NET_OFFLINE=true` and
+  `CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never`, checked afterwards for nothing new under
+  `registry/cache`, `registry/src` and `git/`; `CARGO_TARGET_DIR` the clone's fresh `target/`;
+  `MANYTALK_IMAGE` and `RUSTFLAGS` unset; the one `sh` block under `## Quickstart` line by line
+  through `bash -c` in a process group of its own, 600 s for the build and 60 s for every other
+  line, every exit status 0; the serve line with `--port 0` and a pipe, one `code.source` (`Integer
+  >> +`) and one `eval.evaluate` (`3 + 4` → 7) over a standard-library WebSocket client (the
+  handshake's accept checked, masked frames, events skipped), a `stop` line and exit status 0, the
+  token never printed and its appearance in the server's later output a failure. `--warm` runs the
+  block in the checkout itself; `--fresh-cargo-home` is G.5's online alternative; `--keep` keeps the
+  scratch directory.
+- **The legs (I).** F-34.3-187: `ConformanceTransactionExportTest >>
+  testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists` (the row's second test; its M5 test
+  stands): seven invalid schemas of a run-time exception class (a field that is no instance
+  variable, an unaccounted instance variable, an unknown kind, `signalContext` as payload, a field
+  both declared and omitted, an unknown key, a schema on an identity class) each
+  `InvalidDeclaration` with no class bound, `Error subclasses` and the epoch unchanged; the
+  declaration inside `Transaction atomic:` `TransactionEffectError` with nothing changed; the valid
+  declaration's schema — `ExceptionEscapeSchema for:` the class, typed, read-only — immutable
+  afterwards (`instVarAt:put:` `ImmutableError`, `primUpdate:` refusing `#escapeSchema`, the
+  descriptor and its version the same) and governing the export: a failure of the class, its `code`
+  set, crosses a transaction's abort boundary typed and comes back a fresh instance of the class
+  with its code and text. F-34.3-186: `ConformanceSchemasTest >>
+  testALayoutChangeIsRoutedToANewClassAndDescriptor` (a value class defined through `PackageManager
+  apply:` of a `ClassSave`; a field added to `#fields` refused as an ordinary header change, a
+  `ClassUpdate`, `#refused` naming `#fields`, nothing changed; applied as a `ClassSave` with
+  `newVersion: true`, a new class with a fresh descriptor and domain bound to the name, the old
+  value keeping its class, descriptor, domain and hash) and `ValueEvolutionTest >>
+  testAnEqualityRevisionThroughThePackageManagerIsANewVersion` (an `#equalityKey` revision as a new
+  version: equality by the new key in the new domain, none across); each defines a fresh name,
+  removes the class through the manager (`ClassRemoval`) afterwards, and skips, naming WS-C8.2,
+  while the manager answers `unavailable`. The rows keep their stages and statuses;
+  `conformance_sync.py --sync` linked the three tests (F-34.3-186: 3 tests, F-34.3-187: 2); the two
+  plan entries' ambiguities (F-34.3-187 settled, so no stage-5 entry is left open —
+  `test_stage_plan.py` says so now), the stage plans' ambiguity lists and the packages' and classes'
+  comments say so.
+- **The soak** (`scripts/stage6-gate.sh`'s `soak_filters`): `SharedCacheTest` (9), `WriteOnceTest`
+  (10), `PackageManagerTest` (12), C8.1's hand-over; the comments' counts (`ToolSessionTest`'s other
+  tests outside); `test_stage6_gate.py` holds the three as `M7_SUITES`.
+- **The statement (A.2; D37, question 9)**: the native row states `fileWrite` under
+  `--sources-dir` as a fact — the opt-in grant of one directory to `manytalk serve`, into which the
+  browser's edits write the Tonel files of the loaded packages and nothing else — in
+  `docs/conformance.md`, `StagedConformance`'s comment and `StagedConformanceTest`'s (no test reads
+  the text).
+- **Tests**: `tools/tests/test_release_gate.py` (rewritten, 13 tests: every step's command and
+  limit in the dry run, `--with-benches`, `--no-browser`, `--no-build`, no stub or guard left, the
+  redaction of a step's log, the summary's filter over the lines each step's tool prints, and step
+  4's driver against a stand-in server and a stand-in browser check that print the URL — neither
+  URL nor token in the output, the saved summaries or the servers' logs, a server per leg —, the
+  verdicts, the summary's parsing, the offered flags), `test_baseline_check.py` (19: the contract
+  over fixtures in a temporary git repository, a saved scaling section, the measuring lock, the
+  categories against E.1's table), `test_quickstart_check.py` (17: the block's extraction and
+  refusals, the serve line's detection and `--port 0`, the redaction, a line's limit with its
+  process group, the interaction against a stand-in WebSocket server — the round trips, a wrong
+  answer, a leaked token, a server that does not stop, a program that does not exist —, the
+  script's help and conditions), `test_stage6_gate.py` (M7's suites), `test_stage_plan.py` (no
+  stage-5 ambiguity left open).
+
+**Departures from J.1, G.5 and E.3, decided conservatively:**
+
+1. *Step 4 has a driver of its own*, `tools/browser_legs.py`: J.1 names `browser_check.py` alone,
+   but its exit status says nothing about the checks (its summary does), the token must stay out of
+   every log, and a server with a pipe as standard input wants a coprocess macOS's bash 3.2 lacks.
+2. *Every leg gets a throw-away server of its own* (the brief: one server for every leg, stopped
+   after them): `--actor-cycle` leaves two actors deadlocked, `--regions` a shared region bound to a
+   global and `--inspect` (WS-E8.3) a keeper actor, each for its server's lifetime, so a leg against
+   a server of its own meets nothing another left and no verdict depends on the order of the legs —
+   a few tenths of a second per leg. Each server gets a `stop` line first and its process group a
+   TERM and a KILL after 10 s; how each ended is in the log, not a verdict.
+3. *A leg's `complete: false` fails it* (and so does a console problem): `--edit` reports its
+   class-header half as E8.2's (`edit.complete` false), so step 4 fails on it until E8.2 merges —
+   the gate stays honest where the brief named only `--inspect`, which runs since the merge of
+   2fbb428.
+4. *Step 5 checks the recorded numbers without `--with-benches`*: E.6 makes the two regression
+   numbers part of what 0.1 publishes and D37's question 3 has P1.3's baseline carry the owner's
+   target as a check, so the section's `check` table is part of the contract and a number under its
+   criterion fails the step — today the target (1.79× in P1.1's pass) until A11.2 and P1.3.
+5. *"No change since" is judged against the working tree*, uncommitted changes included, and the
+   benches' own `.rs` files count (J.1's `*.rs`): P1.3's pass names the release candidate itself.
+6. *`--with-benches` rebuilds `target/release/manytalk` first* (the bench drives it), waits up to
+   1800 s for a quiet machine and the lock, and reports a run the bench marked rather than failing
+   it; its numbers decide. It was not run here: its parse was checked over P1.1's saved output, its
+   lock by a unit test, and a measurement of this slice's own would have taken the machine from
+   P1.1.
+7. *The read-only `CARGO_HOME`* (G.5 as amended) is checked as "nothing downloaded or unpacked":
+   cargo may update its own bookkeeping there (the global cache tracker); automatic cache cleaning
+   is switched off for the run so nothing of the developer's cache is deleted.
+8. *`--warm` clones nothing*: it runs the block in the checkout, reusing its `target/` and writing
+   its `build/kernel.mtimage`. A clone pointed at the checkout's `target/` would rebuild every crate
+   (cargo's fingerprints carry the source path) and replace the checkout's
+   `target/release/manytalk`.
+9. *Every line runs through `bash -c`*, as a user's shell runs it; comment-only lines run nothing, a
+   continued line is refused, and the block must hold exactly one serve line, its last.
+10. *The serve leg checks shapes, not texts*: `code.source` must answer a source beginning `+ `,
+    `eval.evaluate` the print string `7`; the server's other output is shown redacted.
+11. *Limits J.1 does not name*: step 4 600 s plus 600 s per leg, step 5 120 s (3600 s with
+    `--with-benches`), step 6 1800 s.
+12. *F-34.3-186's legs over fresh classes*: a value class each test defines through the manager and
+    removes afterwards, not `ConformanceVersioned`, whose rebinding the other tests of the class
+    restore by hand; the Schemas leg changes `#fields` and first shows the change refused as an
+    ordinary header change (a `ClassUpdate`, C.4) — "rejected or routed" —, the ValueEvolution leg
+    `#equalityKey`.
+13. *F-34.3-187's leg is a second test* of the row (I: "the row's existing refusals stay").
+
+**Verification** (on the tree merged with main 2fbb428 — slice WS-E8.3 — before the final runs, the
+slice's release, fault-injection and debug binaries; the runs before the merge, on main 1919179, are
+named as such; the machine shared with other slices' runs, so no time here is a measurement). **1539
+SUnit tests, 1493 passing and 46 skipped, under each executor** (25.7 s and 26.3 s) — main's 1536
+(1492, 44) plus exactly the three legs: `ConformanceTransactionExportTest >>
+testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists` passing, `ConformanceSchemasTest >>
+testALayoutChangeIsRoutedToANewClassAndDescriptor` and `ValueEvolutionTest >>
+testAnEqualityRevisionThroughThePackageManagerIsANewVersion` skipping for WS-C8.2 —; compared test
+by test with main's image under the same binary, no other outcome changed, and the two executors
+agree test by test; **the fault-injection build passes 1537 with those two skips under each
+executor**. Before the merge the same held over main 1919179: 1527 (1481, 46) against 1524 (1480,
+44), the fault-injection build 1525 and the two skips. The legs over parallel seeds 1..100 and
+reference seeds 1..20 and under `MANYTALK_GC_STRESS=17` in the debug build under both executors (the
+parallel one with `--timeout 120`), before and after the merge: F-34.3-187's passing every time, the
+two others skipping. Against WS-C8.2's committed work in progress (3a9d7c5, exported read-only and
+built in a scratch directory with these three test files laid over it) all three pass: seed 1,
+parallel seeds 1..100 (2.5 s), reference seeds 1..20, and GC stress 17 in its debug build under both
+executors (12 s each); reading that manager first moved the Schemas leg's rejection from a
+`ClassSave` without `newVersion` (which WS-C8.2 refuses naming `#name`: a class of that name exists)
+to a `ClassUpdate`, C.4's ordinary header change, refused with the classification's `#fields`.
+`scripts/check.sh` green (the gate's step 7 below) with 217 tool tests on the merged tree (main's
+174 plus 19, 17 and 7 of `test_baseline_check.py`, `test_quickstart_check.py` and
+`test_release_gate.py`, `test_stage_plan.py`'s changed); `conformance_sync.py --check`,
+`spec_matrix.py --check` and every stage plan's check green, 286 of 307 rows linked.
+`baseline_check.py` over P1.1's draft (above) and over P1.1's saved scaling output
+(`--bench-output`: 10.17× and 7.86× passing, 1.79× under 8×) parses the real formats. **The
+quickstart check** (before the merge): on a fresh clone of the branch's head (52915e6) every line
+passed — the cold build 8.5 s, `manytalk build` 0.2 s, `run` twice 0.0 s, `inspect` 0.5 s, `verify`
+0.2 s, `test` 26.5 s and `test --parallel` 26.5 s, the serve line's round trips and its stop with
+status 0, nothing downloaded or unpacked into the developer's `CARGO_HOME`, 63 s in all —, and
+`--warm` passed the same way in 54 s (the build 0.3 s); after the merge the gate's step 6 below. The
+browser legs on main 1919179 against a shared throw-away server: the default, `--two-tabs`,
+`--actor-cycle` and `--regions` passed, `--attempts` failed once on its family check (E8.3's fix
+since) and passed in the first rehearsal, `--edit` failed on its `complete` (E8.2's half) and
+`--inspect` as not built yet; every server stopped by its `stop` line with status 0; no log, summary
+or server output held a token. `scripts/release-gate.sh --dry-run` lists the ten steps in fourteen
+lines and creates nothing. A first rehearsal over 100 seeds on main 1919179 ran with one server for
+every leg; its summary showed step 5's "1 problem" without the line that names it and step 9's lines
+that merely mention the CHANGELOG, which `summary_re` and its test now fix.
+
+**The rehearsal** (K's table: "the gate complete over 100 seeds as a rehearsal"):
+`MT_DEVTOOLS_PORT=9346 TMPDIR=<scratch> scripts/release-gate.sh --seeds 100 --out <scratch>` on the
+slice's final tree (bf6f69f, main 2fbb428 merged), on a machine other slices' runs and macOS's media
+analysis kept busy, 1399 s in all, exit status 1 for the three failures the round's state predicts;
+every other step passed. Wall times and peak resident sizes as the gate's summary gives them:
+
+| Step | Status | Wall time | Peak resident size | What it said |
+|---|---|---:|---:|---|
+| 0 `build-release`, `build-fi` | passed | 0 s each | 35 MB | up to date |
+| 0 `image` | passed | 0 s | 125 MB | a fresh image from `corpus/` |
+| 1 `stage6-gate` | passed | 560 s | 66.5 GB | a dry run at 100 seeds, every step green: the reference run (1539 tests, 1493 passing, 46 skipped; 25 s), the fault-injection rows (27), the Rust rows (69 s, 16.9 GB), the soak (927 tests, 881 passing, the 44 injection tests and the two F-34.3-186 legs skipped, over parallel seeds 1..100 in 232 s), the fault-injection soak (234 in 26 s), the Rust rows' soak (106 s), the exit tests (31 s, 66.5 GB), the model check (19 s), the interleavings (152 over reference seeds 1..300 in 49 s), the five plans, the sync; stage gate 5 all 236 rows, stage gate 6 all 286, both soak gates with the two skips |
+| 2 `fixpoint` | passed | 24 s | 220 MB | 6008 methods, 6752 blocks, 0 differences |
+| 3 `statement-reference`, `-parallel`, `-matrix` | passed | 0 s each | 38, 39, 22 MB | the ten statement tests under each executor; 307 requirements consistent |
+| 4 `browser-checks` | **failed** | 69 s | 276 MB | 6 of 7 legs passed — the default, `--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`, `--inspect` —; `--edit`: `edit.complete` false, the class-header half being WS-E8.2's (expected until it merges); 7 servers, each stopped by its `stop` line with status 0 |
+| 5 `baseline` | **failed** | 0 s | 22 MB | `RESULTS.md` has no §34.4 baseline section yet (expected: P1.1's pass brings one, which then says "re-measure" and the owner's target under 8× until P1.3 measures the release candidate after A11.2) |
+| 6 `quickstart` | passed | 61 s | 666 MB | a fresh clone of bf6f69f: the cold build 7.5 s, `test` 25.9 s and `test --parallel` 26.2 s, every line 0, the serve line's round trips and its stop |
+| 7 `check` | passed | 683 s | 66.9 GB | all gates passed, 217 tool tests |
+| 8 `version` | **failed** | 0 s | 5 MB | the version line matches 0.1.0 with its three format versions; `CHANGELOG.md` has no `## [0.1.0]` (expected until round 3, G.6) |
+| 9 `package` | passed | 2 s | 125 MB | `manytalk-0.1.0-macos-arm64.tar.gz`, 7 506 530 bytes, SHA-256 `f64b7ff3…`, its smoke test passed |
+
+No log of the run, no saved summary and no server output held a session token (`token=` followed by
+anything but the redaction mark appears nowhere under the output directory), and no server or
+browser of the run was left running. The first rehearsal, on main 1919179 before the merge (1402 s),
+gave the same table but for step 4's 5 of 7 legs — `--inspect` not built yet there —, the stage-6
+gate in 602 s and `check.sh` in 649 s.
+
+**For round 3, P1.3, H1.2 and the integrator:**
+
+- *P1.3*: the baseline section is the file's last level-2 section naming the §34.4 baseline; give it
+  a `**Commit:**` line naming the release candidate itself (any later `.rs`, `Cargo.*`, `corpus/` or
+  `web/` change makes step 5 say "re-measure"); keep P1.1's category table and its `check` table
+  with the three rows; no `PENDING`, `TODO` or `TBD` left. `baseline_check.py --with-benches` with
+  `MT_MEASURING_LOCK` set reruns the regression rows under the lock.
+- *Round 3 and the integrator*: `scripts/release-gate.sh --seeds 1000` on the release candidate with
+  Chrome installed and `MT_DEVTOOLS_PORT` free (the owner's machine), `TMPDIR` where the
+  quickstart's clone may go; step 4 fails until E8.2 completes `--edit`, step 5 until P1.3 measures
+  the candidate with the target met, step 8 until the CHANGELOG's `## [0.1.0]`. The quickstart's
+  `test` lines take about 26 s each against G.5's 60 s per line: a loaded machine can pass the
+  limit, which says the machine, not the README. `--fresh-cargo-home` could not be verified from
+  this session — cargo's index fetch (`index.crates.io`) found no network ("transfer too slow … 0
+  bytes", three retries) — and its failure surfaced a defect, now fixed: a serve line whose program
+  the failed build never made raised instead of failing the line.
+- *H1.2*: `docs/development.md`'s rows and `CONTRIBUTING.md`'s release step 1 (in this slice's
+  report); the README's Quickstart keeps one `sh` block under its heading, every line with its
+  trailing comment, the serve line last; `--warm` checks an uncommitted README edit.
+- *WS-C8.2*: the F-34.3-186 legs take a `ClassSave` with a Tonel header and no methods to define a
+  value class into its package and bind its name; a `ClassUpdate` of that header with a field added
+  to be refused with the tag `refused` and `#fields` among its `properties`, nothing changed; a
+  `ClassSave` with `newVersion: true` to rebind the name to a new class; `ClassRemoval className:`
+  to unbind it. Over C8.2's committed work in progress (3a9d7c5, exported read-only and built in a
+  scratch directory with these three test files laid over it) all three legs pass — seed 1,
+  parallel seeds 1..100, reference seeds 1..20, `MANYTALK_GC_STRESS=17` in its debug build under
+  both executors —; K's "F-34.3-186's leg with WS-D7" is the merge's check that they still do.
+- *WS-E8.4*: `StagedConformanceTest >> testToolsReachNoOtherProcessContext`'s
+  `server.cancelConnection` part is yours to replace (E8.3's note); the native row's `fileWrite`
+  sentence is the statement's text (D37, question 9) and no test reads it.
+
+## Implementation notes of slice C8.2 (class definition, the classifier, new versions, `lint`'s comment checks, 2026-10-27)
 
 Slice WS-C8.2 (K "WS-C8", round 2; C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
 §19.11.12; ADR-014 §3, §5; the brief `plans/m7/ws-c8.2-brief.md`) on main 1919179 (round 1 merged).

@@ -3439,7 +3439,7 @@ and the soak takes it. The collection baseline's counters of E.1 (`Heap::collect
 pause, the live words and the roots visited by the last collection) serve `RuntimeDiagnostics
 collections`; the peak-following roots stay A11.2's.
 
-*Built in slice WS-C8.2 (2026-10-26; ADR-021 "Implementation notes of slice C8.2"):* the
+*Built in slice WS-C8.2 (2026-10-27; ADR-021 "Implementation notes of slice C8.2"):* the
 structured-op lock groups **a class definition** as the implementation notes foresaw ("a change
 made of several primitives, such as a class definition"): in one `PackageManager` turn the methods
 are compiled, `classDefine` defines the class, the methods are installed, the class-side
