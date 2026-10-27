@@ -257,6 +257,37 @@ impl SharedTables {
         self.read().is_shared_region(region)
     }
 
+    /// Opens a worker's batch of `n` reserved subdivision records (ADR-021 E.4 f;
+    /// [`crate::batch`]), closing `previous`, the worker's used-up one: the slots are allocated
+    /// before the write lock is taken, under which [`AuthorityTables::open_batch`] reserves their
+    /// tags — once per batch, where every allocating child took the lock before. `None` when the
+    /// budget has no tag to spare beside the credits held.
+    pub fn open_batch(
+        &self,
+        previous: Option<Arc<crate::SubdivisionBatch>>,
+        n: u32,
+    ) -> Option<Arc<crate::SubdivisionBatch>> {
+        let slots = crate::batch::SubdivisionBatch::slots(n);
+        self.write().open_batch(previous, slots)
+    }
+
+    /// Moves the record of `sub` out of its worker's batch into the map, its holder living on
+    /// (ADR-021 E.4 f; [`AuthorityTables::promote_default`]): under the write lock, only when a
+    /// batch holds it — the read lock tells — so a record of the map costs no write lock.
+    pub fn promote_default(&self, sub: SubdivisionId) -> bool {
+        if !self.read().is_batched(sub) {
+            return false;
+        }
+        self.write().promote_default(sub)
+    }
+
+    /// Closes the workers' batches and gives back the unused tags at the top of the tag space
+    /// (ADR-021 E.4 f; [`AuthorityTables::close_batches`]): an image save's quiescence, before
+    /// the high-water mark is recorded. Answers how many tags it gave back.
+    pub fn close_batches(&self) -> u32 {
+        self.write().close_batches()
+    }
+
     /// [`AuthorityTables::create_region_from_credit`]: spends one tag credit the caller holds —
     /// a process's `tag_credit`, or a [`TagCredit`] — on a fresh region of `domain` and answers it
     /// with its root tag (ADR-018 D.2, G.3). Cannot fail.
@@ -274,14 +305,23 @@ impl SharedTables {
     /// asked with no tables lock held, and the confirmed regions retire under one write lock
     /// ([`AuthorityTables::retire`]). The forgotten processes' default allocation leases go first
     /// (ADR-018 A9.1, [`AuthorityTables::retire_defaults`]): the fresh storage of one that never
-    /// escaped retires with them. Answers the number of regions retired.
+    /// escaped retires with them. Those whose records the workers' batches hold and never
+    /// escaped retire under the read lock (ADR-021 E.4 f,
+    /// [`AuthorityTables::retire_batched_defaults`]); the write lock is taken for the rest only
+    /// when there is some. Answers the number of regions retired.
     pub fn retire_owners(
         &self,
         pids: &[u64],
         actor_gone: Option<&dyn Fn(ActorId) -> bool>,
     ) -> usize {
-        if !pids.is_empty() && self.read().has_default_leases() {
-            self.write().retire_defaults(pids);
+        if !pids.is_empty() {
+            let write = {
+                let tables = self.read();
+                tables.has_default_leases() && tables.retire_batched_defaults(pids)
+            };
+            if write {
+                self.write().retire_defaults(pids);
+            }
         }
         let candidates = self
             .read()

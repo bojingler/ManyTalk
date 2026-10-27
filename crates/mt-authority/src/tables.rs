@@ -229,13 +229,23 @@ pub const TAG_LIMIT: u32 = u32::MAX;
 /// invocation (the tag of the home region it creates should it ever allocate) and a tag for
 /// every allocation lease, so an admission the space cannot cover fails with `ResourceExhausted`
 /// before acceptance, never later.
+///
+/// Since slice WS-A11.5 (ADR-021 E.4 f) the workers' batches of reserved subdivision records
+/// ([`crate::SubdivisionBatch`]) hold tags below the high-water mark that no subdivision carries
+/// yet: [`reserved`](Self::reserved) counts them apart, so `issued` stays the tags turned into
+/// subdivisions and the tags available are fewer by at most the batches' unused tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagBudget {
-    /// Subdivision tags issued so far by this image lineage (the high-water mark less the two
-    /// reserved tags).
+    /// Subdivision tags issued so far by this image lineage: the tags turned into subdivisions —
+    /// the high-water mark less the two reserved tags and less [`reserved`](Self::reserved).
     pub issued: u32,
     /// Tag credits held by admissions, not yet turned into tags or handed back.
     pub credits: u32,
+    /// Tags the workers' batches reserved and have not handed out (ADR-021 E.4 f): neither issued
+    /// nor available; at most the workers times [`crate::BATCH_TAGS`] while the batches are open,
+    /// and the unused tags of batches closed with some left (none in practice: a worker replaces
+    /// its batch when it is used up, and an image save gives the unused tails at the top back).
+    pub reserved: u32,
     /// The subdivision tags a lineage can ever issue: tags 2 to 2³² − 2, that is 2³² − 3.
     pub limit: u32,
 }
@@ -246,6 +256,7 @@ impl TagBudget {
         self.limit
             .saturating_sub(self.issued)
             .saturating_sub(self.credits)
+            .saturating_sub(self.reserved)
     }
 }
 
@@ -520,8 +531,18 @@ pub struct AuthorityTables {
     next_footprint: u32,
     /// The freed footprint ids that were valid when their record was freed (G.3).
     valid_freed: Bits,
-    /// Tag credits held by admissions (D.2, G.3).
-    tag_credits: AtomicU32,
+    /// Tag credits held by admissions (D.2, G.3), shared with the workers' batches, which spend a
+    /// child's credit without the lock (ADR-021 E.4 f).
+    tag_credits: Arc<AtomicU32>,
+    /// The workers' batches of reserved subdivision records (ADR-021 E.4 f, slice WS-A11.5;
+    /// [`crate::batch`]), ordered by their first tag: a taken slot's record answers
+    /// [`subdivision`](Self::subdivision) as one of the map does.
+    batches: Vec<Arc<crate::batch::SubdivisionBatch>>,
+    /// Every tag ever reserved for a batch (a batch closed at an image save gives its unused tail
+    /// back).
+    batch_tags: u64,
+    /// The slots taken in batches that left the tables (their records retired or promoted).
+    dropped_taken: u64,
     /// The grant table (ADR-018 B.2): what the barrier consults about borrows.
     pub(crate) grants: crate::grants::GrantTable,
     /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
@@ -600,7 +621,10 @@ impl AuthorityTables {
             ranges: IdMap::default(),
             next_footprint: 0,
             valid_freed: Bits::default(),
-            tag_credits: AtomicU32::new(0),
+            tag_credits: Arc::new(AtomicU32::new(0)),
+            batches: Vec::new(),
+            batch_tags: 0,
+            dropped_taken: 0,
             grants: crate::grants::GrantTable::default(),
             fresh: crate::fresh::FreshTable::default(),
             access_queues: crate::grants::AccessQueues::default(),
@@ -752,12 +776,23 @@ impl AuthorityTables {
         self.create_region(domain)
     }
 
+    /// The tags available to new credits and creations (ADR-018 G.3; [`TagBudget::available`]) in
+    /// O(1): the lineage's limit less every tag below the high-water mark — issued, or reserved
+    /// in a worker's batch (ADR-021 E.4 f) — and less the credits held, `credits` the count to
+    /// read them as.
+    fn spare_with(&self, credits: u32) -> u32 {
+        (TAG_LIMIT - Tag::FIRST_SUBDIVISION)
+            .saturating_sub(self.next_tag - Tag::FIRST_SUBDIVISION)
+            .saturating_sub(credits)
+    }
+
     /// Checks that the budget can issue one more tag beside the credits held (ADR-018 G.3):
     /// `Err` and nothing changes otherwise. The caller holds the write lock, which excludes the
-    /// reservations and returns of credits (they take the read lock), so the budget cannot change
-    /// before the tag is taken.
+    /// reservations of credits (they take the read lock) — a credit spent meanwhile without the
+    /// lock, by a worker's batch, only leaves more —, so the budget cannot shrink before the tag
+    /// is taken.
     fn take_tag(&self) -> Result<(), TagSpaceExhausted> {
-        let available = self.tag_budget().available();
+        let available = self.spare_with(self.tag_credits.load(Ordering::Acquire));
         if available == 0 {
             return Err(TagSpaceExhausted {
                 requested: 1,
@@ -796,6 +831,9 @@ impl AuthorityTables {
             },
         );
         if let Some(p) = parent {
+            // A parent still in a worker's batch moves into the map first (ADR-021 E.4 f): a
+            // slot's record never changes once published.
+            self.promote_default(p);
             self.subdivision_mut(p).children.push(id);
             // A subdivision of a shared region of ordinary objects (a registration, J.6) enters
             // the filter of shared tags before any object carries its tag; a root's has no region
@@ -911,20 +949,277 @@ impl AuthorityTables {
     }
 
     /// The subdivision carrying `tag`, `None` for the reserved tags, unknown tags and retired
-    /// tags.
+    /// tags: a record of the map, or one a worker's batch holds (ADR-021 E.4 f), which answers
+    /// alike.
     pub fn subdivision(&self, tag: Tag) -> Option<&Subdivision> {
-        self.subdivisions.get(&tag.subdivision_index()?)
+        let index = tag.subdivision_index()?;
+        match self.subdivisions.get(&index) {
+            Some(record) => Some(record),
+            None => self.batch_slot(index)?.record(),
+        }
     }
 
     fn subdivision_mut(&mut self, id: SubdivisionId) -> &mut Subdivision {
+        self.promote_default(id);
         self.subdivisions
             .get_mut(&id.0)
             .expect("a live subdivision")
     }
 
-    /// The live subdivision `id`, mutably (the grant table's range counts, ADR-018 B.4 step 4).
+    /// The live subdivision `id`, mutably (the grant table's range counts, ADR-018 B.4 step 4):
+    /// a record a worker's batch holds moves into the map first (ADR-021 E.4 f).
     pub(crate) fn subdivision_entry(&mut self, id: SubdivisionId) -> Option<&mut Subdivision> {
+        self.promote_default(id);
         self.subdivisions.get_mut(&id.0)
+    }
+
+    /// The batch slot of `tag`'s index, if a worker's batch holds it (ADR-021 E.4 f): the batches
+    /// are ordered by their first tag, so a binary search finds the one whose range contains it.
+    pub(crate) fn batch_slot(&self, index: u32) -> Option<&crate::batch::BatchSlot> {
+        self.batch_of(index)?.slot(index)
+    }
+
+    /// The batch whose tags contain `index`.
+    fn batch_of(&self, index: u32) -> Option<&Arc<crate::batch::SubdivisionBatch>> {
+        if self.batches.is_empty() {
+            return None;
+        }
+        let after = self.batches.partition_point(|b| b.first() <= index);
+        let batch = self.batches.get(after.checked_sub(1)?)?;
+        (index < batch.end()).then_some(batch)
+    }
+
+    /// Whether `sub` is a record a worker's batch holds and answers for (ADR-021 E.4 f).
+    pub fn is_batched(&self, sub: SubdivisionId) -> bool {
+        !self.subdivisions.contains_key(&sub.0)
+            && self.batch_slot(sub.0).is_some_and(|slot| slot.is_active())
+    }
+
+    /// Opens a worker's batch of reserved subdivision records (ADR-021 E.4 f; [`crate::batch`]),
+    /// under the write lock: `previous`, the worker's used-up batch, is closed; closed batches
+    /// whose every slot retired, moved into the map or stayed unused leave the tables, their
+    /// retired tags' bits moving into the tables' bits; then up to `slots.len()` tags — as many
+    /// as the budget has to spare beside the credits held, which it reserves for good — are taken
+    /// above the high-water mark for the new batch, which answers for its slots from now on.
+    /// `None` when the budget has none to spare: the child then creates its subdivision from its
+    /// own credit as before ([`AuthorityTables::create_default_from_credit`]), which cannot fail.
+    /// `slots` is allocated by the caller before it takes the lock
+    /// ([`crate::SharedTables::open_batch`]).
+    pub(crate) fn open_batch(
+        &mut self,
+        previous: Option<Arc<crate::batch::SubdivisionBatch>>,
+        slots: Box<[crate::batch::BatchSlot]>,
+    ) -> Option<Arc<crate::batch::SubdivisionBatch>> {
+        if let Some(previous) = previous {
+            previous.close();
+        }
+        self.drop_spent_batches();
+        let spare = self.spare_with(self.tag_credits.load(Ordering::Acquire));
+        let n = u32::try_from(slots.len()).unwrap_or(u32::MAX).min(spare);
+        if n == 0 {
+            return None;
+        }
+        let mut slots = slots.into_vec();
+        slots.truncate(n as usize);
+        let first = self.next_tag;
+        debug_assert!(
+            u64::from(first) + u64::from(n) <= u64::from(TAG_LIMIT),
+            "the tag space is exhausted"
+        );
+        self.next_tag += n;
+        self.batch_tags += u64::from(n);
+        let batch = Arc::new(crate::batch::SubdivisionBatch::new(
+            first,
+            slots.into_boxed_slice(),
+            Arc::clone(&self.tag_credits),
+            Arc::clone(&self.fresh.live_defaults),
+        ));
+        // Tags only grow, so the list stays ordered by first tag.
+        self.batches.push(Arc::clone(&batch));
+        Some(batch)
+    }
+
+    /// The closed batches whose every slot retired, moved into the map or stayed unused leave
+    /// the tables (ADR-021 E.4 f): each retired slot's tag keeps its bits in the tables' bits, as
+    /// a retired record of the map does, and its taken slots join the count of tags issued.
+    fn drop_spent_batches(&mut self) {
+        if !self
+            .batches
+            .iter()
+            .any(|b| b.is_closed() && b.active() == 0)
+        {
+            return;
+        }
+        let batches = std::mem::take(&mut self.batches);
+        for batch in batches {
+            if !(batch.is_closed() && batch.active() == 0) {
+                self.batches.push(batch);
+                continue;
+            }
+            for (tag, slot) in batch.taken_slots() {
+                if let Some((kind, sealed)) = slot.retired_bits() {
+                    self.actor_tags.set(tag, kind == RetiredKind::Actor);
+                    self.discarded_tags.set(tag, kind == RetiredKind::Discarded);
+                    self.sealed_tags.set(tag, sealed);
+                }
+            }
+            self.dropped_taken += u64::from(batch.taken());
+        }
+    }
+
+    /// Moves the record of `sub` out of its worker's batch into the map (ADR-021 E.4 f; under the
+    /// write lock): with its place in its parent's list of children and, `keep_lease`, its
+    /// default allocation lease's record (its `live` and `escaped` as the slot had them) — a
+    /// record whose holder's retirement batch promotes it leaves its lease record behind, as an
+    /// escaped one of the map does (ADR-018 A9.1). A slot's record is promoted before anything
+    /// changes it: its holder invokes a structured operation (its subdivision becomes a parent),
+    /// issues temporary footprints, a subdivision is created beneath it or a range grant counts
+    /// on it. Answers whether it moved; a record of the map, or none, stays where it is.
+    pub fn promote(&mut self, sub: SubdivisionId, keep_lease: bool) -> bool {
+        if self.subdivisions.contains_key(&sub.0) {
+            return false;
+        }
+        let Some(batch) = self.batch_of(sub.0).cloned() else {
+            return false;
+        };
+        let Some(promoted) = batch.slot(sub.0).and_then(|slot| slot.promote()) else {
+            return false;
+        };
+        batch.deactivated();
+        let crate::batch::Promoted {
+            record,
+            live,
+            escaped,
+        } = promoted;
+        let (region, parent, kind) = (record.region, record.parent, record.kind);
+        if let Some(p) = parent {
+            // A batched record hangs under a record of the map (the invoker's own default
+            // subdivision is promoted when it becomes a parent); a batched parent moves first.
+            self.promote(p, true);
+        }
+        self.subdivisions.insert(sub.0, record);
+        if let Some(p) = parent
+            && let Some(parent) = self.subdivisions.get_mut(&p.0)
+        {
+            parent.children.push(sub);
+        }
+        if keep_lease && let SubdivisionKind::Default(holder) = kind {
+            self.fresh
+                .install_promoted_default(holder, sub, region, live, escaped);
+        }
+        true
+    }
+
+    /// [`promote`](Self::promote) of a record whose holder lives on (a parent, a mutable access).
+    pub fn promote_default(&mut self, sub: SubdivisionId) -> bool {
+        self.promote(sub, true)
+    }
+
+    /// The workers' batches the tables hold (ADR-021 E.4 f), ordered by their first tag.
+    pub(crate) fn batches(&self) -> &[Arc<crate::batch::SubdivisionBatch>] {
+        &self.batches
+    }
+
+    /// Whether a worker's batch answers for a record (ADR-021 E.4 f).
+    pub(crate) fn has_batched_records(&self) -> bool {
+        self.batches.iter().any(|b| b.active() > 0)
+    }
+
+    /// Retires the record of `sub` that a worker's batch holds (ADR-021 E.4 f; under the write
+    /// lock), its tag keeping `actor` — what [`retire_subtree`](Self::retire_subtree) does for a
+    /// record of the map, which has no subdivision beneath it either. Answers 1 when it retired.
+    pub(crate) fn retire_batched(&mut self, sub: SubdivisionId, actor: bool) -> usize {
+        let Some(batch) = self.batch_of(sub.0) else {
+            return 0;
+        };
+        let kind = if actor {
+            RetiredKind::Actor
+        } else {
+            RetiredKind::Process
+        };
+        match batch.slot(sub.0) {
+            Some(slot) if slot.retire(kind, false) => {
+                batch.deactivated();
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    /// Retires the records the workers' batches still answer for whose region no longer lives or
+    /// whose parent retired (ADR-021 E.4 f; under the write lock, after a retirement batch's
+    /// regions or subtrees went): a record of a slot is no child in its parent's list, so the
+    /// walks of [`retire`](Self::retire) and [`retire_subtree`](Self::retire_subtree) pass it by.
+    /// Its tag keeps the bits it would have kept: the region's kind and seal from `regions` (the
+    /// regions just retired), else its parent's retired kind. Answers how many retired.
+    pub(crate) fn retire_orphaned_batched(
+        &mut self,
+        regions: &IdMap<(RetiredKind, bool)>,
+    ) -> usize {
+        let mut retired = 0;
+        for batch in &self.batches {
+            if batch.active() == 0 {
+                continue;
+            }
+            for (_, slot) in batch.taken_slots() {
+                let Some(record) = slot.record() else {
+                    continue;
+                };
+                let bits = if let Some(&bits) = regions.get(&record.region.0) {
+                    Some(bits)
+                } else if !self.regions.contains_key(&record.region.0) {
+                    Some((RetiredKind::Process, false))
+                } else {
+                    record.parent.and_then(|p| {
+                        let gone = !self.subdivisions.contains_key(&p.0)
+                            && !self.batch_slot(p.0).is_some_and(|s| s.is_active());
+                        gone.then(|| {
+                            let kind = if self.actor_tags.get(p.0) {
+                                RetiredKind::Actor
+                            } else {
+                                RetiredKind::Process
+                            };
+                            (kind, false)
+                        })
+                    })
+                };
+                if let Some((kind, sealed)) = bits
+                    && slot.retire(kind, sealed)
+                {
+                    batch.deactivated();
+                    retired += 1;
+                }
+            }
+        }
+        retired
+    }
+
+    /// Gives back the unused tags of the workers' batches that sit at the top of the tag space
+    /// (ADR-021 E.4 f: an image save's quiescence, before the high-water mark is recorded): every
+    /// batch is closed, and the unused tail of the batch ending at the mark is given back, then
+    /// the next one's, so a saved image's mark counts only tags issued — unless a batch with a
+    /// taken slot lies above another's unused tail, whose tags then stay reserved. Answers how
+    /// many tags it gave back.
+    pub fn close_batches(&mut self) -> u32 {
+        for batch in &self.batches {
+            batch.close();
+        }
+        let mut given = 0;
+        while let Some(batch) = self.batches.last() {
+            if batch.end() != self.next_tag {
+                break;
+            }
+            let back = batch.shrink_to_taken();
+            self.next_tag -= back;
+            self.batch_tags -= u64::from(back);
+            given += back;
+            if batch.taken() > 0 {
+                break;
+            }
+            self.batches.pop();
+        }
+        self.drop_spent_batches();
+        given
     }
 
     /// The tag of a region's root subdivision: what ordinary members and fresh allocations
@@ -955,6 +1250,17 @@ impl AuthorityTables {
         let index = tag.subdivision_index()?;
         if index >= self.next_tag || self.subdivisions.contains_key(&index) {
             return None;
+        }
+        // A tag a worker's batch holds (ADR-021 E.4 f): its slot keeps a retired record's bits; a
+        // slot that answers for its record, or was never taken, is no retired tag; a promoted
+        // one's record retired from the map, whose bits the tables keep.
+        if let Some(slot) = self.batch_slot(index) {
+            if let Some((kind, _)) = slot.retired_bits() {
+                return Some(kind);
+            }
+            if slot.is_active() || slot.is_reserved() {
+                return None;
+            }
         }
         Some(if self.discarded_tags.get(index) {
             RetiredKind::Discarded
@@ -1090,6 +1396,9 @@ impl AuthorityTables {
                 }
             }
         }
+        // The records of the retired regions that the workers' batches still answer for — a
+        // holder forgotten after its destination's owner — retire with them (ADR-021 E.4 f).
+        self.retire_orphaned_batched(&retiring);
         retiring.len()
     }
 
@@ -1128,24 +1437,37 @@ impl AuthorityTables {
         }
     }
 
-    /// The tag budget: tags issued, credits held, the lineage's limit (ADR-018 G.3).
+    /// The tag budget: tags issued, credits held, tags the workers' batches reserved and have not
+    /// handed out, the lineage's limit (ADR-018 G.3; ADR-021 E.4 h, f). The tags issued are the
+    /// high-water mark's less the batches' unused ones — every tag below the mark is either
+    /// turned into a subdivision or held by a batch —, which this sums over the open batches.
     pub fn tag_budget(&self) -> TagBudget {
+        let below = u64::from(self.next_tag - Tag::FIRST_SUBDIVISION);
+        let taken: u64 = self.dropped_taken
+            + self
+                .batches
+                .iter()
+                .map(|b| u64::from(b.taken()))
+                .sum::<u64>();
+        let reserved = self.batch_tags.saturating_sub(taken);
         TagBudget {
-            issued: self.next_tag - Tag::FIRST_SUBDIVISION,
+            issued: u32::try_from(below.saturating_sub(reserved)).unwrap_or(u32::MAX),
             credits: self.tag_credits.load(Ordering::Acquire),
+            reserved: u32::try_from(reserved).unwrap_or(u32::MAX),
             limit: TAG_LIMIT - Tag::FIRST_SUBDIVISION,
         }
     }
 
     /// Secures `n` tag credits for an admission (ADR-018 D.2) under the read lock: `Err` when the
-    /// tags issued and the credits held leave fewer than `n`, and nothing changes. The tags
-    /// issued are stable meanwhile (creation holds the write lock), so concurrent admissions
-    /// only race each other, on the one counter.
+    /// tags below the high-water mark — issued, or reserved in a worker's batch — and the credits
+    /// held leave fewer than `n`, and nothing changes. The mark is stable meanwhile (creation and
+    /// a batch's reservation hold the write lock), so concurrent admissions only race each other
+    /// on the one counter — and a worker's batch spending a child's credit, which only leaves
+    /// more.
     pub fn reserve_tag_credits(&self, n: u32) -> Result<(), TagSpaceExhausted> {
-        let budget = self.tag_budget();
-        let mut credits = budget.credits;
+        let mut credits = self.tag_credits.load(Ordering::Acquire);
         loop {
-            let available = TagBudget { credits, ..budget }.available();
+            let available = self.spare_with(credits);
             if n > available {
                 return Err(TagSpaceExhausted {
                     requested: n,
@@ -1201,6 +1523,14 @@ impl AuthorityTables {
                 .footprints
                 .values()
                 .any(|f| f.region == region && f.valid)
+            // A default allocation lease's record a worker's batch holds is a child of the root
+            // its list does not name (ADR-021 E.4 f).
+            || self.batches.iter().any(|b| {
+                b.active() > 0
+                    && b
+                        .taken_slots()
+                        .any(|(_, s)| s.record().is_some_and(|r| r.region == region))
+            })
         {
             return Err("registered subregions or ranges");
         }
@@ -1269,9 +1599,13 @@ impl AuthorityTables {
             Some(region) => self.region(region).is_some_and(|r| r.sealed.is_some()),
             None => {
                 self.retired_tag_kind(tag).is_some()
-                    && tag
-                        .subdivision_index()
-                        .is_some_and(|index| self.sealed_tags.get(index))
+                    && tag.subdivision_index().is_some_and(|index| {
+                        match self.batch_slot(index).and_then(|s| s.retired_bits()) {
+                            // A retired record of a worker's batch (ADR-021 E.4 f).
+                            Some((_, sealed)) => sealed,
+                            None => self.sealed_tags.get(index),
+                        }
+                    })
             }
         }
     }
@@ -1509,10 +1843,16 @@ impl AuthorityTables {
         })
     }
 
-    /// How many subdivisions live — the tags issued that have a record (`RuntimeDiagnostics
-    /// tagBudget`'s `retired` is the issued tags beyond them; ADR-021 E.4 (h)).
+    /// How many subdivisions live — the tags issued that have a record, in the map or in a
+    /// worker's batch (ADR-021 E.4 f) (`RuntimeDiagnostics tagBudget`'s `retired` is the issued
+    /// tags beyond them; ADR-021 E.4 (h)).
     pub fn subdivision_count(&self) -> usize {
         self.subdivisions.len()
+            + self
+                .batches
+                .iter()
+                .map(|b| b.active() as usize)
+                .sum::<usize>()
     }
 
     /// A union footprint over valid footprints of one region (§4.13.1); pairwise disjointness

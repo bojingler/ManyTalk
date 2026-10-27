@@ -83,6 +83,13 @@ impl Interpreter {
     /// tag credit when its admission secured one — a collection's or reduction's invocation spends
     /// one of its operation's (D.2) —, from the budget otherwise
     /// ([`AllocFault::TagSpaceExhausted`] when nothing is left).
+    ///
+    /// Since slice WS-A11.5 (ADR-021 E.4 f) the record comes from this worker's batch of reserved
+    /// subdivision records ([`Interpreter::take_batched_default`]) without the authority tables'
+    /// lock, the credit becoming the slot's tag; the write lock is taken once per batch. A member
+    /// of a transaction-compatible operation — whose transaction-local lease the role holder ends
+    /// by its pid at the member's establishment — still creates its record in the tables, as does
+    /// every child when the budget has no tag to spare for a batch.
     #[cold]
     fn create_default(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         let Some(lease) = process.authority.default else {
@@ -104,6 +111,25 @@ impl Interpreter {
             )),
             _ => None,
         };
+        if local.is_none()
+            && let Some(sub) = self.take_batched_default(pid, lease, credited)
+        {
+            process.authority.default = Some(DefaultLease {
+                sub: Some(sub),
+                ..lease
+            });
+            // The verdict the slow path would answer at the first access, admitted now (ADR-021
+            // E.4 f): the holder's own live default storage is owner storage (A9.1) — no grant
+            // can cover a subdivision created this instant, and none over its destination while
+            // the lease lives (`validate_default_destination`). Inside an attempt the access mode
+            // records the slow path's verdicts (ADR-020 D.3), so the first access there takes it.
+            if process.attempt.is_none() {
+                process
+                    .authority
+                    .admit(sub.tag(), mt_authority::Access::Write);
+            }
+            return Ok(sub.tag());
+        }
         let sub = {
             let mut tables = self.authority.write();
             let sub = if credited {
@@ -125,6 +151,33 @@ impl Interpreter {
         Ok(sub.tag())
     }
 
+    /// Takes the next record of this worker's batch of reserved subdivision records for
+    /// `holder`'s default allocation lease `lease` (ADR-021 E.4 f; `mt_authority::batch`): the
+    /// slot's record is written and published without the tables' lock, and `credited` — the
+    /// holder's admission secured a tag credit — spends the credit on the slot's tag. A used-up
+    /// batch is replaced under one write lock ([`mt_authority::SharedTables::open_batch`]).
+    /// `None` when the budget has no tag to spare for a batch: the caller creates the record in
+    /// the tables, from the credit.
+    pub(crate) fn take_batched_default(
+        &self,
+        holder: Pid,
+        lease: DefaultLease,
+        credited: bool,
+    ) -> Option<SubdivisionId> {
+        let mut current = self.batch.borrow_mut();
+        if let Some(batch) = current.as_ref()
+            && let Some(sub) = batch.take(holder, lease.region, lease.parent, credited)
+        {
+            return Some(sub);
+        }
+        let batch = self
+            .authority
+            .open_batch(current.take(), mt_authority::BATCH_TAGS)?;
+        let sub = batch.take(holder, lease.region, lease.parent, credited);
+        *current = Some(batch);
+        sub
+    }
+
     /// The default allocation domain of the children an operation of `process` accepts now
     /// (§4.3, §4.21.2, §4.22.1; ADR-018 A9.1): nothing with private allocation (`private`, the
     /// plan's `AllocationRequest private`), and nothing either under a selected nondelegable
@@ -133,7 +186,26 @@ impl Interpreter {
     /// explicit region's root —, or under `process`'s own default lease's subdivision (created
     /// now if it does not exist yet, so the children's hang beneath it), or under its home
     /// region's root.
+    ///
+    /// `process`'s own default subdivision, when it exists, leaves its worker's batch for the
+    /// tables' map (ADR-021 E.4 f; `SharedTables::promote_default`): a parent's record is the
+    /// map's, and the result validation finds an invoker's record by its pid
+    /// (`AuthorityTables::default_sub_of`). Once per invoker: a record of the map stays there.
     pub(crate) fn children_default(
+        &self,
+        process: &mut Process,
+        private: bool,
+    ) -> Result<ChildDefault, AllocFault> {
+        let default = self.children_default_unpromoted(process, private)?;
+        if let Some(sub) = process.authority.default.and_then(|d| d.sub) {
+            self.authority.promote_default(sub);
+        }
+        Ok(default)
+    }
+
+    /// [`children_default`](Self::children_default) before the promotion of the invoker's own
+    /// record.
+    fn children_default_unpromoted(
         &self,
         process: &mut Process,
         private: bool,
@@ -253,11 +325,17 @@ impl Interpreter {
     /// else and consolidates into its parent, and its temporary footprints are invalidated. Under
     /// the tables' read lock unless the lease issued temporary footprints, so that allocating
     /// children settle without contending for the write lock (A9.6). The group count is the
-    /// settlement's or the operation's to discount.
+    /// settlement's or the operation's to discount. A record a worker's batch holds is ended in
+    /// its slot (ADR-021 E.4 f), found by the subdivision the process knows.
     pub(crate) fn end_default_lease(&self, process: &Process) {
-        if let Some(DefaultLease { sub: Some(_), .. }) = process.authority.default {
+        if let Some(DefaultLease { sub: Some(sub), .. }) = process.authority.default {
             let pid = Pid(process.pid);
-            if self.authority.read().end_default_shared(pid).is_none() {
+            if self
+                .authority
+                .read()
+                .end_default_shared(pid, Some(sub))
+                .is_none()
+            {
                 self.authority.write().end_default(pid);
             }
         }
