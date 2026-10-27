@@ -716,7 +716,10 @@ impl Heap {
     /// record of `into` reads its ranges again before its next test (ADR-020 C.6). Into
     /// committed state it allocates nothing; into a parent label it merges the label's list into
     /// the parent's, at a cost of the moved chunks and the parent's chunks above the lowest of
-    /// them, never the parent's whole list (slice WS-F4.3), and may grow the parent's list.
+    /// them, never the parent's whole list (slice WS-F4.3), and may grow the parent's list. The
+    /// chunk table's lock is taken once: a relabel reads no chunk's top, so this worker's tops are
+    /// not published first (slice WS-A11.2, one of the lock acquisitions WS-F4.3 found on the
+    /// establishment's path; [`Heap::attempt_chunk_ranges`] publishes them for a reader of ranges).
     pub fn commit_attempt(
         &mut self,
         attempt: AttemptId,
@@ -725,7 +728,6 @@ impl Heap {
         if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
-        self.publish_tlab();
         let n = self
             .shared
             .chunks

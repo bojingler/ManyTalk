@@ -305,7 +305,8 @@ impl Interpreter {
     /// with `positions` positions under `window` (J.2: the record's, 0 for a chained operation)
     /// over its frozen view (ADR-020 H.2, C.2, H.6): the transaction's root — created at its first
     /// family, kept by its later ones and shared with its members —, the parent's innermost label
-    /// and code epoch, the family's `rv` the parent's, and, when the parent is itself a member, the
+    /// and code epoch, the operation's pid block's base `base` (its members' pids, slice
+    /// WS-A11.2), the family's `rv` the parent's, and, when the parent is itself a member, the
     /// nested link to its family. The parent's record holds the family in `Attempt::operation`
     /// (which traces it, M), the world for the drivers.
     pub(crate) fn found_family(
@@ -314,6 +315,7 @@ impl Interpreter {
         scope: ScopeIdx,
         positions: u32,
         window: u32,
+        base: Pid,
         frozen: FrozenView,
     ) {
         let pid = Pid(process.pid);
@@ -336,7 +338,8 @@ impl Interpreter {
             attempt.rv,
             frozen,
         )
-        .with_code_epoch(attempt.code_epoch);
+        .with_code_epoch(attempt.code_epoch)
+        .with_base_pid(base);
         if let Some(link) = &attempt.member {
             family = family.nested_in(Arc::clone(&link.family), link.position);
         }
@@ -902,13 +905,296 @@ impl Interpreter {
             drop(contribution);
             return self.step_child_settling(process, index);
         }
-        let sched = Arc::clone(&self.sched);
-        self.ledger
-            .complete_position(scope, position, |waiters| sched.wake_all(waiters));
+        // ADR-020 D.1 as amended (slice WS-A11.2; Q.2's first lever): under the parallel executor
+        // and no script, the member takes the acceptor's role itself — its own contribution and
+        // the complete successes after it established without waking the owner, which keeps the
+        // rest —; under the reference executor or a script the owner is woken, as D.1 had it.
+        if self.self_establishing() {
+            if let Some(op) = self.operation(heap, scope) {
+                op.view.states.mark_complete(position);
+            }
+            if self.accept_as_member(heap, scope, &family, position) {
+                return self.step_child_settling(process, index);
+            }
+        } else {
+            let sched = Arc::clone(&self.sched);
+            self.ledger
+                .complete_position(scope, position, |waiters| sched.wake_all(waiters));
+        }
         process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
             phase: ChildPhase::Awaiting,
         });
         Step::Parked(WaitReason::Turn(scope))
+    }
+
+    /// Whether a family member that hands its outcome in takes the acceptor's role itself (ADR-020
+    /// D.1 as amended, slice WS-A11.2): under the parallel executor while no script is installed.
+    /// Under the reference executor a hand-in wakes the owner as D.1 had it — one worker gains
+    /// nothing, and every seed keeps the schedule it had —, and under a script too, so that each
+    /// `#childEstablished` a script may hold is the owner's arrival (P).
+    fn self_establishing(&self) -> bool {
+        !matches!(self.sched.mode(), mt_sched::Mode::Reference { .. })
+            && !self.sched.script_installed()
+    }
+
+    /// **The acceptor's role in a member** (ADR-020 D.1 as amended by ADR-021, slice WS-A11.2;
+    /// Q.2's first lever, its model `family_model.rs`): a member that has handed its contribution
+    /// in at `position` takes the family's acceptor's role when nobody holds it
+    /// (`TxFamily::try_accept`; a holder, the owner or a member, sees the contribution in its
+    /// slot), and while it holds it establishes the frontier's complete contributions in logical
+    /// order with the owner's validation — the code epoch, then `tm::validate_contribution`: the
+    /// family extension when a contribution's `rv` exceeds the family's, D.2's items 1 to 3 — as
+    /// long as each is a success it may establish ([`member_may_establish`]): its own first when
+    /// it is the head, then the candidates' that wait after it. It leaves the role — then waking
+    /// the owner, parked in its join — at a contribution for the owner (a failure, a
+    /// cancellation, an exhaustion, one holding grants or entries for the parent's record, an
+    /// invalid one, one whose family extension fails, a frontier position that settled without
+    /// running), when the transaction is doomed, or once every position is established; and
+    /// without a wake when the frontier's member has not completed, after which it looks at the
+    /// frontier once more and takes the role again should a hand-in have found it taken
+    /// meanwhile. Answers whether its own contribution was established, for it to settle at once.
+    ///
+    /// [`member_may_establish`]: Interpreter::member_may_establish
+    fn accept_as_member(
+        &mut self,
+        heap: &mut Heap,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+    ) -> bool {
+        let mut own = false;
+        loop {
+            if !family.try_accept() {
+                return own;
+            }
+            let mut wake_owner = false;
+            let mut look_again = false;
+            loop {
+                if family.root.is_doomed() || self.sched.script_installed() {
+                    wake_owner = true;
+                    break;
+                }
+                let frontier = family.frontier.load(Ordering::Acquire);
+                if frontier >= family.positions {
+                    wake_owner = true;
+                    break;
+                }
+                // Taken out of its slot as the owner's acceptor takes it (the slot lock is a leaf
+                // lock: the checks below take others), and put back for the owner when it is not
+                // this member's to establish.
+                let mut unstarted = false;
+                let taken = {
+                    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                    match slots.get_mut(frontier as usize) {
+                        Some(slot @ Slot::Complete(_)) => match std::mem::replace(
+                            slot,
+                            Slot::Running {
+                                mode: MemberMode::Head,
+                            },
+                        ) {
+                            Slot::Complete(contribution) => Some(contribution),
+                            _ => None,
+                        },
+                        Some(Slot::Unstarted) => {
+                            unstarted = true;
+                            None
+                        }
+                        None => {
+                            wake_owner = true;
+                            None
+                        }
+                        Some(_) => {
+                            look_again = true;
+                            None
+                        }
+                    }
+                };
+                if unstarted {
+                    // Not started yet — its member hands in later —, or settled without running
+                    // (the derived decision or the owner's cancellation reached it unclaimed),
+                    // which the owner passes (`pass_unstarted`).
+                    let settled = self
+                        .operations
+                        .cached(scope)
+                        .and_then(|op| op.view.states.state(frontier))
+                        .is_none_or(|state| state.is_settled());
+                    if settled {
+                        wake_owner = true;
+                    } else {
+                        look_again = true;
+                    }
+                }
+                let Some(contribution) = taken else {
+                    break;
+                };
+                let record = &contribution.record;
+                let valid = self.member_may_establish(family, frontier, &contribution)
+                    && record.code_epoch == self.code_epoch()
+                    && tm::validate_contribution(
+                        &self.authority,
+                        heap,
+                        &**family,
+                        record.rv,
+                        &record.reads,
+                        &record.witness,
+                        record
+                            .member
+                            .as_ref()
+                            .is_some_and(|link| link.mode == MemberMode::Candidate),
+                        |s, j| family.precedes(s, j, frontier),
+                    ) == Validation::Valid;
+                let established = valid
+                    && self
+                        .establish_by_member(heap, scope, family, frontier, &contribution, position)
+                        .is_ok();
+                if !established {
+                    // The owner's to invalidate, to doom or to end the operation with (E.1, E.3,
+                    // F.6): back into its slot, the owner woken.
+                    if let Some(slot) = family
+                        .slots
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_mut(frontier as usize)
+                    {
+                        *slot = Slot::Complete(contribution);
+                    }
+                    wake_owner = true;
+                    break;
+                }
+                drop(contribution);
+                own |= frontier == position;
+            }
+            family.leave_acceptor();
+            if wake_owner {
+                let sched = Arc::clone(&self.sched);
+                self.ledger
+                    .wake_scope_waiters(scope, |waiters| sched.wake_all(waiters));
+                return own;
+            }
+            if !look_again {
+                return own;
+            }
+            // The last look: a hand-in that found the role taken while this member held it relies
+            // on it (the model's `Recheck`).
+            let frontier = family.frontier.load(Ordering::Acquire);
+            let arrived = family
+                .slots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(frontier as usize)
+                .is_some_and(|slot| matches!(slot, Slot::Complete(_)));
+            if !arrived || family.accepting() {
+                return own;
+            }
+        }
+    }
+
+    /// Whether a member holding the acceptor's role may establish the contribution `c` at
+    /// `position` itself (slice WS-A11.2), or must leave it to the owner: a success whose
+    /// establishment touches nothing of the parent's record and no grant — no undo entries,
+    /// `afterCommit:` blocks, quota charges, deferred returns or temporary footprints, no open
+    /// layer, no report label, no lease its member holds —, which the owner's establishment would
+    /// append to the parent's record or return in the owner's name (D.4, I.6, H.7).
+    fn member_may_establish(&self, family: &TxFamily, position: u32, c: &Contribution) -> bool {
+        let r = &c.record;
+        c.outcome == MemberOutcome::Succeeded
+            && c.report.is_none()
+            && r.undo.is_empty()
+            && r.after_commit.is_empty()
+            && r.quota.is_empty()
+            && r.deferred_returns.is_empty()
+            && r.temporaries.is_empty()
+            && r.local_grants.is_empty()
+            && r.layers.is_empty()
+            && !self.holds_leases(family.member_pid(position))
+    }
+
+    /// The establishment of a valid success at `position` by a member holding the acceptor's
+    /// role (ADR-020 D.4 as amended, slice WS-A11.2): its redo into D and its reads into R_est
+    /// (an exhaustion there is the owner's: `Err`, the contribution untouched), its chunks
+    /// relabelled into the parent's label — the parent's record reads its ranges again at the
+    /// fold (`fold_family`), the relabel's stamp being this worker's —, its result into the result
+    /// Array, its member's default allocation lease ended, the position established in the ledger
+    /// and the window's positions made ready, the slot established, the frontier moved, the next
+    /// running candidate told of its turn (J.3), the member woken to settle, drivers requested
+    /// (K.4), and `#childEstablished` passed in the owner's name — no script is installed, so the
+    /// pass holds nothing (P). Nothing of the parent's record is touched: `member_may_establish`
+    /// admitted no contribution that would append to it. The member at `establishing`, the one
+    /// that holds the role, is not woken: it settles at once.
+    fn establish_by_member(
+        &mut self,
+        heap: &mut Heap,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+        contribution: &Contribution,
+        establishing: u32,
+    ) -> Result<(), ()> {
+        let record = &contribution.record;
+        let (results, band, pool) = match self.operation(heap, scope) {
+            Some(op) => (op.view.results, op.view.band, op.view.pool),
+            None => return Err(()),
+        };
+        // The reads join R_est first: an exhaustion establishes nothing (F.6).
+        family
+            .delta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .establish(heap, Some(&record.redo), &record.reads)
+            .map_err(|_| ())?;
+        let relabelled = heap.commit_attempt(record.id, Some(family.parent_label));
+        debug_assert!(
+            relabelled.is_ok(),
+            "the member's label is open on no worker"
+        );
+        if results.is_reference() {
+            let stored = rt_set_slot(heap, results, position as usize, contribution.payload);
+            debug_assert!(stored.is_ok(), "the result Array holds every position");
+        }
+        let member_pid = family.member_pid(position);
+        self.end_default_of(member_pid);
+        let sched = Arc::clone(&self.sched);
+        let done = self.ledger.establish_position(
+            scope,
+            position,
+            Establishment::Succeeded,
+            family.parent_label.0,
+            |pid| {
+                sched.wake(pid);
+            },
+        );
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Established(MemberOutcome::Succeeded);
+        }
+        family.frontier.store(position + 1, Ordering::Release);
+        self.signal_turn(family, position + 1);
+        if position != establishing {
+            self.sched.wake(member_pid);
+        }
+        // K.4 as amended (slice WS-A11.2): a driver for every position ready now, up to the
+        // pool's workers.
+        if let Some(done) = done.filter(|done| done.ready > 0) {
+            let want = done
+                .ready_total
+                .max(done.ready)
+                .min(self.sched.pool_workers(pool))
+                .max(1);
+            self.sched.request_drivers(scope, want, band, pool);
+        }
+        if !self.sched.pass_if_unscripted("childEstablished") {
+            let _ = self.sched.pass(
+                family.parent,
+                "childEstablished",
+                None,
+                &mt_sched::FrameContext::none(),
+            );
+        }
+        Ok(())
     }
 
     /// A member waiting for its turn, stepped after a wake (ADR-020 D.1, E.1, E.3): established —
@@ -1455,8 +1741,10 @@ impl Interpreter {
     /// read under the slot lock that its start publishes its mode under —, its turn flag is set
     /// and it is woken, should it wait for its turn (at a nested admission, an access, or to
     /// restart); a running one finds the flag at its next quantum's poll. A wake of a running
-    /// member is at worst a spurious wake of its next park, which every wait tolerates.
-    fn signal_turn(&self, family: &TxFamily, scope: ScopeIdx, position: u32) {
+    /// member is at worst a spurious wake of its next park, which every wait tolerates. The
+    /// member's pid is the family's pid block's (`TxFamily::member_pid`, slice WS-A11.2: no
+    /// ledger lookup).
+    fn signal_turn(&self, family: &TxFamily, position: u32) {
         let candidate = {
             let slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
             let candidate = matches!(
@@ -1470,8 +1758,8 @@ impl Interpreter {
             }
             candidate
         };
-        if candidate && let Some(pid) = self.member_pid(scope, position) {
-            self.sched.wake(pid);
+        if candidate {
+            self.sched.wake(family.member_pid(position));
         }
     }
 
@@ -1535,7 +1823,7 @@ impl Interpreter {
             }
         }
         family.frontier.store(position + 1, Ordering::Release);
-        self.signal_turn(family, scope, position + 1);
+        self.signal_turn(family, position + 1);
         true
     }
 
@@ -1590,41 +1878,50 @@ impl Interpreter {
             if family.root.is_doomed() {
                 return self.abandon_family(heap, process, scope, &family);
             }
-            let frontier = family.frontier.load(Ordering::Acquire);
-            if frontier < family.positions {
-                if self.pass_unstarted(scope, &family, frontier) {
-                    continue;
-                }
-                let taken = {
-                    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-                    match slots.get_mut(frontier as usize) {
-                        Some(slot) if matches!(slot, Slot::Complete(_)) => {
-                            match std::mem::replace(
-                                slot,
-                                Slot::Running {
-                                    mode: MemberMode::Head,
-                                },
-                            ) {
-                                Slot::Complete(contribution) => Some(contribution),
-                                _ => None,
+            // ADR-020 D.1 as amended (slice WS-A11.2): the owner establishes while it holds the
+            // acceptor's role, taken for each pass and left before it returns or parks; a member
+            // that holds it establishes meanwhile and wakes the owner for what is the owner's.
+            if family.try_accept() {
+                let frontier = family.frontier.load(Ordering::Acquire);
+                if frontier < family.positions {
+                    if self.pass_unstarted(scope, &family, frontier) {
+                        family.leave_acceptor();
+                        continue;
+                    }
+                    let taken = {
+                        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                        match slots.get_mut(frontier as usize) {
+                            Some(slot) if matches!(slot, Slot::Complete(_)) => {
+                                match std::mem::replace(
+                                    slot,
+                                    Slot::Running {
+                                        mode: MemberMode::Head,
+                                    },
+                                ) {
+                                    Slot::Complete(contribution) => Some(contribution),
+                                    _ => None,
+                                }
                             }
+                            _ => None,
                         }
-                        _ => None,
+                    };
+                    if let Some(contribution) = taken {
+                        let held = self.accept_contribution(
+                            heap,
+                            process,
+                            scope,
+                            &family,
+                            frontier,
+                            contribution,
+                        );
+                        family.leave_acceptor();
+                        if let Some(step) = held {
+                            return step;
+                        }
+                        continue;
                     }
-                };
-                if let Some(contribution) = taken {
-                    if let Some(step) = self.accept_contribution(
-                        heap,
-                        process,
-                        scope,
-                        &family,
-                        frontier,
-                        contribution,
-                    ) {
-                        return step;
-                    }
-                    continue;
                 }
+                family.leave_acceptor();
             }
             match self.ledger.scope_state(scope) {
                 Some(ScopeState::Settled) => {
@@ -1646,14 +1943,18 @@ impl Interpreter {
             if !self.ledger.push_scope_waiter(scope, Pid(process.pid)) {
                 continue;
             }
+            // Registered first, then a last look: a contribution at the frontier while nobody
+            // holds the role is the owner's to establish now; one a member's role sees is that
+            // member's, which wakes the owner should it leave anything to it (slice WS-A11.2).
             let frontier = family.frontier.load(Ordering::Acquire);
             let ready = family.root.is_doomed()
-                || family
-                    .slots
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(frontier as usize)
-                    .is_some_and(|slot| matches!(slot, Slot::Complete(_)));
+                || (!family.accepting()
+                    && family
+                        .slots
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(frontier as usize)
+                        .is_some_and(|slot| matches!(slot, Slot::Complete(_))));
             if !ready {
                 return Step::Parked(WaitReason::Scope(scope));
             }
@@ -1873,14 +2174,15 @@ impl Interpreter {
         }
         family.frontier.store(position + 1, Ordering::Release);
         // J.3 (slice WS-F4.2): the frontier's running candidate is told that its turn has come.
-        self.signal_turn(family, scope, position + 1);
+        self.signal_turn(family, position + 1);
         if let Some(pid) = member_pid {
             self.sched.wake(pid);
         }
         // K.4: the positions the window now holds get drivers, outside the family's and the
-        // ledger's locks.
-        if let Some(ready) = done.map(|done| done.ready).filter(|&ready| ready > 0) {
-            self.request_family_drivers(scope, ready);
+        // ledger's locks — one for every position ready now, up to the pool's workers (slice
+        // WS-A11.2).
+        if let Some(done) = done.filter(|done| done.ready > 0) {
+            self.request_family_drivers(scope, done.ready_total.max(done.ready));
         }
         self.owner_arrival(heap, process, family, ARRIVAL_ESTABLISHED)
     }
@@ -1964,7 +2266,7 @@ impl Interpreter {
             *slot = Slot::Established(MemberOutcome::Cancelled);
         }
         family.frontier.store(position + 1, Ordering::Release);
-        self.signal_turn(family, scope, position + 1);
+        self.signal_turn(family, position + 1);
         if let Some(pid) = self.member_pid(scope, position) {
             self.sched.wake(pid);
         }
@@ -2150,6 +2452,13 @@ impl Interpreter {
             witness,
             ..
         } = record;
+        // Slice WS-A11.2: members that established themselves relabelled their chunks into the
+        // parent's label on their own workers, whose stamps this record never reads (A.5, C.6):
+        // its ranges, and its layers', are read again at their next test.
+        chunks.invalidate();
+        for layer in layers.iter_mut() {
+            layer.chunks.invalidate();
+        }
         let mut labels = Labels::new(*id, chunks, layers);
         let tx = Tx::new(*age, rv, reads, redo).in_layer(marks.redo);
         let mut tx = match member {
@@ -2291,9 +2600,24 @@ impl Interpreter {
             }
         }
         self.end_default_lease(process);
-        let sched = Arc::clone(&self.sched);
-        self.ledger
-            .settle_established(scope, position, |waiters| sched.wake_all(waiters));
+        // An established member's settlement drops the unsettled count without the scope slab's
+        // lock, through the operation's shared states from this worker's operation cache (slice
+        // WS-A11.2; `Ledger::settle_established_member`); an abandonment takes the locked path.
+        let sched = &self.sched;
+        match self.operations.cached(scope) {
+            Some(op) => {
+                self.ledger.settle_established_member(
+                    scope,
+                    &op.view.states,
+                    position,
+                    |waiters| sched.wake_all(waiters),
+                );
+            }
+            None => {
+                self.ledger
+                    .settle_established(scope, position, |waiters| sched.wake_all(waiters));
+            }
+        }
         None
     }
 }
@@ -2472,7 +2796,14 @@ mod tests {
             EntryCheckpoint::default(),
         )));
         parent.txn = Some(id);
-        interp.found_family(&mut parent, scope, positions, window, FrozenView::new());
+        interp.found_family(
+            &mut parent,
+            scope,
+            positions,
+            window,
+            Pid(100),
+            FrozenView::new(),
+        );
         let family = parent.attempt.as_ref().unwrap().operation.clone().unwrap();
         (parent, scope, family)
     }
@@ -2610,9 +2941,9 @@ mod tests {
         assert_eq!(start_running(&family, 1), MemberMode::Candidate);
         assert_eq!(start_running(&family, 2), MemberMode::Candidate);
         let flag = |p: usize| family.turns[p].load(Ordering::Acquire);
-        interp.signal_turn(&family, scope, 0);
+        interp.signal_turn(&family, 0);
         assert!(!flag(0), "a head has no turn to wait for");
-        interp.signal_turn(&family, scope, 1);
+        interp.signal_turn(&family, 1);
         assert!(flag(1), "the frontier's running candidate");
         family.slots.lock().unwrap()[0] = Slot::Established(MemberOutcome::Succeeded);
         assert_eq!(

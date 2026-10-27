@@ -3073,7 +3073,7 @@ fn admit_positions(
         let window = ledger
             .make_transactional(scope, processes, interp.world.speculation_window())
             .unwrap_or(0);
-        interp.found_family(process, scope, count, window, frozen);
+        interp.found_family(process, scope, count, window, base, frozen);
         // ADR-020 D.3 (slice WS-A10.2): each per-position grant knows its position.
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }

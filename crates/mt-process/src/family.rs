@@ -282,6 +282,17 @@ pub struct TxFamily {
     /// re-executes nothing allocates nothing for it — and read by the diagnostics only (slice
     /// WS-E7.1).
     pub reexecutions: OnceLock<Box<[AtomicU32]>>,
+    /// The acceptor's role (ADR-020 D.1 as amended by ADR-021, slice WS-A11.2; Q.2's first
+    /// lever): held by the one process that establishes the frontier's contributions — the owner
+    /// for its join step, or a member for its hand-in, which establishes itself and the complete
+    /// successes after it without waking the owner — and taken by a compare-and-swap
+    /// ([`try_accept`](Self::try_accept)), so establishments stay one at a time and in logical
+    /// order. A holder that leaves it because the frontier's member has not completed looks at the
+    /// frontier once more, so a hand-in that found the role taken is never left waiting.
+    pub acceptor: AtomicBool,
+    /// The operation's pid block's base (ADR-018 F.2): position `i`'s member is `base_pid + i`, so
+    /// an establishment wakes a member without asking the ledger (slice WS-A11.2).
+    pub base_pid: Pid,
 }
 
 /// The positions of a family by the state of their slots, read under the slot lock for the
@@ -373,7 +384,41 @@ impl TxFamily {
             arrival: AtomicU8::new(0),
             invalidations: AtomicU32::new(0),
             reexecutions: OnceLock::new(),
+            acceptor: AtomicBool::new(false),
+            base_pid: Pid(0),
         }
+    }
+
+    /// This family over the pid block based at `base` (ADR-018 F.2; slice WS-A11.2).
+    pub fn with_base_pid(self, base: Pid) -> TxFamily {
+        TxFamily {
+            base_pid: base,
+            ..self
+        }
+    }
+
+    /// The pid of the member at `position` (ADR-018 F.2): the pid block's base plus the
+    /// position, whether or not it has started.
+    pub fn member_pid(&self, position: u32) -> Pid {
+        Pid(self.base_pid.0 + u64::from(position))
+    }
+
+    /// Takes the acceptor's role ([`TxFamily::acceptor`]) when nobody holds it: answers whether
+    /// this call took it (acquire, so the holder sees what the last holder established).
+    pub fn try_accept(&self) -> bool {
+        self.acceptor
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    /// Leaves the acceptor's role (release, so the next holder sees the establishments made).
+    pub fn leave_acceptor(&self) {
+        self.acceptor.store(false, Ordering::Release);
+    }
+
+    /// Whether somebody holds the acceptor's role.
+    pub fn accepting(&self) -> bool {
+        self.acceptor.load(Ordering::Acquire)
     }
 
     /// Counts an invalid contribution the owner discarded (ADR-020 E.1; N.1): one relaxed add,

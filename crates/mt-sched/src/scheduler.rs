@@ -3015,6 +3015,14 @@ impl Scheduler {
         lock(&self.checkpoints).script.is_some()
     }
 
+    /// Whether a script is installed, without the checkpoint lock: one load, for a hot path that
+    /// takes a different course under a script (ADR-020 D.1 as amended, slice WS-A11.2: a family
+    /// member establishes itself only while none is, so that every `#childEstablished` a script
+    /// may hold is the owner's arrival).
+    pub fn script_installed(&self) -> bool {
+        self.script_installed.load(Ordering::SeqCst)
+    }
+
     // --- diagnostics ---
 
     /// The wait edge of every parked process (§31.1; ADR-017 F.2): its pid, what it waits on
