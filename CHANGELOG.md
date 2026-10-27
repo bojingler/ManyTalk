@@ -2216,6 +2216,25 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Slice WS-A11.2 (2026-10-27), closed children toward M4 parity (ADR-021 E.4 d and D37 question
+  3; ADR-020 D.1, C.2, J.3, K.4 and Q.2 as amended; spec §20.2, §16.7, §12.5): under the parallel
+  executor with no script installed a family member's hand-in takes the family's **acceptor's
+  role** and establishes its own contribution and the complete successes after it in logical
+  order, leaving to the owner — woken only then — failures, invalidations, exhaustions, dooms and
+  whatever would touch the parent's record or a grant; the reference executor and scripted
+  schedules keep the owner as the one establisher, their traces unchanged. A member whose hand-in
+  found the role taken waits up to 30 µs for its establishment before it parks, and an
+  establishment wakes only a member that parked; a transactional operation's driver claims one
+  position at a time; a family's slots are striped over up to 32 leaf locks, a member's mode
+  decided from the frontier; the scope slab's, the chunk table's, the open labels' and the slots'
+  locks try a few times before they block (`mt_core::sync::lock`; macOS's mutex convoyed under
+  fifteen workers). E.4 (d)'s three bottlenecks: no clock read at an unscripted pass unless a
+  trace is recorded, the verdict filter's cheap mix in place of SipHash, a member's first chunk
+  of 32 words. A latent lost wake of WS-F4.2's pass of an unstarted frontier is fixed. G.5's 10 µs
+  bodies inside one transaction: ‹TARGET›; the two ratified checks ‹RATIFIED›. `family_model`
+  checks the acceptor's role and the owner's sleep (three new seeded defects, the scenario
+  stale-success; 179 193 347 states at the full bound). ADR-021's "Implementation notes of slice
+  A11.2" hold the tables.
 - Slice WS-C8.0 (2026-10-23), the two roots of `Object` (ADR-021 F.7 and Appendix A; Foundation
   §1): the 42 corpus classes that were direct subclasses of `Object` beside `ValueObject` and
   `IdentityObject` re-parented to the homes the owner accepted (D37) — 34 under `IdentityObject` by

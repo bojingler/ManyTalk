@@ -461,7 +461,9 @@ read-only lent footprint is immutable while lent. Shared storage — `SharedStor
 regions' objects and region 0 — stays shared inside the family, including under a transaction-local
 grant (I.3): every member write goes to the member's redo buffer and every read through the view.
 
-**C.2 The family record** (`mt_process::family::TxFamily`, behind an `Arc`): the transaction's
+**C.2 The family record** *(amended by ADR-021, slice A11.2: the slots striped over up to 32
+leaf locks, the acceptor's role, the parked marks; the amendment at the end of this record)*
+(`mt_process::family::TxFamily`, behind an `Arc`): the transaction's
 `root`, the parent's label and process, the operation's `ScopeIdx`, the position count, the window
 (J.2), the family `rv`, the frozen view, `Mutex<Delta { redo: RedoBuffer, reads: ReadSet }>` and
 `Mutex<Slots>` (one `Slot` per position: `Unstarted`, `Running { mode }`,
@@ -596,7 +598,10 @@ nested families, executor tests for the labels, and `tx_grants.rs` for the grant
 
 ### D. Ordered establishment (§20.2, §12.5, §16.7.5–16.7.10)
 
-**D.1 The acceptor loop runs in the owner.** "Parent-local" (ADR-006) is taken literally: the
+**D.1 The acceptor loop runs in the owner.** *(Amended by ADR-021, slice A11.2: under the
+parallel executor with no script a member's hand-in establishes its own and its successors'
+successes; "Amendment (ADR-021: closed children at M4 parity, slice A11.2)" at the end of this
+record. The text below is how the reference executor and a script run.)* "Parent-local" (ADR-006) is taken literally: the
 operation's owner — the parent's process, parked in the operation's `StructuredJoin` frame (ADR-018
 E.5) — establishes its members' outcomes, one position at a time, in logical order: enumeration
 order for a collection (§20.2, ADR-018 F.1's input snapshot), left-to-right postorder of the fixed
@@ -1438,7 +1443,9 @@ keeps its `rv` private (C.4), records its witness (D.3), and is validated at its
 window bounds the memory of contributions that wait for their turn and the work a stale candidate
 can waste.
 
-**J.3 Promotion at a member's turn.** When the frontier reaches a position whose member is still a
+**J.3 Promotion at a member's turn.** *(Amended by ADR-021, slice A11.2: whoever holds the
+acceptor's role sets the flag — the owner, or a member establishing its predecessor; the amendment
+at the end of this record.)* When the frontier reaches a position whose member is still a
 candidate, the owner sets its turn flag, and wakes the member when it waits for its turn at a nested
 admission (H.6) or at an access (below); the member, at its next safepoint or as it wakes, validates
 its witness against D (stable now) and its base reads — raising the family's `rv` first, as D.1's
@@ -1503,7 +1510,9 @@ not follow `#turn`. §27.4 holds: the frontier's member is always runnable or ru
 waits, drivers are ordinary runnable entries, and acceptance-order bookkeeping always services the
 required predecessor — the frontier.
 
-**K.4 Drivers** (ADR-018 G.1). Readiness is the window's (J.2), and `Ledger::claim_positions` claims
+**K.4 Drivers** (ADR-018 G.1). *(Amended by ADR-021, slice A11.2: a transactional operation's
+driver claims one position at a time, and an establishment requests a driver for every ready
+position; the amendment at the end of this record.)* Readiness is the window's (J.2), and `Ledger::claim_positions` claims
 only ready positions; a driver still never keeps claimed, unstarted positions while one of its
 invocations runs. A re-execution needs no driver: the member's process re-executes in place.
 Reductions keep M4's readiness by operands — a combining node starts only when its two operands are
@@ -4537,3 +4546,128 @@ WS-A10.2's departures 1 and 7 are kept (I; D36), a measurement recorded if `fami
 departure 1.
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
+
+## Amendment (ADR-021: closed children at M4 parity, slice A11.2, 2026-10-27)
+
+The owner set a target of M4 parity for 10 µs bodies inside one transaction (ADR-021, D37
+question 3: G.5's program at least 8× the inline loop on 15 workers under the default window, Q.2
+having measured 1.77×). Slice WS-A11.2 built Q.2's first lever and the contention fixes its
+profile asked for; this section records them as built. D.1, C.2, J.3 and K.4 above describe the
+owner as the only establisher, one slot lock and a driver claiming its chunk; each is amended
+here — a note at each says so —, and the text above stays as M6 built it, which is still how the
+reference executor and a scripted schedule run.
+
+**D.1 as built: who establishes.** Under the **reference executor**, or the parallel executor with
+a **script installed**, nothing changed: the owner establishes everything, a member's hand-in
+wakes it, and every schedule, trace and arrival is M6's. Under the **parallel executor with no
+script**, the family has an **acceptor's role** (`TxFamily::acceptor`, one `AtomicBool`, taken by a
+compare-and-swap and left with a release store), held by one process at a time, and the
+establishments are made by whoever holds it, one at a time and in logical order:
+
+- the **owner** takes it for each pass of its join step (`run_acceptor`) and leaves it before it
+  returns or parks;
+- a **member** that hands in marks its position complete in the operation's shared states
+  (`MemberStates::mark_complete`, no ledger lock) and tries the role (`accept_as_member`). Holding
+  it, it takes the frontier's contribution out of its slot (the slot lock is a leaf lock, so the
+  checks below run outside it), and establishes it itself when it is a **success that touches
+  neither the parent's record nor a grant** — no report label, no undo entry, `afterCommit:`
+  block, quota charge, deferred return, temporary footprint, transaction-local grant or open
+  layer, no lease its member holds (`member_may_establish`) — and is **valid** (its code epoch the
+  session's, then `tm::validate_contribution`, D.2 items 1–3); it goes on with the next position.
+  Everything else is the **owner's**: an invalid contribution (E.1), a failure, a cancellation, an
+  exhaustion (F.6), a doom (E.3), a frontier that settled without starting (`pass_unstarted`), the
+  end of the positions — the member puts the contribution back, leaves the role and wakes the
+  owner (`Ledger::wake_scope_waiters`). When the frontier's member has not completed it leaves the
+  role and looks at the frontier once more (the **last look**): a contribution there and the role
+  free, it takes the role again — a hand-in that found the role taken relies on that look, never
+  on a wake.
+
+A member's establishment (`establish_by_member`) makes D.4's steps for a success without touching
+the parent's record: the reads into R_est and the redo into D under the delta lock (an exhaustion
+there is the owner's: nothing is established), its chunks relabelled into the parent's label (the
+parent's record reads its ranges again at the fold — `chunks.invalidate()` in `fold_family` —,
+since the relabels' stamps are other workers'), its result into the result Array, its member's
+default allocation lease ended, the position's state in the scope record with the window it opens
+(`Ledger::establish_position`), the slot established, the frontier moved, the next running
+candidate's turn signalled (J.3), drivers requested for every position ready (K.4 below), and
+`#childEstablished` passed in the owner's name — no script is installed, so the pass holds nothing
+(P). **The owner keeps** the fold and the delivery (C.6, H.4), every failure and its derived
+decision (E.4), invalidation and re-execution (E.1–E.2), the doom and the abandonment (E.3),
+exhaustion (F.6), the operation's grants and the returns of what its members hold (I.6), and the
+passing of an unstarted frontier. **The owner sleeps** in its join — registered as the scope's
+waiter, then its last look: a doom, a contribution at the frontier while nobody holds the role, or
+an unstarted frontier to pass — and is woken by a member that leaves it something, by the last
+settlement (`Ledger::settle_established_member`, the count dropped without the slab's lock), or by
+a claimed frontier position that settled without starting behind a started member
+(`unstarted_settled`).
+
+**A member's wait for its establishment** (D.1, J.3 as built). A member whose hand-in found the
+role taken watches the frontier for at most 30 µs while it is at most 8 establishments away
+(`await_establishment`): established, it settles at once and nobody wakes it; the role left with a
+contribution at the frontier, it takes the role up; a doom, the distance or the time sends it to
+the awaiting step, which parks it on `#turn` with its slot **marked parked** (`TxFamily::parked`,
+set under the slot's lock while the slot is not established). A member's establishment takes the
+mark when it sets the slot established, under the same lock, and wakes the member only then — a
+member that marked first is woken, one that looks later finds its slot established; the owner's
+establishments wake their members always, as D.1 had them, and a member's start clears the mark.
+
+**C.2 as built: the slots** are striped (`mt_process::family::Slots`): position *p*'s slot lies in
+stripe *p* mod *n*, *n* = min(positions, 32), each stripe under its own leaf lock on a 128-byte
+line, every stripe's mutex locked once at the admission (macOS's `std` mutex is boxed lazily at its
+first lock, never inside a `NoAllocZone`). A step holds one slot's stripe at a time: a member's
+start decides its mode from the **frontier**, read under its own slot's lock (C.3, J.2) — the
+frontier is stored after the predecessor's slot is set established and before the successor's turn
+is signalled under the successor's lock, so the start sees either the old frontier (and the signal
+finds the candidate) or the new one (the head) —, and `pass_unstarted` reads the window's later
+slots one at a time (a later member, once started, stays so until an abandonment empties its
+slot).
+
+**K.4 as built: drivers.** A transactional operation's driver claims one position at a time and
+runs it (`Executor::run_family_driver`) instead of claiming its chunk of 16 and materialising them
+in turn — a driver holding claimed positions behind a member's hand-in serialised the window — and
+retires only when nothing is ready; an establishment requests a driver for every position ready
+(`Established::ready_total`, the scope record's count of ready positions), up to the pool's
+workers, not only for those it made ready.
+
+**A latent lost wake of WS-F4.2's pass, fixed.** Under the parallel executor a member's hand-in
+behind a claimed but unmaterialised frontier position could wake the owner before that position
+settled without starting; the settlement woke nobody unless it settled the operation, and the
+later member waited for its turn for ever. `settle_unstarted` now wakes the owner when the settled
+position is the frontier and a later member started, and the owner's last look sees such a
+frontier. The reference executor's one driver materialises its claims in order, so no later member
+has started there: its schedules are unchanged.
+
+**Q.2's levers as built** (the numbers in ADR-021's notes of slice A11.2, each with its commit,
+binary, command and conditions):
+
+1. **A head establishing itself** — built as the acceptor's role above: a member establishes the
+   frontier's successes, its own and its successors', without waking the owner. ‹L1›
+2. **A delta published as an immutable snapshot** — not built: G.5's bodies read and write nothing
+   shared, so D stays empty and its lock is taken only by establishments, one at a time, and by the
+   fold; even skipping the empty delta's lock moved nothing measurable. ‹L2›
+3. **A larger window** — measured, not adopted. ‹L3› The default stays 16
+   (`mt_interp::DEFAULT_SPECULATION_WINDOW`).
+4. **A family chunk for members' small allocations** — not built: the member's first chunk is 32
+   words (ADR-021 E.4 d), and moving the member's relabel off the establishments' one-at-a-time path
+   into the member's own last step moved nothing measurable ‹L4›, so a family chunk, which would
+   change A.5's one label per chunk, has nothing to gain on the target.
+
+Beside them, the **contention fixes** the profile asked for: the slots striped (above), a
+member's family taken from the worker's operation cache instead of the world's map
+(`Interpreter::operation_family`), the unscripted passes of `#childCompleted` and `#childPromoted`
+made without the member's name and frame (ADR-018 G.4's `pass_if_unscripted`), and the hot shared
+locks — the scope slab's, the chunk table's, the open labels' and the slots' stripes — tried a few
+times before they block (`mt_core::sync::lock`): under fifteen workers macOS's mutex convoys,
+handing a sub-microsecond section over through a kernel wake.
+
+**The model** (C.8, `family_model.rs`, extended first in slice WS-A11.2): a member's hand-in wakes
+the owner or tries the role; the role is held by the owner or by one member; a holder samples and
+establishes the frontier's successes, sets the frontier's turn flag, leaves a contribution or the
+end to the owner and wakes it, stops and makes its last look; the owner parks in its join and is
+woken. Three seeded defects are caught, their counterexamples printed in this record's terms —
+`NoRecheck` and `NoOwnerWake` break (L), "neither the owner nor a member can take a step", on the
+scenario mixed-versions; `MemberValidatesAsHead` breaks (E), "C1 observed x = 0, E_1 holds 1", on the
+new scenario stale-success —, and the full bound holds: 179 193 347 states, 639 079 803
+transitions, 359 s, 17 GB at its peak (16 354 478 states before). The model abstracts a member's
+sleep — a member waiting for its establishment is enabled once its slot is established —, so the
+parked mark (above) rests on its lock argument and on the parallel soaks.

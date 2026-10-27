@@ -700,6 +700,33 @@ locks — the chunk table's, the ledger's, the family's slots, the scheduler's �
 too. `mt-conformance/benches/family_costs.rs` measures it, its numbers in ADR-020's Evidence and
 `benches/RESULTS.md`.
 
+**A family's establishment, slice WS-A11.2 (ADR-020 D.1, C.2, J.3, K.4 as amended by ADR-021;
+2026-10-27).** Under the parallel executor with no script installed the establishments are no
+longer the owner's alone: the family's **acceptor's role** (`TxFamily::acceptor`, one atomic
+flag) is taken by a compare-and-swap, by the owner for its join step or by a member for its
+hand-in, so establishments stay one at a time and in logical order. A member that hands in marks
+its position complete in the operation's shared states (no ledger lock), takes the role when it is
+free and establishes its own contribution at the frontier and the complete successes after it
+(`accept_as_member`); a success that would touch the parent's record or a grant (undo entries,
+`afterCommit:` blocks, quota charges, deferred returns, temporaries, local grants, layers, a
+report label, a lease its member holds), an invalid contribution, a failure, a cancellation, an
+exhaustion and a doom stay the owner's, which the member wakes; when the frontier's member has
+not completed the holder leaves the role and looks at the frontier once more, so a hand-in that
+found the role taken is never left waiting. The owner, woken only for what is its own, the last
+settlement or a frontier to pass, sleeps in its join otherwise; under the reference executor and
+under a script it establishes everything, as M6 built it, so schedules and traces are unchanged.
+A member whose hand-in found the role taken waits up to 30 µs for its establishment while it is
+at most 8 establishments away (`await_establishment`) and then settles unwoken; one that parks
+marks its slot parked under the slot's lock, and an establishment wakes only a parked member. The
+slots are striped over up to 32 cache-line-padded leaf locks (`mt_process::family::Slots`), a
+member's mode is decided from the frontier under its own slot's lock, and the hot shared locks —
+the scope slab's, the chunk table's, the open labels' and the slots' — try a few times before
+they block (`mt_core::sync::lock`): macOS's mutex otherwise convoys under fifteen workers.
+`family_model.rs` checks the role, the owner's sleep and its wakes at full bound. G.5's 10 µs
+bodies inside one transaction reach ‹TARGET› the inline loop on 15 workers (1.77× at M6); the
+bound left is the role's holder, one member establishing at about ‹EST› µs per position, and the
+members' own path through the scheduler and the heap (ADR-021's notes of slice A11.2).
+
 ## 5. Transactions (ADR-006)
 
 *M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner

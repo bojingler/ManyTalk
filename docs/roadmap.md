@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4 and WS-C8.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2 and WS-A11.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1561,6 +1561,23 @@ the whole-corpus fixpoint with 0 differences; both classes over parallel seeds 1
 reference seeds 1..20 and under `MANYTALK_GC_STRESS=17` under each executor (ADR-021's
 "Implementation notes of slice C8.2"). Next: WS-E8.2 builds the browser's class and package
 editing on these changes.
+
+Round 2, WS-A11.2 (2026-10-27): closed children toward M4 parity (ADR-021 E.4 d, D37 question 3;
+ADR-020 D.1, C.2, J.3, K.4 and Q.2 as amended at the end of that record). E.4 (d)'s three local
+bottlenecks first — no clock read at an unscripted pass unless a trace is recorded, the verdict
+filter's cheap mix in place of SipHash, a member's first chunk of 32 words —; the family model
+extended with the acceptor's role and the owner's sleep and checked at its full bound (179 193 347
+states, three new seeded defects); then Q.2's first lever: under the parallel executor with no
+script a member's hand-in takes the family's acceptor's role and establishes its own and its
+successors' successes, the owner woken only for failures, invalidations, dooms and what touches the
+parent's record, the reference executor and scripts unchanged. The profile then asked for
+contention fixes, kept one at a time when the target moved: the slots striped, a member's mode from
+the frontier, a transactional driver claiming one position at a time, the family through the
+worker's operation cache, the hot shared locks trying before they block (macOS's mutex convoyed),
+and a member waiting up to 30 µs for its establishment before it parks. A larger window, a delta
+snapshot and moving the relabel off the establishments' path were measured and not kept. G.5's 10 µs
+bodies inside one transaction: ‹TARGET›; ‹COUNTS› (ADR-021's "Implementation notes of slice
+A11.2").
 
 ### After the first outcome
 

@@ -5504,3 +5504,90 @@ console problem — and `--edit` — `edit.ok`, the method half, `complete` fals
 class-header part — pass. **Collector stress** (`MANYTALK_GC_STRESS=17`, the debug binary): both
 classes, 62 tests, every one passing under the reference executor (2309.7 s) and under the parallel
 one with `--timeout 120` (2367.6 s on 15 workers), the two legs side by side.
+
+## Implementation notes of slice A11.2 (closed children toward M4 parity, 2026-10-27)
+
+Slice WS-A11.2 (K "WS-A11", round 2; E.4 d, D37 question 3; ADR-020 D.1, J, Q.2 and WS-F4.3's
+notes; §20.2, §16.7, §12.5) on main 5f857e2, which did not move. ADR-020 records the protocol as
+built in its "Amendment (ADR-021: closed children at M4 parity, slice A11.2)"; these notes hold
+what landed, the measurements and the hand-overs. Every number below is from a release build on
+the 16-core Apple Silicon machine; "base" is main 5f857e2's release `manytalk` and bench binaries,
+built once into the slice's scratch directory, and "head" the slice's last code commit; the image is
+5f857e2's (the slice changes no corpus: the head's image is byte-identical).
+
+**What landed**, commit by commit:
+
+- **19e41f6, E.4 (d)'s three bottlenecks.** `Scheduler::pass_unscripted` and the parallel
+  `note_parallel` read the clock and push a pass only while a trace is recorded — always in
+  reference mode, in parallel mode once a host or a script asked for one (`clear_trace`,
+  `install_script`; `Scheduler::records_trace`); a pass still marks its arrival for `await:` and
+  still sees an awaiter. `WitnessLog::way` hashes an entry with a cheap mix (`WayHasher`: a rotate,
+  xor and multiply per word, MurmurHash3's finaliser) in place of SipHash: over 100 000 sampled
+  verdict entries the mix keeps 9 432 duplicates against SipHash's 9 426 and spreads with a
+  chi-square of 2 038.9 against 2 007.1 over the filter's ways (the test bounds it at 1.15× plus
+  4). A member's first chunk is `MEMBER_CHUNK_WORDS` = 32 words (G.5's bodies allocate 26) where
+  the nested first chunk's 128 left 102 unused per member until the next collection; layers and
+  report labels keep 128 ‹E4D›.
+- **855b8b5, the model** (ADR-020 C.8, extended before the lever): the acceptor's role, the owner's
+  sleep and wakes, three seeded defects and the scenario stale-success, the full bound holding at
+  179 193 347 states (ADR-020's amendment).
+- **1cd080b, Q.2's first lever**: the acceptor's role (`TxFamily::acceptor`, `try_accept`,
+  `leave_acceptor`), a member's hand-in establishing (`accept_as_member`, `member_may_establish`,
+  `establish_by_member`), the owner's join taking the role for each pass and its last look,
+  `MemberStates::mark_complete` and `Ledger::settle_established_member` (a member's completion and
+  an established member's settlement without the scope slab's lock), `Ledger::wake_scope_waiters`,
+  the family's pid block (`TxFamily::member_pid`, no ledger lookup for a wake),
+  `Executor::run_family_driver` (one position claimed at a time), `Established::ready_total` (a
+  driver for every ready position), the fold re-reading the parent's ranges, and `commit_attempt`
+  no longer publishing the worker's chunk tops.
+- **3120ea8, the contention the profile showed next**: the slots striped
+  (`mt_process::family::Slots`, `SlotGuard`), a member's mode from the frontier (`is_head`,
+  `start_running`), `pass_unstarted` reading the later slots one at a time (`unstarted_passable`,
+  `started_later`), the family through the worker's operation cache
+  (`Interpreter::operation_family`), `#childCompleted` and `#childPromoted` passed by
+  `pass_if_unscripted`, and the lost wake of WS-F4.2's pass fixed (`unstarted_settled`).
+- **ac2f8e7, the locks that try before they block**: `mt_core::sync::lock` (twelve `try_lock`s,
+  1 to 64 spin hints between them, then `lock`), taken by the ledger's and the heap's `lock`
+  helpers, the chunk table's and the open labels' acquisitions in `alloc.rs`, and `Slots::lock`.
+- **34a5945, a member's wait for its establishment**: `await_establishment` (at most 30 µs, at most
+  8 establishments away), the parked marks (`TxFamily::parked`), an establishment by a member
+  waking only a parked member.
+
+**The target and the ratified checks** (head 34a5945 against base 5f857e2; `manytalk run --image
+<5f857e2's image> --workers 15 --eval <G.5's doit>`, the doit of `family_costs`' `scaling` section
+— the inline loop and the operation timed by `SystemClock monotonicMillis` in one process —, the
+builds alternating run by run, medians of 5, a quiet machine before each section, under the
+measuring lock): ‹TABLE1›
+
+**The target per commit** (same command and conditions; each commit's release binary built from
+its own tree): ‹TABLE2›
+
+**The window** (lever 3; head, `--speculation-window w`, medians of 3): ‹TABLE3›
+
+**`family_costs`, `tx_costs`, `tm_costs`** (base against head, the sections alternating, `--runs 5`,
+`scaling` and `conflict` `--runs 3`): ‹TABLE4›
+
+**What was measured and not kept** (exploratory runs, alternating against the then head, 15 workers,
+window 16, G.5's 10 µs bodies inside one transaction, medians as given; the machine as noted):
+
+| experiment | its head | ms, experiment | ms, its head | kept |
+|---|---|---:|---:|---|
+| the members' wakes and the drivers deferred until the role is left | 3120ea8 | 348–358 | 345–349 | no |
+| the relabel left to the established member, wakes deferred (before the locks tried first) | 3120ea8 | 371–376 | 348–352 | no |
+| the scheduler's own `lock` helper trying first | ac2f8e7 | 267–274 | 263–272 | no |
+| the empty delta's lock skipped, the relabel without the open-label check | 34a5945 | 191–200 | 190–203 | no |
+| the order-free part of an establishment (relabel, scope record, drivers, pass) left to the member | 34a5945 | 252–262 | 190–199 | no |
+| the relabel alone left to the member | 34a5945 | 179–183 | 178–184 | no |
+| the frontier and the role on cache lines of their own | 34a5945 | 178–264 | 178–229 | no |
+| `await_establishment`'s distance 2, 4, 8, 16, 32 | 34a5945 | 205, 185, 168, 168, 169 | — | 8 |
+| its time 10, 20, 30, 60, 120 µs | 34a5945 | 175, 172, 180, 170, 168 | — | 30 µs |
+
+**The bound that remains** (the phase profile of the head — a scratch-only build whose threads
+publish their phase and section timers, sampled every 20 µs, never committed —, 100 000 bodies, 15
+workers, window 16, a quiet machine): ‹PROFILE›
+
+**Departures** from ADR-020 and E.4: ‹DEPARTURES›
+
+**For P1.3 and A11.3**: ‹HANDOVER›
+
+**Verification** (the tree at ‹HEAD›): ‹COUNTS›
