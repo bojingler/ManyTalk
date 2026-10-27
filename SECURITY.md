@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestones M1 to M4:
+The baseline protections, as implemented in milestones M1 to M7:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
@@ -38,10 +38,31 @@ The baseline protections, as implemented in milestones M1 to M4:
   frame-ancestors 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; the page uses no inline script or style, no external resource
   and no shadow DOM, so nothing but the served files runs in it.
-- **No file access by default.** The image reaches the file system only through the `fileRead`
-  primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
-  reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the eight asset files of the page (nine request paths) are ever mapped to files.
+- **No file access by default.** The image reaches the file system only through the `fileRead` and
+  `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir <dir>` (reads)
+  or `--sources-dir <dir>` (reads and writes) was given; under `--assets-dir` it reads files inside
+  that directory only (paths are canonicalised and must stay under it), and only the nine asset
+  files of the page (ten request paths) are ever mapped to files.
+- **Code modification through the tools** (M7, ADR-021 C, D.8). The browser saves and removes
+  methods and defines, changes, versions and removes classes and packages, each change one request
+  to `PackageManager`, the image's one writer of code modification, and refused before effect when
+  it does not compile, is stale or is refused by the classifier. This changes nothing about remote
+  code execution: evaluating code in the workspace already grants everything these operations do,
+  so the editing half adds no privilege; the Content-Security-Policy and the other headers, the
+  token flow, the loopback binding and the one task per connection stay as they are, and the
+  editor is a plain `<textarea>` (no inline script or style, no new kind of asset). The edits live
+  in the running image and vanish with it, since no image is saved at run time, unless
+  `--sources-dir <dir>` grants the one directory below (the owner's decision D37, question 9).
+- **One directory the image may write, on request** (M7, ADR-021 D.6, D.8). `manytalk serve
+  --sources-dir <dir>` grants the image the Tonel files of one directory — the working copy of
+  `corpus/` the image was built from — so that the browser's changes rewrite them:
+  `fileWrite` writes exactly `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and
+  `<Package>/package.st` one level under the canonicalised directory (no `..`, no symbolic link out
+  of it, no other file name), a whole file at a time through a temporary file created exclusively
+  beside it, never inside a transaction, and deletes nothing. Without the flag the image cannot
+  write a file. Whoever holds the session token already controls the image (remote code execution by
+  design); with the flag they can also rewrite the sources in that directory, and nothing else:
+  point it at a working copy under version control and read the diff before committing.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.
@@ -56,19 +77,32 @@ The baseline protections, as implemented in milestones M1 to M4:
   member counts of every live task scope, collection and reduction, with the pids and process
   names of their holders and owners — never contents, §31; since M5 `diag.attempts`: the pid,
   process name, retry count, state, wait kind and read-set, redo and undo sizes of every live
-  transaction — never contents, locations or versions, §31, §4.16.7) are available to anyone who holds the
-  token, which already grants evaluation; they reveal no worker identity, record index or other
-  process's priority, and a value the session does not know is answered as its class name, never
-  printed. The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only
-  the regions the session's own evaluations created and answered — at most 16 per session, kept
-  until the connection ends — through the owner-only protocol.
+  transaction — never contents, locations or versions, §31, §4.16.7; since M7 `diag.collections`:
+  the collector's counts and pause times, and in `diag.grants` each lease's region kind and
+  diagnostic id, never an address) are available to anyone who holds the token, which already
+  grants evaluation; they reveal no worker identity, record index or other process's priority,
+  and a value the session does not know is answered as its class name, never printed. The region
+  and lease inspector's logical part (`lifecycle.regions`, M4) describes only the regions the
+  session's own evaluations created and answered — at most 16 per session, kept until the
+  connection ends — through the owner-only protocol. Since M7 the inspector
+  (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`; ADR-021 D.3) reads only
+  what the connection's task may read of the objects its own evaluations answered — the class,
+  the print string, the hashes, the descriptor and the named fields, the numeric object ID only
+  on request (§2.5) — under the task's own authority, so another principal's object answers
+  `notReadable` and never its contents (§28.2); `diag.owner` names an object's owning domain,
+  with a pid or an actor's reference hash, never a worker, a tag or an address (§31).
 - **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation
   it needs the authenticated WebSocket, and whoever holds the token can already end the process
   by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
   standard input stops the server only when standard input is a terminal, a pipe or a socket —
   never when it is `/dev/null` or a file, so a server started in the background keeps running
   until it is stopped deliberately. A clean stop cancels every connection task, closes the
-  listener and exits with status 0; nothing is written to the image.
+  listener and exits with status 0; nothing is written to the image. Since M7 (ADR-021 D.5)
+  `server.cancelConnection` — **Cancel…** on another tab's row of the Processes view — cancels
+  that tab's connection task through the cancellation capability the listener already holds for
+  `server.stop`, refuses the asking tab's own task, and reads nothing of the cancelled process
+  (§28.2); a failed evaluation's logical stack, the error-report viewer where a debugger would be,
+  names the classes and selectors of the session's own process, never values.
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the

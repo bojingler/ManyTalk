@@ -22,7 +22,9 @@
 //! its `rv`, D, R_est, the grants returned (I.6), the turn flags (J.3), the doom flag (E.3), a
 //! family extension's sample in progress; each member's record (B.3) — head or candidate, its
 //! `rv`, read set and redo, its witness datums and verdict entries (D.3), a base read past its
-//! `rv` in progress; the other transaction; and, as ghost state for the properties, the
+//! `rv` in progress, its hand-in's pending step and its part in the acceptor's role; who holds
+//! that role and whether the owner is awake or parked in its join (slice WS-A11.2); the other
+//! transaction; and, as ghost state for the properties, the
 //! committed history S_0, S_1, … (§16.7.2), each `rv`'s sample point in it, and the values every
 //! execution observed.
 //!
@@ -51,8 +53,19 @@
 //!   its grant kept, re-executed as the head); the turn flag of the frontier's running candidate,
 //!   and that candidate's promotion at its next step (J.3: its own family extension first, then
 //!   its witness and base reads; it continues as the head or re-executes as the head);
-//! - the doom (E.3) by a failed family extension or by a member's extension that finds R_P or
-//!   R_est stale: every member abandons, and the outer attempt retries from its start;
+//! - **the head's own establishment** (Q.2's first lever, slice WS-A11.2; D.1 as amended): a
+//!   member that hands its outcome in either wakes the owner, as D.1 had it, or tries the
+//!   acceptor's role, which one process holds at a time — the owner for its join step, or a
+//!   member for its hand-in — and, holding it, establishes the frontier's complete successes
+//!   in logical order with the owner's validation (the family extension first when a
+//!   contribution's `rv` exceeds the family's, then D.2), gives the frontier's running
+//!   candidate its turn, and leaves the role, waking the owner when the frontier's contribution
+//!   is one for the owner — a failure, an invalid contribution, any it may not establish —, when
+//!   the transaction is doomed or when every position is established; leaving it because the
+//!   frontier's member has not completed, it looks once more, so that a hand-in that found the
+//!   role taken meanwhile is not left waiting. The owner sleeps in its join between its steps,
+//!   parked once nothing is left for it, and is woken by a hand-in for it, by a member leaving
+//!   the role for it, by a doom, and when the last member settles;
 //! - the fold (C.6: D over P into the parent's redo, R_P ∪ R_est into its read set, its `rv` the
 //!   family's) and the outer commit (ADR-019 D.5: a writing commit validates every read and
 //!   publishes; a read-only one commits at its `rv`);
@@ -106,7 +119,9 @@
 //!
 //! The owner — the parent's process — and each member are scheduled weakly fairly; the ordinary
 //! writer and the other transaction may stop at any time, which is how a behaviour has finitely
-//! many external writes. stateright 0.31 judges its `eventually` properties at terminal states
+//! many external writes. A parked owner takes no step until it is woken (slice WS-A11.2), so a
+//! wake the protocol fails to give leaves a state in which neither the owner nor a member can
+//! move — a counterexample to (L). stateright 0.31 judges its `eventually` properties at terminal states
 //! only and says so ("only work correctly on acyclic paths"), so (L) and (T) are checked over
 //! the graph enumerated through the same `Model`: in Tarjan's strongly connected components of
 //! the states a premise holds in, a component is a counterexample when every fair class is
@@ -138,14 +153,18 @@
 //! | `GrantReturnedAtCompletion` | a grant returned at its holder's completion (I.6) | (V) |
 //! | `FoldDropsRetained` | a fold that leaves R_est out of the parent's read set (C.6, §16.7.13) | (S) |
 //! | `SampleAfterRevalidation` | a member's extension that revalidates before it samples (ADR-019 D.3, review finding 1) | (I) |
+//! | `NoRecheck` | a member leaving the acceptor's role does not look again at the frontier (slice WS-A11.2) | (L): a hand-in that found the role taken waits for ever, the owner asleep |
+//! | `NoOwnerWake` | a member leaving the role at a contribution for the owner does not wake it (slice WS-A11.2) | (L) |
+//! | `MemberValidatesAsHead` | a member holding the role validates the contributions it establishes as a head's, base reads only (slice WS-A11.2) | (E) |
 //!
 //! `NoParking` alone is R.4's harness variant and must hold: D.2's item 3 invalidates the
 //! candidate at its establishment, which re-executes with the access permitted
 //! (`a_candidate_running_on_past_a_preceding_grant_is_invalidated_by_the_verdict_check`).
 //! `EntryStateComparison` compares every execution's reads, a head's included: for a candidate
 //! alone the comparison is a conservative invalidation (§16.7.1) that its re-execution as the head
-//! recovers, and switched on that way no property breaks, even at the full bound. The last four
-//! defects are the model's own additions.
+//! recovers, and switched on that way no property breaks, even at the full bound. The four
+//! defects from `GrantReturnedAtCompletion` to `SampleAfterRevalidation` are the model's own
+//! additions, and the last three slice WS-A11.2's, for the head's own establishment.
 //!
 //! # The datum validation as built
 //!
@@ -158,18 +177,22 @@
 //!
 //! # Bounds
 //!
-//! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], eight scenarios of two
-//!   members over two locations, with two ordinary writes and the other transaction — 77 478
-//!   states; the file's tests take 1.0 s in the debug build of `scripts/check.sh` — and every
-//!   seeded defect searched in it. The run also asserts that it reaches each step of
-//!   [`REQUIRED_KINDS`], so that no property holds vacuously.
+//! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], nine scenarios of two
+//!   members over two locations, with two ordinary writes and the other transaction — 604 820
+//!   states since the head's own establishment (77 478 before slice WS-A11.2); the file's tests
+//!   take 17 s in the debug build of `scripts/check.sh` (1.0 s before) — and every seeded defect
+//!   searched in it. The run also asserts that it reaches each step of [`REQUIRED_KINDS`], so that
+//!   no property holds vacuously.
 //! - **Full** (`the_recorded_protocol_holds_at_the_full_bound`, ignored; the stage-6 gate's exit
 //!   tests run it, R.6 step 5: `cargo test --release -p mt-conformance --test family_model --
 //!   --include-ignored`): the bounded configuration; ten scenarios of three members over three
 //!   locations; the sweep of every pair of eight small callbacks under every plan, window and
 //!   parent program (1 536 scenarios, with two ordinary writes and the other transaction); and the
-//!   sweep of every triple of five (3 000 scenarios) — 16 354 478 states and 33 067 890
-//!   transitions, 17.8 s and a 2.6 GB peak in a release build on a quiet machine (2026-10-22).
+//!   sweep of every triple of five (3 000 scenarios) — 179 193 347 states and 639 079 803
+//!   transitions, 359 s and a 17 GB peak in a release build (2026-10-27, slice WS-A11.2: the
+//!   hand-in's two ways, the acceptor's role in a member and the owner's sleep multiplied the
+//!   states by eleven; 16 354 478 states, 17.8 s and 2.6 GB before). The liveness search's
+//!   enumeration, one thread, takes most of the time.
 //!
 //! A trace prints the scenario and, step by step, the action and what it did, in ADR-020's
 //! terms; `-- --nocapture` prints every seeded defect's.
@@ -352,6 +375,16 @@ enum Defect {
     FoldDropsRetained,
     /// ADR-019 D.3 (review finding 1): a member's extension revalidates before it samples.
     SampleAfterRevalidation,
+    /// D.1 as amended (slice WS-A11.2): a member that leaves the acceptor's role because the
+    /// frontier's member has not completed does not look at the frontier again, so a hand-in that
+    /// found the role taken meanwhile is left waiting.
+    NoRecheck,
+    /// D.1 as amended (slice WS-A11.2): a member that leaves the role at a contribution for the
+    /// owner — a failure, an invalid one, one it may not establish — does not wake the owner.
+    NoOwnerWake,
+    /// D.2 (slice WS-A11.2): a member holding the role validates a contribution as a head's, by
+    /// its base reads alone, where a candidate's needs its datums and verdicts checked too.
+    MemberValidatesAsHead,
 }
 
 /// A set of defects.
@@ -582,7 +615,29 @@ struct Member {
     seen: Seen,
     ext: Ext,
     outcome: Outcome,
+    /// Its outcome is in its slot and its hand-in's next step pending (D.1 as amended, slice
+    /// WS-A11.2): waking the owner, or trying the acceptor's role.
+    handing_in: bool,
+    /// Its part in the acceptor's role: [`ROLE_NONE`], [`ROLE_HOLDING`], [`ROLE_STOPPING`] (it
+    /// holds the role still, about to leave it because the frontier's member has not completed),
+    /// [`ROLE_RECHECKING`] (it left it, and looks at the frontier once more).
+    role: u8,
 }
+
+/// A member's part in the acceptor's role (slice WS-A11.2): none.
+const ROLE_NONE: u8 = 0;
+/// It holds the role and establishes the frontier's complete successes.
+const ROLE_HOLDING: u8 = 1;
+/// It holds the role, about to leave it: the frontier's member has not completed.
+const ROLE_STOPPING: u8 = 2;
+/// It left the role and looks at the frontier once more.
+const ROLE_RECHECKING: u8 = 3;
+
+/// Who holds the acceptor's role (`Family::acceptor`): nobody, the owner, or `HOLDER + i` for
+/// member `i`.
+const NOBODY: u8 = 0;
+const OWNER: u8 = 1;
+const HOLDER: u8 = 2;
 
 impl Member {
     fn fresh(mode: Mode, rv: u8, at: u8) -> Member {
@@ -669,6 +724,10 @@ struct Family {
     doomed: bool,
     /// D.1 step 1 in progress: the family extension's sample and its history point.
     sample: Option<(u8, u8)>,
+    /// Who holds the acceptor's role (slice WS-A11.2): [`NOBODY`], [`OWNER`], or [`HOLDER`] + i.
+    acceptor: u8,
+    /// Whether the owner runs its join step, or is parked in it until a wake.
+    owner_awake: bool,
 }
 
 /// The other transaction (ADR-019's TL2 attempt); it commits once.
@@ -736,13 +795,15 @@ impl fmt::Debug for State {
             let fam = &self.family;
             write!(
                 f,
-                " family(frontier={} rv={} D={:?} R_est={:?} returned={:b} turn={:b}{})",
+                " family(frontier={} rv={} D={:?} R_est={:?} returned={:b} turn={:b} role={} owner {}{})",
                 fam.frontier,
                 fam.rv,
                 fam.delta,
                 fam.retained,
                 fam.returned,
                 fam.turn,
+                holder_text(fam.acceptor),
+                if fam.owner_awake { "awake" } else { "parked" },
                 if fam.doomed { " doomed" } else { "" }
             )?;
         }
@@ -768,6 +829,15 @@ impl fmt::Debug for State {
     }
 }
 
+/// Who holds the acceptor's role, in words.
+fn holder_text(acceptor: u8) -> String {
+    match acceptor {
+        NOBODY => "free".into(),
+        OWNER => "the owner's".into(),
+        i => format!("C{}'s", i - HOLDER),
+    }
+}
+
 // ───────────────────────────────── the actions ─────────────────────────────────
 
 /// One step of the protocol, named in ADR-020's terms (C.8's actions).
@@ -783,6 +853,19 @@ enum Action {
     Fold,
     Retry,
     Commit,
+    /// The owner parks in its join, leaving the acceptor's role (slice WS-A11.2).
+    OwnerParks,
+    // A member's hand-in and the acceptor's role in a member (D.1 as amended, slice WS-A11.2):
+    // the member, then the position it acts on.
+    HandToOwner(u8),
+    TryAccept(u8),
+    MemberSample(u8, u8),
+    MemberEstablish(u8, u8),
+    MemberSetTurn(u8, u8),
+    StopAccepting(u8),
+    Release(u8),
+    ReleaseWaking(u8),
+    Recheck(u8),
     // Members (B.3, C.3, C.4, D.1, E.1–E.3, J.3).
     Start(u8),
     Read(u8, u8),
@@ -821,6 +904,31 @@ impl fmt::Debug for Action {
             Action::Fold => write!(f, "owner folds the family (C.6)"),
             Action::Retry => write!(f, "the doomed outer attempt retries (E.3)"),
             Action::Commit => write!(f, "outer commit (ADR-019 D.5)"),
+            Action::OwnerParks => write!(f, "owner parks in its join (D.1)"),
+            Action::HandToOwner(i) => write!(f, "C{i}'s hand-in wakes the owner (D.1)"),
+            Action::TryAccept(i) => {
+                write!(f, "C{i}'s hand-in tries the acceptor's role (D.1, lever 1)")
+            }
+            Action::MemberSample(by, i) => write!(
+                f,
+                "C{by} samples for the family extension before C{i} (D.1 step 1, lever 1)"
+            ),
+            Action::MemberEstablish(by, i) => {
+                write!(f, "C{by} validates C{i} (D.1, D.2, lever 1)")
+            }
+            Action::MemberSetTurn(by, i) => {
+                write!(f, "C{by} sets C{i}'s turn flag (J.3, lever 1)")
+            }
+            Action::StopAccepting(i) => write!(
+                f,
+                "C{i} stops: the frontier's member has not completed (lever 1)"
+            ),
+            Action::Release(i) => write!(f, "C{i} leaves the acceptor's role (lever 1)"),
+            Action::ReleaseWaking(i) => write!(
+                f,
+                "C{i} leaves the acceptor's role to the owner and wakes it (lever 1)"
+            ),
+            Action::Recheck(i) => write!(f, "C{i} looks at the frontier once more (lever 1)"),
             Action::Start(i) => write!(f, "C{i} starts (H.3)"),
             Action::Read(i, l) => write!(f, "C{i} reads {}", loc(l)),
             Action::Sample(i) => write!(f, "C{i} samples the clock (ADR-019 D.3)"),
@@ -854,7 +962,8 @@ fn fairness_class(action: Action) -> Option<u8> {
         | Action::Establish(_)
         | Action::Fold
         | Action::Retry
-        | Action::Commit => Some(0),
+        | Action::Commit
+        | Action::OwnerParks => Some(0),
         Action::Start(i)
         | Action::Read(i, _)
         | Action::Sample(i)
@@ -866,7 +975,16 @@ fn fairness_class(action: Action) -> Option<u8> {
         | Action::Signal(i)
         | Action::Complete(i)
         | Action::Promote(i)
-        | Action::Abandon(i) => Some(1 + i),
+        | Action::Abandon(i)
+        | Action::HandToOwner(i)
+        | Action::TryAccept(i)
+        | Action::MemberSample(i, _)
+        | Action::MemberEstablish(i, _)
+        | Action::MemberSetTurn(i, _)
+        | Action::StopAccepting(i)
+        | Action::Release(i)
+        | Action::ReleaseWaking(i)
+        | Action::Recheck(i) => Some(1 + i),
         Action::OrdinaryWrite(_)
         | Action::OtherRead(_)
         | Action::OtherWrite(_)
@@ -1109,6 +1227,7 @@ impl FamilyModel {
         s.family = Family {
             rv: s.parent.rv,
             at: s.parent.at,
+            owner_awake: true,
             ..Family::default()
         };
         s.members = [Member::default(); MEMBERS];
@@ -1140,50 +1259,71 @@ impl FamilyModel {
 
     // ─── the owner's acceptor (D.1) ───
 
+    /// Whether any member is still in its hand-in or in the acceptor's role (slice WS-A11.2):
+    /// its process has not settled, so the operation has not either.
+    fn members_busy(s: &State, n: usize) -> bool {
+        s.members[..n]
+            .iter()
+            .any(|m| m.handing_in || m.role != ROLE_NONE)
+    }
+
+    /// The owner's steps while it is awake (D.1): the establishments, the fold and the retry, each
+    /// with the acceptor's role free or its own (slice WS-A11.2); parking once nothing is left.
     fn owner_actions(&self, s: &State, sc: &Scenario, out: &mut Vec<Action>) {
         let n = sc.members;
         let fam = &s.family;
+        if !fam.owner_awake {
+            return;
+        }
+        let before = out.len();
+        let may_accept = fam.acceptor == NOBODY || fam.acceptor == OWNER;
+        let busy = Self::members_busy(s, n);
         if fam.doomed {
             // E.3: once every member has stopped, the owner retries its attempt; a contribution
             // still in its slot is discarded there.
-            if !s.members[..n].iter().any(Member::running) {
+            if !s.members[..n].iter().any(Member::running) && !busy && may_accept {
                 out.push(Action::Retry);
             }
-            return;
-        }
-        let established = self.established(s, sc);
-        if established == n {
-            out.push(Action::Fold);
-            return;
-        }
-        if self.has(Defect::EarlyFold)
-            && established == n - 1
-            && s.members[n - 1].status != Status::Established
-        {
-            out.push(Action::Fold);
-        }
-        let front = fam.frontier as usize;
-        let positions: Vec<usize> = if self.has(Defect::OutOfOrder) {
-            (0..n).collect()
+        } else if self.established(s, sc) == n {
+            if !busy && may_accept {
+                out.push(Action::Fold);
+            }
         } else {
-            vec![front]
-        };
-        for i in positions {
-            let m = &s.members[i];
-            if m.status != Status::Complete {
-                continue;
+            let established = self.established(s, sc);
+            if self.has(Defect::EarlyFold)
+                && established == n - 1
+                && s.members[n - 1].status != Status::Established
+            {
+                out.push(Action::Fold);
             }
-            if m.rv > fam.rv && fam.sample.is_none() && !self.has(Defect::NoFamilyExtension) {
-                out.push(Action::FamilySample(i as u8));
+            let front = fam.frontier as usize;
+            let positions: Vec<usize> = if self.has(Defect::OutOfOrder) {
+                (0..n).collect()
             } else {
-                out.push(Action::Establish(i as u8));
+                vec![front]
+            };
+            for i in positions {
+                let m = &s.members[i];
+                if m.status != Status::Complete || !may_accept {
+                    continue;
+                }
+                if m.rv > fam.rv && fam.sample.is_none() && !self.has(Defect::NoFamilyExtension) {
+                    out.push(Action::FamilySample(i as u8));
+                } else {
+                    out.push(Action::Establish(i as u8));
+                }
+            }
+            if front < n && !self.has(Defect::NoPromotion) {
+                let m = &s.members[front];
+                if m.mode == Mode::Candidate && m.running() && fam.turn & (1 << front) == 0 {
+                    out.push(Action::SetTurn(front as u8));
+                }
             }
         }
-        if front < n && !self.has(Defect::NoPromotion) {
-            let m = &s.members[front];
-            if m.mode == Mode::Candidate && m.running() && fam.turn & (1 << front) == 0 {
-                out.push(Action::SetTurn(front as u8));
-            }
+        if out.len() == before {
+            // Nothing for it now: it parks, leaving the role; a hand-in for it, a member leaving
+            // the role for it, a doom or the last settlement wakes it (slice WS-A11.2).
+            out.push(Action::OwnerParks);
         }
     }
 
@@ -1229,23 +1369,37 @@ impl FamilyModel {
 
     fn family_sample(&self, s: &mut State, i: u8) {
         // D.1 step 1, C.5: sample first (`fetch_max`, ADR-019 D.3), revalidate in the next step.
+        if s.family.acceptor == NOBODY {
+            s.family.acceptor = OWNER;
+        }
         let sample = s.gvc.max(s.members[i as usize].rv);
         s.gvc = sample;
         s.family.sample = Some((sample, s.now()));
     }
 
-    fn establish(&self, s: &mut State, sc: &Scenario, i: u8) {
-        let i = i as usize;
-        // D.1 step 1, completed: revalidate R_P ∪ R_est, then raise the family's rv.
+    /// D.1 step 1, completed by whoever holds the acceptor's role: R_P ∪ R_est revalidated, then
+    /// the family's `rv` raised to the sample. `false` when the revalidation failed: the
+    /// transaction is to be doomed.
+    fn finish_family_extension(&self, s: &mut State) -> bool {
         if let Some((sample, at)) = s.family.sample.take() {
             if !self.family_revalidation_holds(s) {
-                Self::doom_by_owner(s);
-                return;
+                return false;
             }
             if sample > s.family.rv {
                 s.family.rv = sample;
                 s.family.at = at;
             }
+        }
+        true
+    }
+
+    /// The owner's establishment step (D.1), the acceptor's role taken.
+    fn establish(&self, s: &mut State, sc: &Scenario, i: u8) {
+        let i = i as usize;
+        s.family.acceptor = OWNER;
+        if !self.finish_family_extension(s) {
+            Self::doom_by_owner(s);
+            return;
         }
         // D.2's validation.
         let valid =
@@ -1257,6 +1411,45 @@ impl FamilyModel {
             s.family.turn &= !(1 << i);
             return;
         }
+        self.establish_valid(s, sc, i);
+    }
+
+    /// A member's establishment step holding the acceptor's role (D.1 as amended, slice
+    /// WS-A11.2): the family extension completed and D.2's validation as the owner's; a valid
+    /// contribution established, an invalid one left to the owner — the member leaves the role
+    /// and wakes it, and the owner re-executes it (E.1) —, a failed revalidation dooming the
+    /// transaction, whose doom reaches the owner.
+    fn member_establish(&self, s: &mut State, sc: &Scenario, by: u8, i: u8) {
+        let i = i as usize;
+        if !self.finish_family_extension(s) {
+            Self::doom_by_owner(s);
+            s.family.owner_awake = true;
+            return;
+        }
+        let valid = if self.has(Defect::MemberValidatesAsHead) {
+            self.base_reads_hold(s, i)
+        } else {
+            self.base_reads_hold(s, i) && self.witness_holds(s, i) && self.verdicts_hold(s, i)
+        };
+        if !valid {
+            self.release_waking(s, by);
+            return;
+        }
+        self.establish_valid(s, sc, i);
+    }
+
+    /// A member leaves the acceptor's role to the owner and wakes it (slice WS-A11.2).
+    fn release_waking(&self, s: &mut State, by: u8) {
+        s.family.acceptor = NOBODY;
+        s.members[by as usize].role = ROLE_NONE;
+        if !self.has(Defect::NoOwnerWake) {
+            s.family.owner_awake = true;
+        }
+    }
+
+    /// The establishment of the valid contribution of member `i` (D.4), by the owner or by a
+    /// member holding the acceptor's role.
+    fn establish_valid(&self, s: &mut State, sc: &Scenario, i: usize) {
         // The ghost checks of (E) and (V) against the actual entry state E_i.
         if !self.entry_state_explains(s, sc, i) {
             s.broken |= BROKE_E;
@@ -1307,6 +1500,7 @@ impl FamilyModel {
             s.family = Family {
                 rv: s.parent.rv,
                 at: s.parent.at,
+                owner_awake: true,
                 ..Family::default()
             };
             s.members = [Member::default(); MEMBERS];
@@ -1320,6 +1514,19 @@ impl FamilyModel {
     fn member_actions(&self, s: &State, sc: &Scenario, i: u8, out: &mut Vec<Action>) {
         let m = &s.members[i as usize];
         let fam = &s.family;
+        // D.1 as amended (slice WS-A11.2): the hand-in's step, and the acceptor's role, come
+        // before anything else of the member's.
+        if m.handing_in {
+            out.push(Action::HandToOwner(i));
+            out.push(Action::TryAccept(i));
+            return;
+        }
+        match m.role {
+            ROLE_HOLDING => return self.holder_actions(s, sc, i, out),
+            ROLE_STOPPING => return out.push(Action::Release(i)),
+            ROLE_RECHECKING => return out.push(Action::Recheck(i)),
+            _ => {}
+        }
         if fam.doomed {
             // E.3: every member polls the flag at its safepoints and abandons.
             if m.running() {
@@ -1383,6 +1590,92 @@ impl FamilyModel {
                 }
             },
             Status::Complete | Status::Established | Status::Abandoned => {}
+        }
+    }
+
+    /// The steps of member `by` holding the acceptor's role (D.1 as amended, slice WS-A11.2): the
+    /// frontier's running candidate given its turn (J.3); the frontier's complete success
+    /// established — the family extension's sample first when its `rv` exceeds the family's —, or
+    /// any complete contribution left to the owner, whom it wakes (a failure; an invalid one, found
+    /// at the validation; one it may not establish: a success with grants or with entries for the
+    /// parent's record, which the runtime leaves to the owner); the role left, the owner woken, when
+    /// the transaction is doomed or every position is established; and, when the frontier's member
+    /// has not completed, a stop.
+    fn holder_actions(&self, s: &State, sc: &Scenario, by: u8, out: &mut Vec<Action>) {
+        let fam = &s.family;
+        let n = sc.members;
+        let f = fam.frontier as usize;
+        if fam.sample.is_some() {
+            // D.1 step 1 under way: its revalidation, in the validation step.
+            return out.push(Action::MemberEstablish(by, f as u8));
+        }
+        if fam.doomed || f >= n {
+            return out.push(Action::ReleaseWaking(by));
+        }
+        let front = &s.members[f];
+        if front.mode == Mode::Candidate
+            && front.running()
+            && fam.turn & (1 << f) == 0
+            && !self.has(Defect::NoPromotion)
+        {
+            return out.push(Action::MemberSetTurn(by, f as u8));
+        }
+        if front.status == Status::Complete {
+            if let Outcome::Success(_) = front.outcome {
+                if front.rv > fam.rv && !self.has(Defect::NoFamilyExtension) {
+                    out.push(Action::MemberSample(by, f as u8));
+                } else {
+                    out.push(Action::MemberEstablish(by, f as u8));
+                }
+            }
+            return out.push(Action::ReleaseWaking(by));
+        }
+        out.push(Action::StopAccepting(by));
+    }
+
+    /// A hand-in's try of the acceptor's role (slice WS-A11.2): taken when free; otherwise its
+    /// holder will see the contribution — the owner in its loop, a member at its next step or its
+    /// last look.
+    fn try_accept(s: &mut State, i: u8) {
+        s.members[i as usize].handing_in = false;
+        if s.family.acceptor == NOBODY {
+            s.family.acceptor = HOLDER + i;
+            s.members[i as usize].role = ROLE_HOLDING;
+        }
+    }
+
+    /// A member that left the role because the frontier's member had not completed looks at the
+    /// frontier once more (slice WS-A11.2): it takes the role again when it is free and the
+    /// frontier's contribution has come in meanwhile, and is done otherwise.
+    fn recheck(s: &mut State, sc: &Scenario, i: u8) {
+        let f = s.family.frontier as usize;
+        let again = !s.family.doomed
+            && s.family.acceptor == NOBODY
+            && f < sc.members
+            && s.members[f].status == Status::Complete;
+        if again {
+            s.family.acceptor = HOLDER + i;
+            s.members[i as usize].role = ROLE_HOLDING;
+        } else {
+            s.members[i as usize].role = ROLE_NONE;
+        }
+    }
+
+    /// The last member to settle wakes the owner (ADR-018 D.3; `Ledger::settle_established`): no
+    /// member runs, hands in or holds the role any more, and the family is doomed or every position
+    /// established.
+    fn settlement_wake(s: &mut State, sc: &Scenario) {
+        let n = sc.members;
+        if s.parent.phase != Phase::Family {
+            return;
+        }
+        let settled = !s.members[..n].iter().any(Member::running) && !Self::members_busy(s, n);
+        let done = s.family.doomed
+            || s.members[..n]
+                .iter()
+                .all(|m| m.status == Status::Established);
+        if settled && done {
+            s.family.owner_awake = true;
         }
     }
 
@@ -1605,6 +1898,7 @@ impl FamilyModel {
         let m = &mut s.members[i as usize];
         m.outcome = outcome;
         m.status = Status::Complete;
+        m.handing_in = true;
         if self.has(Defect::GrantReturnedAtCompletion) {
             s.family.returned |= 1 << i;
         }
@@ -1968,6 +2262,34 @@ impl Model for FamilyModel {
             Action::OtherRead(l) => self.other_read(&mut s, l),
             Action::OtherWrite(l) => self.other_write(&mut s, &sc, l),
             Action::OtherCommit => self.other_commit(&mut s, &sc),
+            Action::OwnerParks => {
+                s.family.owner_awake = false;
+                if s.family.acceptor == OWNER {
+                    s.family.acceptor = NOBODY;
+                }
+            }
+            Action::HandToOwner(i) => {
+                s.members[i as usize].handing_in = false;
+                s.family.owner_awake = true;
+            }
+            Action::TryAccept(i) => Self::try_accept(&mut s, i),
+            Action::MemberSample(_, i) => self.family_sample(&mut s, i),
+            Action::MemberEstablish(by, i) => self.member_establish(&mut s, &sc, by, i),
+            Action::MemberSetTurn(_, i) => s.family.turn |= 1 << i,
+            Action::StopAccepting(i) => s.members[i as usize].role = ROLE_STOPPING,
+            Action::Release(i) => {
+                s.family.acceptor = NOBODY;
+                s.members[i as usize].role = if self.has(Defect::NoRecheck) {
+                    ROLE_NONE
+                } else {
+                    ROLE_RECHECKING
+                };
+            }
+            Action::ReleaseWaking(by) => self.release_waking(&mut s, by),
+            Action::Recheck(i) => Self::recheck(&mut s, &sc, i),
+        }
+        if fairness_class(action).is_some_and(|class| class > 0) {
+            Self::settlement_wake(&mut s, &sc);
         }
         Some(s)
     }
@@ -2136,6 +2458,45 @@ impl FamilyModel {
                 }
             }
             Action::Abandon(_) => "member abandons (E.3)",
+            Action::OwnerParks => "owner parks in its join (D.1)",
+            Action::HandToOwner(_) => "hand-in wakes the owner (D.1)",
+            Action::TryAccept(i) => {
+                if t.family.acceptor == HOLDER + i {
+                    "hand-in takes the acceptor's role (lever 1)"
+                } else {
+                    "hand-in finds the role taken: its holder will see it (lever 1)"
+                }
+            }
+            Action::MemberSample(..) => "member samples for the family extension (lever 1)",
+            Action::MemberEstablish(by, i) => {
+                let after = member(i).1;
+                if t.family.doomed && !b.family.doomed {
+                    "member's family extension finds R_P or R_est stale: doom (lever 1, E.3)"
+                } else if after.status != Status::Established {
+                    "member finds the contribution invalid: left to the owner (lever 1, E.1)"
+                } else if by == i {
+                    "a member establishes itself (lever 1, D.4)"
+                } else {
+                    "member establishes a later success (lever 1, D.4)"
+                }
+            }
+            Action::MemberSetTurn(..) => "member sets the frontier's turn flag (lever 1, J.3)",
+            Action::StopAccepting(_) => "member stops: the frontier's member runs (lever 1)",
+            Action::Release(_) => "member leaves the role (lever 1)",
+            Action::ReleaseWaking(_) => {
+                if b.family.doomed || b.family.frontier as usize >= self.scenario(b).members {
+                    "member leaves the role and wakes the owner: done or doomed (lever 1)"
+                } else {
+                    "member leaves a contribution to the owner and wakes it (lever 1)"
+                }
+            }
+            Action::Recheck(i) => {
+                if t.family.acceptor == HOLDER + i {
+                    "member's last look takes the role again (lever 1)"
+                } else {
+                    "member's last look finds nothing (lever 1)"
+                }
+            }
             Action::OrdinaryWrite(_) => "ordinary write",
             Action::OtherRead(_) => {
                 if t.other.pc == 0 {
@@ -2334,6 +2695,69 @@ impl FamilyModel {
                 }
             }
             Action::Abandon(i) => format!("C{i} discards its contribution and settles"),
+            Action::OwnerParks => format!(
+                "nothing for the owner: role {} afterwards, frontier {}",
+                holder_text(t.family.acceptor),
+                b.family.frontier
+            ),
+            Action::HandToOwner(i) => format!("C{i}'s contribution waits in its slot"),
+            Action::TryAccept(i) => format!(
+                "C{i}'s contribution in its slot; the role {} before",
+                holder_text(b.family.acceptor)
+            ),
+            Action::MemberSample(by, i) => format!(
+                "C{by}: s = {}: C{i}'s rv {} exceeds the family's {}",
+                t.gvc, b.members[i as usize].rv, b.family.rv
+            ),
+            Action::MemberEstablish(by, i) => {
+                let m = &t.members[i as usize];
+                if t.family.doomed {
+                    format!(
+                        "C{by}: R_P {:?} or R_est {:?} no longer holds",
+                        b.parent.reads, b.family.retained
+                    )
+                } else if m.status == Status::Established {
+                    format!(
+                        "C{by} establishes C{i}'s {}: D = {:?}, R_est = {:?}, its grant returned, frontier {}",
+                        outcome_text(m.outcome),
+                        t.family.delta,
+                        t.family.retained,
+                        t.family.frontier
+                    )
+                } else {
+                    format!(
+                        "C{i} invalid — {} — left to the owner, which is woken",
+                        self.invalidity(b, i as usize, false)
+                            .unwrap_or_else(|| "?".into())
+                    )
+                }
+            }
+            Action::MemberSetTurn(by, i) => {
+                format!("C{by}: the frontier reached C{i}, a running candidate")
+            }
+            Action::StopAccepting(i) => format!(
+                "C{i}: the frontier's C{} has not completed",
+                b.family.frontier
+            ),
+            Action::Release(i) => format!("C{i}: the role free"),
+            Action::ReleaseWaking(i) => format!(
+                "C{i}: the role free, frontier {}, the owner {}",
+                b.family.frontier,
+                if t.family.owner_awake {
+                    "awake"
+                } else {
+                    "still parked"
+                }
+            ),
+            Action::Recheck(i) => format!(
+                "C{i}: the frontier's C{} {}",
+                b.family.frontier,
+                if t.family.acceptor == HOLDER + i {
+                    "has completed: the role taken again"
+                } else {
+                    "has not completed, or the role is taken"
+                }
+            ),
             Action::OrdinaryWrite(l) => format!(
                 "{} := {} at version {} (no tick)",
                 loc(l),
@@ -2363,7 +2787,7 @@ impl FamilyModel {
         let (b, a, s) = (&step.0, step.1, &step.2);
         let sc = self.scenario(s);
         if property == PROPERTY_E || property == PROPERTY_V {
-            let Action::Establish(i) = a else {
+            let (Action::Establish(i) | Action::MemberEstablish(_, i)) = a else {
                 return format!("{a:?} broke it");
             };
             let i = i as usize;
@@ -3084,6 +3508,19 @@ const BOUNDED: &[Scenario] = &[
         writes: 2,
         other: OTHER2,
     },
+    Scenario {
+        name: "stale-success",
+        exercises: "the head's own establishment (Q.2's first lever, slice WS-A11.2): C1 runs ahead and succeeds on x before C0 writes it; whoever establishes C1 — the owner, C0 after itself, C1 itself — checks its datum against D (D.2 item 2), and an invalid one is the owner's",
+        members: 2,
+        locations: 2,
+        window: 2,
+        plan: NO_PLAN,
+        pre: &[],
+        callbacks: [&[Op::Write(X, Val::Const(1))], &[Op::Read(X)], &[]],
+        post: &[],
+        writes: 2,
+        other: OTHER2,
+    },
 ];
 
 /// The other transaction of the full bound over two locations: a commit of x and y together.
@@ -3493,6 +3930,18 @@ const REQUIRED_KINDS: &[&str] = &[
     "read-only outer commit at its rv (C.6)",
     "outer commit's validation fails: retry (ADR-019 D.5)",
     "other transaction commits",
+    // The head's own establishment (Q.2's first lever, slice WS-A11.2).
+    "owner parks in its join (D.1)",
+    "hand-in wakes the owner (D.1)",
+    "hand-in takes the acceptor's role (lever 1)",
+    "hand-in finds the role taken: its holder will see it (lever 1)",
+    "a member establishes itself (lever 1, D.4)",
+    "member establishes a later success (lever 1, D.4)",
+    "member finds the contribution invalid: left to the owner (lever 1, E.1)",
+    "member sets the frontier's turn flag (lever 1, J.3)",
+    "member leaves a contribution to the owner and wakes it (lever 1)",
+    "member leaves the role and wakes the owner: done or doomed (lever 1)",
+    "member's last look takes the role again (lever 1)",
 ];
 
 #[test]
@@ -3613,6 +4062,22 @@ const SEEDED: &[Seeded] = &[
     Seeded {
         defects: &[Defect::SampleAfterRevalidation],
         breaks: PROPERTY_I,
+        scenario: None,
+    },
+    // The head's own establishment (slice WS-A11.2).
+    Seeded {
+        defects: &[Defect::NoRecheck],
+        breaks: PROPERTY_L,
+        scenario: None,
+    },
+    Seeded {
+        defects: &[Defect::NoOwnerWake],
+        breaks: PROPERTY_L,
+        scenario: None,
+    },
+    Seeded {
+        defects: &[Defect::MemberValidatesAsHead],
+        breaks: PROPERTY_E,
         scenario: None,
     },
 ];

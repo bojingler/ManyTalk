@@ -9,6 +9,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=...' build/regions.png
     python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
     python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=...' build/edit.png
+    python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=...' build/inspect.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -127,11 +128,16 @@ one to each member, inside a transaction whose `parallelCollect:` has three memb
 <suffix> <i>`), the third admitting a nested `parallelCollect:` of its own before it answers, and a
 ScheduleScript holds the transaction's owner after the first member's establishment
 (`#childEstablished`, its first). Under the server's speculation window (ADR-020 J.2; the family
-entry's `window`, 16 by default) the later members have run ahead as candidates by then: the second
-has completed and waits on `#turn` for its establishment, the third waits for its turn at its
-nested admission (`#awaitingTurn`, J.3). Under a window of 0 (M6a's serial readiness) the second
-runs as the head after the first's establishment and the third has not started. The observer
-refreshes until the family is listed under *Provisional attempts* as a tree: the owner's row, the
+entry's `window`, 16 by default) the later members have run ahead as candidates by then: the script
+holds the first member until the second has arrived at `#childCompleted` (ADR-020 K.2's forced
+order, slice WS-E8.3: unforced, a second member still running at the first establishment was
+promoted to the head at its turn, J.3, and the leg failed on its mode whenever the scheduler ran it
+late), so the second has completed ahead of the frontier and waits on `#turn` for its
+establishment, and the third waits for its turn at its nested admission (`#awaitingTurn`, J.3).
+Under a window of 0 (M6a's serial readiness) nothing is forced: the second runs as the head after
+the first's establishment and the third has not started. The observer refreshes — up to
+FAMILY_WAIT_S, until the state it asserts holds (family_reason), the reason recorded when it does
+not — until the family is listed under *Provisional attempts* as a tree: the owner's row, the
 family's row (three positions, one established, a success, the window, the positions not started),
 the waiting members' rows indented under it in position order — each marked head or candidate as
 the window decides, the second complete with a candidate success marked *provisional*, the third
@@ -144,22 +150,65 @@ owner's doit answering 'committed 60' and the family gone. The synthetic family 
 provisional, a nested family under a member, a re-executing member and one whose parent is not
 listed) checks the page's marks with stubbed answers.
 
-Edit (--edit; ADR-021 D.1, D.4, D.9, the editing half of the browser, its method half — slice
-WS-E8.1): opens two tabs on the fixture class ToolSessionEditFixture (package Web-Tools, protocol
-fixture). In the first, New method… puts the template in the editor (a <textarea>) with the
-protocol field on the selected protocol; a method that does not compile is saved and the compile
-error is marked under the editor at its line and column (compile_error_marker spells the marker the
-page shows), nothing installed; then a method of this run's own (edit_method_source) is saved with
-a real click on Save: the reply selects the saved selector in the refreshed list, the editor shows
-the source the image re-read through code.source with its epoch, and the second tab's selectors list
-gains the selector without a click — the code.changed event the save published (every tab that
-subscribed sees another tab's save). The second tab then saves a new body for the same method, and
-the first tab — showing it, unmodified — reloads it and marks it "changed elsewhere". Remove method…
-(the confirmation accepted) removes it, and both lists lose it. Last, Export as Tonel of the class
-shows its file in a read-only pane with a Copy button, and of the package every file of Web-Tools.
-`edit.ok` summarises the method half; `edit.complete` is false and names what is slice E8.2's: the
-class-header part of D.9's leg (the classifier's refusal, the new version, the two descriptor
-versions in inspect.object). The method is removed again: a throw-away server all the same.
+Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
+WS-E8.2): two tabs, every step through real clicks on the page's buttons and list items. (1) New
+package…: the first tab's package pane, its requirements prefilled with Kernel-Objects, defines
+BrowserCheck<n> (code.definePackage), which is selected with no class yet; the second tab's package
+list gains it from the code.changed event, without a click, and the second tab selects it. (2) New
+class…: the class pane opens on the package's header template (new_class_template), and a value
+class BrowserPoint<n> with the field x and a comment is saved (code.defineClass); the second tab's
+class list gains it from the event. (3) The method half, on that class: New method…'s template;
+Ctrl-I on `3/4` selected in the editor opens the Inspector on the Fraction (D.4); a method that does
+not compile is saved and the compile error is marked under the editor at its line and column
+(compile_error_marker spells the marker the page shows), nothing installed; then a method of this
+run's own (edit_method_source) is saved into the protocol accessing: the reply selects it, the
+editor shows the source the image re-read through code.source with its epoch, and the second tab's
+protocols and then selectors gain it from the event. (4) The second tab saves a new body, and the
+first — showing the method, unmodified — reloads it and marks it "changed elsewhere". (5) Remove
+method… (the confirmation accepted): both lists lose it. (6) The second tab opens
+ClassSideFormsFixture class >> initializeDeclaredBindings, which the class header generates: shown
+derived, read-only, without Save, Remove method… off. (7) The workspace's Inspect it keeps an
+instance of the class. (8) The class pane's header gains the field y and Save classifies it first
+(code.classify): descriptor-changing (fields), never applied — the protocol's own refusal of the
+header change checked through the page's client, with its classification —, and Create new version
+is offered (<name>-classify.png); the page also renders synthetic classifications of every kind
+through its own renderClassification (SYNTHETIC_CLASSIFICATIONS, compared with classification_view).
+Create new version makes version 2 (code.defineClass newVersion): the list shows the class bound to
+the name and version 1 marked retired (class_detail; <name>-version.png). (9) The retired version
+opens read-only; Inspect it makes an instance of version 2, and inspect.object shows the two
+descriptor versions — the old instance retired with the field x, the new one not with x and y, two
+nominal domains — and the Inspector's lead names the retired version. (10) Export as Tonel of the
+class and of the package: one file, the bound version's (<name>-export.png). (11) Remove… the class
+(confirmed): unbound, both versions listed retired; Remove… the package: gone from both tabs.
+`edit.ok` summarises the checks and `edit.complete` is true: D.9's leg is whole. What the leg made is
+removed again whatever happened, but an instance and the retired classes stay: a throw-away server.
+Under `manytalk serve --sources-dir` the status lines also name the files written.
+
+Inspect (--inspect; ADR-021 D.3, D.9, the inspector — slice WS-E8.3): one tab. The Inspector is
+the sixth menu item and shows nothing before the first Inspect it. (1) A value: the workspace holds
+`3/4` and a real click on Inspect it opens it in the Inspector view — kind value with its badge,
+class Fraction, a value, not retired, its hash equal to its identity hash, its descriptor (fields
+numerator and denominator, the numeric domain) on the page's one line (inspector_descriptor_text
+mirrors mt-inspector.js), its two fields readable and without handles, the owner section under the
+badge diagnostics saying a value has no owner (inspector_owner_sentence), no object ID shown —; a
+real click on Observe ID shows the refusal: a value has no object ID. (2) An identity object
+through Ctrl-I: an OrderedCollection of 3 and 4 — kind identity, no descriptor, its three fields in
+slot order, the internal Array with a handle and an Inspect button —; Inspect on that field opens
+the Array (the trail), Back returns, and Observe ID shows the numeric ID, the same that inspect.id
+answers when asked again. (3) A shared region's object — a collection a future allocated into a
+SharedRegion it created —: readable, every field readable, the owner the shared domain. (4) Another
+principal's object (foreign_holder_doit): a holder, readable, whose field `held` is the retained
+alias of the root of a unit a keeper actor took — listed as not readable from this session, with a
+handle —; Inspect on it shows the object not readable (OwnershipError, class Array), nothing of its
+state, Observe ID off, and the owner an actor (a diagnostic, which reads no contents);
+inspect.object, inspect.fields and inspect.id through the page's client answer notReadable with
+OwnershipError, and none of the unit's contents reaches the page (<name>-foreign.png). (5) Back to
+the holder and Release: the view says released, and inspect.object on its handle answers notFound.
+(6) Rendering: synthetic answers through the component's own inspect(), the page's client stubbed
+for the inspector's operations (SYNTHETIC_INSPECT: a retired value with a nominal domain, a field
+the page does not know by name in the object and in the owner, a field not readable, Observe ID),
+then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. `inspect.ok`
+summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -311,18 +360,25 @@ def select_in_browser(cdp, list_name, value):
     wait_until(cdp, f"{item}.getAttribute('aria-selected') === 'true' && document.querySelector('mt-browser .mt-browser-status').dataset.kind !== 'busy'")
 
 def browser_pane(cdp):
-    """The source pane: the heading, the text (the editor's while a method is shown, since the
-    editing half of M7; the read-only pane's otherwise), its kind, the status and the list counts."""
+    """The source pane: the heading, the text (the method editor's while a method is shown, the
+    class pane's header while a class is — since the editing half of M7 —, the read-only pane's
+    otherwise), its kind, the status and the list counts."""
     return json.loads(cdp.evaluate("""
       (() => { const b = document.querySelector('mt-browser');
                const editor = b.querySelector('.mt-browser-editor');
+               const classPane = b.querySelector('.mt-browser-classpane');
                const pre = b.querySelector('.mt-browser-text');
                return JSON.stringify({ heading: b.querySelector('.mt-browser-heading').textContent,
-                                       text: editor && !editor.hidden ? editor.value : pre.textContent,
+                                       text: editor && !editor.hidden ? editor.value
+                                             : classPane && !classPane.hidden ? b.querySelector('.mt-browser-header').value
+                                             : pre.textContent,
                                        kind: pre.dataset.kind,
                                        status: b.querySelector('.mt-browser-status').textContent,
                                        counts: [...b.querySelectorAll('.mt-list')].map(l => Number(l.dataset.count || 0)) }); })()
     """))
+
+SHOWN_HEADER = ("(() => { const pane = document.querySelector('mt-browser .mt-browser-classpane'); "
+                "return pane && !pane.hidden ? document.querySelector('mt-browser .mt-browser-header').value : ''; })()")
 
 def run_browser_steps(cdp, summary):
     # the Browser menu item, through a real click
@@ -331,7 +387,7 @@ def run_browser_steps(cdp, summary):
     result = {"view": cdp.evaluate("document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view")}
     select_in_browser(cdp, "packages", "Kernel-Numbers")
     select_in_browser(cdp, "classes", "Integer")
-    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-text').textContent.includes('#name : #Integer')")
+    wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #Integer')")
     pane = browser_pane(cdp)
     result["definition_head"] = pane["text"][:80]
     result["definition_ok"] = "#name : #Integer" in pane["text"] and "#superclass : #Number" in pane["text"]
@@ -469,7 +525,7 @@ def open_tab(page_url):
     cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
     return cdp
 
-ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions"]
+ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector"]
 
 def wait_connected(cdp, seconds=15):
     """Polls the page's status element until it reports connected, then waits until every tool
@@ -1449,16 +1505,28 @@ def family_doit(suffix):
     `member <suffix> <i>` and answering i * 10, the third after a nested parallelCollect: of its
     own, which a candidate admits only at its turn. A ScheduleScript holds the owner after the first
     member's establishment (`#childEstablished`, its first arrival) until `#familyReleased<suffix>`
-    has been arrived at (the observer's workspace). Meanwhile the second member has completed and
-    waits on #turn; the third, under a window above 0 a candidate too, waits for its turn at its
-    nested admission, and under a window of 0 has not started (M6a's serial readiness). The doit
-    waits for the future on the monotonic clock and, after a minute, uninstalls the script, which
-    releases the hold; it answers 'committed ' and the members' sum, 60."""
+    has been arrived at (the observer's workspace). Under a window above 0 the script also forces
+    ADR-020 K.2's schedule, as ToolSessionTest's family test does: the first member (position 0)
+    holds at `#familyFirstHeld<suffix>`, which its callback reaches after naming its process, until
+    the second member has arrived at `#childCompleted`, so the second completes ahead of the
+    frontier — a candidate — before position 0 is established. Without that order the second
+    member's mode was a race (slice WS-E8.3): when it had not completed by the first
+    establishment, the frontier reached it as a running candidate and promoted it to the head
+    (J.3), and the leg saw `head`. Then the second member waits on #turn, complete; the third,
+    under a window above 0 a candidate too, waits for its turn at its nested admission, and under a
+    window of 0 has not started (M6a's serial readiness, where the second runs as the head after
+    the first's establishment and nothing is forced). The doit waits for the future on the
+    monotonic clock and, after a minute, uninstalls the script, which releases every hold; it
+    answers 'committed ' and the members' sum, 60."""
     return ("| script task until waited | "
             f"script := ScheduleScript named: #familyHeld{suffix}. "
             f"script checkpoint: #childEstablished for: 'family {suffix}' occurrence: 1. "
             f"script checkpoint: #familyReleased{suffix}. "
             f"script order: #familyReleased{suffix} before: #childEstablished. "
+            "RuntimeDiagnostics speculationWindow > 0 ifTrue: [ "
+            f"script checkpoint: #familyFirstHeld{suffix} for: 'member {suffix} 1' occurrence: 1. "
+            f"script checkpoint: #childCompleted for: 'member {suffix} 2' occurrence: 1. "
+            f"script order: #childCompleted before: #familyFirstHeld{suffix} ]. "
             "script install. "
             "task := [ | storages plan | "
             f"Processor activeProcess name: 'family {suffix}'. "
@@ -1467,6 +1535,7 @@ def family_doit(suffix):
             "Transaction atomic: [ "
             "(#(1 2 3) parallelCollect: [ :i | "
             f"Processor activeProcess name: 'member {suffix} ' , i printString. "
+            f"(i = 1 and: [ RuntimeDiagnostics speculationWindow > 0 ]) ifTrue: [ Checkpoint reach: #familyFirstHeld{suffix} ]. "
             "i = 3 ifTrue: [ #(1 2) parallelCollect: [ :j | j ] ]. "
             "i * 10 ] under: plan) inject: 0 into: [ :sum :each | sum + each ] ] ] future. "
             "until := SystemClock monotonicMillis + 60000. "
@@ -1475,21 +1544,48 @@ def family_doit(suffix):
             "ensure: [ script uninstall ]. "
             "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString")
 
-def family_seen(view, owner_name, member_name, next_name):
-    """Whether the processes view lists the family leg's held state: the owner's attempt with its
-    family at a frontier of 1, the member named member_name complete and waiting on turn, and,
+# How long the family leg waits for the held state it asserts (the doit itself gives up after 60 s).
+FAMILY_WAIT_S = 45.0
+
+def family_reason(view, owner_name, member_name, next_name):
+    """Why the processes view does not (yet) show the family leg's held state, or None when it does:
+    the owner's attempt with its family at a frontier of 1, the member named member_name complete,
+    waiting on turn and marked as the family's window decides — a candidate under a window above 0,
+    which the doit's forced order makes it (family_doit), the head under a window of 0 —, and,
     under a window above 0, the member named next_name awaiting its turn at its nested admission
-    (ADR-020 J.3); under a window of 0 that member has not started."""
+    (ADR-020 J.3); under a window of 0 that member has not started. The leg polls until this is
+    None, under FAMILY_WAIT_S, and reports the last reason when the bound passes."""
     owner = named(view["attempts"], owner_name)
+    if owner is None:
+        return f"the owner's attempt '{owner_name}' is not listed"
+    family = owner.get("family") if isinstance(owner.get("family"), dict) else None
+    if family is None:
+        return f"the owner's attempt '{owner_name}' carries no family"
+    if family.get("frontier") != 1:
+        return f"the family's frontier is {family.get('frontier')}, not 1 (the first establishment is not done)"
+    window = family.get("window")
     member = named(view["attempts"], member_name)
-    family = owner.get("family") if owner and isinstance(owner.get("family"), dict) else None
-    if not (family and family.get("frontier") == 1 and member and member.get("member") == "complete"
-            and member.get("waitKind") == "turn"):
-        return False
-    if family.get("window") == 0:
-        return True
+    if member is None:
+        return f"'{member_name}' is not listed"
+    if member.get("member") != "complete" or member.get("waitKind") != "turn":
+        return f"'{member_name}' is {member.get('member')} waiting on {member.get('waitKind')}, not complete waiting on turn"
+    mode = "candidate" if isinstance(window, int) and window > 0 else "head"
+    if member.get("mode") != mode:
+        return (f"'{member_name}' is {member.get('mode')} where a {mode} is expected under window {window}"
+                + (": it did not complete before position 0's establishment, so its turn promoted it (ADR-020 J.3)"
+                   if mode == "candidate" else ""))
+    if window == 0:
+        return None
     following = named(view["attempts"], next_name)
-    return bool(following and following.get("member") == "awaitingTurn" and following.get("waitKind") == "turn")
+    if following is None:
+        return f"'{next_name}' is not listed"
+    if following.get("member") != "awaitingTurn" or following.get("waitKind") != "turn":
+        return f"'{next_name}' is {following.get('member')} waiting on {following.get('waitKind')}, not awaiting its turn"
+    return None
+
+def family_seen(view, owner_name, member_name, next_name):
+    """Whether the processes view lists the family leg's held state (family_reason answers None)."""
+    return family_reason(view, owner_name, member_name, next_name) is None
 
 def assess_family(view, owner_name, member_name, next_name, local_leases):
     """The family leg's checks over one processes view (ADR-020 N.1, N.2, J.2–J.3): the owner's
@@ -1577,9 +1673,15 @@ def family_leg(owner, observer, suffix, shot_path):
     try:
         refresh_processes(observer)
         view, seen = poll_processes(observer, lambda v: family_seen(v, owner_name, member_name, next_name)
-                                    or workspace_status(owner)["kind"] != "busy", 20.0)
-        seen = family_seen(view, owner_name, member_name, next_name)
+                                    or workspace_status(owner)["kind"] != "busy", FAMILY_WAIT_S)
+        reason = family_reason(view, owner_name, member_name, next_name)
+        seen = reason is None
         leg["seen"] = seen
+        if not seen:
+            answered = workspace_status(owner)
+            leg["reason"] = (f"the held state was not reached within {FAMILY_WAIT_S:.0f} s: {reason}"
+                             if answered["kind"] == "busy" else
+                             f"the owner's doit answered before the held state was reached ({answered['result']}): {reason}")
         leg["owner_record"] = named(view["attempts"], owner_name)
         leg["member_record"] = named(view["attempts"], member_name)
         leg["next_record"] = named(view["attempts"], next_name)
@@ -1599,6 +1701,9 @@ def family_leg(owner, observer, suffix, shot_path):
         leg["lifecycle_text"] = view["lifecycle"]
         ok, checks = assess_family(view, owner_name, member_name, next_name, local) if seen else (False, {})
         leg["checks"] = checks
+        if seen and not ok:
+            leg["reason"] = "the held state was reached, but these checks failed: " + ", ".join(
+                name for name, held in checks.items() if not held)
         observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
         screenshot(observer, family_shot)
         leg["screenshot"] = family_shot
@@ -1876,14 +1981,37 @@ def attempts(page_url, shot_path):
         pass
     return summary
 
-# --edit (ADR-021 D.1, D.4, D.9; slice WS-E8.1: the method half) -------------------------------
+# --edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2: the editing half) -----------------
 
-EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL = "Web-Tools", "ToolSessionEditFixture", "fixture"
 METHOD_KINDS = ("methodAdded", "methodChanged", "methodRemoved")
-CLASS_KINDS = ("classDeclared", "classDefined", "classRemoved", "classVersioned", "packageDefined", "packageRemoved")
+CLASS_KINDS = ("classDeclared", "classDefined", "classChanged", "classRemoved", "classVersioned", "packageDefined", "packageRemoved")
+PACKAGE_KINDS = ("packageDefined", "packageRemoved")
+NEW_CLASS_NAME = "MyClass"
+NEW_CLASS_COMMENT = "I am MyClass: say what I am for, what I hold and who uses me."
+EDIT_PROTOCOL = "accessing"
+EDIT_REQUIRES = "Kernel-Objects"
+DERIVED_PACKAGE, DERIVED_CLASS, DERIVED_PROTOCOL = "Kernel-Tests", "ClassSideFormsFixture", "class initialization"
+
+def edit_package_name(suffix):
+    """The package the --edit leg defines: a name of this run's own."""
+    return f"BrowserCheck{suffix}"
+
+def edit_class_name(suffix):
+    """The value class the --edit leg defines in its package, versions and removes."""
+    return f"BrowserPoint{suffix}"
+
+def value_class_header(name, package, fields):
+    """The header the --edit leg writes into New class…'s template: a value class of `fields`."""
+    return ("Class {\n"
+            f"\t#name : #{name},\n"
+            "\t#superclass : #ValueObject,\n"
+            "\t#kind : #value,\n"
+            f"\t#fields : [ {', '.join('#' + field for field in fields)} ],\n"
+            f"\t#category : '{package}'\n"
+            "}")
 
 def edit_method_source(suffix, body="checked"):
-    """The method the --edit leg saves into ToolSessionEditFixture: a selector of this run's own."""
+    """The method the --edit leg saves into its class: a selector of this run's own."""
     return f"browserCheck{suffix}\n\t\"saved from the browser check\"\n\t^ '{body} {suffix}'"
 
 def broken_method_source(suffix):
@@ -1907,13 +2035,18 @@ def compile_error_marker(source, line, column, text):
 def edit_refresh_plan(selection, event, own=False, dirty=False):
     """What a code.changed event asks the browser to refresh, given its selection (mt-browser.js's
     refreshPlan; ADR-021 C.7): `lists` is 'protocols' (the shown class and side) for a method change
-    there, 'packages' (the whole tree) for a class or package change, None otherwise; `source` is
-    'reload' when the shown method changed under an unmodified editor, 'mark' when the editor holds
-    unsaved text, 'removed' when the shown method was removed, 'class' when the shown class's header
-    changed, None otherwise. A change the tab made itself (`own`) refreshes the lists only."""
+    there, 'tree' (the packages, the selected package's classes, the shown class's protocols — the
+    pane kept) for a class or package change, None otherwise; `source` is 'reload' when the shown
+    method changed under an unmodified editor, 'mark' when the editor holds unsaved text, 'removed'
+    when the shown method was removed, and for the shown class 'class' when it changed or got a new
+    version under an unmodified pane, 'classMark' when the pane holds unsaved text, 'classRemoved'
+    when it was removed; None otherwise. A method change the tab made itself (`own`) refreshes the
+    lists only, a class or package change it made nothing; a retired version shown (its
+    `classHash`) takes no event."""
     kind = str(event.get("kind", ""))
+    retired = selection.get("classHash") is not None
     if kind in METHOD_KINDS:
-        if event.get("class") != selection.get("klass") or event.get("side") != selection.get("side"):
+        if retired or event.get("class") != selection.get("klass") or event.get("side") != selection.get("side"):
             return {"lists": None, "source": None}
         shown = selection.get("selector") is not None and selection.get("selector") == event.get("selector")
         if not shown or own:
@@ -1922,30 +2055,146 @@ def edit_refresh_plan(selection, event, own=False, dirty=False):
             return {"lists": "protocols", "source": "removed"}
         return {"lists": "protocols", "source": "mark" if dirty else "reload"}
     if kind in CLASS_KINDS:
-        return {"lists": "packages", "source": None}
-    if kind == "classChanged":
-        return {"lists": None, "source": "class" if event.get("class") == selection.get("klass") else None}
+        if own:
+            return {"lists": None, "source": None}
+        shown = (kind not in PACKAGE_KINDS and not retired and selection.get("klass") is not None
+                 and event.get("class") == selection.get("klass"))
+        if not shown:
+            return {"lists": "tree", "source": None}
+        if kind == "classRemoved":
+            return {"lists": "tree", "source": "classRemoved"}
+        return {"lists": "tree", "source": "classMark" if dirty else "class"}
     return {"lists": None, "source": None}
 
+def classification_view(classification, comment_changed=False):
+    """What the class pane shows for a code.classify answer and what Save does with it
+    (mt-browser.js's classificationView; ADR-021 C.4, C.5): apply for an ordinary change — the
+    comment, edited apart from the header, counting as one —, offer for a descriptor-changing one a
+    new version may apply, neither otherwise; the label the pane shows."""
+    classification = classification or {}
+    kind = str(classification.get("kind") or "")
+    properties = [str(each) for each in classification.get("properties") or []]
+    subclasses = [str(each) for each in classification.get("subclasses") or []]
+    possible = classification.get("newVersionPossible") is True
+    text = str(classification.get("text") or "")
+    if kind in ("noChange", "ordinary"):
+        changed = properties + ["comment"] if comment_changed and "comment" not in properties else properties
+        if not changed:
+            return {"kind": "noChange", "apply": False, "offer": False, "properties": changed,
+                    "label": "No change: the header reads as the class is."}
+        return {"kind": "ordinary", "apply": True, "offer": False, "properties": changed,
+                "label": f"An ordinary change ({', '.join(changed)}): applied in place."}
+    if kind == "descriptorChanging":
+        head = f"A descriptor-changing change ({', '.join(properties)}): never applied to the existing class (§28.6.1)"
+        if possible:
+            return {"kind": kind, "apply": False, "offer": True, "properties": properties,
+                    "label": f"{head}. Create new version defines a new class under the name with this header (§28.6.2); "
+                             "the old class is retired, and its instances keep it."}
+        if subclasses:
+            why = (f"a new version of a class with subclasses is refused in 0.1 — {', '.join(subclasses)} "
+                   "would stay under the retired class")
+        else:
+            why = text[text.rindex("; ") + 2:] if "; " in text else text
+        return {"kind": kind, "apply": False, "offer": False, "properties": properties, "label": f"{head}, and no new version: {why}."}
+    if kind == "refused":
+        return {"kind": kind, "apply": False, "offer": False, "properties": properties,
+                "label": f"Refused ({', '.join(properties)}): {text}"}
+    return {"kind": kind, "apply": False, "offer": False, "properties": properties,
+            "label": f"Not classified ({kind or 'no kind'}): {text}"}
+
+def new_class_template(package):
+    """The header New class… opens for the selected package (mt-browser.js's newClassTemplate)."""
+    quoted = "'" + str(package).replace("'", "''") + "'"
+    return "\n".join(["Class {", f"\t#name : #{NEW_CLASS_NAME},", "\t#superclass : #IdentityObject,",
+                      "\t#instVars : [ ],", f"\t#category : {quoted}", "}"])
+
+def class_detail(entry):
+    """The detail beside a class in the classes list (mt-browser.js's classDetail): its kind when it
+    is no identity class, its version when it is not the first, retired with its version."""
+    parts = []
+    if entry.get("kind") and entry.get("kind") != "identity":
+        parts.append(str(entry["kind"]))
+    version = entry.get("version") if isinstance(entry.get("version"), int) and not isinstance(entry.get("version"), bool) else 1
+    if entry.get("retired") is True:
+        parts.append(f"v{version} retired")
+    elif version > 1:
+        parts.append(f"v{version}")
+    return " · ".join(parts)
+
+def class_key(name, class_hash=None):
+    """The value a classes list item carries (mt-browser.js's classKey)."""
+    return str(name) if class_hash is None else f"{name}@{class_hash}"
+
+SYNTHETIC_CLASSIFICATIONS = [
+    ("noChange", {"kind": "noChange", "properties": [], "newVersionPossible": True, "subclasses": [],
+                  "text": "the header of SyntheticPoint changes nothing"}, False),
+    ("comment", {"kind": "noChange", "properties": [], "newVersionPossible": True, "subclasses": [],
+                 "text": "the header of SyntheticPoint changes nothing"}, True),
+    ("ordinary", {"kind": "ordinary", "properties": ["category"], "newVersionPossible": True, "subclasses": [],
+                  "text": "an ordinary change of SyntheticPoint (category): applied in place"}, False),
+    ("offer", {"kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": True, "subclasses": [],
+               "text": "a descriptor-changing change of SyntheticPoint (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}, False),
+    ("subclasses", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False,
+                    "subclasses": ["SyntheticChild", "SyntheticOther"],
+                    "text": "a descriptor-changing change of SyntheticParent (instanceVariables): never applied to the existing class (§28.6.1); a new version of a class with subclasses is refused in 0.1 (SyntheticChild, SyntheticOther)"}, False),
+    ("refused", {"kind": "refused", "properties": ["name"], "newVersionPossible": False, "subclasses": [],
+                 "text": "a rename is refused: define the class under its new name and remove the old one"}, False),
+]
+
+def class_state(cdp):
+    """The browser's class pane and lists as the page shows them."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const items = (list) => [...b.querySelectorAll('.mt-list[data-list="' + list + '"] .mt-list-item')]
+                 .map((li) => ({ value: li.dataset.value, name: li.dataset.name ?? null, retired: li.dataset.retired ?? null,
+                                 version: li.dataset.version ?? null, classHash: li.dataset.classHash ?? null,
+                                 detail: (li.querySelector('.mt-list-detail') || {}).textContent ?? '',
+                                 selected: li.getAttribute('aria-selected') === 'true' }));
+               const pane = b.querySelector('.mt-browser-classpane');
+               const box = b.querySelector('.mt-browser-classification');
+               const pre = b.querySelector('.mt-browser-text');
+               const newVersion = [...pane.querySelectorAll('button')].find((button) => button.textContent === 'Create new version');
+               return JSON.stringify({ selection: b.selection, classEditing: b.classEditing, classDirty: b.isClassDirty,
+                                       paneShown: !pane.hidden, header: b.querySelector('.mt-browser-header').value,
+                                       comment: b.querySelector('.mt-browser-comment').value,
+                                       classification: box.hidden ? null : box.textContent, classificationKind: box.dataset.kind ?? null,
+                                       newVersionShown: !newVersion.hidden,
+                                       text: pre.hidden ? null : pre.textContent,
+                                       heading: b.querySelector('.mt-browser-heading').textContent,
+                                       marker: b.querySelector('.mt-browser-marker').hidden ? null : b.querySelector('.mt-browser-marker').textContent,
+                                       warnings: [...b.querySelectorAll('.mt-browser-warnings li')].map((li) => li.textContent),
+                                       status: b.querySelector('.mt-browser-status').textContent,
+                                       statusKind: b.querySelector('.mt-browser-status').dataset.kind,
+                                       packages: items('packages'), classes: items('classes'),
+                                       protocols: items('protocols').map((item) => item.value),
+                                       selectors: items('selectors').map((item) => item.value) }); })()
+    """))
+
 def editor_state(cdp):
-    """The browser's editor and lists as the page shows them."""
+    """The browser's method editor and lists as the page shows them."""
     return json.loads(cdp.evaluate("""
       (() => { const b = document.querySelector('mt-browser');
                const shown = (selector) => { const el = b.querySelector(selector); return el && !el.hidden ? el.textContent : null; };
                const values = (list) => [...b.querySelectorAll('.mt-list[data-list="' + list + '"] .mt-list-item')].map((li) => li.dataset.value);
                const editor = b.querySelector('.mt-browser-editor');
                const heading = b.querySelector('.mt-browser-heading');
+               const bar = b.querySelector('.mt-browser-editbar');
+               const save = [...bar.querySelectorAll('button')].find((button) => button.textContent === 'Save');
                return JSON.stringify({ selection: b.selection, editing: b.editing, dirty: b.isDirty,
-                                       editorShown: !editor.hidden, source: editor.value,
+                                       editorShown: !editor.hidden, readOnly: editor.readOnly, source: editor.value,
+                                       saveShown: !bar.hidden && !save.hidden, note: shown('.mt-browser-editnote'),
                                        protocol: b.querySelector('.mt-browser-protocol input').value,
                                        heading: heading.textContent, changed: heading.dataset.changed ?? null,
                                        marker: shown('.mt-browser-marker'),
+                                       warnings: [...b.querySelectorAll('.mt-browser-warnings li')].map((li) => li.textContent),
                                        status: b.querySelector('.mt-browser-status').textContent,
                                        statusKind: b.querySelector('.mt-browser-status').dataset.kind,
+                                       packages: values('packages'), classes: values('classes'),
                                        protocols: values('protocols'), selectors: values('selectors'),
                                        exportShown: !b.querySelector('.mt-browser-export').hidden,
                                        exportFiles: [...b.querySelectorAll('.mt-browser-export-files option')].map((o) => o.textContent),
-                                       exportText: b.querySelector('.mt-browser-export-text').value }); })()
+                                       exportText: b.querySelector('.mt-browser-export-text').value,
+                                       removeMethodEnabled: ![...b.querySelectorAll('button')].find((button) => button.textContent === 'Remove method…').disabled }); })()
     """))
 
 def browser_button(label, column=None):
@@ -1954,50 +2203,102 @@ def browser_button(label, column=None):
     scope = f"document.querySelector('mt-browser .mt-browser-column[data-list=\"{column}\"]')" if column else "document.querySelector('mt-browser')"
     return f"[...{scope}.querySelectorAll('button')].find((b) => b.textContent === {json.dumps(label)})"
 
+def pane_button(pane, label):
+    """A button of the class pane ('classpane') or the package pane ('packagepane'), as a JavaScript expression."""
+    return f"[...document.querySelectorAll('mt-browser .mt-browser-{pane} button')].find((b) => b.textContent === {json.dumps(label)})"
+
 def browser_idle(cdp, extra="true", seconds=10.0):
     """Waits until the browser's status is not busy (and `extra` holds)."""
     return wait_until(cdp, f"document.querySelector('mt-browser .mt-browser-status').dataset.kind !== 'busy' && ({extra})", seconds)
 
+def show_browser(cdp):
+    """Opens the Browser view through a real click on its menu item."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
+    wait_until(cdp, "!document.getElementById('view-browser').hidden")
+
 def open_browser_on(cdp, package, klass, protocol=None):
     """Opens the Browser view (a real click on the menu item) and selects a package, a class and a
     protocol through clicks on the list items."""
-    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
-    wait_until(cdp, "!document.getElementById('view-browser').hidden")
+    show_browser(cdp)
     select_in_browser(cdp, "packages", package)
-    select_in_browser(cdp, "classes", klass)
+    if klass is not None:
+        select_in_browser(cdp, "classes", klass)
     if protocol is not None:
         select_in_browser(cdp, "protocols", protocol)
 
-def set_editor(cdp, text):
-    """Puts `text` into the browser's editor, as typing would."""
+def set_editor(cdp, text, select_all=False):
+    """Puts `text` into the browser's method editor, as typing would (selected with `select_all`)."""
     cdp.evaluate("""
-      (() => { const ta = document.querySelector('mt-browser .mt-browser-editor'); ta.value = %s; ta.focus(); return 'set'; })()
-    """ % json.dumps(text))
+      (() => { const ta = document.querySelector('mt-browser .mt-browser-editor'); ta.value = %s; ta.focus();
+               if (%s) { ta.setSelectionRange(0, ta.value.length); } return 'set'; })()
+    """ % (json.dumps(text), "true" if select_all else "false"))
+
+def set_class_pane(cdp, header, comment=None):
+    """Puts `header` (and `comment`) into the class pane, as typing would."""
+    cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               b.querySelector('.mt-browser-header').value = %s;
+               if (%s !== null) { b.querySelector('.mt-browser-comment').value = %s; }
+               b.querySelector('.mt-browser-header').focus(); return 'set'; })()
+    """ % (json.dumps(header), json.dumps(comment), json.dumps(comment)))
+
+def request_through_client(cdp, op, args):
+    """A request through the page's client; the answer, or { error, text, details } when it fails."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     try { return JSON.stringify({ result: await client.request(%s, %s) }); }
+                     catch (error) { return JSON.stringify({ error: error.tag, text: error.message, details: error.details ?? null }); } })()
+    """ % (json.dumps(op), json.dumps(args)), await_promise=True))
 
 def method_source_of(cdp, klass, selector):
     """code.source of a method, asked through the page's client; the error's tag when it fails."""
-    return json.loads(cdp.evaluate("""
-      (async () => { const { client } = await import('/web/app.js');
-                     try { return JSON.stringify(await client.request('code.source', { class: %s, side: 'instance', selector: %s })); }
-                     catch (error) { return JSON.stringify({ error: error.tag }); } })()
-    """ % (json.dumps(klass), json.dumps(selector)), await_promise=True))
+    answer = request_through_client(cdp, "code.source", {"class": klass, "side": "instance", "selector": selector})
+    return answer["result"] if "result" in answer else {"error": answer["error"]}
 
 def save_through_client(cdp, klass, source, category):
     """code.save through the page's client (another tab's save, as far as the first tab can tell)."""
-    return json.loads(cdp.evaluate("""
-      (async () => { const { client } = await import('/web/app.js');
-                     try { return JSON.stringify(await client.request('code.save', { class: %s, side: 'instance', source: %s, category: %s })); }
-                     catch (error) { return JSON.stringify({ error: error.tag, text: error.message }); } })()
-    """ % (json.dumps(klass), json.dumps(source), json.dumps(category)), await_promise=True))
+    answer = request_through_client(cdp, "code.save", {"class": klass, "side": "instance", "source": source, "category": category})
+    return answer["result"] if "result" in answer else {"error": answer["error"], "text": answer["text"]}
+
+def has_item(list_name, value):
+    """A JavaScript expression: whether the browser's list `list_name` holds an item of `value`."""
+    return (f"[...document.querySelectorAll('mt-browser .mt-list[data-list=\"{list_name}\"] .mt-list-item')]"
+            f".some((li) => li.dataset.value === {json.dumps(value)})")
 
 def has_selector(selector):
     """A JavaScript expression: whether the selectors list holds `selector`."""
-    return f"[...document.querySelectorAll('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item')].some((li) => li.dataset.value === {json.dumps(selector)})"
+    return has_item("selectors", selector)
+
+def press_key(cdp, key, code, keycode, modifiers=2):
+    """A key press with modifiers (2: Ctrl) as DevTools input events."""
+    for kind in ("keyDown", "keyUp"):
+        cdp.call("Input.dispatchKeyEvent", type=kind, modifiers=modifiers, key=key, code=code, windowsVirtualKeyCode=keycode)
+
+def synthetic_classification_rendering(cdp):
+    """Renders SYNTHETIC_CLASSIFICATIONS through the class pane's own renderClassification — no
+    request — and compares each sentence, kind and Create new version's visibility with
+    classification_view's; the pane's classification is cleared afterwards."""
+    rendered = json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const box = b.querySelector('.mt-browser-classification');
+               const button = [...b.querySelectorAll('.mt-browser-classpane button')].find((each) => each.textContent === 'Create new version');
+               const out = %s.map(([name, classification, comment]) => {
+                 const view = b.renderClassification(classification, comment);
+                 return { name, view, text: box.textContent, kind: box.dataset.kind ?? null, shown: !box.hidden, offer: !button.hidden };
+               });
+               b.renderClassification(null);
+               return JSON.stringify(out); })()
+    """ % json.dumps([[name, classification, comment] for name, classification, comment in SYNTHETIC_CLASSIFICATIONS])))
+    checks = {}
+    for (name, classification, comment), shown in zip(SYNTHETIC_CLASSIFICATIONS, rendered):
+        expected = classification_view(classification, comment)
+        checks[name] = (shown["view"] == expected and shown["text"] == expected["label"] and shown["kind"] == expected["kind"]
+                        and shown["shown"] and shown["offer"] == expected["offer"])
+    return {"rendered": rendered, "checks": checks, "ok": all(checks.values())}
 
 def edit(page_url, shot_path):
-    """--edit (ADR-021 D.9, the method half): save a method from the browser, see the code.changed
-    event refresh the method list in both tabs, re-read the source through code.source, remove the
-    method; the compile error's marker, a change elsewhere, the Tonel export."""
+    """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
+    see the module documentation."""
     summary = {"edit": {}}
     result = summary["edit"]
     first = open_tab(page_url)
@@ -2005,61 +2306,107 @@ def edit(page_url, shot_path):
     second = open_tab(page_url)
     result["second_state"] = wait_connected(second)
     suffix = str(int(time.time()))
+    package, klass = edit_package_name(suffix), edit_class_name(suffix)
     selector, broken = f"browserCheck{suffix}", f"browserBroken{suffix}"
     stem, ext = os.path.splitext(shot_path)
     export_shot = f"{stem}-export{ext or '.png'}"
-    result["selector"] = selector
+    version_shot = f"{stem}-version{ext or '.png'}"
+    classify_shot = f"{stem}-classify{ext or '.png'}"
+    result.update({"package_name": package, "class_name": klass, "selector": selector})
     try:
-        # 1. both tabs on the fixture class and its protocol; the second subscribed as every tab is
-        open_browser_on(first, EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL)
-        open_browser_on(second, EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL)
-        before = editor_state(second)
-        result["before"] = {"selectors": before["selectors"], "ok": "original" in before["selectors"] and selector not in before["selectors"]}
+        # 1. New package…: the pane, defined, selected; the other tab's list gains it from the event
+        show_browser(first)
+        show_browser(second)
+        wait_until(first, "Number(document.querySelector('mt-browser .mt-list[data-list=\"packages\"]').dataset.count) > 0", 15.0)
+        click_element(first, browser_button("New package…", "packages"))
+        wait_until(first, "!document.querySelector('mt-browser .mt-browser-packagepane').hidden")
+        prefilled = first.evaluate("document.querySelector('mt-browser .mt-browser-package-requires').value")
+        first.evaluate("""
+          (() => { const b = document.querySelector('mt-browser');
+                   b.querySelector('.mt-browser-package-name').value = %s;
+                   b.querySelector('.mt-browser-package-requires').value = %s;
+                   b.querySelector('.mt-browser-package-comment').value = %s; return 'set'; })()
+        """ % (json.dumps(package), json.dumps(EDIT_REQUIRES), json.dumps("A package the browser check defines.")))
+        click_element(first, pane_button("packagepane", "Define"))
+        browser_idle(first, f"document.querySelector('mt-browser').selection.package === {json.dumps(package)}", 15.0)
+        state = class_state(first)
+        seen = wait_until(second, has_item("packages", package), 10.0)
+        result["package"] = {"status": state["status"], "prefilled": prefilled, "other_tab": bool(seen),
+                             "ok": state["status"].startswith(f"Defined package {package}") and prefilled == EDIT_REQUIRES
+                                   and any(item["value"] == package and item["selected"] for item in state["packages"])
+                                   and "No class in" in (state["text"] or "") and bool(seen)}
+        select_in_browser(second, "packages", package)
 
-        # 2. New method…: the template in the editor, the protocol field on the selected protocol
+        # 2. New class…: the template of the package; a value class header and its comment saved
+        click_element(first, browser_button("New class…", "classes"))
+        wait_until(first, "document.querySelector('mt-browser').classEditing?.mode === 'new'")
+        state = class_state(first)
+        template = {"header": state["header"], "comment": state["comment"],
+                    "ok": state["header"] == new_class_template(package) and state["comment"] == NEW_CLASS_COMMENT
+                          and state["paneShown"] and "(new class)" in state["heading"]}
+        set_class_pane(first, value_class_header(klass, package, ["x"]), "A point the browser check defines.")
+        click_element(first, pane_button("classpane", "Save"))
+        browser_idle(first, f"document.querySelector('mt-browser').selection.klass === {json.dumps(klass)} && document.querySelector('mt-browser').classEditing?.mode === 'edit'", 15.0)
+        state = class_state(first)
+        seen = wait_until(second, has_item("classes", klass), 10.0)
+        result["define_class"] = {"template": template, "status": state["status"], "header": state["header"], "heading": state["heading"],
+                                  "other_tab": bool(seen),
+                                  "ok": template["ok"] and state["status"].startswith(f"Defined {klass} in {package} (value, version 1")
+                                        and "#fields : [ #x ]" in state["header"] and state["comment"] == "A point the browser check defines."
+                                        and "version 1" in state["heading"]
+                                        and any(item["value"] == klass and item["selected"] for item in state["classes"]) and bool(seen)}
+        select_in_browser(second, "classes", klass)
+
+        # 3. New method…: the template; Ctrl-I in the editor opens the Inspector; a compile error
+        #    marked at its line; the save, re-read through code.source; the other tab's protocols
+        #    and selectors gain it from the event
         click_element(first, browser_button("New method…", "selectors"))
         wait_until(first, "document.querySelector('mt-browser').editing !== null && !document.querySelector('mt-browser .mt-browser-editor').hidden")
         state = editor_state(first)
         result["template"] = {"heading": state["heading"], "source": state["source"], "protocol": state["protocol"],
                               "ok": "(new method)" in state["heading"] and state["source"].startswith("selector")
-                                    and state["protocol"] == EDIT_PROTOCOL and state["editing"]["selector"] is None}
-
-        # 3. a method that does not compile: the marker at its line, nothing installed
+                                    and state["editing"]["selector"] is None}
+        before = first.evaluate("document.querySelector('mt-inspector').ref")
+        set_editor(first, "3/4", select_all=True)
+        press_key(first, "i", "KeyI", 73)
+        opened = wait_until(first, f"document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view === 'inspector' && document.querySelector('mt-inspector').ref !== {json.dumps(before)}", 15.0)
+        view = inspector_settled(first) if opened else inspect_view(first)
+        result["inspect_it"] = {"object": view.get("object"), "selectedView": view.get("selectedView"),
+                                "ok": bool(opened) and (view.get("object") or {}).get("className") == "Fraction"}
+        show_browser(first)
+        first.evaluate("document.querySelector('mt-browser .mt-browser-protocol input').value = %s; 'set'" % json.dumps(EDIT_PROTOCOL))
         set_editor(first, broken_method_source(suffix))
         click_element(first, browser_button("Save"))
         wait_until(first, "!document.querySelector('mt-browser .mt-browser-marker').hidden", 10.0)
         state = editor_state(first)
         expected = compile_error_marker(broken_method_source(suffix), 2, 4, "undeclared variable bar")
-        not_installed = method_source_of(first, EDIT_CLASS, broken)
+        not_installed = method_source_of(first, klass, broken)
         result["compile_error"] = {"marker": state["marker"], "expected": expected, "status": state["status"],
                                    "ok": state["marker"] == expected and state["statusKind"] == "error"
                                          and "compileFailed" in state["status"] and not_installed.get("error") == "notFound"}
-
-        # 4. the save: the reply selects the saved method in the refreshed list, the editor shows the
-        #    source the image answers, with its epoch
         set_editor(first, edit_method_source(suffix))
         click_element(first, browser_button("Save"))
         browser_idle(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(selector)}", 15.0)
         state = editor_state(first)
-        source = method_source_of(first, EDIT_CLASS, selector)
+        source = method_source_of(first, klass, selector)
         result["save"] = {"status": state["status"], "selectors": state["selectors"], "selection": state["selection"],
-                          "source": source, "editing": state["editing"],
+                          "source": source, "editing": state["editing"], "warnings": state["warnings"],
                           "ok": state["status"].startswith("Saved") and selector in state["selectors"]
                                 and state["selection"]["selector"] == selector and state["selection"]["protocol"] == EDIT_PROTOCOL
                                 and source.get("source") == edit_method_source(suffix) and source.get("category") == EDIT_PROTOCOL
-                                and isinstance(source.get("epoch"), int) and state["source"] == edit_method_source(suffix)
+                                and isinstance(source.get("epoch"), int) and source.get("generated") is False
+                                and state["source"] == edit_method_source(suffix)
                                 and state["editing"]["epoch"] == source.get("epoch") and not state["dirty"]}
         screenshot(first, shot_path)
-
-        # 5. the other tab's list refreshed by the code.changed event, without a click
+        protocols_seen = wait_until(second, has_item("protocols", EDIT_PROTOCOL), 10.0)
+        select_in_browser(second, "protocols", EDIT_PROTOCOL)
         seen = wait_until(second, has_selector(selector), 10.0)
-        state2 = editor_state(second)
-        result["other_tab"] = {"refreshed": bool(seen), "selectors": state2["selectors"],
-                               "ok": bool(seen) and state2["selection"]["protocol"] == EDIT_PROTOCOL}
+        result["other_tab"] = {"protocols": bool(protocols_seen), "refreshed": bool(seen), "selectors": editor_state(second)["selectors"],
+                               "ok": bool(protocols_seen) and bool(seen)}
 
-        # 6. a change elsewhere: the second tab saves a new body while the first shows the method
+        # 4. a change elsewhere: the second tab saves a new body while the first shows the method
         #    unmodified; the first reloads it and marks it changed elsewhere
-        changed = save_through_client(second, EDIT_CLASS, edit_method_source(suffix, "changed"), EDIT_PROTOCOL)
+        changed = save_through_client(second, klass, edit_method_source(suffix, "changed"), EDIT_PROTOCOL)
         marked = wait_until(first, "document.querySelector('mt-browser .mt-browser-heading').dataset.changed === 'elsewhere'", 10.0)
         browser_idle(first)
         state = editor_state(first)
@@ -2068,42 +2415,142 @@ def edit(page_url, shot_path):
                                              and "reloaded" in state["status"] and state["statusKind"] == "changed"
                                              and state["editing"]["epoch"] == changed.get("epoch")}
 
-        # 7. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
+        # 5. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
         first.evaluate("window.confirm = () => true; 'confirmations accepted'")
+        second.evaluate("window.confirm = () => true; 'confirmations accepted'")
         click_element(first, browser_button("Remove method…", "selectors"))
         browser_idle(first, f"!({has_selector(selector)})", 10.0)
         gone = wait_until(second, f"!({has_selector(selector)})", 10.0)
         state = editor_state(first)
-        removed = method_source_of(first, EDIT_CLASS, selector)
-        result["remove"] = {"status": state["status"], "selectors": state["selectors"], "other_tab_gone": bool(gone),
-                            "ok": state["status"].startswith("Removed") and selector not in state["selectors"] and bool(gone)
-                                  and not state["editorShown"] and removed.get("error") == "notFound"
-                                  and state["selection"]["protocol"] == EDIT_PROTOCOL and state["selection"]["selector"] is None}
+        removed = method_source_of(first, klass, selector)
+        result["remove_method"] = {"status": state["status"], "selectors": state["selectors"], "other_tab_gone": bool(gone),
+                                   "ok": state["status"].startswith("Removed") and selector not in state["selectors"] and bool(gone)
+                                         and not state["editorShown"] and removed.get("error") == "notFound"
+                                         and state["selection"]["selector"] is None}
 
-        # 8. Export as Tonel: the class's file in the read-only pane, then every file of the package
+        # 6. the generated method, shown derived (the second tab): read-only, no Save, no Remove method…
+        open_browser_on(second, DERIVED_PACKAGE, DERIVED_CLASS)
+        click_element(second, "document.querySelector('mt-browser .mt-side-button[data-side=\"class\"]')")
+        browser_idle(second, f"{has_item('protocols', DERIVED_PROTOCOL)}", 10.0)
+        select_in_browser(second, "protocols", DERIVED_PROTOCOL)
+        select_in_browser(second, "selectors", "initializeDeclaredBindings")
+        browser_idle(second, "document.querySelector('mt-browser').editing?.selector === 'initializeDeclaredBindings'", 10.0)
+        state = editor_state(second)
+        result["derived"] = {"heading": state["heading"], "note": state["note"], "readOnly": state["readOnly"],
+                             "ok": state["readOnly"] and not state["saveShown"] and "derived" in state["heading"]
+                                   and (state["note"] or "").startswith("Derived") and not state["removeMethodEnabled"]
+                                   and state["source"].startswith("initializeDeclaredBindings")}
+
+        # 7. an old instance, kept by the Inspector, before the header changes
+        status, view = inspect_it(first, f"{klass} fromFields: #(1)")
+        old_ref = view.get("ref")
+        show_browser(first)
+        select_in_browser(first, "classes", klass)
+        wait_until(first, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+        result["classification_rendering"] = synthetic_classification_rendering(first)
+
+        # 8. a field added to the value class's header: Save classifies it — descriptor-changing,
+        #    never applied (the protocol's own refusal checked too) — and offers Create new version,
+        #    which makes version 2 and lists version 1 retired
+        state = class_state(first)
+        edited = state["header"].replace("#fields : [ #x ]", "#fields : [ #x, #y ]")
+        set_class_pane(first, edited)
+        click_element(first, pane_button("classpane", "Save"))
+        browser_idle(first, "!document.querySelector('mt-browser .mt-browser-classification').hidden", 15.0)
+        state = class_state(first)
+        screenshot(first, classify_shot)
+        result["classify_screenshot"] = classify_shot
+        refusal = request_through_client(first, "code.defineClass", {"package": package, "definition": edited, "comment": state["comment"]})
+        details = refusal.get("details") or {}
+        result["classified"] = {"classification": state["classification"], "kind": state["classificationKind"],
+                                "offer": state["newVersionShown"], "status": state["status"], "refusal": refusal,
+                                "ok": state["classificationKind"] == "descriptorChanging" and state["newVersionShown"]
+                                      and "(fields)" in (state["classification"] or "") and state["status"].startswith("Not saved")
+                                      and refusal.get("error") == "refused"
+                                      and (details.get("classification") or {}).get("kind") == "descriptorChanging"
+                                      and (details.get("classification") or {}).get("newVersionPossible") is True}
+        click_element(first, pane_button("classpane", "Create new version"))
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Created version')", 20.0)
+        state = class_state(first)
+        entries = [item for item in state["classes"] if item["name"] == klass]
+        bound = next((item for item in entries if item["retired"] == "false"), {})
+        retired = next((item for item in entries if item["retired"] == "true"), {})
+        screenshot(first, version_shot)
+        result["version_screenshot"] = version_shot
+        result["new_version"] = {"status": state["status"], "entries": entries, "header": state["header"], "heading": state["heading"],
+                                 "ok": state["status"].startswith(f"Created version 2 of {klass}") and len(entries) == 2
+                                       and bound.get("value") == klass and bound.get("version") == "2" and bound.get("selected")
+                                       and bound.get("detail") == class_detail({"kind": "value", "version": 2, "retired": False})
+                                       and retired.get("version") == "1"
+                                       and retired.get("value") == class_key(klass, retired.get("classHash"))
+                                       and retired.get("detail") == class_detail({"kind": "value", "version": 1, "retired": True})
+                                       and "#fields : [ #x, #y ]" in state["header"] and "version 2" in state["heading"]}
+
+        # 9. the retired version, read-only; two descriptor versions in inspect.object
+        click_element(first, f"document.querySelector('mt-browser .mt-list[data-list=\"classes\"] .mt-list-item[data-retired=\"true\"]')")
+        browser_idle(first, "document.querySelector('mt-browser').selection.classHash !== null && !document.querySelector('mt-browser .mt-browser-text').hidden", 10.0)
+        state = class_state(first)
+        result["retired_view"] = {"text_head": (state["text"] or "")[:160], "heading": state["heading"],
+                                  "ok": not state["paneShown"] and "is retired" in (state["text"] or "")
+                                        and "#fields : [ #x ]" in (state["text"] or "") and "retired" in state["heading"]}
+        status, view = inspect_it(first, f"{klass} fromFields: #(1 2)")
+        new_ref = view.get("ref")
+        old = request_through_client(first, "inspect.object", {"ref": old_ref}).get("result") or {}
+        new = request_through_client(first, "inspect.object", {"ref": new_ref}).get("result") or {}
+        first.evaluate("document.querySelector('mt-inspector').inspect(%d); 'opened'" % int(old_ref or 0))
+        old_view = inspector_settled(first, ref=old_ref)
+        old_descriptor, new_descriptor = old.get("descriptor") or {}, new.get("descriptor") or {}
+        result["descriptors"] = {"old": old, "new": new, "lead": old_view.get("lead"),
+                                 "ok": old.get("retired") is True and new.get("retired") is False
+                                       and old.get("className") == klass == new.get("className")
+                                       and old_descriptor.get("fields") == ["x"] and new_descriptor.get("fields") == ["x", "y"]
+                                       and isinstance(old_descriptor.get("domain"), int) and isinstance(new_descriptor.get("domain"), int)
+                                       and old_descriptor.get("domain") != new_descriptor.get("domain")
+                                       and "retired version" in (old_view.get("lead") or "")}
+        show_browser(first)
+
+        # 10. Export as Tonel: the bound class's file, then the package's one file
+        select_in_browser(first, "classes", klass)
         click_element(first, browser_button("Export as Tonel", "classes"))
         browser_idle(first, "!document.querySelector('mt-browser .mt-browser-export').hidden", 15.0)
         state = editor_state(first)
         result["export_class"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
-                                  "ok": state["exportShown"] and state["heading"].startswith(f"Tonel of {EDIT_CLASS}")
-                                        and f"{EDIT_CLASS} >> original [" in state["exportText"] and selector not in state["exportText"]
-                                        and state["exportText"].startswith('"Fixture of ToolSessionTest')}
+                                  "ok": state["exportShown"] and state["heading"].startswith(f"Tonel of {klass}")
+                                        and "#fields : [ #x, #y ]" in state["exportText"]
+                                        and state["exportText"].startswith('"A point the browser check defines."')}
         screenshot(first, export_shot)
         result["export_screenshot"] = export_shot
         click_element(first, browser_button("Export as Tonel", "packages"))
-        browser_idle(first, "document.querySelector('mt-browser .mt-browser-export').dataset.files > 1", 30.0)
+        browser_idle(first, f"document.querySelector('mt-browser .mt-browser-heading').textContent.startsWith('Tonel of {package}')", 15.0)
         state = editor_state(first)
-        result["export_package"] = {"heading": state["heading"], "files": state["exportFiles"],
-                                    "ok": state["exportShown"] and f"{EDIT_PACKAGE}/ToolSession.class.st" in state["exportFiles"]
-                                          and f"{EDIT_PACKAGE}/{EDIT_CLASS}.class.st" in state["exportFiles"]
-                                          and state["exportFiles"] == sorted(state["exportFiles"])}
+        result["export_package"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
+                                    "ok": state["exportShown"] and state["exportText"].startswith('"A point the browser check defines."')
+                                          and state["heading"] == f"Tonel of {package}  ·  1 file"}
         click_element(first, browser_button("Close"))
         wait_until(first, "document.querySelector('mt-browser .mt-browser-export').hidden")
-        result["closed"] = not editor_state(first)["exportShown"]
-        result["ok"] = bool(result["before"]["ok"] and result["template"]["ok"] and result["compile_error"]["ok"]
-                            and result["save"]["ok"] and result["other_tab"]["ok"] and result["changed_elsewhere"]["ok"]
-                            and result["remove"]["ok"] and result["export_class"]["ok"] and result["export_package"]["ok"]
-                            and result["closed"])
+
+        # 11. Remove… the class (confirmed): unbound, both versions listed retired; then Remove… the
+        #     package: gone from both tabs
+        click_element(first, browser_button("Remove…", "classes"))
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Removed " + klass + "')", 15.0)
+        state = class_state(first)
+        unbound = request_through_client(first, "eval.evaluate", {"source": f"Smalltalk includesKey: #{klass}"}).get("result") or {}
+        entries = [item for item in state["classes"] if item["name"] == klass]
+        result["remove_class"] = {"status": state["status"], "entries": entries, "bound": unbound.get("printString"),
+                                  "ok": state["status"].startswith(f"Removed {klass}") and unbound.get("printString") == "false"
+                                        and len(entries) == 2 and all(item["retired"] == "true" for item in entries)}
+        select_in_browser(first, "packages", package)
+        click_element(first, browser_button("Remove…", "packages"))
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Removed package')", 15.0)
+        state = class_state(first)
+        gone = wait_until(second, f"!({has_item('packages', package)})", 10.0)
+        result["remove_package"] = {"status": state["status"], "other_tab_gone": bool(gone),
+                                    "ok": state["status"].startswith(f"Removed package {package}")
+                                          and all(item["value"] != package for item in state["packages"]) and bool(gone)}
+        result["ok"] = bool(all(result[key]["ok"] for key in (
+            "package", "define_class", "template", "inspect_it", "compile_error", "save", "other_tab", "changed_elsewhere",
+            "remove_method", "derived", "classified", "classification_rendering", "new_version", "retired_view", "descriptors",
+            "export_class", "export_package", "remove_class", "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
@@ -2112,24 +2559,450 @@ def edit(page_url, shot_path):
         except Exception:
             pass
     finally:
-        # the method is removed whatever happened (a throw-away server all the same)
+        # what the leg made is removed whatever happened (a throw-away server all the same)
         try:
-            first.evaluate("""
-              (async () => { const { client } = await import('/web/app.js');
-                             try { await client.request('code.removeMethod', { class: %s, side: 'instance', selector: %s }); } catch (error) {}
-                             return 'cleaned'; })()
-            """ % (json.dumps(EDIT_CLASS), json.dumps(selector)), await_promise=True)
+            for op, args in (("code.removeMethod", {"class": klass, "side": "instance", "selector": selector}),
+                             ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package})):
+                request_through_client(first, op, args)
         except Exception:
             pass
-    result["complete"] = False
-    result["note"] = ("the method half of D.9's --edit leg; the class-header part — the classifier's refusal, "
-                      "the new version, the two descriptor versions in inspect.object — is slice E8.2's")
+    result["complete"] = True
+    result["note"] = ("D.9's --edit leg: a package and a value class defined from the browser, a method saved, its event in a "
+                      "second tab, re-read and removed; the class header classified, the new version created, the old class "
+                      "listed retired and inspect.object showing both descriptors")
     first.drain(0.5)
     second.drain(0.5)
     summary["screenshot"] = shot_path
     summary["browser_problems"] = problems_of(first) + problems_of(second)
+    if summary["browser_problems"]:
+        result["ok"] = False
     try:
         second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+# --inspect (ADR-021 D.3, D.9; slice WS-E8.3: the inspector) ------------------------------------
+
+INSPECT_VALUE = "3/4"
+INSPECT_IDENTITY = "OrderedCollection new add: 3; add: 4; yourself"
+INSPECTOR_KIND_LABELS = {"identity": "identity object", "value": "value", "class": "class", "protocol": "protocol object"}
+
+def shared_object_doit(suffix):
+    """An object of a shared region another process created (§4.14.5): a future creates a
+    SharedRegion and allocates a collection into it, which every holder of a reference may read —
+    the connection's task among them."""
+    return ("[ | shared | shared := SharedRegion create. "
+            f"shared allocateDuring: [ OrderedCollection new add: #shared{suffix}; add: 2; yourself ] ] future value")
+
+def foreign_holder_doit(suffix):
+    """A holder (ToolSessionInspectFixture, default printString) of another principal's object: the
+    retained alias of the root of a unit a keeper actor took — the fixture as the actor's behaviour,
+    whose keep: turn holds the root (ADR-017 B.4; §4.2, §34.1; PrimitiveBarrierTest's construction).
+    A process holds no reference to another process's owned storage outside a borrow (§7), so an
+    actor's storage stands for another principal's. The keeper lives for the server's lifetime: a
+    throw-away server."""
+    return ("| keeper envelope root | "
+            f"keeper := (Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'inspect keeper {suffix}')) reference. "
+            f"envelope := TransferResult build: [ Array with: #secret{suffix} with: 42 ]. "
+            "root := envelope root. "
+            "keeper send: #keep: with: envelope. "
+            "(keeper request: #yourself) value. "
+            "ToolSessionInspectFixture holding: root")
+
+def inspector_kind_label(kind):
+    """The page's name for an inspect.object kind (mt-inspector.js's kindLabel)."""
+    return INSPECTOR_KIND_LABELS.get(kind, "" if kind is None else str(kind))
+
+def inspector_descriptor_text(descriptor):
+    """A value descriptor as the page's one line (mt-inspector.js's describeDescriptor)."""
+    if not isinstance(descriptor, dict):
+        return ""
+    names = lambda key: ", ".join(descriptor[key]) if isinstance(descriptor.get(key), list) and descriptor[key] else "none"
+    domain = descriptor.get("domain")
+    domain_text = f"nominal domain {domain}" if isinstance(domain, (int, float)) and not isinstance(domain, bool) else f"{domain} domain"
+    return (f"version {descriptor.get('version')} · fields {names('fields')} · equality key {names('equalityKey')}"
+            f" · {domain_text}")
+
+def inspector_owner_sentence(owner):
+    """diag.owner's record as the page's sentence (mt-inspector.js's ownerSentence)."""
+    if not isinstance(owner, dict):
+        return ""
+    domain = owner.get("domain")
+    if domain == "process":
+        sentence = "Owned by a process." if owner.get("pid") is None else f"Owned by process {owner['pid']}."
+    elif domain == "actor":
+        sentence = ("Owned by an actor." if owner.get("actor") is None else
+                    f"Owned by the actor whose reference hash is {owner['actor']} (the referenceHash of the Processes view's Actors).")
+    else:
+        sentence = {
+            "shared": "In a shared region of ordinary objects: every execution holding a reference may read and write it (§4.14.5).",
+            "image": "In region 0, the boot's shared storage: the globals, the class-side bindings and their facilities.",
+            "value": "A value: no owner (§4.3).",
+            "runtime": "Runtime-protected metadata: a class, a method or another object the runtime keeps.",
+            "readOnly": "A read-only identity object: a literal or a descriptor.",
+            "escrow": "A transfer unit in escrow, between its producer and its recipient.",
+            "discarded": "A discarded transfer unit.",
+            "retired": "Retired: its region went with its owner.",
+        }.get(domain, f"Owned by the domain {domain}.")
+    return f"{sentence} Reference-free." if owner.get("referenceFree") is True else sentence
+
+def inspect_view(cdp):
+    """The Inspector view as the component shows it."""
+    return json.loads(cdp.evaluate("""
+      (() => { const i = document.querySelector('mt-inspector');
+               const text = (selector) => (i.querySelector(selector) || {}).textContent ?? null;
+               const pairs = (selector) => Object.fromEntries([...i.querySelectorAll(selector + ' dd')].map((dd) => [dd.dataset.key, dd.textContent]));
+               return JSON.stringify({ state: i.state, ref: i.ref, object: i.object, fields: i.fields, owner: i.owner,
+                                       refusal: i.refusal, observed: i.observedId, trail: i.trail,
+                                       heading: text('.mt-inspector-heading'), lead: text('.mt-inspector-lead'),
+                                       kindBadge: text('.mt-inspector-kind'),
+                                       summary: pairs('.mt-inspector-summary'),
+                                       extraRows: [...i.querySelectorAll('.mt-inspector-summary dt.mt-table-extra')].map((dt) => dt.textContent),
+                                       idLine: text('.mt-inspector-id'),
+                                       fieldRows: [...i.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                                       fieldsNote: text('.mt-inspector-fields-note'),
+                                       ownerText: text('.mt-inspector-owner-text'),
+                                       ownerList: pairs('.mt-inspector-owner-list'),
+                                       badges: [...i.querySelectorAll('.mt-inspector-section > .mt-processes-heading .mt-kind')].map((b) => b.dataset.kind),
+                                       status: text('.mt-processes-status'),
+                                       selectedView: (document.querySelector('.mt-menu [aria-selected="true"]') || {}).dataset?.view ?? null,
+                                       buttons: Object.fromEntries([...i.querySelectorAll('.mt-toolbar button')].map((b) => [b.textContent, !b.disabled])) }); })()
+    """))
+
+def inspector_settled(cdp, seconds=15.0, ref=None):
+    """Waits until the Inspector is shown and settled (neither empty nor loading) — on `ref` when
+    given —; answers its view."""
+    target = "true" if ref is None else f"document.querySelector('mt-inspector').ref === {int(ref)}"
+    wait_until(cdp, "document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view === 'inspector' && "
+                    f"!['empty', 'loading'].includes(document.querySelector('mt-inspector').state) && {target}", seconds)
+    return inspect_view(cdp)
+
+def inspect_it(cdp, source, how="button"):
+    """Puts `source` into the workspace and presses Inspect it — a real click on the button, or
+    Ctrl-I as key events in the textarea —, then waits for the Inspector view to settle on the new
+    handle; answers (the workspace's status, the view)."""
+    show_workspace(cdp)
+    before = cdp.evaluate("document.querySelector('mt-inspector').ref")
+    cdp.evaluate("""
+      (() => { const ta = document.querySelector('mt-workspace textarea'); ta.value = %s; ta.focus();
+               ta.setSelectionRange(0, ta.value.length); return 'set'; })()
+    """ % json.dumps(source))
+    if how == "key":
+        for kind in ("keyDown", "keyUp"):
+            cdp.call("Input.dispatchKeyEvent", type=kind, modifiers=2, key="i", code="KeyI", windowsVirtualKeyCode=73)
+    else:
+        click_element(cdp, "[...document.querySelectorAll('mt-workspace button')].find((b) => b.textContent === 'Inspect it')")
+    wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+    status = workspace_status(cdp)
+    if status["kind"] != "result" or "opened in the Inspector" not in status["result"]:
+        return status, inspect_view(cdp)
+    wait_until(cdp, f"document.querySelector('mt-inspector').ref !== {json.dumps(before)}", 10.0)
+    return status, inspector_settled(cdp)
+
+def inspector_button(label):
+    """The Inspector's tool-bar button labelled `label`, as a JavaScript expression."""
+    return f"[...document.querySelectorAll('mt-inspector .mt-toolbar button')].find((b) => b.textContent === {json.dumps(label)})"
+
+def field_row(view, name):
+    """The fields table's row named `name` in a view, or {}."""
+    return next((row for row in view.get("fieldRows", []) if row.get("name") == name), {})
+
+def assess_value_view(view):
+    """The value leg's checks over one Inspector view (3/4): shown in the Inspector view, kind value
+    with its badge, class Fraction, a value, not retired, its hash equal to its identity hash, its
+    descriptor (fields, numeric domain) rendered as describeDescriptor does, its two fields readable
+    and without handles, its owner the value domain as ownerSentence says, the sections' badges,
+    and no object ID unasked. Answers (ok, checks)."""
+    obj = view.get("object") or {}
+    descriptor = obj.get("descriptor") or {}
+    owner = view.get("owner") or {}
+    rows = view.get("fieldRows", [])
+    checks = {
+        "shown": view.get("state") == "shown" and view.get("selectedView") == "inspector",
+        "kind": obj.get("kind") == "value" and view.get("kindBadge") == inspector_kind_label("value"),
+        "class": obj.get("className") == "Fraction" and obj.get("isValue") is True and obj.get("retired") is False,
+        "hash": isinstance(obj.get("hash"), int) and obj.get("hash") == obj.get("identityHash"),
+        "descriptor": (descriptor.get("fields") == ["numerator", "denominator"] and descriptor.get("domain") == "numeric"
+                       and (view.get("summary") or {}).get("descriptor") == inspector_descriptor_text(descriptor)),
+        "fields": ([row.get("cells", [None] * 3)[2] for row in rows] == ["3", "4"]
+                   and [row.get("name") for row in rows] == ["numerator", "denominator"]
+                   and all(row.get("readable") == "true" and not row.get("button") for row in rows)),
+        "owner": owner.get("domain") == "value" and view.get("ownerText") == inspector_owner_sentence(owner),
+        "badges": view.get("badges") == ["lifecycle", "lifecycle", "diagnostics"],
+        "no_id_unasked": "not observed" in (view.get("idLine") or ""),
+    }
+    return all(checks.values()), checks
+
+def assess_identity_view(view):
+    """The identity leg's checks over one Inspector view (an OrderedCollection of 3 and 4): kind
+    identity, not a value, no descriptor, both hashes, its three fields in slot order with the
+    internal Array's handle and an Inspect button on it only, owned by a process (this connection's
+    task), no object ID unasked. Answers (ok, checks)."""
+    obj = view.get("object") or {}
+    owner = view.get("owner") or {}
+    array = field_row(view, "array")
+    checks = {
+        "shown": view.get("state") == "shown",
+        "kind": obj.get("kind") == "identity" and view.get("kindBadge") == inspector_kind_label("identity"),
+        "class": (obj.get("className") == "OrderedCollection" and obj.get("isValue") is False
+                  and "descriptor" not in obj and obj.get("printString") == "an OrderedCollection(3 4)"),
+        "hash": isinstance(obj.get("hash"), int) and isinstance(obj.get("identityHash"), int),
+        "fields": ([row.get("name") for row in view.get("fieldRows", [])] == ["array", "firstIndex", "lastIndex"]
+                   and array.get("button") is True and array.get("ref", "") != ""
+                   and not field_row(view, "firstIndex").get("button")),
+        "owner": owner.get("domain") == "process" and isinstance(owner.get("pid"), int)
+                 and view.get("ownerText") == inspector_owner_sentence(owner),
+        "no_id_unasked": "not observed" in (view.get("idLine") or ""),
+    }
+    return all(checks.values()), checks
+
+def assess_not_readable_view(view):
+    """The foreign leg's checks over the Inspector view of another principal's object: notReadable
+    with the reason OwnershipError and the class Array, the lead saying not readable from this
+    session, nothing of its state shown (no summary, no fields, Observe ID off), and the owner —
+    a diagnostic, which reads no contents — an actor. Answers (ok, checks)."""
+    refusal = view.get("refusal") or {}
+    owner = view.get("owner") or {}
+    checks = {
+        "state": view.get("state") == "notReadable",
+        "refusal": refusal.get("tag") == "notReadable" and refusal.get("reason") == "OwnershipError"
+                   and refusal.get("className") == "Array",
+        "lead": "not readable from this session" in (view.get("lead") or ""),
+        "nothing_shown": not view.get("summary") and not view.get("fieldRows")
+                         and (view.get("buttons") or {}).get("Observe ID") is False,
+        "owner": owner.get("domain") == "actor" and isinstance(owner.get("actor"), int)
+                 and view.get("ownerText") == inspector_owner_sentence(owner),
+    }
+    return all(checks.values()), checks
+
+SYNTHETIC_INSPECT = {
+    "inspect.object": {"ref": 9301, "className": "SyntheticPoint", "printString": "a SyntheticPoint(1 2)",
+                       "kind": "value", "identityHash": 77, "hash": 77, "isValue": True, "retired": True,
+                       "descriptor": {"version": 2, "fields": ["x", "y", "z"], "equalityKey": ["x"], "domain": 41},
+                       "field10": "later"},
+    "inspect.fields": [{"name": "x", "className": "SmallInteger", "printString": "1", "readable": True},
+                       {"name": "y", "className": "Array", "printString": None, "readable": False, "ref": 9302},
+                       {"name": "z", "className": "OrderedCollection", "printString": "an OrderedCollection()",
+                        "readable": True, "ref": 9303}],
+    "diag.owner": {"domain": "actor", "pid": None, "actor": 3752583578, "referenceFree": False, "field5": 7},
+    "inspect.id": {"id": 4242},
+}
+
+SYNTHETIC_NOT_READABLE = {"tag": "notReadable", "reason": "AccessSuspended", "className": "Array",
+                          "text": "not readable from this session: AccessSuspended: a live grant suspends this access"}
+
+def synthetic_inspect_rendering(cdp):
+    """Renders SYNTHETIC_INSPECT through the Inspector's own inspect(), the page's client stubbed
+    for the inspector's operations alone — a retired value with a nominal domain, a field the page
+    does not know by name in the object and in the owner, a field not readable, Observe ID —, then
+    the field not readable from this session (SYNTHETIC_NOT_READABLE), and restores the client."""
+    script = """
+      (async () => {
+        const { client, MtError } = await import('/web/app.js');
+        const inspector = document.querySelector('mt-inspector');
+        const synthetic = %s;
+        const refusal = %s;
+        const real = Object.getPrototypeOf(client).request;
+        client.request = (op, args) => {
+          if (args && args.ref === 9302 && op !== 'diag.owner') {
+            return Promise.reject(new MtError(refusal.tag, refusal.text, [], refusal));
+          }
+          return op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args);
+        };
+        const view = () => {
+          const pairs = (selector) => Object.fromEntries([...inspector.querySelectorAll(selector + ' dd')].map((dd) => [dd.dataset.key, dd.textContent]));
+          return { state: inspector.state, heading: inspector.querySelector('.mt-inspector-heading').textContent,
+                   lead: inspector.querySelector('.mt-inspector-lead').textContent,
+                   kindBadge: (inspector.querySelector('.mt-inspector-kind') || {}).textContent ?? null,
+                   summary: pairs('.mt-inspector-summary'), ownerText: inspector.querySelector('.mt-inspector-owner-text').textContent,
+                   ownerList: pairs('.mt-inspector-owner-list'),
+                   extraRows: [...inspector.querySelectorAll('.mt-inspector-summary dt.mt-table-extra')].map((dt) => dt.textContent),
+                   idLine: inspector.querySelector('.mt-inspector-id').textContent,
+                   fieldRows: [...inspector.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                   refusal: inspector.refusal };
+        };
+        try {
+          await inspector.inspect(9301);
+          const shown = view();
+          await inspector.observeId();
+          const observed = view();
+          await inspector.inspect(9302);
+          const notReadable = view();
+          await inspector.back();
+          const back = view();
+          return JSON.stringify({ shown, observed, notReadable, back });
+        } finally {
+          delete client.request;
+        }
+      })()
+    """ % (json.dumps(SYNTHETIC_INSPECT), json.dumps(SYNTHETIC_NOT_READABLE))
+    rendered = json.loads(cdp.evaluate(script, await_promise=True))
+    shown, observed, not_readable, back = rendered["shown"], rendered["observed"], rendered["notReadable"], rendered["back"]
+    rows = {row["name"]: row for row in shown["fieldRows"]}
+    obj = SYNTHETIC_INSPECT["inspect.object"]
+    owner = SYNTHETIC_INSPECT["diag.owner"]
+    rendered["checks"] = checks = {
+        "summary": (shown["state"] == "shown" and shown["kindBadge"] == inspector_kind_label("value")
+                    and shown["summary"].get("descriptor") == inspector_descriptor_text(obj["descriptor"])
+                    and shown["summary"].get("printString") == obj["printString"]
+                    and "yes" in shown["summary"].get("retired", "") and "retired version" in shown["lead"]),
+        "unknown_fields": shown["extraRows"] == ["field10"] and shown["summary"].get("field10") == "later"
+                          and shown["ownerList"].get("field5") == "7",
+        "fields": (rows.get("x", {}).get("cells", [None] * 3)[2] == "1" and not rows.get("x", {}).get("button")
+                   and rows.get("y", {}).get("readable") == "false"
+                   and rows.get("y", {}).get("cells", [None] * 3)[2] == "not readable from this session"
+                   and rows.get("y", {}).get("button") is True and rows.get("z", {}).get("ref") == "9303"),
+        "owner": shown["ownerText"] == inspector_owner_sentence(owner),
+        "id": "not observed" in shown["idLine"] and observed["idLine"] == "Object ID: 4242",
+        "not_readable": (not_readable["state"] == "notReadable" and "not readable from this session (AccessSuspended)" in not_readable["lead"]
+                         and not not_readable["summary"] and not not_readable["fieldRows"]
+                         and (not_readable["refusal"] or {}).get("className") == "Array"),
+        "back": back["state"] == "shown" and back["heading"].startswith("SyntheticPoint (handle 9301)"),
+    }
+    rendered["ok"] = all(checks.values())
+    return rendered
+
+def inspect(page_url, shot_path):
+    """--inspect (ADR-021 D.3, D.9; slice WS-E8.3): the Inspector in one tab — see the module
+    documentation. A throw-away server (the foreign leg's keeper actor lives on)."""
+    summary = {"inspect": {}}
+    result = summary["inspect"]
+    cdp = open_tab(page_url)
+    result["state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    stem, ext = os.path.splitext(shot_path)
+    foreign_shot = f"{stem}-foreign{ext or '.png'}"
+    try:
+        result["menu"] = json.loads(cdp.evaluate("JSON.stringify([...document.querySelectorAll('.mt-menu [role=\"tab\"]')].map((b) => b.dataset.view))"))
+        empty = json.loads(cdp.evaluate("JSON.stringify({ state: document.querySelector('mt-inspector').state, ref: document.querySelector('mt-inspector').ref })"))
+
+        # 1. a value, through a real click on Inspect it; Observe ID refused for a value
+        status, view = inspect_it(cdp, INSPECT_VALUE, "button")
+        ok, checks = assess_value_view(view)
+        value = {"workspace": status, "object": view["object"], "summary": view["summary"], "fields": view["fieldRows"],
+                 "owner": view["owner"], "ownerText": view["ownerText"], "checks": checks}
+        click_element(cdp, inspector_button("Observe ID"))
+        wait_until(cdp, "document.querySelector('mt-inspector').observedId !== null", 10.0)
+        observed = inspect_view(cdp)
+        value["observed"] = observed["observed"]
+        value["idLine"] = observed["idLine"]
+        checks["id_refused"] = ((observed["observed"] or {}).get("tag") == "refused"
+                                and "Object ID: none" in (observed["idLine"] or "") and "value" in (observed["idLine"] or ""))
+        value["ok"] = ok and checks["id_refused"]
+        result["value"] = value
+
+        # 2. an identity object, through Ctrl-I; its fields navigated; Observe ID on request
+        status, view = inspect_it(cdp, INSPECT_IDENTITY, "key")
+        ok, checks = assess_identity_view(view)
+        identity = {"workspace": status, "object": view["object"], "fields": view["fieldRows"], "owner": view["owner"],
+                    "checks": checks}
+        collection_ref = view["ref"]
+        array_ref = int(field_row(view, "array").get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-fields tr[data-name=\"array\"] button')")
+        navigated = inspector_settled(cdp, ref=array_ref)
+        checks["navigated"] = ((navigated["object"] or {}).get("className") == "Array" and navigated["trail"][-2:] == [collection_ref, array_ref]
+                               and "3" in ((navigated["object"] or {}).get("printString") or "") and (navigated["buttons"] or {}).get("Back") is True)
+        click_element(cdp, inspector_button("Back"))
+        returned = inspector_settled(cdp, ref=collection_ref)
+        checks["back"] = (returned["object"] or {}).get("className") == "OrderedCollection"
+        click_element(cdp, inspector_button("Observe ID"))
+        wait_until(cdp, "document.querySelector('mt-inspector').observedId !== null", 10.0)
+        observed = inspect_view(cdp)
+        again = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         return JSON.stringify(await client.request('inspect.id', { ref: %d })); })()
+        """ % collection_ref, await_promise=True))
+        observed_id = (observed["observed"] or {}).get("id")
+        identity["observed"] = observed_id
+        checks["id_on_request"] = (isinstance(observed_id, int) and observed["idLine"] == f"Object ID: {observed_id}"
+                                   and again.get("id") == observed_id)
+        identity["ok"] = all(checks.values())
+        result["identity"] = identity
+
+        # 3. a shared region's object: readable
+        status, view = inspect_it(cdp, shared_object_doit(suffix))
+        owner = view["owner"] or {}
+        shared = {"workspace": status, "object": view["object"], "fields": view["fieldRows"], "owner": owner,
+                  "ownerText": view["ownerText"]}
+        shared["ok"] = bool(view["state"] == "shown" and (view["object"] or {}).get("className") == "OrderedCollection"
+                            and f"#shared{suffix}" in ((view["object"] or {}).get("printString") or "")
+                            and all(row.get("readable") == "true" for row in view["fieldRows"])
+                            and owner.get("domain") == "shared" and owner.get("pid") is None
+                            and view["ownerText"] == inspector_owner_sentence(owner))
+        result["shared"] = shared
+
+        # 4. another principal's object: the holder readable, its field not, opened: not readable
+        status, view = inspect_it(cdp, foreign_holder_doit(suffix))
+        holder_ref = view["ref"]
+        held = field_row(view, "held")
+        foreign = {"workspace": status, "holder": view["object"], "fields": view["fieldRows"]}
+        holder_ok = bool(view["state"] == "shown" and (view["object"] or {}).get("className") == "ToolSessionInspectFixture"
+                         and held.get("readable") == "false" and held.get("cells", [None] * 3)[2] == "not readable from this session"
+                         and held.get("button") is True and field_row(view, "count").get("cells", [None] * 3)[2] == "1")
+        held_ref = int(held.get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-fields tr[data-name=\"held\"] button')")
+        refused = inspector_settled(cdp, ref=held_ref)
+        ok, checks = assess_not_readable_view(refused)
+        checks["holder"] = holder_ok
+        protocol = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         const tags = {};
+                         for (const op of ['inspect.object', 'inspect.fields', 'inspect.id']) {
+                           try { await client.request(op, { ref: %d }); tags[op] = 'answered'; }
+                           catch (error) { tags[op] = error.tag + ' ' + (error.details.reason || ''); } }
+                         return JSON.stringify(tags); })()
+        """ % held_ref, await_promise=True))
+        checks["protocol"] = all(tag == "notReadable OwnershipError" for tag in protocol.values())
+        checks["no_contents"] = f"secret{suffix}" not in json.dumps(refused)
+        foreign.update({"refusal": refused["refusal"], "lead": refused["lead"], "owner": refused["owner"],
+                        "ownerText": refused["ownerText"], "protocol": protocol, "checks": checks})
+        foreign["ok"] = all(checks.values())
+        result["foreign"] = foreign
+        cdp.evaluate("document.querySelector('mt-inspector').scrollIntoView({block: 'start'})")
+        screenshot(cdp, foreign_shot)
+        result["foreign_screenshot"] = foreign_shot
+
+        # 5. Release: back to the holder, released, its handle notFound afterwards
+        click_element(cdp, inspector_button("Back"))
+        inspector_settled(cdp, ref=holder_ref)
+        click_element(cdp, inspector_button("Release"))
+        wait_until(cdp, "document.querySelector('mt-inspector').state === 'released'", 10.0)
+        released = inspect_view(cdp)
+        after = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         try { await client.request('inspect.object', { ref: %d }); return JSON.stringify({ tag: 'answered' }); }
+                         catch (error) { return JSON.stringify({ tag: error.tag }); } })()
+        """ % holder_ref, await_promise=True))
+        result["release"] = {"state": released["state"], "lead": released["lead"], "after": after,
+                             "ok": released["state"] == "released" and after.get("tag") == "notFound"
+                                   and (released["buttons"] or {}).get("Release") is False}
+
+        # 6. rendering: synthetic answers through the component, then the collection again
+        result["rendering"] = synthetic_inspect_rendering(cdp)
+        cdp.evaluate("document.querySelector('mt-inspector').inspect(%d); 'reopened'" % collection_ref)
+        inspector_settled(cdp, ref=collection_ref)
+
+        result["empty_before"] = empty
+        result["ok"] = bool(result["state"] == "connected" and result["menu"][-1:] == ["inspector"] and len(result["menu"]) == 6
+                            and empty == {"state": "empty", "ref": None}
+                            and result["value"]["ok"] and result["identity"]["ok"] and result["shared"]["ok"]
+                            and result["foreign"]["ok"] and result["release"]["ok"] and result["rendering"]["ok"])
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    cdp.drain(0.5)
+    try:
+        cdp.evaluate("document.querySelector('.mt-menu [data-view=\"inspector\"]').click()")
+        screenshot(cdp, shot_path)
+    except Exception:
+        pass
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    if summary["browser_problems"]:
+        result["ok"] = False
+    try:
+        cdp.call("Browser.close")
     except Exception:
         pass
     return summary
@@ -2143,7 +3016,7 @@ def devtools_port_in_use():
         return False
 
 def main():
-    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit"}
+    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -2155,6 +3028,8 @@ def main():
         mode = attempts
     elif "--edit" in sys.argv[1:]:
         mode = edit
+    elif "--inspect" in sys.argv[1:]:
+        mode = inspect
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D38 | The §34.4 target after slice WS-A11.2, which brought 10 µs bodies inside one transaction from 1.90× to 6.02× on 15 workers against D37's 8×: one more lever, then the number decides — slice WS-A11.4 takes each shared lock once per run of establishments instead of once per position; at least 8× meets the target, below it the measured value becomes 0.1's check for the row and the remaining levers go to M8 (the owner's decision, 2026-10-27: "One more lever, then by the number"; ADR-021 "Owner decision D38") | Slice WS-A11.4, then the release gate's step 5 reads its number |
 | D37 | The M7 design (ADR-021, Proposed) decided on its sixteen questions: the textarea editor; an error-report viewer and no debugger; a §34.4 target for finer closed-child bodies — 10 µs bodies inside one transaction at least 8× on 15 workers (M4 parity), which brings ADR-020 Q.2's structural levers into 0.1 —; the form word inside the declaration string, `once` as the `WriteOnce` facility; the release profile by the rule; size L with the three least-loss cuts (`diag.workers` and `lifecycle.actors` to a 0.1.x, `inspect.elements` paging, the `--cancel` leg); the repository private past 0.1, the security contact when it goes public; `0.1.0`, "ManyTalk 0.1"; `--sources-dir` and `--open` built; the tag budget's horizon published, the reissue in M8; the owner adds `docs/history.md`; new versions of classes with subclasses refused; the Rust path for doits; the fixpoint only (ADR-009 phase 3 amended); an unsigned archive; a run-time class's forms allocated by the declaration path into region 0, its hand-written `initialize` under ADR-011 E.3; Appendix A's 42 homes accepted as tabled; the design worktree removed (owner's decisions 2026-10-23) | Slice M7.0, then round 1 beginning with C8.0 |
 | D36 | The record of M6 binds: ADR-020 is accepted as built, with the departures in its implementation notes and the amendments made at the merges; WS-A10.2's two open departures stay as built — a sequential regrant's wait parking the materialised member, and I.5's count holding back a sub-borrow beneath the transaction's own grant, which makes such a nested plan retry — until a measurement or a row asks; F-34.3-194's broken reference ("§3.1 item 3") waits for the next revision of the Foundation; M6's 16 stream worktrees removed (acceptance review, accepted 2026-10-23) | M7 starts from a fixed closed-children base |
 | D35 | The M6 design (ADR-020, Proposed) decided on its ten questions: whole-outer-attempt retry as the only recovery of an established outcome, members not yet established re-executed alone (ADR-006's open question 2); `Transaction atomicNested:`; two rounds, M6a's serial members (41 rows) before M6b's members run ahead (9 rows); `stateright` for the model check; between transactions over transaction-local grants, an older waiting transaction keeps younger ones from re-granting; no re-staging, F-34.3-194 tested unconditionally and its broken reference noted for a correction of the specification; no scaling target yet ("Measure first": the owner sets one after WS-F4.3 has measured); `leaseTemporaryFootprints` over the transaction's own leases only; an explicit return of a transaction-local lease completing at the member's establishment; and authority in the witness, in the owner's words: "A child's witness records each authority verdict on which its evaluation depends. At establishment, validate those verdicts against the authority that would apply at their corresponding evaluation points, starting from the child's actual entry state. A differing verdict invalidates the candidate." — and "recording a verdict need not make it an establishment-time revalidation obligation", so a verdict of external authority holds as recorded (owner's decisions, 2026-10-21); and, during round 1, F-34.3-084 and 105, which no authorized construction reaches, in the owner's words: "Please resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error." — the rows unchanged, each test asserting its error before effect (2026-10-22, ADR-020 R.2); and, after WS-F4.3's measurements, M6's scaling target, the owner's choice "Ratify, levers to M7": G.5's 100 µs bodies inside one transaction at least 7× the inline loop on 15 workers (measured 7.95×), no target for finer bodies, Q.2's levers, WS-F4.3's bottlenecks and M4's quadratic footprint registration ("With M7's baseline") to M7's §34.4 baseline (2026-10-23, ADR-020 Q.2) |
@@ -57,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 and WS-P1.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2 and WS-A11.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1478,8 +1479,148 @@ slice's binary over either image — code placement, the inline loop running non
 slice A11.1"). Next: WS-C8.2 builds `PackageManager`'s class definition, the classifier and the
 new-version workflow on these primitives.
 
-Slice WS-P1.1 (2026-10-24), the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h): every
-category of E.1 has a number on the M7.0 base, in `crates/mt-conformance/benches/RESULTS.md`'s
+Round 2, WS-E8.3 (2026-10-26): the web tools' object inspector (ADR-021 D.3, D.4, D.9) over A11.1's
+`objectId` and `ownerOf:` — `eval.evaluate`'s handle for a value with state, the session's table of
+at most 64 inspected objects (a root of its task, the least recently handed out released beyond
+the bound, handles never reused), `inspect.object`, `inspect.fields`, `inspect.id` (on request only,
+`refused` for a value), `inspect.release` and the diagnostic `diag.owner`, every read under the
+connection's task's own authority, an object it may not read answering `notReadable` and never its
+contents; the **Inspector** menu item and the workspace's **Inspect it** (Ctrl/Cmd-I); the
+`--inspect` browser leg, which the release gate's step 4 runs once WS-D7.2 wires it. Row
+`R-21.1-08`'s test asserts the inspector's answers for another principal's object.
+`inspect.elements` paging stays cut (D37, question 6). The `--attempts` leg's family check, which
+failed under load on B6.3's machine, raced on the second member's mode; its doit now forces ADR-020
+K.2's order (4 of 12 runs passed before, 18 of 18 after). 1536 SUnit tests (1492 passing, 44
+skipped) under each executor — main's 1524 plus 12 `ToolSessionTest` tests —, all 1536 passing in
+the fault-injection build (ADR-021 "Implementation notes of slice E8.3").
+
+Slice WS-D7.2 (2026-10-27), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3, E.6,
+I, A.2): `scripts/release-gate.sh` runs all ten steps with their real commands — the whole-corpus
+fixpoint without its guard; the browser checks through `tools/browser_legs.py`, every leg of
+`tools/browser_check.py` but the cut `--cancel`, each against a throw-away server of its own, the
+session token kept out of every log and each leg judged by its summary, a leg the check does not
+offer "not built yet"; the baseline through `tools/baseline_check.py`, whose contract for
+`RESULTS.md`'s §34.4 section (the last section naming the baseline, its commit an ancestor of `HEAD`
+with nothing measured changed since, every category of E.1 filled, the two ratified numbers and the
+owner's target as checks) P1.1 and P1.3 write to, `--with-benches` rerunning the regression rows
+under the measuring lock; the clean-machine quickstart through `scripts/quickstart-check.sh`,
+README.md's block run line by line in a fresh clone with the developer's cargo home read-only and
+offline, the serve line's round trips over a standard-library WebSocket client; the archive through
+`scripts/package.sh --no-build`. F-34.3-187 gains M7's declaration route (a run-time exception
+class's schema validated completely before the class exists, refused inside a transaction,
+immutable afterwards) and F-34.3-186 its layout-change leg over `PackageManager`'s new versions,
+skipping until WS-C8.2; the stage-6 soak selects C8.1's three suites; the statement states
+`fileWrite` under `--sources-dir` as a fact. 1539 SUnit tests (1493 passing, 46 skipped) under each
+executor, main's 1536 plus the three legs. The gate's rehearsal over 100 seeds (23 minutes) passed
+every step but the three the round's state fails: `--edit`'s class-header half (WS-E8.2), the
+baseline (P1.1, P1.3) and the CHANGELOG's `## [0.1.0]` (round 3) (ADR-021's "Implementation notes
+of slice D7.2").
+
+Slice WS-E8.4 (2026-10-27), the processes tool's last diagnostics, the server's cancel, the
+error-report viewer and the sources directory (ADR-021 D.5–D.8; D37 questions 2, 6 and 9):
+`diag.collections` (the collector's counters, a Collections section) and the lease records' named
+`regionKind` and `regionId` (a Region column); `server.cancelConnection { pid }`, the listener
+cancelling another tab's connection task through its table's capability — **Cancel…** on the other
+connections' rows, the tab's own refused `ownConnection` —, the cancelled tab's evaluation ending
+and the tab reconnecting; the failing evaluation's logical stack under the workspace's status line,
+and under `serve` the unhandled-error reports of callbacks on the Transcript instead of standard
+error; `manytalk serve --sources-dir <dir>` with `mt-net`'s `fileWrite`, confined to the Tonel files
+of package directories one level under the granted directory, and the `SourcesWriter` actor
+rewriting a class's file in place after every browser save and removal, so that `build` and `verify`
+from the directory see the edit — the development loop closed (checked in Chrome on a scratch copy
+of `corpus/`: one save rewrote one chunk, the copy built and verified, the rebuilt image ran the
+saved method); the export leaving out the generated `initializeDeclaredBindings` and rendering
+`#type` through the new primitive `behaviorInstanceShape`; `Json`'s string rendering over bytes (a
+package export from beyond its step budget to 3 s). 1549 SUnit tests (1505 passing, 44 skipped)
+under each executor on the tree merged with main 2fbb428 (WS-E8.3) — main's 1536 plus 13 —, all
+passing in the fault-injection build (ADR-021 "Implementation notes of slice E8.4"). The cut
+operations (`diag.workers`, `lifecycle.actors`, the `--cancel` leg) are known limits in
+`docs/web-tools.md`; class and package editing (E8.2, which calls the writer's hooks) remains.
+
+Round 2, WS-C8.2 (2026-10-27): class definition, the classifier and new versions in `PackageManager`
+(ADR-021 C.2–C.6, C.8, F.3, F.5, F.6) — the one writer now applies `ClassSave`, `ClassUpdate` and
+`ClassRemoval` over A11.1's primitives. A class of any kind — identity, value, abstract value,
+exception — is defined into a package of the registry (never a kernel package): every method
+compiled first, in the image, against the class that does not exist yet (`ScopeAnalyser
+forDefinition:superclass:meta:`; by `parallelCollect:` from eight methods on), any failure refusing
+the whole change before effect with every failure listed, then `primDefine:`, the methods, the
+class-side `initialize`, the seal, `primBind`, `#classDefined`; a class-side `initialize` storing a
+fresh identity object is refused with C.8's text. `PackageManager classify:against:` compares a
+header with the class row by row as C.4's table reads and answers a `Classification` (no change,
+ordinary, descriptor-changing, refused; the deciding properties, whether a new version is possible,
+the subclasses that prevent it) — every corpus class's own header is no change, its `#type`
+compared with WS-E8.4's `Behavior >> instanceShape`. Ordinary header changes apply in place
+(`#classChanged`); a new version recompiles the class's methods from their sources against the new
+definition, rebinds the name and retires the old class with its descriptor, values and hash
+(`#classVersioned`; refused for a class with subclasses, D37 question 12); a removal goes through
+the new `Smalltalk removeKey:` (`#classRemoved`). `manytalk lint` checks every class and package
+comment and that only `Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the
+code-modification primitives (the corpus already complied). WS-D7.2's two F-34.3-186 legs pass
+over the manager. 1585 SUnit tests (1541 passing, 44 skipped) under each executor — main's 1552
+plus 33, the two legs passing where they skipped —, all 1585 passing in the fault-injection build;
+the whole-corpus fixpoint with 0 differences; both classes over parallel seeds 1..100 and
+reference seeds 1..20 and under `MANYTALK_GC_STRESS=17` under each executor (ADR-021's
+"Implementation notes of slice C8.2"). Next: WS-E8.2 builds the browser's class and package
+editing on these changes.
+
+Round 2, WS-E8.2 (2026-10-27): the browser's class and package editing — the editing half complete
+(ADR-021 D.1, D.2, D.6, D.9, C.3–C.7). `ToolSession` answers `code.classify` (the dry run Save makes
+first: no change, ordinary, descriptor-changing or refused, the deciding properties, whether a new
+version is possible, the subclasses that prevent one), `code.defineClass` (a class of any kind
+defined with its methods, a header change in place or refused with its classification, a new version
+with the old class retired), `code.removeClass`, `code.definePackage` and `code.removePackage`, each
+one `PackageManager apply:`, every refusal before effect on D.1's tags; retired classes are listed
+with their version and reached read-only by their identity hash, the run-time packages listed
+without a class, the generated `initializeDeclaredBindings` derived and refused, `code.save`'s
+boundary-capture warnings filled. `<mt-browser>` edits a class's header and comment in its class
+pane — Save classifies first, an ordinary change applies in place, a descriptor-changing one offers
+Create new version or says why there is none, naming the subclasses —, with New class…, New package…
+and Remove… in the lists' tool bars, retired classes marked and read-only, Ctrl/Cmd-I in the editor.
+Under `--sources-dir` every class and package change rewrites its Tonel files. `--edit` is D.9's
+whole leg (`edit.complete` true), which the release gate's step 4 needed. 1597 SUnit tests (1553
+passing, 44 skipped) under each executor — main's 1585 plus the 12 new `ToolSessionTest` tests —,
+all 1597 passing in the fault-injection build (ADR-021's "Implementation notes of slice E8.2").
+
+Round 2, WS-H1.2 (2026-10-27): the release documentation brought up to what is built on main
+c69f0da (ADR-021 H, the plan of H1.1's notes): the README's pointer to the staged-conformance
+statement and, after the Quickstart block, `serve --open` and the browser's editing; `SECURITY.md`'s
+code modification through the tools, `server.cancelConnection` and the collection diagnostics;
+`CONTRIBUTING.md`'s gates and the release gate's flags; `docs/development.md`'s repository map,
+crates and conventions; `docs/architecture.md`'s phase 3 reached as a mechanism and a fixpoint and
+its new §9, the web tools and the code-modification path; `docs/getting-started.md` for 0.1 — the
+archive, the lookup order, the class-side forms in standard Smalltalk first, the inspector, "Edit
+in the browser", what 0.1 leaves out —; `docs/glossary.md`'s M7 terms; the decision queue's items
+11 and 12 read as decided; `manytalk`'s command table; nine Markdown lines that began with `>>`
+rejoined and `tools/docs_check.py`'s rule against them. The CHANGELOG's 0.1.0 section is drafted
+for round 3, which also writes what waits for the baseline (WS-P1) and WS-A11.2: the README's
+baseline pointer, the tag budget's horizon, the closed milestone. Documentation only: the suite
+counts are unchanged (1597 SUnit tests, 1553 passing and 44 skipped, under each executor).
+
+Round 2, WS-A11.2 (2026-10-27): closed children toward M4 parity (ADR-021 E.4 d, D37 question 3;
+ADR-020 D.1, C.2, J.3, K.4 and Q.2 as amended at the end of that record). E.4 (d)'s three local
+bottlenecks first — no clock read at an unscripted pass unless a trace is recorded, the verdict
+filter's cheap mix in place of SipHash, a member's first chunk of 32 words —; the family model
+extended with the acceptor's role and the owner's sleep and checked at its full bound (179 193 347
+states, three new seeded defects); then Q.2's first lever: under the parallel executor with no
+script a member's hand-in takes the family's acceptor's role and establishes its own and its
+successors' successes, the owner woken only for failures, invalidations, dooms and what touches the
+parent's record, the reference executor and scripts unchanged. The profile then asked for
+contention fixes, kept one at a time when the target moved: the slots striped, a member's mode from
+the frontier, a transactional driver claiming one position at a time, the family through the
+worker's operation cache, the hot shared locks trying before they block (macOS's mutex convoyed),
+and a member waiting up to 30 µs for its establishment before it parks (after a short body, on a
+pool that fills half the window). A larger window, a delta snapshot and moving the relabel off the
+establishments' path were measured and not kept. G.5's 10 µs bodies inside one transaction reach
+6.02× the inline loop on 15 workers (1.90× on main 5f857e2) — below the owner's 8×; the bound left
+is the acceptor's holder, one member establishing a position at a time in about 1.5 µs, and the
+next lever takes each shared lock once per run of establishments —; the ratified checks hold
+(10.39× outside a transaction, 8.91× for 100 µs bodies inside one). 1597 SUnit tests (1553 passing,
+44 skipped) under each executor, as on main, all 1597 in the fault-injection build; the transaction
+selection over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` under each executor; the
+family model at its full bound (ADR-021's "Implementation notes of slice A11.2").
+
+Slice WS-P1.1 (2026-10-24 to 2026-10-27), the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h):
+every category of E.1 has a number on the M7.0 base, in `crates/mt-conformance/benches/RESULTS.md`'s
 section "The §34.4 baseline, pass 1". The benches of M5 and M6 rerun against their records — the
 `Plain` loop 9.4 % slower than e4b4bfb's, which the same binary over C8.0's smaller corpus recovers
 (the image's growth, M7.0's method-cache finding), a transactional read 2–3 ns dearer since M6, an
@@ -1550,12 +1691,11 @@ parcel — `docs/compatibility-plan.md` is the running list.
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
     accepted).
-11. Browser editor: textarea first (default) vs vendored CodeMirror 5. ADR-021 D.4 proposes the
-    textarea for 0.1 (Proposed, its open question 1). **Decided 2026-10-23 (D37):** the textarea.
+11. Browser editor: textarea first (default) vs vendored CodeMirror 5 — decided 2026-10-23 (D37,
+    question 1; ADR-021 D.4): the textarea, no third-party file in `web/` or the image; built by
+    WS-E8.1 (methods, 2026-10-24) and WS-E8.2 (class headers and comments, 2026-10-27).
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
-    (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
-    deferred until the repository becomes public. ADR-021 G.7 proposes going public with the
-    `v0.1.0` tag and naming the contact in `SECURITY.md` then (Proposed, its open question 7).
-    **Decided 2026-10-23 (D37):** the repository stays private past 0.1; the contact is named when
-    it goes public.
+    (2026-10-17) — decided 2026-10-23 (D37, question 7; ADR-021 G.7): it stays private past 0.1,
+    the release being the tag `v0.1.0` and the archive in the private repository, and the security
+    contact in `SECURITY.md` is named when the repository goes public.
 13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).

@@ -8,8 +8,8 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
-- Slice WS-P1.1 (2026-10-24): the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h; D37
-  questions 3 and 10): every category of E.1 measured once on the M7.0 base (main 4ff745d), the
+- Slice WS-P1.1 (2026-10-24 to 2026-10-27): the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h;
+  D37 questions 3 and 10): every category of E.1 measured once on the M7.0 base (main 4ff745d), the
   rows reading WS-A11.1's counters after its merge; nothing decided (E.4's rules are P1.2's), no
   runtime code changed.
   - **Two benches** (`mt-conformance`, `harness = false`, compiled by `scripts/check.sh`, never run
@@ -47,6 +47,180 @@ once 0.1.0 is cut at milestone M7.
     the `Plain` loop 6.9 % faster over the larger corpus; `parks` with 10 000 members 80–101 µs a
     park, its cost growing with the family. WS-A11.2's notes carry the later numbers of the 10 µs
     bodies inside one transaction; P1.3 measures the release candidate.
+- Slice WS-H1.2 (2026-10-27), the release documentation brought up to what is built (ADR-021 H,
+  the plan of H1.1's notes; D37): the README points to the staged-conformance statement under its
+  status table and, after the Quickstart block, describes `serve --open` and the browser's editing;
+  `SECURITY.md` gains "Code modification through the tools", `server.cancelConnection`, the
+  collection diagnostics and the leases' regions; `CONTRIBUTING.md` lists the gates as
+  `scripts/check.sh` runs them and the release gate's flags; `docs/development.md` its repository
+  map without "M7 adds", M7's parts of the crates, `serve --open` and the class-side forms among
+  the conventions; `docs/architecture.md` reaches ADR-009's phase 3 "as a mechanism and a
+  fixpoint" and gains a §9 on the web tools and the code-modification path;
+  `docs/getting-started.md` describes 0.1 — the archive, the image lookup, the fixpoint, the
+  class-side forms in standard Smalltalk first, the inspector, a section "Edit in the browser",
+  what 0.1 leaves out —; `docs/glossary.md` gains M7's terms; `manytalk`'s crate documentation
+  lists `verify --fixpoint`, `serve --open` and `--sources-dir`. `tools/docs_check.py` fails on a
+  line outside a fenced code block that begins with `>>` (a selector split from its class, which
+  renders as a block quote), with two tests; the nine such lines of `docs/web-tools.md` and the
+  ADRs are rejoined, no word changed. The CHANGELOG's 0.1.0 section is drafted for round 3.
+- Slice WS-E8.2 (2026-10-27), the browser's class and package editing — the editing half complete
+  (ADR-021 D.1, D.2, D.6, D.9, C.3–C.7; spec §28.3, §28.6.1–28.6.6, §1.10): `ToolSession` answers
+  `code.classify` (a header edit's dry run: no change, ordinary, descriptor-changing or refused, the
+  deciding properties, whether a new version is possible, the subclasses that prevent one),
+  `code.defineClass` (a class of any kind defined into a package with its methods, a header change
+  of a bound class applied in place or refused with its classification, and with `newVersion` a new
+  version of the class, the old one retired), `code.removeClass`, `code.definePackage` and
+  `code.removePackage`, each one `PackageManager apply:`, every refusal before effect on D.1's tags;
+  only `inspect.elements` (cut from 0.1) stays `unavailable`. `code.classes` marks retired classes
+  with their version and answers an identity hash by which `code.class`, `code.protocols` and
+  `code.source` reach them read-only; `code.packages` lists the run-time packages without a class;
+  `code.source` answers whether a method is the generated `initializeDeclaredBindings`, which the
+  session refuses to save or remove, and `code.save` answers the method's boundary-capture warnings.
+  In `<mt-browser>` the class pane edits a class's header and comment, Save classifies first, an
+  ordinary change applies in place, a descriptor-changing one offers Create new version or says why
+  there is none (naming the subclasses); New class…, New package… and Remove… join the lists' tool
+  bars; retired classes are listed with their version and shown read-only, the generated method
+  derived, Ctrl/Cmd-I in the editor inspects; `code.classes` and `code.packages` walk the classes
+  unsorted (61 → 13 ms and 87 → 33 ms). Under `manytalk serve --sources-dir` every class and
+  package change rewrites its Tonel files (a removal warns, naming what to delete). The `--edit`
+  browser leg is D.9's whole (`edit.complete` true), the release gate's step 4 with it;
+  `ToolSessionTest` gains 12 tests, `serve.rs` one over real sockets with the written files built
+  and verified, `test_browser_check.py` 16.
+
+- Slice WS-C8.2 (2026-10-27), class definition, the classifier, new versions and removal in
+  `PackageManager` (ADR-021 C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
+  §19.11.12): `PackageManager apply:` now applies `ClassSave`, `ClassUpdate` and `ClassRemoval`.
+  A `ClassSave` defines a class of any kind — identity, value, abstract value, exception — into a
+  package the registry holds (a boot or run-time package, never `Kernel-*`, `System` or `SUnit`):
+  the Tonel header read by `ClassDefinitionReader`, every method compiled first against the
+  definition (`ScopeAnalyser forDefinition:superclass:meta:`, the context of a class that does not
+  exist yet; by one plain `parallelCollect:` from eight methods on) and any failure refusing the
+  whole change before effect, every failure listed, then `Behavior primDefine:`, the methods, the
+  class-side `initialize`, `privateSealDefined`, `primBind` and `#classDefined`; a class-side
+  `initialize` that stores a fresh identity object is refused with ADR-011 E.3's violation and
+  C.8's sentence. `PackageManager classify:against:` (a request, a dry run) compares a header with
+  the class's reflective state row by row as C.4's table reads and answers a `Classification`
+  (`#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties that decide it,
+  `newVersionPossible`, the subclasses that prevent a new version, a text); every corpus class's
+  own header classifies as `#noChange`. A `ClassUpdate` applies an ordinary header change in place
+  (`Class >> primUpdate:`, `#classChanged`), answers `#noChange` without a record, and refuses a
+  descriptor-changing or refused one with its classification. A `ClassSave` with `newVersion`
+  recompiles every method of the bound class from its source against the new definition (the
+  generated `initializeDeclaredBindings` skipped), defines the new class under the name — a fresh
+  descriptor and domain, a fresh schema — and rebinds it (`#classVersioned`): the old class is
+  retired, unbound and still linked, with its descriptor, domain, schema, methods and instances, so
+  old values keep their class and hash; a class with subclasses gets no new version (D37 question
+  12), and an image without sources none either. A `ClassRemoval` refuses a kernel class and one
+  with subclasses and otherwise unbinds the name through the new `Smalltalk removeKey:`, which
+  announces `#classRemoved` (`#globalBound` for another global). `PackageManager versionOf:`
+  and `classNamesInPackage:` are new requests, `isRetired:` C.5's rule (the class's name is not
+  bound to it, as `ToolSession >> isRetiredClass:` reads it); `CodeChangeResult` carries a class
+  change's `classKind`, `version` (D.1's `{ name, kind, version, epoch }`) and `package` (for
+  WS-E8.4's sources writer), `CodeChangeRefusal` the refusing `Classification`. The classifier
+  compares a header's `#type` with WS-E8.4's `Behavior >> instanceShape`. `manytalk lint` gains
+  the checks `missing-class-comment`, `missing-package-comment` (F.6; `file:line`) and
+  `code-modification-primitive` (C.2: a `<primitive:>` declaration of a code-modification
+  primitive outside the class definitions of `Behavior`, `Class`, `ValueClass` and
+  `SystemDictionary`), each with Rust unit tests; the corpus has none. `ClassDefinitionTest`'s
+  corpus legs (31 tests, sixteen of them the corpus's own headers in groups that meet a
+  collector-stress run's time limit) and `PackageManagerTest`'s class kinds (3 tests, replacing the
+  `unavailable` test); WS-D7.2's two F-34.3-186 legs (`ConformanceSchemasTest`, a `#fields`
+  change; `ValueEvolutionTest`, an `#equalityKey` change) pass over the manager, unchanged.
+
+- Slice WS-D7.2 (2026-10-27), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3,
+  E.6, I, A.2; D37 questions 3, 6 and 9): `scripts/release-gate.sh` runs all ten steps — step 2
+  the whole-corpus fixpoint without its guard, step 4 the browser checks through the new
+  `tools/browser_legs.py` (every leg of `tools/browser_check.py` but the cut `--cancel`, `--inspect`
+  among them, each against a throw-away `manytalk serve --port 0` of its own — the release binary
+  over the gate's fresh image —, the URL read from the `serving` line and never printed, every
+  `token=…` redacted in the legs' output, the saved summaries, the servers' logs and every step's
+  log, each leg's verdict read from its summary, a flag the check does not offer "not built yet"
+  and failed),
+  step 5 `tools/baseline_check.py` (new: the §34.4 baseline section of `RESULTS.md` under a contract
+  — the last section naming the baseline, its commit an ancestor of `HEAD` with nothing measured
+  changed since or "re-measure", every category of E.1 filled and fallback progress "not
+  applicable", the two ratified numbers and the owner's target as checks —, `--with-benches`
+  rerunning `family_costs --only scaling` on a quiet machine under the measuring lock), step 6
+  `scripts/quickstart-check.sh` (new, with `tools/quickstart_check.py`: README.md's Quickstart
+  block line by line in a fresh clone at `HEAD`, the developer's `CARGO_HOME` read-only and offline,
+  a fresh `target/`, 600 s for the build and 60 s for every other line, the serve line's
+  `code.source` and `eval.evaluate` round trips over a standard-library WebSocket client and its
+  clean stop; `--warm` in the checkout itself, `--fresh-cargo-home` online) and step 9
+  `scripts/package.sh --no-build` with its own smoke test. F-34.3-187's declaration route: an
+  exception class declared at run time through `Behavior primDefine:` has its schema validated
+  completely before the class exists, its declaration refused inside a transaction, its schema
+  immutable afterwards (`ConformanceTransactionExportTest`). F-34.3-186's layout-change leg over
+  `PackageManager`'s new-version workflow for a value class whose `#fields` or `#equalityKey` change
+  (`ConformanceSchemasTest`, `ValueEvolutionTest`), skipping until WS-C8.2 applies class
+  definitions. The stage-6 soak selects `SharedCacheTest`, `WriteOnceTest` and
+  `PackageManagerTest`; the staged-conformance statement's native row states `fileWrite` under
+  `--sources-dir` as a fact. 1539 SUnit tests (1493 passing, 46 skipped) under each executor —
+  main's 1536 plus the three legs, the two F-34.3-186 legs skipping —, all but those two passing in
+  the fault-injection build (ADR-021's "Implementation notes of slice D7.2").
+
+- Slice WS-E8.4 (2026-10-27), the processes tool's last diagnostics, the server's cancel, the
+  error-report viewer and `manytalk serve --sources-dir` (ADR-021 D.5–D.8; D37 questions 2, 6 and 9;
+  §28.1, §28.2, §29.1, §30.1, §31): `diag.collections` answers `RuntimeDiagnostics collections`
+  under its names, shown in the Processes view's new Collections section; `diag.grants`' lease
+  records name `regionKind` and `regionId` (a domain kind and a diagnostic id, never an address),
+  shown in the Regions view's Region column; `server.cancelConnection { pid }` has the listener
+  actor cancel another tab's connection task through the cancellation capability its connection
+  table holds — each task records its pid in its control cell; the asking tab's own task is refused
+  `ownConnection` —, offered as **Cancel…** on the other connections' rows: that tab's evaluation
+  ends with the cancellation and the tab reconnects, a control of the server that reads nothing of
+  the cancelled process; `evaluationFailed` carries the failing evaluation's logical stack `[{
+  className, selector, isBlock }]`, listed under the workspace's status line; under `manytalk serve`
+  an unhandled error's report — a callback's, say — goes to the `Transcript` service between two
+  executor slices instead of standard error (`run` and `test` keep standard error, and a report
+  still queued at the stop goes there). `manytalk serve --sources-dir <dir>` grants the one
+  directory the image may write: `mt-net`'s new `fileWrite` (`SystemFile write:contents:`; an
+  external effect refused inside a transaction before effect; a temporary file renamed over the
+  target) writes exactly `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and
+  `<Package>/package.st` under the canonical directory (`mt_net::sources`: no `..`, no symbolic link
+  out), and the `SourcesWriter` actor rewrites a class's Tonel files in place after every successful
+  `code.save` and `code.removeMethod` — the changed method's chunk replaced, added or removed, every
+  other byte kept —, for the packages `PackageManager` knows; the reply names the files written, and
+  a failed write is a warning that never undoes the image's change; `manytalk build` and `manytalk
+  verify` from the directory see the edits. The export's fix: `code.export` and the written files
+  leave out a class's generated `initializeDeclaredBindings` (B7.1's boot refuses it in a source)
+  and render `#type` from the new immutable-read primitive `behaviorInstanceShape` (`Behavior >>
+  instanceShape`) and, under `--sources-dir`, the class file's `#variable` and `#exportDescriber`; a
+  class with forms, a `#variable` type and an export describer reads back exactly through the Tonel
+  reader. `Json renderString:on:` renders a String's UTF-8 bytes instead of walking it with `at:`,
+  which is O(index) on non-ASCII text: a package's export went from beyond the 200 M-step budget to
+  about 3 s. 1549 SUnit tests (1505 passing, 44 skipped) under each executor on the tree merged with
+  main 2fbb428 (WS-E8.3) — main's 1536 plus `SourcesWriterTest` (6), six `ToolSessionTest` tests and
+  one `HttpServerTest` test —, all 1549 passing in the fault-injection build; `mt-net`'s path rules
+  and whole-file write, the host's report queue and file policies, and three real-socket tests in
+  `crates/manytalk/tests/serve.rs` (the cancel and the reconnect, the report on the Transcript, the
+  development loop on a scratch copy of `corpus/`); `cli.rs`'s `--sources-dir` parsing in a commit
+  of its own for the integrator (ADR-021's "Implementation notes of slice E8.4", ADR-008's notes,
+  `docs/web-tools.md`).
+
+- Slice WS-E8.3 (2026-10-26), the object inspector of the web tools (ADR-021 D.3, D.4, D.9; §28.1,
+  §28.2, §2.1, §2.5, §31): `eval.evaluate` answers, beside `printString` and `className`, `object` —
+  the handle of a value with state (every value but a SmallInteger, a Character, `nil`, `true` and
+  `false`) among the session's inspected objects, a table of at most 64 that keeps them alive, the
+  least recently handed out released beyond it, handles counting up and never reused —; the
+  operations `inspect.object` (class, print string, kind — identity, value, class or protocol
+  object —, identity hash, hash, whether a value, whether its class is a retired version, and a
+  value's descriptor), `inspect.fields` (the named instance variables, each field with state under a
+  handle of its own), `inspect.id` (the numeric object ID, on request only; `refused` for a value),
+  `inspect.release` and the diagnostic `diag.owner` (`RuntimeDiagnostics ownerOf:`'s domain, pid,
+  actor and reference-free mark), every read under the connection's task's own authority — an
+  object it may not read, another principal's or one a live grant suspends, answers `notReadable`
+  (`OwnershipError`, `AccessSuspended`), never its contents, a stale handle `notFound`; the page's
+  sixth menu item **Inspector** (`web/mt-inspector.js`: the object, its fields navigable with Back,
+  Observe ID, Release, the owner under the badge *diagnostics*) and the workspace's **Inspect it**
+  (a button and Ctrl/Cmd-I); `tools/browser_check.py --inspect` and its pure-part tests;
+  `ToolSessionInspectFixture`; 12 `ToolSessionTest` tests, `StagedConformanceTest >>
+  testToolsReachNoOtherProcessContext` asserting the `notReadable` answers (row `R-21.1-08`), one
+  `inspect.object` round trip in `crates/manytalk/tests/serve.rs`. `inspect.elements` (paged indexed
+  elements) stays `unavailable`: cut from 0.1 (D37, question 6), a known limit. The `--attempts`
+  leg's family check no longer races: its doit forces ADR-020 K.2's order and the leg waits for the
+  state it asserts, under a bound, with the reason in its summary (before: 4 of 12 runs passed;
+  after: 18 of 18).
+
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each
@@ -2121,6 +2295,27 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Slice WS-A11.2 (2026-10-27), closed children toward M4 parity (ADR-021 E.4 d and D37 question 3;
+  ADR-020 D.1, C.2, J.3, K.4 and Q.2 as amended; spec §20.2, §16.7, §12.5): under the parallel
+  executor with no script installed a family member's hand-in takes the family's **acceptor's role**
+  and establishes its own contribution and the complete successes after it in logical order, leaving
+  to the owner — woken only then — failures, invalidations, exhaustions, dooms and whatever would
+  touch the parent's record or a grant; the reference executor and scripted schedules keep the owner
+  as the one establisher, their traces unchanged. A member whose hand-in found the role taken waits
+  up to 30 µs for its establishment before it parks — when a member may establish its contribution,
+  its pool's workers fill half the window and its body was short —, and an establishment wakes only
+  a member that parked; a transactional operation's driver claims one position at a time; a family's
+  slots are striped over up to 32 leaf locks, a member's mode decided from the frontier; the scope
+  slab's, the chunk table's, the open labels' and the slots' locks try a few times before they block
+  (`mt_core::sync::lock`; macOS's mutex convoyed under fifteen workers). E.4 (d)'s three
+  bottlenecks: no clock read at an unscripted pass unless a trace is recorded, the verdict filter's
+  cheap mix in place of SipHash, a member's first chunk of 32 words. A latent lost wake of WS-F4.2's
+  pass of an unstarted frontier is fixed. G.5's 10 µs bodies inside one transaction reach 6.02× the
+  inline loop on 15 workers (1.90× on main 5f857e2; the owner's target of 8× not reached), the two
+  ratified checks 10.39× outside a transaction and 8.91× for 100 µs bodies inside one (10.42× and
+  7.84× on 5f857e2). `family_model` checks the acceptor's role and the owner's sleep (three new
+  seeded defects, the scenario stale-success; 179 193 347 states at the full bound). ADR-021's
+  "Implementation notes of slice A11.2" hold the tables.
 - Slice WS-C8.0 (2026-10-23), the two roots of `Object` (ADR-021 F.7 and Appendix A; Foundation
   §1): the 42 corpus classes that were direct subclasses of `Object` beside `ValueObject` and
   `IdentityObject` re-parented to the homes the owner accepted (D37) — 34 under `IdentityObject` by

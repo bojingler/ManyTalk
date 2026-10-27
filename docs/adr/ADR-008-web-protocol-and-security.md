@@ -672,7 +672,18 @@ unavailableOperations`), so a page or a test that calls one early gets `unavaila
 `unknownOperation`; `ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices` checks it,
 and that the cut names stay `unknownOperation`. `Compiler compile:in:classified:` over the new
 primitive `compilerCompile` (B.1) is what WS-E8.1's save compiles through, so the editing half
-depends on M7.0 alone. Nothing of `web/` changed.
+depends on M7.0 alone. Nothing of `web/` changed. *Built in slice WS-E8.3 (2026-10-26):* the
+inspector — `eval.evaluate`'s `object` handle, the session's table of inspected objects,
+`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release` and `diag.owner`,
+`<mt-inspector>` as the sixth menu item and the workspace's Inspect it —; `inspect.elements` stays
+`unavailable`, cut from 0.1. The notes "M7, the inspector" below. *Built in slice WS-E8.2
+(2026-10-27):* the editing half's class and package editing — `code.classify`, `code.defineClass`,
+`code.removeClass`, `code.definePackage` and `code.removePackage`, each one `PackageManager apply:`,
+the class pane with Save classifying first and Create new version, New class…, New package…,
+Remove…, retired classes listed and shown read-only, the generated method derived, the editor's
+Inspect it, `code.save`'s warnings, every class and package change written under `--sources-dir` —;
+the editing half complete, `inspect.elements` the one name left `unavailable`. The notes "M7, the
+editing half's classes and packages" below.
 
 ## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
 
@@ -776,3 +787,188 @@ later than the save's `epoch`; `stale`'s `epoch` is that change's epoch. The ses
 `methodKey:selector:`, `methodRecordsLimit`, the instance variables `methodsRead` and `readOrder`)
 are removed with it; `code.source` still answers the epoch the page sends back. `ToolSessionTest`'s
 eight editing tests pass unchanged under both executors.
+
+## Implementation notes (M7, the inspector, WS-E8.3, 2026-10-26)
+
+ADR-021 D.3 and D.9 assigned the inspector to work stream E8; slice E8.3 builds it over WS-A11.1's
+`IdentityObject >> objectId` and `RuntimeDiagnostics ownerOf:`, in `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py` and the docs. It adds no primitive and changes no runtime file. What
+landed, with the decisions the stream had to make (shapes in `docs/web-tools.md`, the departures
+from D.3 and D.9 in ADR-021's notes of the slice):
+
+- **The handle.** `eval.evaluate` answers, beside `printString` and `className`, `object`: the
+  handle of its value among the session's *inspected objects*, for a value with state — every value
+  but a SmallInteger and a Character, the runtime's immediates, and `nil`, `true` and `false`
+  (`ToolSession >> hasState:`). The handle is added after the `printString` is computed, so a
+  failed evaluation keeps nothing; `describe:` carries it and `evaluate:id:` is unchanged.
+- **The table** (`handleFor:`, the instance variables `inspected` and `lastHandle`, modelled on
+  `keptRegions`): at most `inspectedObjectsLimit` (64) objects, the least recently handed out
+  released beyond it. **Decided here:** a handle is a number the session issues — counting up from
+  1, never handed out again in the session — rather than a slot of the table, so that a released or
+  dropped handle answers `notFound` and never names another object; an object handed out again
+  keeps its handle (found by identity, so no object's `=` runs) and becomes the most recently
+  handed out. The table is part of the session, a root of its task: a kept object stays alive until
+  `inspect.release`, the bound or the end of the connection. A reconnection is a new session.
+- **The operations** (lifecycle, read under the task's own authority through §28.1's reflection):
+  `inspect.object { ref }` → `{ ref, className, printString, kind, identityHash, hash, isValue,
+  retired, descriptor? }`; `inspect.fields { ref }` → `[{ name, className, printString, readable,
+  ref? }]`; `inspect.id { ref }` → `{ id }`, on request only (§2.5), `refused { reason:
+  MessageNotUnderstood, properties: [objectId] }` for a value; `inspect.release { ref }` → `true`;
+  and the diagnostic `diag.owner { ref }` → `{ domain, pid, actor, referenceFree }`, read
+  generically. `inspect.elements` stays in `unavailableOperations`: cut from 0.1 (D37, question 6).
+- **Not readable** (§28.2). An object the task may not read answers `notReadable { reason,
+  className }` — `reason` `OwnershipError`, or `AccessSuspended` while a live grant suspends the
+  access —, never its contents. **Decided here:** the session decides it with one barrier-checked
+  read of one slot (`readFailureOf:`): the first named instance variable, else the first indexed
+  slot, never following the reference it answers. A runtime-protected object — a future, a process,
+  a shared region, compiled code — refuses that slot read to every reader (its slots are its
+  protocol's) and describes itself through its protocol, so an indexed object whose slot read is
+  refused counts as not readable only when its `printString` is refused too; a value is readable by
+  every execution. `inspect.id` refuses such an object as well, so the inspector reserves no ID for
+  another principal's object; `diag.owner` answers, reading no contents. A field whose value the
+  task may not read is listed `readable: false`, `printString: null`, with its class and handle.
+- **Kinds and retirement.** `kind` is `class` for a class or metaclass, `protocol` for an object of
+  ADR-011 C.5's protocol classes (`ToolSession class >> protocolClassNames`, mirroring
+  `mt_authority::boundary::BoundaryKinds`'s list), `value` for a value, `identity` otherwise.
+  `retired` is C.5's rule, `(Smalltalk at: name ifAbsent: [ nil ]) ~~ class`, on the instance side
+  of the object's class. The descriptor's `domain` is a privileged domain's name or a nominal
+  domain's number: the `version` is the layout version, 1 for every class today, so the domain is
+  what tells two versions of a class apart.
+- **The page.** `<mt-inspector>` (`web/mt-inspector.js`, embedded through `web/embed.py`: one more
+  module of the same media type, no new kind of asset) is the sixth menu item, **Inspector**, with
+  the sections *Object* and *Fields* under the badge *lifecycle* and *Owner* under *diagnostics*;
+  the tool bar's **Observe ID** asks `inspect.id` (no ID is shown unasked), **Release** gives the
+  handle back, **Back** follows the trail of opened fields. The workspace's **Inspect it** (a button
+  and Ctrl/Cmd-I) dispatches an `mt-inspect` event with the result's handle and selects the view.
+  Light DOM, no inline script or style, the CSP unchanged. `HttpServerTest` counts ten request
+  paths.
+- **The browser check** (`tools/browser_check.py --inspect`, a throw-away server): a value and an
+  identity object opened through Inspect it (a click and Ctrl-I), their fields, hashes and kinds,
+  the navigation and Back, Observe ID on request and refused for a value, a shared region's object
+  readable, another principal's object — the retained alias of a unit a keeper actor of
+  `ToolSessionInspectFixture` took — not readable, Release, and synthetic answers rendered through
+  the component; `tools/tests/test_browser_check.py` checks the pure parts (the page's wording,
+  mirrored and compared with `mt-inspector.js`, the doits, the assessments).
+- **`--attempts`' family check, made robust** (B6.3's finding): it asserted the second member's
+  mode, `candidate` under the default window, which was a scheduling race — a member still running
+  at the first establishment is promoted to the head at its turn (ADR-020 J.3). The doit's script
+  now forces ADR-020 K.2's order (the first member held until the second has arrived at
+  `#childCompleted`, under a window above 0, as `ToolSessionTest`'s family test does), and the leg
+  waits for the state it asserts, under a bound, with the reason in its summary. Before: 4 of 12
+  runs passed; after: 18 of 18 (ADR-021's notes of the slice).
+- **Verification.** `ToolSessionTest` (61 tests, 12 new) and `StagedConformanceTest` under both
+  executors, over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` in debug builds of both;
+  `crates/manytalk/tests/serve.rs` (one `inspect.object` round trip, the handle unknown to a second
+  socket's session) in debug and release; `tools/tests/test_browser_check.py` (11 new); every
+  `tools/browser_check.py` leg against a throw-away server, `--attempts` and `--inspect` also under
+  load.
+
+## Implementation notes (M7, the diagnostics, the server's cancel, the error-report viewer and `--sources-dir`, WS-E8.4, 2026-10-27)
+
+ADR-021 D.5–D.8 assigned the rest of the processes tool, the error-report viewer and the sources
+directory to slice E8.4 (`corpus/Web-Server`, `corpus/Web-Tools`, `web/`, `crates/mt-net`,
+`crates/manytalk/src/serve.rs` and `host.rs`; the shapes in `docs/web-tools.md`; the departures in
+ADR-021's "Implementation notes of slice E8.4"). What landed:
+
+- **The controls.** `server.cancelConnection { pid }` → `true`, refused `ownConnection` (the asking
+  session's own task), `notFound`, `unavailable` (no listener) or `badRequest`. The listener actor
+  cancels the connection task through the `CancellationCapability` its table holds
+  (`HttpServer >> cancelConnection:`), the capability `server.stop` already used for every task;
+  the task records its pid in its control cell when its session starts, so the listener finds it
+  by the pid `diag.processes` shows. The cancelled task's evaluation ends with the cancellation,
+  its socket closes, its tab reconnects. It is a `server.*` control, not a debug authority: no
+  operation reads the cancelled process's stack or objects (§28.2). The Processes view offers
+  **Cancel…** on the other connections' rows only, after a confirmation.
+- **The diagnostics.** `diag.collections` → `RuntimeDiagnostics collections` under its names
+  (`count`, `totalMillis`, `maxMillis`, `lastLiveWords`, `lastRootsVisited`), shown in a
+  **Collections** section under the *diagnostics* badge; `diag.grants`' lease records name
+  `regionKind` and `regionId` (a domain kind and a diagnostic id, never an address), shown in a
+  **Region** column of the Regions view.
+- **The error-report viewer (no debugger, D37 question 2).** `evaluationFailed` carries `stack`, the
+  logical stack of the session's own process at the signal — `[{ className, selector, isBlock }]`
+  from `signalerContext` through `sender`, at most 64 frames, the session's machinery cut off; no
+  values, no addresses —, listed under the workspace's status line. Under `manytalk serve` the
+  host's `report_unhandled` queues a callback's unhandled-error report and `serve` hands it to the
+  `Transcript` service between two slices, so it appears in every subscribed tab's Transcript;
+  `run` and `test` keep standard error, and a report still queued at the stop goes there too.
+- **`--sources-dir <dir>` and `fileWrite`.** The second granted directory after `--assets-dir`,
+  and the only one the image may write: `mt-net`'s new `fileWrite` (`SystemFile write:contents:`;
+  an external effect, refused inside a transaction before effect; at most 16 MiB; a temporary
+  file renamed over the target) writes exactly the Tonel files of a package directory one level
+  under the canonical directory — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st`,
+  `<Package>/package.st` —, no `..`, no symbolic link out of it, nothing without the flag
+  (`mt_net::sources`, `HostSettings::writable_file`). The `SourcesWriter` actor rewrites the
+  class's files after every successful `code.save` and `code.removeMethod`, in place, for the
+  packages `PackageManager` knows; the reply names the files written, and a file not written is
+  a warning that never undoes the image's change. The page's assets, the CSP and the token flow
+  are unchanged: no new asset path, no inline script or style.
+
+**The threat model (D.8).** `--sources-dir` is opt-in and names the one directory the image may
+write; a token holder, who already controls the image by evaluating code (RCE by design), can
+write the Tonel files of that directory and no other file. The cancel, the stack, the collections
+and the Transcript report add no privilege: the cancel uses a capability the server already holds
+for `server.stop` and reads nothing of the cancelled process, the stack is the asking session's
+own, the counters are counts, and the reports were printed on the terminal before. `SECURITY.md`'s
+paragraph is WS-H1.2's (ADR-021 "Implementation notes of slice E8.4", "For E8.2, D7.2 and H1.2").
+
+## Implementation notes (M7, the editing half's classes and packages, WS-E8.2, 2026-10-27)
+
+ADR-021 D.1, D.2, D.6 and D.9 assigned the rest of the editing browser to slice E8.2, over WS-C8.2's
+class definition, classifier and new-version workflow in `PackageManager` (`corpus/Web-Tools`,
+`web/`, `tools/browser_check.py`, `tools/tests/test_browser_check.py`,
+`crates/manytalk/tests/serve.rs` and the docs; the shapes in `docs/web-tools.md`, the departures in
+ADR-021's "Implementation notes of slice E8.2"). It adds no primitive and changes no runtime file
+and no file of `PackageManager`. What landed:
+
+- **The operations**, each one `PackageManager apply:` (the one writer, ADR-021 C.1), every refusal
+  before effect on D.1's tags through `reply:refusal:`: `code.classify { definition, package?,
+  class? }` → `{ kind, properties, newVersionPossible, subclasses, text }` (the manager's
+  classifier as a dry run; `class` the class the header edits, so a header naming another is the
+  rename it is); `code.defineClass { package, definition, comment?, newVersion?, methods? }` → `{
+  name, kind, version, epoch, change, package }` — a `ClassSave` for a name bound to no class (a new
+  class with its methods) or with `newVersion` (a new version), a `ClassUpdate` for a header of a
+  bound name without it (the header change in place, refused with its `classification` when it is
+  not ordinary) —; `code.removeClass { name }` → `{ epoch }`; `code.definePackage { name, requires?,
+  comment? }` and `code.removePackage { name }` → `{ name, epoch }`. The five names leave
+  `unavailableOperations`, which keeps `inspect.elements` alone.
+- **The read side for versions.** `code.classes` answers `retired` (ADR-021 C.5's rule, the one the
+  inspector applies) and `version` (`PackageManager versionOf:`, asked only for a name the image
+  links more than once: a predecessor stays linked) for every class, and `identityHash` for a
+  retired one, by which `code.class`, `code.protocols` and `code.source` reach it; `code.class`
+  answers `retired` and `version`; `code.packages` lists the registry's packages, a run-time one
+  without a class included, and no longer a package removed with its classes; `code.source` answers
+  `generated` for the class side's `initializeDeclaredBindings` the header generates (ADR-021 F.1),
+  which `code.save` and `code.removeMethod` refuse to change; a package's `code.export` leaves out
+  retired versions, which have no file of their own.
+- **`code.save`'s warnings** are the saved method's boundary-capture warnings (`MethodCompiler
+  warningsFor:in:`'s analysis, worded as `eval.evaluate` words its own), computed only for a source
+  with a block literal, and over the boundary declarations of the selectors the method sends alone —
+  `BoundaryRules tableFromImage` reads every method of the image, a tenth of a second in a release
+  build and minutes under a debug build's collector stress; the analysis asks its table for those
+  selectors only, so the warnings are the same.
+- **The page.** `<mt-browser>`'s class pane — the header and the comment, editable, Save
+  classifying first (an ordinary change applied in place, a descriptor-changing one shown with its
+  properties and Create new version or the reason there is none, the subclasses named, a refused
+  one with its reason; `classificationView`, pure and mirrored by the check) —; New class… (the
+  package's header template), New package… (a pane: name, requirements, comment), Remove… for a
+  package and for a class, after a confirmation; retired classes listed with their version and the
+  mark, shown read-only; the generated method shown derived; Ctrl/Cmd-I in the method editor as the
+  workspace's Inspect it. Another tab's class or package change refreshes the lists and reloads the
+  shown class unless its pane holds unsaved text, which is marked and kept (`refreshPlan`'s `tree`,
+  `class`, `classMark`, `classRemoved`). Light DOM, no inline script or style, no new asset path,
+  the CSP unchanged; `web/embed.py` re-embedded the changed files.
+- **`--sources-dir`.** The session asks the `SourcesWriter` after every class and package change —
+  `syncClass:categories:` after a definition, a header change and a new version, `syncPackage:`
+  after a package definition, `classRemoved:package:` and `packageRemoved:` after the removals —,
+  merging its answer into the reply as a method's save does (`askSourcesWriter:with:into:`); a class
+  moved to another package warns that its old file stays.
+- **The browser check.** `--edit` is D.9's leg whole (`edit.complete` true): a package and a value
+  class defined from the page, the method half on that class with a second tab seeing every change,
+  the derived method, the header classified and refused in place, the new version created, the old
+  class listed retired and read-only, two descriptor versions in `inspect.object`, the export, the
+  class and the package removed; the pure parts in `tools/tests/test_browser_check.py`.
+
+**Security (D.8).** Unchanged: class and package editing is what evaluation already grants to the
+token holder (RCE by design), every change goes through the one writer and refuses before effect,
+and under `--sources-dir` the writes stay the Tonel files of one directory (a removal deletes
+nothing). No new surface, no new asset, the CSP and the token flow as they were.

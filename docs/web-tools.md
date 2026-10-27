@@ -1,14 +1,15 @@
 # Web tools
 
-The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists in milestone M5 — the view-only
-**system browser**, the **workspace**, the **transcript**, the **processes** tool with its
-actor inspector and, since M5, its **provisional attempts** (ADR-019 N), and the **region and
-lease inspector** (ADR-018 K) behind one main menu — how
-`manytalk serve` starts and stops them, the URL and
-token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
-listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
-`--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat model.
+The image is headless; its development tools are a web application the image itself serves (mission
+statement, ADR-008). This guide covers what exists in milestone M7 — the **system browser** (editing
+methods, classes and packages since M7), the **workspace**, the **transcript**, the **processes**
+tool with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region
+and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one
+main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
+protocol of `ToolSession`, the security headers, the process model (a listener actor, one task per
+connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how
+`--sources-dir` writes the browser's edits back to the Tonel files (since M7), and how to add a
+tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -16,31 +17,36 @@ listener actor, one task per connection, the `Transcript` service; ADR-017 J, AD
 target/release/manytalk serve                      # build/kernel.mtimage, port 8765
 target/release/manytalk serve --port 0             # a free port
 target/release/manytalk serve --assets-dir web/    # serve the page from the working copy
+target/release/manytalk serve --sources-dir corpus/  # the browser's saves rewrite corpus/'s Tonel files
 ```
 
-`serve` loads the image (building `build/kernel.mtimage` from `corpus/` when it is missing, as
-`run` does), binds `127.0.0.1` and spawns the listener actor in the image (`WebTools
-spawnListenerOn:assetsDir:`), and prints exactly one line with the URL, then a hint how to stop
-it:
+`serve` loads the image (building `build/kernel.mtimage` from `corpus/` when it is missing, as `run`
+does), binds `127.0.0.1` and spawns the listener actor in the image (`WebTools
+spawnListenerOn:assetsDir:sourcesDir:`), and prints exactly one line with the URL, then a hint how
+to stop it:
 
 ```
 serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
-Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
-five items: **Browser** (selected when the page opens), **Workspace**, **Transcript**,
-**Processes** and **Regions**. The Browser shows packages, classes, protocols and selectors of the live image
-with the class definition or method source in a read-only pane; the Workspace view shows the
-workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
-result after the selection) next to the transcript, which shows what the image writes to
-`Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
-view shows the same transcript full width; the Processes view shows this connection's task and
-the scheduler's processes, the transactions in progress and the actors; the Regions view shows
-the regions this connection's
-evaluations answered and kept — owned regions and, since M5, shared regions of ordinary objects —,
-and the leases and structured operations of the whole image. Every
-browser tab is served by its own task, so an evaluation that takes long holds up its own tab only.
+Open the URL in Safari or Chrome. The page shows the connection status and a main menu with six
+items: **Browser** (selected when the page opens), **Workspace**, **Transcript**, **Processes**,
+**Regions** and **Inspector**. The Browser shows packages, classes, protocols and selectors of the
+live image with the class's header and comment, or a method's source, in an editable pane — it
+defines and removes packages and classes, saves classes' headers and methods, and makes new
+versions of classes —; the Workspace view shows
+the workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
+result after the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to
+the transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'` evaluated
+in the workspace appears there); the Transcript view shows the same transcript full width; the
+Processes view shows this connection's task and the scheduler's processes, the transactions in
+progress and the actors; the Regions view shows the regions this connection's evaluations answered
+and kept — owned regions and, since M5, shared regions of ordinary objects —, and the leases and
+structured operations of the whole image; the Inspector shows one object an evaluation answered —
+its class, kind, hashes, descriptor and fields, each field with state one click away, the numeric
+object ID only on request — and, apart, its owner as a diagnostic. Every browser tab is served by
+its own task, so an evaluation that takes long holds up its own tab only.
 
 ### Stopping the server (ADR-008, decided in M3)
 
@@ -110,17 +116,19 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 (WS-E8.1) the method half of the editing: `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; the method saves and removals through the §28.3 code-modification path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), the change events over `SystemChangeNotifier`, the Tonel export over reflection (nothing written to disk, D2) |
-| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` is a control operation of the server (ADR-008) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the session's own process — is listed under the status line (ADR-021 D.5; since WS-E8.4) |
+| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the connection's task reads of an object it holds, under its own authority, through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` and `server.cancelConnection` are control operations of the server over its own listener and connection tasks (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
 ### The browser
 
 Four lists — packages, classes, protocols (with an **Instance** / **Class** side switch) and
-selectors — and a read-only source pane. Selecting a package loads its classes
+selectors — and a source pane (read-only before M7; it edits classes and methods since, below).
+Selecting a package loads its classes
 (`code.classes`); selecting a class shows its Tonel-style definition and class comment
 (`code.class`) and loads the protocols of the selected side (`code.protocols`, the method
 categories, `as yet unclassified` for a method without one); selecting a protocol lists its
@@ -129,102 +137,166 @@ pragmas in the heading (`code.source`). Lists are keyboard operable (Tab to a li
 Home, End). Everything is loaded lazily on selection, a request error is shown in the pane
 with its tag, and the lists reload (keeping the selection where it still exists) whenever the
 connection (re)connects. Classes declared at run time (`ValueClass named:…`) belong to no
-package and appear under `(unpackaged)`.
+package and appear under `(unpackaged)`; one never bound to its name counts as retired by
+ADR-021 C.5's rule as written and is shown read-only.
 
-Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method
-shows its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D
-and Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
+Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method shows
+its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D and
+Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
 **Protocol** field; **New method…** in the selectors' tool bar opens a template for the selected
 class, side and protocol; **Remove method…** removes the selected method after a confirmation;
-**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a
-read-only pane with a Copy button. **Save** compiles through `code.save` and installs through the
-§28.3 path; a compile error is marked under the editor at its line and column, the stale check
-refuses a save of a method that changed since it was loaded (the marker says to Revert or save
-again with the answered epoch), a protected selector of a value class is refused, and the
-compiler's boundary-capture warnings are listed as the workspace lists them. The lists refresh
-on `code.changed` events, so another tab's save shows here, and a method shown while it changes
-elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere". Class-header editing,
-the classifier, new classes and packages, and remove-class are the editing half's second slice
-(E8.2); the inspector is E8.3.
+**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a read-only
+pane with a Copy button. **Save** compiles through `code.save` and installs through the §28.3 path;
+a compile error is marked under the editor at its line and column, the stale check refuses a save of
+a method that changed since it was loaded (the marker says to Revert or save again with the answered
+epoch), a protected selector of a value class is refused, and the compiler's boundary-capture
+warnings are listed as the workspace lists them. Under `manytalk serve --sources-dir` (since
+WS-E8.4) the status line of a save or a removal also names the Tonel files it rewrote ("Saved Foo >>
+bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that could not be written is listed
+among the warnings while the image keeps the change ("Writing the sources: `--sources-dir`", below).
+The lists refresh on `code.changed` events, so another tab's save shows here, and a method shown
+while it changes elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere".
+Ctrl/Cmd-I in the editor evaluates the selection and opens the result in the Inspector, as the
+workspace's Inspect it does. The class side's `initializeDeclaredBindings` that a header's `local`,
+`dynamic` and `once` declarations generate (ADR-021 F.1) is shown **derived**: read-only, without
+Save, Revert or Remove method…, a note saying to edit the header instead (`code.source` answers
+`generated`). The inspector, slice E8.3, has a view of its own (below).
+
+Since slice WS-E8.2 (ADR-021 D.1, D.2, C.3–C.6; §28.6) the browser edits **classes and packages**.
+Selecting a class without a selector shows its **class pane**: the Tonel header (`code.class`'s
+`definition`) and the comment, each in a `<textarea>` (Tab inserts a tab in the header, Ctrl/Cmd-S
+saves), the value fields or the escape schema noted under them, and **Save**, **Revert** and — when
+offered — **Create new version**. **Save classifies first**: `code.classify` asks the image what the
+edited header would change, without changing anything, and the page shows its sentence under the
+tool bar — *no change*; *an ordinary change* (the comment, the category, the package under equal
+policies, a class variable added), which Save then applies in place (`code.defineClass`, the
+header change; the comment, edited apart from the header, counts as ordinary for every class, the
+kernel's included); *a descriptor-changing change* (the instance variables, the type, a value
+class's fields, equality key or constraints, an escape schema, an export projection, the superclass,
+the kind, a class variable removed or its rule changed, any class-side instance variable), which is
+never applied to the class (§28.6.1) — the page names the deciding properties and offers **Create
+new version**, which defines a new class under the name with the new header (§28.6.2: its methods
+recompiled from their sources, a fresh descriptor and domain; the old class retired, its instances
+keeping it), or, when no new version is possible, says why: a class with subclasses gets none in
+0.1 (D37 question 12), and the sentence names the subclasses —; or *refused* (a rename — define the
+new class and remove the old —, `Object` as the superclass, a privileged `#domain`, an unknown
+package, anything beyond the comment and the category of a class of `Kernel-*`, `System` or
+`SUnit`), with the reason. A header that does not read is marked under the pane at its line and
+column, as a method's compile error is. **New class…** in the classes' tool bar opens the class pane
+on a header template for the selected package (an identity class `MyClass` under `IdentityObject`,
+the package as its category, and a comment to replace); Save defines it (`code.defineClass`) and
+selects it. **New package…** in the packages' tool bar opens a small pane — the name, the packages
+it requires (prefilled with `Kernel-Objects`, the package of the two roots `IdentityObject` and
+`ValueObject`; any packages the image's registry holds, separated by spaces or commas), the
+comment —, and
+**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove…** in
+the packages' and in the classes' tool bars removes the selected package or class after a
+confirmation (`code.removePackage`, `code.removeClass`): a package with classes is refused until
+they are removed, a kernel class and a class with subclasses are refused. **Export as Tonel** stays
+in both tool bars. A **retired** class — a version a new version replaced, or a removed class: its
+name no longer finds it (ADR-021 C.5, §28.6.6) — stays listed beside the class bound to its name,
+marked *retired* with its version (`v1 retired`, in italics; a later version shows `v2`), and opens
+read-only: its header and comment with a sentence saying what retired means, its protocols and
+methods browsable, nothing editable. Class and package changes reach every subscribed tab as
+`code.changed` events: another tab's change refreshes the lists — the packages, the selected
+package's classes, the shown class's protocols — and reloads the shown class unless its pane holds
+unsaved text, which is then marked "changed elsewhere" and kept; this tab's own changes refresh what
+they changed themselves.
 
 Known limits of this first version, observed in a real browser session on 2026-10-17: the four
 lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
 scrolling; and the binary selectors (`+`, `-`, `*`, …) are shown but carry no accessible name in
-the selectors list, so screen readers and the `find` tools cannot address them by text.
+the selectors list, so screen readers and the `find` tools cannot address them by text. And of the
+class editing (WS-E8.2): a header change in place moves a class to another package only through its
+header's `#package` key (`code.defineClass`'s `package` names the class's package then); a class
+defined with methods, or a new version with methods of its own, is the protocol's
+(`code.defineClass`'s `methods`) — the page defines a class and then adds its methods one by one; a
+retired class is addressed by its identity hash, which `code.classes` answers, since its name finds
+another class or none.
 
 ### The processes tool
 
-Five sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
-this tab — `connection <handle>`, the socket handle `mt-net` handed out — and its base
-priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
-(§8.11.7); nothing about another process is answered there, and no attempt. **Processes of the
-scheduler** (badge *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics
-processes` (§31; ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a
-task created with `Task execute:on: #secondary` when the image runs with `--secondary-pool N`;
-§6.6), state (`runnable`, `running`, `waiting`, `terminal`), the logical kind of a wait
-(`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, `access` for a waiting
-shared-storage access, …), the interpreter steps so far and, in the **Transaction** column, the
-mark `attempt` on a process that runs a transaction (inside an attempt or at its retry point;
-ADR-019 N) — one row per process the scheduler
-knows: the listener actor's current turn `web server` (each serving slice is a fresh process
-named after the actor, so its pid changes from slice to slice), one `connection <n>` per
-connection (served asset requests included), the turns of the actors that are running, and
-whatever the evaluations spawned. The row of this connection's own task is marked.
-**Provisional attempts** (badge *diagnostics*, ADR-019 N; §31, §4.16.7) lists `RuntimeDiagnostics
-attempts`: the transactions in progress, whose reads and writes stay provisional until they
-commit, oldest first — pid, process name, state (`running`; `parked` on a wait, with its kind;
-`committing`, held before its commit; `retrying`, at its retry point between two attempts, with no
-log), the attempts discarded so far and the sizes of the read set, the redo buffer and the undo
-log; counts and pids, never contents, locations or versions. A totals line counts them by state,
-with the discarded attempts summed, and says when more exist than are shown (at most 50). The
-records are rendered generically, as the Regions view renders leases: a field a later runtime
-appends gets a column of its own. Since M6 each row also shows its open `atomicNested:` layers
-(**Layers**) and the transaction-local grants its process holds (**Local grants**, ADR-020 I.8:
-a member's per-position grants; a family's parent holds the operation's own), and the **families**
-of closed children (ADR-020 N.2; §20.1, §20.12.1) are drawn as a tree: inside a transaction
-the invocations of a `parallelCollect:`, `parallelDo:` or reduction are members of a family, and
-the parent's row — the attempt that admitted the operation, parked in its join — is followed by a
-row with the family's counts ("Family of 3 positions, 1 established in logical order (1
-succeeded, 0 failed, 0 cancelled) · 0 invalidations, 0 re-executions · window 0: one member
-after another · 1 not started"; the transaction's doom when it is doomed), then by its members,
-indented one level per family, a nested family's under the member that admitted it. A member's
-**Member** cell names its position (`C1`), its state — running, complete, awaiting its turn
-(M6b), re-executing, abandoning — and a complete member's candidate outcome, with a badge for its
-mode, *head* or *candidate*, and the badge *provisional* on a complete outcome: §20.12.1's
-provisional detection, which the family's owner establishes in logical order, after which the
-member settles and leaves the list and the family's row counts it. A member waiting for its
-establishment is parked on the wait kind `turn`. A totals line adds the families and the members
-by state. A transaction is shown only here, as diagnostics: no lifecycle operation lists an
-attempt, a member or a transaction-local grant (§4.16.7's second treatment).
-**Actors**
-(badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state, the
-active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
-one spawned without a declaration shows the default, 1024), senders
-waiting for room, turns and failures; counts and pids only, never actor contents; at most 50
-rows, the live actors first, with a note when there are more — and below it
-the **wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn
-of 'A') waits for a request to 'B', active (turn 15)"; an edge the runtime cannot follow, such
-as the listener's accept, is marked an unknown dependency). A waiting shared-storage access
-(`awaitAt:`, `awaitAt:put:`; ADR-019 I.4, §31) is a known edge to a holder of an ordinary grant
-that suspends it — or, while it only waits for its turn, to the access queued ahead of it, which
-the edge does not tell apart — named with the process names of the table: "process 17 'writer'
-waits for access to a shared storage on process 15 'borrower', which holds a grant suspending it
-or is queued ahead of it"; a transaction waiting at its retry point for a grant's return (I.3) is
-named so, "process 18 'w', a transaction at its retry point, waits for access to a shared storage
-that a grant held by process 15 'borrower' suspends". A chain that returns to a process or
-actor already on it is a **cycle** — a logical deadlock the runtime names but does not resolve
-(§15.9.1) — and is highlighted, together with the rows of the actors, processes and attempts on
-it: a borrower that waits for the task its borrow keeps waiting closes one through an access
-edge. **Admission ledger**
-(badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
-shown and the connection is up), **Show ended processes** and, at its end, **Stop server…** (the
-`server.stop` operation after a confirmation: every connection closes, this tab's included, and
-`manytalk serve` exits). **Show ended processes**: a host's process stays in its
-slot once it has settled, so that the host can read its outcome, and its `terminal` row is
-hidden by default; a settled child — a connection's task included — leaves no row, because the
-scheduler forgets it (ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
-observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the
-operation exposes no worker identity, record index or other process's priority.
+Six sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving this tab
+— `connection <handle>`, the socket handle `mt-net` handed out — and its base priority, from
+`lifecycle.self`: the only lifecycle facts the session holds authority for (§8.11.7); nothing about
+another process is answered there, and no attempt. **Processes of the scheduler** (badge
+*diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics processes` (§31;
+ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a task created with `Task
+execute:on: #secondary` when the image runs with `--secondary-pool N`; §6.6), state (`runnable`,
+`running`, `waiting`, `terminal`), the logical kind of a wait (`service` for a socket read or
+accept, `future`, `checkpoint`, `sleep`, `access` for a waiting shared-storage access, …), the
+interpreter steps so far and, in the **Transaction** column, the mark `attempt` on a process that
+runs a transaction (inside an attempt or at its retry point; ADR-019 N) — one row per process the
+scheduler knows: the listener actor's current turn `web server` (each serving slice is a fresh
+process named after the actor, so its pid changes from slice to slice), one `connection <n>` per
+connection (served asset requests included), the turns of the actors that are running, and whatever
+the evaluations spawned. The row of this connection's own task is marked. Since slice WS-E8.4
+(ADR-021 D.5) the row of **another** connection's task has a **Cancel…** button in its **Server
+control** column: after a confirmation, `server.cancelConnection { pid }` asks the listener actor to
+cancel that task through the cancellation capability its connection table holds — the task unwinds
+at its next send, backward jump or park, the evaluation it was running ends with the cancellation,
+its socket closes, and that tab shows "The evaluation ended: its connection closed …" under its
+workspace and reconnects with a new task. The status line says "Cancelled connection 11: its tab
+reconnects." It is a control of the server over its own connection tasks, the `server.*` kind of
+`server.stop`, not a debugger: nothing of the cancelled process — its stack, its objects — is read
+or shown (§28.2), and the image refuses a cancel of the asking tab's own task (`ownConnection`;
+close the tab instead), so that row has no button. **Provisional attempts** (badge *diagnostics*,
+ADR-019 N; §31, §4.16.7) lists `RuntimeDiagnostics attempts`: the transactions in progress, whose
+reads and writes stay provisional until they commit, oldest first — pid, process name, state
+(`running`; `parked` on a wait, with its kind; `committing`, held before its commit; `retrying`, at
+its retry point between two attempts, with no log), the attempts discarded so far and the sizes of
+the read set, the redo buffer and the undo log; counts and pids, never contents, locations or
+versions. A totals line counts them by state, with the discarded attempts summed, and says when more
+exist than are shown (at most 50). The records are rendered generically, as the Regions view renders
+leases: a field a later runtime appends gets a column of its own. Since M6 each row also shows its
+open `atomicNested:` layers (**Layers**) and the transaction-local grants its process holds (**Local
+grants**, ADR-020 I.8: a member's per-position grants; a family's parent holds the operation's own),
+and the **families** of closed children (ADR-020 N.2; §20.1, §20.12.1) are drawn as a tree: inside a
+transaction the invocations of a `parallelCollect:`, `parallelDo:` or reduction are members of a
+family, and the parent's row — the attempt that admitted the operation, parked in its join — is
+followed by a row with the family's counts ("Family of 3 positions, 1 established in logical order
+(1 succeeded, 0 failed, 0 cancelled) · 0 invalidations, 0 re-executions · window 0: one member after
+another · 1 not started"; the transaction's doom when it is doomed), then by its members, indented
+one level per family, a nested family's under the member that admitted it. A member's **Member**
+cell names its position (`C1`), its state — running, complete, awaiting its turn (M6b),
+re-executing, abandoning — and a complete member's candidate outcome, with a badge for its mode,
+*head* or *candidate*, and the badge *provisional* on a complete outcome: §20.12.1's provisional
+detection, which the family's owner establishes in logical order, after which the member settles and
+leaves the list and the family's row counts it. A member waiting for its establishment is parked on
+the wait kind `turn`. A totals line adds the families and the members by state. A transaction is
+shown only here, as diagnostics: no lifecycle operation lists an attempt, a member or a
+transaction-local grant (§4.16.7's second treatment). **Actors** (badge *diagnostics*, ADR-017 J,
+§31.1) lists `RuntimeDiagnostics actors` — name, state, the active turn's pid, queued messages, the
+mailbox capacity (`unbounded` for a mailbox declared so; one spawned without a declaration shows the
+default, 1024), senders waiting for room, turns and failures; counts and pids only, never actor
+contents; at most 50 rows, the live actors first, with a note when there are more — and below it the
+**wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn of 'A')
+waits for a request to 'B', active (turn 15)"; an edge the runtime cannot follow, such as the
+listener's accept, is marked an unknown dependency). A waiting shared-storage access (`awaitAt:`,
+`awaitAt:put:`; ADR-019 I.4, §31) is a known edge to a holder of an ordinary grant that suspends it
+— or, while it only waits for its turn, to the access queued ahead of it, which the edge does not
+tell apart — named with the process names of the table: "process 17 'writer' waits for access to a
+shared storage on process 15 'borrower', which holds a grant suspending it or is queued ahead of
+it"; a transaction waiting at its retry point for a grant's return (I.3) is named so, "process 18
+'w', a transaction at its retry point, waits for access to a shared storage that a grant held by
+process 15 'borrower' suspends". A chain that returns to a process or actor already on it is a
+**cycle** — a logical deadlock the runtime names but does not resolve (§15.9.1) — and is
+highlighted, together with the rows of the actors, processes and attempts on it: a borrower that
+waits for the task its borrow keeps waiting closes one through an access edge. **Admission ledger**
+(badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics ledgerCounts`. **Collections**
+(badge *diagnostics*, since slice WS-E8.4; ADR-021 D.7, E.1; §29.1, §31) lists the collector's
+counters of `RuntimeDiagnostics collections` (`diag.collections`): the stop-the-world collections so
+far, their total and their longest pause in milliseconds, the words the last one left live and the
+root slots it visited — counts only, the numbers `gc_costs` reads; a counter a later runtime adds is
+listed under its own name. The toolbar has **Refresh**, **Auto-refresh every second** (while the
+view is shown and the connection is up), **Show ended processes** and, at its end, **Stop server…**
+(the `server.stop` operation after a confirmation: every connection closes, this tab's included, and
+`manytalk serve` exits). **Show ended processes**: a host's process stays in its slot once it has
+settled, so that the host can read its outcome, and its `terminal` row is hidden by default; a
+settled child — a connection's task included — leaves no row, because the scheduler forgets it
+(ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
+observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the operation
+exposes no worker identity, record index or other process's priority.
 
 ### The region and lease inspector (M4, ADR-018 K; shared regions since M5, ADR-019 J.9)
 
@@ -258,8 +330,8 @@ first:
   or the actor whose turn did — holds its management capability (`control`): it registers
   subregions and ranges of the region's objects and lends them, and it alone inspects them. A
   region the session's task manages — it created it in this tab — shows its id, that it is never
-  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion
-  >> grants`), read through the management capability as an owned region's are read through its
+  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion >>
+  grants`), read through the management capability as an owned region's are read through its
   owner. A region the session only holds — another process created it and handed it over, through
   a global or a future's value — shows only what any holder may know: that it is a shared region
   managed elsewhere, without id, registrations or grants.
@@ -289,25 +361,97 @@ pids only, never contents (§31); at most 50 records of each kind, the active le
 scopes first. A lease over a shared region's subregion or range is listed among the rest, with
 the coverage an owned region's would have (`subtree`, `range`, `union`); since slice WS-A11.1
 (ADR-021 D.7) every record also names its region's kind (`process`, `actor`, `shared`, `image`,
-…) and the region's diagnostic id — the `id` the lifecycle view shows for a kept region, never an
-address —, which `diag.grants` passes on as the generic `field8` and `field9` until WS-E8.4 names
-them; before that slice its record did not name
-the region it covers. A row held or owned by this connection's task is marked. Records are rendered
+`retired`, …) and the region's diagnostic id — the `id` the lifecycle view shows for a kept
+region, never an address —, which `diag.grants` names `regionKind` and `regionId` since slice
+WS-E8.4 and the page shows in its **Region** column ("shared 31", "process 12", "image 0"; empty
+for a borrow of shared storage, which has no region); before WS-A11.1 a record did not name the
+region it covers. A row held or owned by this connection's task is marked. Records are rendered
 generically: a field the page does not know by name (one a later runtime appends, which the
 session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
 leases and temporary footprints appear without a change of the page.
 
-Planned for the rest of milestone M7 (ADR-008, ADR-021 D): the class and package editing of
-`<mt-browser>` (class-header edits classified per §28.6.1, the new-version workflow, new and
-removed classes and packages — `code.classify`, `code.defineClass`, `code.removeClass`,
-`code.definePackage`, `code.removePackage`; slice E8.2), the object inspector (`<mt-inspector>`,
-the `inspect.*` operations and `diag.owner`; E8.3), the collection diagnostics, the server's
-`server.cancelConnection`, the error-report viewer and `--sources-dir` (E8.4). The method half of
-the editing — `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and the
-`code.changed` event — landed in slice WS-E8.1 (above). `diag.workers`, `lifecycle.actors` and
-`lifecycle.closeActor` were cut from 0.1 to a 0.1.x release (D37, question 6). The rule for every
-operation: anything an application could not observe through the logical APIs is a `diag.*`
-operation and is shown as such.
+### The inspector (M7, ADR-021 D.3; slice WS-E8.3)
+
+The **Inspector** view (`<mt-inspector>`) shows one object at a time. An object reaches it from
+the workspace: **Inspect it** (the button, or Ctrl/Cmd-I) evaluates the selection and, when the
+value has state — any value but a SmallInteger, a Character, `nil`, `true` and `false` —, opens it
+here (the evaluation's answer carries the value's handle, `object`); a value without state stays in
+the workspace's status line. The tool bar has **Back** (along the trail of objects opened),
+**Refresh**, **Observe ID** and **Release**, and three sections:
+
+- **Object** (badge *lifecycle*): the class; the kind — *identity object*, *value*, *class* or
+  *protocol object* (an object of a protocol class of ADR-011 C.5: a future, a process, a shared or
+  an actor reference, a shared region, compiled code, a descriptor, …) —; the print string, cut at
+  1000 characters; the definitive identity hash (§2.2); the semantic hash, *not computable here*
+  when computing it signals an error (an element the session may not read, for instance); whether
+  it is a value; whether its class is a retired version — its name bound to another class now
+  (ADR-021 C.5, §28.6.6) —; and, for a value of a class with a descriptor, the descriptor on one
+  line: its version, fields, equality key and equality domain, a privileged domain by name, a
+  nominal one by its number, which tells two versions of a class apart where the version does not.
+  The object ID is not shown: **Observe ID** asks for it (`inspect.id`) — observing an ID reserves
+  it for good (§2.5), so the page never shows one unasked —; a value has none (§2.1), and the line
+  says so.
+- **Fields** (badge *lifecycle*): the named instance variables in slot order, read through
+  `instVarAt:` — name, class, print string, and **Inspect** for a field with state, which has a
+  handle of its own —; a field whose value the session may not read reads *not readable from this
+  session*, and Inspect still opens it. A protocol object lists none: its state is its protocol's
+  (§28.2). Indexed elements are not listed (a known limit, below).
+- **Owner** (badge *diagnostics*, `diag.owner`): the owning domain as `RuntimeDiagnostics ownerOf:`
+  answers it — a process with its pid, an actor with its reference hash (the `referenceHash` of the
+  Processes view's Actors), a shared region, region 0, a value without owner, runtime metadata, a
+  read-only object, a unit in escrow or discarded, a retired region — and whether the object is
+  reference-free: an implementation observation (§31), never a worker, a tag or an address, shown
+  for an object the session may not read as well, since it reads none of its contents.
+
+**Not readable from this session.** Every read runs under the connection's task's own authority
+(§28.2: reflection never bypasses an authority rule). An object another principal owns — an
+actor's storage reached through a retained alias, say — or one a live grant suspends — the task
+lent it exclusively to a child, which holds it — answers `notReadable`, and the page shows its
+class, *not readable from this session* with the reason (`OwnershipError`, `AccessSuspended`) and
+nothing of its state; the owner section still names the domain. A process holds no reference to
+another process's owned storage outside such a borrow — a process-owned object never crosses a
+boundary (§7) —, so these are the ways the inspector meets an object it may not read. The session
+decides it with one read of one slot through the access barrier — the first named instance
+variable, else the first indexed slot —, never following the reference it answers; a
+runtime-protected object (a future, a process, a shared region, compiled code) refuses that slot
+read to every reader, its slots being its protocol's (§28.2), and describes itself through its
+protocol, so an indexed object whose slot read is refused counts as not readable only when its
+`printString` is refused too (`ToolSession >> readFailureOf:`). A value is readable by every
+execution (§1).
+
+**The handles and their lifetime.** A handle is a number the connection's session hands out for an
+object it keeps for the inspector: the values with state `eval.evaluate` answered and the fields
+with state `inspect.fields` answered. The session keeps at most 64; beyond that the least recently
+handed out is released, and an object handed out again keeps its handle and becomes the most
+recently handed out. Handles count up from 1 and are never handed out again in a session, so a
+released handle never names another object. The table is part of the session, of the connection's
+task, so a kept object stays alive until it is released (**Release**, `inspect.release`), dropped,
+or the connection ends; a reload or a reconnection is a new session, whose handles start afresh,
+and the view says so.
+
+**What it never shows**: provisional transactional state — the inspector's reads are ordinary
+reads outside any transaction, to which a transaction's tentative writes are invisible (TL2) —,
+transaction-local grants (§4.16.7), addresses, worker identities, record indices, another
+principal's contents.
+
+Milestone M7's tools are complete (ADR-008, ADR-021 D): the editing half of the browser — methods
+in slice WS-E8.1, classes and packages in slice WS-E8.2 —, the inspector in slice WS-E8.3, and the
+collection diagnostics, the lease records' regions, `server.cancelConnection`, the error-report
+viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's tools is planned
+beyond them; what 0.1 leaves out are the cuts below.
+
+Known limits of 0.1, the owner's cuts to a 0.1.x release (D37, question 6): there is no
+`diag.workers` — the page shows neither the executor's pools nor how many of their workers are
+busy, spinning or sleeping —; there is no `lifecycle.actors` or `lifecycle.closeActor` — an actor
+an evaluation spawned is listed only under diagnostics (`diag.actors`), and it is closed from the
+workspace, through `close` on the control its spawn answered, not from the page —; the inspector
+does not page an object's indexed elements — `inspect.elements` answers `unavailable`, and the
+Inspector lists an object's named instance variables only, so the elements of an Array or a String
+are not listed (its print string shows them, cut at 1000 characters) —; and
+`tools/browser_check.py` has no `--cancel` leg: `server.cancelConnection` is checked over real
+sockets by `crates/manytalk/tests/serve.rs` and in the image by `HttpServerTest` and
+`ToolSessionTest`. The rule for every operation: anything an application could not observe through
+the logical APIs is a `diag.*` operation and is shown as such.
 
 ## Protocol
 
@@ -322,19 +466,49 @@ numbers its requests; the server answers each by id and pushes events without an
 { "id": 2, "result": { "printString": "7", "className": "SmallInteger" } }
 { "event": "transcript.output", "data": { "text": "hi" } }
 
-{ "id": 3, "op": "eval.evaluate", "args": { "source": "1 / 0" } }
-{ "id": 3, "error": { "tag": "evaluationFailed", "text": "ZeroDivide" } }
+{ "id": 3, "op": "eval.evaluate", "args": { "source": "#(7) do: [ :x | x / 0 ]" } }
+{ "id": 3, "error": { "tag": "evaluationFailed", "text": "division by zero",
+                      "stack": [ { "className": "SmallInteger", "selector": "/", "isBlock": false },
+                                 { "className": "UndefinedObject", "selector": "DoIt", "isBlock": true },
+                                 { "className": "Array", "selector": "do:", "isBlock": false },
+                                 { "className": "UndefinedObject", "selector": "DoIt", "isBlock": false } ] } }
 
 { "id": 4, "op": "session.ping", "args": {} }
 { "id": 4, "result": "pong" }
 ```
 
-An `evaluationFailed` error's text is the exception's class name and message text
-(`ToolSession >> failureText:`; its description when it has no message of its own). Both an
+An `evaluationFailed` error's text is the exception's message text, or its description when it
+has no message of its own (`ToolSession >> failureText:`). Since slice WS-E8.4 (ADR-021 D.5, the
+error-report viewer; no debugger in 0.1, D37 question 2) it also carries `stack`, the **logical
+stack** of the evaluation at the signal (§31: a debugger distinguishes logical stacks; §28.1):
+from the exception's `signalerContext` outward through `Context >> sender`, one `{ className,
+selector, isBlock }` per activation — the class name of the activation's receiver (`Foo class`
+for a class-side method), the selector of its method (a block's home method's, so the doit's
+blocks read `DoIt`), and whether the activation is a block's —, at most 64 frames
+(`ToolSession class >> stackLimit`), ending before the session's own machinery (the doit's
+`Compiler evaluate:` and the session's frames are cut off). No argument, temporary or receiver
+value and no address appears: it is the session's own process reflecting on itself, never
+another's (§28.2). The workspace lists the frames under its status line, `SmallInteger>>/` and
+`[] in UndefinedObject>>DoIt`. Both an
 `eval.evaluate` result and its `evaluationFailed` error carry `"warnings"`, an Array of
 Strings, when the compiler warns about the source (slice A13): a block literal sent to a boundary
 operation that captures a `var` cell without a snapshot or a process-owned `self`. The workspace
 lists them below the status line; the evaluation runs regardless.
+
+**A callback's unhandled error under `serve`** (ADR-021 D.5, since slice WS-E8.4). When an error
+reaches no handler in its process — a callback of a `parallelCollect:` evaluated from the
+workspace, say, `[ #(1 2) parallelCollect: [ :x | x / 0 ] ] on: Error do: [ :e | e class name ]`,
+whose callbacks fail in processes of their own before the collection reports the failure to the
+evaluation — the runtime reports the exception the process is terminated for (§8.3; ADR-018's
+report, `Unhandled ZeroDivide …`). `manytalk run` and `manytalk test` print that report on
+standard error; under `manytalk serve` it goes to the `Transcript` service instead, so it appears
+in the Transcript tool of every subscribed tab, where the user who started the work is, as a
+`transcript.output` event like any other output — and so do the runtime's own reports of that
+kind (a structured operation's invocation that could not start, an actor turn's end that failed).
+The host queues the reports (at most 64 waiting, each cut at 16 KiB, a line counting those
+dropped beyond them) and `serve` hands them to the service between two executor slices; a report
+still queued when the server stops, or one the service could not be asked to show, is printed on
+standard error as before, so none is lost. The report itself is unchanged.
 
 ```text
 { "id": 4, "op": "eval.evaluate", "args": { "source": "| var n | n := 1. [ n + 1 ] future value" } }
@@ -489,6 +663,42 @@ cancels every connection task — this one included, so the socket closes right 
 and makes `manytalk serve` exit 0; a session that no listener actor serves (a test's) answers the
 error `unavailable`.
 
+The collections and the cancel of another tab (since slice WS-E8.4; ADR-021 D.5, D.7, E.1):
+
+```json
+{ "id": 23, "op": "diag.collections", "args": {} }
+{ "id": 23, "result": { "count": 2, "totalMillis": 7.831332, "maxMillis": 4.353791,
+                        "lastLiveWords": 1376256, "lastRootsVisited": 2753 } }
+
+{ "id": 24, "op": "server.cancelConnection", "args": { "pid": 174 } }
+{ "id": 24, "result": true }
+
+{ "id": 25, "op": "server.cancelConnection", "args": { "pid": 181 } }
+{ "id": 25, "error": { "tag": "ownConnection", "text": "process 181 serves this tab: a tab does not cancel its own connection (close the tab, or cancel it from another tab's Processes view)" } }
+```
+
+`diag.collections` answers `RuntimeDiagnostics collections` (§29.1, §31) under its names: `count`
+the stop-the-world collections so far, `totalMillis` and `maxMillis` their total and their
+longest pause in milliseconds (Floats: a pause is a fraction of a millisecond), `lastLiveWords`
+the words the last collection's survivors occupy and `lastRootsVisited` the root slots it
+visited — counts only, read generically like `diag.grants`' records, so a counter a later runtime
+appends appears as `field6`. `server.cancelConnection { pid }` asks the listener actor serving the
+connection to cancel the connection task whose process has `pid`, as `diag.processes` lists it
+(`HttpServer >> cancelConnection:`): the listener finds the connection in its table — each
+connection task records its own pid in its control cell when its session starts — and cancels
+the task through the `CancellationCapability` the table keeps (ADR-017 J, ADR-011 B.4), and the
+session answers `true`. The cancelled task unwinds at its next send, backward jump or park: an
+evaluation it was running ends with the cancellation, its `ensure:` closes the socket, and that
+tab's page reconnects with a new task. The refusals, each before anything is cancelled:
+`ownConnection` for the asking session's own task (a tab does not cancel itself; `server.stop`
+ends every connection, its own included), `notFound` for a pid no connection of the server has
+(a turn, an evaluation's child, a connection that ended), `unavailable` without a listener actor
+(a test's session), `badRequest` without an Integer `pid`. It is a **control of the server**, the
+`server.*` kind (ADR-008), not ADR-015 §5's debug authority: the listener uses the capability its
+table already holds for `server.stop`, and nothing of the cancelled process — its stack, its
+objects — is read or answered (§28.2; the inspector of slice E8.3 answers `OwnershipError` for
+another process's objects).
+
 The region and lease inspector (ADR-018 K, and since M5 ADR-019 J.9 for shared regions; one
 logical and one diagnostic operation):
 
@@ -522,7 +732,8 @@ logical and one diagnostic operation):
 { "id": 18, "result": { "leases": { "total": 1, "byKind": { "exclusive": 1 }, "byClass": { "ordinary": 1 }, "byState": { "active": 1 },
                                     "byCoverage": { "subtree": 1 }, "byDepth": { "0": 1 }, "maxDepth": 0,
                                     "records": [ { "kind": "exclusive", "class": "ordinary", "state": "active", "holderPid": 815,
-                                                   "holderName": "borrower", "depth": 0, "coverage": "subtree", "transaction": null } ] },
+                                                   "holderName": "borrower", "depth": 0, "coverage": "subtree", "transaction": null,
+                                                   "regionKind": "process", "regionId": 12 } ] },
                         "scopes": { "total": 1, "byKind": { "scope": 1 }, "byState": { "settling": 1 }, "unsettled": 1,
                                     "records": [ { "kind": "scope", "state": "settling", "ownerPid": 812, "ownerName": "connection 7",
                                                    "positions": 1, "unsettled": 1, "cancelled": false } ] },
@@ -532,50 +743,50 @@ logical and one diagnostic operation):
 
 `lifecycle.regions` answers `{ kept, limit, regions }` for the regions the session keeps — every
 `OwnedRegion` and `SharedRegion` an `eval.evaluate` answered, at most `limit` (16) of both kinds
-together, the newest first —, each region with its `kind`. An owned region is `{ id, kind:
-"owned", sealed, owner, registrations, grants }`: `id` the region's `RegionDescriptor >>
-regionId`, `sealed` whether a transfer unit seals it, `owner` whether the session's task still
-owns it (`false`, with `registrations` and `grants` `null`, once it belongs to another domain),
-`registrations` the valid registered footprints as `[{ kind, valid, first, length, target, parts
-}]` (`kind` `subregion`, `range` or `union`; `first`, `length` and `target` — the class name of
-the range's object — for a range, `parts` for a union, `null` otherwise) and `grants` the ordinary
-grants lent from the region now as `OwnedRegion >> grants` answers them, `[{ mode, footprintKind,
-holderPid, state }]` (`mode` `exclusive` or `readOnly`, `footprintKind` `subregion`, `range`,
-`union`, `region` or `sharedStorage`, `state` `active` or `returning`). A shared region of ordinary
-objects (since M5; ADR-019 J.9) is `{ id, kind: "shared", sealed, managed, registrations, grants
-}`: `sealed` always `false` (a shared region never becomes a transfer unit), `managed` whether the
-session's task manages the region — `SharedRegion >> control` answers it the region's
-`RegionControl`, which it does for the process that created the region —, and for a managed region
-`id` (the descriptor its control names), `registrations` and `grants` as for an owned region, read
-through the management capability (`grants` is `SharedRegion >> grants`, footprint kind `region`
-for the whole region lent); for a region the task only holds, `managed` is `false` and `id`,
-`registrations` and `grants` are `null` — what any holder may know, the descriptor, the
-registrations and the grants being the manager's to inspect. No record carries an attempt, a
-tentative allocation or, from M6, a transaction-local grant. `diag.grants` answers `{ leases, scopes,
-ledger }`: `leases` the records of `RuntimeDiagnostics leases` — `{ total, byKind, byClass,
-byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName,
-depth, coverage, transaction }] }`, the tallies over every live lease (`maxDepth` `null` without one),
-`transaction` the age of a transaction-local lease's transaction — class `transactionLocal`, a
-grant a plan makes inside a transaction, ADR-020 I.8 — and `null` for an ordinary one,
-`holderName` the name `diag.processes` shows for the holder's pid (`null` for a process without a
-row, such as an invocation not started yet); a lease over a shared region's footprint is among
-them, with the coverage an owned region's would have, and since slice WS-A11.1 (ADR-021 D.7) each
-record carries the lease's `regionKind` and `regionId` — the region's domain kind and its
-diagnostic id, the `id` of `lifecycle.regions`, `null` for shared storage —, which `diag.grants`
-answers as `field8` and `field9` until WS-E8.4 names them
-—, `scopes` the rows of `RuntimeDiagnostics scopes` —
-`{ total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions,
-unsettled, cancelled }] }`, `kind` `scope`, `collect`, `do`, `collectTransfer`, `fold`,
-`fixedTree` or `associative`, `state` `open`, `settling`, `settled` or `exited`, `unsettled`
-summed over them all — and `ledger` the counts 9 and 11 to 15 of `RuntimeDiagnostics
-ledgerCounts` under their names. It is **bounded** like `diag.actors`: at most `limit` records of
-each kind (1 to 1000, default 50; an invalid `limit` is a `badRequest`), the active leases and the
-open scopes first, the totals counting them all. Both operations read the runtime's records
-generically, so a field a later runtime appends appears without a change of the session: the n-th
-element of a record beyond the names above is answered as `field<n>` (`count<n>` in `ledger`), and
-a value that is not `nil`, a Boolean, a number, a String, a Symbol or an Array of those as its
-class name in angle brackets (`"<Foo>"`), never its print string — a diagnostic answer reveals no
-contents.
+together, the newest first —, each region with its `kind`. An owned region is `{ id, kind: "owned",
+sealed, owner, registrations, grants }`: `id` the region's `RegionDescriptor >> regionId`, `sealed`
+whether a transfer unit seals it, `owner` whether the session's task still owns it (`false`, with
+`registrations` and `grants` `null`, once it belongs to another domain), `registrations` the valid
+registered footprints as `[{ kind, valid, first, length, target, parts }]` (`kind` `subregion`,
+`range` or `union`; `first`, `length` and `target` — the class name of the range's object — for a
+range, `parts` for a union, `null` otherwise) and `grants` the ordinary grants lent from the region
+now as `OwnedRegion >> grants` answers them, `[{ mode, footprintKind, holderPid, state }]` (`mode`
+`exclusive` or `readOnly`, `footprintKind` `subregion`, `range`, `union`, `region` or
+`sharedStorage`, `state` `active` or `returning`). A shared region of ordinary objects (since M5;
+ADR-019 J.9) is `{ id, kind: "shared", sealed, managed, registrations, grants }`: `sealed` always
+`false` (a shared region never becomes a transfer unit), `managed` whether the session's task
+manages the region — `SharedRegion >> control` answers it the region's `RegionControl`, which it
+does for the process that created the region —, and for a managed region `id` (the descriptor its
+control names), `registrations` and `grants` as for an owned region, read through the management
+capability (`grants` is `SharedRegion >> grants`, footprint kind `region` for the whole region
+lent); for a region the task only holds, `managed` is `false` and `id`, `registrations` and `grants`
+are `null` — what any holder may know, the descriptor, the registrations and the grants being the
+manager's to inspect. No record carries an attempt, a tentative allocation or, from M6, a
+transaction-local grant. `diag.grants` answers `{ leases, scopes, ledger }`: `leases` the records of
+`RuntimeDiagnostics leases` — `{ total, byKind, byClass, byState, byCoverage, byDepth, maxDepth,
+records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind,
+regionId }] }`, the tallies over every live lease (`maxDepth` `null` without one), `transaction` the
+age of a transaction-local lease's transaction — class `transactionLocal`, a grant a plan makes
+inside a transaction, ADR-020 I.8 — and `null` for an ordinary one, `holderName` the name
+`diag.processes` shows for the holder's pid (`null` for a process without a row, such as an
+invocation not started yet); a lease over a shared region's footprint is among them, with the
+coverage an owned region's would have, and each record carries the lease's `regionKind` and
+`regionId` (ADR-021 D.7; recorded since slice WS-A11.1, named since WS-E8.4, before which they came
+as `field8` and `field9`) — the region's domain kind (`process`, `actor`, `shared`, `image` for
+region 0, `escrow`, `discarded`, `runtime`, or `retired` once it is gone) and its diagnostic id, the
+`id` of `lifecycle.regions`, never an address; both `null` for a borrow of shared storage, which has
+no region —, `scopes` the rows of `RuntimeDiagnostics scopes` — `{ total, byKind, byState,
+unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }`,
+`kind` `scope`, `collect`, `do`, `collectTransfer`, `fold`, `fixedTree` or `associative`, `state`
+`open`, `settling`, `settled` or `exited`, `unsettled` summed over them all — and `ledger` the
+counts 9 and 11 to 15 of `RuntimeDiagnostics ledgerCounts` under their names. It is **bounded** like
+`diag.actors`: at most `limit` records of each kind (1 to 1000, default 50; an invalid `limit` is a
+`badRequest`), the active leases and the open scopes first, the totals counting them all. Both
+operations read the runtime's records generically, so a field a later runtime appends appears
+without a change of the session: the n-th element of a record beyond the names above is answered as
+`field<n>` (`count<n>` in `ledger`), and a value that is not `nil`, a Boolean, a number, a String, a
+Symbol or an Array of those as its class name in angle brackets (`"<Foo>"`), never its print string
+— a diagnostic answer reveals no contents.
 
 The browser's read operations (`code.*`, all read-only):
 
@@ -606,22 +817,37 @@ The browser's read operations (`code.*`, all read-only):
 { "id": 10, "error": { "tag": "notFound", "text": "no class named Nope" } }
 ```
 
-Shapes: `code.packages` answers `[{ name, classes }]` sorted by name, with the classes declared
-at run time counted under `(unpackaged)`; `code.classes { package }` answers `[{ name,
-superclass, kind, category }]` sorted by name, `kind` being `identity`, `value` (a concrete value
-class) or `abstract` (a value class without a descriptor); `code.class { name }` answers `{ name,
-superclass, package, category, comment, kind, instanceVariableNames, classVariableNames,
-classInstanceVariableNames, definition }` plus `fields`, `equalityKey`, `constraints` (field →
-constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value
-class with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions,
-causalLimit }` for an exception class with one; `definition` is a Tonel-style class header
-rendered for display (without `#type`, which the corpus cannot read); `code.protocols { class,
-side }` (`side` is `instance` or `class`) answers `[{ name, selectors }]` sorted with sorted
-selectors; `code.source { class, side, selector }` answers `{ source, category, primitive,
-pragmas, epoch }` with `source` `null` in an image built with `--no-sources`, `primitive` the
-`primitive:` name or `null`, `pragmas` as `[{ selector, arguments }]` with the arguments as
-printStrings, and `epoch` the code-modification epoch read at the load, which `code.save` takes
-back.
+Shapes: `code.packages` answers `[{ name, classes }]` sorted by name, with the classes declared at
+run time counted under `(unpackaged)` and, since slice WS-E8.2, every package `PackageManager`'s
+registry holds — one defined at run time without a class among them, with `classes` 0 —; a package
+neither the registry holds nor a class bound to its name names (one removed with its classes, which
+stay linked as retired classes) is not listed. `code.classes { package }` answers `[{ name,
+superclass, kind, category, retired, version }]` sorted by name, `kind` being `identity`, `value` (a
+concrete value class) or `abstract` (a value class without a descriptor), `retired` whether the
+class's name is no longer bound to it (ADR-021 C.5's rule: a version a new one replaced, a removed
+class, a class declared at run time and never bound) and `version` its number among the versions of
+its name (`PackageManager versionOf:`; 1 for a class the image was built with or first defined); a
+retired class also answers `identityHash`, by which `code.class`, `code.protocols` and `code.source`
+reach it (an optional `identityHash` argument of each); under one name the class bound to it comes
+first, then its retired versions, the latest first; `[]` for a package the registry holds without a
+class. `code.class { name, identityHash? }` answers `{ name, superclass, package, category, comment,
+kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired,
+version }` (`identityHash` for a retired class) plus `fields`, `equalityKey`, `constraints` (field →
+constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value class
+with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit }`
+for an exception class with one; `definition` is the Tonel class header as `code.export` renders it
+from the image — since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it
+(`#variableByte`, `#variableWord`, `#weak`, `#immediate`, `#compiledMethod`); the runtime records
+neither a `#variable` pointer class apart from a `#normal` one nor an `#exportDescriber`, which
+therefore appear only in an export under `--sources-dir`, taken from the class's file (below) —;
+`code.protocols { class, side, identityHash? }` (`side` is `instance` or `class`) answers `[{ name,
+selectors }]` sorted with sorted selectors; `code.source { class, side, selector, identityHash? }`
+answers `{ source, category, primitive, pragmas, epoch, generated }` with `source` `null` in an
+image built with `--no-sources`, `primitive` the `primitive:` name or `null`, `pragmas` as `[{
+selector, arguments }]` with the arguments as printStrings, `epoch` the code-modification epoch read
+at the load, which `code.save` takes back, and `generated` (since slice WS-E8.2) whether the method
+is the class side's `initializeDeclaredBindings` the class header generates (ADR-021 F.1), which
+`code.save` and `code.removeMethod` refuse to change.
 
 The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.2, C.7; §28.3):
 
@@ -646,47 +872,279 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
 ```
 
+Under `manytalk serve --sources-dir <dir>` (slice WS-E8.4), the second reply a write the host
+refused:
+
+```json
+{ "id": 17, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "double\n\t^ self + self", "category": "arithmetic" } }
+{ "id": 17, "result": { "selector": "double", "category": "arithmetic", "epoch": 1243, "warnings": [],
+                        "written": [ "Kernel-Numbers/Integer.class.st" ] } }
+
+{ "id": 18, "op": "code.removeMethod", "args": { "class": "Integer", "side": "instance", "selector": "double" } }
+{ "id": 18, "result": { "epoch": 1244, "written": [],
+                        "warnings": [ "Kernel-Numbers/Integer.class.st was not written: the host refused the write or could not complete it (manytalk serve --sources-dir grants the Tonel files of one directory); the image keeps the change" ] } }
+```
+
 Shapes: `code.save { class, side, source, category?, epoch? }` is one `PackageManager apply:` of a
 `MethodSave` (the one writer of code modification, ADR-021 C.1; since WS-C8.1), whose turn compiles
-the source as a method of the class or metaclass (`Compiler compile:in:classified:`, M7.0's
-`compilerCompile`), checks the save against the method's last change by `epoch` (the one
-`code.source` answered; any writer's change the notifier announced), installs
-it through `Behavior >> addSelector:withMethod:` — the primitive advances the code-modification
-epoch and the extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector,
-category, epoch, warnings }` with the epoch read after the install (`warnings` is an Array of
-Strings, empty until a later compiler gives method saves boundary-capture warnings). Its error tags,
-each refusing before any effect: `compileFailed { line, column, text }` (the compiler's position and
-message; `line` and `column` `null` when the message carries no position), `stale { epoch }` (the
-method changed since the page loaded it; `epoch` is the epoch of that change, with which a
-second save overwrites deliberately), `refused { reason, properties }` (the refusing exception's
-class name and the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or
-`identityHash` of a value class, §1.10; `TransactionEffectError` inside a transaction, §28.3), and
-`notFound` for an unknown class, `badRequest` for a missing or mistyped argument. `code.removeMethod
-{ class, side, selector }` — one `PackageManager apply:` of a `MethodRemoval` — answers `{ epoch }`
-after `Behavior >> removeSelector:`
-(`#methodRemoved`), `notFound` for a method the class does not define itself. `code.subscribe` and
-`code.unsubscribe` answer `true` and switch the `code.changed` events on and off: the session
-subscribes its own `SharedQueue` with `SystemChangeNotifier` (ADR-014 §5's first planned subscriber)
-and pushes each `SystemChange` it offers, between two polls, as `code.changed { kind, class, side,
-selector, epoch }` — the three method kinds, `#classDeclared` and `#globalBound` today, the class
-and package kinds once their slices publish them —, so every tab that subscribed sees another tab's
-save. `code.export { name }` or `{ package }` answers `{ tonel, files: [{ path, tonel }] }`: the
-Tonel text of one class in the corpus's file form (the comment, the header, every own method under
-its category, the class side first) or of every class of a package with its extension methods on
-other classes as `<Class>.extension.st`, `tonel` being the files joined by a blank line; the user
-pastes it into `corpus/` — the sources stay the truth (D2) —, and `unavailable` in an image built
-with `--no-sources`.
+the source as a method of the class or metaclass (`Compiler compile:in:classified:`, the in-image
+`MethodCompiler` since slice WS-B6.3), checks the save against the method's last change by `epoch`
+(the one `code.source` answered; any writer's change the notifier announced), installs it through
+`Behavior >> addSelector:withMethod:` — the primitive advances the code-modification epoch and the
+extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector, category, epoch,
+warnings }` with the epoch read after the install, `warnings` an Array of Strings: since slice
+WS-E8.2 the saved method's boundary-capture warnings (`MethodCompiler warningsFor:in:`, the in-image
+compiler's analysis of slice A13's rule — a block literal sent to a boundary operation that captures
+a `var` cell without a snapshot or `self` of an identity class —, worded as `eval.evaluate` words
+its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
+analysed, over the boundary declarations of the selectors it sends). Its error tags, each refusing
+before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
+`line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
+changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
+overwrites deliberately), `refused { reason, properties }` (the refusing exception's class name and
+the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or `identityHash` of a
+value class, §1.10; `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2
+`reason` `null` with `properties` `["initializeDeclaredBindings"]` for the class side's generated
+method, which the header derives, and `["retired"]` for a method of a retired version — addressed by
+its `identityHash`, or a removed class whose name the class enumeration still finds: the browser
+edits the class bound to a name), and `notFound` for an unknown class, `badRequest` for a missing or
+mistyped argument. `code.removeMethod { class, side, selector }` — one `PackageManager apply:` of a
+`MethodRemoval` — answers `{ epoch }` after `Behavior >> removeSelector:` (`#methodRemoved`),
+`notFound` for a method the class does not define itself, `refused` for the generated method and a
+retired version's. `code.subscribe` and `code.unsubscribe` answer `true` and switch the
+`code.changed` events on and off: the session subscribes its own `SharedQueue` with
+`SystemChangeNotifier` (ADR-014 §5's first planned subscriber) and pushes each `SystemChange` it
+offers, between two polls, as `code.changed { kind, class, side, selector, epoch }` — the three
+method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
+kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
+`packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
+every tab that subscribed sees another tab's change. `code.export { name }` or `{ package }` answers
+`{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
+comment, the header, every own method under its category, the class side first) or of every class of
+a package — the classes bound to their names, since slice WS-E8.2: a retired version has no file of
+its own — with its extension methods on other classes as `<Class>.extension.st`, `tonel` being the
+files joined by a blank line; the user pastes it into `corpus/` — the sources stay the truth (D2) —,
+and `unavailable` in an image built with `--no-sources`. Since slice WS-E8.4 the export reads back
+exactly through the Tonel reader of `manytalk build`: the header carries `#type` (`Behavior >>
+instanceShape`, above) and, under `--sources-dir`, the `#type` and `#exportDescriber` of the class's
+file, which the runtime does not record; and a class's generated class-side
+`initializeDeclaredBindings` — the method the class header's `local`, `dynamic` and `once`
+declarations generate (ADR-021 F.1), which the boot refuses in a source — is left out, as it is of
+every file `--sources-dir` writes.
 
-Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing
-or mistyped argument — the `id` is echoed when there was one, `null` otherwise),
-`unknownOperation`, `evaluationFailed` (the exception's `description`), `notFound` (an unknown
-package, class or selector in a `code.*` request), `unavailable` (`server.stop` without a
-listener actor). Compile errors are `evaluationFailed` too:
-`Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
-Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
-which then withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields —
-`fin`, `opcode`, the unmasked `payload` and the `maskingKey` or nil, all of them values, so a frame
-is reference-free and crosses boundaries as data — built by one factory
+Under `manytalk serve --sources-dir <dir>` (since slice WS-E8.4; ADR-021 D.6) a successful
+`code.save` answers `written` besides, the paths of the Tonel files it rewrote relative to the
+directory, and a successful `code.removeMethod` answers `written` and `warnings`; a file that could
+not be written — the host refused it, the disk was full, the class belongs to no package the image
+knows — adds a sentence naming it to `warnings`, and the reply is still a result: **a failed
+write never undoes the image's change**, it only says that the file and the image now differ (save
+again, or export the class and paste it). Without `--sources-dir` the replies are as above, with
+no `written`.
+
+The browser's class and package editing (`code.*`, since M7; slice WS-E8.2, ADR-021 D.1, D.2, D.6,
+C.3–C.7; §28.3, §28.6.1–28.6.6, §1.10):
+
+```text
+{ "id": 40, "op": "code.definePackage", "args": { "name": "Shapes", "requires": ["Kernel-Objects"], "comment": "Points and their kin." } }
+{ "id": 40, "result": { "name": "Shapes", "epoch": 1250 } }
+
+{ "id": 41, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.",
+    "definition": "Class { #name : #Point2, #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #category : 'Shapes' }",
+    "methods": [ { "side": "instance", "source": "x\n\t^ x", "category": "accessing" } ] } }
+{ "id": 41, "result": { "name": "Point2", "kind": "value", "version": 1, "epoch": 1253, "change": "classDefined", "package": "Shapes" } }
+
+{ "id": 42, "op": "code.classify", "args": { "class": "Point2", "package": "Shapes",
+    "definition": "Class { #name : #Point2, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #equalityKey : [ #x ], #category : 'Shapes' }" } }
+{ "id": 42, "result": { "kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": true, "subclasses": [],
+                        "text": "a descriptor-changing change of Point2 (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)" } }
+
+{ "id": 43, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.", "definition": "Class { #name : #Point2, … #fields : [ #x, #y ], … }" } }
+{ "id": 43, "error": { "tag": "refused", "reason": null, "properties": ["fields"], "text": "a descriptor-changing change of Point2 (fields): …",
+                       "classification": { "kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": true, "subclasses": [], "text": "…" } } }
+
+{ "id": 44, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.", "newVersion": true, "definition": "Class { #name : #Point2, … #fields : [ #x, #y ], … }" } }
+{ "id": 44, "result": { "name": "Point2", "kind": "value", "version": 2, "epoch": 1258, "change": "classVersioned", "package": "Shapes" } }
+
+{ "id": 45, "op": "code.classes", "args": { "package": "Shapes" } }
+{ "id": 45, "result": [ { "name": "Point2", "superclass": "ValueObject", "kind": "value", "category": "Shapes", "retired": false, "version": 2 },
+                        { "name": "Point2", "superclass": "ValueObject", "kind": "value", "category": "Shapes", "retired": true, "version": 1,
+                          "identityHash": 2381757 } ] }
+
+{ "id": 46, "op": "code.removeClass", "args": { "name": "Point2" } }
+{ "id": 46, "result": { "epoch": 1260 } }
+
+{ "id": 47, "op": "code.removePackage", "args": { "name": "Shapes" } }
+{ "id": 47, "result": { "name": "Shapes", "epoch": 1260 } }
+```
+
+Shapes: every operation is one `PackageManager apply:` (the one writer, ADR-021 C.1), the session
+first reading what it needs to know which change it is, and every refusal comes before any effect
+(D.2) as `reply:refusal:` maps the manager's onto D.1's tags. `code.classify { definition, package?,
+class? }` is the dry run of a header edit and changes nothing (`PackageManager
+classify:package:against:`, answered in the manager's turn): `definition` the Tonel class header as
+`code.class`'s `definition` renders it, `package` the package the class is to be in (absent or
+`null`: the header's `#package`, else the class's own), `class` the class the header edits (absent:
+the header's own name — so a header naming another class, sent as an edit of this one, is the rename
+it is, refused with `name`); the answer `{ kind, properties, newVersionPossible, subclasses, text
+}`: `kind` `noChange`, `ordinary`, `descriptorChanging` or `refused` (C.4's table, row by row
+against the class's reflective state), `properties` the deciding ones (`name`, `superclass`, `kind`,
+`type`, `instanceVariables`, `fields`, `equalityKey`, `constraints`, `domain`, `escapeSchema`,
+`exportProjection`, `classVariables`, `classInstanceVariables`, `package`, `category`, `comment`, in
+that order), `newVersionPossible` whether the new-version workflow may apply the header — not
+refused, no class of `Kernel-*`, `System` or `SUnit`, no subclass bound to its name (D37 question
+12), every method's source in the image —, `subclasses` the subclasses that prevent one, sorted, and
+`text` the classifier's sentence. Its refusals: `compileFailed { line, column, text }` for a header
+that does not read (the header's own line and column), `notFound` when no class is bound to the name
+(a header of a new class: `code.defineClass` defines it), `refused` for an `Extension` header and
+inside a transaction, `badRequest`. `code.defineClass { package, definition, comment?, newVersion?,
+methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name, its kind (`identity`,
+`value`, `abstract`), its number among the versions of its name, the code-modification epoch after
+the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
+`noChange`), and `package`, the class's package after it:
+
+- a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
+  an abstract value or an exception class — into `package` (a package of the registry, never
+  `Kernel-*`, `System` or `SUnit`), with `methods`, `[{ side, source, category }]` (`side`
+  `instance` or `class`, `category` a string or `null`), every one compiled in the image against the
+  class that does not exist yet before anything is defined; the class-side `initialize` runs, the
+  class is sealed and bound last (C.3);
+- with `newVersion: true` it makes a **new version** of the class bound to the name (C.5): every
+  method of the old class and metaclass recompiled from its source against the new definition —
+  `methods` replace those of their side and selector —, a fresh descriptor and nominal domain for a
+  value, a fresh schema for an exception, the name rebound; the old class is retired, its
+  instances, descriptor, domain and methods kept (§28.6.6);
+- a header of a bound name without `newVersion` is the **header change in place** (a `ClassUpdate`,
+  C.4): classified first, `noChange` changes nothing, an ordinary change applies through `Class >>
+  primUpdate:` (`classChanged`), and a descriptor-changing or refused header is refused with its
+  `classification` and never applied to the class (§28.6.1). It takes no `methods` (`badRequest`;
+  save them with `code.save`), and moves the class to another package only through the header's
+  `#package` key, so `package` names the class's package then (or the header's).
+
+The refusals of `code.defineClass`: `compileFailed` (a header that does not read, at its line and
+column; methods that do not compile, every one listed in `text` as `Point2>>x: 3:7: …`, `line` and
+`column` `null`), `notFound` (no such package, no superclass, no class bound to a new version's
+name), `refused { reason, properties }` with `reason` `null` for the manager's own rules — a kernel
+package (`package`), a bound name without `newVersion` (`name`), the subclasses that keep a class
+from a new version (named as the properties), a header change's properties with its
+`classification` — or with the refusing exception's name: `ProtectedSemanticsError` for `=`, `==`,
+`hash` or `identityHash` among a value class's methods, `BoundaryViolation` for a definition whose
+class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds that a
+class defined at run time holds only shareable data in its class-side bindings, C.8),
+`InvalidDeclaration` for a header the class-definition primitives refuse, `TransactionEffectError`
+inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch }`: the name
+is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class retired, still linked, listed by
+`code.classes` with its mark; refused with `package` for a class of the kernel's packages and with
+the subclasses' names for a class with subclasses bound to their names; `notFound` for a name no
+class is bound to. `code.definePackage { name, requires?, comment? }` answers `{ name, epoch }`: the
+package joins the registry with the `#immutable` policies of code written in the image
+(`packageDefined`) and is listed at once; refused for a name the registry holds or a requirement it
+does not. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+(`packageRemoved`); refused while a class bound to its name is in the package or another package
+requires it, `notFound` for a name the registry does not hold. A package change advances no
+code-modification epoch: its `epoch` is the epoch it was published at.
+
+Under `manytalk serve --sources-dir <dir>` every class and package change writes its files, the
+reply gaining `written` and the writer's `warnings`, as a method's save does: a class definition, a
+header change and a new version rewrite the class's file (a file that does not exist yet rendered
+whole, an existing one with its header re-rendered and every method's chunk made the image's), a
+package definition writes its `package.st`; a class removal and a package removal write nothing and
+warn, naming the file or the directory to delete by hand (`fileWrite` deletes nothing), and a class
+moved to another package warns that its old file stays.
+
+The inspector (`eval.evaluate`'s `object`, `inspect.*` and `diag.owner`, since M7; slice WS-E8.3,
+ADR-021 D.3; §28.1, §28.2, §2.1, §2.5, §31):
+
+```json
+{ "id": 30, "op": "eval.evaluate", "args": { "source": "OrderedCollection new add: 3; add: 4; yourself" } }
+{ "id": 30, "result": { "printString": "an OrderedCollection(3 4)", "className": "OrderedCollection", "object": 2 } }
+
+{ "id": 31, "op": "inspect.object", "args": { "ref": 2 } }
+{ "id": 31, "result": { "ref": 2, "className": "OrderedCollection", "printString": "an OrderedCollection(3 4)", "kind": "identity",
+                        "identityHash": 3815311619, "hash": 365155125, "isValue": false, "retired": false } }
+
+{ "id": 32, "op": "inspect.fields", "args": { "ref": 2 } }
+{ "id": 32, "result": [ { "name": "array", "className": "Array", "printString": "#(nil nil 3 4 nil nil nil nil)", "readable": true, "ref": 3 },
+                        { "name": "firstIndex", "className": "SmallInteger", "printString": "3", "readable": true },
+                        { "name": "lastIndex", "className": "SmallInteger", "printString": "4", "readable": true } ] }
+
+{ "id": 33, "op": "inspect.id", "args": { "ref": 2 } }
+{ "id": 33, "result": { "id": 173005893771395 } }
+
+{ "id": 34, "op": "eval.evaluate", "args": { "source": "3/4" } }
+{ "id": 34, "result": { "printString": "(3/4)", "className": "Fraction", "object": 4 } }
+
+{ "id": 35, "op": "inspect.object", "args": { "ref": 4 } }
+{ "id": 35, "result": { "ref": 4, "className": "Fraction", "printString": "(3/4)", "kind": "value", "identityHash": 3462587142,
+                        "hash": 3462587142, "isValue": true, "retired": false,
+                        "descriptor": { "version": 1, "fields": ["numerator", "denominator"],
+                                        "equalityKey": ["numerator", "denominator"], "domain": "numeric" } } }
+
+{ "id": 36, "op": "inspect.id", "args": { "ref": 4 } }
+{ "id": 36, "error": { "tag": "refused", "reason": "MessageNotUnderstood", "properties": ["objectId"], "text": "a value has no numeric object ID: …" } }
+
+{ "id": 37, "op": "diag.owner", "args": { "ref": 2 } }
+{ "id": 37, "result": { "domain": "process", "pid": 7, "actor": null, "referenceFree": false } }
+
+{ "id": 38, "op": "inspect.object", "args": { "ref": 9 } }
+{ "id": 38, "error": { "tag": "notReadable", "reason": "OwnershipError", "className": "Array",
+                       "text": "not readable from this session: OwnershipError: no authority to access the protected contents" } }
+
+{ "id": 39, "op": "inspect.release", "args": { "ref": 2 } }
+{ "id": 39, "result": true }
+
+{ "id": 40, "op": "inspect.object", "args": { "ref": 2 } }
+{ "id": 40, "error": { "tag": "notFound", "text": "no inspected object under ref 2: …" } }
+```
+
+Shapes: `eval.evaluate` answers, beside `printString` and `className`, `object` — the handle of its
+value among the session's inspected objects — for a value with state, every value but a
+SmallInteger, a Character, `nil`, `true` and `false`; a failed evaluation keeps nothing, and an
+evaluation whose value the session's task may not print fails as before (`evaluationFailed`) —
+such an object is reached as a field. `inspect.object { ref }` answers `{ ref, className,
+printString, kind, identityHash, hash, isValue, retired }` and, for a value of a class with a
+descriptor, `descriptor { version, fields, equalityKey, domain }`: `kind` `identity`, `value`,
+`class` or `protocol` (an object of ADR-011 C.5's protocol classes, `ToolSession class >>
+protocolClassNames`); `printString` at most 1000 characters (cut with `...`; an error while printing
+shown in angle brackets); `identityHash` the definitive identity hash (§2.2); `hash` the semantic
+hash, `null` when computing it signals an error; `retired` whether the object's class — for a
+class, the class itself — is not the one its name is bound to (`(Smalltalk at: name ifAbsent: [ nil
+]) ~~ class`, ADR-021 C.5: a version a new one replaced, or a class declared at run time and never
+bound); `domain` a privileged domain's name (`numeric`, `text`, `symbol`, `bytes`, `character`) or
+the number of a nominal one. The numeric object ID is never in it. `inspect.fields { ref }` answers
+`[{ name, className, printString, readable, ref? }]` for the named instance variables in slot order
+(`allInstanceVariableNames`, `instVarAt:`): `ref` a new handle for a field with state, `readable`
+`false` with `printString` `null` for a field whose value the session's task may not read.
+`inspect.id { ref }` answers `{ id }`, the numeric object ID (`IdentityObject >> objectId`, §2.1),
+on request only — observing an ID reserves it (§2.5) —, and `refused { reason:
+MessageNotUnderstood, properties: [objectId] }` for a value, which has no allocation identity.
+`inspect.release { ref }` answers `true`. `diag.owner { ref }` answers `{ domain, pid, actor,
+referenceFree }`, the record of `RuntimeDiagnostics ownerOf:` read generically (an element a later
+runtime appends as `field5`): `domain` `process`, `actor`, `shared`, `image`, `value`, `runtime`,
+`readOnly`, `escrow`, `discarded` or `retired`, `pid` the owning process's, `actor` the owning
+actor's reference hash, `referenceFree` the header's mark. Errors: `notReadable { reason, className
+}` for an object the session's task may not read — `reason` `OwnershipError`, or `AccessSuspended`
+while a live grant suspends the access — from `inspect.object`, `inspect.fields` and `inspect.id`
+(the session reserves no ID for an object it may not read; `diag.owner` answers, reading no
+contents); `notFound` for a ref the session keeps nothing under — released, dropped as the least
+recently handed out of 64, never handed out, or another connection's —; `badRequest` for a missing
+or mistyped ref. `inspect.elements` answers `unavailable` (cut from 0.1, the known limit above).
+
+Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing or
+mistyped argument — the `id` is echoed when there was one, `null` otherwise), `unknownOperation`,
+`evaluationFailed` (the exception's `description`, and since WS-E8.4 its logical `stack`),
+`notFound` (an unknown package, class or selector in a `code.*` request, a ref the inspector keeps
+nothing under, a pid no connection has in `server.cancelConnection`), `unavailable` (`server.stop`
+and `server.cancelConnection` without a listener actor, the cut `inspect.elements`),
+`ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4), the
+editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and packages; a
+refused header change carries its `classification`; `refused` also for `inspect.id` of a value),
+and the inspector's `notReadable`. Compile errors are
+`evaluationFailed` too: `Compiler evaluate:` signals `CompilationError`, whose description names
+position and problem. Binary frames
+are ignored; pings are answered; a close frame is answered and ends the session, which then
+withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields — `fin`,
+`opcode`, the unmasked `payload` and the `maskingKey` or nil, all of them values, so a frame is
+reference-free and crosses boundaries as data — built by one factory
 (`fin:opcode:payload:maskingKey:` over `basicNew` and `complete`) that `readFrom:timeout:`, the
 convenience constructors and `maskedWith:` (a new frame, not a mutation) go through (ADR-021 F.7,
 slice C8.0).
@@ -705,7 +1163,7 @@ built binary, two tabs at once.
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/mt-inspector.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
@@ -733,11 +1191,13 @@ sheets; the explicit `connect-src` exists because some browsers do not count `ws
 ## Process model: a listener actor, one task per connection (M3, ADR-017 J)
 
 The server is an **actor** whose behaviour is the `HttpServer` (the M2 acceptor process became
-it in M3). `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:` in a process of its
-own: it binds the port there — a port that cannot be bound fails the command at once — and
+it in M3). `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:sourcesDir:` in a
+process of its own: it binds the port there — a port that cannot be bound fails the command at
+once —, spawns the `SourcesWriter` actor when `--sources-dir` was given (since WS-E8.4), and
 hands the bound listener to a new actor named `web server` (`HttpServer >> spawnListener`; the
 actor is built in its init turn from an `HttpListenerSpec`, values only: the listener's handle,
-the port, the token text, the assets directory, the session class). Every later turn is one
+the port, the token text, the assets directory, the sources writer's reference or `nil`, the
+session class). Every later turn is one
 **serving slice**, `serveNext`: accept a connection if one arrives within 250 ms (`netAccept`
 parks the turn, ADR-011 B.3) and spawn one `Task` for it, forget finished tasks, and end the
 turn by sending `serveNext` to the actor itself — a later-message continuation (§15.9.4), so a
@@ -747,8 +1207,9 @@ slice that fails is reported on the Transcript and serving goes on.
 
 The task (`ConnectionTask`) stays a `Task`: it is built inside the child from the values that
 crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory,
-the `SharedReference` of the connection's control cell, the session class (`ToolSession`) and the
-listener actor's reference (an `ActorReference`, a protocol object) — and serves the connection
+the `SharedReference` of the connection's control cell, the session class (`ToolSession`), the
+listener actor's reference (an `ActorReference`, a protocol object) and the sources writer's
+reference or `nil`, which it hands to its session — and serves the connection
 to completion: it waits for the request head by polling the socket with short reads (each a park
 of the task), lets an `HttpRequestHandler` answer the request or complete the WebSocket upgrade,
 and runs the `ToolSession` until the connection ends, closing the socket whatever happens. The
@@ -779,16 +1240,23 @@ per-connection queues — is retired with its primitive (ADR-008).
 read and write it. A `Task` is owner-bound to the process that created it (ADR-011 C.5), and each
 turn is a fresh process, so the table keeps for each connection what any later turn may use: the
 task's observation (a `Future`) and a `CancellationCapability` (`ServerConnection`), besides the
-handle and the control cell the task writes (`#request`, then `#session`). `pruneFinished`
+handle and the control cell the task writes — its state (`#request`, then `#session`) and, since
+slice WS-E8.4, its own pid as the diagnostics name it, recorded when its session starts
+(`ConnectionTask class >> activeProcessPid`). `pruneFinished`
 forgets records whose task has ended (`Future >> isPending`, a Level 0 observation) and reports a
 *failed* task — a bug, since network failures end a task normally — on the Transcript.
 `#stop` runs `stop`: `shutDown` cancels every task through its capability (delivered at its park,
 ADR-011 B.4; the task's `ensure:` closes the socket) and closes the listener; the `serveNext`
 queued behind it then closes the actor (`Actor currentControl close`), so nothing queued is
-discarded and the actor reports nothing. The CLI only drives the executor in slices and watches
-its standard input and the listener actor's state in between (`crates/manytalk/src/serve.rs`):
-no connection, session or transcript state lives in Rust, and Rust serves no bytes beyond the
-socket primitives and the transcript device.
+discarded and the actor reports nothing. `#cancelConnection:` (since WS-E8.4; the
+`server.cancelConnection` operation) cancels one task the same way, the one whose record holds the
+pid, and answers `#cancelled` or `#notFound`; the table is the only place the capabilities live,
+so a session asks the listener and never holds another connection's capability itself. The CLI
+only drives the executor in slices and watches its standard input and the listener actor's state
+in between (`crates/manytalk/src/serve.rs`), handing the queued reports of unhandled errors to the
+`Transcript` service between two slices (since WS-E8.4): no connection, session or transcript
+state lives in Rust, and Rust serves no bytes beyond the socket primitives and the transcript
+device.
 
 What follows from this:
 
@@ -831,6 +1299,86 @@ refuses every other path and every read without the flag (`crates/manytalk/src/h
 the page is finished, run `python3 web/embed.py`, rebuild the image and commit the regenerated
 `WebAssets.class.st` together with `web/`.
 
+## Writing the sources: `--sources-dir` (M7, slice WS-E8.4; ADR-021 D.6, D.8)
+
+Edits made in the browser live in the running image and vanish with it (no run-time save,
+ADR-021's A7) — unless the server is given the working copy the image was built from:
+
+```sh
+target/release/manytalk build corpus -o build/kernel.mtimage
+target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
+# … define packages and classes, save headers and methods, make new versions in the browser:
+#   git diff corpus/ shows each change …
+target/release/manytalk build corpus -o build/kernel.mtimage
+target/release/manytalk verify corpus build/kernel.mtimage
+```
+
+After every successful `code.save` and `code.removeMethod` the image rewrites the Tonel files of
+the class in that directory, and since slice WS-E8.2 after every class and package change too —
+`code.defineClass` (a new class, a header change in place, a new version), `code.definePackage` —,
+so the sources stay the truth while the browser edits (D2): `git diff` shows the change, and
+`manytalk build` and `manytalk verify` from the directory see it. A removal (`code.removeClass`,
+`code.removePackage`) writes nothing: its reply's warning names the file or the directory to delete
+by hand.
+
+- **The grant.** `serve` canonicalises the directory once — a directory that does not exist is an
+  error before the server starts — and grants it to the host as it grants `--assets-dir`
+  (`HostSettings::sources_root`, `crates/manytalk/src/host.rs`). The image writes through
+  `SystemFile write:contents:`, the `fileWrite` primitive of `mt-net`
+  (`corpus/Web-Server/PRIMITIVES.md`): a whole-file write of at most 16 MiB, an external effect
+  (§30.1) refused inside a transaction before effect (`TransactionEffectError`), written to a
+  temporary file beside the target and renamed over it, so a reader never sees half a file. The
+  host admits exactly the Tonel files of a package directory one level under the granted
+  directory — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and
+  `<Package>/package.st`, a package name of ASCII
+  letters, digits, `-` and `_`, a class name an ASCII letter followed by letters, digits and `_`
+  (`mt_net::sources`) —, the path canonicalised and confined: no `.` or `..`, no deeper directory,
+  no other file name, no symbolic link leading out of the directory, a missing package directory
+  (a package the image defined) created one level deep. Every other path is refused, and so is
+  every write without `--sources-dir`. `fileRead` may read the same files back, which the writer
+  needs to edit them in place.
+- **The writer.** `SourcesWriter` (`corpus/Web-Tools`), an actor named `sources writer` spawned over
+  the directory when the server starts; every connection task hands its reference to its session,
+  which asks it after a successful save or removal — `syncMethod:side:className:categories:` —, and
+  since slice WS-E8.2 after a class definition, a header change or a new version
+  (`syncClass:categories:`: the class's files made the image's, its header re-rendered), a package
+  definition (`syncPackage:`: its `package.st` from `PackageManager`'s record) and the removals
+  (`classRemoved:package:`, `packageRemoved:`: a warning each), and waits for its answer. Its turns
+  are the one writer of the files, so two tabs' saves of one class never write over each other, and
+  each turn renders what the image holds at that moment. It writes only the packages
+  `PackageManager` knows, loaded or defined (ADR-021 C.6): the class's own file, and the
+  `<Class>.extension.st` of a package whose extension category (`*Other-Package`) a method of the
+  class is filed under — a method moved between the class file and an extension file leaves the one
+  and joins the other.
+- **In place.** A file is edited, not regenerated: the writer cuts it into its header and its
+  methods' chunks as `manytalk build`'s Tonel reader does and replaces, adds or removes the chunk
+  of the method that changed, keeping every other byte — the comment, the header with its
+  `#type`, `#exportDescriber` and class-side forms, the file's formatting, the other methods in
+  their order —, so a save shows in a diff as that method alone, a new method after the last one.
+  The chunk is rendered by `code.export`'s rendering; a file that does not exist yet (a class or a
+  package the image defined) is rendered whole, without the generated `initializeDeclaredBindings`.
+- **Failures.** A file that cannot be written — the host refused it, the disk is full, the class
+  belongs to no package the image knows — is a sentence in the reply's `warnings`, and **the
+  image keeps its change**: the save succeeded, the file and the image now differ, and saving
+  again or exporting the class closes the gap (the protocol's shapes above). The browser lists
+  the warnings under its editor and names the written files on its status line.
+- **Known limits.** Only the browser's operations are written: a method compiled and installed
+  by evaluating code in the workspace changes the image alone. `fileWrite` replaces files and
+  deletes none, so removing a class or a package answers a warning naming the file or the directory
+  to delete by hand, and a class moved to another package (its header's `#package`) is written into
+  the new package's directory while its old file stays, with a warning: delete it before the next
+  `manytalk build`, which would find the class twice. A file edited on disk while the image runs
+  keeps those edits outside the chunk the writer replaces; inside it the image's version wins. A
+  package defined in the browser is written with the requirements its definition names, each a
+  package `manytalk build` then finds in the directory (the registry accepts only packages it
+  holds).
+
+**Security** (ADR-021 D.8, `SECURITY.md`): the flag is opt-in, and the directory it names is the
+one place the image may write; whoever holds the session token already controls the image by
+evaluating code (RCE by design), and with `--sources-dir` can also write the Tonel files of that
+one directory — no other file, no other directory. Point it at a working copy under version
+control.
+
 ## Adding a tool
 
 1. **Operation.** Add the `op` to `ToolSession>>dispatch:args:id:` in its namespace (`eval.*`,
@@ -868,57 +1416,114 @@ kill %1                                              # standard input is /dev/nu
 ```
 
 `cargo test -p manytalk --test serve` starts the binary with `--port 0`, performs the requests
-above, the RFC 6455 handshake and the exchange of the protocol section over a plain
-`TcpStream` (the `transcript.output` event and the reply in either order), opens a second tab
-while the first is connected, checks that nothing but the URL and the hint reached standard
-output, serves a modified `style.css` from `--assets-dir`, and — the exit criterion of ADR-011
-I for the web stream — runs a long evaluation on one WebSocket while a short one on a second is
-answered at once, asks `diag.processes` from the second and finds both `connection <n>` tasks
-and the listener's `web server` turn listed. Since M3 it also checks the actor inspector
-(`diag.actors` lists the `Transcript` service, the `SystemChangeNotifier` and the `web server`
-listener with the totals, `reclaimed` and `capacity` among them since M4 slice 0, and
-`diag.waitChains` the listener's accept as an unknown edge) and the three clean stops:
-a line `stop` and the end of standard input when it is a pipe, and the `server.stop` operation
-from a WebSocket with standard input at `/dev/null`, which on its own stops nothing — each time
-the open WebSocket is closed, the port refuses connections afterwards, `manytalk serve: stopped`
-is on standard error and the exit status is 0. Since M4 it checks the region and lease inspector
-too: `lifecycle.regions` describes the region one WebSocket's evaluation answered (its kind, both
-registrations, nothing lent) — and since M5 a shared region beside it, managed, and on a second
-WebSocket a shared region a future created, held without managing it, with no id —, and
-`diag.grants`, asked from a second WebSocket while the first
-one's evaluation holds a task scope open, lists that scope with the first connection's task as
-its owner and one unsettled member — and no longer once the evaluation has answered. Since M5 it
-checks the provisional attempts: while one WebSocket's evaluation holds a transaction at a
-checkpoint inside its body (a `ScheduleScript` orders a second checkpoint before it),
-`diag.attempts` from a second WebSocket lists it parked with its read and its buffered write,
-`diag.processes` marks its process `inTransaction` and `lifecycle.self` shows nothing of it; the
-second WebSocket's own evaluation arrives at the second checkpoint, the first evaluation answers
-`'committed 1'`, and the attempt is gone. `tools/browser_check.py --two-tabs` does the same
-through the page and also checks that every row is in the `default` pool. `manytalk test
---filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the image (use the
-release binary; the SHA-1 and asset tests are slow under a debug interpreter): among them the
-`ConnectionTask` over a `MemorySocket`, a real `Task` spawned by `HttpServer accepted:` for a
-handle no socket answers to (it ends on the network failure and `pruneFinished` forgets it;
-`shutDown` cancels it through the capability the table keeps), the listener actor bound to a free
-loopback port and stopped (`HttpServerTest >> testListenerActorServesUntilStopped`), the session's
-transcript subscription with the `Transcript` service, `diag.actors`, `diag.waitChains` and
-`server.stop` (`ToolSessionTest`), and since M5 `diag.attempts` — an attempt held at a checkpoint
-listed with its fields and its process marked, the bound with the oldest transaction first,
-nothing of it under `lifecycle.*` — and the access edges of `diag.waitChains`: a task waiting in
-`awaitAt:put:` under a child's read-only borrow, and a transaction waiting at its retry point,
-each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter
-answered first — and the shared regions under `lifecycle.regions` (ADR-019 J.9): one the
-session's task created, kept beside an owned region and described as its manager sees it, the
-grant listed while a scope's child borrows its subregion; one another process created, described
-as any holder sees it; the bound both kinds share; nothing of a transaction held over a shared
-region's objects; and `diag.grants` listing a read-only lease over a shared region's range with
-its holder — and since M6 the families (ADR-020 N): a fork's transaction holding its collection's
-owner after the first member's establishment, `diag.attempts` answers the owner's attempt with its
-family and, one level deeper right after it, the second member complete with a candidate success
-and waiting on `turn`, marked by `diag.processes`; `diag.grants` lists the operation's
-transaction-local grant with its transaction's age, which `lifecycle.regions`, asked by the shared
-region's manager, does not list beside the fork's ordinary grant; and the tree order of synthetic
-records, nested families and a member whose parent is not listed among them.
+above, the RFC 6455 handshake and the exchange of the protocol section over a plain `TcpStream` (the
+`transcript.output` event and the reply in either order), opens a second tab while the first is
+connected, checks that nothing but the URL and the hint reached standard output, serves a modified
+`style.css` from `--assets-dir`, and — the exit criterion of ADR-011 I for the web stream — runs a
+long evaluation on one WebSocket while a short one on a second is answered at once, asks
+`diag.processes` from the second and finds both `connection <n>` tasks and the listener's `web
+server` turn listed. Since M3 it also checks the actor inspector (`diag.actors` lists the
+`Transcript` service, the `SystemChangeNotifier` and the `web server` listener with the totals,
+`reclaimed` and `capacity` among them since M4 slice 0, and `diag.waitChains` the listener's accept
+as an unknown edge) and the three clean stops: a line `stop` and the end of standard input when it
+is a pipe, and the `server.stop` operation from a WebSocket with standard input at `/dev/null`,
+which on its own stops nothing — each time the open WebSocket is closed, the port refuses
+connections afterwards, `manytalk serve: stopped` is on standard error and the exit status is 0.
+Since M4 it checks the region and lease inspector too: `lifecycle.regions` describes the region one
+WebSocket's evaluation answered (its kind, both registrations, nothing lent) — and since M5 a shared
+region beside it, managed, and on a second WebSocket a shared region a future created, held without
+managing it, with no id —, and `diag.grants`, asked from a second WebSocket while the first one's
+evaluation holds a task scope open, lists that scope with the first connection's task as its owner
+and one unsettled member — and no longer once the evaluation has answered. Since M5 it checks the
+provisional attempts: while one WebSocket's evaluation holds a transaction at a checkpoint inside
+its body (a `ScheduleScript` orders a second checkpoint before it), `diag.attempts` from a second
+WebSocket lists it parked with its read and its buffered write, `diag.processes` marks its process
+`inTransaction` and `lifecycle.self` shows nothing of it; the second WebSocket's own evaluation
+arrives at the second checkpoint, the first evaluation answers `'committed 1'`, and the attempt is
+gone. Since M7 it saves a method and refuses a stale save (WS-E8.1), and checks the inspector
+(WS-E8.3): `/web/mt-inspector.js` is served, `eval.evaluate` of `3/4` answers the value's handle
+under `object`, `inspect.object` describes it on the same WebSocket (kind, class, hashes,
+descriptor, no object ID unasked), and a second WebSocket — a session of its own — answers
+`notFound` for that handle. `tools/browser_check.py --two-tabs` does the same through the page and
+also checks that every row is in the `default` pool. `manytalk test --filter Web` runs the SUnit
+suites of `Web-Server` and `Web-Tools` inside the image (use the release binary; the SHA-1 and asset
+tests are slow under a debug interpreter): among them the `ConnectionTask` over a `MemorySocket`, a
+real `Task` spawned by `HttpServer accepted:` for a handle no socket answers to (it ends on the
+network failure and `pruneFinished` forgets it; `shutDown` cancels it through the capability the
+table keeps), the listener actor bound to a free loopback port and stopped (`HttpServerTest >>
+testListenerActorServesUntilStopped`), the session's transcript subscription with the `Transcript`
+service, `diag.actors`, `diag.waitChains` and `server.stop` (`ToolSessionTest`), and since M5
+`diag.attempts` — an attempt held at a checkpoint listed with its fields and its process marked, the
+bound with the oldest transaction first, nothing of it under `lifecycle.*` — and the access edges of
+`diag.waitChains`: a task waiting in `awaitAt:put:` under a child's read-only borrow, and a
+transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower
+closes by waiting for the waiter answered first — and the shared regions under `lifecycle.regions`
+(ADR-019 J.9): one the session's task created, kept beside an owned region and described as its
+manager sees it, the grant listed while a scope's child borrows its subregion; one another process
+created, described as any holder sees it; the bound both kinds share; nothing of a transaction held
+over a shared region's objects; and `diag.grants` listing a read-only lease over a shared region's
+range with its holder — and since M6 the families (ADR-020 N): a fork's transaction holding its
+collection's owner after the first member's establishment, `diag.attempts` answers the owner's
+attempt with its family and, one level deeper right after it, the second member complete with a
+candidate success and waiting on `turn`, marked by `diag.processes`; `diag.grants` lists the
+operation's transaction-local grant with its transaction's age, which `lifecycle.regions`, asked by
+the shared region's manager, does not list beside the fork's ordinary grant; and the tree order of
+synthetic records, nested families and a member whose parent is not listed among them — and since M7
+the inspector (ADR-021 D.3): `eval.evaluate`'s handle for a value with state only, `inspect.object`
+of a value with its descriptor and of an identity object, the navigation through its fields'
+handles, the four kinds, `inspect.id` on request only and refused for a value, `inspect.release`
+with `notFound` afterwards, the bound of 64 with handles never reused, another principal's object —
+the retained alias of a unit a keeper actor of `ToolSessionInspectFixture` took — `notReadable` with
+`OwnershipError` and none of its contents in a reply, a lent object `notReadable` with
+`AccessSuspended` while its borrow lasts, a shared region's object readable, `retired` for an
+instance of a value class whose name was bound to a new version, and `diag.owner`'s record
+(`ToolSessionTest`); `StagedConformanceTest >> testToolsReachNoOtherProcessContext` (row
+`R-21.1-08`) asserts the `notReadable` answers over a session of its own.
+
+Since slice WS-E8.4 `serve.rs` also checks, over real sockets, the cancel of another tab
+(`a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects`: the second WebSocket finds
+the first one's task in `diag.processes` while it evaluates a long loop, is refused
+`ownConnection` for its own task and `notFound` for a pid no connection has, cancels the first,
+whose socket closes without an answer, and a new WebSocket — the reconnect — evaluates at once);
+a callback's unhandled error on the Transcript
+(`an_unhandled_callback_error_reaches_the_transcript_not_standard_error`: the report arrives as a
+`transcript.output` event and not on standard error); and the development loop
+(`a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_verify`: a scratch
+copy of `corpus/` with a fixture class declaring a
+`#variable` type, `local`, `dynamic` and `once` class variables and an `#exportDescriber`, an
+image built from it and served with `--sources-dir` on the copy; the class's export reads back
+through the Tonel reader exactly as the file does, a save into it and one into
+`ToolSessionEditFixture` rewrite each file to the expected bytes — the new chunk after the last
+one, the header kept —, writes outside the directory and of other file names are refused, and
+`manytalk build` and `manytalk verify` from the copy pass, the rebuilt image running both saved
+methods). In
+the image, `HttpServerTest >> testCancelsAConnectionThroughTheTable` cancels a real connection task
+through the table, `ToolSessionTest` checks `diag.collections`, the lease records' names, the
+stack's shape, the cancel's refusals and the writes after a save and a removal with their
+warnings, and `SourcesWriterTest` the writer's in-place edits over a recording file access (a
+method's chunk added, replaced and removed, a method moved between a class file and an extension
+file, a missing file rendered whole, a refused write reported, `fileWrite` refused inside a
+transaction and without a grant).
+
+Since slice WS-E8.2 `serve.rs` checks the class and package editing over real sockets under
+`--sources-dir`
+(`a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sources_directory`: on a
+scratch copy of `corpus/`, a package defined and its `package.st` written, a value class defined
+with a method and its file written whole, the header with a field added classified
+descriptor-changing with a new version possible and refused in place with its classification, the
+new version made — version 2, a method of its own, the file rewritten —, `code.classes` listing
+version 2 bound and version 1 retired, a second class defined and removed with the warning naming
+its file, a watcher seeing the five change events in order; the files read back by the Rust Tonel
+reader, the class file as the image's own export reads, and `manytalk build` and `manytalk verify`
+from the copy passing, the rebuilt image running the new version). In the image `ToolSessionTest`
+checks `code.classify` of every kind and its refusals, a package and a value class defined with its
+methods, a header changed in place, refused with its classification and unchanged, a new version
+with the retired one listed, reached by its identity hash and read-only, its instances marked
+retired with their own descriptor, a class with subclasses refused a new version and a removal
+naming them, every refusal before effect, a removal leaving the class listed retired, a package
+defined, refused while it has a class and removed, the sources writer's files after every class and
+package change, `code.save`'s boundary-capture warnings, the generated method answered derived and
+refused, and the class and package kinds of `code.changed` in order.
 
 ### In a real browser
 
@@ -932,6 +1537,8 @@ python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' bui
 python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
 python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
 python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=…' build/attempts.png
+python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=…' build/edit.png
+python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=…' build/inspect.png
 kill %1
 ```
 
@@ -941,79 +1548,76 @@ connect before its last module has run. Chrome's DevTools port is 9333 unless `M
 names another; the check refuses to start while something listens there already — another
 check's browser —, so that it never drives or closes a browser it did not start.
 
-The single-tab check waits for the connection, records that the Browser is the selected menu
-item, switches to the Workspace view with a real click on the menu item, evaluates through the
-workspace component and through a real click on "Do it", waits for the transcript pane to show
-the output, opens the Processes view with real clicks on the menu item and on **Refresh** and
-checks the Actors section (the `Transcript`, `SystemChangeNotifier` and `web server` actors are
-listed, the wait chains list is there, and the totals line counts the reclaimed actors and names
-the capacity, M4 slice 0; `actors.ok`), clicks the Browser menu item, selects
-`Kernel-Numbers`, `Integer`, `arithmetic` and `+` through clicks on the list items and checks
-that the source pane shows the class definition and then the method source, collects console
-errors, exceptions and log entries, and saves a screenshot. The two-tab check opens two tabs on
-the same server, starts a busy loop of a few seconds in the first through the workspace without
-waiting for it, evaluates `6 * 7` in the second while the first is still busy, opens the
-Processes view in the second with real clicks on the menu item and on **Refresh**, and checks
-that both connection tasks (one marked as this connection) and the listener's `web server` turn
-are listed before the first evaluation finishes; its summary's `two_tabs.ok` says whether every
-check held (observed 2026-10-17: the second tab answered after 16 ms while the first took 3.4 s;
-observed again with the listener actor on 2026-10-18: 57 ms against 3.6 s). The actor-cycle
-check (`--actor-cycle`) evaluates in the workspace a doit that spawns two actors of the test
-fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between them (§15.9.1),
-then refreshes the Processes view until `diag.waitChains` reports it, and checks that the chain
-is marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`; the
-screenshot shows the Actors section). The two actors stay deadlocked for the server's lifetime:
-run it against a throw-away server only. The regions check (`--regions`, ADR-018 K) opens two
-tabs: the first evaluates a doit answering a region with a registered subregion and range and
-finds it under *lifecycle* in its own Regions view (`build/regions-lifecycle.png`); the view then
-renders synthetic answers — an allocation lease and a grant carrying fields the page does not
-know by name — through its own refresh with the page's client stubbed for those two operations,
-and the check finds every row and the unknown fields as columns; then the first tab starts a doit
-that lends a subregion exclusively to a scope's child (`fork:under: (BorrowRequest exclusive:
-footprint)`), which holds the lease for three seconds, returns it and lives three more, and the
-second tab finds the lease under *diagnostics* with its holder and the scope with its owner (the
-screenshot), the lease gone while the scope lives, and both gone after the answer. Plans with
-borrow requests arrived with ADR-018's round 2 (WS-F3.6), under which the lending doit answers
-`'lent and returned'` on both executors; an image before it refuses the doit (`refused:
-InvalidCapture`), and the check says so (`regions.complete` false,
-`regions.lease.reason`) and watches a plain scope whose child holds instead. Since M5 the
-synthetic answers include a shared region its connection manages, lending one grant, one it only
-holds and a region of a kind the page does not know, each found in its kind's group, and a
-shared-region leg follows (ADR-019 J.9, `regions.shared`): the first tab evaluates a doit that
-creates a `SharedRegion`, allocates two objects into it, registers a subregion and a range and
-binds the region to a global `SharedRegionCheck<n>`, and finds it under *lifecycle* among the
-shared regions, apart from the owned one — managed, with its id and both registrations, nothing
-lent (`build/regions-shared.png`); the second tab evaluates the global and keeps the same region
-as any holder sees it, managed elsewhere, without id (`build/regions-shared-held.png`); then the
-first tab lends the subregion exclusively to a scope's child for four seconds, and the second tab
-finds the lease under *diagnostics* with its holder (`build/regions-shared-lease.png`). The
-lending tab's session answers no request while its evaluation runs, so the doit itself takes the
-session's lifecycle description of the region while the child holds — `ToolSession >>
-regionsDescription` in the manager's task, which is what `lifecycle.regions` answers — and
-answers it as JSON: the check finds the grant there with the holder pid the diagnostics showed,
-renders that answer through the first tab's view, the grant row in the shared region's card
-(`build/regions-shared-lent.png`), and refreshes for real once the lease has returned, nothing
-lent. The global stays bound and shared regions do not retire in M5: a throw-away server.
-`regions.ok` summarises the checks that ran. The attempts check (`--attempts`, ADR-019 N and
-I.4) opens two tabs too. The first starts a doit that installs a `ScheduleScript` and runs a transaction, in a
-future named `attempt <n>`, whose body writes a `SharedStorage` cell and arrives at a checkpoint
-the script holds until a second checkpoint has been arrived at; the second tab refreshes its
-Processes view until the attempt is listed under *Provisional attempts* (badge *diagnostics*:
-parked on the checkpoint, no retry, one read, one buffered write) and its row in the processes
-table is marked, the two connection tasks not, while `lifecycle.self` and `lifecycle.regions`
-answer nothing of it (the screenshot); then the second tab releases the hold from its own
-workspace (`Checkpoint reach:` the second checkpoint), the first doit answers `'committed 1'`, and
-the attempt and the mark are gone. The view then renders synthetic answers through its own
-refresh — attempts in every state, one with a field the page does not know by name, and a cycle
-through an access edge — and the check finds the rows, the unknown field as a column, the totals
-line, the edges' sentences and the highlights. Last, the first tab lends a `SharedStorage`
-read-only to a task scope's child named `holder <n>` and runs, in a task named `waiter <n>`, a
-transaction whose `awaitAt:put:` the borrow suspends, so it waits at its retry point; the holder
-is handed the waiter's observation and waits for it. The second tab finds the waiter listed
-`retrying` on `access`, its access edge to the holder in a chain marked a cycle and highlighted
-with both processes and the attempt (`build/attempts-access.png`), and releases the doit through a
-checkpoint; the doit cancels the waiter at its retry point and answers `'#cancelled, cell 0'`, and
-chain and attempt are gone. Each doit gives up after a minute and releases its hold itself.
+The single-tab check waits for the connection, records that the Browser is the selected menu item,
+switches to the Workspace view with a real click on the menu item, evaluates through the workspace
+component and through a real click on "Do it", waits for the transcript pane to show the output,
+opens the Processes view with real clicks on the menu item and on **Refresh** and checks the Actors
+section (the `Transcript`, `SystemChangeNotifier` and `web server` actors are listed, the wait
+chains list is there, and the totals line counts the reclaimed actors and names the capacity, M4
+slice 0; `actors.ok`), clicks the Browser menu item, selects `Kernel-Numbers`, `Integer`,
+`arithmetic` and `+` through clicks on the list items and checks that the source pane shows the
+class definition and then the method source, collects console errors, exceptions and log entries,
+and saves a screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a
+few seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
+second while the first is still busy, opens the Processes view in the second with real clicks on the
+menu item and on **Refresh**, and checks that both connection tasks (one marked as this connection)
+and the listener's `web server` turn are listed before the first evaluation finishes; its summary's
+`two_tabs.ok` says whether every check held (observed 2026-10-17: the second tab answered after 16
+ms while the first took 3.4 s; observed again with the listener actor on 2026-10-18: 57 ms against
+3.6 s). The actor-cycle check (`--actor-cycle`) evaluates in the workspace a doit that spawns two
+actors of the test fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between
+them (§15.9.1), then refreshes the Processes view until `diag.waitChains` reports it, and checks
+that the chain is marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`;
+the screenshot shows the Actors section). The two actors stay deadlocked for the server's lifetime:
+run it against a throw-away server only. The regions check (`--regions`, ADR-018 K) opens two tabs:
+the first evaluates a doit answering a region with a registered subregion and range and finds it
+under *lifecycle* in its own Regions view (`build/regions-lifecycle.png`); the view then renders
+synthetic answers — an allocation lease and a grant carrying fields the page does not know by name —
+through its own refresh with the page's client stubbed for those two operations, and the check finds
+every row and the unknown fields as columns; then the first tab starts a doit that lends a subregion
+exclusively to a scope's child (`fork:under: (BorrowRequest exclusive: footprint)`), which holds the
+lease for three seconds, returns it and lives three more, and the second tab finds the lease under
+*diagnostics* with its holder and the scope with its owner (the screenshot), the lease gone while
+the scope lives, and both gone after the answer. Plans with borrow requests arrived with ADR-018's
+round 2 (WS-F3.6), under which the lending doit answers `'lent and returned'` on both executors; an
+image before it refuses the doit (`refused: InvalidCapture`), and the check says so
+(`regions.complete` false, `regions.lease.reason`) and watches a plain scope whose child holds
+instead. Since M5 the synthetic answers include a shared region its connection manages, lending one
+grant, one it only holds and a region of a kind the page does not know, each found in its kind's
+group, and a shared-region leg follows (ADR-019 J.9, `regions.shared`): the first tab evaluates a
+doit that creates a `SharedRegion`, allocates two objects into it, registers a subregion and a range
+and binds the region to a global `SharedRegionCheck<n>`, and finds it under *lifecycle* among the
+shared regions, apart from the owned one — managed, with its id and both registrations, nothing lent
+(`build/regions-shared.png`); the second tab evaluates the global and keeps the same region as any
+holder sees it, managed elsewhere, without id (`build/regions-shared-held.png`); then the first tab
+lends the subregion exclusively to a scope's child for four seconds, and the second tab finds the
+lease under *diagnostics* with its holder (`build/regions-shared-lease.png`). The lending tab's
+session answers no request while its evaluation runs, so the doit itself takes the session's
+lifecycle description of the region while the child holds — `ToolSession >> regionsDescription` in
+the manager's task, which is what `lifecycle.regions` answers — and answers it as JSON: the check
+finds the grant there with the holder pid the diagnostics showed, renders that answer through the
+first tab's view, the grant row in the shared region's card (`build/regions-shared-lent.png`), and
+refreshes for real once the lease has returned, nothing lent. The global stays bound and shared
+regions do not retire in M5: a throw-away server. `regions.ok` summarises the checks that ran. The
+attempts check (`--attempts`, ADR-019 N and I.4) opens two tabs too. The first starts a doit that
+installs a `ScheduleScript` and runs a transaction, in a future named `attempt <n>`, whose body
+writes a `SharedStorage` cell and arrives at a checkpoint the script holds until a second checkpoint
+has been arrived at; the second tab refreshes its Processes view until the attempt is listed under
+*Provisional attempts* (badge *diagnostics*: parked on the checkpoint, no retry, one read, one
+buffered write) and its row in the processes table is marked, the two connection tasks not, while
+`lifecycle.self` and `lifecycle.regions` answer nothing of it (the screenshot); then the second tab
+releases the hold from its own workspace (`Checkpoint reach:` the second checkpoint), the first doit
+answers `'committed 1'`, and the attempt and the mark are gone. The view then renders synthetic
+answers through its own refresh — attempts in every state, one with a field the page does not know
+by name, and a cycle through an access edge — and the check finds the rows, the unknown field as a
+column, the totals line, the edges' sentences and the highlights. Last, the first tab lends a
+`SharedStorage` read-only to a task scope's child named `holder <n>` and runs, in a task named
+`waiter <n>`, a transaction whose `awaitAt:put:` the borrow suspends, so it waits at its retry
+point; the holder is handed the waiter's observation and waits for it. The second tab finds the
+waiter listed `retrying` on `access`, its access edge to the holder in a chain marked a cycle and
+highlighted with both processes and the attempt (`build/attempts-access.png`), and releases the doit
+through a checkpoint; the doit cancels the waiter at its retry point and answers `'#cancelled, cell
+0'`, and chain and attempt are gone. Each doit gives up after a minute and releases its hold itself.
 Since M6 a family leg follows (ADR-020 N.2, `attempts.families`): the view renders a synthetic tree
 — a family with a head and a candidate member, both complete and provisional, a nested family under
 a member, a re-executing member and one whose parent is not listed — and checks the rows' order,
@@ -1021,19 +1625,62 @@ depths, badges and the family rows (`attempts.families_rendering`); then the fir
 transaction whose collection lends each of its three members a fresh `SharedStorage`, the third
 admitting a nested collection of its own, and is held after the first member's establishment. Under
 the server's speculation window (ADR-020 J.2; 16 by default) the later members have run ahead as
-candidates by then, and the second tab finds the owner's row, the family's row (three positions, one
-established, the window, none left unstarted) and the members' rows indented under it — the second a
-*candidate*, complete with a candidate success marked *provisional* and waiting on `turn`, the third
-a *candidate* awaiting its turn at its nested admission, each one's transaction-local grant counted
-—, the members marked in the processes table, their grants in `diag.grants` with their transaction's
-age, nothing under `lifecycle.*` (`build/attempts-family.png`), releases the hold from its workspace
-(`'committed 60'`) and finds the family gone. Under `--speculation-window 0` (M6a's serial
-readiness) the leg expects the second member as the head and the third not started.
-`attempts.ok` summarises the checks, `attempts.complete` says whether the access leg could be set
-up. A doit that holds something open in a served image waits on the
-monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor
-yield ]`): written while a sleep in a served image could last until the server stopped, it works
-on either clock, and since WS-K3 `SystemClock sleepMillis:` would serve as well (see "Process
-model" above). The protocol-level tests cannot see a page that
-connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
-own text method, so its output element was never attached, and only this check caught it.
+candidates by then — the doit's script holds the first member until the second has completed
+(ADR-020 K.2's forced order; since slice WS-E8.3: unforced, a second member still running at the
+first establishment was promoted to the head at its turn, J.3, and the leg failed on its mode
+whenever the scheduler ran it late, in 8 of 12 runs measured), and the leg waits for that state, up
+to 45 s, recording the reason when it does not come —, and the second tab finds the owner's row, the
+family's row (three positions, one established, the window, none left unstarted) and the members'
+rows indented under it — the second a *candidate*, complete with a candidate success marked
+*provisional* and waiting on `turn`, the third a *candidate* awaiting its turn at its nested
+admission, each one's transaction-local grant counted —, the members marked in the processes table,
+their grants in `diag.grants` with their transaction's age, nothing under `lifecycle.*`
+(`build/attempts-family.png`), releases the hold from its workspace (`'committed 60'`) and finds the
+family gone. Under `--speculation-window 0` (M6a's serial readiness) the leg expects the second
+member as the head and the third not started. `attempts.ok` summarises the checks,
+`attempts.complete` says whether the access leg could be set up. The inspect check (`--inspect`,
+ADR-021 D.3, D.9; slice WS-E8.3) uses one tab: the Inspector is the sixth menu item; a real click on
+**Inspect it** opens `3/4` there — kind value, its hash equal to its identity hash, its descriptor's
+line, its two fields, the owner section under *diagnostics* saying a value has no owner, no object
+ID — and **Observe ID** shows the refusal for a value; Ctrl-I opens an OrderedCollection — kind
+identity, its three fields, the internal Array's **Inspect** opening the Array and **Back**
+returning —, and Observe ID shows the numeric ID, the one `inspect.id` answers again; a collection a
+future allocated into a SharedRegion is readable, its owner the shared domain; a holder
+(`ToolSessionInspectFixture`) of the retained alias of a unit a keeper actor took lists that field
+as not readable from this session, and opening it shows the object not readable (`OwnershipError`,
+class Array), nothing of its state, Observe ID off, the owner an actor, while `inspect.object`,
+`inspect.fields` and `inspect.id` through the page's client answer `notReadable` and nothing of the
+unit reaches the page (`build/inspect-foreign.png`); Back to the holder and **Release** leave its
+handle `notFound`; and the view renders synthetic answers — a retired value with a nominal domain,
+fields the page does not know by name, a field not readable, an observed ID, an object not readable
+through `AccessSuspended` — with the page's client stubbed for the inspector's operations.
+`inspect.ok` summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
+The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2) uses two tabs and real
+clicks throughout: New package… defines `BrowserCheck<n>` (its requirements prefilled), which the
+second tab's list gains from the `code.changed` event; New class… opens the package's header
+template, and a value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the
+second tab's list gains too; New method…'s template, Ctrl-I on `3/4` in the editor opening the
+Inspector, a method that does not compile marked at its line and column, a method saved into the
+protocol `accessing` and re-read through `code.source` with its epoch, the second tab's protocols
+and selectors gaining it, a change saved from the second tab reloaded and marked "changed elsewhere"
+in the first, Remove method… taking it from both tabs; the second tab opens `ClassSideFormsFixture
+class >> initializeDeclaredBindings`, shown derived and read-only; an instance of the class kept by
+the workspace's Inspect it; the class pane's header gains the field `y` and Save classifies it —
+descriptor-changing (`fields`), never applied, Create new version offered
+(`build/edit-classify.png`; the protocol's own refusal of the header change, with its
+classification, checked through the page's client) —, the page renders synthetic classifications of
+every kind through its own `renderClassification`, compared with the check's mirror of
+`classificationView`; Create new version makes version 2, listed beside version 1 marked retired
+(`build/edit-version.png`); the retired version opens read-only; `inspect.object` shows the two
+descriptor versions — the old instance retired with the field `x`, a new one with `x` and `y`, their
+nominal domains apart; Export as Tonel of the class and of the package (one file, the bound
+version's; `build/edit-export.png`); Remove… the class, both versions then listed retired, and
+Remove… the package, gone from both tabs. `edit.ok` summarises and `edit.complete` is true (D.9's
+leg whole); a console problem fails it. An instance and the retired classes stay: a throw-away
+server. A doit that holds something open in a served image waits on the monotonic clock with yields
+(`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`): written while a sleep in
+a served image could last until the server stopped, it works on either clock, and since WS-K3
+`SystemClock sleepMillis:` would serve as well (see "Process model" above). The protocol-level tests
+cannot see a page that connects but renders nothing: the transcript component once shadowed the
+DOM's `append` with its own text method, so its output element was never attached, and only this
+check caught it.

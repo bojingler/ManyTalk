@@ -13,15 +13,21 @@ names and reading the image's own copy, StagedConformance current:
 - R-21.1-04, native integration: a method compiled at run time with a primitive no table knows
   runs its body (StatementPrimitiveFixture), and no foreign-function surface is a global; that
   every primitive the image uses is implemented is statement.rs over manytalk inspect's report;
+  the statement's fact that mt-net's file primitives are fileRead under --assets-dir and fileWrite
+  under --sources-dir only, each confined to its one opt-in directory (the Tonel files of the
+  loaded packages for fileWrite, D37 question 9), is the statement's text, which no test reads;
 - R-21.1-05, describers: a #described field crosses a boundary as its class's projection and the
   would-be describer (StatementDescribedReport >> describeForExport, counting its runs in a
   shared probe cell) is never sent, under the descriptive delivery of StatementDescribedFailure;
 - R-21.1-06, persisted images: no save protocol exists in the image; manytalk build's refusal to
   save while a shared region is live is crates/manytalk/tests/cli.rs;
 - R-21.1-07, parcels: no parcel class or loader; manytalk pack's refusal is cli.rs;
-- R-21.1-08, a debugger: no debug authority and no debugger asset; the operations inspect.*
-  and server.cancelConnection — over a ToolSession on a RecordingConnection — answer
-  unavailable until their slices (WS-E8.3, WS-E8.4), reaching no other process's context.
+- R-21.1-08, a debugger: no debug authority and no debugger asset; over a ToolSession on a
+  RecordingConnection the inspector's operations read under the session task's own authority
+  (WS-E8.3) — another principal's object, the retained alias of a unit an actor took, answers
+  notReadable with OwnershipError and never its contents — and inspect.elements (cut from 0.1)
+  and server.cancelConnection answer unavailable, the latter until WS-E8.4, reaching no other
+  process's context.
 
 Every test runs under both executors and in the stage-6 gate's soak."
 Class {
@@ -217,21 +223,51 @@ StagedConformanceTest >> testParcelsAreAbsent [
 
 { #category : #tests }
 StagedConformanceTest >> testToolsReachNoOtherProcessContext [
-	"R-21.1-08 (§31, §28.2): no debug authority and no debugger asset exist, and the tool
-	operations of the inspector and the server control answer unavailable — reaching no other
-	process's context — until their slices: WS-E8.3 builds inspect.* over the session's own task,
-	where another process's object answers OwnershipError, and WS-E8.4 builds
-	server.cancelConnection as a control of the listener over the connection tasks' cancellation
-	capabilities; this test then asserts those answers."
+	"R-21.1-08 (§31, §28.2): no debug authority and no debugger asset exist, and no tool
+	operation reaches another process's context. The inspector (slice WS-E8.3) reads under the
+	session task's own authority: over a ToolSession on a RecordingConnection in this process,
+	another principal's object — the retained alias of a unit an actor took, ToolSessionInspectFixture
+	as the keeper (§4.2, §34.1; a process holds no reference to another process's owned storage
+	outside a borrow) — answers notReadable with the reason OwnershipError for inspect.object,
+	inspect.fields and inspect.id, and none of its contents reaches a reply. inspect.elements, cut
+	from 0.1 (D37, question 6), answers unavailable. server.cancelConnection (slice WS-E8.4) is a
+	control of the listener over the connection tasks' cancellation capabilities, not a debug
+	authority: a session no listener serves answers unavailable, and the listener's table cancels
+	its own connection tasks only — a pid it does not hold, here this test's own process's, is
+	#notFound, and nothing of that process is read or touched."
 	<conforms: 'R-21.1-08'>
+	| control envelope root session ref replies cancelReply |
 	#(#DebugAuthority #Debugger #DebuggerSession) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
 	self deny: (WebAssets paths anySatisfy: [ :path | path includesSubstring: 'debugger' ]).
-	#('inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'server.cancelConnection') doWithIndex: [ :op :i |
+	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'statementKeeper').
+	envelope := TransferResult build: [ Array with: #statementSecret with: 8 ].
+	root := envelope root.
+	control reference send: #keep: with: envelope.
+	(control reference request: #yourself) value.
+	connection := RecordingConnection new.
+	session := ToolSession on: connection.
+	ref := session handleFor: root.
+	#('inspect.object' 'inspect.fields' 'inspect.id') doWithIndex: [ :op :i |
+		connection queue: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": ' , ref printString , '}}' ].
+	session run.
+	control close.
+	replies := connection sentObjects.
+	self assert: 3 equals: replies size.
+	replies doWithIndex: [ :reply :i |
+		self assert: i equals: (reply at: 'id').
+		self assert: 'notReadable' equals: ((reply at: 'error') at: 'tag').
+		self assert: 'OwnershipError' equals: ((reply at: 'error') at: 'reason') ].
+	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'statementSecret' ]).
+	#('inspect.elements') doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
 		self assert: i equals: (reply at: 'id').
 		self assert: 'unavailable' equals: ((reply at: 'error') at: 'tag').
 		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
+	cancelReply := self replyTo: '{"id": 9, "op": "server.cancelConnection", "args": {"pid": 1}}'.
+	self assert: 'unavailable' equals: ((cancelReply at: 'error') at: 'tag').
+	Processor activeProcess name: 'statementCancelProbe'.
+	self assert: #notFound equals: ((HttpServer on: 0 token: (SessionToken withText: 'probe')) cancelConnection: ConnectionTask activeProcessPid).
 	self assert: #absent equals: StagedConformance current debugger
 ]

@@ -9,9 +9,11 @@ before, validates the value for repeated sharing (BoundaryViolation, ADR-011 E.3
 code-modification epoch and is forbidden inside a transaction (TransactionEffectError). Mutable
 system state is therefore a var class variable or lives behind a service, never in a global.
 bindingAt: answers the binding object of a global — what a compiled method's literal frame holds
-(ADR-021 B.2) — and primRemoveKey: removes a name's entry under at:put:'s publication protocol with
-the epoch advanced, leaving the binding object its value for the code that holds it (§28.6.6;
-ADR-021 C.3, slice WS-A11.1; the public removeKey: with its announcement is WS-C8.2's).
+(ADR-021 B.2) — and removeKey: removes a name: primRemoveKey: (slice WS-A11.1) takes the entry out
+under at:put:'s publication protocol with the epoch advanced, leaving the binding object its value
+for the code that holds it (§28.6.6; ADR-021 C.3), and removeKey: (slice WS-C8.2) announces the
+removal — #classRemoved for a class, #globalBound otherwise —, as at:put: announces a binding.
+PackageManager's ClassRemoval unbinds a class through it.
 
 Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
 Array of Package values, one per manifest of the corpus in load order, bound by the image builder
@@ -209,6 +211,27 @@ SystemDictionary >> bindingAt: aSymbol [
 	^ KeyNotFound signalFor: aSymbol
 ]
 
+{ #category : #accessing }
+SystemDictionary >> removeKey: aSymbol [
+	"Remove the global aSymbol (ADR-021 C.3, C.6; §28.3, §28.6.6; slice WS-C8.2): the
+	binding-modification protocol of at:put: run backwards — the table's entry goes under the
+	world stop with the code-modification epoch advanced (primRemoveKey:), and the binding object
+	keeps its value for the compiled code that holds it as a literal, so a removed class stays
+	reachable through its instances and the methods that name it, and is collected only when
+	nothing does. Once removed, the change is announced to SystemChangeNotifier as #classRemoved
+	when the value was a class and as #globalBound otherwise (the global's binding changed: a
+	subscriber reads it again and finds the name unbound). Answers the value that was bound.
+	KeyNotFound for an unbound name; TransactionEffectError inside a transaction, before effect.
+	PackageManager's ClassRemoval is the tools' path, which refuses a class of the kernel's
+	packages or one with subclasses first; this façade, like at:put:, is every remover's."
+	| value |
+	value := self primRemoveKey: aSymbol.
+	SystemChangeNotifier notify: (value isClass
+		ifTrue: [ SystemChange kind: #classRemoved named: aSymbol ]
+		ifFalse: [ SystemChange globalBound: aSymbol ]).
+	^ value
+]
+
 { #category : #private }
 SystemDictionary >> primRemoveKey: aSymbol [
 	"Remove the binding of aSymbol from the table under the publication protocol of at:put:
@@ -216,8 +239,8 @@ SystemDictionary >> primRemoveKey: aSymbol [
 	binding object keeps its value for the compiled code that holds it as a literal (§28.6.6) — a
 	removed class stays reachable through its instances and the methods that name it. Answers the
 	value that was bound. KeyNotFound for an unbound name; TransactionEffectError inside a
-	transaction. The public removeKey: with its #classRemoved announcement is WS-C8.2's
-	(PackageManager)."
+	transaction. The public removeKey: announces the removal (#classRemoved for a class); this
+	primitive façade does not."
 	<primitive: #globalRemove>
 	^ KeyNotFound signalFor: aSymbol
 ]

@@ -17,7 +17,8 @@
 //                                                         newest first; rendered in two groups
 //   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
 //                                        maxDepth, records: [{ kind, class, state, holderPid,
-//                                        holderName, depth, coverage, transaction }] },
+//                                        holderName, depth, coverage, transaction, regionKind,
+//                                        regionId }] },
 //                              scopes: { total, byKind, byState, unsettled, records: [{ kind,
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
@@ -38,8 +39,9 @@
 // A grant lives while the structured operation that lends it runs, and that operation runs in the
 // lending task — for a shared region its manager, the task that created it: a tab whose
 // evaluation lends is busy until the lease has returned, so the lease is watched from another
-// tab, under diagnostics, where a lease over a shared region is listed among the rest (its record
-// does not name the region it covers). The view refreshes on demand ("Refresh") and, when the
+// tab, under diagnostics, where a lease over a shared region is listed among the rest — its record
+// names the region it covers by its domain's kind and its diagnostic id (regionKind, regionId; the
+// id the lifecycle part shows for a kept region, never an address; ADR-021 D.7, slice WS-E8.4). The view refreshes on demand ("Refresh") and, when the
 // checkbox is on, every second while it is shown and the connection is up.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
@@ -73,6 +75,7 @@ const LEASE_COLUMNS = [
   { key: 'depth', title: 'Depth' },
   { key: 'coverage', title: 'Coverage' },
   { key: 'transaction', title: 'Transaction' },
+  { key: 'regionKind', title: 'Region', also: ['regionId'], show: (row) => regionLabel(row.regionKind, row.regionId) },
 ];
 const SCOPE_COLUMNS = [
   { key: 'kind', title: 'Kind' },
@@ -141,6 +144,18 @@ export function formatValue(value) {
     return JSON.stringify(value);
   }
   return String(value);
+}
+
+/**
+ * A lease's region as the Region column shows it (ADR-021 D.7): its domain's kind and its
+ * diagnostic id — "shared 31", "process 12", "image" for region 0 —, nothing for shared storage,
+ * which has no region.
+ */
+export function regionLabel(kind, id) {
+  if (kind === null || kind === undefined || kind === '') {
+    return '';
+  }
+  return id === null || id === undefined ? String(kind) : `${kind} ${id}`;
 }
 
 /** A process as a holder or owner: its pid and, when it has one, its name. */
@@ -727,7 +742,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section('diagnostics', 'Leases', 'diag.grants',
-      'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest: its record does not name the region it covers. A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).');
+      'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest; every lease names the region it covers by its domain\'s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).');
     leasesSection.classList.add('mt-leases');
     this.#leasesCount = this.#line('mt-leases-count');
     this.#leasesHost = document.createElement('div');

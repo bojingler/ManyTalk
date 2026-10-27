@@ -2484,14 +2484,14 @@ impl Interpreter {
             let attached = current
                 .and_then(|current| labels().position(|label| label == current))
                 .map_or(0, |k| k + 1);
-            // ADR-020 A.5: a family member's label, like a layer's, opens with a nested first
-            // chunk (slice WS-F4.1).
+            // ADR-020 A.5: a family member's label opens with a member's first chunk (slice
+            // WS-F4.1; 32 words since slice WS-A11.2, ADR-021 E.4 d), a layer's with a nested one.
             let member = attempt.member.is_some();
             for (k, label) in labels().enumerate().skip(attached) {
-                if k == 0 && !member {
-                    heap.begin_attempt(worker, label);
-                } else {
-                    heap.begin_nested_attempt(worker, label);
+                match (k, member) {
+                    (0, false) => heap.begin_attempt(worker, label),
+                    (0, true) => heap.begin_member_attempt(worker, label),
+                    _ => heap.begin_nested_attempt(worker, label),
                 }
             }
         }

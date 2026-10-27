@@ -122,10 +122,10 @@ pub use scopes::{
     ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
+/// The ledger's locks — the scope slab's above all — try before they block
+/// (`mt_core::sync::lock`; ADR-021 E.4 d as built, slice WS-A11.2).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    mt_core::sync::lock(mutex)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -3,9 +3,10 @@
 //! end of standard input or the page's `server.stop` operation — or the process is ended.
 //!
 //! The server is corpus code; this module only drives it. It opens (or builds) the image,
-//! compiles `WebTools spawnListenerOn: <port> assetsDir: <dir>` as a doit and runs it in a fresh
-//! process: the doit binds the port (port 0 picks a free one; a port that cannot be bound fails
-//! the doit, and the command exits 1) and spawns the **listener actor** (ADR-017 J), answering
+//! compiles `WebTools spawnListenerOn: <port> assetsDir: <dir> sourcesDir: <dir>` as a doit and
+//! runs it in a fresh process: the doit binds the port (port 0 picks a free one; a port that
+//! cannot be bound fails the doit, and the command exits 1) and spawns the **listener actor**
+//! (ADR-017 J) — and, with `--sources-dir`, the **sources writer** actor —, answering
 //! `{ reference. url }`. The command prints `serving <url>` once together with a hint how to
 //! stop, then drives the executor in slices ([`mt_interp::Executor::run_all_until`]) until the
 //! listener actor has terminated.
@@ -50,6 +51,29 @@
 //! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
 //! (or any signal) still ends the process at once; the image on disk is never touched.
 //!
+//! # The sources directory (ADR-021 D.6, D.8; slice WS-E8.4)
+//!
+//! `--sources-dir <dir>` is, like `--assets-dir`, an explicit grant of one directory: the command
+//! canonicalises it (it must exist and be a directory) and the host lets the image write — and
+//! read back — exactly the Tonel files of its package directories, `<Package>/<Class>.class.st`,
+//! `<Package>/<Class>.extension.st` and `<Package>/package.st`, under `mt_net::sources`' rules
+//! ([`crate::host::HostSettings::sources_root`]; the `fileWrite` primitive, an external effect
+//! refused inside a transaction). The doit spawns a `SourcesWriter` actor over the directory,
+//! whose reference every connection task hands its session: after each successful `code.save` and
+//! `code.removeMethod` the session asks it to rewrite the class's files, so that `manytalk build`
+//! and `manytalk verify` from the directory see the browser's edits. Point it at a working copy
+//! of `corpus/`, never at files you do not mean the browser to change.
+//!
+//! # Unhandled errors on the Transcript (ADR-021 D.5)
+//!
+//! Once the listener serves, the host queues every unhandled-exception report — the error of a
+//! callback, a future or a task an evaluation started — instead of printing it on standard
+//! error ([`crate::host::HostSettings::report_to_transcript`]), and between two slices the
+//! command hands the queued reports to the `Transcript` service in a doit of its own
+//! (`Transcript show:`), so they appear in the browser's Transcript tool, where the user is. The
+//! reports still queued when the server stops go to standard error. `run` and `test` keep
+//! standard error.
+//!
 //! # Opening the browser (ADR-021 G.4)
 //!
 //! `--open` launches the platform's default browser on the printed URL (macOS `/usr/bin/open`),
@@ -72,7 +96,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use mt_core::Format;
+use mt_core::{Format, Pid};
 use mt_interp::actors::Undelivered;
 use mt_interp::{Run, Step};
 use mt_ledger::ActorState;
@@ -101,6 +125,9 @@ pub struct ServeArgs {
     /// `--assets-dir DIR`: serve the browser assets from this directory instead of the ones
     /// embedded in the image.
     pub assets_dir: Option<PathBuf>,
+    /// `--sources-dir DIR` (ADR-021 D.6): let the image rewrite the Tonel files of this
+    /// directory's package directories after the browser's edits.
+    pub sources_dir: Option<PathBuf>,
     /// `--open` (ADR-021 G.4): launch the default browser on the printed URL. Off by default; the
     /// URL carries the session token (SECURITY.md), so opening it is opt-in.
     pub open: bool,
@@ -114,6 +141,7 @@ impl Default for ServeArgs {
             image: None,
             port: DEFAULT_PORT,
             assets_dir: None,
+            sources_dir: None,
             open: false,
             runtime: RuntimeOptions::default(),
         }
@@ -242,33 +270,103 @@ fn smalltalk_string(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// The doit that binds the port and spawns the listener actor, answering `{ reference. url }`.
-fn listener_source(port: u16, assets_dir: Option<&Path>) -> Result<String, String> {
-    let dir = match assets_dir {
-        None => "nil".to_string(),
-        Some(dir) => {
-            let text = dir
-                .to_str()
-                .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?;
-            smalltalk_string(text)
-        }
-    };
-    Ok(format!("WebTools spawnListenerOn: {port} assetsDir: {dir}"))
+/// A directory as a Smalltalk string literal, or `nil`.
+fn directory_literal(dir: Option<&Path>) -> Result<String, String> {
+    match dir {
+        None => Ok("nil".to_string()),
+        Some(dir) => dir
+            .to_str()
+            .map(smalltalk_string)
+            .ok_or_else(|| format!("{} is not valid UTF-8", dir.display())),
+    }
+}
+
+/// The doit that binds the port and spawns the listener actor — and, with a sources directory,
+/// the sources writer actor —, answering `{ reference. url }`.
+fn listener_source(
+    port: u16,
+    assets_dir: Option<&Path>,
+    sources_dir: Option<&Path>,
+) -> Result<String, String> {
+    let assets = directory_literal(assets_dir)?;
+    let sources = directory_literal(sources_dir)?;
+    Ok(format!(
+        "WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources}"
+    ))
+}
+
+/// The canonical directory a `flag` grants, which must exist and be a directory.
+fn granted_root(flag: &str, dir: &Path) -> Result<PathBuf, String> {
+    let root = dir
+        .canonicalize()
+        .map_err(|error| format!("cannot use {flag} {}: {error}", dir.display()))?;
+    if !root.is_dir() {
+        return Err(format!(
+            "cannot use {flag} {}: not a directory",
+            dir.display()
+        ));
+    }
+    Ok(root)
 }
 
 /// The canonical assets directory, which must exist and be a directory; the host grants the
 /// image read access to it alone ([`crate::host::HostSettings::file_root`]).
 fn assets_root(dir: &Path) -> Result<PathBuf, String> {
-    let root = dir
-        .canonicalize()
-        .map_err(|error| format!("cannot use --assets-dir {}: {error}", dir.display()))?;
-    if !root.is_dir() {
-        return Err(format!(
-            "cannot use --assets-dir {}: not a directory",
-            dir.display()
-        ));
+    granted_root("--assets-dir", dir)
+}
+
+/// The canonical sources directory (ADR-021 D.6), which must exist and be a directory; the host
+/// grants the image writes of the Tonel files of its package directories and reads of them back
+/// ([`crate::host::HostSettings::sources_root`]).
+fn sources_root(dir: &Path) -> Result<PathBuf, String> {
+    granted_root("--sources-dir", dir)
+}
+
+/// The doit that hands the queued unhandled-error reports to the `Transcript` service (ADR-021
+/// D.5): one `Transcript show:` of their text, which an `Error` cannot turn into a report of its
+/// own.
+fn report_source(text: &str) -> String {
+    format!(
+        "[ Transcript show: {} ] on: Error do: [ :e | e return: nil ]",
+        smalltalk_string(text)
+    )
+}
+
+/// ADR-021 D.5: hands the unhandled-error reports the host queued since the last slice to the
+/// `Transcript` service, in a doit process of its own, and forgets the earlier deliveries that
+/// have settled. A report that cannot be delivered goes to standard error.
+fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
+    deliveries.retain(|pid| {
+        session.forget(*pid);
+        session.sched.slot(*pid).is_some()
+    });
+    let Some(text) = session.reports.pending.borrow_mut().take() else {
+        return;
+    };
+    let spawned = session
+        .compile(&report_source(&text))
+        .map_err(|error| error.to_string())
+        .and_then(|method| {
+            session
+                .spawn_eval(method)
+                .map_err(|error| error.to_string())
+        });
+    match spawned {
+        Ok(pid) => deliveries.push(pid),
+        Err(error) => {
+            eprint!("{text}");
+            eprintln!("manytalk serve: the report above could not reach the Transcript ({error})");
+        }
     }
-    Ok(root)
+}
+
+/// The reports still queued when the server stops go to standard error: no Transcript tool is
+/// left to show them.
+fn flush_reports(session: &Session) {
+    session.settings.report_to_transcript.set(false);
+    if let Some(text) = session.reports.pending.borrow_mut().take() {
+        eprint!("{text}");
+    }
 }
 
 /// Runs the command.
@@ -294,6 +392,7 @@ enum Ended {
 
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
+    let sources_root = args.sources_dir.as_deref().map(sources_root).transpose()?;
     let image = ensure_image(args.image.as_deref(), "serve")?;
     // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
     // and the virtual clock advances only when no service operation is.
@@ -305,8 +404,9 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     session.warn_if_pre_boot("serve");
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
+    *session.settings.sources_root.borrow_mut() = sources_root.clone();
 
-    let source = listener_source(args.port, assets_root.as_deref())?;
+    let source = listener_source(args.port, assets_root.as_deref(), sources_root.as_deref())?;
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the Web-Tools package?)"))?;
@@ -359,8 +459,11 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         );
     }
     let stop = stdin.is_watched().then(watch_stdin);
+    // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript tool.
+    session.settings.report_to_transcript.set(true);
 
     let mut stop_sent = false;
+    let mut deliveries = Vec::new();
     let ended = loop {
         let state = session.interp.ledger.with_actor(listener, |record| {
             (
@@ -409,6 +512,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             Run::Error(error) => break Ended::Failed(format!("fatal interpreter error: {error}")),
             other => break Ended::Failed(format!("the server loop ended: {other:?}")),
         }
+        deliver_reports(&mut session, &mut deliveries);
     };
 
     let code = match ended {
@@ -419,16 +523,19 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
                 .executor()
                 .run_all_until(None, Some(Instant::now() + GRACE));
             session.drain_transcript(Some(Instant::now() + GRACE));
+            flush_reports(&session);
             eprintln!("manytalk serve: stopped");
             ExitCode::SUCCESS
         }
         Ended::Broken => {
+            flush_reports(&session);
             eprintln!(
                 "manytalk serve: the listener actor stopped serving (its serving chain ended)"
             );
             ExitCode::from(1)
         }
         Ended::Failed(report) => {
+            flush_reports(&session);
             eprintln!("manytalk serve: {report}");
             ExitCode::from(1)
         }
@@ -458,16 +565,50 @@ mod tests {
     use crate::host::HostSettings;
 
     #[test]
-    fn the_listener_doit_quotes_the_assets_directory() {
+    fn the_listener_doit_quotes_the_assets_and_sources_directories() {
         assert_eq!(
-            listener_source(8765, None).unwrap(),
-            "WebTools spawnListenerOn: 8765 assetsDir: nil"
+            listener_source(8765, None, None).unwrap(),
+            "WebTools spawnListenerOn: 8765 assetsDir: nil sourcesDir: nil"
         );
         assert_eq!(
-            listener_source(0, Some(Path::new("/tmp/it's web"))).unwrap(),
-            "WebTools spawnListenerOn: 0 assetsDir: '/tmp/it''s web'"
+            listener_source(0, Some(Path::new("/tmp/it's web")), None).unwrap(),
+            "WebTools spawnListenerOn: 0 assetsDir: '/tmp/it''s web' sourcesDir: nil"
+        );
+        assert_eq!(
+            listener_source(0, None, Some(Path::new("/tmp/corpus copy"))).unwrap(),
+            "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/tmp/corpus copy'"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
+    }
+
+    #[test]
+    fn the_reports_reach_the_transcript_in_a_doit_of_their_own() {
+        // ADR-021 D.5: the queued reports are one literal, quotes doubled, shown on the Transcript
+        // in a doit whose own failure is no report.
+        assert_eq!(
+            report_source("Unhandled Error: it's\n  Foo>>bar\n"),
+            "[ Transcript show: 'Unhandled Error: it''s\n  Foo>>bar\n' ] on: Error do: [ :e | e return: nil ]"
+        );
+    }
+
+    #[test]
+    fn the_sources_directory_must_exist() {
+        let dir =
+            std::env::temp_dir().join(format!("manytalk-serve-sources-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(sources_root(&dir).unwrap().is_absolute());
+        let file = dir.join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let error = sources_root(&file).unwrap_err();
+        assert!(
+            error.contains("--sources-dir") && error.contains("not a directory"),
+            "{error}"
+        );
+        assert!(sources_root(&dir.join("absent")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = crate::host::HostSettings::default();
+        assert!(settings.sources_root.borrow().is_none());
+        assert!(!settings.report_to_transcript.get());
     }
 
     #[test]

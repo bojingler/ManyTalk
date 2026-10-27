@@ -1981,8 +1981,8 @@ the `Plain` benchmark within noise (C.1).
   (`failure.rs`: the boundary recipient's body, values copied out, descriptive delivery as
   `TransactionFailure`, `outside_attempt` allocations; `projection.rs`: reads through the
   attempt's view), `mt-interp/src/primitives/exceptions.rs` (L.5; T1.3's `exceptionOuter` arm
-  merges through it), the classes `TransactionFailure` and `TransactionBoundaryError`, `Exception
-  >> resume:`. Slice **X1.1**: export, reconstruction, the reservation and exhaustion (L.3–L.7)
+  merges through it), the classes `TransactionFailure` and `TransactionBoundaryError`, `Exception >>
+  resume:`. Slice **X1.1**: export, reconstruction, the reservation and exhaustion (L.3–L.7)
   over T1.1's boundary, replacing the interim hook bodies.
 - **WS-A9, suspended and shared access.** Owns `mt-authority` (`grants.rs`, `tables.rs`,
   `barrier.rs`'s dispatch, `boundary.rs`, `context.rs`), `mt-ledger` (`leases.rs`: the wake at a
@@ -2333,8 +2333,8 @@ Questions with defaults that need no decision unless a stream raises them:
     stay simple until D.9 measures them.
 
 Corpus choices, marked where they appear and open to the owner's taste without changing the
-design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion
->> control` (J.1), `RuntimeDiagnostics attempts` and its fields (N), `TransactionFailure`'s
+design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion >>
+control` (J.1), `RuntimeDiagnostics attempts` and its fields (N), `TransactionFailure`'s
 accessors (L.6).
 
 ## Owner decisions (2026-10-20)

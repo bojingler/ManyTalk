@@ -105,7 +105,8 @@ pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
 pub use space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, NESTED_CHUNK_WORDS, SPACE_STRIDE,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS,
+    SPACE_STRIDE,
 };
 
 use mt_core::{
@@ -122,8 +123,10 @@ compile_error!(
     "mt-heap's byte-object views assume a little-endian host: byte i of a byte object is bits 8·(i mod 8) of body word i/8, matching the little-endian image format"
 );
 
+/// The heap's shared locks — the chunk table's, the open labels' — try before they block
+/// (`mt_core::sync::lock`; ADR-021 E.4 d as built, slice WS-A11.2).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    mt_core::sync::lock(mutex)
 }
 
 /// Construction parameters of a heap.

@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — every change under a selector of its own on ToolSessionEditFixture, removed again. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -267,11 +267,21 @@ ToolSessionTest >> testStopsTheListener [
 
 { #category : #tests }
 ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
-	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answers
-	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built are no longer
-	among them —; the names the owner cut from 0.1 (D37, question 6) stay unknown."
+	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answered
+	unavailable, not unknownOperation, until its slice landed — the five WS-E8.1 built, the five
+	of the inspector WS-E8.3 built, the two WS-E8.4 built and the five of class and package
+	editing WS-E8.2 built are no longer among them, and inspect.elements, the inspector's paged
+	elements the owner cut from 0.1, is the one left —; the names the owner cut from 0.1 without
+	declaring them (D37, question 6) stay unknown."
 	#('code.save' 'code.removeMethod' 'code.export' 'code.subscribe' 'code.unsubscribe') do: [ :op |
 		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('diag.collections' 'server.cancelConnection') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	self assert: #('inspect.elements') equals: ToolSession unavailableOperations asArray.
 	ToolSession unavailableOperations doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
@@ -544,7 +554,7 @@ ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
 
 { #category : #tests }
 ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
-	"diag.grants lists a grant over a shared region among the rest, read generically as every lease (ADR-019 N, J.9; ADR-018 K): while a scope's child — held at a checkpoint — borrows a registered range of a shared region's object read-only, its lease is listed with its kind, class, state, holder (pid and name), depth and coverage, the holder pid the one SharedRegion >> grants names to the manager; once the scope has joined, no lease of that holder is left. The record does not name the region it covers."
+	"diag.grants lists a grant over a shared region among the rest, read generically as every lease (ADR-019 N, J.9; ADR-018 K): while a scope's child — held at a checkpoint — borrows a registered range of a shared region's object read-only, its lease is listed with its kind, class, state, holder (pid and name), depth and coverage, the holder pid the one SharedRegion >> grants names to the manager, and since slice WS-E8.4 (ADR-021 D.7) the region it covers — regionKind shared, regionId the id the manager's control names, the id lifecycle.regions shows —; once the scope has joined, no lease of that holder is left."
 	| shared counters footprint script var managerView var diagnostics record grant |
 	shared := SharedRegion create.
 	counters := shared allocateDuring: [ Array new: 8 ].
@@ -572,6 +582,8 @@ ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
 	self assert: record notNil.
 	self assert: { 'readOnly'. 'ordinary'. 'active'. grant at: 3. 0. 'range' }
 		equals: { record at: 'kind'. record at: 'class'. record at: 'state'. record at: 'holderPid'. record at: 'depth'. record at: 'coverage' }.
+	self assert: { 'shared'. shared control descriptor regionId } equals: { record at: 'regionKind'. record at: 'regionId' }.
+	self deny: (record includesKey: 'field8').
 	self assert: ((((diagnostics at: 'leases') at: 'byCoverage') at: 'range') >= 1).
 	diagnostics := (self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result'.
 	self deny: (((diagnostics at: 'leases') at: 'records') anySatisfy: [ :each | (each at: 'holderPid') = (grant at: 3) ])
@@ -644,21 +656,23 @@ ToolSessionTest >> testBoundsTheGrantDiagnostics [
 
 { #category : #tests }
 ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
-	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n> (a lease record's seventh is named transaction since WS-E7.1, ADR-020 I.8), a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
+	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n> (a lease record's seventh is named transaction since WS-E7.1, ADR-020 I.8, its eighth and ninth regionKind and regionId since WS-E8.4, ADR-021 D.7), a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
 	| session secret record |
 	session := ToolSession on: connection.
 	secret := OrderedCollection new.
 	secret add: 'contents'.
 	record := session
-		describeRecord: { #allocation. #ordinary. #active. 7. 0. #fresh. 4096. #(#a 1). secret }
+		describeRecord: { #allocation. #ordinary. #active. 7. 0. #fresh. 4096. #process. 31. #(#a 1). secret }
 		named: ToolSession leaseFieldNames.
-	self assert: 9 equals: record size.
+	self assert: 11 equals: record size.
 	self assert: 'allocation' equals: (record at: 'kind').
 	self assert: 7 equals: (record at: 'holderPid').
 	self assert: 'fresh' equals: (record at: 'coverage').
 	self assert: 4096 equals: (record at: 'transaction').
-	self assert: #('a' 1) equals: (record at: 'field8').
-	self assert: '<OrderedCollection>' equals: (record at: 'field9').
+	self assert: 'process' equals: (record at: 'regionKind').
+	self assert: 31 equals: (record at: 'regionId').
+	self assert: #('a' 1) equals: (record at: 'field10').
+	self assert: '<OrderedCollection>' equals: (record at: 'field11').
 	self deny: ((Json render: record) includesSubstring: 'contents')
 ]
 
@@ -1140,6 +1154,149 @@ ToolSessionTest >> testOrdersTheAttemptsAsTheirFamiliesTree [
 	self assert: 'candidate' equals: ((ordered at: 6) at: 'mode')
 ]
 
+{ #category : #tests }
+ToolSessionTest >> testAnswersTheCollectionDiagnostics [
+	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31; slice WS-E8.4): RuntimeDiagnostics collections under its five names — the collections so far, the total and the longest pause in milliseconds, the words the last left live, the root slots it visited —, counts only; a collection run meanwhile is counted, its pause within the total."
+	| before after |
+	before := (self replyTo: '{"id": 1, "op": "diag.collections", "args": {}}') at: 'result'.
+	self assert: #('count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'totalMillis') equals: (self keysOf: before).
+	RuntimeDiagnostics collectGarbage.
+	after := (self replyTo: '{"id": 2, "op": "diag.collections", "args": {}}') at: 'result'.
+	self assert: (after at: 'count') isInteger.
+	self assert: (after at: 'count') > (before at: 'count').
+	self assert: (after at: 'lastLiveWords') > 0.
+	self assert: (after at: 'lastRootsVisited') > 0.
+	self assert: (after at: 'maxMillis') <= (after at: 'totalMillis').
+	self assert: (after at: 'totalMillis') >= (before at: 'totalMillis')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnswersTheLogicalStackOfAFailedEvaluation [
+	"evaluationFailed carries the logical stack at the signal (ADR-021 D.5, the error-report viewer; section 31, section 28.1): frames from the signalling activation outward, each exactly { className, selector, isBlock } — the receiver's class, the method's selector (a block's home method's), whether it is a block; no value, no address —: the division, the doit's block that do: runs (a block of the doit, its receiver nil), do: itself and the doit, and none of the session's own machinery (ToolSession, Compiler's evaluate:)."
+	| error stack frame |
+	error := (self replyTo: '{"id": 1, "op": "eval.evaluate", "args": {"source": "#(7) do: [ :x | x / 0 ]"}}') at: 'error'.
+	self assert: 'evaluationFailed' equals: (error at: 'tag').
+	stack := error at: 'stack'.
+	self assert: stack notEmpty.
+	self assert: stack size <= ToolSession stackLimit.
+	stack do: [ :each |
+		self assert: #('className' 'isBlock' 'selector') equals: (self keysOf: each).
+		self assert: (each at: 'className') isString.
+		self assert: (each at: 'selector') isString.
+		self assert: ((each at: 'isBlock') == true or: [ (each at: 'isBlock') == false ]) ].
+	frame := stack detect: [ :each | (each at: 'className') = 'SmallInteger' and: [ (each at: 'selector') = '/' ] ] ifNone: [ nil ].
+	self assert: frame notNil.
+	self deny: (frame at: 'isBlock').
+	self assert: (stack anySatisfy: [ :each | (each at: 'isBlock') and: [ (each at: 'className') = 'UndefinedObject' ] ]).
+	self assert: (stack anySatisfy: [ :each | (each at: 'selector') = 'do:' and: [ (each at: 'isBlock') not ] ]).
+	self assert: 'UndefinedObject' equals: (stack last at: 'className').
+	self deny: (stack last at: 'isBlock').
+	self deny: (stack anySatisfy: [ :each | (each at: 'className') = 'ToolSession' ]).
+	self deny: (stack anySatisfy: [ :each | (each at: 'selector') = 'evaluate:' ]).
+	self deny: ((Json render: stack) includesSubstring: '7')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testCancelsAnotherConnectionThroughTheListener [
+	"server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4): the session asks the listener actor's reference — here the fixture's — to cancel the connection of pid and answers true; a pid no connection has is notFound; this session's own process is refused with ownConnection before the listener is asked; a missing pid is a badRequest, and without a listener the operation is unavailable."
+	| log listener session replies own |
+	"A connection task names itself before it records its pid; this test's process does the same."
+	Processor activeProcess name: 'toolCancelAsker'.
+	log := SharedStorage size: 3 initial: 0.
+	listener := self fixtureOn: log named: 'listenerStandIn'.
+	session := ToolSession on: connection.
+	session listener: listener.
+	own := session ownPid.
+	self assert: own isInteger.
+	connection queue: '{"id": 1, "op": "server.cancelConnection", "args": {"pid": 4242}}'.
+	connection queue: '{"id": 2, "op": "server.cancelConnection", "args": {"pid": 0}}'.
+	connection queue: '{"id": 3, "op": "server.cancelConnection", "args": {"pid": ', own printString, '}}'.
+	connection queue: '{"id": 4, "op": "server.cancelConnection", "args": {}}'.
+	session run.
+	replies := connection sentObjects.
+	self assert: 4 equals: replies size.
+	self assert: true equals: ((replies at: 1) at: 'result').
+	self assert: 'notFound' equals: (((replies at: 2) at: 'error') at: 'tag').
+	self assert: 'ownConnection' equals: (((replies at: 3) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((replies at: 4) at: 'error') at: 'tag').
+	(listener request: #yourself) value.
+	self assert: 0 equals: (log at: 3).
+	self assert: 'unavailable' equals: (((self replyTo: '{"id": 5, "op": "server.cancelConnection", "args": {"pid": 4242}}') at: 'error') at: 'tag')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
+	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the session asks its sources writer — here a SourcesWriter over RecordingFiles, a plain object; the served one is an actor — after a successful code.save and code.removeMethod: the replies gain written, the class's file named, and the file holds the saved method's chunk and then no longer; a refused save writes nothing; without a writer the replies keep their shapes (testSavesAMethodThroughTheCodeModificationPath)."
+	| files path var session var save var removal var refusal var text |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	[ session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave
+	^ #written' category: 'checks' epoch: nil).
+	connection queue: (self saveRequest: 2 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave ^' category: 'checks' epoch: nil).
+	session step; step.
+	save := (connection sentObjects at: 1) at: 'result'.
+	self assert: #('category' 'epoch' 'selector' 'warnings' 'written') equals: (self keysOf: save).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (save at: 'written').
+	self assert: #() equals: (save at: 'warnings').
+	text := files textAt: path.
+	self assert: (text includesSubstring: 'ToolSessionEditFixture >> toolWrittenSave [').
+	refusal := (connection sentObjects at: 2) at: 'error'.
+	self assert: 'compileFailed' equals: (refusal at: 'tag').
+	self assert: text equals: (files textAt: path).
+	connection queue: '{"id": 3, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolWrittenSave"}}'.
+	session step.
+	removal := (connection sentObjects at: 3) at: 'result'.
+	self assert: #('epoch' 'warnings' 'written') equals: (self keysOf: removal).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (removal at: 'written').
+	self deny: ((files textAt: path) includesSubstring: 'toolWrittenSave').
+	self assert: (files textAt: path) equals: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture) ]
+		ensure: [ self removeSelector: #toolWrittenSave from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReportsAFileNotWrittenAsAWarning [
+	"A file the sources writer cannot write (ADR-021 D.6) is a warning of the save's reply naming it, written empty — never an error: the method is installed and stays."
+	| files var reply |
+	files := RecordingFiles new.
+	files refuse: '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	[ | session |
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolUnwritten ^ #kept' category: 'checks' epoch: nil).
+	session step.
+	reply := (connection sentObjects at: 1) at: 'result'.
+	self assert: #() equals: (reply at: 'written').
+	self assert: 1 equals: (reply at: 'warnings') size.
+	self assert: (((reply at: 'warnings') at: 1) beginsWith: 'Web-Tools/ToolSessionEditFixture.class.st was not written').
+	self assert: #kept equals: ToolSessionEditFixture new toolUnwritten ]
+		ensure: [ self removeSelector: #toolUnwritten from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testExportLeavesOutTheGeneratedMethodAndRendersTheType [
+	"The export's fix (ADR-021 D.1, F.1; slice WS-E8.4): code.export leaves out a class side's generated initializeDeclaredBindings — the boot refuses it in a source (WS-B7.1's Duplicate) — and keeps the hand-written methods; definitionOf: renders #type as Behavior >> instanceShape answers it — bytes, words, immediate; nothing for pointers —, and with the extras a sources directory's file supplies, #variable and #exportDescriber, which ClassDefinitionReader reads back."
+	| text session header definition |
+	text := ((self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ClassSideFormsFixture"}}') at: 'result') at: 'tonel'.
+	self deny: (text includesSubstring: '>> initializeDeclaredBindings [').
+	self assert: (text includesSubstring: 'ClassSideFormsFixture class >> defaultRule [').
+	self assert: (text includesSubstring: '''local Cache := [ Dictionary new ]''').
+	session := ToolSession on: nil.
+	self assert: ((session definitionOf: ByteArray) includesSubstring: '#type : #variableByte').
+	self assert: ((session definitionOf: Float) includesSubstring: '#type : #variableWord').
+	self assert: ((session definitionOf: SmallInteger) includesSubstring: '#type : #immediate').
+	self deny: ((session definitionOf: Array) includesSubstring: '#type').
+	self assert: #pointers equals: Array instanceShape.
+	self assert: #bytes equals: String instanceShape.
+	header := session definitionOf: ToolSessionEditFixture extras: (Dictionary new at: 'type' put: #variable; at: 'exportDescriber' put: #describeForExport; yourself).
+	definition := ClassDefinitionReader read: header.
+	self assert: #variable equals: definition type.
+	self assert: #describeForExport equals: definition exportDescriber.
+	self assert: #variableByte equals: (ClassDefinitionReader read: (session definitionOf: ByteArray extras: (Dictionary new at: 'type' put: #variable; yourself))) type
+]
+
 { #category : #support }
 ToolSessionTest >> saveRequest: id class: aClassName side: aSide source: aSource category: aCategoryOrNil epoch: anEpochOrNil [
 	"The JSON text of a code.save request."
@@ -1374,4 +1531,692 @@ ToolSessionEditFixture >> original [
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 4, "op": "code.export", "args": {"name": "NoSuchClassAnywhere"}}') at: 'error') at: 'tag').
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 5, "op": "code.export", "args": {"package": "Nope-Nothing"}}') at: 'error') at: 'tag').
 	self assert: 'badRequest' equals: (((self replyTo: '{"id": 6, "op": "code.export", "args": {}}') at: 'error') at: 'tag')
+]
+
+{ #category : #support }
+ToolSessionTest >> evaluate: aSource in: aSession [
+	"The result of eval.evaluate of aSource, asked through aSession's connection — the test's connection — in one step."
+	connection queue: (Json render: (Dictionary new
+		at: 'id' put: 1;
+		at: 'op' put: 'eval.evaluate';
+		at: 'args' put: (Dictionary new at: 'source' put: aSource; yourself);
+		yourself)).
+	aSession step.
+	^ connection sentObjects last at: 'result'
+]
+
+{ #category : #support }
+ToolSessionTest >> ask: aSession op: anOperation ref: aRef [
+	"The reply aSession gives to the inspector operation anOperation on aRef, asked through its connection — the test's connection — in one step."
+	connection queue: '{"id": 1, "op": "' , anOperation , '", "args": {"ref": ' , aRef printString , '}}'.
+	aSession step.
+	^ connection sentObjects last
+]
+
+{ #category : #support }
+ToolSessionTest >> foreignAliasKeptBy: aControlHolder [
+	"Another principal's object (section 4.2, 34.1): the retained alias of the root of a unit an actor took — a keeper actor of ToolSessionInspectFixture, spawned here, whose control aControlHolder's first cell receives so that the test can close it — as PrimitiveBarrierTest makes one. A process holds no reference to another process's owned storage outside a borrow (section 7), so an actor's storage stands for another principal's here."
+	| control envelope root |
+	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'toolInspectKeeper').
+	aControlHolder at: 1 put: control.
+	envelope := TransferResult build: [ Array with: #toolInspectSecret with: 42 ].
+	root := envelope root.
+	control reference send: #keep: with: envelope.
+	(control reference request: #yourself) value.
+	^ root
+]
+
+{ #category : #tests }
+ToolSessionTest >> testEvaluationAnswersAHandleForAValueWithState [
+	"eval.evaluate answers, beside printString and className, object — the handle of its value among the session's inspected objects (ADR-021 D.3) — for a value with state, a value or an identity object, and none for an immediate (a SmallInteger, a Character) or for nil, true and false; the same object evaluated again keeps its handle, and a failed evaluation keeps nothing."
+	| session fraction collection first again |
+	session := ToolSession on: connection.
+	#('3 + 4' '$a' 'nil' 'true' 'false') do: [ :source |
+		self deny: ((self evaluate: source in: session) includesKey: 'object') ].
+	fraction := self evaluate: '3/4' in: session.
+	collection := self evaluate: 'OrderedCollection new' in: session.
+	first := self evaluate: 'Transcript' in: session.
+	again := self evaluate: 'Transcript' in: session.
+	self assert: { 'Fraction'. 'OrderedCollection'. 'TranscriptStream' }
+		equals: { fraction at: 'className'. collection at: 'className'. first at: 'className' }.
+	self assert: (fraction at: 'object') isInteger.
+	self assert: (collection at: 'object') > (fraction at: 'object').
+	self assert: (first at: 'object') equals: (again at: 'object').
+	connection queue: '{"id": 9, "op": "eval.evaluate", "args": {"source": "1 / 0"}}'.
+	session step.
+	self assert: 'evaluationFailed' equals: ((connection sentObjects last at: 'error') at: 'tag').
+	self assert: 3 equals: session inspectedObjects size.
+	self assert: (3/4) equals: session inspectedObjects first.
+	self assert: Transcript == session inspectedObjects last
+]
+
+{ #category : #tests }
+ToolSessionTest >> testInspectsAValueWithItsDescriptor [
+	"inspect.object of a value (ADR-021 D.3; section 1.7.1, 2.2): kind value, isValue, the definitive identity hash and the semantic hash — the same for a value (section 1.1) —, not retired, and its class's descriptor: version, fields, equality key and its privileged domain, numeric; inspect.fields answers its fields through instVarAt: — immediates here, so without handles —, each readable."
+	| session ref object descriptor fields |
+	session := ToolSession on: connection.
+	ref := (self evaluate: '3/4' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: #('className' 'descriptor' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: { ref. 'Fraction'. 'value'. true. false. (3/4) printString }
+		equals: { object at: 'ref'. object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
+	self assert: (3/4) hash equals: (object at: 'hash').
+	self assert: (object at: 'hash') equals: (object at: 'identityHash').
+	descriptor := object at: 'descriptor'.
+	self assert: { 1. #('numerator' 'denominator'). #('numerator' 'denominator'). 'numeric' }
+		equals: { descriptor at: 'version'. descriptor at: 'fields'. descriptor at: 'equalityKey'. descriptor at: 'domain' }.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: #('numerator' 'denominator') equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: #('3' '4') equals: (fields collect: [ :each | each at: 'printString' ]).
+	self assert: (fields allSatisfy: [ :each |
+		(each at: 'readable') and: [ (each at: 'className') = 'SmallInteger' and: [ (each includesKey: 'ref') not ] ] ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testInspectsAnIdentityObjectAndNavigatesItsFields [
+	"inspect.object of an identity object (ADR-021 D.3; section 2.2, 28.1): kind identity, not a value, its definitive identity hash, its semantic hash, no descriptor; inspect.fields answers its named instance variables in slot order through instVarAt:, the field with state with a handle of its own — the collection's internal Array —, which inspect.object then describes: the navigation through handles."
+	| session ref object fields array element |
+	session := ToolSession on: connection.
+	ref := (self evaluate: 'OrderedCollection new add: 3; add: 4; yourself' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: #('className' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: { 'OrderedCollection'. 'identity'. false. false. 'an OrderedCollection(3 4)' }
+		equals: { object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
+	self assert: session inspectedObjects last identityHash equals: (object at: 'identityHash').
+	self assert: (object at: 'hash') isInteger.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: #('array' 'firstIndex' 'lastIndex') equals: (fields collect: [ :each | each at: 'name' ]).
+	array := fields first.
+	self assert: { 'Array'. true } equals: { array at: 'className'. array at: 'readable' }.
+	self assert: (array at: 'ref') isInteger.
+	self deny: ((fields at: 2) includesKey: 'ref').
+	self assert: 'SmallInteger' equals: ((fields at: 2) at: 'className').
+	element := (self ask: session op: 'inspect.object' ref: (array at: 'ref')) at: 'result'.
+	self assert: { 'Array'. 'identity'. array at: 'ref' } equals: { element at: 'className'. element at: 'kind'. element at: 'ref' }.
+	self assert: (session inspectedObjects detect: [ :each | each class == Array ]) printString equals: (element at: 'printString').
+	self assert: ((element at: 'printString') includesSubstring: '3 4')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testKindsOfInspectedObjects [
+	"inspect.object's kind (ADR-021 D.3): a class and a metaclass are class; a Future, a SharedRegion and an ActorReference are protocol objects (the protocol classes of ADR-011 C.5), whose state is their protocol's, so they list no named instance variables; a String is a value and an Array an identity object."
+	| session kinds future |
+	session := ToolSession on: connection.
+	kinds := #('Fraction' 'Fraction class' '[ 3 ] future' 'SharedRegion create' 'Transcript service' '''text''' 'Array new: 2') collect: [ :source |
+		| ref |
+		ref := (self evaluate: source in: session) at: 'object'.
+		((self ask: session op: 'inspect.object' ref: ref) at: 'result') at: 'kind' ].
+	self assert: #('class' 'class' 'protocol' 'protocol' 'protocol' 'value' 'identity') equals: kinds.
+	future := (self evaluate: '[ 4 ] future' in: session) at: 'object'.
+	self assert: #() equals: ((self ask: session op: 'inspect.fields' ref: future) at: 'result')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testObservesTheIdOnRequestOnlyAndRefusesAValues [
+	"inspect.id (ADR-021 D.3; section 2.1, 2.5): the numeric object ID is answered on request only — inspect.object never carries it — as IdentityObject >> objectId answers it, the same on a second request; a value has none, and its request is refused before any reservation: refused, reason MessageNotUnderstood, the property objectId."
+	| session collection value object first second refusal |
+	session := ToolSession on: connection.
+	collection := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	value := (self evaluate: '3/4' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: collection) at: 'result'.
+	self deny: (object includesKey: 'id').
+	self deny: (object includesKey: 'objectId').
+	first := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
+	second := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
+	self assert: #('id') equals: (self keysOf: first).
+	self assert: (first at: 'id') isInteger.
+	self assert: (first at: 'id') equals: (second at: 'id').
+	self assert: (session inspectedObjects detect: [ :each | each class == OrderedCollection ]) objectId equals: (first at: 'id').
+	refusal := (self ask: session op: 'inspect.id' ref: value) at: 'error'.
+	self assert: { 'refused'. 'MessageNotUnderstood'. #('objectId') }
+		equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
+	self assert: ((refusal at: 'text') includesSubstring: 'value')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReleasesAHandleWhichAnswersNotFoundAfterwards [
+	"inspect.release (ADR-021 D.3): true, and the object is no longer kept — every operation on its ref answers notFound afterwards, as for a ref this session never handed out —; the released handle is never handed out again, the next object getting a new one; a missing or mistyped ref is a badRequest."
+	| session ref |
+	session := ToolSession on: connection.
+	ref := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	self assert: true equals: ((self ask: session op: 'inspect.release' ref: ref) at: 'result').
+	self deny: (session inspectedHandles includes: ref).
+	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
+		self assert: 'notFound' equals: (((self ask: session op: op ref: ref) at: 'error') at: 'tag').
+		self assert: 'notFound' equals: (((self ask: session op: op ref: 999) at: 'error') at: 'tag') ].
+	self assert: ref + 1 equals: ((self evaluate: 'OrderedCollection new' in: session) at: 'object').
+	self assert: 'badRequest' equals: (((self replyTo: '{"id": 1, "op": "inspect.object", "args": {}}') at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self replyTo: '{"id": 2, "op": "inspect.fields", "args": {"ref": "1"}}') at: 'error') at: 'tag')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheInspectedObjectsAndNeverReusesAHandle [
+	"The inspected objects are bounded (ADR-021 D.3; inspectedObjectsLimit, 64): beyond the bound the least recently handed out is released — its ref answers notFound —; an object handed out again keeps its handle and becomes the most recently handed out, so it outlives those handed out after it; handles count up and are never handed out again; an immediate, nil, true and false get none."
+	| session objects handles later |
+	session := ToolSession on: connection.
+	objects := (1 to: ToolSession inspectedObjectsLimit) asArray collect: [ :i | Array new: i ].
+	handles := objects collect: [ :each | session handleFor: each ].
+	self assert: (1 to: ToolSession inspectedObjectsLimit) asArray equals: handles.
+	self assert: handles first equals: (session handleFor: objects first).
+	self assert: objects first == session inspectedObjects last.
+	later := session handleFor: OrderedCollection new.
+	self assert: ToolSession inspectedObjectsLimit + 1 equals: later.
+	self assert: ToolSession inspectedObjectsLimit equals: session inspectedObjects size.
+	self deny: (session inspectedHandles includes: (handles at: 2)).
+	self assert: (session inspectedHandles includes: handles first).
+	self assert: 'notFound' equals: (((self ask: session op: 'inspect.object' ref: (handles at: 2)) at: 'error') at: 'tag').
+	self assert: 'Array' equals: (((self ask: session op: 'inspect.object' ref: handles first) at: 'result') at: 'className').
+	self assert: { nil. nil. nil. nil } equals: { session handleFor: 42. session handleFor: $x. session handleFor: nil. session handleFor: true }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnotherPrincipalsObjectIsNotReadable [
+	"Section 28.2, 4.2, 34.1 (ADR-021 D.3): every read of the inspector runs under the session task's own authority, so an object it may not read — the retained alias of a unit an actor took (foreignAliasKeptBy:) — answers notReadable { reason OwnershipError, className } for inspect.object, inspect.fields and inspect.id, and none of its contents reaches a reply; a holder the session may read lists it as a field, readable false with printString null, and gives it a handle; diag.owner, a diagnostic that reads no contents, names the owning actor by its reference hash."
+	| controls root var session var holder var fields var held var owner |
+	controls := Array new: 1.
+	root := self foreignAliasKeptBy: controls.
+	[ session := ToolSession on: connection.
+	holder := session handleFor: (ToolSessionInspectFixture holding: root).
+	fields := (self ask: session op: 'inspect.fields' ref: holder) at: 'result'.
+	self assert: #('held' 'count') equals: (fields collect: [ :each | each at: 'name' ]).
+	held := fields first.
+	self assert: { 'Array'. false. nil } equals: { held at: 'className'. held at: 'readable'. held at: 'printString' }.
+	self assert: (held at: 'ref') isInteger.
+	#('inspect.object' 'inspect.fields' 'inspect.id') do: [ :op |
+		| refusal |
+		refusal := (self ask: session op: op ref: (held at: 'ref')) at: 'error'.
+		self assert: { 'notReadable'. 'OwnershipError'. 'Array' }
+			equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'className' }.
+		self assert: ((refusal at: 'text') includesSubstring: 'not readable from this session') ].
+	owner := (self ask: session op: 'diag.owner' ref: (held at: 'ref')) at: 'result'.
+	self assert: { 'actor'. nil. (controls at: 1) reference identityHash. false }
+		equals: { owner at: 'domain'. owner at: 'pid'. owner at: 'actor'. owner at: 'referenceFree' }.
+	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'toolInspectSecret' ]) ]
+		ensure: [ (controls at: 1) close ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testALentObjectIsNotReadableWhileItsBorrowLasts [
+	"Section 4.15, 28.2 (ADR-021 D.3): an object of the session's own task that a scope's child borrows exclusively is not readable from the session while the borrow lasts — notReadable with the reason AccessSuspended, a live grant suspending the access —; diag.owner still names the task's own process as the owner; once the scope has joined, the object is readable again."
+	| session region box footprint ref flag var during var owner after |
+	session := ToolSession on: connection.
+	region := OwnedRegion create.
+	box := region allocateDuring: [ Array with: #toolLent with: 9 ].
+	footprint := region registerSubregionContaining: { box }.
+	ref := session handleFor: box.
+	flag := SharedStorage size: 2 initial: 0.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				Processor activeProcess name: 'toolInspectBorrower'.
+				flag at: 2 put: 1.
+				[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ] ]
+			under: (BorrowRequest exclusive: footprint).
+		self waitUntil: [ (flag at: 2) = 1 ].
+		during := (self ask: session op: 'inspect.object' ref: ref) at: 'error'.
+		owner := (self ask: session op: 'diag.owner' ref: ref) at: 'result'.
+		flag at: 1 put: 1.
+		scope join ].
+	self assert: { 'notReadable'. 'AccessSuspended'. 'Array' }
+		equals: { during at: 'tag'. during at: 'reason'. during at: 'className' }.
+	self assert: { 'process'. (RuntimeDiagnostics ownerOf: box) at: 2 } equals: { owner at: 'domain'. owner at: 'pid' }.
+	after := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: { 'Array'. 'identity' } equals: { after at: 'className'. after at: 'kind' }.
+	self assert: ((after at: 'printString') includesSubstring: '#toolLent')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testASharedRegionsObjectIsReadable [
+	"Section 4.14.5 (ADR-021 D.3): an object of a shared region is readable by every execution holding a reference to it, the session's task among them — here a collection allocated into a SharedRegion another process created —: inspect.object and inspect.fields describe it, every field readable, and diag.owner names the domain shared, without a pid or an actor."
+	| session ref object fields owner |
+	session := ToolSession on: connection.
+	ref := (self evaluate: '[ | shared | shared := SharedRegion create. shared allocateDuring: [ OrderedCollection new add: 1; add: 2; yourself ] ] future value' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: { 'OrderedCollection'. 'identity'. 'an OrderedCollection(1 2)' }
+		equals: { object at: 'className'. object at: 'kind'. object at: 'printString' }.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: 3 equals: fields size.
+	self assert: (fields allSatisfy: [ :each | each at: 'readable' ]).
+	owner := (self ask: session op: 'diag.owner' ref: ref) at: 'result'.
+	self assert: { 'shared'. nil. nil } equals: { owner at: 'domain'. owner at: 'pid'. owner at: 'actor' }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testMarksTheInstancesOfARetiredClass [
+	"inspect.object's retired (ADR-021 C.5, D.3; section 28.6.6): a value class declared at run time (ValueClass named:fields:) and bound to its name, then a second version declared under that name and bound in its place, so the first is retired — its name is bound to another class now. An instance of the first answers retired true, one of the second false, each with its own descriptor: the fields of its version, and nominal domains that differ (section 1.7.2: every declaration receives a fresh nominal domain), which the version does not tell apart. The name is removed again."
+	| name var first var second var session var old var new |
+	name := ('ToolSessionRetired' , (Array new: 1) identityHash printString , 'x') asSymbol.
+	[ first := ValueClass named: name fields: #(#a).
+	Smalltalk at: name put: first.
+	second := ValueClass named: name fields: #(#a #b).
+	Smalltalk at: name put: second.
+	session := ToolSession on: connection.
+	old := (self ask: session op: 'inspect.object' ref: (session handleFor: (first fromFields: #(1)))) at: 'result'.
+	new := (self ask: session op: 'inspect.object' ref: (session handleFor: (second fromFields: #(1 2)))) at: 'result'.
+	self assert: (old at: 'retired').
+	self deny: (new at: 'retired').
+	self assert: { name asString. name asString } equals: { old at: 'className'. new at: 'className' }.
+	self assert: #('a') equals: ((old at: 'descriptor') at: 'fields').
+	self assert: #('a' 'b') equals: ((new at: 'descriptor') at: 'fields').
+	self assert: ((old at: 'descriptor') at: 'domain') isInteger.
+	self deny: ((old at: 'descriptor') at: 'domain') = ((new at: 'descriptor') at: 'domain') ]
+		ensure: [ (Smalltalk includesKey: name) ifTrue: [ Smalltalk primRemoveKey: name ] ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testDiagnosesTheOwnerOfAnInspectedObject [
+	"diag.owner (ADR-021 D.3; section 31): a diagnostic beside the lifecycle answers of inspect.* — RuntimeDiagnostics ownerOf:'s record as { domain, pid, actor, referenceFree }, read generically: an object the session's task allocated is owned by its process (this test's, which runs the session here), a completed value has no owner and is reference-free, a class is runtime metadata; never a worker, a tag or an address."
+	| session own value class ownRecord valueRecord classRecord |
+	session := ToolSession on: connection.
+	own := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	value := (self evaluate: '3/4' in: session) at: 'object'.
+	class := (self evaluate: 'Fraction' in: session) at: 'object'.
+	ownRecord := (self ask: session op: 'diag.owner' ref: own) at: 'result'.
+	valueRecord := (self ask: session op: 'diag.owner' ref: value) at: 'result'.
+	classRecord := (self ask: session op: 'diag.owner' ref: class) at: 'result'.
+	self assert: #('actor' 'domain' 'pid' 'referenceFree') equals: (self keysOf: ownRecord).
+	self assert: { 'process'. (RuntimeDiagnostics ownerOf: (Array new: 1)) at: 2. nil. false }
+		equals: { ownRecord at: 'domain'. ownRecord at: 'pid'. ownRecord at: 'actor'. ownRecord at: 'referenceFree' }.
+	self assert: { 'value'. nil. nil. true }
+		equals: { valueRecord at: 'domain'. valueRecord at: 'pid'. valueRecord at: 'actor'. valueRecord at: 'referenceFree' }.
+	self assert: 'runtime' equals: (classRecord at: 'domain')
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> freshName: aString [
+	"A class or package name no run has used: the prefix with the identity hash of a fresh object (ClassDefinitionTest's), so that every seed of a soak defines its own."
+	^ (aString , (Array new: 1) identityHash printString , 'x') asSymbol
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> header: aName keys: aString [
+	"A Tonel class header naming aName with the further keys aString (', #key : value' each)."
+	^ 'Class { #name : #' , aName , aString , ' }'
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> ask: aSession op: anOperation args: aDictionary [
+	"The reply aSession gives to anOperation with the arguments aDictionary, asked through its connection — the test's connection — in one step (the reply is the last frame: the session pushes events between polls, not in a step)."
+	connection queue: (Json render: (Dictionary new
+		at: 'id' put: 1;
+		at: 'op' put: anOperation;
+		at: 'args' put: aDictionary;
+		yourself)).
+	aSession step.
+	^ connection sentObjects last
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> args: anArray [
+	"A request's arguments from { key. value. key. value ... }."
+	| args |
+	args := Dictionary new.
+	1 to: anArray size by: 2 do: [ :index | args at: (anArray at: index) put: (anArray at: index + 1) ].
+	^ args
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> scratchPackageIn: aSession [
+	"A package defined at run time through aSession's code.definePackage (ADR-021 C.6), under a fresh name and requiring Kernel-Objects; answers its name."
+	| name reply |
+	name := (self freshName: 'E82Package') asString.
+	reply := self ask: aSession op: 'code.definePackage' args: (self args: { 'name'. name. 'requires'. #('Kernel-Objects'). 'comment'. 'A scratch package of ToolSessionTest.' }).
+	self assert: name equals: ((reply at: 'result') at: 'name').
+	^ name
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> define: aHeader in: aPackageName through: aSession [
+	"The class aHeader describes, defined through aSession's code.defineClass into aPackageName, without methods; answers the reply's result."
+	| reply |
+	reply := self ask: aSession op: 'code.defineClass' args: (self args: { 'package'. aPackageName. 'definition'. aHeader. 'comment'. 'Defined by ToolSessionTest.' }).
+	self assert: (reply includesKey: 'result') description: 'not defined: ' , (Json render: reply).
+	^ reply at: 'result'
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> errorOf: aReply [
+	"The error object of a reply, after asserting the reply is one."
+	self assert: (aReply includesKey: 'error') description: 'expected an error, got ' , (Json render: aReply).
+	^ aReply at: 'error'
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
+	"code.classify (ADR-021 D.1, C.4; section 28.6.1; slice WS-E8.2): the dry run of a header edit answers { kind, properties, newVersionPossible, subclasses, text } and changes nothing — the class's own header as code.class renders it is no change, a category of its own ordinary, an instance variable added descriptor-changing with a new version possible, and a header naming another class, sent as an edit of this one, the rename it is: refused (#name) —; a header that does not read is compileFailed at its line and column, a name bound to no class notFound (a new class: code.defineClass defines it), an Extension header refused, a missing definition badRequest."
+	| session package name keys definition var result changing renamed broken |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'E82Classified') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]'.
+	self define: (self header: name keys: keys , ', #category : ''E82''') in: package through: session.
+	definition := ((self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result') at: 'definition'.
+	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. definition. 'package'. package })) at: 'result'.
+	self assert: #('kind' 'newVersionPossible' 'properties' 'subclasses' 'text') equals: (self keysOf: result).
+	self assert: { 'noChange'. #(). #() } equals: { result at: 'kind'. result at: 'properties'. result at: 'subclasses' }.
+	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: keys , ', #category : ''E82-Other'''. 'package'. package })) at: 'result'.
+	self assert: { 'ordinary'. #('category') } equals: { result at: 'kind'. result at: 'properties' }.
+	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82''' })) at: 'result'.
+	self assert: { 'descriptorChanging'. #('instanceVariables'). true. #() } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses' }.
+	self assert: ((changing at: 'text') includesSubstring: 'a new version').
+	renamed := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Renamed') asString keys: keys. 'class'. name })) at: 'result'.
+	self assert: { 'refused'. #('name'). false } equals: { renamed at: 'kind'. renamed at: 'properties'. renamed at: 'newVersionPossible' }.
+	broken := self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. 'Class { #name : #', name, ',
+	#superclass ' })).
+	self assert: 'compileFailed' equals: (broken at: 'tag').
+	self assert: ((broken at: 'line') isInteger and: [ (broken at: 'column') isInteger ]).
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Unbound') asString keys: keys }))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. 'Extension { #name : #', name, ' }' }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.classify' args: Dictionary new)) at: 'tag').
+	self assert: #(#alpha) equals: ((Smalltalk at: name asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #E82 equals: (Smalltalk at: name asSymbol) category
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testDefinesAPackageAndAValueClassWithItsMethods [
+	"code.definePackage and code.defineClass (ADR-021 D.1, C.3, C.6; slice WS-E8.2): a package defined at run time answers { name, epoch } and is listed at once without a class (code.packages, code.classes answering []); a value class defined into it with its methods answers { name, kind, version, epoch, change, package } — value, version 1, classDefined —, its methods installed under their categories, its instances built by its class-side factory and compared by its fields; code.classes lists it, not retired and version 1, and code.class answers its version and kind."
+	| session package var name var reply listed result class point entry described |
+	session := ToolSession on: connection.
+	name := (self freshName: 'E82Package') asString.
+	reply := self ask: session op: 'code.definePackage' args: (self args: { 'name'. name. 'requires'. #('Kernel-Objects'). 'comment'. 'A package of ToolSessionTest.' }).
+	self assert: #('epoch' 'name') equals: (self keysOf: (reply at: 'result')).
+	package := (reply at: 'result') at: 'name'.
+	listed := (self ask: session op: 'code.packages' args: Dictionary new) at: 'result'.
+	self assert: 0 equals: ((self entryNamed: package in: listed) at: 'classes').
+	self assert: #() equals: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
+	name := (self freshName: 'E82Point') asString.
+	reply := self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package.
+		'definition'. self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #category : ''E82'''.
+		'comment'. 'A point of ToolSessionTest.'.
+		'methods'. {
+			self args: { 'side'. 'instance'. 'source'. 'x ^ x'. 'category'. 'accessing' }.
+			self args: { 'side'. 'class'. 'source'. 'x: anX y: aY ^ self fromFields: { anX. aY }'. 'category'. 'instance creation' } } }).
+	result := reply at: 'result'.
+	self assert: #('change' 'epoch' 'kind' 'name' 'package' 'version') equals: (self keysOf: result).
+	self assert: { name. 'value'. 1. 'classDefined'. package } equals: { result at: 'name'. result at: 'kind'. result at: 'version'. result at: 'change'. result at: 'package' }.
+	self assert: (result at: 'epoch') isInteger.
+	class := Smalltalk at: name asSymbol.
+	point := class x: 3 y: 4.
+	self assert: 3 equals: point x.
+	self assert: point equals: (class x: 3 y: 4).
+	self assert: #accessing equals: (class >> #x) category.
+	self assert: 'A point of ToolSessionTest.' equals: class comment.
+	entry := self entryNamed: name in: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
+	self assert: { 'value'. false. 1 } equals: { entry at: 'kind'. entry at: 'retired'. entry at: 'version' }.
+	self deny: (entry includesKey: 'identityHash').
+	described := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { false. 1. package } equals: { described at: 'retired'. described at: 'version'. described at: 'package' }
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
+	"code.defineClass of a bound name without newVersion is the header change in place (ADR-021 C.4; a ClassUpdate; slice WS-E8.2): a category and a comment change apply — change classChanged, the version kept —, the same header answers noChange, and an instance variable added is refused before effect with the classification that decided it ({ kind: descriptorChanging, properties: [instanceVariables], newVersionPossible: true }), the class unchanged; a header change with methods, or naming another package than the class's while its header does not, is a badRequest."
+	| session package name keys var result refusal classification class |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'E82Header') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]'.
+	self define: (self header: name keys: keys , ', #category : ''E82''') in: package through: session.
+	class := Smalltalk at: name asSymbol.
+	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited'''. 'comment'. 'Edited by ToolSessionTest.' })) at: 'result'.
+	self assert: { 'classChanged'. 1. 'identity' } equals: { result at: 'change'. result at: 'version'. result at: 'kind' }.
+	self assert: class == (Smalltalk at: name asSymbol).
+	self assert: #'E82-Edited' equals: class category.
+	self assert: 'Edited by ToolSessionTest.' equals: class comment.
+	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited''' })) at: 'result'.
+	self assert: 'noChange' equals: (result at: 'change').
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82-Edited''' })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: #('instanceVariables') equals: (refusal at: 'properties').
+	classification := refusal at: 'classification'.
+	self assert: { 'descriptorChanging'. #('instanceVariables'). true. #() } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
+	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: class == (Smalltalk at: name asSymbol).
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited'''.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' } } }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Web-Tools'. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited''' }))) at: 'tag')
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
+	"code.defineClass with newVersion (ADR-021 C.5, D.1, D.9; section 28.6.2, 28.6.6, 1.10; slice WS-E8.2): a value class whose #fields change gets a new version — change classVersioned, version 2 —, its method recompiled from its source; the old class is retired, its instances keeping their class, fields and descriptor. code.classes lists both under the name — the bound version 2 first, then version 1 retired with its identityHash —, code.class and code.protocols reach the retired one through that hash, and a save addressed to it is refused (read-only: properties retired); inspect.object marks an old instance retired and tells the two descriptors apart by their nominal domains."
+	| session package name keys old result entries retired described protocols refusal oldView newView |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'E82Money') asString.
+	keys := ', #superclass : #ValueObject, #kind : #value, #category : ''E82'''.
+	self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: keys , ', #fields : [ #amount ]'. 'comment'. 'Money of ToolSessionTest.'.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'amount ^ amount'. 'category'. 'accessing' } } }).
+	old := (Smalltalk at: name asSymbol) fromFields: #(5).
+	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys , ', #fields : [ #amount, #currency ]'. 'comment'. 'Money of ToolSessionTest, version 2.'. 'newVersion'. true })) at: 'result'.
+	self assert: { 'classVersioned'. 2. 'value'. name } equals: { result at: 'change'. result at: 'version'. result at: 'kind'. result at: 'name' }.
+	self deny: old class == (Smalltalk at: name asSymbol).
+	self assert: 5 equals: old amount.
+	self assert: 7 equals: ((Smalltalk at: name asSymbol) fromFields: #(7 #chf)) amount.
+	entries := ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result') select: [ :each | (each at: 'name') = name ].
+	self assert: 2 equals: entries size.
+	self assert: { false. 2 } equals: { entries first at: 'retired'. entries first at: 'version' }.
+	retired := entries last.
+	self assert: { true. 1. old class identityHash } equals: { retired at: 'retired'. retired at: 'version'. retired at: 'identityHash' }.
+	described := (self ask: session op: 'code.class' args: (self args: { 'name'. name. 'identityHash'. retired at: 'identityHash' })) at: 'result'.
+	self assert: { true. 1 } equals: { described at: 'retired'. described at: 'version' }.
+	self assert: ((described at: 'definition') includesSubstring: '#fields : [ #amount ]').
+	protocols := (self ask: session op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'instance'. 'identityHash'. retired at: 'identityHash' })) at: 'result'.
+	self assert: (((self entryNamed: 'accessing' in: protocols) at: 'selectors') includes: 'amount').
+	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'amount ^ 0'. 'identityHash'. retired at: 'identityHash' })).
+	self assert: { 'refused'. #('retired') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: 5 equals: old amount.
+	oldView := (self ask: session op: 'inspect.object' ref: (session handleFor: old)) at: 'result'.
+	newView := (self ask: session op: 'inspect.object' ref: (session handleFor: ((Smalltalk at: name asSymbol) fromFields: #(1 #chf)))) at: 'result'.
+	self assert: { true. false } equals: { oldView at: 'retired'. newView at: 'retired' }.
+	self assert: #('amount') equals: ((oldView at: 'descriptor') at: 'fields').
+	self assert: #('amount' 'currency') equals: ((newView at: 'descriptor') at: 'fields').
+	self deny: ((oldView at: 'descriptor') at: 'domain') = ((newView at: 'descriptor') at: 'domain')
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
+	"D37 question 12 (ADR-021 C.5; slice WS-E8.2): a class with subclasses gets no new version — code.classify says so (descriptorChanging, newVersionPossible false, the subclasses named), code.defineClass with newVersion is refused naming them as its properties, with the classification —, and code.removeClass refuses the class while a subclass is bound, naming it; nothing changes."
+	| session package parent child classification refusal removal class |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	parent := (self freshName: 'E82Parent') asString.
+	child := (self freshName: 'E82Child') asString.
+	self define: (self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
+	self define: (self header: child keys: ', #superclass : #' , parent) in: package through: session.
+	class := Smalltalk at: parent asSymbol.
+	classification := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' })) at: 'result'.
+	self assert: { 'descriptorChanging'. false. { child } } equals: { classification at: 'kind'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
+	self assert: ((classification at: 'text') includesSubstring: child).
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]'. 'newVersion'. true })).
+	self assert: { 'refused'. { child } } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { child } equals: ((refusal at: 'classification') at: 'subclasses').
+	removal := self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. parent })).
+	self assert: { 'refused'. { child } } equals: { removal at: 'tag'. removal at: 'properties' }.
+	self assert: class == (Smalltalk at: parent asSymbol).
+	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testRefusesClassChangesBeforeEffect [
+	"Every refusal of code.defineClass and code.removeClass comes before any effect (ADR-021 D.2; slice WS-E8.2), on D.1's tags: a class into a kernel package refused (#package), into an unknown package or under an unknown superclass notFound, a method that does not compile compileFailed listing it (no line or column of its own), a protected selector of a value class refused (ProtectedSemanticsError, section 1.10), an Extension header refused, a header that does not read compileFailed at its line and column, a new version of a name bound to no class notFound; a kernel class's removal refused (#package), an unknown one notFound; the badRequests of mistyped arguments. No name is bound by any of them."
+	| session package names var refusal broken |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	names := (1 to: 6) collect: [ :each | (self freshName: 'E82Refused', each printString) asString ].
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Kernel-Objects'. 'definition'. self header: (names at: 1) keys: ', #superclass : #IdentityObject' })).
+	self assert: { 'refused'. #('package') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. (self freshName: 'E82NoPackage') asString. 'definition'. self header: (names at: 1) keys: ', #superclass : #IdentityObject' }))) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: (names at: 2) keys: ', #superclass : #NoSuchClassAnywhere' }))) at: 'tag').
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: (names at: 3) keys: ', #superclass : #IdentityObject'.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'broken ^ bar baz'. 'category'. 'checks' } } })).
+	self assert: { 'compileFailed'. nil. nil } equals: { refusal at: 'tag'. refusal at: 'line'. refusal at: 'column' }.
+	self assert: ((refusal at: 'text') includesSubstring: 'broken').
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: (names at: 4) keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #v ]'.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. '= other ^ true'. 'category'. 'comparing' } } })).
+	self assert: { 'refused'. 'ProtectedSemanticsError'. #('=') } equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. 'Extension { #name : #', (names at: 5), ' }' }))) at: 'tag').
+	broken := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. 'Class { #name : #', (names at: 5), ' #superclass : #IdentityObject }' })).
+	self assert: 'compileFailed' equals: (broken at: 'tag').
+	self assert: ((broken at: 'line') isInteger and: [ (broken at: 'column') isInteger ]).
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: (names at: 6) keys: ', #superclass : #IdentityObject'. 'newVersion'. true }))) at: 'tag').
+	refusal := self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. 'OrderedCollection' })).
+	self assert: { 'refused'. #('package') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. (self freshName: 'E82Unbound') asString }))) at: 'tag').
+	#( #('package' 7) #('newVersion' 'yes') #('methods' 'none') #('comment' 3) ) do: [ :pair |
+		| args |
+		args := self args: { 'package'. package. 'definition'. self header: (names at: 6) keys: ', #superclass : #IdentityObject' }.
+		args at: (pair at: 1) put: (pair at: 2).
+		self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: args)) at: 'tag') ].
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.removeClass' args: Dictionary new)) at: 'tag').
+	self assert: (names noneSatisfy: [ :each | Smalltalk includesKey: each asSymbol ])
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testRemovesAClassWhichStaysListedRetired [
+	"code.removeClass { name } → { epoch } (ADR-021 C.6, D.1; section 28.6.6; slice WS-E8.2): the name unbound, the class retired — still linked, listed by code.classes as retired with its identityHash, an instance of it keeping its class, its methods read-only: a save its name addresses (the class enumeration still finds it) is refused (retired) —; a second removal notFound."
+	| session package name instance removed entry refusal |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'E82Removed') asString.
+	self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
+	instance := (Smalltalk at: name asSymbol) new.
+	removed := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: #('epoch') equals: (self keysOf: removed).
+	self assert: (removed at: 'epoch') isInteger.
+	self deny: (Smalltalk includesKey: name asSymbol).
+	self assert: name equals: instance class name asString.
+	entry := self entryNamed: name in: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
+	self assert: { true. 1. instance class identityHash } equals: { entry at: 'retired'. entry at: 'version'. entry at: 'identityHash' }.
+	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' })).
+	self assert: { 'refused'. #('retired') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self deny: (instance class includesSelector: #alpha).
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }))) at: 'tag')
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testDefinesAndRemovesAPackage [
+	"code.definePackage and code.removePackage (ADR-021 C.6, D.1; slice WS-E8.2): a package defined answers { name, epoch } and is listed; a name already defined, or a requirement no package meets, is refused before effect; a package with a class is refused until the class is removed; removed, the package answers { name, epoch } and is listed no more — code.classes notFound, though its retired class stays linked —; a second removal notFound; the badRequests of mistyped arguments."
+	| session package class refusal removed |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package }))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. (self freshName: 'E82Package') asString. 'requires'. #('No-Such-Package') }))) at: 'tag').
+	class := (self freshName: 'E82Packaged') asString.
+	self define: (self header: class keys: ', #superclass : #IdentityObject') in: package through: session.
+	refusal := self errorOf: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: (Smalltalk includesKey: class asSymbol).
+	self ask: session op: 'code.removeClass' args: (self args: { 'name'. class }).
+	removed := (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })) at: 'result'.
+	self assert: { #('epoch' 'name'). package } equals: { self keysOf: removed. removed at: 'name' }.
+	self assert: (self entryNamed: package in: ((self ask: session op: 'code.packages' args: Dictionary new) at: 'result')) isNil.
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.classes' args: (self args: { 'package'. package }))) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'E82Mistyped'. 'requires'. 'Kernel-Objects' }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: Dictionary new)) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.removePackage' args: Dictionary new)) at: 'tag')
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
+	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.2) the session asks its sources writer — here a SourcesWriter over RecordingFiles, a plain object — after every class and package change: code.definePackage writes the package.st, code.defineClass writes the new class's file whole, a header change rewrites its header in place and a new version the whole file, each reply naming the file under written; code.removeClass and code.removePackage write nothing and warn, naming the file and the directory to delete by hand."
+	| files session package name path var reply text |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	self assert: (files textAt: '/sources/', package, '/package.st') notNil.
+	self assert: ((files textAt: '/sources/', package, '/package.st') includesSubstring: '#requires : [ #''Kernel-Objects'' ]').
+	name := (self freshName: 'E82Written') asString.
+	path := '/sources/', package, '/', name, '.class.st'.
+	reply := (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #v ], #category : ''E82'''.
+		'comment'. 'Written by ToolSessionTest.'.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'v ^ v'. 'category'. 'accessing' } } })) at: 'result'.
+	self assert: { package, '/', name, '.class.st' } equals: (reply at: 'written').
+	text := files textAt: path.
+	self assert: (text beginsWith: '"Written by ToolSessionTest."').
+	self assert: (text includesSubstring: '#fields : [ #v ]').
+	self assert: (text includesSubstring: name, ' >> v [').
+	reply := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #v ], #category : ''E82-Edited''' })) at: 'result'.
+	self assert: { 'classChanged'. { package, '/', name, '.class.st' } } equals: { reply at: 'change'. reply at: 'written' }.
+	self assert: ((files textAt: path) includesSubstring: '#category : ''E82-Edited''').
+	reply := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #v, #w ], #category : ''E82-Edited'''. 'newVersion'. true })) at: 'result'.
+	self assert: { 'classVersioned'. { package, '/', name, '.class.st' } } equals: { reply at: 'change'. reply at: 'written' }.
+	self assert: ((files textAt: path) includesSubstring: '#fields : [ #v, #w ]').
+	self assert: ((files textAt: path) includesSubstring: name, ' >> v [').
+	reply := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { #(). 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
+	self assert: (((reply at: 'warnings') first) beginsWith: package, '/', name, '.class.st was not deleted').
+	reply := (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })) at: 'result'.
+	self assert: { #(). 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
+	self assert: (((reply at: 'warnings') first) beginsWith: package, '/ was not deleted').
+	self assert: (files textAt: path) notNil
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAnswersTheCompilersWarningsForASave [
+	"code.save's warnings (ADR-021 D.1; ADR-013's boundary-capture warnings; slice WS-E8.2): a saved method whose block sent to a boundary operation captures self of an identity class is warned about, worded as eval.evaluate words its warnings ('line L:C: ...'), and installed all the same; a method without such a block has none."
+	| var session var warned var plain |
+	[ session := ToolSession on: connection.
+	warned := (self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolWarned ^ [ self yourself ] future'. 'category'. 'checks' })) at: 'result'.
+	self assert: 1 equals: (warned at: 'warnings') size.
+	self assert: (((warned at: 'warnings') first) beginsWith: 'line 1:').
+	self assert: (((warned at: 'warnings') first) includesSubstring: 'captures self').
+	self assert: (ToolSessionEditFixture includesSelector: #toolWarned).
+	plain := (self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolWarned ^ #plain'. 'category'. 'checks' })) at: 'result'.
+	self assert: #() equals: (plain at: 'warnings') ]
+		ensure: [ self removeSelector: #toolWarned from: ToolSessionEditFixture ]
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testShowsTheGeneratedMethodDerivedAndRefusesToChangeIt [
+	"The class side's initializeDeclaredBindings that a class header's local, dynamic and once declarations generate (ADR-021 F.1) is derived (slice WS-E8.2): code.source answers generated true for it — false for a hand-written method —, and code.save and code.removeMethod of it are refused before effect (properties initializeDeclaredBindings), the generated method kept."
+	| session source refusal removal |
+	session := ToolSession on: connection.
+	source := (self ask: session op: 'code.source' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'selector'. 'initializeDeclaredBindings' })) at: 'result'.
+	self assert: (source at: 'generated').
+	self deny: (((self ask: session op: 'code.source' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'selector'. 'defaultRule' })) at: 'result') at: 'generated').
+	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'source'. 'initializeDeclaredBindings
+	^ self'. 'category'. 'class initialization' })).
+	self assert: { 'refused'. #('initializeDeclaredBindings') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	removal := self errorOf: (self ask: session op: 'code.removeMethod' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'selector'. 'initializeDeclaredBindings' })).
+	self assert: { 'refused'. #('initializeDeclaredBindings') } equals: { removal at: 'tag'. removal at: 'properties' }.
+	self assert: (session isGeneratedMethod: ClassSideFormsFixture class >> #initializeDeclaredBindings)
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testPushesClassAndPackageChangesAsEvents [
+	"The class and package kinds of code.changed (ADR-021 C.7; slice WS-E8.2): a session subscribed receives another session's package definition, class definition, new version, class removal and package removal as { kind, class, side, selector, epoch } — packageDefined, classDefined, classVersioned, classRemoved, packageRemoved, the class or package name under class, side and selector null —, in that order, the epochs never decreasing (a package change advances no code-modification epoch; the class changes do)."
+	| watcher editor package name events |
+	watcher := ToolSession on: connection.
+	connection queue: '{"id": 1, "op": "code.subscribe", "args": {}}'.
+	watcher step.
+	editor := ToolSession on: RecordingConnection new.
+	package := (self freshName: 'E82Evented') asString.
+	name := (self freshName: 'E82EventedClass') asString.
+	{
+		Dictionary new at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'requires'. #('Kernel-Objects') }); yourself.
+		Dictionary new at: 'op' put: 'code.defineClass'; at: 'args' put: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject' }); yourself.
+		Dictionary new at: 'op' put: 'code.defineClass'; at: 'args' put: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]'. 'newVersion'. true }); yourself.
+		Dictionary new at: 'op' put: 'code.removeClass'; at: 'args' put: (self args: { 'name'. name }); yourself.
+		Dictionary new at: 'op' put: 'code.removePackage'; at: 'args' put: (self args: { 'name'. package }); yourself }
+		doWithIndex: [ :request :index |
+			editor connection queue: (Json render: (request at: 'id' put: index; yourself)).
+			editor step ].
+	self assert: (editor connection sentObjects allSatisfy: [ :each | each includesKey: 'result' ]) description: (Json render: editor connection sentObjects).
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	events := ((connection sentObjects select: [ :each | each includesKey: 'event' ]) collect: [ :each | each at: 'data' ])
+		select: [ :each | (each at: 'class') = package or: [ (each at: 'class') = name ] ].
+	self assert: #('packageDefined' 'classDefined' 'classVersioned' 'classRemoved' 'packageRemoved') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: (events allSatisfy: [ :each | (each at: 'side') isNil and: [ (each at: 'selector') isNil ] ]).
+	2 to: events size do: [ :index | self assert: ((events at: index - 1) at: 'epoch') <= ((events at: index) at: 'epoch') ].
+	self assert: ((events at: 2) at: 'epoch') < ((events at: 4) at: 'epoch')
 ]

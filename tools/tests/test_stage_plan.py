@@ -245,17 +245,19 @@ class CommittedStage5PlanTests(unittest.TestCase):
     def test_every_ambiguity_is_settled_or_left_open(self):
         # WS-D5's round 2: each of the 25 entries states whether the slices settled it (the stance
         # the code takes, citing their notes) or what stays open for a later milestone. WS-D6's
-        # round 1 settled the four left open for M6's closed children with ADR-020 R.3's legs;
-        # M7's code-modification protocol remains.
+        # round 1 settled the four left open for M6's closed children with ADR-020 R.3's legs, and
+        # WS-D7.2 the last, F-34.3-187, with M7's declaration route (ADR-021 I): none is open.
         rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
         ambiguous = {r["id"]: r["ambiguity"] for r in rows if "ambiguity" in r}
         self.assertEqual(len(ambiguous), 25)
         for rid, text in ambiguous.items():
             self.assertRegex(text, r"^(Settled|Open)", rid)
         left_open = sorted(rid for rid, text in ambiguous.items() if "Open for M" in text or "Open until M" in text)
-        self.assertEqual(left_open, ["F-34.3-187"])
+        self.assertEqual(left_open, [])
         for rid in ("F-34.3-090", "F-34.3-181", "F-34.3-184", "X-27.6.10-03"):
             self.assertIn("ADR-020 R.3", ambiguous[rid], rid)
+        self.assertIn("ADR-021 I", ambiguous["F-34.3-187"])
+        self.assertIn("testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists", ambiguous["F-34.3-187"])
 
     def test_r_3_4_1_01_links_its_rust_test(self):
         # ADR-019 C.10, Q.1: the row's one test is the Rust harness's, linked by hand; no stage-5

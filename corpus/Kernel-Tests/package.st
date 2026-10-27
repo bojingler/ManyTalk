@@ -128,9 +128,15 @@ PackageTest: Smalltalk packages, the read-only Array of Package values the image
 save, a compile failure, a stale save — after a change through the manager or behind its back —,
 a protected selector, a removal, a request inside a
 transaction refused before effect, two processes' saves scripted so that the second is accepted
-while the first is held inside the manager and never interleave, the package registry, the class
-changes unavailable until WS-C8.2, the changes and replies as values; with the fixtures
-PackageManagerFixture and the value class PackageManagerValueFixture), WriteOnceTest (ADR-019
+while the first is held inside the manager and never interleave, the package registry, the
+changes and replies as values; with the fixtures PackageManagerFixture and the value class
+PackageManagerValueFixture; slice WS-C8.2 adds the class kinds — their change records and epochs,
+two processes' definitions of one name scripted never to interleave, the removal's refusals and
+Smalltalk removeKey:'s announcements — and ClassDefinitionTest's corpus legs: the classifier's
+table row by row and #noChange for every class's own header, an identity, a value, an abstract
+value and an exception class defined through the manager, new versions of a value class and an
+exception class retaining the old class, descriptor, values and schema, and the refusals before
+effect), WriteOnceTest (ADR-019
 K.1; ADR-021 F.1: the once facility binding once, nil bindable, the rule once in the reading
 process, the first store winning under parallel readers and writers, the first store inside a
 transaction published with the commit and a losing transaction retrying onto the winner, the

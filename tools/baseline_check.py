@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""Check that the §34.4 baseline is present and measured on the tree being released (ADR-021 E.1,
+E.3, E.6, J.1 step 5; D37, question 3; slice WS-D7.2). The release gate's step 5.
+
+The section's contract, which P1.1's pass and P1.3's release-candidate pass of
+``crates/mt-conformance/benches/RESULTS.md`` satisfy:
+
+1. **The section** is the *last* level-2 heading whose text contains ``§34.4 baseline``
+   (``## The §34.4 baseline, pass 1 (M7.0 base 4ff745d)``, ``## ManyTalk 0.1: the §34.4
+   baseline``); it runs to the next level-2 heading.
+2. **The commit** it was measured on: one line before the section's first ``###`` heading that
+   starts with ``**Commit:**`` and names the commit, its hash in backticks (``**Commit:**
+   `4ff745d` (the M7.0 base)``); without such a line, the one hex word of 7 to 40 digits inside
+   the heading's parentheses (``(M7.0 base 4ff745d)``). The commit must resolve in the
+   repository, be an ancestor of ``HEAD``, and ``git diff <commit>`` against the working tree
+   must show no change to ``**/*.rs``, ``**/Cargo.*``, ``corpus/`` or ``web/`` — Markdown
+   excluded, since ``RESULTS.md`` itself lies under ``crates/``; otherwise the check says
+   **re-measure** and fails (J.1: a baseline measured on another tree is not this release's).
+3. **The categories**: a table whose header's first cell is ``§34.4 category``, one row per
+   category of E.1, its first cell beginning (case aside, emphasis stripped) with the category's
+   name — ``explicit scheduling overhead``, ``context establishment``, ``ownership checks``,
+   ``transaction tracking``, ``speculative bookkeeping``, ``conflict recovery``, ``fallback
+   progress``, ``result and failure publication``, ``garbage collection``. A row is empty — a
+   failure — when no cell after the first holds more than a dash, or when a cell holds
+   ``PENDING``, ``TODO`` or ``TBD``; the ``fallback progress`` row must say ``not applicable``
+   (Level 0 is disabled, A.2).
+4. **The checks**: a table whose header's first cell is ``check`` with a column ``measured``,
+   with a row for each of the two ratified numbers and the owner's target, found by its first
+   cell — ``10 µs bodies outside a transaction`` (at least 8× on 15 workers, ADR-018 G.5), ``100
+   µs bodies inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one
+   transaction`` (at least 8×, M4 parity, D37 question 3) —, the number being the first ``N.NN×``
+   of its ``measured`` cell. Each is reported as a check; a missing row or a number under its
+   criterion fails.
+
+``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
+``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
+medians of 3), on a quiet machine — total CPU usage (user + sys of the second sample of ``top -l 2
+-n 0 -s 2``) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
+measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
+pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT_MEASURING_LOCK``;
+without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
+16 for the two inside a transaction), each reported as a check against its criterion; a run the
+bench marked (CPU usage of 5 % or more before or after it) is reported as marked.
+``--bench-output FILE`` reads a saved bench output instead of running it.
+
+Usage:
+    tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE]
+                            [--lock FILE] [--quiet-wait S]
+
+Exit codes: 0 the baseline is present, measured on this tree and every check holds; 1 otherwise;
+2 a bad argument. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "crates" / "mt-conformance" / "benches" / "RESULTS.md"
+
+# ADR-021 E.1's nine categories (§34.4), in E.1's order, as the first cell of their row begins.
+CATEGORIES = (
+    "explicit scheduling overhead",
+    "context establishment",
+    "ownership checks",
+    "transaction tracking",
+    "speculative bookkeeping",
+    "conflict recovery",
+    "fallback progress",
+    "result and failure publication",
+    "garbage collection",
+)
+NOT_APPLICABLE = "fallback progress"
+PLACEHOLDERS = re.compile(r"\b(PENDING|TODO|TBD)\b")
+DASH_ONLY = re.compile(r"^[\s\-–—−]*$")
+SECTION = re.compile(r"^## (?!#).*§34\.4 baseline")
+COMMIT_LINE = re.compile(r"^\*\*Commit:?\*\*:?\s*`?([0-9a-fA-F]{7,40})`?(?![0-9a-zA-Z])")
+HEX_WORD = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+SPEED_UP = re.compile(r"(\d+(?:\.\d+)?)\s*[×x]")
+# Where the baseline was measured: a change to these since the commit asks for a re-measure.
+MEASURED_PATHS = (":(glob)**/*.rs", ":(glob)**/Cargo.*", ":(glob)corpus/**", ":(glob)web/**",
+                  ":(exclude,glob)**/*.md")
+BENCH = ("cargo", "bench", "-p", "mt-conformance", "--bench", "family_costs", "--",
+         "--runs", "3", "--only", "scaling")
+BUILD = ("cargo", "build", "--release", "-p", "manytalk")
+QUIET_CPU = 5.0
+
+
+@dataclass(frozen=True)
+class Check:
+    """One of the two ratified numbers or the owner's target (E.3; D37, question 3)."""
+    key: str
+    pattern: re.Pattern
+    criterion: float
+    source: str
+    # The bench's row: the body and the operation of `family_costs --only scaling`.
+    body: str
+    operation: str
+
+    def label(self) -> str:
+        return f"{self.key} (at least {self.criterion:g}× on 15 workers, {self.source})"
+
+
+def _body(text: str) -> re.Pattern:
+    """A first cell naming G.5's bodies, e.g. ``10 µs bodies outside a transaction``; µ and μ
+    and ``us`` alike, not preceded by a digit (``100 µs`` is not ``10 µs``)."""
+    return re.compile(r"(?<![\d.])" + text)
+
+
+CHECKS = (
+    Check("G.5's 10 µs bodies outside a transaction", _body(r"10 us bodies outside a transaction"),
+          8.0, "ADR-018 G.5, ratified", "10 µs", "outside a transaction"),
+    Check("Q.2's 100 µs bodies inside one transaction", _body(r"100 us bodies inside one transaction"),
+          7.0, "ADR-020 Q.2, ratified", "100 µs", "inside, window 16"),
+    Check("the owner's target, 10 µs bodies inside one transaction",
+          _body(r"10 us bodies inside one transaction"), 8.0, "M4 parity, D37 question 3",
+          "10 µs", "inside, window 16"),
+)
+
+
+@dataclass
+class Report:
+    lines: list[str] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+
+    def ok(self, text: str) -> None:
+        self.lines.append(text)
+
+    def fail(self, text: str) -> None:
+        self.lines.append(text)
+        self.failures.append(text)
+
+
+# --- Markdown ---------------------------------------------------------------------------------
+
+def normalise(cell: str) -> str:
+    """A cell's text for matching: emphasis and code marks dropped, µ and μ as ``u``, spaces
+    collapsed, lower case."""
+    text = re.sub(r"[*_`]", "", cell).replace("µ", "u").replace("μ", "u")
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def split_row(line: str) -> list[str]:
+    """The cells of a Markdown table row (``| a | b |``); an escaped ``\\|`` stays in its cell."""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [cell.replace("\\|", "|").strip() for cell in re.split(r"(?<!\\)\|", body)]
+
+
+def tables(lines: list[str]) -> list[tuple[list[str], list[list[str]]]]:
+    """Every table in ``lines``: its header cells and its rows' cells."""
+    found = []
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if (line.startswith("|") and i + 1 < len(lines)
+                and re.match(r"^\|?\s*:?-{3,}", lines[i + 1].strip())):
+            header = split_row(line)
+            rows = []
+            i += 2
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append(split_row(lines[i]))
+                i += 1
+            found.append((header, rows))
+        else:
+            i += 1
+    return found
+
+
+@dataclass
+class Section:
+    heading: str
+    line: int
+    body: list[str]
+
+
+def outside_fences(lines: list[str]) -> list[bool]:
+    """For each line, whether it lies outside a fenced code block (a heading or a table inside
+    one — pasted bench output, say — is not the document's)."""
+    flags, fence = [], None
+    for line in lines:
+        stripped = line.lstrip()
+        marker = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence is None and marker:
+            fence = marker.group(1)[0] * len(marker.group(1))
+            flags.append(False)
+        elif fence is not None:
+            flags.append(False)
+            if stripped.startswith(fence) and not stripped[len(fence):].strip():
+                fence = None
+        else:
+            flags.append(True)
+    return flags
+
+
+def find_section(text: str) -> Section | None:
+    """The last level-2 section whose heading contains ``§34.4 baseline`` (contract item 1)."""
+    lines = text.splitlines()
+    outside = outside_fences(lines)
+    starts = [i for i, line in enumerate(lines) if outside[i] and SECTION.match(line)]
+    if not starts:
+        return None
+    start = starts[-1]
+    end = next((i for i in range(start + 1, len(lines))
+                if outside[i] and lines[i].startswith("## ")), len(lines))
+    body = [line for line, out in zip(lines[start + 1:end], outside[start + 1:end]) if out]
+    return Section(lines[start], start + 1, body)
+
+
+def section_commit(section: Section) -> tuple[str | None, str]:
+    """The commit the section names (contract item 2) and where it was found, or ``None`` and the
+    reason."""
+    preamble = []
+    for line in section.body:
+        if line.startswith("###"):
+            break
+        preamble.append(line)
+    named = [m.group(1) for m in (COMMIT_LINE.match(line.strip()) for line in preamble) if m]
+    if len(named) > 1:
+        return None, f"the section names {len(named)} commits in **Commit:** lines; one is the contract"
+    if named:
+        return named[0].lower(), "its **Commit:** line"
+    words = [w for group in re.findall(r"\(([^()]*)\)", section.heading) for w in HEX_WORD.findall(group)]
+    if len(words) == 1:
+        return words[0], "its heading"
+    if len(words) > 1:
+        return None, f"the heading names {len(words)} hex words and there is no **Commit:** line"
+    return None, "the section names no commit (a **Commit:** line before its first ###, or a hash in the heading's parentheses)"
+
+
+def check_categories(section: Section, report: Report) -> None:
+    """Contract item 3: every category of E.1 has a row that is not empty."""
+    table = next((rows for header, rows in tables(section.body)
+                  if header and normalise(header[0]) == "§34.4 category"), None)
+    if table is None:
+        report.fail("categories: no table whose first column is \"§34.4 category\"")
+        return
+    for category in CATEGORIES:
+        row = next((r for r in table if normalise(r[0]).startswith(category)), None)
+        if row is None:
+            report.fail(f"category {category}: no row")
+            continue
+        rest = row[1:]
+        placeholder = next((c for c in rest if PLACEHOLDERS.search(c)), None)
+        if placeholder is not None:
+            report.fail(f"category {category}: the row holds a placeholder ({PLACEHOLDERS.search(placeholder).group(1)})")
+        elif all(DASH_ONLY.match(c) for c in rest):
+            report.fail(f"category {category}: the row is empty")
+        elif category == NOT_APPLICABLE:
+            if any("not applicable" in c.lower() for c in rest):
+                report.ok(f"category {category}: not applicable (Level 0 disabled, ADR-021 A.2), as the row says")
+            else:
+                report.fail(f"category {category}: the row does not say \"not applicable\" (ADR-021 E.1)")
+        else:
+            report.ok(f"category {category}: {shorten(' | '.join(c for c in rest if not DASH_ONLY.match(c)))}")
+
+
+def check_recorded(section: Section, report: Report) -> None:
+    """Contract item 4: the two ratified numbers and the owner's target, as the section records
+    them."""
+    table = None
+    for header, rows in tables(section.body):
+        names = [normalise(h) for h in header]
+        if names and names[0] == "check" and "measured" in names:
+            table = (names.index("measured"), rows)
+    if table is None:
+        report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
+        return
+    measured_at, rows = table
+    for check in CHECKS:
+        row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
+        if row is None or measured_at >= len(row):
+            report.fail(f"recorded check {check.label()}: no row")
+            continue
+        match = SPEED_UP.search(row[measured_at])
+        if match is None:
+            report.fail(f"recorded check {check.label()}: no speed-up in \"{row[measured_at]}\"")
+            continue
+        verdict(report, f"recorded check {check.label()}", float(match.group(1)), check)
+
+
+def verdict(report: Report, what: str, value: float, check: Check) -> None:
+    if value >= check.criterion:
+        report.ok(f"{what}: {value:.2f}× passes")
+    else:
+        report.fail(f"{what}: {value:.2f}× is under {check.criterion:g}×")
+
+
+def shorten(text: str, limit: int = 110) -> str:
+    text = re.sub(r"\s+", " ", text)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# --- git ---------------------------------------------------------------------------------------
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def check_commit(section: Section, repo: Path, report: Report) -> None:
+    """Contract item 2: the commit is an ancestor of HEAD with no change since to what the
+    baseline measured."""
+    commit, where = section_commit(section)
+    if commit is None:
+        report.fail(f"commit: {where}")
+        return
+    if git(repo, "rev-parse", "--is-inside-work-tree").returncode != 0:
+        report.fail(f"commit {commit} (from {where}): {repo} is not a git checkout, so the commit cannot be checked")
+        return
+    resolved = git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    if resolved.returncode != 0:
+        report.fail(f"commit {commit} (from {where}) does not resolve in this repository: re-measure")
+        return
+    full = resolved.stdout.strip()
+    if git(repo, "merge-base", "--is-ancestor", full, "HEAD").returncode != 0:
+        report.fail(f"commit {commit} (from {where}) is not an ancestor of HEAD: re-measure")
+        return
+    diff = git(repo, "diff", "--name-only", full, "--", *MEASURED_PATHS)
+    if diff.returncode != 0:
+        report.fail(f"commit {commit}: git diff failed: {diff.stderr.strip()}")
+        return
+    changed = [p for p in diff.stdout.splitlines() if p]
+    if changed:
+        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+        report.fail(f"commit {commit} (from {where}): {len(changed)} file(s) changed since under *.rs, "
+                    f"Cargo.*, corpus/ or web/ ({shown}): re-measure")
+        return
+    report.ok(f"commit {commit} (from {where}): an ancestor of HEAD, nothing measured changed since")
+
+
+# --- the bench ---------------------------------------------------------------------------------
+
+def parse_bench(text: str, report: Report) -> None:
+    """The three checks from ``family_costs --only scaling``'s rows on 15 workers."""
+    rows = []
+    for line in text.splitlines():
+        if line.startswith("|") and not re.match(r"^\|[-:| ]+\|$", line):
+            cells = split_row(line)
+            if len(cells) >= 6:
+                rows.append(cells)
+    for check in CHECKS:
+        row = next((r for r in rows if r[0] == check.body and r[1] == "15"
+                    and r[2].startswith(check.operation)), None)
+        if row is None:
+            report.fail(f"bench check {check.label()}: the bench printed no row for {check.body} on 15 workers, {check.operation}")
+            continue
+        match = SPEED_UP.search(row[5])
+        if match is None:
+            report.fail(f"bench check {check.label()}: no speed-up in \"{row[5]}\"")
+            continue
+        verdict(report, f"bench check {check.label()}", float(match.group(1)), check)
+    for line in text.splitlines():
+        if "marked: CPU usage" in line:
+            report.ok(f"bench: the bench marked the run (CPU usage of 5 % or more before or after it): {shorten(line.strip('_ '), 160)}")
+
+
+def cpu_usage() -> float | None:
+    """Total CPU usage, user + sys of the second sample of ``top -l 2 -n 0 -s 2`` (the owner's
+    reading); ``None`` where top answers nothing usable."""
+    try:
+        out = subprocess.run(["top", "-l", "2", "-n", "0", "-s", "2"], capture_output=True,
+                             text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [line for line in out.splitlines() if "CPU usage" in line]
+    if not lines:
+        return None
+    user = re.search(r"([\d.]+)% user", lines[-1])
+    sys_ = re.search(r"([\d.]+)% sys", lines[-1])
+    if not (user and sys_):
+        return None
+    return float(user.group(1)) + float(sys_.group(1))
+
+
+def take_lock(lock: Path, deadline: float, report: Report) -> bool:
+    """Waits while the measuring lock exists (polling every 2 s), then creates it with this
+    process's pid inside; ``False`` when the deadline passed first."""
+    while time.monotonic() < deadline:
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            time.sleep(2)
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(f"{os.getpid()}\n")
+        report.ok(f"bench: took the measuring lock {lock}")
+        return True
+    return False
+
+
+def release_lock(lock: Path) -> None:
+    try:
+        if lock.read_text().strip() == str(os.getpid()):
+            lock.unlink()
+    except OSError:
+        pass
+
+
+def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) -> str | None:
+    """Rebuilds the release binary and runs the scaling section on a quiet machine under the
+    lock; answers the bench's output, or ``None`` when it could not run."""
+    deadline = time.monotonic() + quiet_wait
+    cpu = None
+    while True:
+        if lock is not None and lock.exists():
+            if time.monotonic() >= deadline:
+                report.fail(f"bench: the measuring lock {lock} stayed held for {quiet_wait:g} s")
+                return None
+            time.sleep(2)
+            continue
+        cpu = cpu_usage()
+        if cpu is not None and cpu < QUIET_CPU:
+            break
+        if time.monotonic() >= deadline:
+            report.fail(f"bench: the machine was not quiet within {quiet_wait:g} s "
+                        f"(CPU usage {cpu if cpu is None else f'{cpu:.1f} %'}; the owner's limit is {QUIET_CPU:g} %)")
+            return None
+    report.ok(f"bench: a quiet machine, CPU usage {cpu:.1f} %")
+    if lock is not None and not take_lock(lock, deadline, report):
+        report.fail(f"bench: could not take the measuring lock {lock} within {quiet_wait:g} s")
+        return None
+    try:
+        build = subprocess.run(BUILD, cwd=repo, capture_output=True, text=True)
+        if build.returncode != 0:
+            report.fail(f"bench: {' '.join(BUILD)} failed: {shorten(build.stderr.strip(), 300)}")
+            return None
+        report.ok("bench: " + " ".join(BENCH))
+        bench = subprocess.run(BENCH, cwd=repo, capture_output=True, text=True)
+        sys.stdout.write(bench.stdout)
+        if bench.returncode != 0:
+            report.fail(f"bench: the bench failed with exit status {bench.returncode}: {shorten(bench.stderr.strip(), 300)}")
+            return None
+        return bench.stdout
+    finally:
+        if lock is not None:
+            release_lock(lock)
+            report.ok(f"bench: released the measuring lock {lock}")
+
+
+# --- main --------------------------------------------------------------------------------------
+
+def check(results: Path, repo: Path, *, bench_text: str | None = None) -> Report:
+    """Contract items 1 to 4 over ``results`` (and the bench's output when given)."""
+    report = Report()
+    try:
+        text = results.read_text(encoding="utf-8")
+    except OSError as error:
+        report.fail(f"cannot read {results}: {error.strerror}")
+        return report
+    section = find_section(text)
+    if section is None:
+        report.fail(f"{results.name} has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)")
+    else:
+        report.ok(f"section: {section.heading} (line {section.line})")
+        check_commit(section, repo, report)
+        check_categories(section, report)
+        check_recorded(section, report)
+    if bench_text is not None:
+        parse_bench(bench_text, report)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Check that the §34.4 baseline section of RESULTS.md is complete and measured on "
+                    "this tree (ADR-021 J.1 step 5, E.1, E.3, E.6).")
+    parser.add_argument("results", nargs="?", default=str(RESULTS), help="RESULTS.md (default: the repository's)")
+    parser.add_argument("--repo", default=str(ROOT), help="the git checkout whose HEAD is checked (default: this one)")
+    parser.add_argument("--with-benches", action="store_true",
+                        help="rerun family_costs --only scaling --runs 3 on a quiet machine under the measuring lock")
+    parser.add_argument("--bench-output", metavar="FILE", help="read a saved bench output instead of running the bench")
+    parser.add_argument("--lock", metavar="FILE", default=os.environ.get("MT_MEASURING_LOCK"),
+                        help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")
+    parser.add_argument("--quiet-wait", metavar="S", type=float, default=1800.0,
+                        help="how long to wait for the lock and a quiet machine (default 1800 s)")
+    args = parser.parse_args(argv)
+    repo = Path(args.repo)
+    bench_text = None
+    pre = Report()
+    if args.bench_output:
+        try:
+            bench_text = Path(args.bench_output).read_text(encoding="utf-8")
+        except OSError as error:
+            print(f"baseline_check: cannot read {args.bench_output}: {error.strerror}", file=sys.stderr)
+            return 2
+    elif args.with_benches:
+        # A TERM (the gate's limit) ends the run through its finally clauses: the lock is released.
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+        bench_text = run_bench(repo, Path(args.lock) if args.lock else None, args.quiet_wait, pre)
+    report = check(Path(args.results), repo, bench_text=bench_text)
+    for line in pre.lines + report.lines:
+        print(f"baseline_check: {line}")
+    failures = pre.failures + report.failures
+    if failures:
+        remeasure = any("re-measure" in f for f in failures)
+        print(f"baseline_check: FAILED: {len(failures)} problem(s)" + ("; re-measure the baseline on this tree" if remeasure else ""))
+        return 1
+    print("baseline_check: the §34.4 baseline is present, measured on this tree, every check holds")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

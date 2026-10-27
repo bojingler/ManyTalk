@@ -637,6 +637,56 @@ pub fn behavior_inst_var_names(
     )
 }
 
+/// `Behavior >> instanceShape` (slice WS-E8.4; ADR-021 D.6's file writes and D.1's export): the
+/// shape of the receiver's instances as far as the runtime records it, as the Symbol a class
+/// header's `#type` names it — `#immediate` for the class of an immediate kind (`SmallInteger`,
+/// `Character`), else by the instances' heap format `#bytes`, `#words`, `#weak` or
+/// `#compiledMethod`, and `#pointers` for instances of named and indexed slots alike: `#normal` and
+/// `#variable` lower to the one format (`mt_boot::heap_format`), and nothing records which of the
+/// two a header declared. A metaclass answers its class side's shape, `#pointers`. An immutable
+/// read of runtime metadata; fails for a receiver that is not a class or metaclass object.
+pub fn behavior_instance_shape(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let Some((format, _)) = rt_int(heap, class, class_object::FORMAT)
+        .ok()
+        .and_then(class_object::decode)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let immediates = heap.classes().immediates();
+    let immediate = interp
+        .class_index_of_class(heap, class)
+        .ok()
+        .is_some_and(|index| {
+            [
+                immediates.small_integer,
+                immediates.character,
+                immediates.small_float,
+            ]
+            .contains(&Some(index))
+        });
+    let name: &[u8] = if immediate {
+        b"immediate"
+    } else {
+        match format {
+            Format::Pointers => b"pointers",
+            Format::Bytes => b"bytes",
+            Format::Words => b"words",
+            Format::Weak => b"weak",
+            Format::CompiledCode => b"compiledMethod",
+        }
+    };
+    ret(interp.intern(heap, process, name)?)
+}
+
 /// `Behavior >> subclasses`: a fresh copy of the published `SUBCLASSES` Array, read once
 /// (ADR-021 L.12, slice A11.1): every publisher of the slot — `publish_new_class`, `classBind` —
 /// installs a fresh, longer Array under the world stop and never writes one in place, so the

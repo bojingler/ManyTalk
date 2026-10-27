@@ -92,7 +92,8 @@ HttpServerTest >> testServesScriptsAndStylesWithoutAToken [
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-browser.js HTTP/1.1')) body equals: WebAssets mtBrowserJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-processes.js HTTP/1.1')) body equals: WebAssets mtProcessesJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-regions.js HTTP/1.1')) body equals: WebAssets mtRegionsJs.
-	self assert: WebAssets paths size equals: 9
+	self assert: (self server routeRequest: (self request: 'GET /web/mt-inspector.js HTTP/1.1')) body equals: WebAssets mtInspectorJs.
+	self assert: WebAssets paths size equals: 10
 ]
 
 { #category : #tests }
@@ -189,16 +190,53 @@ HttpServerTest >> testConnectionTaskServesARequest [
 
 { #category : #tests }
 HttpServerTest >> testConnectionTaskRunsAnUpgradedSession [
+	"The upgraded connection's task writes #session into its control cell and, into the second cell the server's table reads, its own pid as the diagnostics name it (ADR-021 D.5: what server.cancelConnection finds the connection by); here the task body runs in this test's process."
 	| handler control socket task |
+	Processor activeProcess name: 'httpUpgradeProbe'.
 	handler := self handler.
 	handler sessionClass: EchoSession.
-	control := SharedStorage size: 1 initial: #request.
+	control := SharedStorage size: 2 initial: nil.
+	control at: 1 put: #request.
 	socket := MemorySocket on: self upgradeBytes.
 	task := ConnectionTask onSocket: socket handler: handler controlReference: control.
 	task run.
 	self assert: (control at: 1) == #session.
+	self assert: (control at: 2) isInteger.
+	self assert: (control at: 2) equals: ConnectionTask activeProcessPid.
 	self deny: socket isOpen.
 	self assertEchoedOn: socket
+]
+
+{ #category : #tests }
+HttpServerTest >> testCancelsAConnectionThroughTheTable [
+	"server.cancelConnection's listener side (ADR-021 D.5; slice WS-E8.4): cancelConnection: finds the connection whose task recorded the pid in its control cell's second cell and cancels the task through the CancellationCapability the table keeps — the task, parked in a long sleep, settles cancelled at its park (ADR-011 B.4) —, answering #cancelled; a pid no connection of the table has is #notFound and touches nothing. The record is built over a task of the test's own (addConnection:), whose pid the test records as a ConnectionTask records its own: from one snapshot in which the parked task's row names it."
+	| server control task var record var pid var outcome |
+	server := self server.
+	control := SharedStorage size: 2 initial: nil.
+	control at: 1 put: #session.
+	task := Task execute: [
+		Processor activeProcess name: 'httpCancelTarget'.
+		SystemClock sleepMillis: 60000.
+		#notCancelled ].
+	[ record := ServerConnection onHandle: self bogusHandle control: control.
+	record task: task.
+	server addConnection: record.
+	pid := nil.
+	[ pid isNil ] whileTrue: [
+		pid := (RuntimeDiagnostics processes
+			detect: [ :row | (row at: 2) = 'httpCancelTarget' and: [ (row at: 4) == #waiting ] ]
+			ifNone: [ nil ]) ifNotNil: [ :row | row at: 1 ].
+		pid isNil ifTrue: [ Processor yield ] ].
+	control at: 2 put: pid.
+	self assert: pid equals: record pid.
+	self assert: #notFound equals: (server cancelConnection: pid + 1000000).
+	self deny: record isFinished.
+	self assert: #cancelled equals: (server cancelConnection: pid).
+	outcome := record outcome.
+	self assert: outcome isCancelled.
+	server pruneFinished.
+	self assert: 0 equals: server connectionCount ]
+		ensure: [ task cancel ]
 ]
 
 { #category : #tests }

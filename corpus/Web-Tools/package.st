@@ -11,10 +11,23 @@ under their parents' attempts, ADR-020 N), server.stop, and since M7 the editing
 browser for methods (ADR-021 D.1; slice WS-E8.1): code.save through Compiler
 compile:in:classified: and Behavior >> addSelector:withMethod: (the section 28.3 path),
 code.removeMethod, code.export (Tonel text in the corpus's form), and code.subscribe with the
-code.changed events of SystemChangeNotifier's changes; RecordingConnection is its test double,
-ToolSessionActorFixture an actor its tests use, ToolSessionEditFixture and
-ToolSessionValueFixture the classes its editing tests change."
+code.changed events of SystemChangeNotifier's changes, the inspector (ADR-021 D.3; slice
+WS-E8.3): eval.evaluate's object handle, the session's bounded table of inspected objects,
+inspect.object, inspect.fields, inspect.id (the numeric ID on request only), inspect.release and
+the diagnostic diag.owner, every read under the session task's own authority, and since slice
+WS-E8.4 (ADR-021 D.5-D.7) the collector's counters (diag.collections), the lease records'
+regions, the failing evaluation's logical stack, server.cancelConnection (the listener cancels
+another tab's connection task through its table's capability) and, under manytalk serve
+--sources-dir, the SourcesWriter actor, which rewrites the Tonel files of the image's packages
+after every method save and removal through SystemFile's fileWrite, and since slice WS-E8.2
+(ADR-021 D.1, C.3-C.7) the class and package editing: code.classify (a header edit's dry run),
+code.defineClass (a class defined with its methods, a header changed in place, a new version),
+code.removeClass, code.definePackage and code.removePackage, each one PackageManager apply:,
+their files written under --sources-dir; RecordingConnection is its
+test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
+ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
+ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks."
 Package {
 	#name : #'Web-Tools',
-	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'System', #'SUnit', #'Web-Server' ]
+	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Transfer', #'Kernel-Actors', #'System', #'SUnit', #'Web-Server' ]
 }

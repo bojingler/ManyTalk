@@ -8,11 +8,23 @@
 //! over shared regions — ADR-019 J.9 —, `diag.grants` listing that tab's task scope from another
 //! tab), the provisional-attempts view of
 //! ADR-019 N (`diag.attempts` listing a transaction one tab's evaluation holds, from another tab,
-//! and `diag.processes` marking it), sleeps in real time while the
-//! listener waits (ADR-011 notes "WS-K3"), an actor cycle an evaluation leaves parked for good
+//! and `diag.processes` marking it), the browser's method editing (ADR-021 D.1: a save, a stale
+//! save refused, the `code.changed` events), the inspector (ADR-021 D.3: `eval.evaluate`'s handle
+//! and one `inspect.object` round trip, the handle unknown to another tab's session), sleeps in
+//! real time while the listener waits (ADR-011 notes "WS-K3"), an actor cycle an evaluation leaves parked for good
 //! not ending the server under either executor (ADR-011 notes "WS-K4"), and the clean stop of
 //! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
 //! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
+//! Since slice WS-E8.4 (ADR-021 D.5, D.6): `server.cancelConnection` ending another tab's long
+//! evaluation and that tab connecting again, a callback's unhandled error reaching the
+//! Transcript instead of standard error, and `--sources-dir` over a scratch copy of `corpus/` — a
+//! save rewriting the class's file, the export of a class only its file describes exactly read
+//! back through the Rust Tonel reader, writes outside the directory refused, `manytalk build` and
+//! `manytalk verify` from the copy seeing the change. Since slice WS-E8.2 (ADR-021 D.1, D.6,
+//! C.3–C.7): a package and a value class defined, the class's header classified and refused in
+//! place, a new version created and a second class removed over a real socket under
+//! `--sources-dir`, the change events in order, the package's and the class's files read back by
+//! the Rust Tonel reader, and `manytalk build` and `manytalk verify` from the copy passing.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -591,6 +603,7 @@ fn serves_the_assets_from_a_directory() {
         "mt-browser.js",
         "mt-processes.js",
         "mt-regions.js",
+        "mt-inspector.js",
         "style.css",
     ] {
         std::fs::copy(web.join(name), dir.join(name)).unwrap();
@@ -1202,8 +1215,13 @@ fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
 
 /// The number after the first `"epoch":` of a reply.
 fn epoch_in(reply: &str) -> u64 {
+    number_after(reply, "\"epoch\":")
+}
+
+/// The number after the first occurrence of `key` (a JSON key with its colon) in a reply.
+fn number_after(reply: &str, key: &str) -> u64 {
     reply
-        .split("\"epoch\":")
+        .split(key)
         .nth(1)
         .and_then(|rest| {
             rest.chars()
@@ -1212,7 +1230,84 @@ fn epoch_in(reply: &str) -> u64 {
                 .parse()
                 .ok()
         })
-        .unwrap_or_else(|| panic!("no epoch in {reply}"))
+        .unwrap_or_else(|| panic!("no {key} in {reply}"))
+}
+
+/// The inspector over a real socket (ADR-021 D.3; slice WS-E8.3): the module is served,
+/// `eval.evaluate` answers the handle of a value with state under `object`, `inspect.object`
+/// describes the value on the same connection — its kind, class, hashes and descriptor, no object
+/// ID unasked (§2.5) —, and a second connection, a session of its own, keeps nothing under that
+/// handle (`notFound`). The protocol's other operations and refusals are `ToolSessionTest`'s.
+#[test]
+fn the_inspector_describes_an_evaluated_object_over_the_websocket() {
+    let Some(image) = kernel("inspect") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let (status, head, body) = get(port, "/web/mt-inspector.js");
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("Content-Type: text/javascript; charset=utf-8"),
+        "{head}"
+    );
+    assert_eq!(
+        body,
+        std::fs::read(repo_root().join("web/mt-inspector.js")).unwrap()
+    );
+
+    let mut tab = upgrade(port, &token);
+    send_text(
+        &mut tab,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "3/4"}}"#,
+    );
+    let reply = read_text(&mut tab);
+    assert!(reply.contains("\"className\":\"Fraction\""), "{reply}");
+    let handle = number_after(&reply, "\"object\":");
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id": 2, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    let reply = read_text(&mut tab);
+    for field in [
+        "\"id\":2",
+        "\"kind\":\"value\"",
+        "\"className\":\"Fraction\"",
+        "\"isValue\":true",
+        "\"retired\":false",
+        "\"identityHash\":",
+        "\"hash\":",
+        "\"domain\":\"numeric\"",
+        "\"fields\":[\"numerator\",\"denominator\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    assert!(
+        reply.contains(&format!("\"ref\":{handle}")),
+        "the answer names its handle: {reply}"
+    );
+    assert_eq!(
+        reply.matches("\"id\":").count(),
+        1,
+        "no object ID unasked: {reply}"
+    );
+
+    // Another tab is a session of its own: the handle names nothing there.
+    let mut other = upgrade(port, &token);
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 3, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"notFound\""), "{reply}");
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The browser's editing half for methods over real sockets (ADR-021 D.1, C.2, C.7; slice
@@ -1337,4 +1432,737 @@ fn the_browser_saves_a_method_and_refuses_a_stale_save_over_the_websocket() {
         "the token leaked to standard error: {err}"
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// A string field of a JSON object's text (`"key":"value"`, no escapes in the value), or `None`.
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let marker = format!("\"{key}\":\"");
+    let start = text.find(&marker)? + marker.len();
+    Some(text[start..].split('"').next()?.to_string())
+}
+
+/// A non-negative integer field of a JSON object's text (`"key":123`), or `None`.
+fn json_number(text: &str, key: &str) -> Option<u64> {
+    let marker = format!("\"{key}\":");
+    let start = text.find(&marker)? + marker.len();
+    text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+/// The rows of a `diag.processes` reply as `(pid, name, state, waitKind)`: the objects of its
+/// `processes` array, whose values hold no bracket or brace.
+fn process_rows(reply: &str) -> Vec<(u64, Option<String>, String, Option<String>)> {
+    let marker = "\"processes\":[";
+    let start = reply.find(marker).expect("a processes array") + marker.len();
+    let end = start
+        + reply[start..]
+            .find(']')
+            .expect("the end of the processes array");
+    reply[start..end]
+        .split('}')
+        .filter_map(|row| {
+            Some((
+                json_number(row, "pid")?,
+                json_string(row, "name"),
+                json_string(row, "state")?,
+                json_string(row, "waitKind"),
+            ))
+        })
+        .collect()
+}
+
+/// `server.cancelConnection` over real sockets (ADR-021 D.5; slice WS-E8.4): one tab's long
+/// evaluation is cancelled from a second tab, which finds the first tab's connection task under
+/// `diag.processes` — busy evaluating, not waiting for input —, names its pid, and gets `true`;
+/// the first tab's evaluation never answers, its connection closes (the task's `ensure:` closes
+/// the socket), and the tab connects again and evaluates. The second tab's own pid is refused
+/// (`ownConnection`) and a pid no connection has is `notFound`; the server goes on serving.
+#[test]
+fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
+    let Some(image) = kernel("cancel") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut long = upgrade(port, &token);
+    let mut other = upgrade(port, &token);
+    send_text(
+        &mut other,
+        r#"{"id": 1, "op": "lifecycle.self", "args": {}}"#,
+    );
+    let me = json_string(&read_text(&mut other), "name").expect("this tab's connection name");
+    send_text(
+        &mut long,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. [ SystemClock monotonicMillis - t < 60000 ] whileTrue. 'not cancelled'"}}"#,
+    );
+    // The long tab's task, found by its name, busy with the evaluation (no wait, not the read
+    // poll of an idle session), and this tab's own pid.
+    let deadline = Instant::now() + PATIENCE;
+    let (target, own) = loop {
+        send_text(
+            &mut other,
+            r#"{"id": 2, "op": "diag.processes", "args": {}}"#,
+        );
+        let rows = process_rows(&read_text(&mut other));
+        let own = rows
+            .iter()
+            .find(|(_, name, _, _)| name.as_deref() == Some(me.as_str()))
+            .map(|row| row.0);
+        let busy = rows.iter().find(|(_, name, state, wait)| {
+            name.as_deref()
+                .is_some_and(|n| n.starts_with("connection ") && n != me)
+                && (state == "runnable" || state == "running")
+                && wait.is_none()
+        });
+        if let (Some(busy), Some(own)) = (busy, own) {
+            break (busy.0, own);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the long evaluation's task never showed busy: {rows:?}"
+        );
+    };
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 3, "op": "server.cancelConnection", "args": {{"pid": {own}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"ownConnection\""), "{reply}");
+    send_text(
+        &mut other,
+        r#"{"id": 4, "op": "server.cancelConnection", "args": {"pid": 987654321}}"#,
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"notFound\""), "{reply}");
+    let cancelled_at = Instant::now();
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 5, "op": "server.cancelConnection", "args": {{"pid": {target}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"id\":5"), "{reply}");
+    assert!(reply.contains("\"result\":true"), "{reply}");
+    // The cancelled tab: no reply, the end of the connection.
+    long.set_read_timeout(Some(PATIENCE)).unwrap();
+    let mut byte = [0u8; 1];
+    match long.read(&mut byte) {
+        Ok(0) | Err(_) => {}
+        Ok(_) => panic!("the cancelled evaluation answered"),
+    }
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(30),
+        "the cancellation took {:?}",
+        cancelled_at.elapsed()
+    );
+    // The tab reconnects, as the page does, and is served.
+    let mut again = upgrade(port, &token);
+    send_text(
+        &mut again,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    assert!(read_text(&mut again).contains("\"printString\":\"7\""));
+    send_text(&mut other, r#"{"id": 6, "op": "session.ping", "args": {}}"#);
+    assert!(read_text(&mut other).contains("\"result\":\"pong\""));
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The error-report viewer's second half (ADR-021 D.5; slice WS-E8.4): under `manytalk serve` a
+/// callback's unhandled error — here the failing callbacks of a `parallelCollect:` an evaluation
+/// started — is reported to the `Transcript` service, so a subscribed tab receives the report,
+/// with the logical stack the runtime prints, as `transcript.output`; standard error does not
+/// carry it (`run` and `test` keep it there).
+#[test]
+fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
+    let Some(image) = kernel("unhandled") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "transcript.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":true"));
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "[ #(1 2) parallelCollect: [ :x | x / 0 ] ] on: Error do: [ :e | e class name ]"}}"#,
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut reply, mut report) = (None, None);
+    while reply.is_none() || report.is_none() {
+        let frame = read_text_by(&mut socket, deadline).unwrap_or_else(|| {
+            panic!("within 20 s: the reply {reply:?}, the unhandled error's report {report:?}")
+        });
+        if frame.contains("\"id\":2") {
+            reply = Some(frame);
+        } else if frame.contains("Unhandled ZeroDivide") {
+            report = Some(frame);
+        }
+    }
+    let reply = reply.unwrap();
+    assert!(reply.contains("CollectionFailure"), "{reply}");
+    let report = report.unwrap();
+    assert!(
+        report.contains("\"event\":\"transcript.output\""),
+        "{report}"
+    );
+    assert!(report.contains("SmallInteger>>/"), "{report}");
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains("Unhandled"),
+        "the report reached standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Copies the directory tree `from` into `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A class the image alone cannot export exactly, for the sources leg below: `#type : #variable`
+/// (no reflection tells it from `#normal`), an export describer (the image keeps none, ADR-016
+/// §4) and class-side forms (whose generated `initializeDeclaredBindings` the boot refuses in a
+/// source).
+const SOURCES_PROBE: &str = "\"A class of serve.rs's sources leg: what only its file can say.\"
+Class {
+\t#name : #SourcesProbe,
+\t#superclass : #IdentityObject,
+\t#type : #variable,
+\t#instVars : [ 'label' ],
+\t#classVars : [ 'local Cache := [ Dictionary new ]', 'dynamic Current', 'once Default := [ #probe ]' ],
+\t#exportDescriber : #describeForExport,
+\t#category : 'Web-Tools'
+}
+
+{ #category : #accessing }
+SourcesProbe class >> cache [
+\t^ Cache
+]
+
+{ #category : #describing }
+SourcesProbe >> describeForExport [
+\t^ 'described'
+]
+
+{ #category : #accessing }
+SourcesProbe >> label [
+\t^ label
+]
+";
+
+/// What the Rust reader keeps of a class file, in a comparable form: the header's fields that
+/// matter here and every method's side, selector, category and source, sorted.
+fn class_reading(path: &Path, text: &str) -> String {
+    let class = mt_syntax::tonel::parse_class(path, text)
+        .unwrap_or_else(|error| panic!("{} does not read: {error}\n{text}", path.display()));
+    let mut methods: Vec<_> = class
+        .methods
+        .iter()
+        .map(|m| {
+            (
+                m.class_side,
+                m.selector.clone(),
+                m.category.clone(),
+                m.source.clone(),
+            )
+        })
+        .collect();
+    methods.sort();
+    format!(
+        "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {methods:?}",
+        class.name,
+        class.superclass,
+        class.shape,
+        class.inst_vars,
+        class.class_vars,
+        class.export_describer,
+        class.export_projection,
+        class.category,
+        class.comment
+    )
+}
+
+/// `manytalk serve --sources-dir` (ADR-021 D.6, D.8; slice WS-E8.4) over a scratch copy of
+/// `corpus/` holding one more class, `SourcesProbe`, that only its file describes exactly: its
+/// `code.export` reads back through the Rust Tonel reader as its file — `#type : #variable`, the
+/// export describer and the forms kept, the generated `initializeDeclaredBindings` left out —; a
+/// save of a new method rewrites the class's file, the method's chunk added after the last one and
+/// every other byte kept, and the reply names the file under `written`; so does a save in a corpus
+/// class (`ToolSessionEditFixture`); a `fileWrite` outside the directory, or of a file that is no
+/// Tonel source, is refused and writes nothing; and once the server has stopped, `manytalk build`
+/// and `manytalk verify` from the copy pass and the built image answers the saved method.
+#[test]
+fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_verify() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-sources-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let copy = dir.join("corpus");
+    copy_tree(&corpus, &copy);
+    let copy = copy.canonicalize().unwrap();
+    let probe = copy.join("Web-Tools/SourcesProbe.class.st");
+    std::fs::write(&probe, SOURCES_PROBE).unwrap();
+    let fixture = copy.join("Web-Tools/ToolSessionEditFixture.class.st");
+    let fixture_text = std::fs::read_to_string(&fixture).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let server = Server::start(&image, &["--sources-dir", copy.to_str().unwrap()]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+
+    // The export under --sources-dir reads back as the file.
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.export", "args": {"name": "SourcesProbe"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    let exported = json_string(&reply.replace("\\\"", "\u{1}"), "tonel")
+        .unwrap_or_else(|| panic!("no tonel in {reply}"))
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace('\u{1}', "\"");
+    assert!(
+        !exported.contains("initializeDeclaredBindings"),
+        "{exported}"
+    );
+    assert_eq!(
+        class_reading(&probe, &exported),
+        class_reading(&probe, SOURCES_PROBE)
+    );
+
+    // A save rewrites the file in place: the new method's chunk after the last one.
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "code.save", "args": {"class": "SourcesProbe", "side": "instance", "source": "servedProbe\n\t^ #saved", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(
+        reply.contains("\"written\":[\"Web-Tools/SourcesProbe.class.st\"]"),
+        "{reply}"
+    );
+    assert!(reply.contains("\"warnings\":[]"), "{reply}");
+    let written = std::fs::read_to_string(&probe).unwrap();
+    assert_eq!(
+        written,
+        format!(
+            "{SOURCES_PROBE}\n{{ #category : #checks }}\nSourcesProbe >> servedProbe [\n\t^ #saved\n]\n"
+        )
+    );
+    let read_back = mt_syntax::tonel::parse_class(&probe, &written).unwrap();
+    assert_eq!(read_back.shape, mt_syntax::tonel::InstanceShape::Variable);
+    assert_eq!(
+        read_back.export_describer.as_deref(),
+        Some("describeForExport")
+    );
+
+    // A corpus class's file, likewise.
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSourcesSave\n\t^ #fromTheBrowser", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(
+        reply.contains("\"written\":[\"Web-Tools/ToolSessionEditFixture.class.st\"]"),
+        "{reply}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&fixture).unwrap(),
+        format!(
+            "{fixture_text}\n{{ #category : #checks }}\nToolSessionEditFixture >> servedSourcesSave [\n\t^ #fromTheBrowser\n]\n"
+        )
+    );
+
+    // Writes outside the directory, or of a file that is no Tonel source, are refused.
+    let outside = dir.join("Outside.class.st");
+    let notes = copy.join("Web-Tools/notes.txt");
+    for path in [&outside, &notes] {
+        send_text(
+            &mut socket,
+            &format!(
+                r#"{{"id": 4, "op": "eval.evaluate", "args": {{"source": "SystemFile write: '{}' contents: 'x'"}}}}"#,
+                path.display()
+            ),
+        );
+        let reply = read_text(&mut socket);
+        assert!(reply.contains("\"tag\":\"evaluationFailed\""), "{reply}");
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+
+    // `manytalk build` and `manytalk verify` from the copy see the change.
+    let rebuilt = dir.join("rebuilt.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            rebuilt.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let verified = manytalk()
+        .args(["verify", copy.to_str().unwrap(), rebuilt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let answered = manytalk()
+        .args([
+            "run",
+            "--image",
+            rebuilt.to_str().unwrap(),
+            "--eval",
+            "{ ToolSessionEditFixture new servedSourcesSave. (SourcesProbe new: 0) servedProbe }",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&answered.stdout).trim(),
+        "#(#fromTheBrowser #saved)",
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The objects of a JSON array reply's array whose objects are flat (no nested object or array),
+/// each as its text: the entries of `code.classes`.
+fn flat_entries(reply: &str) -> Vec<String> {
+    let start = reply.find("\"result\":[").expect("an array result") + "\"result\":[".len();
+    reply[start..]
+        .split('}')
+        .take_while(|entry| !entry.trim_start_matches(',').starts_with(']'))
+        .filter(|entry| entry.contains('{'))
+        .map(|entry| entry.trim_start_matches(',').to_string())
+        .collect()
+}
+
+/// The browser's class and package editing over real sockets under `--sources-dir` (ADR-021 D.1,
+/// D.2, D.6, C.3–C.7; slice WS-E8.2), on a scratch copy of `corpus/`: a watcher subscribed to
+/// `code.changed`; `code.definePackage` writing the package's `package.st`; `code.defineClass`
+/// defining a value class with a method, its file rendered whole; `code.classify` of the header
+/// with a field added — descriptor-changing, a new version possible — and the header change in
+/// place refused with that classification; the new version (`classVersioned`, version 2, a method
+/// of its own) rewriting the file; `code.classes` listing both versions, the first retired; a second
+/// class defined and removed, whose file stays with the warning naming it; the five change events in
+/// order. Every file reads back through the Rust Tonel reader — the class file as the image's own
+/// export reads —, and once the server has stopped `manytalk build` and `manytalk verify` from the
+/// copy pass and the rebuilt image runs the new version.
+#[test]
+fn a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sources_directory() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-classes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let copy = dir.join("corpus");
+    copy_tree(&corpus, &copy);
+    let copy = copy.canonicalize().unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let server = Server::start(&image, &["--sources-dir", copy.to_str().unwrap()]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut editor = upgrade(port, &token);
+    let mut watcher = upgrade(port, &token);
+    send_text(
+        &mut watcher,
+        r#"{"id": 1, "op": "code.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut watcher).contains("\"result\":true"));
+
+    // A package, its package.st written.
+    send_text(
+        &mut editor,
+        r#"{"id": 1, "op": "code.definePackage", "args": {"name": "ServedCheck", "requires": ["Kernel-Objects"], "comment": "A package serve.rs defines."}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"name\":\"ServedCheck\"",
+        "\"epoch\":",
+        "\"written\":[\"ServedCheck/package.st\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let manifest_path = copy.join("ServedCheck/package.st");
+    let manifest = mt_syntax::tonel::parse_package(
+        &manifest_path,
+        &std::fs::read_to_string(&manifest_path).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.name, "ServedCheck");
+    assert_eq!(manifest.requires, vec!["Kernel-Objects".to_string()]);
+    assert_eq!(
+        manifest.comment.as_deref(),
+        Some("A package serve.rs defines.")
+    );
+
+    // A value class with a method, its file written whole.
+    send_text(
+        &mut editor,
+        r#"{"id": 2, "op": "code.defineClass", "args": {"package": "ServedCheck", "definition": "Class { #name : #ServedPoint, #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #category : 'ServedCheck' }", "comment": "A point serve.rs defines.", "methods": [{"side": "instance", "source": "x\n\t^ x", "category": "accessing"}]}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"name\":\"ServedPoint\"",
+        "\"kind\":\"value\"",
+        "\"version\":1",
+        "\"change\":\"classDefined\"",
+        "\"package\":\"ServedCheck\"",
+        "\"written\":[\"ServedCheck/ServedPoint.class.st\"]",
+        "\"warnings\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let point = copy.join("ServedCheck/ServedPoint.class.st");
+    let first =
+        mt_syntax::tonel::parse_class(&point, &std::fs::read_to_string(&point).unwrap()).unwrap();
+    assert_eq!(first.fields, vec!["x".to_string()]);
+    assert_eq!(first.comment.as_deref(), Some("A point serve.rs defines."));
+
+    // A field added: descriptor-changing, never applied in place, a new version possible.
+    let widened = "Class { #name : #ServedPoint, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #category : 'ServedCheck' }";
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 3, "op": "code.classify", "args": {{"definition": "{widened}", "package": "ServedCheck"}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    // The header names no equality key, so every field is in it (§1.7.1): the key changes too.
+    for field in [
+        "\"kind\":\"descriptorChanging\"",
+        "\"properties\":[\"fields\",\"equalityKey\"]",
+        "\"newVersionPossible\":true",
+        "\"subclasses\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 4, "op": "code.defineClass", "args": {{"package": "ServedCheck", "definition": "{widened}", "comment": "A point serve.rs defines."}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"tag\":\"refused\""), "{reply}");
+    assert!(reply.contains("\"classification\":{"), "{reply}");
+
+    // The new version, with a method of its own; the file rewritten.
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 5, "op": "code.defineClass", "args": {{"package": "ServedCheck", "definition": "{widened}", "comment": "A point serve.rs defines, version 2.", "newVersion": true, "methods": [{{"side": "instance", "source": "y\n\t^ y", "category": "accessing"}}]}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"change\":\"classVersioned\"",
+        "\"version\":2",
+        "\"written\":[\"ServedCheck/ServedPoint.class.st\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    send_text(
+        &mut editor,
+        r#"{"id": 6, "op": "code.classes", "args": {"package": "ServedCheck"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    let versions: Vec<String> = flat_entries(&reply)
+        .into_iter()
+        .filter(|entry| entry.contains("\"name\":\"ServedPoint\""))
+        .collect();
+    assert_eq!(versions.len(), 2, "{reply}");
+    assert!(
+        versions
+            .iter()
+            .any(|entry| entry.contains("\"retired\":false") && entry.contains("\"version\":2")),
+        "{reply}"
+    );
+    assert!(
+        versions
+            .iter()
+            .any(|entry| entry.contains("\"retired\":true")
+                && entry.contains("\"version\":1")
+                && entry.contains("\"identityHash\":")),
+        "{reply}"
+    );
+
+    // The file reads as the image's export of the class does.
+    send_text(
+        &mut editor,
+        r#"{"id": 7, "op": "code.export", "args": {"name": "ServedPoint"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    let exported = json_string(&reply.replace("\\\"", "\u{1}"), "tonel")
+        .unwrap_or_else(|| panic!("no tonel in {reply}"))
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace('\u{1}', "\"");
+    let written = std::fs::read_to_string(&point).unwrap();
+    assert_eq!(
+        class_reading(&point, &written),
+        class_reading(&point, &exported)
+    );
+    let second = mt_syntax::tonel::parse_class(&point, &written).unwrap();
+    assert_eq!(second.fields, vec!["x".to_string(), "y".to_string()]);
+    let mut selectors: Vec<&str> = second.methods.iter().map(|m| m.selector.as_str()).collect();
+    selectors.sort_unstable();
+    assert_eq!(selectors, vec!["x", "y"]);
+
+    // A class removed: unbound in the image, its file left with the warning naming it.
+    send_text(
+        &mut editor,
+        r#"{"id": 8, "op": "code.defineClass", "args": {"package": "ServedCheck", "definition": "Class { #name : #ServedGone, #superclass : #IdentityObject, #category : 'ServedCheck' }", "comment": "A class serve.rs removes."}}"#,
+    );
+    assert!(read_text(&mut editor).contains("\"change\":\"classDefined\""));
+    send_text(
+        &mut editor,
+        r#"{"id": 9, "op": "code.removeClass", "args": {"name": "ServedGone"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"written\":[]"), "{reply}");
+    assert!(
+        reply.contains("ServedCheck/ServedGone.class.st was not deleted"),
+        "{reply}"
+    );
+    assert!(copy.join("ServedCheck/ServedGone.class.st").is_file());
+
+    // The watcher saw the five changes, in order.
+    let mut kinds = Vec::new();
+    while kinds.len() < 5 {
+        let event = read_text(&mut watcher);
+        assert!(event.contains("\"event\":\"code.changed\""), "{event}");
+        let name = json_string(&event, "class").unwrap_or_default();
+        if name.starts_with("Served") {
+            kinds.push((json_string(&event, "kind").unwrap(), name));
+        }
+    }
+    assert_eq!(
+        kinds,
+        [
+            ("packageDefined", "ServedCheck"),
+            ("classDefined", "ServedPoint"),
+            ("classVersioned", "ServedPoint"),
+            ("classDefined", "ServedGone"),
+            ("classRemoved", "ServedGone"),
+        ]
+        .map(|(kind, name)| (kind.to_string(), name.to_string()))
+    );
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+
+    // `manytalk build` and `manytalk verify` from the copy see the package and the new version.
+    let rebuilt = dir.join("rebuilt.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            rebuilt.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let verified = manytalk()
+        .args(["verify", copy.to_str().unwrap(), rebuilt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let answered = manytalk()
+        .args([
+            "run",
+            "--image",
+            rebuilt.to_str().unwrap(),
+            "--eval",
+            "{ (ServedPoint fromFields: #(3 4)) y. ServedPoint comment. ServedPoint package }",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&answered.stdout).trim(),
+        "#(4 'A point serve.rs defines, version 2.' #ServedCheck)",
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,17 +1,28 @@
 // <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result's printString in the status line; "Print it"
-// (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do.
-// Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "..." }.
-// Both the result and an evaluationFailed error may carry "warnings": the compiler's
-// boundary-capture warnings (a block sent to future, fork:, parallelCollect: ... that captures a
-// var cell without a snapshot or a process-owned self), shown below the status line.
+// (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do; "Inspect it"
+// (Ctrl/Cmd-I; ADR-021 D.3, D.4) opens the result in the Inspector view.
+// Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "...",
+// "object": n }, object the handle of a result with state among the session's inspected objects
+// (none for a SmallInteger, a Character, nil, true or false). Inspect it dispatches an `mt-inspect`
+// event on the document with { ref, printString, className }, which <mt-inspector> opens, and
+// selects the Inspector view. Both the result and an evaluationFailed error may carry "warnings":
+// the compiler's boundary-capture warnings (a block sent to future, fork:, parallelCollect: ...
+// that captures a var cell without a snapshot or a process-owned self), shown below the status line.
+// The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
+// "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
+// listed under the status line as ClassName>>selector, a block's frame as [] in ClassName>>selector;
+// class and selector only, no values. An evaluation whose connection closes — its task cancelled
+// from another tab's Processes view (server.cancelConnection), or the server stopped — ends with
+// the closing, and the page reconnects.
 
-import { client } from './app.js';
+import { client, selectView } from './app.js';
 
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
   #warnings = null;
+  #stack = null;
 
   connectedCallback() {
     if (this.#textarea === null) {
@@ -59,19 +70,65 @@ class MtWorkspace extends HTMLElement {
     textarea.focus();
   }
 
+  /**
+   * Inspect it: evaluates the selection and opens the result in the Inspector — the `mt-inspect`
+   * event with the result's handle, then the Inspector view; a result without state (an
+   * immediate) has no handle and stays in the status line.
+   */
+  async inspectIt() {
+    const selection = this.selection();
+    if (!selection.text.trim()) {
+      return;
+    }
+    const result = await this.#evaluate(selection.text);
+    if (!result) {
+      return;
+    }
+    if (!Number.isInteger(result.object)) {
+      this.#setStatus(`${result.printString} — no state to inspect`, 'result');
+      return;
+    }
+    this.#setStatus(`${result.printString} — opened in the Inspector`, 'result');
+    document.dispatchEvent(new CustomEvent('mt-inspect', {
+      detail: { ref: result.object, printString: result.printString, className: result.className },
+    }));
+    selectView('inspector');
+  }
+
   async #evaluate(source) {
     this.#setStatus('Evaluating', 'busy');
     this.#setWarnings([]);
+    this.#setStack([]);
     try {
       const result = await client.request('eval.evaluate', { source });
       this.#setStatus('', 'idle');
       this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === 'string' ? result : { printString: String(result) };
     } catch (error) {
-      this.#setStatus(error.message || String(error), 'error');
+      const closed = error && error.tag === 'disconnected';
+      this.#setStatus(closed
+        ? 'The evaluation ended: its connection closed — cancelled from another tab\'s Processes view, or the server stopped. Reconnecting.'
+        : error.message || String(error), 'error');
       this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
+      this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
       return null;
     }
+  }
+
+  /** The frames of the last failed evaluation's logical stack, as the list shows them. */
+  get stack() {
+    return [...this.#stack.children].map((item) => item.textContent);
+  }
+
+  #setStack(frames) {
+    this.#stack.replaceChildren(...frames.map((frame) => {
+      const item = document.createElement('li');
+      const where = `${frame.className ?? '?'}>>${frame.selector ?? '?'}`;
+      item.textContent = frame.isBlock === true ? `[] in ${where}` : where;
+      item.dataset.block = String(frame.isBlock === true);
+      return item;
+    }));
+    this.#stack.hidden = frames.length === 0;
   }
 
   #setWarnings(warnings) {
@@ -99,6 +156,9 @@ class MtWorkspace extends HTMLElement {
     } else if (key === 'p') {
       event.preventDefault();
       this.printIt();
+    } else if (key === 'i') {
+      event.preventDefault();
+      this.inspectIt();
     }
   }
 
@@ -109,6 +169,7 @@ class MtWorkspace extends HTMLElement {
     bar.append(
       this.#button('Do it', 'Evaluate the selection or the current line (Ctrl/Cmd-D)', () => this.doIt()),
       this.#button('Print it', 'Evaluate and insert the result (Ctrl/Cmd-P)', () => this.printIt()),
+      this.#button('Inspect it', 'Evaluate and open the result in the Inspector (Ctrl/Cmd-I)', () => this.inspectIt()),
     );
 
     this.#textarea = document.createElement('textarea');
@@ -129,7 +190,13 @@ class MtWorkspace extends HTMLElement {
     this.#warnings.setAttribute('aria-label', 'Compiler warnings');
     this.#warnings.hidden = true;
 
-    this.append(bar, this.#textarea, this.#status, this.#warnings);
+    this.#stack = document.createElement('ol');
+    this.#stack.className = 'mt-workspace-stack';
+    this.#stack.setAttribute('aria-label', 'Logical stack of the failed evaluation, innermost first');
+    this.#stack.title = 'The logical stack at the signal (§31): the class of each activation\'s receiver and its method\'s selector, innermost first — no values';
+    this.#stack.hidden = true;
+
+    this.append(bar, this.#textarea, this.#status, this.#stack, this.#warnings);
   }
 
   #button(label, title, onClick) {
