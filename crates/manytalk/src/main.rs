@@ -6,24 +6,29 @@
 //! |---|---|
 //! | `build <corpus-dir> -o <image> [--no-sources] [--no-boot] [--salt N] [--id-key N]` | M1 |
 //! | `inspect <image>` / `inspect <corpus-dir>` | M1b / ADR-012 |
-//! | `verify <corpus-dir> <image>` | M1b |
+//! | `verify <corpus-dir> <image> [--fixpoint [--package <name>]]` | M1b; `--fixpoint` M7 (ADR-021 B.4) |
 //! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
-//! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>]` | M1 |
+//! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]` | M1; `--sources-dir` and `--open` M7 (ADR-021 D.6, G.4) |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `convert <dir> [--in-place \| --out <dir>] [--to-classic] [--initialised]` | ADR-012 |
-//! | `lint <corpus-dir> [--fix]` | ADR-012 / ADR-013 |
+//! | `lint <corpus-dir> [--fix]` | ADR-012 / ADR-013; the checks of the sources M7 (ADR-021 C.2, F.6) |
+//! | `version` (also `--version`, `-V`) | M7 (ADR-021 G.2) |
 //! | `pack` | M10 |
 //!
-//! `build` compiles a Tonel corpus with `mt-boot`, runs the in-image boot phase
-//! (`Smalltalk bootstrap`, ADR-009) and writes an `.mtimage`; `inspect` reads
-//! one back; `verify` recompiles the corpus and compares the content hash and the versions
-//! with the image header; `run` loads the image into `mt-interp` with the `mt-values`
-//! adapters ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the
-//! entry point ([`run`]); `serve` starts the image's own web server and prints the URL of the
-//! browser tools ([`serve`], ADR-008); `test` runs the image's SUnit tests ([`mod@test`]);
-//! `convert` and `lint` work on Tonel sources ([`convert`], [`lint`], [`packages`], ADR-012). The
-//! commands of later milestones report that they are not implemented and exit with status 2,
-//! so scripts fail loudly rather than silently.
+//! `build` compiles a Tonel corpus with `mt-boot`, runs the in-image boot phase (`Smalltalk
+//! bootstrap`, ADR-009) and writes an `.mtimage`; `inspect` reads one back; `verify` recompiles the
+//! corpus and compares the content hash and the versions with the image header, and with
+//! `--fixpoint` runs the bootstrap fixpoint, the in-image compiler recompiling every method of the
+//! image ([`fixpoint`], ADR-021 B.4); `run` loads the image — found as [`session::ensure_image`]
+//! resolves it: `--image`, `$MANYTALK_IMAGE`, the working directory's `build/kernel.mtimage`, the
+//! executable's own `kernel.mtimage` (ADR-021 G.1) — into `mt-interp` with the `mt-values` adapters
+//! ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the entry point
+//! ([`run`]); `serve` starts the image's own web server and prints the URL of the browser tools
+//! ([`serve`], ADR-008), with `--sources-dir` grants the browser's changes one directory of Tonel
+//! files to rewrite and with `--open` hands the URL to the default browser; `test` runs the image's
+//! SUnit tests ([`mod@test`]); `convert` and `lint` work on Tonel sources ([`convert`], [`lint`],
+//! [`packages`], ADR-012). The commands of later milestones report that they are not implemented
+//! and exit with status 2, so scripts fail loudly rather than silently.
 //!
 //! Values in a built image are completed and value classes declared by
 //! [`mt_boot::ValuesCompleter`], the [`mt_boot::ValueCompleter`] over `mt_values::Values`
