@@ -607,15 +607,35 @@ impl<'h> ImageView<'h> {
     /// Number of objects in the heap (a walk over every chunk).
     pub fn object_count(&self) -> usize {
         let mut count = 0;
+        self.each_object(|_| count += 1);
+        count
+    }
+
+    /// The completed byte values of the heap (Strings, Symbols, ByteArrays, LargeIntegers and
+    /// the rest) and how many of them have the ASCII kind (`variableByteAscii`, ADR-021 E.4 b):
+    /// a walk over every chunk.
+    pub fn byte_value_counts(&self) -> (usize, usize) {
+        let (mut values, mut ascii) = (0, 0);
+        self.each_object(|oop| {
+            let h0 = self.heap.header0(oop);
+            if h0.completed() && h0.format() == Some(Format::Bytes) {
+                values += 1;
+                ascii += usize::from(h0.ascii());
+            }
+        });
+        (values, ascii)
+    }
+
+    /// Runs `f` over every object of the heap, chunk by chunk in address order.
+    fn each_object(&self, mut f: impl FnMut(Oop)) {
         for chunk in self.heap.chunks() {
             let mut i = chunk.start;
             while i < chunk.top {
                 let oop = Oop::from_address(self.heap.base() + 8 * i as u64);
                 i += self.heap.object_words(oop);
-                count += 1;
+                f(oop);
             }
         }
-        count
     }
 }
 
@@ -802,6 +822,11 @@ pub struct ImageReport {
     pub objects: usize,
     /// Words of the heap segment's objects.
     pub heap_words: usize,
+    /// Completed byte values (Strings, Symbols, ByteArrays, LargeIntegers, …).
+    pub byte_values: usize,
+    /// Those of them with the ASCII kind (`variableByteAscii`, ADR-021 E.4 b): their bytes all
+    /// ASCII, recorded at completion.
+    pub ascii_byte_values: usize,
     /// Persisted roots (the value-domain state is the first; the actor table and the authority
     /// marks follow when the image carries actors, ADR-017 H).
     pub persisted_roots: usize,
@@ -875,6 +900,11 @@ impl fmt::Display for ImageReport {
             f,
             "objects:          {} in {} heap words",
             self.objects, self.heap_words
+        )?;
+        writeln!(
+            f,
+            "byte values:      {} completed, {} of the ASCII kind (ADR-021 E.4 b)",
+            self.byte_values, self.ascii_byte_values
         )?;
         writeln!(
             f,
@@ -982,6 +1012,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         .flat_map(|c| view.class_variable_bindings(*c))
         .collect();
     let globals = view.global_names();
+    let (byte_values, ascii_byte_values) = view.byte_value_counts();
     Ok(ImageReport {
         file_bytes: bytes.len(),
         class_records: heap.classes().len(),
@@ -1005,6 +1036,8 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         globals: globals.len(),
         objects: view.object_count(),
         heap_words: heap.used_words(),
+        byte_values,
+        ascii_byte_values,
         persisted_roots: roots.len(),
         actors: persisted_actors(&view, &roots),
         value_state_bytes,

@@ -1479,3 +1479,73 @@ fn export_projections_and_reference_free_marks_survive_the_image() {
     .unwrap();
     assert!(error.to_string().contains("ExportProjection"), "{error}");
 }
+
+#[test]
+fn literals_of_ascii_bytes_have_the_ascii_kind_through_the_image() {
+    // ADR-021 E.4 b (slice WS-A11.3; ADR-005 notes "runtime layout version 9"): the builder's
+    // completer gives every completed byte value whose bytes are all ASCII — String, Symbol and
+    // ByteArray literals, the Symbols of the names — the ASCII kind and no other value; the kind
+    // comes back with the image, the loader having checked it, and `manytalk inspect` counts it.
+    let texts = (
+        "Texts",
+        "Class { #name : #Texts, #superclass : #IdentityObject }\nTexts >> ascii [ ^ #('plain' #plain #[1 2 127] '' 'a quote''s') ]\nTexts >> other [ ^ #('pr\u{e9}cis' #[200] #'\u{2192}') ]",
+    );
+    let plan = plan_kernel("ascii-kind", &[texts], GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    let loaded = Heap::load(&bytes, 0x5000_0000).unwrap();
+    let heap = &loaded.heap;
+    let view = ImageView::new(heap).unwrap();
+    let class = view.class_named("Texts").unwrap();
+    let elements = |selector: &str| {
+        let method = view.method_at(class, selector).unwrap();
+        view.slots(view.slot(method, method::LITERALS_START).unwrap())
+    };
+    let ascii = elements("ascii");
+    assert_eq!(ascii.len(), 5);
+    for literal in ascii {
+        assert!(heap.is_ascii(literal), "{:?}", view.bytes(literal));
+        assert_eq!(heap.format(literal), Format::Bytes);
+    }
+    let other = elements("other");
+    assert_eq!(other.len(), 3);
+    for literal in other {
+        assert!(!heap.is_ascii(literal) && heap.is_completed(literal));
+    }
+    let name = view.slot(class, class_object::NAME).unwrap();
+    assert!(heap.is_ascii(name), "the class's name Symbol");
+    // Over the whole image: the kind exactly on the completed byte values of ASCII bytes.
+    let (mut values, mut kinds) = (0, 0);
+    for chunk in heap.chunks() {
+        let mut i = chunk.start;
+        while i < chunk.top {
+            let oop = Oop::from_address(heap.base() + 8 * i as u64);
+            i += heap.object_words(oop);
+            let h0 = heap.header0(oop);
+            if h0.format() != Some(Format::Bytes) {
+                continue;
+            }
+            let value = h0.completed() && h0.branch() == Branch::Value;
+            assert_eq!(h0.ascii(), value && heap.bytes(oop).is_ascii(), "{oop:?}");
+            values += usize::from(value);
+            kinds += usize::from(h0.ascii());
+        }
+    }
+    assert!(kinds > 100 && values > kinds, "{kinds} of {values}");
+    let report = inspect_image(&bytes).unwrap();
+    assert_eq!(
+        (report.byte_values, report.ascii_byte_values),
+        (values, kinds)
+    );
+    assert!(
+        report.to_string().contains(&format!(
+            "byte values:      {values} completed, {kinds} of the ASCII kind"
+        )),
+        "{report}"
+    );
+}

@@ -18,6 +18,13 @@ pub enum Branch {
 /// (`Header0::REFERENCE_FREE`, ADR-016 §2) marks a completed value without identity references,
 /// and bit 15 (`Header0::OVERFLOW_LENGTH`) an object whose element count did not fit the 24-bit
 /// SIZE field and is stored in a length word that follows the header.
+///
+/// Bits 8–13 hold the **format kind**: the five formats' own values, and one kind more,
+/// [`Format::BYTES_ASCII_KIND`] (`variableByteAscii`, ADR-021 E.4 b and the ADR-001 amendment of
+/// slice WS-A11.3) — a completed byte value whose bytes are all ASCII, written by completion
+/// alone. [`Header0::format`] reads that kind as `Bytes`, so every reader of the format (the
+/// collector, the image, the barrier, the boundary, equality and hashing) treats it as `Bytes`
+/// without knowing it; [`Header0::ascii`] tells it apart, for `String >> at:` and `size`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Format {
@@ -45,7 +52,14 @@ impl Format {
         Format::Weak,
     ];
 
-    /// The format with this numeric value, or `None`.
+    /// The format kind `variableByteAscii` (ADR-021 E.4 b; the ADR-001 amendment of slice
+    /// WS-A11.3): FORMAT bits 8–13 of a completed byte value whose bytes are all ASCII hold 5,
+    /// the first kind after the five formats. Only completion writes it
+    /// ([`Header0::with_ascii`], from `mt_heap::SharedHeap::complete_value`), never a reader
+    /// (ADR-015 §5.1); [`Format::from_kind`] reads it as [`Format::Bytes`].
+    pub const BYTES_ASCII_KIND: u8 = 5;
+
+    /// The format with this numeric value, or `None` (the inverse of `format as u8`).
     #[inline]
     pub const fn from_u8(v: u8) -> Option<Format> {
         match v {
@@ -55,6 +69,18 @@ impl Format {
             3 => Some(Format::CompiledCode),
             4 => Some(Format::Weak),
             _ => None,
+        }
+    }
+
+    /// The format of the format kind `kind` (FORMAT bits 8–13): its own format for the kinds
+    /// 0–4, `Bytes` for [`Format::BYTES_ASCII_KIND`], `None` for the unassigned kinds 6–63 (a
+    /// corrupt header).
+    #[inline]
+    pub const fn from_kind(kind: u8) -> Option<Format> {
+        if kind == Self::BYTES_ASCII_KIND {
+            Some(Format::Bytes)
+        } else {
+            Format::from_u8(kind)
         }
     }
 
@@ -156,7 +182,7 @@ impl Tag {
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
 /// | 6–7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
-/// | 8–15 | FORMAT (bits 8–13 the [`Format`], bit 14 REFERENCE_FREE, bit 15 OVERFLOW_LENGTH) |
+/// | 8–15 | FORMAT (bits 8–13 the format kind, read as a [`Format`]; bit 14 REFERENCE_FREE, bit 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
 ///
@@ -167,6 +193,19 @@ impl Tag {
 /// (`mt_heap::SharedHeap::complete_value`); nothing clears it; the collector and the image copy
 /// it with the header. A clear bit means "not known to be reference-free", so the bit is a
 /// conservative cache read by the boundary engine and the failure encoder only.
+///
+/// **The ASCII kind** (`variableByteAscii`, [`Format::BYTES_ASCII_KIND`]; ADR-021 E.4 b, the
+/// ADR-001 amendment of slice WS-A11.3) is the format kind of a completed byte value whose bytes
+/// are all ASCII (below 0x80), so that each byte is one character: completion writes it with
+/// COMPLETED when it finds the bytes so, and nothing changes it afterwards — a value's bytes
+/// never change, and the collector and the image copy the kind with the header. [`format`]
+/// reads it as `Bytes`; [`ascii`] tells it apart. The plain `Bytes` kind on a completed value
+/// means "not known to be all ASCII" — a value with other bytes, or one completed before the
+/// kind existed —, so the kind is a conservative cache as the mark is, read by `String >> at:`
+/// and `size` only.
+///
+/// [`format`]: Header0::format
+/// [`ascii`]: Header0::ascii
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(transparent)]
 pub struct Header0(u64);
@@ -195,7 +234,8 @@ impl Header0 {
     /// Largest element count the SIZE field holds.
     pub const MAX_SIZE: u32 = 0xFF_FFFF;
     const FORMAT_SHIFT: u32 = 8;
-    /// The format kind: bits 8–13 (64 kinds, five used; ADR-001 amendment of ADR-016).
+    /// The format kind: bits 8–13 (64 kinds, six used — the five formats and the ASCII kind of
+    /// ADR-021 E.4 b; ADR-001's amendments of ADR-016 and of slice WS-A11.3).
     const FORMAT_MASK: u64 = 0x3F << Self::FORMAT_SHIFT;
     const CLASS_SHIFT: u32 = 16;
     const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
@@ -309,10 +349,25 @@ impl Header0 {
         self.0 & Self::OVERFLOW_LENGTH != 0
     }
 
-    /// The format, or `None` for an unassigned format value (corrupt header).
+    /// The format, or `None` for an unassigned format kind (corrupt header): the kind's own
+    /// format, and `Bytes` for the ASCII kind ([`Format::from_kind`]).
     #[inline]
     pub const fn format(self) -> Option<Format> {
-        Format::from_u8(((self.0 & Self::FORMAT_MASK) >> Self::FORMAT_SHIFT) as u8)
+        Format::from_kind(self.kind())
+    }
+
+    /// The format kind, FORMAT bits 8–13 (0–4 the formats, [`Format::BYTES_ASCII_KIND`], the
+    /// rest unassigned).
+    #[inline]
+    pub const fn kind(self) -> u8 {
+        ((self.0 & Self::FORMAT_MASK) >> Self::FORMAT_SHIFT) as u8
+    }
+
+    /// Whether the format kind is `variableByteAscii` ([`Format::BYTES_ASCII_KIND`]; ADR-021 E.4
+    /// b): a completed byte value whose bytes completion found all ASCII.
+    #[inline]
+    pub const fn ascii(self) -> bool {
+        self.kind() == Format::BYTES_ASCII_KIND
     }
 
     /// The class index.
@@ -361,6 +416,27 @@ impl Header0 {
         self.with_flag(Self::REFERENCE_FREE, on)
     }
 
+    /// Copy with the format kind `variableByteAscii` when `on`, the plain `Bytes` kind otherwise
+    /// (ADR-021 E.4 b): only completion sets it, on a byte value whose bytes it has just found all
+    /// ASCII (`mt_heap::SharedHeap::complete_value`; ADR-015 §5.1, never on a reader's first use).
+    /// Every other field and both modifiers are kept.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the header's format is not `Bytes`.
+    pub const fn with_ascii(self, on: bool) -> Header0 {
+        assert!(
+            matches!(self.format(), Some(Format::Bytes)),
+            "only a byte header takes the ASCII kind"
+        );
+        let kind = if on {
+            Format::BYTES_ASCII_KIND
+        } else {
+            Format::Bytes as u8
+        };
+        Header0((self.0 & !Self::FORMAT_MASK) | ((kind as u64) << Self::FORMAT_SHIFT))
+    }
+
     /// Copy with the reserved barrier bits set to `bits` (`0..4`).
     ///
     /// # Panics
@@ -404,7 +480,7 @@ impl std::fmt::Debug for Header0 {
         }
         write!(
             f,
-            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}, reserved {})",
+            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}{}, reserved {})",
             self.class_index().get(),
             self.format(),
             self.branch(),
@@ -420,6 +496,7 @@ impl std::fmt::Debug for Header0 {
             } else {
                 ""
             },
+            if self.ascii() { ", ascii" } else { "" },
             if self.has_id() { ", has-id" } else { "" },
             if self.pinned() { ", pinned" } else { "" },
             if self.gc_mark() { ", marked" } else { "" },
@@ -602,8 +679,10 @@ mod tests {
             assert_eq!(marked.with_gc_mark(true).without_gc_bits(), marked);
             assert!(format!("{marked:?}").contains("reference-free"));
         }
-        // Kind values 5..=63 are unassigned: corrupt, whatever the modifiers say.
+        // Kind values 6..=63 are unassigned: corrupt, whatever the modifiers say (5 is the ASCII
+        // kind, `the_ascii_kind_reads_as_bytes_and_is_told_apart`).
         assert_eq!(Header0::from_raw(0x3F << 8).format(), None);
+        assert_eq!(Header0::from_raw(6 << 8).format(), None);
         assert_eq!(
             Header0::from_raw((0x20 << 8) | Header0::REFERENCE_FREE).format(),
             None
@@ -612,6 +691,69 @@ mod tests {
             Header0::from_raw((1 << 8) | Header0::REFERENCE_FREE).format(),
             Some(Format::Bytes)
         );
+    }
+
+    #[test]
+    fn the_ascii_kind_reads_as_bytes_and_is_told_apart() {
+        // ADR-021 E.4 b, the ADR-001 amendment of slice WS-A11.3: kind 5 of FORMAT bits 8–13 is
+        // `variableByteAscii`, which every reader of the format sees as `Bytes`.
+        assert_eq!(Format::BYTES_ASCII_KIND, 5);
+        assert_eq!(Format::from_kind(5), Some(Format::Bytes));
+        assert_eq!(
+            Format::from_u8(5),
+            None,
+            "the ASCII kind is no format of its own"
+        );
+        for format in Format::ALL {
+            assert_eq!(Format::from_kind(format as u8), Some(format));
+        }
+        assert!((6..=63).all(|kind| Format::from_kind(kind).is_none()));
+        let class = ClassIndex::new(0xABCDEF).unwrap();
+        let bytes = Header0::new(class, Format::Bytes, Branch::Value, 0x1234)
+            .with_completed(true)
+            .with_reference_free(true);
+        assert!(!bytes.ascii(), "a fresh byte header is the plain kind");
+        let ascii = bytes.with_ascii(true);
+        assert!(ascii.ascii());
+        assert_eq!((ascii.kind(), bytes.kind()), (5, 1));
+        assert_eq!(
+            ascii.raw() ^ bytes.raw(),
+            4 << 8,
+            "only the kind's bits differ"
+        );
+        assert_eq!(ascii.format(), Some(Format::Bytes));
+        assert_eq!(
+            (
+                ascii.class_index(),
+                ascii.size(),
+                ascii.branch(),
+                ascii.completed(),
+                ascii.reference_free()
+            ),
+            (class, 0x1234, Branch::Value, true, true)
+        );
+        assert_eq!(ascii.with_ascii(false), bytes);
+        assert_eq!(ascii.with_ascii(true), ascii, "idempotent");
+        let long = ascii.with_overflow_length();
+        assert!(long.ascii() && long.overflow_length() && long.size() == 0);
+        assert_eq!(ascii.with_gc_mark(true).without_gc_bits(), ascii);
+        assert!(format!("{ascii:?}").contains("ascii") && !format!("{bytes:?}").contains("ascii"));
+        assert_eq!(Header0::from_raw(5 << 8).format(), Some(Format::Bytes));
+        for format in [
+            Format::Pointers,
+            Format::Words,
+            Format::CompiledCode,
+            Format::Weak,
+        ] {
+            assert!(!Header0::new(class, format, Branch::Value, 1).ascii());
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only a byte header takes the ASCII kind")]
+    fn only_a_byte_header_takes_the_ascii_kind() {
+        let _ = Header0::new(ClassIndex::new(1).unwrap(), Format::Words, Branch::Value, 1)
+            .with_ascii(true);
     }
 
     #[test]

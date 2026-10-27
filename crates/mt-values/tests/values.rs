@@ -1656,7 +1656,8 @@ fn completion_cost_benchmark() {
         }
         nested.push(start.elapsed().as_nanos() as f64 / SMALL as f64);
         fx.roots.truncate(mark);
-        // 3. Long Strings: the mark is O(1), hashing the bytes dominates.
+        // 3. Long Strings: the reference-free mark is O(1) and the ASCII kind (ADR-021 E.4 b)
+        // one pass over the bytes, a word at a time; hashing the bytes dominates.
         let text: Vec<u8> = (0..STRING_BYTES).map(|i| b'a' + (i % 26) as u8).collect();
         let string_class = fx.known.string;
         for _ in 0..STRINGS {
@@ -1713,4 +1714,119 @@ fn representation_identity_follows_representations_not_allocations() {
     let one_over_one = fx.make(k.fraction, &[small(1), small(1)]).unwrap();
     assert!(fx.eq(one_over_one, small(1)) && !same(&fx, one_over_one, small(1)));
     assert!(same(&fx, small(7), small(7)) && !same(&fx, small(7), small(8)));
+}
+
+/// ADR-021 E.4 b (slice WS-A11.3): completion gives a String, Symbol or ByteArray whose bytes
+/// are all ASCII the format kind `variableByteAscii`; such a value and its twin of the plain kind
+/// — the same bytes completed before the kind existed, here a value of an image whose kinds were
+/// set back to `Bytes`, as a binary of layout 8 wrote them — are equal both ways, hash alike and
+/// are identical (`==`, representation identity), since equality, hashing and identity read the
+/// bytes and never the kind. A value with other bytes keeps the plain kind.
+#[test]
+fn ascii_twins_are_equal_hash_alike_and_identical() {
+    let mut fx = Fx::new(14);
+    let texts = ["", "abc", "an ASCII text longer than a word", "h\u{e9}llo"];
+    let mut specimens = Vec::new();
+    for text in texts {
+        let s = fx.string(text);
+        specimens.push(fx.keep(s));
+    }
+    let symbol = fx.symbol("abc");
+    specimens.push(fx.keep(symbol));
+    let low = fx.bytes(&[0, 1, 127]);
+    specimens.push(fx.keep(low));
+    let high = fx.bytes(&[1, 200]);
+    specimens.push(fx.keep(high));
+    let ascii: Vec<bool> = specimens
+        .iter()
+        .map(|&h| fx.heap.is_ascii(fx.get(h)))
+        .collect();
+    assert_eq!(ascii, [true, true, true, false, true, true, false]);
+    let hashes: Vec<u32> = specimens.iter().map(|&h| fx.hash(fx.get(h))).collect();
+    let state_bytes = fx.values.state().to_bytes();
+    let root_count = fx.roots.len();
+    let image = {
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = &mut fx;
+        heap.save(&mut [roots, values], &ImageMeta::default())
+            .unwrap()
+    };
+    // Every value of the ASCII kind set back to the plain kind in the image: its H1 (the
+    // semantic hash and the value tag) found once at a word boundary, its kind in the low six
+    // bits of the second byte of the H0 word before it.
+    let mut old = image.clone();
+    for (&h, _) in specimens.iter().zip(&ascii).filter(|(_, a)| **a) {
+        let h1 = mt_core::Header1::new(fx.heap.ident_hash(fx.get(h)), Tag::VALUE)
+            .raw()
+            .to_le_bytes();
+        let found: Vec<usize> = (8..old.len() - 7)
+            .step_by(8)
+            .filter(|&k| old[k..k + 8] == h1)
+            .collect();
+        assert_eq!(found.len(), 1, "one H1 per specimen");
+        let h0 = found[0] - 8;
+        assert_eq!(old[h0 + 1] & 0x3F, Format::BYTES_ASCII_KIND);
+        old[h0 + 1] = (old[h0 + 1] & !0x3F) | Format::Bytes as u8;
+    }
+    let loaded = Heap::load(&old, BASE_B).unwrap();
+    let restored = Values::restore(
+        &loaded.heap,
+        fx.known,
+        ValuesState::from_bytes(&state_bytes).unwrap(),
+    )
+    .unwrap();
+    let mut fx2 = Fx {
+        heap: loaded.heap,
+        values: restored,
+        roots: RootSet {
+            oops: loaded.roots[..root_count].to_vec(),
+        },
+        known: fx.known,
+        object: fx.object,
+        undefined: fx.undefined,
+    };
+    // The twins completed now, in the loaded heap, take the kind again.
+    let mut fresh = Vec::new();
+    for text in texts {
+        let s = fx2.string(text);
+        fresh.push(fx2.keep(s));
+    }
+    let symbol_again = fx2.symbol("abc");
+    fresh.push(fx2.keep(symbol_again));
+    let low_again = fx2.bytes(&[0, 1, 127]);
+    fresh.push(fx2.keep(low_again));
+    let high_again = fx2.bytes(&[1, 200]);
+    fresh.push(fx2.keep(high_again));
+    for (i, (&o, &n)) in specimens.iter().zip(&fresh).enumerate() {
+        let (old_value, new_value) = (fx2.get(o), fx2.get(n));
+        assert!(
+            !fx2.heap.is_ascii(old_value),
+            "specimen {i}: the plain kind"
+        );
+        assert_eq!(fx2.heap.is_ascii(new_value), ascii[i], "specimen {i}");
+        assert!(
+            fx2.eq(old_value, new_value) && fx2.eq(new_value, old_value),
+            "specimen {i}: equal both ways"
+        );
+        assert_eq!(fx2.hash(old_value), hashes[i], "specimen {i}");
+        assert_eq!(fx2.hash(new_value), hashes[i], "specimen {i}");
+        assert_eq!(
+            fx2.heap.ident_hash(old_value),
+            fx2.heap.ident_hash(new_value)
+        );
+        assert!(
+            mt_values::representation_identical(&fx2.heap, old_value, new_value)
+                && mt_values::representation_identical(&fx2.heap, new_value, old_value),
+            "specimen {i}: identical (==)"
+        );
+    }
+    // The privileged domains still tell the twins of different classes apart.
+    assert!(
+        !fx2.eq(fx2.get(specimens[1]), fx2.get(fresh[4])),
+        "'abc' ~= #abc"
+    );
 }

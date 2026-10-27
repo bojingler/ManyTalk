@@ -5,7 +5,9 @@ difference per method — the header (numArgs, numTemps, maxStack, the primitive
 the model carries no category, the assembly gives it), the bytecodes byte for byte, the temps'
 kinds and names slot by slot, the literal frame entry by entry (SmallIntegers, LargeIntegers,
 Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, Strings, Symbols
-and ByteArrays by =, read-only literal Arrays structurally and recursively, the image's binding
+and ByteArrays by = — Strings and ByteArrays with their format kind, the ASCII kind of ADR-021
+E.4 b that both compilers' completions give literals of ASCII bytes (sameKind:as:, slice
+WS-A11.3) —, read-only literal Arrays structurally and recursively, the image's binding
 objects by name and declaring class — by identity once WS-A11.1's bindingAt: exists —,
 CompiledBlocks recursively with their headers, temps, literals and manifests: every entry's name,
 level and index, referencesSelf, hasNonLocalReturn, the home descriptor and the count of nested
@@ -352,8 +354,10 @@ Recompiler >> compareLiteral: imageLiteral with: modelLiteral prefix: aPrefix [
 { #category : #comparing }
 Recompiler >> literal: imageLiteral equals: modelLiteral [
 	"B.4's equalities for a plain literal: numbers by value (Floats by IEEE bit pattern with the
-	sign of zero), Characters, Booleans and nil by identity, Strings, Symbols and ByteArrays by =,
-	read-only Arrays structurally and recursively."
+	sign of zero), Characters, Booleans and nil by identity, Strings, Symbols and ByteArrays by =
+	— Strings and ByteArrays with the same format kind as well, the ASCII kind of ADR-021 E.4 b
+	that completion gives both compilers' literals of ASCII bytes (slice WS-A11.3; a Symbol is
+	the image's one by identity) —, read-only Arrays structurally and recursively."
 	modelLiteral isNil ifTrue: [ ^ imageLiteral isNil ].
 	(modelLiteral == true or: [ modelLiteral == false ]) ifTrue: [ ^ imageLiteral == modelLiteral ].
 	(modelLiteral isNumber and: [ modelLiteral isFloat ]) ifTrue: [
@@ -362,13 +366,22 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 	modelLiteral isInteger ifTrue: [ ^ imageLiteral isInteger and: [ imageLiteral = modelLiteral ] ].
 	modelLiteral isCharacter ifTrue: [ ^ imageLiteral == modelLiteral ].
 	modelLiteral isSymbol ifTrue: [ ^ imageLiteral isSymbol and: [ imageLiteral == modelLiteral ] ].
-	modelLiteral isString ifTrue: [ ^ imageLiteral isString and: [ imageLiteral isSymbol not and: [ imageLiteral = modelLiteral ] ] ].
-	(modelLiteral isKindOf: ByteArray) ifTrue: [ ^ (imageLiteral isKindOf: ByteArray) and: [ imageLiteral = modelLiteral ] ].
+	modelLiteral isString ifTrue: [ ^ imageLiteral isString and: [ imageLiteral isSymbol not and: [ imageLiteral = modelLiteral and: [ self sameKind: imageLiteral as: modelLiteral ] ] ] ].
+	(modelLiteral isKindOf: ByteArray) ifTrue: [ ^ (imageLiteral isKindOf: ByteArray) and: [ imageLiteral = modelLiteral and: [ self sameKind: imageLiteral as: modelLiteral ] ] ].
 	modelLiteral isArray ifTrue: [
 		(imageLiteral isArray and: [ imageLiteral isReadOnly and: [ imageLiteral size = modelLiteral size ] ]) ifFalse: [ ^ false ].
 		imageLiteral doWithIndex: [ :each :index | (self literal: each equals: (modelLiteral at: index)) ifFalse: [ ^ false ] ].
 		^ true ].
 	^ imageLiteral = modelLiteral
+]
+
+{ #category : #comparing }
+Recompiler >> sameKind: imageLiteral as: modelLiteral [
+	"Whether two equal byte literals have the same format kind (ADR-021 E.4 b): the image's,
+	completed by the Rust builder, and the model's, by the in-image compiler's path, are both of
+	the ASCII kind or both not — the bootstrap fixpoint's check that the two compilers mark the
+	same literals (slice WS-A11.3)."
+	^ (RuntimeDiagnostics isAscii: imageLiteral) = (RuntimeDiagnostics isAscii: modelLiteral)
 ]
 
 { #category : #comparing }

@@ -82,12 +82,14 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");
     // Layout version 7 (ADR-019 A.2): TransactionFailure, AccessSuspended and SharedRegion;
-    // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs.
+    // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs;
+    // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry.
     assert!(
         out.contains("well-known classes: 76 of 76 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   8"), "{out}");
+    assert!(out.contains("layout version:   9"), "{out}");
+    assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");
@@ -204,7 +206,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)\n"
+        "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

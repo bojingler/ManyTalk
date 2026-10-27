@@ -1418,6 +1418,159 @@ fn reference_free_marks_follow_completion_and_survive_collection_and_images() {
     );
 }
 
+/// The byte offset in `image` of the H0 word of the completed value whose H1 is `hash` with
+/// [`Tag::VALUE`]: its H1 found once at a word boundary (the segments are 8-byte aligned).
+fn header_of_value(image: &[u8], hash: u32) -> usize {
+    let h1 = mt_core::Header1::new(hash, Tag::VALUE).raw().to_le_bytes();
+    let found: Vec<usize> = (8..image.len() - 7)
+        .step_by(8)
+        .filter(|&k| image[k..k + 8] == h1)
+        .collect();
+    assert_eq!(found.len(), 1, "the H1 of hash {hash:#x} occurs once");
+    found[0] - 8
+}
+
+/// `image` with the format kind (FORMAT bits 8–13, the low six bits of H0's second byte) of the
+/// object whose H0 is at `h0` set to `kind`.
+fn with_kind(image: &[u8], h0: usize, kind: u8) -> Vec<u8> {
+    let mut forged = image.to_vec();
+    forged[h0 + 1] = (forged[h0 + 1] & !0x3F) | kind;
+    forged
+}
+
+/// ADR-021 E.4 b and the ADR-001 amendment of slice WS-A11.3: completion gives a byte value whose
+/// bytes are all ASCII the format kind `variableByteAscii`, and no other object; the kind reads
+/// as `Bytes`, the collector and the image keep it, the loader rejects it on bytes that are not
+/// all ASCII and on construction storage, and a completed value of the plain kind whatever its
+/// bytes — an image of layout 8's — is valid.
+#[test]
+fn ascii_kind_follows_completion_and_survives_collection_and_images() {
+    let mut heap = heap(25, 1);
+    let mut roots = RootSet::new();
+    let nil = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+        .unwrap();
+    roots.push(nil);
+    heap.set_nil(nil);
+    let mut long = b"0123456789abcdef".repeat(1024);
+    long.push(0x7F);
+    let mut late = vec![b'a'; 16];
+    late.push(0x80);
+    // (bytes, whether all ASCII); each completed with the hash 0xA5C1_0000 + its position.
+    let cases: Vec<(Vec<u8>, bool)> = vec![
+        (Vec::new(), true),
+        (b"abc".to_vec(), true),
+        (b"exactly8".to_vec(), true),
+        (long, true),
+        ("h\u{e9}llo".as_bytes().to_vec(), false),
+        (late, false),
+        (vec![0xFF], false),
+        (vec![0x7F; 9], true),
+    ];
+    let mut values = Vec::new();
+    for (k, (bytes, _)) in cases.iter().enumerate() {
+        let v = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::bytes(class(10), bytes.len()).in_branch(Branch::Value),
+            )
+            .unwrap();
+        heap.set_bytes(v, bytes);
+        assert!(!heap.is_ascii(v), "construction storage is the plain kind");
+        heap.complete_value(v, 0xA5C1_0000 + k as u32).unwrap();
+        roots.push(v);
+        values.push(v);
+    }
+    for (v, (bytes, ascii)) in values.iter().zip(&cases) {
+        assert_eq!(heap.is_ascii(*v), *ascii, "{bytes:?}");
+        assert_eq!(heap.header0(*v).ascii(), *ascii);
+        assert_eq!(heap.format(*v), Format::Bytes, "the kind reads as Bytes");
+        assert_eq!(heap.bytes(*v), &bytes[..]);
+        assert!(heap.is_reference_free(*v) && heap.is_completed(*v));
+    }
+    // Words, pointer values and byte identity objects never take the kind, nor do immediates.
+    let words = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
+        )
+        .unwrap();
+    heap.complete_value(words, 4).unwrap();
+    roots.push(words);
+    let pointers = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(9), 0).in_branch(Branch::Value),
+        )
+        .unwrap();
+    heap.complete_value(pointers, 5).unwrap();
+    roots.push(pointers);
+    let buffer = heap
+        .allocator(W0, &mut [&mut roots])
+        .alloc_bytes(
+            class(3),
+            b"ascii",
+            Tag::RUNTIME,
+            AllocationClass::Application,
+        )
+        .unwrap();
+    roots.push(buffer);
+    assert!(!heap.is_ascii(words) && !heap.is_ascii(pointers) && !heap.is_ascii(buffer));
+    assert!(!heap.is_ascii(Oop::small_integer(1).unwrap()) && !heap.is_ascii(Oop::NULL));
+    let expected: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
+    assert_eq!(expected.iter().filter(|&&a| a).count(), 5);
+    // The collector copies the kind with the header; the image saves and restores it.
+    heap.collect(&mut [&mut roots]);
+    let after_gc: Vec<bool> = roots.oops.iter().map(|&o| heap.is_ascii(o)).collect();
+    assert_eq!(after_gc, expected);
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
+    let restored: Vec<bool> = loaded
+        .roots
+        .iter()
+        .map(|&o| loaded.heap.is_ascii(o))
+        .collect();
+    assert_eq!(restored, expected);
+    for (k, (bytes, _)) in cases.iter().enumerate() {
+        assert_eq!(loaded.heap.bytes(loaded.roots[k + 1]), &bytes[..]);
+    }
+    // The kind on bytes that are not all ASCII — the first byte, the last of a partial word —
+    // or on construction storage is a corrupt image.
+    let corrupt = Some(ImageError::Corrupt(
+        "ASCII kind on an object that is not an all-ASCII byte value",
+    ));
+    for k in [4, 5, 6] {
+        let h0 = header_of_value(&image, 0xA5C1_0000 + k);
+        assert_eq!(
+            image[h0 + 1] & 0x3F,
+            1,
+            "a non-ASCII value has the plain kind"
+        );
+        let forged = with_kind(&image, h0, Format::BYTES_ASCII_KIND);
+        assert_eq!(Heap::load_with(&forged, BASE_B, 1 << 22).err(), corrupt);
+    }
+    let abc = header_of_value(&image, 0xA5C1_0001);
+    let mut storage = image.clone();
+    // COMPLETED and REFERENCE_FREE cleared: construction storage of the ASCII kind.
+    storage[abc] &= !(1 << 4);
+    storage[abc + 1] &= !(1 << 6);
+    assert_eq!(Heap::load_with(&storage, BASE_B, 1 << 22).err(), corrupt);
+    // A completed ASCII value of the plain kind, as a binary of layout 8 wrote it, is valid and
+    // reads as before: "not known to be all ASCII".
+    let old = with_kind(&image, abc, Format::Bytes as u8);
+    let reloaded = Heap::load_with(&old, BASE_B, 1 << 22).unwrap();
+    let twin = reloaded.roots[2];
+    assert!(!reloaded.heap.is_ascii(twin) && reloaded.heap.is_completed(twin));
+    assert_eq!(reloaded.heap.bytes(twin), b"abc");
+    assert!(
+        reloaded.heap.is_ascii(reloaded.roots[4]),
+        "the others keep theirs"
+    );
+}
+
 #[test]
 fn byte_word_and_overflow_length_objects() {
     let mut heap = heap(4, 1);

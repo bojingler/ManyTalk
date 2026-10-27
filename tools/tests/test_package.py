@@ -42,7 +42,7 @@ README = textwrap.dedent('''
     [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
     [the guide](docs/development.md#commands).
 ''').lstrip("\n")
-VERSION_LINE = "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)"
+VERSION_LINE = "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)"
 
 STUB = textwrap.dedent('''
     #!/bin/sh
