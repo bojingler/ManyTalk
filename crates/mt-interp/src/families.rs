@@ -179,6 +179,12 @@ const AWAIT_DISTANCE: u32 = 8;
 /// How long such a member waits before it parks (`await_establishment`).
 const AWAIT_SPIN: std::time::Duration = std::time::Duration::from_micros(30);
 
+/// The longest body, in interpreter steps since its invocation began, whose member waits
+/// unparked for its establishment (`await_establishment`): a park, its wake and the step to settle
+/// cost a short body much of its own time, a long one little, and a long body's predecessors
+/// finish late enough that its wait would keep a worker from a ready position.
+const AWAIT_STEPS: u64 = 2048;
+
 const ARRIVALS: [&str; 4] = ["", "childEstablished", "childInvalidated", "familyDoomed"];
 const ARRIVAL_ESTABLISHED: u8 = 1;
 const ARRIVAL_INVALIDATED: u8 = 2;
@@ -932,6 +938,7 @@ impl Interpreter {
         let self_establishing = self.self_establishing();
         let pool = self.operation(heap, scope).map(|op| op.view.pool);
         let may_wait = self_establishing
+            && process.steps <= AWAIT_STEPS
             && self.member_may_establish(&family, position, &contribution)
             && pool.is_some_and(|pool| self.sched.pool_workers(pool) > 1);
         let refused = {
