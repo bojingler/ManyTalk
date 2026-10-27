@@ -38,9 +38,10 @@ once 0.1.0 is cut at milestone M7.
   a class with forms, a `#variable` type and an export describer reads back exactly through the
   Tonel reader. `Json renderString:on:` renders a String's UTF-8 bytes instead of walking it with
   `at:`, which is O(index) on non-ASCII text: a package's export went from beyond the 200 M-step
-  budget to about 3 s. 1537 SUnit tests (1493 passing, 44 skipped) under each executor — main's 1524
-  plus `SourcesWriterTest` (6), six `ToolSessionTest` tests and one `HttpServerTest` test —, all 1537
-  passing in the fault-injection build; `mt-net`'s path rules and whole-file write, the host's
+  budget to about 3 s. 1549 SUnit tests (1505 passing, 44 skipped) under each executor on the tree
+  merged with main 2fbb428 (WS-E8.3) — main's 1536 plus `SourcesWriterTest` (6), six
+  `ToolSessionTest` tests and one `HttpServerTest` test —, all 1549 passing in the fault-injection
+  build; `mt-net`'s path rules and whole-file write, the host's
   report queue and file policies, and three real-socket tests in `crates/manytalk/tests/serve.rs`
   (the cancel and the reconnect, the report on the Transcript, the development loop on a scratch
   copy of `corpus/`); `cli.rs`'s `--sources-dir` parsing in a commit of its own for the integrator

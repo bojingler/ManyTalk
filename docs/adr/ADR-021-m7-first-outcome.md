@@ -4838,7 +4838,46 @@ do:**
     `Web-*` packages documenting their own primitives; `corpus/PRIMITIVES.md` names both in its
     preamble and carries `behaviorInstanceShape`'s row.
 
-VERIFICATION-PLACEHOLDER
+**Verification** (on the tree merged with main 2fbb428 — 1919179 with slice E8.3 —, with the slice's
+own release, debug and fault-injection binaries). `scripts/check.sh` green (726 s). **1549 SUnit
+tests, 1505 passing and 44 skipped, under each executor** (27.2 s and 27.5 s) — main's 1536 (1492,
+44) plus exactly the 13 new tests: `SourcesWriterTest`'s six (`testCutsAFileAsTheTonelReaderDoes`,
+`testAddsReplacesAndRemovesOneMethodsChunk`, `testMovesAMethodBetweenTheClassFileAndAnExtensionFile`,
+`testRendersAMissingFileWholeAndKeepsWhatOnlyTheFileDeclares`,
+`testReportsARefusedWriteAndWritesPackageManifests`,
+`testFileWritesAreRefusedInsideATransactionAndWithoutAGrant`), six in `ToolSessionTest`
+(`testAnswersTheCollectionDiagnostics`, `testAnswersTheLogicalStackOfAFailedEvaluation`,
+`testCancelsAnotherConnectionThroughTheListener`, `testWritesTheSourcesAfterASaveAndARemoval`,
+`testReportsAFileNotWrittenAsAWarning`, `testExportLeavesOutTheGeneratedMethodAndRendersTheType`)
+and `HttpServerTest >> testCancelsAConnectionThroughTheTable`; before the merge 1537 (1493, 44) over
+1919179's 1524 (1480, 44). **The fault-injection build passes all 1549** under each executor (all
+1537 before the merge). `manytalk inspect` on a fresh image: layout 8, 545 classes, 6114 methods,
+248 primitives used (`fileWrite` and `behaviorInstanceShape` beside 1919179's 246), 4 idle actors;
+`manytalk verify` ok. `ToolSessionTest`, `HttpServerTest`, `SourcesWriterTest` and
+`StagedConformanceTest` over parallel seeds 1..100: 100 tests, every seed passing (187 s). The first three under
+`MANYTALK_GC_STRESS=17` in a debug build: 90 tests passing under the reference executor (659 s) and under the parallel executor with
+`--timeout 120` (676 s). `crates/manytalk/tests/serve.rs` in debug and
+release: 16 tests passing in each (11.1 s and 6.6 s), the three
+new ones among them. **Browser checks** (Chrome, DevTools port 9344, a throw-away server on `--port 0`
+from the slice's release build, stopped by its pid): every leg passing on the merged tree —
+default, `--two-tabs` (the second tab answered in 57 ms while the first evaluated for 3.7 s),
+`--regions`, `--attempts`, `--edit`, `--inspect`, `--actor-cycle` last —, and every leg of the time
+before the merge (`--attempts` once failing its family check, the race E8.3 has since removed, then
+passing). By hand, through a script driving two tabs: a long evaluation in the first tab cancelled
+from the second's Processes view — **Cancel…** on the first tab's row only, the status "Cancelled
+connection 128: its tab reconnects.", the first workspace showing the closed-connection message
+after 2.3 s, the tab reconnected and `3 + 4` answering 7 —; the Collections section after a
+collection the workspace forced (`collections = 8`, the pauses, the live words, the root slots)
+under the *diagnostics* badge; the stack of `#(7) do: [ :x | x / 0 ]` under the status line
+(`SmallInteger>>/`, `[] in UndefinedObject>>DoIt`, `Array>>do:`, `UndefinedObject>>DoIt`). **The
+development loop**, before and after the merge: a scratch copy of `corpus/`, an image built from it
+and served with `--sources-dir` on the copy; in the browser a new method saved, saved again
+changed, a second one saved and removed, each status line naming
+`Web-Tools/ToolSessionEditFixture.class.st`; the copy then differed from `corpus/` in that one file
+by the one final chunk, no temporary file left; `manytalk build` from the copy and `manytalk verify`
+passed, and the rebuilt image ran the saved method (`#fromTheDevelopmentLoop`). Rust: `mt-net`'s
+path rules (four tests) and whole-file write, the host's report queue and file policies, `serve`'s
+listener doit, report doit and directory check, `cli.rs`'s parsing test, fmt and clippy clean.
 
 **The merge with WS-E8.3 (main 2fbb428), resolved on this branch.** E8.3 merged first and shares
 files with this slice; the overlaps were resolved here as E8.3's hand-over asks. `ToolSession`: both
