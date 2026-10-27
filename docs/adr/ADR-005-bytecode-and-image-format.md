@@ -514,6 +514,34 @@ with its source, category `class initialization`) and the package records of ADR
 `PACKAGES_CLASS_VARIABLE`), read back by `ImageView::packages`, so that `compilerCompile` compiles
 under the class's package's temporaries policy (`ImageView::package_temporaries`).
 
+## Implementation notes (runtime layout version 9: the ASCII kind, slice WS-A11.3, 2026-10-27)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **9**; the bytecode version stays 2 and the image
+format version 1 (the segments are unchanged). ADR-021 E.4 (b)'s rule adopted the ASCII mark, and
+slice WS-A11.3 built it as a format kind (ADR-001's amendment):
+
+- **The image's format kinds.** H0's FORMAT bits 8–13 hold six kinds: pointers 0, bytes 1, words
+  2, compiled code 3, weak 4 and **`variableByteAscii` 5** — a completed byte value whose bytes
+  are all ASCII, written by completion only —; 6 to 63 stay unassigned and make the image
+  corrupt. An image built by this layout carries kind 5 on most of its byte values (the kernel
+  image: 35 421 of its 37 727 completed byte values — the Symbols, the ASCII Strings of the
+  sources and literals, the bytecode arrays with no byte from 0x80 on); a binary of layout 8 would
+  read it as a corrupt header, which is why the version moves although no slot index, object
+  size, well-known class or other header bit changed. (ADR-021 E.4 b expected "the same runtime
+  layout version"; this note's reason is ADR-005's: an older binary would misread the image.)
+- **The loader** checks every object of kind 5 as it checks the reference-free mark: a completed
+  value of the value branch whose bytes are all ASCII, a word at a time; otherwise
+  `ImageError::Corrupt("ASCII kind on an object that is not an all-ASCII byte value")`. A
+  completed byte value of kind 1 is valid whatever its bytes, so a layout-9 binary reads an image
+  of layout 8 correctly; `manytalk verify` refuses it ("mismatch: runtime layout version") and
+  `manytalk build` rebuilds it.
+- **`manytalk inspect`** prints `layout version:   9` and a line `byte values:      N completed,
+  M of the ASCII kind (ADR-021 E.4 b)` (`ImageView::byte_value_counts`), and `manytalk version`
+  `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)` (`crates/manytalk/tests/cli.rs`,
+  `crates/mt-boot/tests/image_round_trip.rs`, `tools/tests/test_package.py`).
+- **Primitives.** The kernel table has 133 + 20 + 13 + 12 entries: `valueIsAscii`, the §31
+  diagnostic `RuntimeDiagnostics isAscii:`, joins `valueIsReferenceFree` (`corpus/PRIMITIVES.md`).
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

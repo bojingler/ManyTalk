@@ -1679,6 +1679,15 @@ method's own sends, the browser's table moved into Kernel-Compiler (0.13 s → 9
 tests (1556 passing, 44 skipped) under each executor, main's 1597 and three new ones; all 1600 in
 the fault-injection build; the whole-corpus fixpoint at 0 differences.
 
+Round 3, WS-A11.3 (2026-10-27): the ASCII kind, E.4 (b)'s remedy, built and measured again
+(ADR-021's notes of slice A11.3; ADR-001's amendment, ADR-005's notes "runtime layout version 9").
+Completion records in the header's format kind that a byte value's bytes are all ASCII — the sixth
+kind of FORMAT bits 8–13, `variableByteAscii`, written once and read as `Bytes` by everything but
+`String >> at:` and `size`, which answer such a String in constant time. @@ROADMAP-NUMBERS@@
+Runtime layout version 9 (an older binary would read the kind as a corrupt header); the
+whole-corpus fixpoint compares the kind between the two compilers' literals, @@ROADMAP-FIXPOINT@@.
+@@ROADMAP-COUNTS@@
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with

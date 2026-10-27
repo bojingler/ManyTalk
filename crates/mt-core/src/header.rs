@@ -182,7 +182,7 @@ impl Tag {
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
 /// | 6–7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
-/// | 8–15 | FORMAT (bits 8–13 the format kind, read as a [`Format`]; bit 14 REFERENCE_FREE, bit 15 OVERFLOW_LENGTH) |
+/// | 8–15 | FORMAT (8–13 the kind, read as a [`Format`]; 14 REFERENCE_FREE; 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
 ///

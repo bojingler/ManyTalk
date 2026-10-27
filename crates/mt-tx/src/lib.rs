@@ -244,12 +244,13 @@ mod tests {
         // an immutable read (transactional); slice WS-A11.1 built the ten of C.3, D.3, E.1 and
         // E.4 (h) in the classes M7.0 gave them, so the counts stay; slice WS-E8.4 added
         // `behaviorInstanceShape`, an immutable read (transactional), and `fileWrite`, an
-        // external effect (forbidden: refused inside a transaction before effect, ADR-021 D.6).
+        // external effect (forbidden: refused inside a transaction before effect, ADR-021 D.6);
+        // slice WS-A11.3 added `valueIsAscii`, the ASCII kind's diagnostic (ADR-021 E.4 b).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 248);
+        assert_eq!(entries.len(), 249);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -257,7 +258,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 24),
+                ("diagnostic", 25),
                 ("forbidden", 74),
                 ("transactional", 150),
             ])

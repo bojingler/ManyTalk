@@ -25,7 +25,7 @@ Two 64-bit header words precede every heap object.
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
-| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak (bits 8–13); REFERENCE_FREE (bit 14, ADR-016 amendment below); overflow-length (bit 15) |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, and all-ASCII bytes (the kinds of bits 8–13; the last since ADR-021's amendment below); REFERENCE_FREE (bit 14, ADR-016 amendment below); overflow-length (bit 15) |
 | H0 16–39 | CLASS_INDEX | 24-bit class-table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects store a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker, address-independent xorshift stream; for values replaced at completion by the cached semantic hash so `identityHash = hash` (§1.1) |
@@ -273,3 +273,37 @@ branch) fails into the body before any reservation, and an exhausted identity do
 `ResourceExhausted`. The ID is stable across collections (`InspectorPrimitivesTest`) and across a
 save and a restore of the image, since the `IdTable` travels in the protected-metadata segment
 (`crates/manytalk/tests/object_id.rs`). The header is unchanged.
+
+*Built in slice WS-A11.3 (2026-10-27; ADR-021 "Implementation notes of slice A11.3"), E.4 (b)'s
+rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop at 16 K):*
+
+- **FORMAT kind 5 is `variableByteAscii`** (`mt_core::Format::BYTES_ASCII_KIND`), the sixth of
+  the 64 kinds of bits 8–13: a completed byte value whose bytes are all ASCII (below 0x80), so
+  that each byte is one character.
+- **Set at completion only** (ADR-015 §5.1). `SharedHeap::complete_value` writes it with
+  COMPLETED when one pass over the bytes, a word at a time, finds them so; every path that
+  completes a byte value reaches that function — the image builder's literals, the live
+  compiler's, `mt-values` for the corpus, every primitive that answers a String, Symbol or
+  ByteArray —, so the heap alone decides it, for any byte value whatever its class (a
+  LargeInteger or a nominal value class's byte value may carry it too, which nothing reads).
+  Nothing changes it afterwards: a value's bytes never change (debug builds check every byte
+  write into the heap), and no reader sets it.
+- **Treated exactly as `Bytes`** by every reader of the format: `Header0::format` reads kind 5 as
+  `Bytes`, so the collector (which copies H0 with the object), image save and load, `become:`'s
+  refusal, the barrier, the boundary's validation, value equality, hashing and representation
+  identity (`==`) never tell it apart (`mt-values`' test of a marked and an unmarked twin).
+  `Header0::ascii` (`SharedHeap::is_ascii`) does, for `String >> at:` and `size` — the byte at
+  the index and the byte count, in O(1) — and `StringBuilder >> nextPutAll:`'s character count;
+  the §31 diagnostic `RuntimeDiagnostics isAscii:` reads it for the tests and for the bootstrap
+  fixpoint, which compares the two compilers' literals by it.
+- **A conservative cache**, as the reference-free mark is: the plain kind on a completed value
+  means "not known to be all ASCII" — a value with other bytes, or one completed before the kind
+  existed —, and such a String answers `at:` through the word-at-a-time prefix check as before.
+  The loader rejects the kind on an object that is not a completed value of all-ASCII bytes
+  (`ImageError::Corrupt`), so a hand-made image cannot make `at:` answer a byte of a longer
+  character.
+- **Runtime layout version 9** (ADR-005 notes), not "the same runtime layout version" ADR-021 E.4
+  (b) expected: a binary of layout 8 reads kind 5 as a corrupt header while its `verify`, which
+  compares the header's versions only, would answer "ok" — the misreading ADR-005's version
+  exists to report. A layout-9 binary reads an image of layout 8 correctly (its values carry the
+  plain kind); `verify` refuses it and `manytalk build` rebuilds it, as for every layout change.

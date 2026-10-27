@@ -6892,3 +6892,99 @@ strings,subdivisions,classSide`, `gc_costs --quick --only burst,soak`, `tx_costs
 plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-members 200,400`). The
 prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
 they were measured.
+
+## Implementation notes of slice A11.3 (the ASCII kind, 2026-10-27)
+
+Slice WS-A11.3 (K "WS-A11"; E.4 b, adopted by slice P1.2's rule; ADR-001, ADR-005, ADR-015 §5.1,
+ADR-016 §2 as the precedent) on main 32e8193. E.4 (b)'s remedy is built as E.4 (b) describes it —
+a distinct **format kind** among FORMAT bits 8–13, set **at completion only** — and measured again
+against the rule's threshold.
+
+**What landed:**
+
+- **The format kind** `variableByteAscii` (`mt-core`): `Format::BYTES_ASCII_KIND` = 5, the sixth of
+  the 64 kinds; `Format::from_kind` and `Header0::format` read it as `Format::Bytes`, so that every
+  reader of the format — the collector, which copies H0 with the object, image save and load,
+  `become:`'s refusal (which no primitive reaches), the barrier, the boundary's validation, value
+  equality, hashing and representation identity — treats it as `Bytes` unchanged, without a line
+  of theirs touched; `Header0::kind`, `Header0::ascii` and `Header0::with_ascii` (a byte header
+  only) tell it apart and write it. **ADR-001's amendment** records it.
+- **Set at completion only** (`mt-heap`): `SharedHeap::complete_value` gives a byte value the kind
+  when one pass over its bytes, a word at a time (`<[u8]>::is_ascii`), finds them all below 0x80 —
+  every completer fills a value before completing it, its semantic hash computed from the bytes —,
+  beside the reference-free mark it already computed there (ADR-016 §2's precedent: the heap alone
+  decides, for every completion path — the image builder's literals, the live compiler's,
+  `mt-values` for the corpus and every primitive that answers a String, Symbol or ByteArray, the
+  interpreter's stub semantics). `SharedHeap::is_ascii` reads it (`#[inline]`, E.4 c's lesson).
+  Nothing writes it afterwards; debug builds check that no byte of a value of the kind is written
+  (`set_byte`, `set_bytes`, `update_unit_seqcst`), and ADR-015's amendment records that §5's
+  reader-side write has no instance. **The loader** rejects the kind on an object that is not a
+  completed value of all-ASCII bytes, checked a word at a time (`ImageError::Corrupt`), as it
+  rejects a reference-free mark the slots do not support.
+- **`at:` and `size` O(1) on the kind** (`mt-interp/src/primitives/text.rs`): `char_at` and
+  `char_count` take the receiver's kind — the byte at the index, the byte count —, the unmarked path
+  unchanged (the word-at-a-time prefix check, then the decoding); the receiver is still read under
+  the process's authority first (`read_bytes`). `StringBuilder >> nextPutAll:`'s character count is
+  O(1) for an argument of the kind. Every other reader of byte values keeps its code and its
+  answers; every primitive that answers a fresh byte value completes it, so it has the kind when
+  its bytes are ASCII.
+- **The diagnostic** `RuntimeDiagnostics isAscii:` (primitive `valueIsAscii`, effect diagnostics;
+  `corpus/PRIMITIVES.md`), beside `isReferenceFree:`: for the tests and for the fixpoint.
+- **Both compilers agree, and the fixpoint checks it**: both complete their literals through
+  `complete_value`, and `Recompiler >> literal:equals:` now also compares the kind of a String or
+  ByteArray literal (`sameKind:as:`; a Symbol is compared by identity already), so the whole-corpus
+  fixpoint would report a literal the two compilers marked differently — @@FIXPOINT@@.
+- **Runtime layout version 9** (ADR-005's notes) and `manytalk inspect`'s line `byte values: N
+  completed, M of the ASCII kind` (`ImageView::byte_value_counts`): the kernel image carries the
+  kind on 35 421 of its 37 727 completed byte values.
+- **`sched_costs`' `strings`, a small addition**: `--build NAME=MANYTALK,IMAGE`, repeated, runs the
+  section on several builds, the rows and the builds alternating run by run, with each build's
+  share and a table against the first; each row's String's kind (`isAscii:`, `–` before the kind);
+  and a String ASCII but its last character at 16 K, `at:` and `size`, which never has the kind —
+  the prefix-check path the kind leaves unchanged. The timed loop is P1.2's.
+- **Tests** (Rust): `mt-core`'s `the_ascii_kind_reads_as_bytes_and_is_told_apart`,
+  `only_a_byte_header_takes_the_ascii_kind` and
+  `layout_version_9_adds_the_ascii_kind_and_moves_nothing`;
+  `mt-heap`'s `ascii_kind_follows_completion_and_survives_collection_and_images` (completion over
+  eight byte strings, words, pointer values and an identity byte object, a collection, an image,
+  the kind forged on non-ASCII bytes and on construction storage refused, an ASCII value of the
+  plain kind accepted); `mt-values`' `ascii_twins_are_equal_hash_alike_and_identical` (a String,
+  Symbol and ByteArray of the kind against their twins of the plain kind from an image whose kinds
+  were set back: equal both ways, hashing alike, `==`); `mt-interp`'s
+  `a_value_of_the_ascii_kind_answers_what_the_decoding_answers`; `mt-boot`'s
+  `literals_of_ascii_bytes_have_the_ascii_kind_through_the_image` (the kind exactly on the
+  completed byte values of ASCII bytes, `inspect`'s counts). SUnit: **`AsciiKindTest`, five tests**
+  — `testLiteralsOfAsciiBytesHaveTheKind`, `testEveryPrimitiveThatAnswersAByteValueGivesItTheKind`,
+  `testAtAndSizeAnswerTheCharactersOfEitherKind`, `testTheKindSurvivesCollectionsAndNoReaderSetsIt`,
+  `testValuesOfTheKindAreEqualAndHashAsTheirContents`.
+
+@@MEASUREMENT@@
+
+**Departures from E.4 (b) and the brief, decided conservatively:**
+
+1. **Runtime layout version 9**, where E.4 (b) expected "the same runtime layout version": a binary
+   of layout 8 reads kind 5 as a corrupt header while its `verify`, which compares the header's
+   versions only, would answer "ok" for the image — the misreading ADR-005's version is there to
+   report, and what the brief's "bump what ADR-005 says to bump" asks. A layout-9 binary reads a
+   layout-8 image correctly (its values carry the plain kind, "not known to be all ASCII"), but
+   `verify` refuses it and `build` rebuilds it. The version line and its tests moved with it
+   (`crates/manytalk/tests/cli.rs`, `tools/tests/test_package.py`, the README's quickstart, the
+   release gate's step 8 in `docs/conformance.md`).
+2. **Every completed byte value**, not only a `String`, `Symbol` or `ByteArray`, takes the kind when
+   its bytes are ASCII — a LargeInteger, a byte value of a nominal value class, a method's bytecode
+   array: the heap decides it without class knowledge, as it decides the reference-free mark, so
+   that every completion path agrees by construction; nothing but `String >> at:`, `size` and
+   `nextPutAll:`'s count reads it, and on any byte value the kind's meaning (each byte a character
+   below 0x80) holds.
+3. **A diagnostic primitive and a fixpoint check the brief did not name**: `valueIsAscii` is the
+   only way a test in the image observes the kind (ADR-016's `valueIsReferenceFree` is the
+   precedent), and it makes scope item 3 a checked property (`Recompiler >> sameKind:as:`) rather
+   than an argument; B.4's equalities gain the kind for Strings and ByteArrays.
+4. **The twins** of scope item 1 are built in `mt-values`' test by setting the kinds back in a
+   saved image (a value completed before the kind existed), not through an API to clear the kind,
+   which would invite the header rewrite §5 forbids; in the image no ASCII value of the plain kind
+   can exist, so `AsciiKindTest` checks equality and hashing across ways of building one String.
+5. **`manytalk inspect`** gained one line (the byte values and those of the kind) —
+   `crates/mt-boot`'s report, not the CLI's code.
+
+@@HANDOVER@@
