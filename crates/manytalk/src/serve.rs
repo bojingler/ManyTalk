@@ -458,9 +458,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     if should_open(args)
         && let Err(error) = open_in_browser(&url)
     {
-        errln!(
-            "manytalk serve: could not open the browser ({error}); open the URL above yourself"
-        );
+        errln!("manytalk serve: could not open the browser ({error}); open the URL above yourself");
     }
     let stop = stdin.is_watched().then(watch_stdin);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript tool.
@@ -533,9 +531,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         }
         Ended::Broken => {
             flush_reports(&session);
-            errln!(
-                "manytalk serve: the listener actor stopped serving (its serving chain ended)"
-            );
+            errln!("manytalk serve: the listener actor stopped serving (its serving chain ended)");
             ExitCode::from(1)
         }
         Ended::Failed(report) => {

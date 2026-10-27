@@ -101,7 +101,11 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
     outln!("{}:", dir.display());
     outln!(
         "  {:<28} {:<11} {:<14} {:>7} {:>8}  requires",
-        "package", "temporaries", "classVariables", "classes", "methods"
+        "package",
+        "temporaries",
+        "classVariables",
+        "classes",
+        "methods"
     );
     for package in &packages {
         outln!(

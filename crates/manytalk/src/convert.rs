@@ -167,7 +167,8 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
             );
             outln!(
                 "{declared}: var {} ({list} assigned outside the class-side initialize, in {} at {assigned})",
-                mark.declaration.name, mark.writer
+                mark.declaration.name,
+                mark.writer
             );
         }
     }
@@ -350,7 +351,9 @@ fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], a
     }
     outln!(
         "{} methods read, {} changed in {} files",
-        totals.methods, totals.changed_methods, totals.changed_files
+        totals.methods,
+        totals.changed_methods,
+        totals.changed_files
     );
     match mode {
         ConvertMode::ToImmutable { initialised } => {
@@ -384,7 +387,8 @@ fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], a
             }
             outln!(
                 "class-side variables: {} marked `var` (assigned outside the class-side initialize), {} left constants (sealed after the boot phase)",
-                totals.class_side_marked, totals.class_side_constants
+                totals.class_side_marked,
+                totals.class_side_constants
             );
             if !totals.classic_class_variables.is_empty() {
                 outln!(
@@ -396,7 +400,8 @@ fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], a
         ConvertMode::ToClassic => {
             outln!(
                 "{} `var` markers removed, {} initialisers expanded into statements",
-                totals.unmarked, totals.expanded
+                totals.unmarked,
+                totals.expanded
             );
             outln!(
                 "class-side variables: {} `var` markers removed",
