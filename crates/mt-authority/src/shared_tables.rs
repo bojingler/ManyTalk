@@ -61,10 +61,9 @@ use crate::tables::{
 /// collection request (`Heap::lead`), which flushes no authority cache, unlike the executor's
 /// safepoint.
 ///
-/// And the count of live default allocation leases with fresh storage (ADR-018 A9.1), shared with
-/// the tables and the workers' batches (ADR-021 E.4 f): read without the lock, it tells a
-/// settlement or an establishment that no default lease lives to end
-/// ([`live_default_leases`](Self::live_default_leases)).
+/// And the count of live default allocation leases with fresh storage (ADR-018 A9.1), which the
+/// tables share with the workers' batches they open (ADR-021 E.4 f): a worker's thread tells its
+/// session's batch from another session's by it ([`holds_batch`](Self::holds_batch)).
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
@@ -219,16 +218,6 @@ impl SharedTables {
         let region = tables.try_create_shared_region(manager)?;
         self.shared_regions.fetch_add(1, Ordering::AcqRel);
         Ok((region, tables.root_tag(region)))
-    }
-
-    /// How many default allocation leases with fresh storage live (ADR-018 A9.1; the map's and
-    /// the workers' batches' records, ADR-021 E.4 f): one atomic load, without the lock. Zero
-    /// tells the end of a member's default lease at its establishment that there is nothing to
-    /// end — a member's record is created before it hands in — without the read lock
-    /// (`Interpreter::end_default_of`, the role holder's path; ADR-021 A11.2's hand-over).
-    #[inline]
-    pub fn live_default_leases(&self) -> usize {
-        self.live_defaults.load(Ordering::Acquire)
     }
 
     /// Whether a shared region of ordinary objects lives in the session (ADR-019 J): one atomic
