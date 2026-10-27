@@ -1,5 +1,7 @@
 //! What the benches of ADR-019 D.8 and D.9 share (slice WS-T2.3; §34.4): the command line, the
-//! timing method, the machine and its load, seeded indices.
+//! timing method, the machine and its load, seeded indices; and, since slice WS-P1.1 (ADR-021
+//! E.1), the image runner of the benches that drive Smalltalk programs through `manytalk run`
+//! ([`image`]).
 //!
 //! **The timing method is the spike's** (`spikes/versioned-cell`, `RESULTS.md` (6), "Harness
 //! change"), as WS-T2.0 fixed it: the origin is taken before the threads are spawned, the threads
@@ -15,6 +17,8 @@
 //! machine and counts the bench's own threads), and is marked when the CPU usage before or after it
 //! was 5 % or more: such a run is repeated or reported as marked.
 #![allow(dead_code)]
+
+pub mod image;
 
 use std::process::Command;
 use std::sync::Barrier;
@@ -148,7 +152,8 @@ pub fn machine() -> String {
     format!("{cpu}, {cores} hardware threads{split}; {rustc}; {build}")
 }
 
-/// Prints a bench's header: what it measures, the machine, the date's load.
+/// Prints a bench's header: what it measures, the machine, the date's load; then lets the machine
+/// settle ([`settle`]).
 pub fn header(title: &str, args: &Args) {
     println!("# {title}\n");
     println!("- machine: {}", machine());
@@ -164,7 +169,28 @@ pub fn header(title: &str, args: &Args) {
     if let Some([a, b, c]) = load_averages() {
         println!("- load average at the start: {a:.2} {b:.2} {c:.2}");
     }
+    if !args.quick {
+        let (cpu, waited) = settle(60);
+        println!("- the start's settling: CPU usage {cpu:.1} % after {waited} s");
+    }
     println!();
+}
+
+/// Waits until the CPU usage is below [`QUIET_CPU`], reading it again and again (each reading is
+/// `top`'s two-second sample, so the wait polls every two seconds), for at most `limit` seconds;
+/// answers the last reading and the seconds waited. A bench's first section otherwise often
+/// reads the bustle its own start leaves — `cargo bench`'s checks of the target directory and what
+/// the system makes of them, an image the bench has just written — and is marked for a repeat
+/// (slice WS-P1.1, `RESULTS.md`'s "The §34.4 baseline, pass 1").
+pub fn settle(limit: u64) -> (f64, u64) {
+    let started = Instant::now();
+    loop {
+        let cpu = cpu_usage();
+        let waited = started.elapsed().as_secs();
+        if cpu < QUIET_CPU || cpu.is_nan() || waited >= limit {
+            return (cpu, waited);
+        }
+    }
 }
 
 /// The machine's total CPU usage in per cent, user + sys of the second sample of

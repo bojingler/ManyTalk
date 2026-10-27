@@ -6049,3 +6049,202 @@ with `tools/browser_check.py` under `MT_DEVTOOLS_PORT=9343`: the default leg —
 Browser first, the workspace's `doIt` with its transcript, the click, the error case, the Actors
 section, the system browser down to `Integer >> +`, no console problem — and `--attempts`, its
 family legs included, pass.
+
+## Implementation notes of slice P1.1 (the §34.4 baseline's first pass, 2026-10-24 to 27)
+
+Slice WS-P1.1 (K "WS-P1", P1.1; E.1–E.5, E.4 h; D37 questions 3 and 10) on main 4ff745d (round 1
+merged but WS-A11.1), merged with main 449d84c (WS-A11.1; as 299dfb1, with 1919179's test-only fix
+as e319680) for the rows that read A11.1's counters — pass 2, measured on that tree's binaries —,
+and with main 1fccc53 (rounds 1 and 2, D38) for the final verification only: the section is the pass
+on the round-1 base, and the rows round 2 moved are not measured again here (WS-A11.2's notes carry
+the later numbers of the 10 µs bodies inside one transaction; P1.3 measures the release candidate).
+It measures and decides nothing: no runtime, heap, authority or compiler code, no `Cargo.toml`
+profile changed; `crates/mt-conformance/Cargo.toml` gains the two `[[bench]]` entries. What landed,
+and where:
+
+- **`sched_costs`** (`crates/mt-conformance/benches/sched_costs.rs`, `harness = false`; E.1's
+  "explicit scheduling overhead", "context establishment", "result and failure publication", E.4 h):
+  `futures-demo` (ADR-011's futures demo as the M2 exit ran it, 10 µs / 100 µs / 1 ms bodies, the
+  reference executor and 1 to 15 workers, medians of 3), `futures-loops` (an actor request, `Task
+  execute:`, a future, a scope of one fork, the forks of one scope, one at a time; `--only futures`
+  runs both), `contexts` (what the creator pays per child on 4 workers: a future with no capture,
+  `childCreate` alone, an empty plan, 1 and 8 snapshot entries, 8 captured bindings,
+  `asSafeCallable`, a turn's start, forks with and without a read-only borrow, `TransferResult
+  build:`, and the plans alone), `publication` (a result, an outcome, a value, a transfer claim, a
+  failure typed and as data, per round trip on one worker), `horizon` (the tags `RuntimeDiagnostics
+  tagBudget` counts issued by G.5's program, its allocating variant and the futures demo on 1 and
+  15 workers, and by one pass of the stage-6 soak's selection, read from `scripts/stage6-gate.sh`;
+  gated on `respondsTo: #tagBudget`).
+- **`gc_costs`** (`benches/gc_costs.rs`; E.1's "garbage collection", §29.1): `heap` (pauses over
+  graphs of 10 MB, 100 MB and 1 GB of 144-byte objects held by the invoker, 1, 4 and 15 workers; the
+  wall clock per forced collection, the runtime's pause, live words and roots from
+  `RuntimeDiagnostics collections` where the image has it), `roots` (in-process: the root set of
+  children, endpoints, leases with their grants, actors and regions at a burst's peak and after its
+  release, each shared root source's trace timed apart, the pause from `Heap::stats`), `rate`
+  (collections against allocating callbacks and futures on 1 to 15 workers), `serial` (the pauses'
+  share of G.5's run, gated on `respondsTo: #collections`).
+- **`support`**: `support/image.rs`, the image runner both benches share (`Cli::locate`, `run`,
+  `run_padded`, `try_run`, `responds`; `flags`, `rounds`, `worker_counts`); `support::settle`, which
+  every bench's header now calls — the readings polled until one is below 5 %, at most 60 s — so
+  that a bench's first section stops reading its own start (below, departure 6).
+- **`RESULTS.md`**: the section "The §34.4 baseline, pass 1 (M7.0 base 4ff745d)" — the method, the
+  runs with every section's readings, one part per category of E.1, the two ratified numbers and the
+  target's gap, the horizon, what moved —, the benches' rows in its table, the commands, the
+  threats.
+- **Documents**: `docs/development.md`'s two bench rows; `CHANGELOG.md`; `docs/roadmap.md`'s M7
+  progress; these notes.
+
+**Departures from E.1 and E.2, decided conservatively:**
+
+1. `sched_costs --only futures` holds two sections, `futures-demo` and `futures-loops` (the actor
+   request round trip and the `Task execute:` and `TaskScope fork:` + `join` loops the brief lists
+   with it), so that the demo's scaling rows and the round trips can be repeated apart; `--only
+   futures` runs both, as the brief's command reads.
+2. Context establishment is the creator's loop on 4 workers, the children running and settling on
+   the other three: what the creator pays under that contention. "The capture and boundary work
+   apart (`childCreate`'s share)" is read from variants — `childCreate` called alone (the wrapper's
+   0.3 µs), an empty plan, 1 and 8 snapshot entries, 8 captured bindings, a fork with and without a
+   read-only borrow — and from the plans built alone, which the measurement added once it showed
+   the plan dominating (a departure from E.1's list, an addition).
+3. A turn's start is measured pipelined: n one-way messages and one request awaited, per message —
+   an actor's turns follow each other, so a turn's start alone is not observable from Smalltalk.
+4. `gc_costs`' heaps: pages of 1 000 Arrays of 16 slots (144 bytes), built by the invoker alone —
+   `manytalk run`'s step budget (200 million) bounds a one-worker build to about 12 million
+   objects, so 1 GB of 80-byte objects did not fit —, and collected with the other workers idle,
+   their roots lent: the rows show the pause against the live heap and the worker count without a
+   stop under load (ADR-011's 4.9 µs).
+5. `gc_costs`' roots are measured in-process (the kernel image booted under the reference executor,
+   so that nothing runs between two evaluations), each shared root source traced alone with a
+   counting visitor outside a collection, the pause from `Heap::stats`; 4 000 actors, not 10 000
+   (the in-process ledger's actor table holds 4 096). `RuntimeDiagnostics collections`' roots
+   visited is read in `heap` where the image has it.
+6. E.2's quiet machine at a section's first reading: the readings showed every bench's first
+   section marked again and again by its own start — `cargo bench`'s checks and an image just
+   written —, so the repeats passed the image already built (`--image`) and `support::settle` makes
+   every bench wait for a quiet reading (at most 60 s) before its first section; `gc_costs`' heap
+   runs its largest graph first so that its closing reading does not meet the kernel reclaiming a
+   gigabyte. The benches' numbers are not affected; their CPU readings are.
+7. E.2's environment sizes: `tx_costs` and `tm_costs` pad nothing, so the rows that moved were rerun
+   with the bench's own environment grown (`P11_PAD`, 0 to 3 584 bytes in steps of 512, which every
+   `manytalk run` child inherits), eight separate runs of the bench, the median of the eight sizes'
+   medians and their range reported (`family_costs`' `reads` keeps its own `MT_PAD`).
+8. E.4 (h)'s soak: `manytalk test` has no hook to read a diagnostic after its last test, so the
+   soak's tags are one pass of its selection composed in `manytalk run --workers 15`, a run per test
+   class, every selected test a `Task` of its own (as `manytalk test` runs a test in a process of
+   its own), three passes; the soak's own wall time per seed (`manytalk test --parallel --seeds
+   1..100` with the gate's filters) is the denominator. The composition neither clears the
+   scheduler's checkpoint trace before each test, as `manytalk test` does
+   (`Scheduler::clear_trace`), nor times a test out: `TaskSchedulingTest`'s tests, whose `Checkpoint
+   await:` finds its name arrived at by the first pass, spin in their second (`waitUntilWaiting:`),
+   so that class (9 tests) was stopped and is not counted, and the composition's own time — three
+   passes in 60 s where the smoke run's one took 1.5 s — is not a rate's denominator; its tags per
+   pass are (8 350, against 8 364 in the smoke run's one pass with that class). The browser session
+   is read from outside: `RuntimeDiagnostics tagBudget` through the WebSocket protocol before and
+   after ten minutes of `tools/browser_check.py`'s legs in a loop.
+9. E.4 (b)'s `sched_costs --only strings` is P1.2's experiment and is not built here.
+10. Pass 2 — the rows that read WS-A11.1's counters, `parks`, the target's checks and the `Plain`
+    loop again — ran on macOS 27.2 after the owner's restart (pass 1 on 27.0), with the binaries
+    built on 299dfb1 and 4ff745d's rebuilt beside them, so that the system's move and the code's are
+    told apart, under the coordinator's protocol of 2026-10-27: the lock taken first, then at most
+    25 minutes for a quiet reading, the groups back to back from a quiet reading each, a hold of at
+    most 60 minutes, ten minutes between holds, a marked section repeated as a group of its own.
+    macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) kept the machine above
+    5 % for most of 2026-10-26 and the night after. `gc_costs`' `roots` was marked in all seven of
+    its runs over three holds, its closing reading the in-process sessions' own end, and agrees with
+    pass 1's unmarked table, which stands.
+
+**What moved, and why** (RESULTS.md, "What moved beyond noise"): five rows moved beyond noise,
+each measured again over eight environment sizes before it was believed. (1) `tx_costs`' `Plain`
+loop, +9.4 % against e4b4bfb where 78b3f1b measured +0.8 %: the image's, not the code's — this
+binary runs it 8.4 % faster over an image of C8.0's corpus (442 classes, 4 294 methods against 538
+and 5 830), within 1 % of e4b4bfb; M7.0's method-cache finding (the cache indexes by the selector
+Symbol's address) grown with round 1's corpus. (2) A transactional read in the TM, +1.7 to 3.4 ns
+(`tm_costs`; `commit_clock`'s single-threaded commits over stripes 8.5 % slower with it): the family
+view's lookup and the witness's test every `Tx::read` makes since M6 (WS-T4.1 part 2, WS-T4.2). (3)
+A `var` class variable's and a class-side slot's read inside an attempt, +8 to 10 ns at the image
+level: (2)'s share and more, not located. (4) An exported failure at a transaction's boundary, +2 to
+3 µs, also against M6's round 1: not located, the image the suspect. (5) G.5's 10 µs bodies inside a
+transaction on one worker, +1.6 to 2.3 % while M4's rows are 2 % faster and empty-bodied members
+unchanged: the bodies' in-attempt work. The first run's in-attempt `SharedStorage` read, 91 ns, was
+the environment trap WS-F4.2 found on that row (20.8 ns over eight sizes against 17.8). Everything
+else is within its noise of the records. Pass 2 adds: on today's machine 4ff745d's binary gives the
+`Plain` loop pass 1's time (3 799 ms against 3 798) while the merged tree's binary over its larger
+image runs it 6.9 % faster (3 536), so the corpus moves the loop's placement either way; the
+target's checks with WS-A11.1 merged rise to 10.52×, 7.93× and 1.95× against 4ff745d's 10.34×,
+7.69× and 1.82× on the same machine — the operations within −1 to +4 %, the inline loops they are
+divided by 5 to 7 % slower, the placement WS-A11.1's notes report —; and `parks` with 10 000
+members (WS-A11.1's fix) costs 80 µs a park on one worker and 101 on 15, five to six times
+WS-F4.3's 15 to 18 µs at 2 000 members, the denials growing with the family too (64 and 118 µs a
+member against 22 and 34): a park's and a denial's cost grow with the family's size.
+
+**The horizon** (E.4 h; D37, question 10; RESULTS.md, "The tag budget's horizon"): a lineage can
+issue 2³² − 3 subdivision tags and reissues none before M8, and a child spends one when it
+allocates (ADR-018 G.3). Read with `RuntimeDiagnostics tagBudget` on e319680: G.5's program with
+compute-only callbacks and ADR-011's futures demo spend none; with each callback allocating one
+small object (E.4 f) one tag a callback, 633 000 a second on 15 workers — **a horizon of 1.9
+hours**, 15.6 on one worker —; the stage-6 soak's selection 8 350 tags a seed, 4 230 a second at
+the soak's own 1.97 s a seed, 282 hours; a ten-minute browser session 1 312 tags, 2.2 a second, 63
+years. The known limits' sentence: *an image lineage issues at most 2³² − 3 region tags and
+reissues none before M8 (D37, question 10); every child process that allocates spends one, so
+parallel callbacks that each allocate exhaust a lineage in about two hours on 15 workers (sixteen
+on one), while compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed
+(twelve days of soaking) and a browser session about 130 a minute (decades).*
+
+**The target's gap** (D37, question 3): G.5's 10 µs bodies inside one transaction on 15 workers
+reach 1.79× (window 16; 0.54× under window 0) against the owner's 8× — 573 ms against the 128 the
+target asks, a factor of 4.5 —; the gap A11.2 was to close with the levers E.4 (d) names (it
+narrowed it to 6.02×, its notes; D38). The two ratified checks hold: 10.17× (at least 8×) and 7.86×
+(at least 7×).
+
+**Verification.** On the branch merged with main 1fccc53 (b2123e6; the final tree differs by these
+documents and the removed working notes): `scripts/check.sh` green; 1597 tests, 1553 passing and
+44 skipped, under each executor — main's counts —; the fault-injection build's 1597 all passing
+under each executor; the image 546 classes, 6 309 methods, layout 8. Before pass 2, on 299dfb1
+(WS-A11.1 merged): 1524 / 1480 / 44 under both executors, the fault-injection build's 1524 all
+passing; before the owner's restart, on 4ff745d and 1c7dbcf: 1484 / 1439 / 45 and 1499 / 1454 /
+45. Every bench ran end to end on the measured trees (the smoke runs and the measured runs);
+`tools/baseline_check.py` reads the section — its nine categories, the three checks — and reports
+"re-measure" and the owner's target at 1.79×, as D7.2's contract expects of pass 1. The throw-away
+server on port 8799 (DevTools on 9345) was stopped by its pid after the browser session, and no
+measuring lock is left.
+
+**For P1.2, A11.2, D7 and H1:**
+
+- *P1.2*: the five moved rows above are E.4 (c)'s material, measured over eight environment sizes
+  each; the `Plain` loop's 9 % is the image's object placement (the same binary 8.4 % faster over
+  C8.0's corpus), so a build experiment on `Plain` holds the image fixed and an image experiment
+  holds the binary — M7.0's integrator found the same, and any corpus change moves it again. The
+  in-attempt rows (`rollback`, `detection`), the failures' 2–3 µs and the 10 µs members' 2 % on one
+  worker are the bisection's candidates. E.4 (a)'s miss rate needs `barrier-stats` (the ownership
+  checks' line of the glance table waits for it); E.4 (b) adds `sched_costs --only strings` (not
+  built here); E.4 (f)'s allocating callbacks are `gc_costs --only rate` and the horizon's E.4 (f)
+  variant of G.5 (one small object a callback); E.4 (g)'s roots are `gc_costs --only roots`: after
+  bursts of 10 000 children, endpoints, grants and regions and 4 000 actors the peak-following roots
+  cost at most 1.7 µs a collection against 3 ms pauses (below 0.06 %); a collection's pause is 4.3 %
+  of G.5's 10 µs operation on 15 workers and 10.3 % of the allocating callbacks' (`serial`,
+  `rate`). New for E.4: `parks`' cost per member grows with the family (80–101 µs at 10 000 members
+  against 15–18 at 2 000); and the soak composition (`sched_costs --only horizon`) should clear the
+  checkpoint trace between tests, as `manytalk test` does, if its time is to be used. The method:
+  every bench settles before its first section; pass `--image` to repeats; `pads.sh`'s loop
+  (RESULTS.md's commands) for the environment sizes; pass 2's lock-first protocol (departure 10)
+  for a machine whose quiet comes and goes.
+- *A11.2*: the owner's target stands at 1.79× against 8× on this pass's tree (573 ms against 128
+  on 15 workers, a factor of 4.5), its curve falling past 4 workers (2.47× on 4, 2.15× on 8) where
+  M4's rises: E.4 (d)'s levers (WS-A11.2, merged since, raised it to 6.02×: its notes carry the
+  later numbers). Beside E.4's list, this pass found **the `under:` plan built in Smalltalk at every
+  establishment** — 343 bytecodes for an empty plan, 712 for one name, 8 432 for eight; 14 to 263
+  µs, ten to a hundred times `childCreate`'s 1.7 µs, and 36 µs of a fork's 49 under a read-only
+  borrow (`sched_costs --only contexts`) —: a literal plan is a constant whose value could be built
+  once (by the compiler, or cached by the literal); not E.4's to decide, the owner's to place.
+- *D7*: `tools/baseline_check.py` (slice D7.2) reads the last level-2 heading of `RESULTS.md` that
+  contains "§34.4 baseline" — this pass's section until P1.3 adds the release candidate's —: its
+  commit from the heading's parentheses (4ff745d), "The categories at a glance" (one row per E.1
+  category, none empty, the fallback "not applicable") and the checks' table (its "measured"
+  column's first factor per row). On any later tree it reports "re-measure", as D7.2's contract
+  expects of pass 1 (the commit's diff against the working tree touches `*.rs`, `Cargo.*` and
+  `corpus/`), and the owner's target fails at 1.79× on this tree's binaries. The release gate's
+  `--with-benches` rerun of `family_costs --only scaling --runs 3` stood at 10.17× and 7.86× on
+  4ff745d. The statement's known limits take the horizon's sentence (above).
+- *H1*: `docs/development.md` carries the two bench rows (`sched_costs`, `gc_costs`) after
+  `family_costs`'; the CHANGELOG's known limits take the horizon's sentence (above); the README's
+  and `docs/architecture.md`'s baseline pointer stays P1.3's.

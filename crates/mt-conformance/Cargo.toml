@@ -62,3 +62,15 @@ harness = false
 [[bench]]
 name = "family_costs"
 harness = false
+
+# The §34.4 baseline's two benches of M7 (slice WS-P1.1; ADR-021 E.1): explicit scheduling
+# overhead, context establishment, result and failure publication and the tag budget's horizon
+# (`sched_costs`), and the collector's pauses against live heap, roots, workers and allocation
+# (`gc_costs`).
+[[bench]]
+name = "sched_costs"
+harness = false
+
+[[bench]]
+name = "gc_costs"
+harness = false

@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2 and WS-A11.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2 and WS-A11.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1618,6 +1618,24 @@ next lever takes each shared lock once per run of establishments —; the ratifi
 44 skipped) under each executor, as on main, all 1597 in the fault-injection build; the transaction
 selection over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` under each executor; the
 family model at its full bound (ADR-021's "Implementation notes of slice A11.2").
+
+Slice WS-P1.1 (2026-10-24 to 2026-10-27), the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h):
+every category of E.1 has a number on the M7.0 base, in `crates/mt-conformance/benches/RESULTS.md`'s
+section "The §34.4 baseline, pass 1". The benches of M5 and M6 rerun against their records — the
+`Plain` loop 9.4 % slower than e4b4bfb's, which the same binary over C8.0's smaller corpus recovers
+(the image's growth, M7.0's method-cache finding), a transactional read 2–3 ns dearer since M6, an
+exported failure 2–3 µs, the rest within noise and D.8's rule unchanged —; two new benches,
+`sched_costs` (a future's overhead 4.1 µs, `childCreate` 1.7 µs, an `under:` plan 14–263 µs to build
+in Smalltalk at every establishment) and `gc_costs` (0.35 ms of pause per MB live, nearly flat in
+the workers; live obligations and the roots that follow a peak small against it). The two ratified
+checks hold (10.17× and 7.86×); the owner's target of 8× for 10 µs bodies inside one transaction
+stands at 1.79× on this pass's tree, the gap WS-A11.2 narrowed to 6.02× (its notes; D38). The tag
+budget's horizon (E.4 h): a child spends a tag when it allocates and none is reissued before M8, so
+G.5's program with allocating callbacks exhausts a lineage in 1.9 hours on 15 workers, the stage-6
+soak in 282 hours, a browser session in decades. Pass 2, after WS-A11.1's merge and macOS 27.2,
+measured the rows that read its counters, `parks` with 10 000 members (80–101 µs a park, growing
+with the family), the checks and the `Plain` loop with 4ff745d's binary beside the merged tree's.
+Nothing decided: E.4's experiments and rules are slice P1.2's; P1.3 measures the release candidate.
 
 ### After the first outcome
 
