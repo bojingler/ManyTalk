@@ -654,6 +654,53 @@ refuse what it allocates; an expression rule is refused before effect, and `clas
 same for an added binding. The barrier itself is unchanged; the tag budget's counting (`tagBudget`,
 E.4 h) reads `TagBudget` and the live subdivision count.
 
+## Amendment (ADR-021 E.4 f: worker-local batches of subdivision records, 2026-10-27)
+
+ADR-021 E.4 (f)'s rule adopted the remedy ADR-018 A9.6 named, built by slice WS-A11.5 (ADR-021
+"Implementation notes of slice A11.5" hold the numbers): a structured child's first allocation
+under its default allocation lease no longer takes the tables' global write lock. In this record's
+terms:
+
+- **The batch** (`mt_authority::batch`). Each worker's interpreter holds a `SubdivisionBatch`: `n`
+  consecutive tags (`BATCH_TAGS`, 64) reserved above the high-water mark from what the tag budget
+  can spare beside the credits held, each with a slot for its record, taken from the tables under
+  one write lock when the worker's batch runs dry (`AuthorityTables::open_batch`). The child's
+  first allocation takes the next slot without any lock: the `Subdivision` record — kind
+  `Default(pid)`, its parent and region — is written once into the slot and published by the
+  slot's state word, which carries the default lease's `live` and `escaped` beside the slot's
+  phase (reserved, active, promoted, retired). A member of a transaction-compatible operation, whose
+  transaction-local lease its role holder ends by pid (ADR-020 I.6), and every child once the
+  budget has no tag to spare, still creates its record under the write lock.
+- **The tables' storage.** The tables hold the batches too, ordered by first tag, so a lookup by
+  tag (`AuthorityTables::subdivision`) finds a slot's record when the map does not hold the tag,
+  and every walk, verdict and boundary judgement reads it as a record of the map: the barrier's
+  slow path, the fresh arm's walk, `region_of_tag`, escape marking. A slot's record never changes
+  once published: before anything would change it — its holder becomes an invoker (its
+  subdivision a parent), issues temporary footprints, a subdivision is registered beneath it, a
+  range grant counts on it, or it escaped and its holder is forgotten — it is **promoted** into the
+  map under the write lock, with its place in its parent's children and its lease record. The
+  holder's end runs under the read lock in the slot (a compare-and-swap on the state word, which a
+  promotion's write lock excludes); a forgotten holder's record that never escaped retires in its
+  slot under the read lock, its tag keeping its region's kind bits there until the spent batch
+  leaves the tables and the bits move into the tables' own; a record whose parent or region retires
+  first retires with it (the write lock's retirements scan the batches' slots, which are few).
+- **No retained alias gains authority.** A slot's tag is reserved above every tag issued before,
+  handed to one holder and never reused, retired or not, so no object carries it before its
+  holder's first allocation; a tag a batch never handed out is given back only at an image save's
+  quiescence, when it is the unused tail at the top of the tag space — never carried, so never an
+  alias.
+- **Verdicts and caches.** No verdict changes: the slot's record answers what a record of the map
+  would. The creating path admits the new tag into the holder's read and write sets (outside an
+  attempt, whose mode records the slow path's verdicts; ADR-020 D.3) — the verdict the slow path
+  gives the holder's own live default storage, which no grant can cover at that instant —, so the
+  first access no longer misses; a flush empties it as any entry. The fast path is unchanged.
+- **The tag budget** (ADR-018 D.2, G.3; ADR-021 E.4 h). `TagBudget` gains `reserved`, the tags the
+  batches hold unused: `issued` stays the tags turned into subdivisions, `credits` the credits held
+  (a child's credit is spent when it takes its slot), and `available` — `tagBudget`'s `remaining` —
+  is fewer by `reserved`, at most the workers times 64. Admission still secures a credit for every
+  child before acceptance and refuses an admission the budget cannot cover with `ResourceExhausted`
+  before effect.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

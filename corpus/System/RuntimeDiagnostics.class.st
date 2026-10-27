@@ -317,8 +317,10 @@ RuntimeDiagnostics class >> tagBudget [
 	"The tag budget as a read-only record { issued. retired. credits. remaining } (ADR-021 E.4 h;
 	ADR-018 A.7, D.2, G.3): the subdivision tags this image lineage has issued, the issued tags
 	whose subdivision retired with its region, the tag credits admissions hold, and the tags still
-	available to new credits and creations. Counting only: the baseline computes a workload's
-	horizon from it (D37, question 10: the census and the reissue of retired tags are M8's)."
+	available to new credits and creations — fewer by the tags the workers' batches of reserved
+	subdivision records hold unused, at most the workers times 64 (E.4 f). Counting only: the
+	baseline computes a workload's horizon from it (D37, question 10: the census and the reissue
+	of retired tags are M8's)."
 	<primitive: #tagBudget>
 	self primitiveFailed
 ]

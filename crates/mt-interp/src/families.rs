@@ -2422,8 +2422,14 @@ impl Interpreter {
     /// Ends the default allocation lease of the settled or established member `pid` (ADR-018 A9.1,
     /// ADR-020 I.6): its fresh storage stops excluding everyone else and consolidates into its
     /// parent. Idempotent and allocation-free. By the member's pid: a member never takes its
-    /// record from a worker's batch (ADR-021 E.4 f), so the map holds it.
+    /// record from a worker's batch (ADR-021 E.4 f), so the map holds it. When no default lease
+    /// lives anywhere — G.5's members allocate none — there is nothing to end, and the role
+    /// holder's path takes no lock (one atomic load; the member created its record, if any,
+    /// before it handed in).
     pub(crate) fn end_default_of(&self, pid: Pid) {
+        if self.authority.live_default_leases() == 0 {
+            return;
+        }
         if self.authority.read().end_default_shared(pid, None).is_none() {
             self.authority.write().end_default(pid);
         }

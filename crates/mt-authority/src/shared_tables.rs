@@ -60,6 +60,11 @@ use crate::tables::{
 /// process no flush reached: one whose worker parked through the round inside an allocation's
 /// collection request (`Heap::lead`), which flushes no authority cache, unlike the executor's
 /// safepoint.
+///
+/// And the count of live default allocation leases with fresh storage (ADR-018 A9.1), shared with
+/// the tables and the workers' batches (ADR-021 E.4 f): read without the lock, it tells a
+/// settlement or an establishment that no default lease lives to end
+/// ([`live_default_leases`](Self::live_default_leases)).
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
@@ -67,6 +72,7 @@ pub struct SharedTables {
     shared_regions: AtomicU32,
     shared_epoch: AtomicU64,
     shared_tags: Arc<SharedTagFilter>,
+    live_defaults: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
@@ -135,12 +141,14 @@ impl SharedTables {
     pub fn from_tables(tables: AuthorityTables) -> SharedTables {
         let live = u32::from(tables.live_shared_region().is_some());
         let shared_tags = Arc::clone(&tables.shared_tags);
+        let live_defaults = Arc::clone(&tables.fresh.live_defaults);
         let shared = SharedTables {
             inner: RwLock::new(tables),
             stripes: OnceLock::new(),
             shared_regions: AtomicU32::new(live),
             shared_epoch: AtomicU64::new(0),
             shared_tags,
+            live_defaults,
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
@@ -211,6 +219,16 @@ impl SharedTables {
         let region = tables.try_create_shared_region(manager)?;
         self.shared_regions.fetch_add(1, Ordering::AcqRel);
         Ok((region, tables.root_tag(region)))
+    }
+
+    /// How many default allocation leases with fresh storage live (ADR-018 A9.1; the map's and
+    /// the workers' batches' records, ADR-021 E.4 f): one atomic load, without the lock. Zero
+    /// tells the end of a member's default lease at its establishment that there is nothing to
+    /// end — a member's record is created before it hands in — without the read lock
+    /// (`Interpreter::end_default_of`, the role holder's path; ADR-021 A11.2's hand-over).
+    #[inline]
+    pub fn live_default_leases(&self) -> usize {
+        self.live_defaults.load(Ordering::Acquire)
     }
 
     /// Whether a shared region of ordinary objects lives in the session (ADR-019 J): one atomic

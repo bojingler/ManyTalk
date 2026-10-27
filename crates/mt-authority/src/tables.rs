@@ -950,13 +950,22 @@ impl AuthorityTables {
 
     /// The subdivision carrying `tag`, `None` for the reserved tags, unknown tags and retired
     /// tags: a record of the map, or one a worker's batch holds (ADR-021 E.4 f), which answers
-    /// alike.
+    /// alike — out of line, so a record of the map costs what it did before the batches.
+    #[inline]
     pub fn subdivision(&self, tag: Tag) -> Option<&Subdivision> {
         let index = tag.subdivision_index()?;
         match self.subdivisions.get(&index) {
             Some(record) => Some(record),
-            None => self.batch_slot(index)?.record(),
+            None => self.batched_record(index),
         }
+    }
+
+    /// The record a worker's batch holds for the tag `index`, if a slot answers for one
+    /// (ADR-021 E.4 f): [`subdivision`](Self::subdivision)'s path when the map misses.
+    #[cold]
+    #[inline(never)]
+    fn batched_record(&self, index: u32) -> Option<&Subdivision> {
+        self.batch_slot(index)?.record()
     }
 
     fn subdivision_mut(&mut self, id: SubdivisionId) -> &mut Subdivision {
@@ -1251,16 +1260,10 @@ impl AuthorityTables {
         if index >= self.next_tag || self.subdivisions.contains_key(&index) {
             return None;
         }
-        // A tag a worker's batch holds (ADR-021 E.4 f): its slot keeps a retired record's bits; a
-        // slot that answers for its record, or was never taken, is no retired tag; a promoted
-        // one's record retired from the map, whose bits the tables keep.
-        if let Some(slot) = self.batch_slot(index) {
-            if let Some((kind, _)) = slot.retired_bits() {
-                return Some(kind);
-            }
-            if slot.is_active() || slot.is_reserved() {
-                return None;
-            }
+        if !self.batches.is_empty()
+            && let Some(answer) = self.batched_retired(index)
+        {
+            return answer.map(|(kind, _)| kind);
         }
         Some(if self.discarded_tags.get(index) {
             RetiredKind::Discarded
@@ -1269,6 +1272,25 @@ impl AuthorityTables {
         } else {
             RetiredKind::Process
         })
+    }
+
+    /// What a worker's batch says of the tag `index` below the high-water mark that the map does
+    /// not hold (ADR-021 E.4 f): `Some(Some(bits))` for a retired slot — its region's kind and
+    /// seal, which the slot keeps until its spent batch leaves the tables —, `Some(None)` for a
+    /// slot that answers for its record or was never taken (no retired tag), `None` when no batch
+    /// decides (none holds the tag, or the slot's record was promoted and retired from the map,
+    /// whose bits the tables keep).
+    #[cold]
+    #[inline(never)]
+    fn batched_retired(&self, index: u32) -> Option<Option<(RetiredKind, bool)>> {
+        let slot = self.batch_slot(index)?;
+        if let Some(bits) = slot.retired_bits() {
+            return Some(Some(bits));
+        }
+        if slot.is_active() || slot.is_reserved() {
+            return Some(None);
+        }
+        None
     }
 
     /// Whether the region `id` is sealed (§4.17.1), answered for a retired region too (ADR-018
@@ -1600,10 +1622,14 @@ impl AuthorityTables {
             None => {
                 self.retired_tag_kind(tag).is_some()
                     && tag.subdivision_index().is_some_and(|index| {
-                        match self.batch_slot(index).and_then(|s| s.retired_bits()) {
-                            // A retired record of a worker's batch (ADR-021 E.4 f).
-                            Some((_, sealed)) => sealed,
-                            None => self.sealed_tags.get(index),
+                        // A retired record of a worker's batch keeps its bit in its slot
+                        // (ADR-021 E.4 f).
+                        if !self.batches.is_empty()
+                            && let Some(Some((_, sealed))) = self.batched_retired(index)
+                        {
+                            sealed
+                        } else {
+                            self.sealed_tags.get(index)
                         }
                     })
             }
