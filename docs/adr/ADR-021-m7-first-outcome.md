@@ -6600,3 +6600,29 @@ what lets `inspect`'s last lines meet a reader that closed after the first, and 
 integrator's file: recorded, not changed. Under the stress the restricted table still costs one
 `subclasses` Array a class; an index from a selector to its implementors would remove the walk,
 which nothing in 0.1 needs.
+
+**Verification** (on main 1e8a3b9, which did not move while the slice ran, with the slice's own
+binaries, release unless named, 2026-10-27; every run while the measuring lock was absent, the
+timings of items 3 and 4 among them, on a machine the other slices loaded at 30 to 70 % CPU).
+`scripts/check.sh` green (851 s): rustfmt, the build, `cargo test --workspace` with the new
+`tests/cli.rs` test, clippy with `print_stdout` and `print_stderr` denied in the CLI, rustdoc,
+`manytalk lint corpus` (`6313 methods checked`, every count 0), the matrix, `docs_check.py` (104
+links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
+the tools' 237 tests. A fresh image of 546 classes and 6 313 methods, layout 8; `manytalk verify`
+ok; **the whole-corpus fixpoint** (`--fixpoint --parallel`): 6313 methods, 7082 blocks, **0
+differences**, 27.6 s on 15 workers. **1600 SUnit tests under each executor, 1556 passing and 44
+skipped** (33.8 s and 33.7 s) — main's 1597 (1553 passing, 44 skipped) and exactly the three new
+tests —; **the fault-injection build passes all 1600** under each executor.
+`PackageManagerTest` and `MethodCompilerTest`'s two warning tests (18) over parallel seeds
+1..100: every one passing under every seed (68.5 s). **`MANYTALK_GC_STRESS=17`, the debug
+build**: `PackageManagerTest` and `ToolSessionTest` (95 tests), every one passing under the
+reference executor (1033 s) and under the parallel one with `--timeout 120` (1047 s), the two
+legs side by side. `scripts/package.sh --out <scratch>/release` after `cargo build --release`, on
+the clean tree of commit 3736e1d: `manytalk-0.1.0-macos-arm64.tar.gz`, 8 065 598 bytes, 675 files,
+its top level `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `corpus/`,
+`docs/`, `kernel.mtimage`, `manytalk` and `spec/`; the link check 104 links in 69 Markdown files,
+0 unresolved, `docs/history.md` allowed; the smoke test's `--version`, `run --eval '3 + 4'` (7,
+from the unpacked directory and from an unrelated one) and `verify corpus kernel.mtimage` pass.
+The throw-away server on port 8797 over the fresh image, stopped by its stop line (status 0), with
+`tools/browser_check.py` under `MT_DEVTOOLS_PORT=9342`: the default leg, `--edit` (`ok` and
+`complete` true) and `--two-tabs` pass with no console problem.
