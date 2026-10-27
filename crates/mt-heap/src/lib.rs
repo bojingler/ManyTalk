@@ -712,11 +712,12 @@ impl SharedHeap {
     /// amendment of slice WS-A11.3): the format kind becomes `variableByteAscii`
     /// ([`mt_core::Format::BYTES_ASCII_KIND`]) when every byte is below 0x80, checked a word at a
     /// time over the bytes the caller has written — every completer fills a value before it
-    /// completes it, since the semantic hash it passes is computed from them —, so that `String
-    /// >> at:` and `size` answer such a value in O(1). The kind is decided here alone, for every
-    /// path that completes a byte value (`mt-values` for the corpus and the runtime's primitives,
-    /// the image builder's completer, the interpreter's stub semantics), whatever its class, and
-    /// at completion only (ADR-015 §5.1): never afterwards, since a value's bytes never change.
+    /// completes it, since the semantic hash it passes is computed from them —, so that
+    /// `String >> at:` and `size` answer such a value in O(1). The kind is decided here alone,
+    /// for every path that completes a byte value (`mt-values` for the corpus and the runtime's
+    /// primitives, the image builder's completer, the interpreter's stub semantics), whatever its
+    /// class, and at completion only (ADR-015 §5.1): never afterwards, since a value's bytes never
+    /// change.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
