@@ -34,9 +34,18 @@
 //! - `serial` (`manytalk run`): the serial fraction the pauses make of ADR-018 G.5's run — its
 //!   program unchanged, 10 µs bodies on 1, 4 and 15 workers and 1 and 100 µs bodies on 15 — from
 //!   `RuntimeDiagnostics collections` (gated: slice WS-A11.1).
+//! - `burst` (`manytalk run`; slice WS-P1.2, E.4 g): the first collection after G.5's operation
+//!   inside one transaction — whose 100 000 members leave as many first chunks in the chunk table
+//!   and positions in the parent's label list until the next collection (slice WS-A11.2's notes)
+//!   — and outside, on 1 and 15 workers: its pause against the next collection's, the residue the
+//!   burst left and its share of the first pause.
+//! - `soak` (`manytalk run`; slice WS-P1.2, E.4 g): the pauses' share of the stage-6 soak's
+//!   selection — `scripts/stage6-gate.sh`'s soak filters, one `manytalk run --workers 15` per test
+//!   class, every selected test once as a `Task` of its own (as `sched_costs`' horizon composes
+//!   it), `RuntimeDiagnostics collections` read around each class's tests.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
-//! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial`; `--sizes 10,100,1000`;
+//! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak`; `--sizes 10,100,1000`;
 //! `--workers 1,2,4,8,15` for `rate`; `--manytalk PATH`, `--image PATH`). The scaling rows of
 //! `rate` are medians of 3 whatever `--runs` says (ADR-018 G.5's method).
 
@@ -48,7 +57,9 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use mt_core::Oop;
-use support::image::{Cli, executor, flags, rounds, worker_counts};
+use support::image::{
+    Cli, executor, flags, rounds, selection_statements, soak_filters, worker_counts,
+};
 use support::{Args, Section, f1, f2, f3, median};
 use tm_support::{ExecSession, Executors};
 
@@ -590,13 +601,182 @@ fn serial(cli: &Cli, args: &Args, has: bool) {
     s.end();
 }
 
+// ------------------------------------------------------------------------------------------
+// burst: the first collection after a burst of G.5's members (E.4 g; slice WS-P1.2)
+// ------------------------------------------------------------------------------------------
+
+fn burst(cli: &Cli, args: &Args, has: bool) {
+    let s = Section::start(
+        "garbage collection (§29.1; E.4 g): the first collection after a burst of G.5's callbacks, inside one transaction (a member's first chunk each) and outside, through `manytalk run`",
+    );
+    if !has {
+        println!(
+            "_`RuntimeDiagnostics collections` is not in this image (slice WS-A11.1 builds it): nothing measured._"
+        );
+        s.end();
+        return;
+    }
+    let runs = if args.quick { 1 } else { 3 };
+    // G.5's operation, then two forced collections, each bracketed by the counters: the first
+    // collects what the burst left — a closed-child family's 100 000 members leave as many first
+    // chunks in the chunk table and positions in the parent's label list until the next
+    // collection (slice WS-A11.2's notes) —, the second nothing new.
+    let doit = |inside: bool, k: u64| {
+        let op = "(1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: 50 do: [ :i | acc := acc + (i * 2) ]. acc ]";
+        let op = if inside {
+            format!("Transaction atomic: [ {op} ]")
+        } else {
+            op.to_string()
+        };
+        format!(
+            "| k t1 results elapsed c0 c1 c2 c3 | k := {k}. \
+             c0 := RuntimeDiagnostics collections. t1 := SystemClock monotonicMillis. \
+             results := {op}. elapsed := SystemClock monotonicMillis - t1. \
+             c1 := RuntimeDiagnostics collections. RuntimeDiagnostics collectGarbage. \
+             c2 := RuntimeDiagnostics collections. RuntimeDiagnostics collectGarbage. \
+             c3 := RuntimeDiagnostics collections. \
+             results size = k ifFalse: [ Error signal: 'burst check' ]. \
+             {{ elapsed. (c1 at: 1) - (c0 at: 1). \
+                (((c2 at: 2) - (c1 at: 2)) * 1000) rounded. (((c3 at: 2) - (c2 at: 2)) * 1000) rounded. \
+                c2 at: 4. c2 at: 5. c3 at: 4. c3 at: 5 }}"
+        )
+    };
+    let k = args.scaled(100_000);
+    let rows: [(&str, bool, u32); 4] = [
+        ("inside one transaction (window 16)", true, 15),
+        ("outside a transaction (M4)", false, 15),
+        ("inside one transaction (window 16)", true, 1),
+        ("outside a transaction (M4)", false, 1),
+    ];
+    let doits: Vec<_> = rows
+        .iter()
+        .map(|&(_, inside, w)| (flags(Some(w), &[]), doit(inside, k)))
+        .collect();
+    let t = rounds(cli, runs, &doits);
+    println!(
+        "| G.5's operation, K = {k} | workers | operation, ms | collections during it | first collection after it, ms | the next, ms | the burst's residue, ms | its share of the first pause | roots visited, first / next | live after, MB |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (&(name, _, w), v) in rows.iter().zip(&t) {
+        let (first, next) = (v[2] / 1e3, v[3] / 1e3);
+        println!(
+            "| {name} | {w} | {} | {} | {} | {} | {} | {} % | {} / {} | {} |",
+            f1(v[0]),
+            v[1],
+            f2(first),
+            f2(next),
+            f2(first - next),
+            f1((first - next) / first * 100.0),
+            v[5],
+            v[7],
+            f1(v[4] * 8.0 / f64::from(1 << 20))
+        );
+    }
+    println!(
+        "\nMedians of {runs}, the rows alternating run by run; pauses from `RuntimeDiagnostics collections` (`totalMillis`), the residue the first forced collection's pause less the second's — what the burst left that the next collection walks (the chunk table's entries and the label list of a family's members, the scheduler's and the ledger's records) beside the live heap both copy."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// soak: the pauses' share of the stage-6 soak's selection (E.4 g; slice WS-P1.2)
+// ------------------------------------------------------------------------------------------
+
+/// One `manytalk run` per test class of the selection (`index` among them): every selected test
+/// once, each as a `Task` of its own whose outcome is awaited as data (as `manytalk test` runs a
+/// test in a process of its own), the collections' counters read around them; answers `{ tests.
+/// not succeeded. ms. collections. pause µs }`.
+fn soak_class_doit(filters: &[String], index: usize) -> String {
+    format!(
+        "| filters selection pair cls c0 c1 t0 var runs var bad | {} \
+         pair := selection at: {index}. cls := pair at: 1. runs := 0. bad := 0. \
+         c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
+         (pair at: 2) do: [ :s | \
+             ((Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome) isSucceeded \
+                 ifFalse: [ bad := bad + 1 ]. \
+             runs := runs + 1 ]. \
+         c1 := RuntimeDiagnostics collections. \
+         {{ runs. bad. SystemClock monotonicMillis - t0. (c1 at: 1) - (c0 at: 1). \
+             (((c1 at: 2) - (c0 at: 2)) * 1000) rounded }}",
+        selection_statements(filters)
+    )
+}
+
+fn soak(cli: &Cli, args: &Args, has: bool) {
+    let s = Section::start(
+        "garbage collection (§29.1; E.4 g): the pauses' share of the stage-6 soak's selection, one pass composed in `manytalk run --workers 15`",
+    );
+    let filters = soak_filters();
+    if !has || filters.is_empty() {
+        println!(
+            "_`RuntimeDiagnostics collections` (slice WS-A11.1) or the soak's filters in scripts/stage6-gate.sh are missing: nothing measured._"
+        );
+        s.end();
+        return;
+    }
+    let fl = flags(Some(15), &[]);
+    let classes = cli.run(
+        &fl,
+        &format!(
+            "| filters selection | {} {{ selection size }}",
+            selection_statements(&filters)
+        ),
+    )[0] as usize;
+    let passes = if args.quick { 1 } else { args.runs.min(3) };
+    let mut per_pass = Vec::new();
+    let mut failed = Vec::new();
+    for _ in 0..passes {
+        let (mut tests, mut bad, mut ms, mut collections, mut pause_us) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for index in 1..=classes {
+            match cli.try_run(&fl, &soak_class_doit(&filters, index)) {
+                Ok(v) => {
+                    tests += v[0];
+                    bad += v[1];
+                    ms += v[2];
+                    collections += v[3];
+                    pause_us += v[4];
+                }
+                Err(report) => failed.push(format!(
+                    "class {index}: {}",
+                    report.lines().next().unwrap_or("")
+                )),
+            }
+        }
+        per_pass.push((tests, bad, ms, collections, pause_us));
+    }
+    println!(
+        "| pass | test classes | tests | not succeeding here | the tests' time, s | collections | pauses, ms | pause per collection, ms | pauses' share of the tests' time |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (p, &(tests, bad, ms, collections, pause_us)) in per_pass.iter().enumerate() {
+        println!(
+            "| {} | {classes} | {tests} | {bad} | {} | {collections} | {} | {} | {} % |",
+            p + 1,
+            f2(ms / 1e3),
+            f1(pause_us / 1e3),
+            f2(pause_us / 1e3 / collections.max(1.0)),
+            f2(pause_us / 1e3 / ms * 100.0)
+        );
+    }
+    for line in &failed {
+        println!("- _not counted: {line}_");
+    }
+    println!(
+        "\nThe {} filters of scripts/stage6-gate.sh's soak, one `manytalk run --workers 15` per test class, every selected test once as a `Task` of its own, one after the other; `RuntimeDiagnostics collections` read around the class's tests. The soak itself (`manytalk test --parallel --seeds 1..N`) runs the same tests in one process per seed with its own clock and time limits; the share is of the tests' own time.",
+        filters.len()
+    );
+    s.end();
+}
+
 fn main() {
     let args = Args::parse();
     support::header(
         "ADR-021 E.1: garbage collection against live heap, roots, workers and allocation (mt-conformance bench `gc_costs`)",
         &args,
     );
-    let image = ["heap", "rate", "serial"].iter().any(|s| args.wants(s));
+    let image = ["heap", "rate", "serial", "burst", "soak"]
+        .iter()
+        .any(|s| args.wants(s));
     let cli = if image {
         Cli::locate(&args, "gc-costs-kernel.mtimage")
     } else {
@@ -633,6 +813,12 @@ fn main() {
         }
         if args.wants("serial") {
             serial(cli, &args, has);
+        }
+        if args.wants("burst") {
+            burst(cli, &args, has);
+        }
+        if args.wants("soak") {
+            soak(cli, &args, has);
         }
     }
 }

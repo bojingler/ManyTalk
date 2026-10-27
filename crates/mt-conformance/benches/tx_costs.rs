@@ -33,6 +33,13 @@
 //!   build and, with `--base-manytalk PATH --base-image PATH`, on another — e4b4bfb's release build
 //!   in its own target directory —, the runs alternating.
 //!
+//! **Several builds** (slice WS-P1.2; ADR-021 E.4 a's flag and E.4 c's three builds): `--build
+//! NAME=MANYTALK,IMAGE`, repeated, names the release binaries and images the image-level sections
+//! run on instead of this build alone — `rollback`, `detection` and `failures` run each twin pair
+//! on every build in turn, round by round, and `plain` alternates the builds run by run (the base
+//! of `--base-manytalk`, when given, among them); every row is reported per build, and `plain`
+//! against the first build.
+//!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench tx_costs`
 //! (`-- --quick` is the smoke run; `--runs N`; the options above).
 
@@ -116,6 +123,11 @@ impl Cli {
         Some(Cli { manytalk, image })
     }
 
+    /// The binary at `manytalk` over the image at `image`, both as given (`--build`).
+    fn at(manytalk: PathBuf, image: PathBuf) -> Cli {
+        Cli { manytalk, image }
+    }
+
     /// Runs `doit` and answers the first integer it printed: its own milliseconds.
     fn run(&self, doit: &str) -> f64 {
         let out = Command::new(&self.manytalk)
@@ -149,15 +161,54 @@ fn doit(m: u64, each: &str) -> String {
     )
 }
 
-/// The medians of `inside` and `outside`, the runs alternating, in milliseconds.
-fn twins(cli: &Cli, args: &Args, inside: &str, outside: &str) -> (f64, f64) {
-    let _ = (cli.run(inside), cli.run(outside));
-    let (mut i, mut o) = (Vec::new(), Vec::new());
-    for _ in 0..args.runs {
-        o.push(cli.run(outside));
-        i.push(cli.run(inside));
+/// A build the image-level sections run on: its name, its binary and its image.
+struct Build {
+    name: String,
+    cli: Cli,
+}
+
+/// The builds of `--build NAME=MANYTALK,IMAGE` (repeatable), or `cli` alone as "this build".
+fn builds(args: &Args, cli: Cli) -> Vec<Build> {
+    let given: Vec<Build> = args
+        .options
+        .iter()
+        .filter(|(key, _)| key == "build")
+        .filter_map(|(_, value)| {
+            let (name, paths) = value.split_once('=')?;
+            let (manytalk, image) = paths.split_once(',')?;
+            Some(Build {
+                name: name.to_string(),
+                cli: Cli::at(PathBuf::from(manytalk), PathBuf::from(image)),
+            })
+        })
+        .collect();
+    if given.is_empty() {
+        vec![Build {
+            name: "this build".into(),
+            cli,
+        }]
+    } else {
+        given
     }
-    (median(&mut i), median(&mut o))
+}
+
+/// Per build, the medians of `inside` and `outside` in milliseconds: one warm-up of each on every
+/// build, then `runs` rounds, each running the pair on every build in turn.
+fn twins(builds: &[Build], args: &Args, inside: &str, outside: &str) -> Vec<(f64, f64)> {
+    for b in builds {
+        let _ = (b.cli.run(inside), b.cli.run(outside));
+    }
+    let mut samples = vec![(Vec::new(), Vec::new()); builds.len()];
+    for _ in 0..args.runs {
+        for (b, (i, o)) in builds.iter().zip(samples.iter_mut()) {
+            o.push(b.cli.run(outside));
+            i.push(b.cli.run(inside));
+        }
+    }
+    samples
+        .iter_mut()
+        .map(|(i, o)| (median(i), median(o)))
+        .collect()
 }
 
 /// One row of a twins table.
@@ -169,39 +220,56 @@ struct Row {
     body: String,
 }
 
-/// Runs `rows` as twin loops and prints them; answers the empty transaction's ns per attempt.
-fn twins_table(cli: &Cli, args: &Args, rows: &[Row], empty: Option<f64>) -> f64 {
+/// Runs `rows` as twin loops on every build and prints them, one line per build; answers each
+/// build's empty transaction's ns per attempt.
+fn twins_table(builds: &[Build], args: &Args, rows: &[Row], empty: Option<&[f64]>) -> Vec<f64> {
     println!(
-        "| measurement | attempts × operations | outside, ms | inside, ms | outside, ns per operation | added inside, ns per operation |"
+        "| measurement | attempts × operations | build | outside, ms | inside, ms | outside, ns per operation | added inside, ns per operation |"
     );
-    println!("|---|---:|---:|---:|---:|---:|");
-    let mut per_attempt = empty.unwrap_or(0.0);
+    println!("|---|---:|---|---:|---:|---:|---:|");
+    let mut per_attempt: Vec<f64> = match empty {
+        Some(e) => e.to_vec(),
+        None => vec![0.0; builds.len()],
+    };
     for row in rows {
         let m = args.scaled(row.m);
         let inside = doit(m, &format!("Transaction atomic: [ {} ]", row.body));
         let outside = doit(m, &format!("[ {} ] value", row.body));
-        let (t_in, t_out) = twins(cli, args, &inside, &outside);
+        let medians = twins(builds, args, &inside, &outside);
         let ops = (m * row.ops) as f64;
-        let added = if row.ops == 1 && empty.is_none() {
-            per_attempt = (t_in - t_out) * 1e6 / m as f64;
-            per_attempt
-        } else {
-            ((t_in - t_out) * 1e6 - per_attempt * m as f64) / ops
-        };
-        println!(
-            "| {} | {m} × {} | {} | {} | {} | {} |",
-            row.name,
-            row.ops,
-            f1(t_out),
-            f1(t_in),
-            f2(t_out * 1e6 / ops),
-            f2(added)
-        );
+        for (k, (b, &(t_in, t_out))) in builds.iter().zip(&medians).enumerate() {
+            let added = if row.ops == 1 && empty.is_none() {
+                per_attempt[k] = (t_in - t_out) * 1e6 / m as f64;
+                per_attempt[k]
+            } else {
+                ((t_in - t_out) * 1e6 - per_attempt[k] * m as f64) / ops
+            };
+            println!(
+                "| {} | {m} × {} | {} | {} | {} | {} | {} |",
+                row.name,
+                row.ops,
+                b.name,
+                f1(t_out),
+                f1(t_in),
+                f2(t_out * 1e6 / ops),
+                f2(added)
+            );
+        }
     }
     per_attempt
 }
 
-fn rollback(cli: &Cli, args: &Args) -> f64 {
+/// `name value` per build, for a sentence.
+fn per_build(builds: &[Build], values: &[f64]) -> String {
+    builds
+        .iter()
+        .zip(values)
+        .map(|(b, v)| format!("{} {}", b.name, f1(*v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn rollback(builds: &[Build], args: &Args) -> Vec<f64> {
     let s =
         Section::start("rollback coverage of owner-only storage (C.2–C.4), through `manytalk run`");
     let rows = [
@@ -230,16 +298,16 @@ fn rollback(cli: &Cli, args: &Args) -> f64 {
             body: "1 to: 1000 do: [ :i | a at: i ]".into(),
         },
     ];
-    let empty = twins_table(cli, args, &rows, None);
+    let empty = twins_table(builds, args, &rows, None);
     println!(
-        "\nThe added cost of a write subtracts the empty transaction's {} ns per attempt.",
-        f1(empty)
+        "\nThe added cost of a write subtracts the empty transaction's ns per attempt: {}.",
+        per_build(builds, &empty)
     );
     s.end();
     empty
 }
 
-fn detection(cli: &Cli, args: &Args, empty: f64) {
+fn detection(builds: &[Build], args: &Args, empty: &[f64]) {
     let s = Section::start(
         "conflict detection on shared storage (D.2–D.5) at the image level, through `manytalk run`",
     );
@@ -281,10 +349,10 @@ fn detection(cli: &Cli, args: &Args, empty: f64) {
             body: "1 to: 1000 do: [ :i | TransactionRegionZeroClassSide at: 1 put: i ]".into(),
         },
     ];
-    let _ = twins_table(cli, args, &rows, Some(empty));
+    let _ = twins_table(builds, args, &rows, Some(empty));
     println!(
-        "\nThe added cost subtracts the empty transaction's {} ns per attempt.",
-        f1(empty)
+        "\nThe added cost subtracts the empty transaction's ns per attempt: {}.",
+        per_build(builds, empty)
     );
     s.end();
 }
@@ -302,14 +370,14 @@ fn failure_doit(m: u64, inside: bool, signal: &str, class: &str) -> String {
     )
 }
 
-fn failures(cli: &Cli, fi: Option<&Cli>, args: &Args, empty: f64) {
+fn failures(builds: &[Build], fi: Option<&Cli>, args: &Args, empty: &[f64]) {
     let s = Section::start(
         "failure publication (L.3–L.7): an exception crossing the abort boundary, through `manytalk run`",
     );
     println!(
-        "| failure | failures | outside, µs per failure | inside, µs per failure | added: encoding, rollback, reconstruction, µs |"
+        "| failure | failures | build | outside, µs per failure | inside, µs per failure | added: encoding, rollback, reconstruction, µs |"
     );
-    println!("|---|---:|---:|---:|---:|");
+    println!("|---|---:|---|---:|---:|---:|");
     let m = args.scaled(20_000);
     let mut cases = vec![(
         "`Error signal: 'boundary'` (typed: `messageText`)".to_string(),
@@ -332,18 +400,21 @@ fn failures(cli: &Cli, fi: Option<&Cli>, args: &Args, empty: f64) {
         ));
     }
     for (name, signal, class) in &cases {
-        let (t_in, t_out) = twins(
-            cli,
+        let medians = twins(
+            builds,
             args,
             &failure_doit(m, true, signal, class),
             &failure_doit(m, false, signal, class),
         );
-        println!(
-            "| {name} | {m} | {} | {} | {} |",
-            f2(t_out * 1e3 / m as f64),
-            f2(t_in * 1e3 / m as f64),
-            f2(((t_in - t_out) * 1e6 / m as f64 - empty) / 1e3)
-        );
+        for ((b, &(t_in, t_out)), e) in builds.iter().zip(&medians).zip(empty) {
+            println!(
+                "| {name} | {m} | {} | {} | {} | {} |",
+                b.name,
+                f2(t_out * 1e3 / m as f64),
+                f2(t_in * 1e3 / m as f64),
+                f2(((t_in - t_out) * 1e6 / m as f64 - e) / 1e3)
+            );
+        }
     }
     match fi {
         None => println!(
@@ -361,14 +432,18 @@ fn failures(cli: &Cli, fi: Option<&Cli>, args: &Args, empty: f64) {
                     ),
                 )
             };
+            let fi = [Build {
+                name: "fault-injection".into(),
+                cli: Cli::at(fi.manytalk.clone(), fi.image.clone()),
+            }];
             let (t_reserved, t_normal) = twins(
-                fi,
+                &fi,
                 args,
                 &governed("failureEncode", 1),
                 &governed("failureReconstruct", 1_000_000),
-            );
+            )[0];
             println!(
-                "| the reserved failure (L.7: the encoding's first allocation fails), against the same abort under a governor that never fires | {m} | {} | {} | {} |",
+                "| the reserved failure (L.7: the encoding's first allocation fails), against the same abort under a governor that never fires | {m} | fault-injection | {} | {} | {} |",
                 f2(t_normal * 1e3 / m as f64),
                 f2(t_reserved * 1e3 / m as f64),
                 f2((t_reserved - t_normal) * 1e3 / m as f64)
@@ -376,8 +451,8 @@ fn failures(cli: &Cli, fi: Option<&Cli>, args: &Args, empty: f64) {
         }
     }
     println!(
-        "\nThe added cost subtracts the empty transaction's {} ns per attempt; the outside column is the same exception signalled and handled outside an attempt.",
-        f1(empty)
+        "\nThe added cost subtracts the empty transaction's ns per attempt ({}); the outside column is the same exception signalled and handled outside an attempt.",
+        per_build(builds, empty)
     );
     s.end();
 }
@@ -478,14 +553,17 @@ fn retry(args: &Args) {
     s.end();
 }
 
-fn plain(cli: &Cli, args: &Args) {
+fn plain(builds: &[Build], args: &Args) {
     let s = Section::start(
         "the `Plain` path (C.1): the dispatch-bound loop, ms per million iterations",
     );
     let base = Cli::locate(args, "base-manytalk");
     let runs = args.runs.max(5);
-    let (mut slice, mut other) = (Vec::new(), Vec::new());
-    let _ = cli.run(PLAIN);
+    let mut samples: Vec<Vec<f64>> = vec![Vec::new(); builds.len()];
+    let mut other = Vec::new();
+    for b in builds {
+        let _ = b.cli.run(PLAIN);
+    }
     if let Some(b) = &base {
         let _ = b.run(PLAIN);
     }
@@ -493,7 +571,9 @@ fn plain(cli: &Cli, args: &Args) {
         if let Some(b) = &base {
             other.push(b.run(PLAIN));
         }
-        slice.push(cli.run(PLAIN));
+        for (b, v) in builds.iter().zip(samples.iter_mut()) {
+            v.push(b.cli.run(PLAIN));
+        }
     }
     println!("| build | runs (ms) | median, ms |");
     println!("|---|---|---:|");
@@ -503,17 +583,27 @@ fn plain(cli: &Cli, args: &Args) {
         println!("| {name} | {} | {:.0} |", shown.join(", "), m);
         m
     };
-    let slice_median = line(
-        &format!("this build ({})", cli.manytalk.display()),
-        &mut slice,
-    );
+    let medians: Vec<f64> = builds
+        .iter()
+        .zip(samples.iter_mut())
+        .map(|(b, v)| line(&format!("{} ({})", b.name, b.cli.manytalk.display()), v))
+        .collect();
+    for (b, m) in builds.iter().zip(&medians).skip(1) {
+        println!(
+            "\n{} against {}: {:+.1} %.",
+            b.name,
+            builds[0].name,
+            (m / medians[0] - 1.0) * 100.0
+        );
+    }
     if let Some(b) = &base {
         let base_median = line(&format!("base ({})", b.manytalk.display()), &mut other);
         println!(
-            "\nThis build against the base: {:+.1} %.",
-            (slice_median / base_median - 1.0) * 100.0
+            "\n{} against the base: {:+.1} %.",
+            builds[0].name,
+            (medians[0] / base_median - 1.0) * 100.0
         );
-    } else {
+    } else if builds.len() == 1 {
         println!(
             "\nNo base: `--base-manytalk PATH --base-image PATH` names e4b4bfb's release build and its image."
         );
@@ -527,31 +617,42 @@ fn main() {
         "ADR-019 D.9: what a transaction costs a Smalltalk program (mt-conformance bench `tx_costs`)",
         &args,
     );
-    let cli = Cli::locate(&args, "manytalk");
+    let explicit = args.options.iter().any(|(key, _)| key == "build");
+    let cli = if explicit {
+        // `--build` names every binary: this build's own is neither built nor looked for.
+        Some(Cli::at(PathBuf::new(), PathBuf::new()))
+    } else {
+        Cli::locate(&args, "manytalk")
+    };
     let fi = Cli::locate(&args, "fi-manytalk");
-    let mut empty = f64::NAN;
-    if let Some(cli) = &cli {
-        println!(
-            "- binary {}; image {}\n",
-            cli.manytalk.display(),
-            cli.image.display()
-        );
+    let builds = cli.map(|cli| builds(&args, cli));
+    if let Some(builds) = &builds {
+        for b in builds {
+            println!(
+                "- {}: binary {}; image {}",
+                b.name,
+                b.cli.manytalk.display(),
+                b.cli.image.display()
+            );
+        }
+        println!();
+        let mut empty = vec![f64::NAN; builds.len()];
         if args.wants("rollback") || args.wants("detection") || args.wants("failures") {
-            empty = rollback(cli, &args);
+            empty = rollback(builds, &args);
         }
         if args.wants("detection") {
-            detection(cli, &args, empty);
+            detection(builds, &args, &empty);
         }
         if args.wants("failures") {
-            failures(cli, fi.as_ref(), &args, empty);
+            failures(builds, fi.as_ref(), &args, &empty);
         }
     }
     if args.wants("retry") {
         retry(&args);
     }
-    if let Some(cli) = &cli
+    if let Some(builds) = &builds
         && args.wants("plain")
     {
-        plain(cli, &args);
+        plain(builds, &args);
     }
 }
