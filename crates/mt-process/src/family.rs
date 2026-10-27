@@ -294,7 +294,8 @@ impl Slots {
         self.positions == 0
     }
 
-    /// Position `position`'s slot under its stripe's lock; `None` past the last position.
+    /// Position `position`'s slot under its stripe's lock, tried before it blocks
+    /// (`mt_core::sync::lock`); `None` past the last position.
     pub fn lock(&self, position: u32) -> Option<SlotGuard<'_>> {
         if position >= self.positions {
             return None;
@@ -302,10 +303,7 @@ impl Slots {
         let n = self.stripes.len();
         let p = position as usize;
         Some(SlotGuard {
-            stripe: self.stripes[p % n]
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
+            stripe: mt_core::sync::lock(&self.stripes[p % n].0),
             at: p / n,
         })
     }

@@ -123,8 +123,10 @@ compile_error!(
     "mt-heap's byte-object views assume a little-endian host: byte i of a byte object is bits 8·(i mod 8) of body word i/8, matching the little-endian image format"
 );
 
+/// The heap's shared locks — the chunk table's, the open labels' — try before they block
+/// (`mt_core::sync::lock`; ADR-021 E.4 d as built, slice WS-A11.2).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    mt_core::sync::lock(mutex)
 }
 
 /// Construction parameters of a heap.

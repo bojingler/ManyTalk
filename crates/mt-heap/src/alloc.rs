@@ -380,7 +380,7 @@ impl Heap {
         if signature.is_some() && signature == self.published.get() {
             return;
         }
-        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = mt_core::sync::lock(&self.shared.chunks);
         for f in &self.state.frames {
             if let Some(ci) = f.chunk
                 && let Some(c) = table.chunks.get_mut(ci)
@@ -416,7 +416,7 @@ impl Heap {
         // The bump and the append are one step under the table's lock, so the table stays
         // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
         // object's chunk by halves).
-        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = mt_core::sync::lock(&self.shared.chunks);
         let start = space.acquire(words, limit)?;
         debug_assert!(
             table.chunks.last().is_none_or(|c| c.end <= start),
@@ -629,12 +629,7 @@ impl Heap {
             .frames
             .push(Frame::fresh(Some(label), first_chunk_words));
         self.state.attempt_changes += 1;
-        let previous = self
-            .shared
-            .open_attempts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(label, self.worker);
+        let previous = mt_core::sync::lock(&self.shared.open_attempts).insert(label, self.worker);
         debug_assert!(
             previous.is_none(),
             "attempt label {} opened on worker {} while it is open on worker {} already: a label is open on one worker at a time (ADR-020 A.5)",
@@ -658,16 +653,12 @@ impl Heap {
             let frame = frames.pop().expect("checked");
             self.state.attempt_changes += 1;
             if let Some(ci) = frame.chunk {
-                let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+                let mut table = mt_core::sync::lock(&self.shared.chunks);
                 if let Some(c) = table.chunks.get_mut(ci) {
                     c.top = frame.top;
                 }
             }
-            self.shared
-                .open_attempts
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&attempt);
+            mt_core::sync::lock(&self.shared.open_attempts).remove(&attempt);
             Ok(())
         } else {
             Err(AttemptError::NotCurrent(worker))
@@ -702,7 +693,7 @@ impl Heap {
     pub fn attempt_chunk_ranges(&self, attempt: AttemptId, out: &mut Vec<(u64, u64)>) {
         self.publish_tlab();
         let space = self.shared.active_space();
-        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let table = mt_core::sync::lock(&self.shared.chunks);
         out.extend(table.label(attempt).iter().map(|&position| {
             let c = &table.chunks[position];
             (space.address(c.start).raw(), space.address(c.end).raw())
@@ -728,12 +719,7 @@ impl Heap {
         if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
-        let n = self
-            .shared
-            .chunks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .relabel(attempt, into);
+        let n = mt_core::sync::lock(&self.shared.chunks).relabel(attempt, into);
         if n > 0 {
             self.state.attempt_changes += 1;
         }
@@ -750,12 +736,7 @@ impl Heap {
             return Err(AttemptError::StillOpen(w));
         }
         self.publish_tlab();
-        Ok(self
-            .shared
-            .chunks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .discard(attempt))
+        Ok(mt_core::sync::lock(&self.shared.chunks).discard(attempt))
     }
 
     /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup; this
@@ -763,7 +744,7 @@ impl Heap {
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
         self.publish_tlab();
         let i = self.shared.index(oop);
-        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let table = mt_core::sync::lock(&self.shared.chunks);
         let chunks = &table.chunks;
         let ci = chunks.partition_point(|c| c.start <= i);
         assert!(
@@ -776,18 +757,12 @@ impl Heap {
     /// An attempt that is open on some worker or still owns undecided chunks, if any. An image
     /// may only be saved when this is `None` (assumption A7).
     pub fn open_attempt(&self) -> Option<AttemptId> {
-        self.shared
-            .open_attempts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        mt_core::sync::lock(&self.shared.open_attempts)
             .keys()
             .next()
             .copied()
             .or_else(|| {
-                self.shared
-                    .chunks
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                mt_core::sync::lock(&self.shared.chunks)
                     .chunks
                     .iter()
                     .filter(|c| !c.discarded)
