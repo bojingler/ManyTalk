@@ -915,12 +915,6 @@ pub struct Interpreter {
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
-    /// This worker's batch of reserved subdivision records (ADR-021 E.4 f, slice WS-A11.5;
-    /// `mt_authority::batch`): a structured child's first allocation under its default lease
-    /// takes its record here without the authority tables' lock
-    /// ([`Interpreter::take_batched_default`]); the tables hold the batch too. One per worker,
-    /// like the interpreter: a sibling starts without one.
-    pub(crate) batch: std::cell::RefCell<Option<Arc<mt_authority::SubdivisionBatch>>>,
     pub(crate) yield_requested: bool,
     /// Whether the operation this interpreter is re-executing for a process registered in a
     /// pending count waited again for a transaction-local grant (ADR-020 I.5; slice WS-A10.1):
@@ -1061,7 +1055,6 @@ impl Interpreter {
             known: None,
             cache: MethodCache::new(),
             operations: invocations::OperationCache::default(),
-            batch: std::cell::RefCell::new(None),
             yield_requested: false,
             pending_renewed: false,
             traces_shared: false,

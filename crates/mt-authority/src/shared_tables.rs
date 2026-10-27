@@ -289,6 +289,14 @@ impl SharedTables {
         self.write().open_batch(previous, slots)
     }
 
+    /// Whether `batch` is one these tables opened (ADR-021 E.4 f): a worker's thread keeps one
+    /// batch, and a thread that ran another session before holds that session's, which these
+    /// tables must neither take from nor close. The batch keeps the counters it shares with its
+    /// tables alive, so the comparison of their addresses never meets a reused one.
+    pub fn holds_batch(&self, batch: &crate::SubdivisionBatch) -> bool {
+        batch.shares_counters_with(&self.live_defaults)
+    }
+
     /// Moves the record of `sub` out of its worker's batch into the map, its holder living on
     /// (ADR-021 E.4 f; [`AuthorityTables::promote_default`]): under the write lock, only when a
     /// batch holds it — the read lock tells — so a record of the map costs no write lock.

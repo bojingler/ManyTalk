@@ -26,6 +26,17 @@ use mt_process::Process;
 use crate::Interpreter;
 use crate::runtime::AllocFault;
 
+std::thread_local! {
+    /// This worker's batch of reserved subdivision records (ADR-021 E.4 f, slice WS-A11.5;
+    /// `mt_authority::batch`): a structured child's first allocation under its default lease
+    /// takes its record here without the authority tables' lock
+    /// ([`Interpreter::take_batched_default`]); the tables hold the batch too. Held by the worker's
+    /// thread rather than by its interpreter, so that the interpreter's layout — the hot loop's —
+    /// stays as it was (measured: the struct's growth cost the dispatch-bound loop about 1 %).
+    static WORKER_BATCH: std::cell::RefCell<Option<std::sync::Arc<mt_authority::SubdivisionBatch>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// What the children an operation accepts receive as their default allocation domain (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChildDefault {
@@ -158,24 +169,33 @@ impl Interpreter {
     /// batch is replaced under one write lock ([`mt_authority::SharedTables::open_batch`]).
     /// `None` when the budget has no tag to spare for a batch: the caller creates the record in
     /// the tables, from the credit.
+    ///
+    /// The worker's thread holds its batch ([`WORKER_BATCH`]): a worker runs one interpreter
+    /// at a time, and a batch of another session's tables (a host that ran sessions one after
+    /// the other on one thread) is left behind, never taken from.
     pub(crate) fn take_batched_default(
         &self,
         holder: Pid,
         lease: DefaultLease,
         credited: bool,
     ) -> Option<SubdivisionId> {
-        let mut current = self.batch.borrow_mut();
-        if let Some(batch) = current.as_ref()
-            && let Some(sub) = batch.take(holder, lease.region, lease.parent, credited)
-        {
-            return Some(sub);
-        }
-        let batch = self
-            .authority
-            .open_batch(current.take(), mt_authority::BATCH_TAGS)?;
-        let sub = batch.take(holder, lease.region, lease.parent, credited);
-        *current = Some(batch);
-        sub
+        WORKER_BATCH.with_borrow_mut(|current| {
+            let mine = current
+                .take()
+                .filter(|batch| self.authority.holds_batch(batch));
+            if let Some(batch) = mine.as_ref()
+                && let Some(sub) = batch.take(holder, lease.region, lease.parent, credited)
+            {
+                *current = mine;
+                return Some(sub);
+            }
+            let batch = self
+                .authority
+                .open_batch(mine, mt_authority::BATCH_TAGS)?;
+            let sub = batch.take(holder, lease.region, lease.parent, credited);
+            *current = Some(batch);
+            sub
+        })
     }
 
     /// The default allocation domain of the children an operation of `process` accepts now

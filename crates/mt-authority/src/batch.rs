@@ -396,6 +396,12 @@ impl SubdivisionBatch {
         self.slots.get(i as usize)
     }
 
+    /// Whether the batch counts its live default leases in `live_defaults` — that is, whether
+    /// the tables that own that counter opened it (`SharedTables::holds_batch`).
+    pub(crate) fn shares_counters_with(&self, live_defaults: &Arc<AtomicUsize>) -> bool {
+        Arc::ptr_eq(&self.live_defaults, live_defaults)
+    }
+
     /// The batch's taken slots with their tags.
     pub(crate) fn taken_slots(&self) -> impl Iterator<Item = (u32, &BatchSlot)> {
         let first = self.first;
