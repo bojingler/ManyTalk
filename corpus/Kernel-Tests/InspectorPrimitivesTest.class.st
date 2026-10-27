@@ -111,3 +111,21 @@ InspectorPrimitivesTest >> testTagBudgetCountsIssuedRetiredCreditsAndRemaining [
 	self assert: (after at: 4) <= ((before at: 4) - 1).
 	self assert: (after at: 2) <= (after at: 1)
 ]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback [
+	"E.4 (h) and (f): every callback of a parallel collection that allocates takes one tag, its
+	default allocation lease's fresh subdivision — taken from its worker's batch of reserved
+	records since slice WS-A11.5 —, so issued grows by the callbacks exactly and the credits
+	the collection secured are all spent or handed back; remaining never grows (a batch's
+	unused tags are reserved, available to nothing else)."
+	| before after results |
+	before := RuntimeDiagnostics tagBudget.
+	results := (1 to: 40) parallelCollect: [ :i | (Array with: i) first ].
+	after := RuntimeDiagnostics tagBudget.
+	self assert: (results inject: 0 into: [ :a :b | a + b ]) equals: 820.
+	self assert: (after at: 1) - (before at: 1) equals: 40.
+	self assert: (after at: 3) equals: (before at: 3).
+	self assert: (after at: 4) <= (before at: 4).
+	self assert: (after at: 2) <= (after at: 1)
+]
