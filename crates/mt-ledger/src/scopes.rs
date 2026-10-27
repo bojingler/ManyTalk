@@ -890,6 +890,30 @@ impl ScopeRecord {
         }
     }
 
+    /// A transactional operation's position `position` established as a success (ADR-020 D.4,
+    /// K.4): `Succeeded`, and its result counted as established for its consumer — a reduction's
+    /// consumer waits for its operands' established results — and, chained, for its successor (as
+    /// `settle_member` counts them). The window is the caller's to open
+    /// ([`open_window`](Self::open_window)). Allocation-free.
+    fn succeed_position(&mut self, position: u32) {
+        self.set_position(position, PositionState::Succeeded);
+        let consumer = self
+            .consumer
+            .get(position as usize)
+            .copied()
+            .unwrap_or(NO_POSITION);
+        let next = if self.chained && position + 1 < self.count && consumer != position + 1 {
+            position + 1
+        } else {
+            NO_POSITION
+        };
+        for waiting in [consumer, next] {
+            if let Some(pending) = self.pending.get_mut(waiting as usize) {
+                *pending = pending.saturating_sub(1);
+            }
+        }
+    }
+
     fn push_ready(&mut self, position: u32) {
         self.set_position(position, PositionState::Ready);
         self.ready_next[position as usize] = self.ready_head;
@@ -1698,24 +1722,7 @@ impl Ledger {
             let mut done = Established::default();
             match established {
                 Establishment::Succeeded => {
-                    r.set_position(position, PositionState::Succeeded);
-                    // K.4: a reduction's consumer waits for its operands' established results, a
-                    // chained successor for its predecessor's (as `settle_member` counts them).
-                    let consumer = r
-                        .consumer
-                        .get(position as usize)
-                        .copied()
-                        .unwrap_or(NO_POSITION);
-                    let next = if r.chained && position + 1 < r.count && consumer != position + 1 {
-                        position + 1
-                    } else {
-                        NO_POSITION
-                    };
-                    for waiting in [consumer, next] {
-                        if let Some(pending) = r.pending.get_mut(waiting as usize) {
-                            *pending = pending.saturating_sub(1);
-                        }
-                    }
+                    r.succeed_position(position);
                     done.ready = r.open_window(position + 1);
                 }
                 Establishment::Failed(entry) => {
@@ -1747,6 +1754,33 @@ impl Ledger {
             }
             done.ready_total = r.ready_count;
             done
+        })
+    }
+
+    /// **A run of successes established at once** (ADR-020 D.4, J.2, K.4 as amended by ADR-021,
+    /// slice WS-A11.4): the member holding the acceptor's role has merged the successes at the
+    /// `count` positions from `first` on — the frontier's and the ones after it, each validated
+    /// against D after its predecessor's merge — and records them under **one** take of the slab's
+    /// lock, where [`establish_position`](Self::establish_position) takes it once per position:
+    /// each position `Succeeded`, its result counted as established for its consumer (and, chained,
+    /// for its successor), then the positions the window holds once the frontier stands at `first +
+    /// count` made ready — the set the run's establishments one by one would have made ready, each
+    /// opening the window from its own successor on: the positions inside the run are not
+    /// unstarted, and a position's pending count only falls. No derived decision: a run holds
+    /// successes only. The caller moves the frontier past each position only afterwards, so that a
+    /// member that sees its position established finds it `Succeeded` here, as before.
+    /// Allocation-free; `None` for a stale index.
+    pub fn establish_run(&self, idx: ScopeIdx, first: u32, count: u32) -> Option<Established> {
+        let _zone = NoAllocZone::enter();
+        self.with_scope_mut(idx, |r| {
+            for position in first..first.saturating_add(count) {
+                r.succeed_position(position);
+            }
+            Established {
+                ready: r.open_window(first.saturating_add(count)),
+                ready_total: r.ready_count,
+                derived: false,
+            }
         })
     }
 
@@ -2718,5 +2752,84 @@ mod tests {
         ledger.with_scope(idx, |r| {
             assert_eq!(r.position_state(3), Some(PositionState::Cancelled));
         });
+    }
+
+    #[test]
+    fn a_run_of_successes_is_established_as_its_establishments_one_by_one() {
+        // ADR-020 D.4, J.2, K.4 as amended (slice WS-A11.4): twin records driven alike — every
+        // ready position claimed and handed in, then the longest prefix of handed-in positions
+        // from the frontier, at most `bound` of them, established — one position at a time on
+        // the first, as one run on the second: after every run both hold the same position
+        // states, made the same number of positions ready, report the same ready total and
+        // hand the drivers the same positions, lowest first; a collection and a reduction, which
+        // keeps its readiness by operands, under several windows and bounds.
+        let ledger = Ledger::new(Capacities::default());
+        for (kind, topology, window) in [
+            (ScopeKind::Collect, Topology::collection(23), 4),
+            (ScopeKind::Collect, Topology::collection(9), 0),
+            (ScopeKind::Collect, Topology::collection(17), 16),
+            (ScopeKind::FixedTree, Topology::fixed_tree(16), 5),
+            (ScopeKind::FixedTree, Topology::fixed_tree(9), 2),
+        ] {
+            for bound in [1u32, 2, 3, 8] {
+                let count = topology.len() as u32;
+                let (one, _) = transactional(&ledger, kind, topology.clone(), window);
+                let (run, _) = transactional(&ledger, kind, topology.clone(), window);
+                let mut frontier = 0u32;
+                let mut out = [0u32; 32];
+                while frontier < count {
+                    // Every ready position starts and hands in, on both records.
+                    let claimed_one = ledger.claim_positions(one, &mut out);
+                    let mut claimed = out[..claimed_one].to_vec();
+                    let claimed_run = ledger.claim_positions(run, &mut out);
+                    assert_eq!(
+                        claimed,
+                        &out[..claimed_run],
+                        "{kind:?} window {window} bound {bound}: the drivers' claims"
+                    );
+                    for &position in &claimed {
+                        ledger.complete_position(one, position, |_| {});
+                        ledger.complete_position(run, position, |_| {});
+                    }
+                    claimed.clear();
+                    // The prefix of handed-in positions from the frontier, at most `bound`.
+                    let mut length = 0;
+                    while length < bound
+                        && ledger
+                            .with_scope(one, |r| r.position_state(frontier + length))
+                            .flatten()
+                            == Some(PositionState::Complete)
+                    {
+                        length += 1;
+                    }
+                    assert!(length > 0, "the frontier's position is ready and handed in");
+                    let (mut ready, mut total) = (0, 0);
+                    for position in frontier..frontier + length {
+                        let done = ledger
+                            .establish_position(one, position, Establishment::Succeeded, 1, |_| {})
+                            .unwrap();
+                        ready += done.ready;
+                        total = done.ready_total;
+                    }
+                    let done = ledger.establish_run(run, frontier, length).unwrap();
+                    assert_eq!(
+                        (done.ready, done.ready_total, done.derived),
+                        (ready, total, false),
+                        "{kind:?} window {window} bound {bound}: the run from {frontier}"
+                    );
+                    for position in 0..count {
+                        assert_eq!(
+                            ledger.with_scope(one, |r| r.position_state(position)),
+                            ledger.with_scope(run, |r| r.position_state(position)),
+                            "{kind:?} window {window} bound {bound}: position {position}"
+                        );
+                    }
+                    frontier += length;
+                }
+            }
+        }
+        let (idx, _) = transactional(&ledger, ScopeKind::Collect, Topology::collection(2), 1);
+        let stale = ScopeIdx::new(idx.slot, idx.generation + 1);
+        assert_eq!(ledger.establish_run(stale, 0, 1), None, "a stale index");
     }
 }
