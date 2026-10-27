@@ -9,7 +9,8 @@
 # whose notes say so; an open one keeps the question it leaves and the milestone that answers it.
 # WS-D6's round 1 (M6) settled the four entries left open for M6 — F-34.3-090, F-34.3-181,
 # F-34.3-184 and X-27.6.10-03 — with the legs ADR-020 R.3 gives them, whose tests skip until the
-# slices they name merge (a skip leaves a passing row as it is); F-34.3-187 stays open until M7.
+# slices they name merge (a skip leaves a passing row as it is); F-34.3-187 stayed open until M7,
+# whose declaration route WS-D7.2 added as the row's second test.
 # The rows, their forms, packages, streams and assertions follow ADR-019 Q.1 (departures in the
 # rows' ambiguity fields); the four examples are WS-C6's, whose round-2 slice WS-C6.1 wrote their
 # tests. tools/stage_plan.py --stage 5 --check keeps this file and the matrix in step (gate
@@ -337,7 +338,7 @@ package = "Conformance-Schemas"
 blocked_by = ["the effect gate refusing code modification and schema establishment (ADR-019 H.1, H.2)", "attempts that commit (B.5)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: inside Transaction atomic: ValueClass named:fields:equalityKey:, the same with an export projection, and the same declaration through Compiler evaluate: each signal TransactionEffectError before effect; afterwards no class of that name is bound, ValueObject's subclasses and the code-modification epoch are unchanged, and an established exception class keeps its schema descriptor."
-ambiguity = "Open until M7: no run-time protocol declares an exception class with an escape schema before M7's code-modification protocol (§28.3; the stage-2 stance on F-34.3-186), so the test refuses the schema-establishing routes that exist - ValueClass named:fields:equalityKey: with and without an export projection, and Compiler evaluate:, which the effect gate refuses since WS-T1.3 (ADR-019 notes 'WS-T1.3') - and checks that an established exception class's schema is unchanged; M7's declaration route joins the test then."
+ambiguity = "Settled in M7 (ADR-021 I; slice WS-D7.2 over WS-A11.1's classDefine): before M7 no run-time protocol declared an exception class with an escape schema (§28.3; the stage-2 stance on F-34.3-186), so the first test refuses the schema-establishing routes that existed - ValueClass named:fields:equalityKey: with and without an export projection, and Compiler evaluate:, which the effect gate refuses since WS-T1.3 (ADR-019 notes 'WS-T1.3') - and checks that an established exception class's schema is unchanged; M7's declaration route is the second, ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists: Behavior primDefine: of an exception class validates its schema completely before the class exists (seven invalid schemas refused with InvalidDeclaration, no class bound, the epoch unchanged), refuses the declaration inside Transaction atomic: with TransactionEffectError, and the established schema is immutable afterwards (instVarAt:put: ImmutableError, primUpdate: refusing #escapeSchema) and governs the export across an abort boundary."
 
 # --- §27.6.10 row 3 and 'reporting exhaustion': Conformance-Exhaustion (ADR-019 L.7, A.3) ----------
 

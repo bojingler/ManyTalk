@@ -7,7 +7,12 @@ ordinary application computation: it constructs replacements through the new des
 completion, installs them with ordinary stores, may stop half way, and must handle key
 collisions and changed domains itself. Tests that rebind the global restore it in an ensure:
 block. Stage 5 adds F-34.3-124: the same migration inside Transaction atomic: is all or nothing
-(ADR-019 C.8), written by WS-D5 in round 1 and running since WS-T1.2 with WS-T2.1."
+(ADR-019 C.8), written by WS-D5 in round 1 and running since WS-T1.2 with WS-T2.1. M7 adds
+F-34.3-186's layout-change leg over the one writer's new-version workflow (ADR-021 C.5, I; slice
+WS-D7.2): an equality revision of a value class defined through PackageManager, applied as a new
+version, rebinds the name to a class with a fresh descriptor and domain while the old values keep
+their class, descriptor, domain and hash; it skips, naming WS-C8.2, while the manager answers
+unavailable for class definitions."
 Class {
 	#name : #ValueEvolutionTest,
 	#superclass : #TestCase,
@@ -269,6 +274,76 @@ ValueEvolutionTest >> testTransactionalReplacementRollsBackManagedState [
 	self assert: (shared values allSatisfy: [ :each | each class == newVersion ]).
 	self assert: 3 equals: owned size.
 	self assert: 3 equals: shared size
+]
+
+{ #category : #tests }
+ValueEvolutionTest >> testAnEqualityRevisionThroughThePackageManagerIsANewVersion [
+	<conforms: 'F-34.3-186'>
+	| name defined |
+	"§34.3 'schema-changing edits being rejected or routed to a new class and descriptor' (§28.6.2,
+	§28.6.5–28.6.7, §1.10; ADR-011 F.2's layout-change leg, ADR-021 C.5, I), the new-version
+	workflow of the one writer for an equality revision: a value class defined with PackageManager
+	apply: of a ClassSave with the fields a and b, both in its key, and a new version (newVersion:
+	true) whose #equalityKey is a alone. The name is rebound to a new class with a fresh descriptor
+	in a fresh nominal domain, where values equal by a are equal; the old values keep their class,
+	descriptor, domain and hash, are equal only by both fields as before, and equal no value of the
+	new version (§28.6.7: an incompatible equality revision is a new domain). Nothing migrates them
+	(§28.6.2 step 5). The class is removed through the manager afterwards; every run defines a fresh
+	name. Skips, naming WS-C8.2, while the manager answers unavailable for class definitions."
+	name := ('Conformance186Revision' , (Array new: 1) identityHash printString) asSymbol.
+	defined := PackageManager
+		apply: (self saveOf: name key: #(#a #b) newVersion: false)
+		ifRefused: [ :answer | answer ].
+	(defined isRefusal and: [ defined tag == #unavailable ]) ifTrue: [
+		^ self skip: 'the layout-change leg runs over PackageManager''s class definition and new versions: needs WS-C8.2 (ADR-021 C.3-C.5)' ].
+	[ | oldClass old twin descriptor domain hash newClass revised |
+	  self deny: defined isRefusal.
+	  oldClass := Smalltalk at: name.
+	  old := oldClass fromFields: #(1 2).
+	  twin := oldClass fromFields: #(1 3).
+	  descriptor := oldClass valueDescriptor.
+	  domain := descriptor domain.
+	  hash := old hash.
+	  self deny: old = twin.
+	  PackageManager apply: (self saveOf: name key: #(#a) newVersion: true).
+	  newClass := Smalltalk at: name.
+	  self deny: newClass == oldClass.
+	  self deny: newClass valueDescriptor == descriptor.
+	  self deny: newClass valueDescriptor domain == domain.
+	  self assert: #(#a) equals: newClass valueDescriptor equalityKeyNames asArray.
+	  revised := newClass fromFields: #(1 2).
+	  self assert: revised = (newClass fromFields: #(1 3)).
+	  self assert: revised hash equals: (newClass fromFields: #(1 3)) hash.
+	  self assert: old class == oldClass.
+	  self assert: oldClass valueDescriptor == descriptor.
+	  self assert: descriptor domain == domain.
+	  self assert: #(#a #b) equals: descriptor equalityKeyNames asArray.
+	  self assert: hash equals: old hash.
+	  self deny: old = twin.
+	  self deny: old = revised.
+	  self deny: revised = old.
+	  self assert: old = (oldClass fromFields: #(1 2)) ]
+		ensure: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :answer | answer ] ]
+]
+
+{ #category : #fixtures }
+ValueEvolutionTest >> saveOf: aName key: keyNames newVersion: aBoolean [
+	"F-34.3-186's change through the one writer (ADR-021 C.3, C.5): a value class of this package
+	named aName with the fields a and b and the equality key given, as the Tonel header the browser
+	sends."
+	^ ClassSave
+		package: #'Conformance-ValueEvolution'
+		definition: 'Class {
+	#name : #' , aName , ',
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #a, #b ],
+	#equalityKey : [ ' , (keyNames inject: '' into: [ :text :each | text isEmpty ifTrue: [ '#' , each ] ifFalse: [ text , ', #' , each ] ]) , ' ],
+	#category : ''Conformance-ValueEvolution''
+}'
+		comment: 'F-34.3-186''s layout-change leg (ValueEvolutionTest)'
+		newVersion: aBoolean
+		methods: #()
 ]
 
 { #category : #fixtures }

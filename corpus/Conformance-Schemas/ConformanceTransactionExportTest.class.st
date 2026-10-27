@@ -13,7 +13,12 @@ WS-T1.3's effect gate. F-34.3-181's child-abort leg is M6's (ADR-019 L.8, ADR-02
 allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, and
 one of the layer refused, which WS-D6 wrote in M6's round 1 and which runs since WS-X2.1 (the
 layer's recipient, its own label; the layer's failure in the enclosing layer's chunks) merged after
-WS-T3.1 (the layers)."
+WS-T3.1 (the layers). F-34.3-187's declaration-route leg is M7's (ADR-021 I; slice WS-D7.2 over
+WS-A11.1's classDefine): an exception class declared at run time with Behavior primDefine: has its
+escape schema validated completely before the class exists — seven invalid schemas refused with
+InvalidDeclaration, no class bound, Error's subclasses and the code-modification epoch unchanged —,
+its declaration is refused inside a transaction with TransactionEffectError, and its established
+schema is immutable afterwards and governs the export of its failures across an abort boundary."
 Class {
 	#name : #ConformanceTransactionExportTest,
 	#superclass : #TestCase,
@@ -258,4 +263,100 @@ ConformanceTransactionExportTest >> testSchemaEstablishmentIsRefusedInsideATrans
 	self assert: classes equals: ValueObject subclasses size.
 	self assert: #absent equals: (Smalltalk at: #ConformanceRefused187 ifAbsent: [ #absent ]).
 	self assert: schema == (ExceptionEscapeSchema for: ConformanceTwinA)
+]
+
+{ #category : #tests }
+ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists [
+	<conforms: 'F-34.3-187'>
+	| name epoch subclasses refusals inside class schema version failure caught |
+	"§34.3 'transaction-forbidden schema establishment being rejected before effect' (§19.11.1,
+	§19.11.12, §28.3; ADR-021 I, C.3; ADR-019 H.2), the declaration route M7 opened (WS-A11.1's
+	classDefine, Behavior primDefine:) for an exception class with its #escapeSchema: the schema
+	is validated completely before the class exists — a field that is no instance variable, an
+	instance variable it does not account for, a kind that is no representation kind, a
+	runtime-handled field as payload, a field both declared and omitted, an unknown key, a schema
+	on a class that is no Exception: each InvalidDeclaration before any effect, no class bound
+	under the name, Error's subclasses as they were, the code-modification epoch unchanged —; the
+	declaration inside Transaction atomic: is refused before effect with TransactionEffectError;
+	outside, the schema is established with the class, immutable afterwards (instVarAt:put: is
+	ImmutableError, and primUpdate: refuses #escapeSchema, the descriptor and its version
+	unchanged), and it governs the export: a failure of the class crosses a transaction's abort
+	boundary typed, reconstructed as the class with its field. Every run declares a fresh name."
+	name := ('Conformance187Failure' , (Array new: 1) identityHash printString) asSymbol.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	subclasses := Error subclasses size.
+	refusals := {
+		self failureNamed: name superclass: #Error instVars: #(#code) schema: {
+			#tag -> #Conformance187. #delivery -> #typed.
+			#fields -> { #messageText -> #immutableText. #code -> #scalar. #missing -> #scalar } }.
+		self failureNamed: name superclass: #Error instVars: #(#code #extra) schema: (self schema187).
+		self failureNamed: name superclass: #Error instVars: #(#code) schema: {
+			#tag -> #Conformance187. #delivery -> #typed.
+			#fields -> { #messageText -> #immutableText. #code -> #notARepresentationKind } }.
+		self failureNamed: name superclass: #Error instVars: #(#code) schema: {
+			#tag -> #Conformance187. #delivery -> #typed.
+			#fields -> { #messageText -> #immutableText. #code -> #scalar. #signalContext -> #scalar } }.
+		self failureNamed: name superclass: #Error instVars: #(#code) schema: {
+			#tag -> #Conformance187. #delivery -> #typed.
+			#fields -> { #messageText -> #immutableText. #code -> #scalar }. #omitting -> { #code -> nil } }.
+		self failureNamed: name superclass: #Error instVars: #(#code) schema: (self schema187) , { #unknownKey -> 1 }.
+		self failureNamed: name superclass: #IdentityObject instVars: #(#messageText #code) schema: (self schema187) }
+			collect: [ :definition | ConformanceTransactionExportTest faultOf: [ Behavior primDefine: definition ] ].
+	self
+		assert: #(#InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration)
+		equals: refusals.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	self assert: subclasses equals: Error subclasses size.
+	self deny: (Smalltalk includesKey: name).
+	inside := Transaction atomic: [
+		ConformanceTransactionExportTest faultOf: [
+			Behavior primDefine: (self failureNamed: name superclass: #Error instVars: #(#code) schema: self schema187) ] ].
+	self assert: #TransactionEffectError equals: inside.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	self deny: (Smalltalk includesKey: name).
+	class := Behavior primDefine: (self failureNamed: name superclass: #Error instVars: #(#code) schema: self schema187).
+	self assert: epoch < RuntimeDiagnostics codeModificationEpoch.
+	schema := ExceptionEscapeSchema for: class.
+	self assert: schema exceptionClass == class.
+	self assert: #Conformance187 == schema tagName.
+	self assert: schema isTyped.
+	self assert: schema isReadOnly.
+	version := schema version.
+	self should: [ schema instVarAt: 2 put: #Other ] raise: ImmutableError.
+	self should: [ class primUpdate: { #escapeSchema -> { #tag -> #Other } } ] raise: InvalidDeclaration.
+	self assert: schema == (ExceptionEscapeSchema for: class).
+	self assert: version equals: schema version.
+	self assert: #Conformance187 == schema tagName.
+	failure := class new.
+	failure instVarAt: 4 put: 42.
+	caught := [ Transaction atomic: [ failure signal: 'declared at run time' ] ]
+		on: class
+		do: [ :e | e return: e ].
+	self assert: class equals: caught class.
+	self deny: caught == failure.
+	self assert: 42 equals: (caught instVarAt: 4).
+	self assert: 'declared at run time' equals: caught messageText.
+	self assert: schema == (ExceptionEscapeSchema for: class)
+]
+
+{ #category : #fixtures }
+ConformanceTransactionExportTest >> failureNamed: aSymbol superclass: aSuperclassName instVars: anArray schema: schemaPairs [
+	"F-34.3-187's run-time declaration (Behavior primDefine:, ADR-021 C.3): an exception class
+	named aSymbol with the instance variables anArray after Error's and the escape schema
+	schemaPairs, a ClassDefinition as classDefine reads it."
+	^ {
+		#name -> aSymbol.
+		#superclass -> aSuperclassName.
+		#instVars -> anArray.
+		#category -> #'Conformance-Schemas'.
+		#escapeSchema -> schemaPairs }
+]
+
+{ #category : #fixtures }
+ConformanceTransactionExportTest >> schema187 [
+	"A valid schema for F-34.3-187's class: its message text and its code, typed."
+	^ {
+		#tag -> #Conformance187.
+		#delivery -> #typed.
+		#fields -> { #messageText -> #immutableText. #code -> #scalar } }
 ]
