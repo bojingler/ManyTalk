@@ -80,18 +80,21 @@ Json class >> renderCollection: aCollection on: writer [
 
 { #category : #writing }
 Json class >> renderString: aString on: writer [
+	"aString as a JSON string (RFC 8259 section 7): its UTF-8 bytes in quotes, a quote, a backslash and the control characters escaped, every other byte as it is — UTF-8 never repeats an ASCII byte inside a character beyond ASCII, so those pass unchanged, as the code points they encode would. Byte by byte rather than character by character: a String's at: decodes the characters before its index once the text holds one beyond ASCII (corpus/PRIMITIVES.md, stringAt), which made a character loop quadratic in a long text's length — the Tonel export of a package took minutes (slice WS-E8.4)."
+	| bytes |
+	bytes := aString utf8Encoded.
 	writer nextPut: 34.
-	1 to: aString size do: [:index | | code |
-		code := (aString at: index) asInteger.
-		code = 34
+	1 to: bytes size do: [:index | | byte |
+		byte := bytes at: index.
+		byte = 34
 			ifTrue: [ writer nextPut: 92; nextPut: 34 ]
 			ifFalse: [
-				code = 92
+				byte = 92
 					ifTrue: [ writer nextPut: 92; nextPut: 92 ]
 					ifFalse: [
-						code < 32
-							ifTrue: [ self renderControl: code on: writer ]
-							ifFalse: [ writer nextPutCodePoint: code ] ] ]].
+						byte < 32
+							ifTrue: [ self renderControl: byte on: writer ]
+							ifFalse: [ writer nextPut: byte ] ] ]].
 	writer nextPut: 34
 ]
 

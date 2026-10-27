@@ -28,15 +28,21 @@
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
 //! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or
 //!   payload bytes (SECURITY.md).
-//! - The one file operation, [`Operation::ReadFile`] (`fileRead`), reads a whole file of at
-//!   most [`MAX_FILE_BYTES`] for `manytalk serve --assets-dir`; which paths an image may read is
-//!   the host's policy (the CLI limits reads to that directory), not this crate's.
+//! - The two file operations: [`Operation::ReadFile`] (`fileRead`) reads a whole file of at
+//!   most [`MAX_FILE_BYTES`] for `manytalk serve --assets-dir`, and [`Operation::WriteFile`]
+//!   (`fileWrite`, ADR-021 D.6) replaces one whole file for `manytalk serve --sources-dir`; which
+//!   paths an image may read or write is the host's policy, not the pool's: the CLI limits reads
+//!   to the assets directory and to the Tonel files of the sources directory, and writes to those
+//!   Tonel files, under the rules of [`sources`] (canonical paths, exactly
+//!   `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
+//!   inside the granted directory).
 
 pub mod clock;
 pub mod effect;
 pub mod entropy;
 pub mod error;
 pub mod pool;
+pub mod sources;
 pub mod sync;
 
 pub use effect::{
@@ -47,4 +53,5 @@ pub use pool::{
     ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_FILE_BYTES, MAX_READ_BYTES, Operation,
     OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
 };
+pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;

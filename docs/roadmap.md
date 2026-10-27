@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26) and WS-D7.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2 and WS-E8.4 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1514,6 +1514,27 @@ executor, main's 1536 plus the three legs. The gate's rehearsal over 100 seeds (
 every step but the three the round's state fails: `--edit`'s class-header half (WS-E8.2), the
 baseline (P1.1, P1.3) and the CHANGELOG's `## [0.1.0]` (round 3) (ADR-021's "Implementation notes
 of slice D7.2").
+
+Slice WS-E8.4 (2026-10-27), the processes tool's last diagnostics, the server's cancel, the
+error-report viewer and the sources directory (ADR-021 D.5–D.8; D37 questions 2, 6 and 9):
+`diag.collections` (the collector's counters, a Collections section) and the lease records' named
+`regionKind` and `regionId` (a Region column); `server.cancelConnection { pid }`, the listener
+cancelling another tab's connection task through its table's capability — **Cancel…** on the other
+connections' rows, the tab's own refused `ownConnection` —, the cancelled tab's evaluation ending
+and the tab reconnecting; the failing evaluation's logical stack under the workspace's status line,
+and under `serve` the unhandled-error reports of callbacks on the Transcript instead of standard
+error; `manytalk serve --sources-dir <dir>` with `mt-net`'s `fileWrite`, confined to the Tonel files
+of package directories one level under the granted directory, and the `SourcesWriter` actor
+rewriting a class's file in place after every browser save and removal, so that `build` and `verify`
+from the directory see the edit — the development loop closed (checked in Chrome on a scratch copy
+of `corpus/`: one save rewrote one chunk, the copy built and verified, the rebuilt image ran the
+saved method); the export leaving out the generated `initializeDeclaredBindings` and rendering
+`#type` through the new primitive `behaviorInstanceShape`; `Json`'s string rendering over bytes (a
+package export from beyond its step budget to 3 s). 1549 SUnit tests (1505 passing, 44 skipped)
+under each executor on the tree merged with main 2fbb428 (WS-E8.3) — main's 1536 plus 13 —, all
+passing in the fault-injection build (ADR-021 "Implementation notes of slice E8.4"). The cut
+operations (`diag.workers`, `lifecycle.actors`, the `--cancel` leg) are known limits in
+`docs/web-tools.md`; class and package editing (E8.2, which calls the writer's hooks) remains.
 
 ### After the first outcome
 

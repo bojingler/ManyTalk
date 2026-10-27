@@ -1,4 +1,4 @@
-"One connection in the HttpServer's table (ADR-011 H.5, ADR-017 J): the socket handle, what the server keeps of the Task serving the connection, and the control cell the task writes and the server reads — the connection's state, #request while the HTTP request is being served, #session once a WebSocket session runs. The listener actor runs every slice in a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so task: keeps the two handles any later turn may use: the observation (a Future: isFinished reads isPending, outcome its Outcome through awaitOutcome — Level 0 observations) and the CancellationCapability (cancel, a bearer capability, §8.11.4); the Task itself is dropped with the turn that spawned it."
+"One connection in the HttpServer's table (ADR-011 H.5, ADR-017 J): the socket handle, what the server keeps of the Task serving the connection, and the control cell the task writes and the server reads — cell 1 the connection's state, #request while the HTTP request is being served, #session once a WebSocket session runs; cell 2 the pid of the task's process (the one RuntimeDiagnostics processes and the page show), which the task records when it starts its session, so that the listener can find the connection server.cancelConnection names (ADR-021 D.5; slice WS-E8.4). The listener actor runs every slice in a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so task: keeps the two handles any later turn may use: the observation (a Future: isFinished reads isPending, outcome its Outcome through awaitOutcome — Level 0 observations) and the CancellationCapability (cancel, a bearer capability, §8.11.4); the Task itself is dropped with the turn that spawned it."
 Class {
 	#name : #ServerConnection,
 	#superclass : #IdentityObject,
@@ -47,6 +47,12 @@ ServerConnection >> cancellation [
 ServerConnection >> control [
 	"The SharedReference of the control cell: the connection's state."
 	^ control
+]
+
+{ #category : #accessing }
+ServerConnection >> pid [
+	"The pid of the task's process, as the task recorded it in cell 2 of the control cell when it started its session (ConnectionTask >> serve), or nil before that — and for a control cell of one cell."
+	^ control size >= 2 ifTrue: [ control at: 2 ] ifFalse: [ nil ]
 ]
 
 { #category : #testing }

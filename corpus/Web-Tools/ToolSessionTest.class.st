@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -268,13 +268,15 @@ ToolSessionTest >> testStopsTheListener [
 { #category : #tests }
 ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
 	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answers
-	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built and the five
-	of the inspector WS-E8.3 built are no longer among them, while inspect.elements, the
-	inspector's paged elements the owner cut from 0.1, stays —; the names the owner cut from 0.1
-	without declaring them (D37, question 6) stay unknown."
+	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built, the five
+	of the inspector WS-E8.3 built and the two WS-E8.4 built are no longer among them, while
+	inspect.elements, the inspector's paged elements the owner cut from 0.1, stays —; the names
+	the owner cut from 0.1 without declaring them (D37, question 6) stay unknown."
 	#('code.save' 'code.removeMethod' 'code.export' 'code.subscribe' 'code.unsubscribe') do: [ :op |
 		self deny: (ToolSession unavailableOperations includes: op) ].
 	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('diag.collections' 'server.cancelConnection') do: [ :op |
 		self deny: (ToolSession unavailableOperations includes: op) ].
 	self assert: (ToolSession unavailableOperations includes: 'inspect.elements').
 	ToolSession unavailableOperations doWithIndex: [ :op :i |
@@ -549,7 +551,7 @@ ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
 
 { #category : #tests }
 ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
-	"diag.grants lists a grant over a shared region among the rest, read generically as every lease (ADR-019 N, J.9; ADR-018 K): while a scope's child — held at a checkpoint — borrows a registered range of a shared region's object read-only, its lease is listed with its kind, class, state, holder (pid and name), depth and coverage, the holder pid the one SharedRegion >> grants names to the manager; once the scope has joined, no lease of that holder is left. The record does not name the region it covers."
+	"diag.grants lists a grant over a shared region among the rest, read generically as every lease (ADR-019 N, J.9; ADR-018 K): while a scope's child — held at a checkpoint — borrows a registered range of a shared region's object read-only, its lease is listed with its kind, class, state, holder (pid and name), depth and coverage, the holder pid the one SharedRegion >> grants names to the manager, and since slice WS-E8.4 (ADR-021 D.7) the region it covers — regionKind shared, regionId the id the manager's control names, the id lifecycle.regions shows —; once the scope has joined, no lease of that holder is left."
 	| shared counters footprint script var managerView var diagnostics record grant |
 	shared := SharedRegion create.
 	counters := shared allocateDuring: [ Array new: 8 ].
@@ -577,6 +579,8 @@ ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
 	self assert: record notNil.
 	self assert: { 'readOnly'. 'ordinary'. 'active'. grant at: 3. 0. 'range' }
 		equals: { record at: 'kind'. record at: 'class'. record at: 'state'. record at: 'holderPid'. record at: 'depth'. record at: 'coverage' }.
+	self assert: { 'shared'. shared control descriptor regionId } equals: { record at: 'regionKind'. record at: 'regionId' }.
+	self deny: (record includesKey: 'field8').
 	self assert: ((((diagnostics at: 'leases') at: 'byCoverage') at: 'range') >= 1).
 	diagnostics := (self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result'.
 	self deny: (((diagnostics at: 'leases') at: 'records') anySatisfy: [ :each | (each at: 'holderPid') = (grant at: 3) ])
@@ -649,21 +653,23 @@ ToolSessionTest >> testBoundsTheGrantDiagnostics [
 
 { #category : #tests }
 ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
-	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n> (a lease record's seventh is named transaction since WS-E7.1, ADR-020 I.8), a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
+	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n> (a lease record's seventh is named transaction since WS-E7.1, ADR-020 I.8, its eighth and ninth regionKind and regionId since WS-E8.4, ADR-021 D.7), a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
 	| session secret record |
 	session := ToolSession on: connection.
 	secret := OrderedCollection new.
 	secret add: 'contents'.
 	record := session
-		describeRecord: { #allocation. #ordinary. #active. 7. 0. #fresh. 4096. #(#a 1). secret }
+		describeRecord: { #allocation. #ordinary. #active. 7. 0. #fresh. 4096. #process. 31. #(#a 1). secret }
 		named: ToolSession leaseFieldNames.
-	self assert: 9 equals: record size.
+	self assert: 11 equals: record size.
 	self assert: 'allocation' equals: (record at: 'kind').
 	self assert: 7 equals: (record at: 'holderPid').
 	self assert: 'fresh' equals: (record at: 'coverage').
 	self assert: 4096 equals: (record at: 'transaction').
-	self assert: #('a' 1) equals: (record at: 'field8').
-	self assert: '<OrderedCollection>' equals: (record at: 'field9').
+	self assert: 'process' equals: (record at: 'regionKind').
+	self assert: 31 equals: (record at: 'regionId').
+	self assert: #('a' 1) equals: (record at: 'field10').
+	self assert: '<OrderedCollection>' equals: (record at: 'field11').
 	self deny: ((Json render: record) includesSubstring: 'contents')
 ]
 
@@ -1143,6 +1149,149 @@ ToolSessionTest >> testOrdersTheAttemptsAsTheirFamiliesTree [
 	self assert: false equals: (((ordered at: 1) at: 'family') at: 'doomed').
 	self assert: 'failed' equals: ((ordered at: 2) at: 'outcome').
 	self assert: 'candidate' equals: ((ordered at: 6) at: 'mode')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnswersTheCollectionDiagnostics [
+	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31; slice WS-E8.4): RuntimeDiagnostics collections under its five names — the collections so far, the total and the longest pause in milliseconds, the words the last left live, the root slots it visited —, counts only; a collection run meanwhile is counted, its pause within the total."
+	| before after |
+	before := (self replyTo: '{"id": 1, "op": "diag.collections", "args": {}}') at: 'result'.
+	self assert: #('count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'totalMillis') equals: (self keysOf: before).
+	RuntimeDiagnostics collectGarbage.
+	after := (self replyTo: '{"id": 2, "op": "diag.collections", "args": {}}') at: 'result'.
+	self assert: (after at: 'count') isInteger.
+	self assert: (after at: 'count') > (before at: 'count').
+	self assert: (after at: 'lastLiveWords') > 0.
+	self assert: (after at: 'lastRootsVisited') > 0.
+	self assert: (after at: 'maxMillis') <= (after at: 'totalMillis').
+	self assert: (after at: 'totalMillis') >= (before at: 'totalMillis')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnswersTheLogicalStackOfAFailedEvaluation [
+	"evaluationFailed carries the logical stack at the signal (ADR-021 D.5, the error-report viewer; section 31, section 28.1): frames from the signalling activation outward, each exactly { className, selector, isBlock } — the receiver's class, the method's selector (a block's home method's), whether it is a block; no value, no address —: the division, the doit's block that do: runs (a block of the doit, its receiver nil), do: itself and the doit, and none of the session's own machinery (ToolSession, Compiler's evaluate:)."
+	| error stack frame |
+	error := (self replyTo: '{"id": 1, "op": "eval.evaluate", "args": {"source": "#(7) do: [ :x | x / 0 ]"}}') at: 'error'.
+	self assert: 'evaluationFailed' equals: (error at: 'tag').
+	stack := error at: 'stack'.
+	self assert: stack notEmpty.
+	self assert: stack size <= ToolSession stackLimit.
+	stack do: [ :each |
+		self assert: #('className' 'isBlock' 'selector') equals: (self keysOf: each).
+		self assert: (each at: 'className') isString.
+		self assert: (each at: 'selector') isString.
+		self assert: ((each at: 'isBlock') == true or: [ (each at: 'isBlock') == false ]) ].
+	frame := stack detect: [ :each | (each at: 'className') = 'SmallInteger' and: [ (each at: 'selector') = '/' ] ] ifNone: [ nil ].
+	self assert: frame notNil.
+	self deny: (frame at: 'isBlock').
+	self assert: (stack anySatisfy: [ :each | (each at: 'isBlock') and: [ (each at: 'className') = 'UndefinedObject' ] ]).
+	self assert: (stack anySatisfy: [ :each | (each at: 'selector') = 'do:' and: [ (each at: 'isBlock') not ] ]).
+	self assert: 'UndefinedObject' equals: (stack last at: 'className').
+	self deny: (stack last at: 'isBlock').
+	self deny: (stack anySatisfy: [ :each | (each at: 'className') = 'ToolSession' ]).
+	self deny: (stack anySatisfy: [ :each | (each at: 'selector') = 'evaluate:' ]).
+	self deny: ((Json render: stack) includesSubstring: '7')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testCancelsAnotherConnectionThroughTheListener [
+	"server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4): the session asks the listener actor's reference — here the fixture's — to cancel the connection of pid and answers true; a pid no connection has is notFound; this session's own process is refused with ownConnection before the listener is asked; a missing pid is a badRequest, and without a listener the operation is unavailable."
+	| log listener session replies own |
+	"A connection task names itself before it records its pid; this test's process does the same."
+	Processor activeProcess name: 'toolCancelAsker'.
+	log := SharedStorage size: 3 initial: 0.
+	listener := self fixtureOn: log named: 'listenerStandIn'.
+	session := ToolSession on: connection.
+	session listener: listener.
+	own := session ownPid.
+	self assert: own isInteger.
+	connection queue: '{"id": 1, "op": "server.cancelConnection", "args": {"pid": 4242}}'.
+	connection queue: '{"id": 2, "op": "server.cancelConnection", "args": {"pid": 0}}'.
+	connection queue: '{"id": 3, "op": "server.cancelConnection", "args": {"pid": ', own printString, '}}'.
+	connection queue: '{"id": 4, "op": "server.cancelConnection", "args": {}}'.
+	session run.
+	replies := connection sentObjects.
+	self assert: 4 equals: replies size.
+	self assert: true equals: ((replies at: 1) at: 'result').
+	self assert: 'notFound' equals: (((replies at: 2) at: 'error') at: 'tag').
+	self assert: 'ownConnection' equals: (((replies at: 3) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((replies at: 4) at: 'error') at: 'tag').
+	(listener request: #yourself) value.
+	self assert: 0 equals: (log at: 3).
+	self assert: 'unavailable' equals: (((self replyTo: '{"id": 5, "op": "server.cancelConnection", "args": {"pid": 4242}}') at: 'error') at: 'tag')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
+	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the session asks its sources writer — here a SourcesWriter over RecordingFiles, a plain object; the served one is an actor — after a successful code.save and code.removeMethod: the replies gain written, the class's file named, and the file holds the saved method's chunk and then no longer; a refused save writes nothing; without a writer the replies keep their shapes (testSavesAMethodThroughTheCodeModificationPath)."
+	| files path var session var save var removal var refusal var text |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	[ session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave
+	^ #written' category: 'checks' epoch: nil).
+	connection queue: (self saveRequest: 2 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave ^' category: 'checks' epoch: nil).
+	session step; step.
+	save := (connection sentObjects at: 1) at: 'result'.
+	self assert: #('category' 'epoch' 'selector' 'warnings' 'written') equals: (self keysOf: save).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (save at: 'written').
+	self assert: #() equals: (save at: 'warnings').
+	text := files textAt: path.
+	self assert: (text includesSubstring: 'ToolSessionEditFixture >> toolWrittenSave [').
+	refusal := (connection sentObjects at: 2) at: 'error'.
+	self assert: 'compileFailed' equals: (refusal at: 'tag').
+	self assert: text equals: (files textAt: path).
+	connection queue: '{"id": 3, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolWrittenSave"}}'.
+	session step.
+	removal := (connection sentObjects at: 3) at: 'result'.
+	self assert: #('epoch' 'warnings' 'written') equals: (self keysOf: removal).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (removal at: 'written').
+	self deny: ((files textAt: path) includesSubstring: 'toolWrittenSave').
+	self assert: (files textAt: path) equals: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture) ]
+		ensure: [ self removeSelector: #toolWrittenSave from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReportsAFileNotWrittenAsAWarning [
+	"A file the sources writer cannot write (ADR-021 D.6) is a warning of the save's reply naming it, written empty — never an error: the method is installed and stays."
+	| files var reply |
+	files := RecordingFiles new.
+	files refuse: '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	[ | session |
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolUnwritten ^ #kept' category: 'checks' epoch: nil).
+	session step.
+	reply := (connection sentObjects at: 1) at: 'result'.
+	self assert: #() equals: (reply at: 'written').
+	self assert: 1 equals: (reply at: 'warnings') size.
+	self assert: (((reply at: 'warnings') at: 1) beginsWith: 'Web-Tools/ToolSessionEditFixture.class.st was not written').
+	self assert: #kept equals: ToolSessionEditFixture new toolUnwritten ]
+		ensure: [ self removeSelector: #toolUnwritten from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testExportLeavesOutTheGeneratedMethodAndRendersTheType [
+	"The export's fix (ADR-021 D.1, F.1; slice WS-E8.4): code.export leaves out a class side's generated initializeDeclaredBindings — the boot refuses it in a source (WS-B7.1's Duplicate) — and keeps the hand-written methods; definitionOf: renders #type as Behavior >> instanceShape answers it — bytes, words, immediate; nothing for pointers —, and with the extras a sources directory's file supplies, #variable and #exportDescriber, which ClassDefinitionReader reads back."
+	| text session header definition |
+	text := ((self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ClassSideFormsFixture"}}') at: 'result') at: 'tonel'.
+	self deny: (text includesSubstring: '>> initializeDeclaredBindings [').
+	self assert: (text includesSubstring: 'ClassSideFormsFixture class >> defaultRule [').
+	self assert: (text includesSubstring: '''local Cache := [ Dictionary new ]''').
+	session := ToolSession on: nil.
+	self assert: ((session definitionOf: ByteArray) includesSubstring: '#type : #variableByte').
+	self assert: ((session definitionOf: Float) includesSubstring: '#type : #variableWord').
+	self assert: ((session definitionOf: SmallInteger) includesSubstring: '#type : #immediate').
+	self deny: ((session definitionOf: Array) includesSubstring: '#type').
+	self assert: #pointers equals: Array instanceShape.
+	self assert: #bytes equals: String instanceShape.
+	header := session definitionOf: ToolSessionEditFixture extras: (Dictionary new at: 'type' put: #variable; at: 'exportDescriber' put: #describeForExport; yourself).
+	definition := ClassDefinitionReader read: header.
+	self assert: #variable equals: definition type.
+	self assert: #describeForExport equals: definition exportDescriber.
+	self assert: #variableByte equals: (ClassDefinitionReader read: (session definitionOf: ByteArray extras: (Dictionary new at: 'type' put: #variable; yourself))) type
 ]
 
 { #category : #support }

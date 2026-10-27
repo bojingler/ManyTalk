@@ -17,6 +17,9 @@
 //   code.save         { class, side, source, category, epoch? } → { selector, category, epoch, warnings }
 //                     errors compileFailed { line, column, text }, stale { epoch }, refused { reason, properties }
 //   code.removeMethod { class, side, selector }               → { epoch }
+//                     under manytalk serve --sources-dir both replies add written, the Tonel files
+//                     rewritten, and a file not written is a warning (ADR-021 D.6; WS-E8.4): the
+//                     status line names the files, the warnings list the failures
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
@@ -27,6 +30,12 @@
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
 import { client } from './app.js';
+
+/** " — wrote a, b" for a reply's written files (manytalk serve --sources-dir), or nothing. */
+function writtenNote(result) {
+  const written = result && Array.isArray(result.written) ? result.written : [];
+  return written.length === 0 ? '' : ` — wrote ${written.join(', ')}`;
+}
 
 const LISTS = ['packages', 'classes', 'protocols', 'selectors'];
 const SIDES = ['instance', 'class'];
@@ -367,7 +376,7 @@ class MtBrowser extends HTMLElement {
       const selector = String(result.selector);
       this.#ownChanges.add(changeKey(editing.klass, editing.side, selector));
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector} (epoch ${result.epoch})`, 'result');
+      this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
     } catch (error) {
       this.#showSaveError(error, source);
@@ -405,7 +414,8 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request('code.removeMethod', { class: klass, side, selector });
       this.#ownChanges.add(changeKey(klass, side, selector));
-      this.#setStatus(`Removed ${name} (epoch ${result.epoch})`, 'result');
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
     } catch (error) {

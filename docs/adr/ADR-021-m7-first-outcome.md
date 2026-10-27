@@ -4926,3 +4926,287 @@ gate in 602 s and `check.sh` in 649 s.
 - *WS-E8.4*: `StagedConformanceTest >> testToolsReachNoOtherProcessContext`'s
   `server.cancelConnection` part is yours to replace (E8.3's note); the native row's `fileWrite`
   sentence is the statement's text (D37, question 9) and no test reads it.
+
+## Implementation notes of slice E8.4 (the diagnostics, the server's cancel, the error-report viewer, `--sources-dir`, 2026-10-27)
+
+Slice WS-E8.4 (K "WS-E8"; D.5, D.6, the parts of D.7 that D37 kept, D.8; D37 questions 2, 6 and 9)
+on main 1919179 (round 1 and B6.3 merged, then `shared_cells.rs`' test-isolation fix). It completes
+the processes tool's diagnostics and server controls and closes the development loop, in
+`corpus/Web-Server`, `corpus/Web-Tools`, one kernel method (`Behavior >> instanceShape`), `web/*`,
+`crates/mt-net`, one row each in `mt-interp`'s and `mt-tx`'s registries,
+`crates/manytalk/src/host.rs` and `serve.rs`, `crates/manytalk/tests/serve.rs` and the docs
+(`docs/web-tools.md` has the shapes, ADR-008 the notes, the two `PRIMITIVES.md` the rows);
+`cli.rs`'s `--sources-dir` parsing, help text and parsing test are one separate commit for the
+integrator. What landed:
+
+- **`fileWrite` (D.6), `mt-net`.** `Operation::WriteFile { path, bytes }` →
+  `Outcome::FileWritten(n)`: at most `MAX_FILE_BYTES` (16 MiB); the bytes go to a temporary file
+  `.<name>.writing-<pid>-<n>` beside the target, synced and renamed over it (removed on failure), so
+  a reader sees the old file or the new one; one missing level of package directory is created. The
+  effect row is `("fileWrite", ExternalEffect)`; `mt-interp` runs it through `host_service` like
+  `fileRead` (arguments authorized under the caller's authority first; the effect gate refuses it
+  inside a transaction before effect, §30.1). The new module `mt_net::sources` is the path rule,
+  `source_file(root, path)`: the root canonicalised; the path absolute under it or relative to it,
+  exactly two normal components — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` or
+  `<Package>/package.st`, the package name of ASCII letters, digits, `-` and `_`, not starting with
+  `-`, the class name an ASCII letter followed by letters, digits and `_` —; an existing package
+  directory must canonicalise to `root/<Package>` (no symbolic link out), an existing file must be a
+  regular file; refusals name no path.
+- **The host and `serve` (D.6, D.5).** `HostSettings::sources_root`, granted by `serve
+  --sources-dir` (canonicalised once; a path that is not a directory fails the command before it
+  serves), and `writable_file`/`readable_file`: a write must pass `mt_net::sources`, so must a read
+  of an absolute path under the sources root (the file must exist), and any other read goes to the
+  `--assets-dir` root as before. The listener doit is `WebTools spawnListenerOn: <port> assetsDir:
+  <a> sourcesDir: <s>`. `report_unhandled` queues the report while
+  `HostSettings::report_to_transcript` is set (`PendingReports`: at most 64 reports of at most 16
+  KiB, a line counting the dropped ones), which `serve` sets after its `serving` line; between two
+  executor slices `deliver_reports` compiles `[ Transcript show: '<reports>' ] on: Error do: [ :e |
+  e return: nil ]` and spawns it as a doit of its own, and every exit path prints what is left on
+  standard error (`flush_reports`).
+- **The writer (D.6), `corpus/Web-Tools`.** `SourcesWriter`, an actor named `sources writer` that
+  `WebTools spawnListenerOn:assetsDir:sourcesDir:` spawns over the directory; its reference travels
+  in the `HttpListenerSpec` to the listener, from it to every `ConnectionTask` and from the task to
+  its `ToolSession` (`sourcesWriter:`; `EchoSession` ignores it). Its requests each answer a
+  read-only `{ written. warnings }`: `syncMethod:side:className:categories:` (one method's chunk,
+  after a save or a removal), `syncClass:categories:` (every chunk and the header), `syncPackage:`
+  (`package.st` from `PackageManager`'s record), `headerExtrasOfClassNamed:` (`{ type.
+  exportDescriber }` from the class's file) and `classRemoved:package:`, `packageRemoved:` (warnings
+  only). `ToolSession >> save:id:` and `removeMethod:id:` read the class's extension categories
+  before the change and, after a successful `apply:`, call `writeSourcesOf:in:categories:into:`,
+  which puts `written` in the reply and appends the writer's sentences to `warnings`.
+  `RecordingFiles` is the tests' file access.
+- **The export's fix (B6.3's and A11.1's "For E8"; D.1).** Verified first, as the brief asked: the
+  export of `ClassSideFormsFixture` from main 1919179's image reads through `mt_syntax`'s Tonel
+  reader — its generated method an ordinary class-side method there —, and it is B7.1's boot planner
+  that refuses it ("… is generated from the class header (ADR-021 F.1) and cannot be defined in the
+  source"), so a corpus holding the export does not build. `ToolSession >> ownMethodsOf:` now leaves
+  out a class side's `initializeDeclaredBindings` whose source begins as the boot and `classDefine`
+  generate it (`isGeneratedMethod:`; a hand-written method of that selector, which the boot refuses
+  anyway, is not recognised and stays). `definitionOf:extras:` renders `#type` — after `#superclass`
+  for an identity class, after the value keys for a value class — from the new immutable-read
+  primitive `behaviorInstanceShape` (`Behavior >> instanceShape`: `#immediate`, else by the
+  instances' format `#bytes`, `#words`, `#weak`, `#compiledMethod` or `#pointers`) as
+  `#variableByte`, `#variableWord`, `#weak`, `#immediate` or `#compiledMethod`, nothing for
+  pointers; and, with the extras of the class's file, `#variable` and `#exportDescriber` (departure
+  6). `code.export` asks the writer for the extras under `--sources-dir`; `code.class`'s
+  `definition` renders from the image alone.
+- **`server.cancelConnection` (D.5).** `ConnectionTask >> serve` records its process's pid
+  (`ConnectionTask class >> activeProcessPid`) in a second cell of the connection's control cell,
+  which `HttpServer >> accepted:` now creates with two cells; `ServerConnection >> pid` reads it;
+  `HttpServer >> cancelConnection:` cancels the record's task through its `CancellationCapability`
+  and answers `#cancelled`, or `#notFound`. `ToolSession >> cancelConnection:id:` refuses
+  `badRequest` (no Integer pid), `unavailable` (no listener) and `ownConnection` (its own pid,
+  `ownPid`), asks the listener otherwise (`request: #cancelConnection: with: pid`) and answers
+  `true` or `notFound`. The Processes view's **Cancel…** — a confirmation, then the request — is
+  offered in a **Server control** column on the rows of the other connections (`connection
+  <handle>`, not this tab's, not terminal). The cancelled tab's workspace says "The evaluation
+  ended: its connection closed — cancelled from another tab's Processes view, or the server stopped.
+  Reconnecting.", and its client reconnects as after any close.
+- **The error-report viewer (D.5; D37 question 2).** `ToolSession >>
+  replyEvaluationFailed:exception:warnings:` adds `stack` (`stackOf:`): from `signalerContext`
+  through `sender`, one `{ className, selector, isBlock }` per activation (`describeFrame:`: the
+  receiver's class name — D.5's `receiver class` —, the method's selector or a block's home
+  method's, whether the method is a `CompiledBlock`), at most `stackLimit` (64), stopping at the
+  session's own frames (`isSessionFrame:`: the session as the receiver, or `Compiler` running
+  `evaluate:`). `<mt-workspace>` lists the frames in an `ol.mt-workspace-stack` under its status
+  line (`ClassName>>selector`, `[] in ClassName>>selector` for a block). The Transcript report: the
+  host and `serve` above.
+- **`diag.collections` and the lease records' regions (D.7).** `diag.collections` answers
+  `RuntimeDiagnostics collections`, read generically (`describeRecord:named:`) under
+  `collectionFieldNames`, shown by `<mt-processes>` in a **Collections** section (badge
+  *diagnostics*); `leaseFieldNames` adds `regionKind` and `regionId`, shown by `<mt-regions>` in a
+  **Region** column (`regionLabel`). Both operation names leave `ToolSession class >>
+  unavailableOperations`.
+- **`Json renderString:on:` (a performance fix met on the way).** The renderer walked a String with
+  `at:`, which is O(index) on a String holding non-ASCII text (`stringAt` decodes from the start),
+  so a package's export — class comments carry `§` and `—` — ran past the 200 M-step budget (116 s
+  for `Web-Tools` on the base image; the `--edit` leg's package export timed out at 30 s). It now
+  renders the UTF-8 bytes (`utf8Encoded`, with the escapes of `"`, `\` and the control bytes),
+  the same JSON: `Web-Tools`' export takes 3.2 s.
+
+**Decided conservatively, where D.5–D.7 left room or disagreed with what the server or the host can
+do:**
+
+1. *The Transcript report's route (D.5 (2)).* D.5 has the host's `report_unhandled` write to the
+   `Transcript` service. The host is called inside the interpreter with no process of its own and no
+   heap at hand, and a message to the service actor needs both. Built as: the host queues the
+   report, bounded (64, 16 KiB each, the drops counted), and `serve` hands the queue to the service
+   between two slices in a doit of its own, one slice later; a report queued before the `serving`
+   line, still queued at the stop, or whose doit cannot be compiled or spawned goes to standard
+   error, so none is lost. Every report of the host's `report_unhandled` takes this route under
+   `serve`, the runtime's own of that kind included ("an invocation of a structured operation could
+   not start", "actor turn end failed"). `run` and `test` are unchanged.
+2. *Naming a connection by its pid (D.5).* D.5 keys the operation by the pid the Processes view
+   shows, a diagnostic record's pid, while the listener's table holds each task's `Future` and
+   capability, neither of which answers it. Built as: each task records the pid the diagnostics give
+   its own process when its session starts — its row of `RuntimeDiagnostics processes`, found by its
+   name and the state `running`, which a process's own row always has —, and the listener finds the
+   record by it. The pid only names what the user picked in a diagnostic view; the authority is the
+   table's capability, which the listener alone holds and no session ever does. The asking session
+   refuses its own pid itself, before the listener is asked.
+3. *Extension files (D.6).* D.6 names `<Package>/<Class>.class.st` and `package.st`; the corpus
+   files a package's methods on another package's class as `<Package>/<Class>.extension.st`
+   (`code.export` writes them so too), and a save of such a method must write that file for `build`
+   to see it. Built as: the host admits those three kinds and nothing else, and `fileRead` reads the
+   same files back under the sources root, which editing in place needs (departure 5).
+4. *"The packages it loaded or defined" (D.6).* The host does not know the image's packages: it
+   confines a write to the directory and the three shapes (`mt_net::sources`), and the writer writes
+   only for a package `PackageManager packageNames` lists. A doit calling `SystemFile
+   write:contents:` itself can write those shapes for any package name inside the directory —
+   evaluation already grants everything (D.8) —, never a file outside it or of another shape.
+5. *Editing in place, not regenerating (D.6's "rewrite the Tonel files").* Of the corpus's 496 class
+   files with methods, 64 list them in the export's order (the class side first, each side by
+   selector; 37 of the 469 with two methods or more), so a file regenerated from the image would
+   show its first save as a reordering of the whole file. Built as: the writer cuts the file as
+   `mt_syntax`'s Tonel reader does — over its bytes, skipping strings, comments, character literals
+   and literal arrays as the reader does — and replaces, adds or removes the changed method's chunk,
+   keeping every other byte, the header included (re-rendered by `syncClass:` only, keeping the
+   file's `#type` and `#exportDescriber`); a new method goes after the last one, a removed one
+   leaves with the blank line before it, unchanged text is not written. A file that does not exist
+   is rendered whole; a file the writer cannot cut is a warning and is left alone. The writer is an
+   actor so that its turns are the one writer of the files and each renders the image's state at
+   that moment.
+6. *`#type` and `#exportDescriber` (the export's fix).* The runtime keeps neither a `#variable`
+   pointer class apart from a `#normal` one (both lower to one format, `mt_boot::heap_format`) nor
+   an `#exportDescriber` (B7.1 keeps it as data in the reader; nothing reaches the image). Built as:
+   the new primitive answers what the runtime records — `corpus/PRIMITIVES.md`'s new row; `mt-tx`'s
+   registry at 248 entries, 150 transactional, 74 forbidden —, and the two the image cannot answer
+   come from the class's file under `--sources-dir`, which the writer keeps in the file anyway.
+   Without `--sources-dir` an export of a `#variable` class (`Array`, `ExampleGraphNode`) or of a
+   class with a describer (none in the corpus) loses them.
+7. *The reply shapes (D.1's table).* With a writer, `code.save` also answers `written`, and
+   `code.removeMethod` `written` and `warnings`; without `--sources-dir` the shapes are D.1's.
+8. *Removed classes and packages.* D.6 grants a write; a delete would be a second surface.
+   `fileWrite` replaces files and deletes none, so the writer's `classRemoved:package:` and
+   `packageRemoved:` answer a warning naming the file or directory to delete by hand.
+9. *Only the browser's operations are written.* The session asks the writer after its own successful
+   `code.save` and `code.removeMethod` — so that the reply names the files and carries a failed
+   write's warning where the edit was made, as D.6 asks —, rather than the writer subscribing to
+   `SystemChangeNotifier`: a method installed by evaluating code in the workspace changes the image
+   alone (`docs/web-tools.md`, the known limits).
+10. *The export test.* No corpus class declares an `#exportDescriber`, and adding one would change
+    D7's statement (its Describers row). Built as: `serve.rs`'s
+    `a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_verify` adds a fixture
+    class, `SourcesProbe` (`#type : #variable`, `local`, `dynamic` and `once` class variables,
+    `#exportDescriber : #describeForExport`), to a scratch copy of `corpus/` only, builds and serves
+    the copy with `--sources-dir` on it and reads the class's export back through `mt_syntax`'s
+    Tonel reader, equal to the file's reading; `ToolSessionTest >>
+    testExportLeavesOutTheGeneratedMethodAndRendersTheType` checks the rest in the image
+    (`ClassSideFormsFixture` without its generated method, the shapes' `#type`, the extras read back
+    by `ClassDefinitionReader`).
+11. *The rows.* `fileWrite`'s row is in `corpus/Web-Server/PRIMITIVES.md` beside `fileRead`'s, the
+    `Web-*` packages documenting their own primitives; `corpus/PRIMITIVES.md` names both in its
+    preamble and carries `behaviorInstanceShape`'s row.
+
+**Verification** (on the tree merged with main 2fbb428 — 1919179 with slice E8.3 —, with the slice's
+own release, debug and fault-injection binaries). `scripts/check.sh` green (726 s). **1549 SUnit
+tests, 1505 passing and 44 skipped, under each executor** (27.2 s and 27.5 s) — main's 1536 (1492,
+44) plus exactly the 13 new tests: `SourcesWriterTest`'s six (`testCutsAFileAsTheTonelReaderDoes`,
+`testAddsReplacesAndRemovesOneMethodsChunk`,
+`testMovesAMethodBetweenTheClassFileAndAnExtensionFile`,
+`testRendersAMissingFileWholeAndKeepsWhatOnlyTheFileDeclares`,
+`testReportsARefusedWriteAndWritesPackageManifests`,
+`testFileWritesAreRefusedInsideATransactionAndWithoutAGrant`), six in `ToolSessionTest`
+(`testAnswersTheCollectionDiagnostics`, `testAnswersTheLogicalStackOfAFailedEvaluation`,
+`testCancelsAnotherConnectionThroughTheListener`, `testWritesTheSourcesAfterASaveAndARemoval`,
+`testReportsAFileNotWrittenAsAWarning`, `testExportLeavesOutTheGeneratedMethodAndRendersTheType`)
+and `HttpServerTest >> testCancelsAConnectionThroughTheTable`; before the merge 1537 (1493, 44) over
+1919179's 1524 (1480, 44). **The fault-injection build passes all 1549** under each executor (all
+1537 before the merge). `manytalk inspect` on a fresh image: layout 8, 545 classes, 6114 methods,
+248 primitives used (`fileWrite` and `behaviorInstanceShape` beside 1919179's 246), 4 idle actors;
+`manytalk verify` ok. `ToolSessionTest`, `HttpServerTest`, `SourcesWriterTest` and
+`StagedConformanceTest` over parallel seeds 1..100: 100 tests, every seed passing (187 s). The first
+three under `MANYTALK_GC_STRESS=17` in a debug build: 90 tests passing under the reference executor
+(659 s) and under the parallel executor with `--timeout 120` (676 s).
+`crates/manytalk/tests/serve.rs` in debug and release: 16 tests passing in each (11.1 s and 6.6 s),
+the three new ones among them. **Browser checks** (Chrome, DevTools port 9344, a throw-away server
+on `--port 0` from the slice's release build, stopped by its pid): every leg passing on the merged
+tree — default, `--two-tabs` (the second tab answered in 57 ms while the first evaluated for 3.7 s),
+`--regions`, `--attempts`, `--edit`, `--inspect`, `--actor-cycle` last —, and every leg of the time
+before the merge (`--attempts` once failing its family check, the race E8.3 has since removed, then
+passing). By hand, through a script driving two tabs: a long evaluation in the first tab cancelled
+from the second's Processes view — **Cancel…** on the first tab's row only, the status "Cancelled
+connection 128: its tab reconnects.", the first workspace showing the closed-connection message
+after 2.3 s, the tab reconnected and `3 + 4` answering 7 —; the Collections section after a
+collection the workspace forced (`collections = 8`, the pauses, the live words, the root slots)
+under the *diagnostics* badge; the stack of `#(7) do: [ :x | x / 0 ]` under the status line
+(`SmallInteger>>/`, `[] in UndefinedObject>>DoIt`, `Array>>do:`, `UndefinedObject>>DoIt`). **The
+development loop**, before and after the merge: a scratch copy of `corpus/`, an image built from it
+and served with `--sources-dir` on the copy; in the browser a new method saved, saved again changed,
+a second one saved and removed, each status line naming `Web-Tools/ToolSessionEditFixture.class.st`;
+the copy then differed from `corpus/` in that one file by the one final chunk, no temporary file
+left; `manytalk build` from the copy and `manytalk verify` passed, and the rebuilt image ran the
+saved method (`#fromTheDevelopmentLoop`). Rust: `mt-net`'s path rules (four tests) and whole-file
+write, the host's report queue and file policies, `serve`'s listener doit, report doit and directory
+check, `cli.rs`'s parsing test, fmt and clippy clean.
+
+**The merge with WS-E8.3 (main 2fbb428), resolved on this branch.** E8.3 merged first and shares
+files with this slice; the overlaps were resolved here as E8.3's hand-over asks. `ToolSession`: both
+slices' paragraphs in the class comment (the operations paragraph merged, E8.3's inspector paragraph
+kept, the M7 paragraph naming only E8.2's names and `inspect.elements` as still unavailable), both
+slices' instance variables (`inspected`, `lastHandle`, then `sourcesWriter`), both slices' dispatch
+lines, E8.3's `unavailableOperations` without `diag.collections` and `server.cancelConnection`, and
+its constants kept; `evaluate:id:` answers a failure through `replyEvaluationFailed:exception:
+warnings:` while `describe:` carries E8.3's handle. `ToolSessionTest`: both slices' tests, and
+`testM7OperationsAreUnavailableUntilTheirSlices` denies this slice's two names as well.
+`StagedConformanceTest >> testToolsReachNoOtherProcessContext`: E8.3's two parts, the `unavailable`
+assertion for `server.cancelConnection` replaced by the server control's (a session without a
+listener answers `unavailable`, the table answers `#notFound` for the test's own process), the one
+for `inspect.elements` kept; R-21.1-08's note in `conformance/matrix.toml`, the debugger row of
+`docs/conformance.md` and `Conformance-Statement`'s package comment say so. `web/mt-workspace.js`:
+E8.3's **Inspect it** and this slice's stack list, which lies between the status line and the
+warnings list. `docs/web-tools.md`: the tools table with both slices' rows, "Planned for the rest of
+milestone M7" naming E8.2's part only, the known limits of both cuts, the error tags of both.
+`WebAssets` regenerated from the merged `web/`. `cli.rs`: the separate commit, in K's order after
+B6.3's `--fixpoint`.
+
+**For E8.2, D7.2 and H1.2:**
+
+- *WS-E8.2 (class and package editing):* the hook is the writer's protocol, asked through
+  `ToolSession >> askSourcesWriter:with:` when `sourcesWriter` is not `nil`, its answer merged into
+  the reply as `writeSourcesOf:in:categories:into:` does (`written`; the sentences appended to
+  `warnings`; a failure never an error and never undoing the change). After `code.defineClass` — a
+  new class with its `methods`, or a new version — and after an ordinary header change
+  (`ClassUpdate`), send `#syncClass:categories:` with the class's name and its extension categories
+  before the change (`extensionCategoriesOf:`; empty for a new class): a file that does not exist is
+  rendered whole, an existing one gets its header re-rendered (keeping the file's `#type` and
+  `#exportDescriber`) and every chunk made the image's. After `code.removeClass` send
+  `#classRemoved:package:` with the name and the package the class was in; after
+  `code.definePackage`, once `PackageManager` knows the package, `#syncPackage:`; after
+  `code.removePackage`, `#packageRemoved:`. The writer writes only for the packages `PackageManager
+  packageNames` lists and only the package a class answers (`Class >> package`). `ToolSession >>
+  isGeneratedMethod:` recognises the generated `initializeDeclaredBindings`: the browser should show
+  it as derived and not offer to save it. `definitionOf:extras:` is the header's rendering and
+  `headerExtrasOf:` the file's `#type` and `#exportDescriber`, for `code.classify` to compare a
+  header against.
+- *WS-D7.2 (the gate and the statement):* `docs/conformance.md`'s native row already names
+  `fileWrite` under `--sources-dir` only, as D37 question 9 decided; it may add that the writes are
+  the Tonel files of package directories one level under the granted directory (`mt_net::sources`).
+  Its Describers row is stale since WS-B7.1: the Tonel reader no longer refuses `#exportDescriber`
+  as an unknown key but keeps it as data (`ClassDef::export_describer`, as A.2's row says) —
+  `manytalk build` built this slice's scratch fixture declaring one —, and a describer is still
+  never sent. `testToolsReachNoOtherProcessContext` now carries the server control's assertions, and
+  R-21.1-08's note and the debugger row say so (brought up to date here for this slice's part, as
+  E8.3 did for its own).
+- *WS-H1.2 (the documents):* `SECURITY.md` (the file is H1's) needs, beside its "No file access by
+  default" bullet — whose first sentence becomes "The image reaches the file system only through the
+  `fileRead` and `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir
+  <dir>` (reads) or `--sources-dir <dir>` (reads and writes) was given" —, this paragraph: "**One
+  directory the image may write, on request** (M7, ADR-021 D.6, D.8). `manytalk serve --sources-dir
+  <dir>` grants the image the Tonel files of one directory — the working copy of `corpus/` the image
+  was built from — so that the browser's method saves and removals rewrite them: `fileWrite` writes
+  exactly `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
+  one level under the canonicalised directory (no `..`, no symbolic link out of it, no other file
+  name), a whole file at a time, never inside a transaction, and deletes nothing. Without the flag
+  the image cannot write a file. Whoever holds the session token already controls the image (RCE by
+  design); with the flag they can also rewrite the sources in that directory, and nothing else:
+  point it at a working copy under version control and read the diff before committing." The
+  diagnostics bullet gains "since M7 `diag.collections`: the collector's counts and pause times; and
+  each lease's region kind and diagnostic id, never an address", and the stopping bullet
+  "`server.cancelConnection` cancels another tab's connection task through the capability the
+  listener already holds for `server.stop`, and reads nothing of that process; a failed evaluation's
+  logical stack names the classes and selectors of the session's own process, no values". The
+  README's M7 row gains: "WS-E8.4 built (2026-10-27: the collection counters and the leases' regions
+  in the diagnostics, cancelling another tab's connection from the Processes view, a failed
+  evaluation's logical stack and callbacks' unhandled errors in the Transcript, and `manytalk serve
+  --sources-dir`, under which the browser's method saves rewrite the Tonel files)".

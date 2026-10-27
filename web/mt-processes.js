@@ -17,6 +17,8 @@
 //                             referenceHash }] }
 //   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
 //                             request, target, targetPid, known }] }] }
+//   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }
+//                             (the collector's counters, ADR-021 D.7, E.1: counts only)
 //                                                        (bounded: at most 50 records, the
 //                                                        live actors and the cycles first, the
 //                                                        attempts oldest first)
@@ -50,7 +52,13 @@
 // already on it is a cycle — a logical deadlock the runtime names but does not resolve (§15.9.1)
 // — and is highlighted, together with the rows of the actors, processes and attempts on it.
 // "Stop server…" asks the listener actor to stop (server.stop, after a confirmation): every
-// connection closes, this one included, and manytalk serve exits.
+// connection closes, this one included, and manytalk serve exits. "Cancel…" on another
+// connection's row asks the listener actor to cancel that connection's task (server.cancelConnection
+// { pid }, after a confirmation; ADR-021 D.5, slice WS-E8.4): its evaluation ends with the
+// cancellation and its tab reconnects — a control of the server over its own connection tasks, not
+// a debugger: nothing of that process is shown or read. This connection's own row has no such
+// button (the image refuses it, ownConnection). The Collections section shows the collector's
+// counters (diag.collections) under the diagnostics badge.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection's own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
@@ -126,6 +134,15 @@ const MEMBER_STATES = {
   awaitingTurn: 'awaiting its turn',
   reexecuting: 're-executing',
   abandoning: 'abandoning (transaction doomed)',
+};
+// The collector's counters of diag.collections (ADR-021 E.1, D.7) as the Collections section
+// words them; a key a later runtime adds is listed under its own name.
+const COLLECTION_LABELS = {
+  count: 'collections',
+  totalMillis: 'total pause (ms)',
+  maxMillis: 'longest pause (ms)',
+  lastLiveWords: 'live words after the last',
+  lastRootsVisited: 'root slots the last visited',
 };
 const IN_TRANSACTION_TEXT = 'attempt';
 const AUTO_REFRESH_MS = 1000;
@@ -251,6 +268,8 @@ class MtProcesses extends HTMLElement {
   #attemptData = [];
   #attemptTotals = null;
   #familyData = [];
+  #collections = null;
+  #collectionData = null;
   #self = null;
   #status = null;
   #autoBox = null;
@@ -362,6 +381,11 @@ class MtProcesses extends HTMLElement {
     return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
+  /** The last diag.collections answer shown, as a plain object, or null. */
+  get collections() {
+    return this.#collectionData === null ? null : { ...this.#collectionData };
+  }
+
   /** The rows shown, as plain objects. */
   get processes() {
     return [...this.#rows.children].map((tr) => ({
@@ -382,12 +406,13 @@ class MtProcesses extends HTMLElement {
     this.#setStatus('Refreshing', 'busy');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections] = await Promise.all([
         client.request('lifecycle.self'),
         client.request('diag.processes'),
         client.request('diag.attempts').catch(failed),
         client.request('diag.actors').catch(failed),
         client.request('diag.waitChains').catch(failed),
+        client.request('diag.collections').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
@@ -395,6 +420,7 @@ class MtProcesses extends HTMLElement {
       this.#render(self, diagnostics);
       this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
+      this.#renderCollections(collections);
       this.#markCycles();
       this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, 'idle');
     } catch (error) {
@@ -483,6 +509,7 @@ class MtProcesses extends HTMLElement {
         }
         tr.append(td);
       }
+      tr.append(this.#controlCell(row, isSelf));
       this.#rows.append(tr);
     }
     this.#rows.dataset.count = String(processes.length);
@@ -501,6 +528,83 @@ class MtProcesses extends HTMLElement {
       dd.textContent = String(ledger[key]);
       dd.dataset.key = key;
       this.#ledger.append(dt, dd);
+    }
+  }
+
+  /**
+   * The server-control cell of a process row: "Cancel…" for another connection's task (a name
+   * "connection <handle>" that is not this connection's), nothing otherwise.
+   */
+  #controlCell(row, isSelf) {
+    const td = document.createElement('td');
+    td.className = 'mt-table-cell mt-table-control';
+    const isConnection = typeof row.name === 'string' && row.name.startsWith('connection ');
+    if (isConnection && !isSelf && Number.isInteger(row.pid) && row.state !== 'terminal') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mt-button mt-button-small mt-cancel-connection';
+      button.textContent = 'Cancel…';
+      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its evaluation ends with the cancellation and its tab reconnects — a control of the server over its own connection tasks, not a debugger`;
+      button.dataset.pid = String(row.pid);
+      button.addEventListener('click', () => this.cancelConnection(row.pid, row.name));
+      td.append(button);
+    }
+    return td;
+  }
+
+  /**
+   * Asks the listener actor to cancel the connection task of pid (server.cancelConnection, ADR-021
+   * D.5), after a confirmation unless confirmed is true; answers whether the image accepted it.
+   */
+  async cancelConnection(pid, name, confirmed = false) {
+    const label = typeof name === 'string' ? name : `process ${pid}`;
+    if (!confirmed && !window.confirm(`Cancel ${label}? Its evaluation ends with the cancellation, and its tab reconnects.`)) {
+      return false;
+    }
+    this.#setStatus(`Cancelling ${label}`, 'busy');
+    try {
+      await client.request('server.cancelConnection', { pid });
+      this.#setStatus(`Cancelled ${label}: its tab reconnects.`, 'idle');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, 'idle');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '';
+      this.#setStatus(`${error.message || String(error)}${tag}`, 'error');
+      return false;
+    }
+  }
+
+  /** The Collections section over diag.collections (ADR-021 E.1, D.7): the counters, labelled. */
+  #renderCollections(collections) {
+    this.#collections.replaceChildren();
+    if (!collections || collections.error || typeof collections !== 'object') {
+      this.#collectionData = null;
+      const problem = collections && collections.error ? (collections.error.message || String(collections.error)) : 'no answer';
+      this.#collections.dataset.state = 'unavailable';
+      const dt = document.createElement('dt');
+      dt.textContent = 'not available';
+      const dd = document.createElement('dd');
+      dd.textContent = problem;
+      this.#collections.append(dt, dd);
+      return;
+    }
+    this.#collectionData = { ...collections };
+    this.#collections.dataset.state = 'shown';
+    const keys = [...Object.keys(COLLECTION_LABELS), ...Object.keys(collections).filter((key) => !(key in COLLECTION_LABELS)).sort()];
+    for (const key of keys) {
+      if (!(key in collections)) {
+        continue;
+      }
+      const dt = document.createElement('dt');
+      dt.textContent = COLLECTION_LABELS[key] ?? key;
+      const dd = document.createElement('dd');
+      const value = collections[key];
+      dd.textContent = typeof value === 'number' && !Number.isInteger(value) ? value.toFixed(3) : formatValue(value);
+      dd.dataset.key = key;
+      this.#collections.append(dt, dd);
     }
   }
 
@@ -932,7 +1036,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append(' ', this.#kindBadge());
     const note = document.createElement('p');
     note.className = 'mt-processes-note';
-    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; a process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
+    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; Cancel… on another connection\'s row asks the server to cancel that task (server.cancelConnection): its evaluation ends and its tab reconnects. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
     const table = document.createElement('table');
     table.className = 'mt-table';
     const thead = document.createElement('thead');
@@ -944,6 +1048,12 @@ class MtProcesses extends HTMLElement {
       th.textContent = title;
       headRow.append(th);
     }
+    const controlHead = document.createElement('th');
+    controlHead.scope = 'col';
+    controlHead.className = 'mt-table-head mt-table-control';
+    controlHead.textContent = 'Server control';
+    controlHead.title = 'server.cancelConnection: cancel another connection\'s task (ADR-021 D.5) — a control of the server, not a lifecycle or debug operation';
+    headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement('tbody');
     this.#rows.className = 'mt-table-rows';
@@ -1022,7 +1132,21 @@ class MtProcesses extends HTMLElement {
     this.#actorsCount.className = 'mt-processes-note mt-actors-count';
     actorsSection.append(actorsHeading, actorsNote, this.#actorsCount, actorsTable, chainsHeading, this.#chains, this.#actorsStatus);
 
-    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection);
+    const collectionsSection = document.createElement('section');
+    collectionsSection.className = 'mt-processes-section mt-collections';
+    collectionsSection.dataset.kind = 'diagnostics';
+    const collectionsHeading = document.createElement('h3');
+    collectionsHeading.className = 'mt-processes-heading';
+    collectionsHeading.textContent = 'Collections';
+    collectionsHeading.append(' ', this.#kindBadge('diag.collections'));
+    const collectionsNote = document.createElement('p');
+    collectionsNote.className = 'mt-processes-note';
+    collectionsNote.textContent = 'Diagnostics (§29.1, §31): the stop-the-world collector\'s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.';
+    this.#collections = document.createElement('dl');
+    this.#collections.className = 'mt-collections-counters';
+    collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
+
+    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

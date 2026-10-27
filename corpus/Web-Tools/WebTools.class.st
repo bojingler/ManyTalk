@@ -1,4 +1,4 @@
-"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment), served by the listener actor of ADR-017 J. manytalk serve evaluates spawnListenerOn:assetsDir:, which binds the port in the evaluating process, spawns the listener actor and answers its reference with the URL; the CLI prints the URL once and sends the reference #stop for a clean stop (a stop line or the end of its standard input; ADR-008). serveOn: does the same from Smalltalk — from the workspace of a running server, for a second server on another port — and announces the URL on the Transcript instead. Several tabs are served concurrently; an evaluation that does not return blocks its own connection only."
+"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment), served by the listener actor of ADR-017 J. manytalk serve evaluates spawnListenerOn:assetsDir:sourcesDir:, which binds the port in the evaluating process, spawns — with a sources directory (manytalk serve --sources-dir, ADR-021 D.6) — the SourcesWriter actor over it, then the listener actor, and answers the listener's reference with the URL; the CLI prints the URL once and sends the reference #stop for a clean stop (a stop line or the end of its standard input; ADR-008). serveOn: does the same from Smalltalk — from the workspace of a running server, for a second server on another port — and announces the URL on the Transcript instead. Several tabs are served concurrently; an evaluation that does not return blocks its own connection only."
 Class {
 	#name : #WebTools,
 	#superclass : #IdentityObject,
@@ -28,9 +28,16 @@ WebTools class >> serverOn: aPort assetsDir: aPathStringOrNil [
 
 { #category : #serving }
 WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil [
-	"Bind 127.0.0.1 at aPort (0 picks a free port) in the calling process — a port that cannot be bound signals NetError here — and spawn the listener actor serving it (ADR-017 J). Answers { the actor's reference. the URL with the session token }: what manytalk serve sends #stop to, and the one line it prints."
+	"As spawnListenerOn:assetsDir:sourcesDir: without a sources directory."
+	^ self spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: nil
+]
+
+{ #category : #serving }
+WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil [
+	"Bind 127.0.0.1 at aPort (0 picks a free port) in the calling process — a port that cannot be bound signals NetError here — and spawn the listener actor serving it (ADR-017 J); with aSourcesPathOrNil — the directory manytalk serve --sources-dir granted, absolute as the host resolved it (ADR-021 D.6) — first the SourcesWriter actor over it, whose reference every connection task hands its session. Answers { the listener's reference. the URL with the session token }: what manytalk serve sends #stop to, and the one line it prints."
 	| server reference |
 	server := self serverOn: aPort assetsDir: aPathStringOrNil.
+	aSourcesPathOrNil isNil ifFalse: [ server sourcesWriter: (SourcesWriter spawnOn: aSourcesPathOrNil) ].
 	server start.
 	reference := server spawnListener.
 	^ Array with: reference with: server url

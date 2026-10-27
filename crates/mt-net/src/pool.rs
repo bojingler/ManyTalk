@@ -23,9 +23,14 @@
 //!
 //! Files: [`Operation::ReadFile`] (`fileRead`) reads one whole file of at most
 //! [`MAX_FILE_BYTES`]; it exists for `manytalk serve --assets-dir`, which serves the browser
-//! tool assets from disk during development (ADR-008). The pool reads any path it is given;
-//! the policy of which paths an image may read belongs to the host that forwards the
-//! primitive (the CLI limits reads to the assets directory).
+//! tool assets from disk during development (ADR-008). [`Operation::WriteFile`] (`fileWrite`,
+//! ADR-021 D.6) replaces one whole file of at most [`MAX_FILE_BYTES`] through a temporary file in
+//! the same directory and a rename, so a reader never sees a part-written file and a failed write
+//! leaves the old one; it exists for `manytalk serve --sources-dir`, under which the browser's
+//! edits rewrite the Tonel files. The pool reads and writes any path it is given; the policy of
+//! which paths an image may read or write belongs to the host that forwards the primitive (the CLI
+//! limits reads to the assets directory and to the Tonel files of the sources directory, writes to
+//! those files: [`crate::sources`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -140,6 +145,17 @@ pub enum Operation {
         /// The file, as the host resolved it.
         path: PathBuf,
     },
+    /// `fileWrite` — replace one whole file with at most [`MAX_FILE_BYTES`] bytes (an external
+    /// effect, §30.1; ADR-021 D.6): the bytes go to a temporary file in the same directory, which
+    /// a rename then puts in place, so the file is either the old one or the new one; a missing
+    /// parent directory is created, one level only. For the Tonel files `manytalk serve
+    /// --sources-dir` lets the image rewrite.
+    WriteFile {
+        /// The file, as the host resolved it ([`crate::sources::source_file`]).
+        path: PathBuf,
+        /// The new contents.
+        bytes: Vec<u8>,
+    },
 }
 
 impl Operation {
@@ -158,6 +174,7 @@ impl Operation {
             Self::Sleep { .. } => "clockSleepMillis",
             Self::Entropy { .. } => "entropyBytes",
             Self::ReadFile { .. } => "fileRead",
+            Self::WriteFile { .. } => "fileWrite",
         }
     }
 
@@ -213,6 +230,8 @@ pub enum Outcome {
     Entropy(Vec<u8>),
     /// The contents of the file.
     FileContents(Vec<u8>),
+    /// The file was replaced by this many bytes.
+    FileWritten(usize),
 }
 
 /// A finished operation.
@@ -658,6 +677,61 @@ fn read_file(path: &Path) -> Result<Outcome, NetError> {
     Ok(Outcome::FileContents(fs::read(path)?))
 }
 
+/// Distinguishes the temporary files of concurrent writes in one process.
+static WRITE_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// Replaces the file at `path` with `bytes` (at most [`MAX_FILE_BYTES`]): a missing parent
+/// directory is created (one level: its own parent must exist), the bytes are written to a
+/// temporary file beside the target (`.<name>.writing-<pid>-<n>`, a name no Tonel reader takes for
+/// a source file), created exclusively — an entry already under that name, a symbolic link
+/// among them, fails the write instead of being followed — and renamed over the target, so a
+/// reader sees the old file or the new one and a failure leaves the old file as it was; the
+/// temporary file is removed on failure. The operating system's
+/// error, or [`NetErrorKind::InvalidArgument`] for a file too large or a path without a file
+/// name; the message names no path (SECURITY.md).
+fn write_file(path: &Path, bytes: &[u8]) -> Result<Outcome, NetError> {
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(NetError::new(
+            NetErrorKind::InvalidArgument,
+            format!("the contents are larger than the {MAX_FILE_BYTES}-byte limit of fileWrite"),
+        ));
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(NetError::new(
+            NetErrorKind::InvalidArgument,
+            "fileWrite needs the path of a file",
+        ));
+    };
+    if !parent.is_dir() {
+        match fs::create_dir(parent) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let serial = WRITE_SERIAL.fetch_add(1, Ordering::Relaxed);
+    let mut temporary_name = std::ffi::OsString::from(".");
+    temporary_name.push(name);
+    temporary_name.push(format!(".writing-{}-{serial}", std::process::id()));
+    let temporary = parent.join(temporary_name);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temporary, path));
+    match written {
+        Ok(()) => Ok(Outcome::FileWritten(bytes.len())),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error.into())
+        }
+    }
+}
+
 /// The time left until `deadline`, or `None` when it has passed; `Some(None)` means no
 /// deadline.
 fn remaining(deadline: Option<Instant>) -> Option<Option<Duration>> {
@@ -716,6 +790,7 @@ impl Shared {
             Operation::Sleep { duration } => self.sleep(duration),
             Operation::Entropy { count } => entropy::bytes(count).map(Outcome::Entropy),
             Operation::ReadFile { path } => read_file(&path),
+            Operation::WriteFile { path, bytes } => write_file(&path, &bytes),
         }
     }
 
@@ -893,6 +968,10 @@ mod tests {
             Operation::ReadFile {
                 path: PathBuf::from("assets/app.js"),
             },
+            Operation::WriteFile {
+                path: PathBuf::from("corpus/Pkg/A.class.st"),
+                bytes: b"x".to_vec(),
+            },
         ];
         assert_eq!(operations.len(), crate::PRIMITIVES.len());
         for operation in &operations {
@@ -927,6 +1006,53 @@ mod tests {
             .effect(),
             PrimitiveEffect::ExternalEffect
         );
+        assert_eq!(
+            Operation::WriteFile {
+                path: PathBuf::new(),
+                bytes: Vec::new(),
+            }
+            .effect(),
+            PrimitiveEffect::ExternalEffect
+        );
+    }
+
+    #[test]
+    fn files_are_replaced_whole_and_a_missing_package_directory_is_created() {
+        let dir = std::env::temp_dir().join(format!("mt-net-write-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Pkg/A.class.st");
+        // The package directory is created, one level.
+        assert_eq!(
+            write_file(&file, b"first").unwrap(),
+            Outcome::FileWritten(5)
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"first");
+        // A second write replaces the whole file.
+        assert_eq!(write_file(&file, b"2").unwrap(), Outcome::FileWritten(1));
+        assert_eq!(fs::read(&file).unwrap(), b"2");
+        // No temporary file is left beside it.
+        let names: Vec<_> = fs::read_dir(dir.join("Pkg"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["A.class.st"]);
+        // Two levels are not created; a failed write leaves nothing behind.
+        assert!(write_file(&dir.join("X/Y/A.class.st"), b"no").is_err());
+        assert!(!dir.join("X").exists());
+        // A directory in the file's place: the operating system's error, the directory kept.
+        fs::create_dir(dir.join("Pkg/D.class.st")).unwrap();
+        assert!(write_file(&dir.join("Pkg/D.class.st"), b"no").is_err());
+        assert!(dir.join("Pkg/D.class.st").is_dir());
+        assert_eq!(fs::read_dir(dir.join("Pkg")).unwrap().count(), 2);
+        // Too large.
+        let large = vec![b'x'; MAX_FILE_BYTES + 1];
+        assert_eq!(
+            write_file(&file, &large).unwrap_err().kind,
+            NetErrorKind::InvalidArgument
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"2");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

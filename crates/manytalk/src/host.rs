@@ -1,7 +1,8 @@
 //! The CLI's `mt_interp::Host`: the transcript goes to standard output (and a buffer),
-//! unhandled-exception reports to standard error, `compilerEvaluate` compiles through
-//! `mt_boot::live` into the running image, and the `Web-*` host primitives run on a lazily
-//! created `mt_net` service pool.
+//! unhandled-exception reports to standard error — under `manytalk serve` to the `Transcript`
+//! service instead ([`HostSettings::report_to_transcript`], ADR-021 D.5) —, `compilerEvaluate`
+//! compiles through `mt_boot::live` into the running image, and the `Web-*` host primitives run
+//! on a lazily created `mt_net` service pool.
 //!
 //! # Host primitive mapping
 //!
@@ -23,6 +24,7 @@
 //! | `clockSleepMillis` | ms | the scheduler's clock (`mt-interp`; virtual under `test`, monotonic under `run`, `serve`, `--parallel`), not the host | `nil` |
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
+//! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
 //! wakes as soon as its completion is queued; the re-executed primitive then takes it. Only the
@@ -36,11 +38,16 @@
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
 //! `HostError::Unsupported`.
 //!
-//! `fileRead` is the image's only way to the file system and is off unless a command grants
-//! it: `manytalk serve --assets-dir <dir>` sets [`HostSettings::file_root`], and the host then
-//! reads only files inside that directory (the path is resolved and must stay under the
-//! canonical root, so `..` does not escape); without a root every read fails, and the corpus
-//! signals an `Error`.
+//! `fileRead` and `fileWrite` are the image's only ways to the file system and are off unless a
+//! command grants them: `manytalk serve --assets-dir <dir>` sets [`HostSettings::file_root`], and
+//! the host then reads files inside that directory (the path is resolved and must stay under the
+//! canonical root, so `..` does not escape); `manytalk serve --sources-dir <dir>` sets
+//! [`HostSettings::sources_root`] (ADR-021 D.6, slice WS-E8.4), and the host then writes — and
+//! reads back — exactly the Tonel files of that directory's package directories,
+//! `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`,
+//! under `mt_net::sources`' rules (canonical paths inside the root, no symbolic link out of it); an
+//! absolute path under the sources root is read under those rules, any other under the assets
+//! root's. Without a root every read and every write fails, and the corpus signals an `Error`.
 //!
 //! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
 //! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
@@ -81,7 +88,7 @@
 //! serve` keeps nothing). The commands drain the service before they read the device
 //! (`Session::drain_transcript`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -146,7 +153,9 @@ impl<T> Shared<T> {
 
 /// Where unhandled-exception reports go: standard error, or — while `quiet` is set — only
 /// the `last` report, so that an internal send (the result's `printString`) does not print a
-/// report the user did not ask for. Shared between the hosts of every worker and the command.
+/// report the user did not ask for; under `manytalk serve` the reports wait in `pending` for the
+/// command to hand them to the `Transcript` service ([`HostSettings::report_to_transcript`]).
+/// Shared between the hosts of every worker and the command.
 #[derive(Debug, Default)]
 pub struct ReportSink {
     /// Whether any report was made.
@@ -157,11 +166,72 @@ pub struct ReportSink {
     pub last: Shared<Option<String>>,
     /// Everything written to the transcript.
     pub transcript: Shared<Vec<u8>>,
+    /// The reports waiting for the `Transcript` service (ADR-021 D.5), bounded.
+    pub pending: Shared<PendingReports>,
+}
+
+/// The unhandled-error reports `manytalk serve` has not handed to the `Transcript` service yet
+/// (ADR-021 D.5): at most [`PendingReports::LIMIT`], each cut to [`PendingReports::REPORT_BYTES`];
+/// the ones beyond the bound are counted, never kept.
+#[derive(Debug, Default)]
+pub struct PendingReports {
+    /// The reports, oldest first.
+    pub reports: VecDeque<String>,
+    /// How many reports did not fit since the last [`take`](Self::take).
+    pub dropped: usize,
+}
+
+impl PendingReports {
+    /// How many reports wait at most between two deliveries.
+    pub const LIMIT: usize = 64;
+    /// The longest report kept, in bytes; a longer one is cut at a character boundary and says so.
+    pub const REPORT_BYTES: usize = 16 * 1024;
+
+    /// Queues `report`, cut to [`REPORT_BYTES`](Self::REPORT_BYTES), or counts it when the queue is
+    /// full.
+    pub fn push(&mut self, report: &str) {
+        if self.reports.len() >= Self::LIMIT {
+            self.dropped += 1;
+            return;
+        }
+        let mut text = report.to_string();
+        if text.len() > Self::REPORT_BYTES {
+            let mut cut = Self::REPORT_BYTES;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+            text.push_str("\n  … (the report is cut here)");
+        }
+        self.reports.push_back(text);
+    }
+
+    /// The waiting reports as one text, each on lines of its own, with a line counting the
+    /// dropped ones; `None` when nothing waits. Empties the queue.
+    pub fn take(&mut self) -> Option<String> {
+        if self.reports.is_empty() && self.dropped == 0 {
+            return None;
+        }
+        let mut text = String::new();
+        for report in self.reports.drain(..) {
+            text.push_str(&report);
+            text.push('\n');
+        }
+        if self.dropped > 0 {
+            text.push_str(&format!(
+                "manytalk serve: {} more unhandled-error reports were dropped (at most {} wait between two deliveries)\n",
+                self.dropped,
+                Self::LIMIT
+            ));
+            self.dropped = 0;
+        }
+        Some(text)
+    }
 }
 
 /// Host policy a command may change after the session is wired (shared between the hosts and
-/// the command through an `Arc`): whether transcript output is kept, and which directory the
-/// image may read files from.
+/// the command through an `Arc`): whether transcript output is kept, which directories the
+/// image may read files from and write Tonel files into, and where unhandled-error reports go.
 #[derive(Debug, Default)]
 pub struct HostSettings {
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
@@ -169,8 +239,65 @@ pub struct HostSettings {
     /// service actor (ADR-017 J) and which would otherwise accumulate every line for the
     /// server's lifetime.
     pub discard_transcript: Flag,
-    /// The only directory `fileRead` may read from; `None` (the default) refuses every read.
+    /// The directory `fileRead` may read from (`--assets-dir`); `None` (the default) refuses
+    /// every read outside [`sources_root`](Self::sources_root).
     pub file_root: Shared<Option<PathBuf>>,
+    /// The directory whose Tonel files `fileWrite` may write and `fileRead` may read back
+    /// (`manytalk serve --sources-dir`, ADR-021 D.6; `mt_net::sources`' rules); `None` (the
+    /// default) refuses every write.
+    pub sources_root: Shared<Option<PathBuf>>,
+    /// Queue unhandled-error reports in [`ReportSink::pending`] for the `Transcript` service
+    /// instead of printing them on standard error: set by `manytalk serve` once the listener
+    /// serves (ADR-021 D.5), so that a callback's unhandled error shows in the Transcript tool,
+    /// where the user is; `run` and `test` keep standard error.
+    pub report_to_transcript: Flag,
+}
+
+impl HostSettings {
+    /// The file `fileRead` may read for the image's `path`: an absolute path under the sources
+    /// root (`--sources-dir`) names one of its Tonel files, which must exist (`mt_net::sources`'
+    /// rules); any other path is resolved against the assets root (`--assets-dir`), which it must
+    /// not leave. Without a root, or outside it, the read is refused.
+    pub fn readable_file(&self, path: &str) -> Result<PathBuf, HostError> {
+        let path = Path::new(path);
+        if let Some(sources) = self.sources_root.borrow().as_deref()
+            && path.is_absolute()
+            && path.starts_with(sources)
+        {
+            let file = mt_net::source_file(sources, path).map_err(io)?;
+            return if file.file_exists {
+                Ok(file.path)
+            } else {
+                Err(HostError::Io("the source file does not exist".to_string()))
+            };
+        }
+        let root = self.file_root.borrow();
+        let Some(root) = root.as_deref() else {
+            return Err(HostError::Io(
+                "file access is not granted to this image (serve --assets-dir grants it)"
+                    .to_string(),
+            ));
+        };
+        let file = resolve_under(root, path)?;
+        Ok(file)
+    }
+
+    /// The file `fileWrite` may write for the image's `path` (ADR-021 D.6): one of the Tonel
+    /// files of the sources root's package directories under `mt_net::sources`' rules — the path
+    /// absolute under the canonical root or relative to it, exactly `<Package>/<Class>.class.st`,
+    /// `<Package>/<Class>.extension.st` or `<Package>/package.st`, no symbolic link out of the
+    /// root. Without `--sources-dir` every write is refused.
+    pub fn writable_file(&self, path: &str) -> Result<PathBuf, HostError> {
+        let root = self.sources_root.borrow();
+        let Some(root) = root.as_deref() else {
+            return Err(HostError::Io(
+                "writing files is not granted to this image (serve --sources-dir grants it)"
+                    .to_string(),
+            ));
+        };
+        let file = mt_net::source_file(root, Path::new(path)).map_err(io)?;
+        Ok(file.path)
+    }
 }
 
 /// The one blocking-service pool of a session, shared by the hosts of every worker and created
@@ -259,7 +386,15 @@ impl CliHost {
                 let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
                     .map_err(|_| HostError::Unsupported)?;
                 Operation::ReadFile {
-                    path: self.permitted_file(&path)?,
+                    path: self.settings.readable_file(&path)?,
+                }
+            }
+            "fileWrite" => {
+                let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
+                    .map_err(|_| HostError::Unsupported)?;
+                Operation::WriteFile {
+                    path: self.settings.writable_file(&path)?,
+                    bytes: bytes_of(heap, arg(2)?)?,
                 }
             }
             _ => return Err(HostError::Unsupported),
@@ -280,27 +415,12 @@ impl CliHost {
             Outcome::Data(bytes) | Outcome::FileContents(bytes) | Outcome::Entropy(bytes) => {
                 self.byte_array(heap, roots, &bytes)
             }
-            Outcome::Written(count) => small(count as u64),
+            Outcome::Written(count) | Outcome::FileWritten(count) => small(count as u64),
             Outcome::Listening { listener, .. } => small(u64::from(listener.0)),
             Outcome::LocalPort(port) => small(u64::from(port)),
             Outcome::MonotonicMillis(ms) | Outcome::WallMillis(ms) => small(ms),
             Outcome::ShutDown | Outcome::Closed | Outcome::Slept => Ok(nil),
         }
-    }
-
-    /// The file `fileRead` may read for the image's `path`: the path resolved against the
-    /// granted root, which it must not leave. Without a root, or outside it, the read is
-    /// refused.
-    fn permitted_file(&self, path: &str) -> Result<PathBuf, HostError> {
-        let root = self.settings.file_root.borrow();
-        let Some(root) = root.as_deref() else {
-            return Err(HostError::Io(
-                "file access is not granted to this image (serve --assets-dir grants it)"
-                    .to_string(),
-            ));
-        };
-        let file = resolve_under(root, Path::new(path))?;
-        Ok(file)
     }
 
     /// A completed `ByteArray` value holding `bytes`.
@@ -458,7 +578,15 @@ impl Host for CliHost {
     fn report_unhandled(&mut self, report: &str) {
         self.reports.reported.set(true);
         *self.reports.last.borrow_mut() = Some(report.to_string());
-        if !self.reports.quiet.get() {
+        if self.reports.quiet.get() {
+            return;
+        }
+        // ADR-021 D.5: under `manytalk serve` the report waits for the `Transcript` service, to
+        // which the command hands it between two slices (the host has no heap here and runs
+        // inside a worker's step); `run` and `test` keep standard error.
+        if self.settings.report_to_transcript.get() {
+            self.reports.pending.borrow_mut().push(report);
+        } else {
             eprintln!("{report}");
         }
     }
@@ -802,9 +930,17 @@ impl Host for CliHost {
             "fileRead" => {
                 let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
                     .map_err(|_| HostError::Unsupported)?;
-                let file = self.permitted_file(&path)?;
+                let file = self.settings.readable_file(&path)?;
                 let bytes = self.net().read_file(&file).map_err(io)?;
                 self.byte_array(heap, roots, &bytes)
+            }
+            "fileWrite" => {
+                let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
+                    .map_err(|_| HostError::Unsupported)?;
+                let file = self.settings.writable_file(&path)?;
+                let bytes = bytes_of(heap, arg(2)?)?;
+                let written = self.net().write_file(&file, &bytes).map_err(io)?;
+                small(written as u64)
             }
             _ => Err(HostError::Unsupported),
         }
@@ -905,6 +1041,87 @@ mod tests {
         }
         assert_eq!(sched.early_completions(), 0);
         assert_eq!(sched.pending_services(), 0);
+    }
+
+    #[test]
+    fn reports_wait_for_the_transcript_bounded() {
+        // ADR-021 D.5: the queue `manytalk serve` drains between two slices.
+        let mut pending = PendingReports::default();
+        assert_eq!(pending.take(), None);
+        pending.push("Unhandled ZeroDivide: x\n  SmallInteger>>/");
+        pending.push("second");
+        assert_eq!(
+            pending.take().as_deref(),
+            Some("Unhandled ZeroDivide: x\n  SmallInteger>>/\nsecond\n")
+        );
+        assert_eq!(pending.take(), None);
+        for i in 0..PendingReports::LIMIT + 3 {
+            pending.push(&format!("report {i}"));
+        }
+        let text = pending.take().unwrap();
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with("report ")).count(),
+            PendingReports::LIMIT
+        );
+        assert!(
+            text.contains("3 more unhandled-error reports were dropped"),
+            "{text}"
+        );
+        let long = "é".repeat(PendingReports::REPORT_BYTES);
+        pending.push(&long);
+        let text = pending.take().unwrap();
+        assert!(text.len() < PendingReports::REPORT_BYTES + 64);
+        assert!(text.contains("the report is cut here"));
+    }
+
+    #[test]
+    fn file_writes_go_to_the_tonel_files_of_the_sources_directory_only() {
+        // ADR-021 D.6: `--sources-dir` grants writes of the Tonel files of its package
+        // directories (mt_net::sources), and reads of them back; nothing without it.
+        let dir =
+            std::env::temp_dir().join(format!("manytalk-host-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("corpus/Pkg")).unwrap();
+        std::fs::write(dir.join("corpus/Pkg/A.class.st"), b"Class { }").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"no").unwrap();
+        let root = dir.join("corpus").canonicalize().unwrap();
+        let settings = HostSettings::default();
+        let class_file = root.join("Pkg/A.class.st");
+        let class_text = class_file.to_str().unwrap();
+        assert!(
+            settings.writable_file(class_text).is_err(),
+            "no grant, no write"
+        );
+        *settings.sources_root.borrow_mut() = Some(root.clone());
+        assert_eq!(settings.writable_file(class_text).unwrap(), class_file);
+        assert_eq!(
+            settings.writable_file("Pkg/package.st").unwrap(),
+            root.join("Pkg/package.st")
+        );
+        for refused in [
+            dir.join("notes.txt"),
+            root.join("Pkg/notes.txt"),
+            root.join("../notes.txt"),
+            root.join("A.class.st"),
+        ] {
+            assert!(
+                settings.writable_file(refused.to_str().unwrap()).is_err(),
+                "{refused:?}"
+            );
+        }
+        // Reads back: an existing Tonel file of the sources root, nothing else of it.
+        assert_eq!(settings.readable_file(class_text).unwrap(), class_file);
+        assert!(
+            settings
+                .readable_file(root.join("Pkg/B.class.st").to_str().unwrap())
+                .is_err()
+        );
+        assert!(
+            settings
+                .readable_file(dir.join("notes.txt").to_str().unwrap())
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
