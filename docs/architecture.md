@@ -96,7 +96,7 @@ reference. Runtime-protected structures reference each other by id, never by add
   keeps one validity bit; the tag budget counts the tags issued and the tag credits admissions
   hold (an image lineage issues at most 2³² − 3 tags). Since slice WS-A11.5 (ADR-021 E.4 f;
   ADR-002's amendment) they also hold the workers' **batches of reserved subdivision records**:
-  each worker's interpreter takes 64 tags at a time under one write lock, and a structured child's
+  each worker's thread takes 64 tags at a time under one write lock, and a structured child's
   default lease takes its record from its worker's batch without the lock — the record answers a
   lookup by tag as one of the map does, moves into the map before anything would change it, ends
   and retires in its slot under the read lock —; the budget counts the batches' unused tags as

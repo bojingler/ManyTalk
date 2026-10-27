@@ -5,7 +5,7 @@
 //! fresh subdivision (ADR-018 A9.1). Before this slice that creation took the authority tables'
 //! global write lock — one acquisition per allocating child, which 15 workers queued for (the
 //! `subdivisions` row of `sched_costs`: allocating callbacks at 69.5 % of compute-only callbacks'
-//! speed-up). A **batch** moves the lock off that path: a worker's interpreter holds one
+//! speed-up). A **batch** moves the lock off that path: a worker's thread holds one
 //! [`SubdivisionBatch`] — `n` consecutive tags reserved from the tag budget, each with a slot for
 //! its record —, taken from the tables under one write lock when it runs dry
 //! ([`AuthorityTables::open_batch`]); a child's first allocation takes the next slot without any
@@ -238,8 +238,8 @@ fn retired(kind: RetiredKind, sealed: bool) -> u16 {
 }
 
 /// A worker's batch of reserved subdivision records (see the module documentation): `len`
-/// consecutive tags from `first`, each with its slot. Its worker's interpreter holds it and alone
-/// takes its slots ([`take`](Self::take)); the tables hold it too, so their readers find a taken
+/// consecutive tags from `first`, each with its slot. Its worker's thread holds it and alone takes
+/// its slots ([`take`](Self::take)); the tables hold it too, so their readers find a taken
 /// slot's record by its tag. The tags are the tables' (counted as reserved until taken); the two
 /// counters the tables keep beside their lock — the tag credits admissions hold and the live
 /// default allocation leases — are shared with the batch, which updates them without the lock.

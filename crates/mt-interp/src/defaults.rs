@@ -32,7 +32,8 @@ std::thread_local! {
     /// takes its record here without the authority tables' lock
     /// ([`Interpreter::take_batched_default`]); the tables hold the batch too. Held by the worker's
     /// thread rather than by its interpreter, so that the interpreter's layout — the hot loop's —
-    /// stays as it was (measured: the struct's growth cost the dispatch-bound loop about 1 %).
+    /// stays as it was: a field of the same size, unused, cost G.5's inline loop 2 % and C.1's
+    /// dispatch-bound loop up to 9 % at one environment size (ADR-021's notes of slice A11.5).
     static WORKER_BATCH: std::cell::RefCell<Option<std::sync::Arc<mt_authority::SubdivisionBatch>>> =
         const { std::cell::RefCell::new(None) };
 }

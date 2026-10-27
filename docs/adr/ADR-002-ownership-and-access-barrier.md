@@ -661,7 +661,8 @@ ADR-021 E.4 (f)'s rule adopted the remedy ADR-018 A9.6 named, built by slice WS-
 under its default allocation lease no longer takes the tables' global write lock. In this record's
 terms:
 
-- **The batch** (`mt_authority::batch`). Each worker's interpreter holds a `SubdivisionBatch`: `n`
+- **The batch** (`mt_authority::batch`). Each worker's thread holds a `SubdivisionBatch` (a
+  thread-local of `mt_interp::defaults`, so the interpreter's layout stays as it was): `n`
   consecutive tags (`BATCH_TAGS`, 64) reserved above the high-water mark from what the tag budget
   can spare beside the credits held, each with a slot for its record, taken from the tables under
   one write lock when the worker's batch runs dry (`AuthorityTables::open_batch`). The child's
