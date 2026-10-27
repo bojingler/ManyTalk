@@ -15,8 +15,9 @@ unsafe_code = "deny"
 
 # The release profile ManyTalk 0.1 ships (ADR-021 E.4 c; D37 question 5, "by the rule"; slice
 # WS-P1.2): Cargo's defaults made explicit, the LTO line E.4 (c)'s rule's outcome — `#[inline]` on
-# the heap accessors against thin LTO, `crates/mt-conformance/benches/RESULTS.md`, "E.4's
-# experiments and the release profile". The `bench` profile inherits it.
+# the heap accessors recovered 109 % of thin LTO's gain on the shared-read rows, so `#[inline]` is
+# built and LTO stays off (`crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the
+# release profile"). The `bench` profile inherits it.
 [profile.release]
 opt-level = 3
 lto = false

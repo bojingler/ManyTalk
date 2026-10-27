@@ -613,23 +613,27 @@ impl SharedHeap {
     }
 
     /// The first header word.
+    #[inline]
     pub fn header0(&self, oop: Oop) -> Header0 {
         let (space, i) = self.locate(oop);
         Header0::from_raw(space.load(i))
     }
 
     /// The second header word.
+    #[inline]
     pub fn header1(&self, oop: Oop) -> Header1 {
         let (space, i) = self.locate(oop);
         Header1::from_raw(space.load(i + 1))
     }
 
     /// The object's format.
+    #[inline]
     pub fn format(&self, oop: Oop) -> Format {
         self.object(oop).2.format
     }
 
     /// The class index in the header of a heap object.
+    #[inline]
     pub fn class_index(&self, oop: Oop) -> ClassIndex {
         self.header0(oop).class_index()
     }
@@ -648,26 +652,31 @@ impl SharedHeap {
     }
 
     /// Element count in the unit of the format (oops, words or bytes).
+    #[inline]
     pub fn len(&self, oop: Oop) -> usize {
         self.object(oop).2.len
     }
 
     /// Total words the object occupies, headers included.
+    #[inline]
     pub fn object_words(&self, oop: Oop) -> usize {
         self.object(oop).2.total_words()
     }
 
     /// The branch (§1).
+    #[inline]
     pub fn branch(&self, oop: Oop) -> Branch {
         self.header0(oop).branch()
     }
 
     /// COMPLETED (§1.3).
+    #[inline]
     pub fn is_completed(&self, oop: Oop) -> bool {
         self.header0(oop).completed()
     }
 
     /// The ownership tag in H1.
+    #[inline]
     pub fn tag(&self, oop: Oop) -> Tag {
         self.header1(oop).tag()
     }
@@ -683,6 +692,7 @@ impl SharedHeap {
     }
 
     /// The identity hash (§2.2); for a completed value its semantic hash.
+    #[inline]
     pub fn ident_hash(&self, oop: Oop) -> u32 {
         self.header1(oop).ident_hash()
     }
@@ -866,18 +876,21 @@ impl SharedHeap {
     }
 
     /// Reads raw word `index` of a word object.
+    #[inline]
     pub fn word(&self, oop: Oop, index: usize) -> u64 {
         let (space, b) = self.body(oop, &[Format::Words], index);
         space.load(b + index)
     }
 
     /// Writes raw word `index` of a word object.
+    #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
         let (space, b) = self.body(oop, &[Format::Words], index);
         space.store(b + index, value);
     }
 
     /// Reads byte `index` of a byte object.
+    #[inline]
     pub fn byte(&self, oop: Oop, index: usize) -> u8 {
         let (space, b) = self.body(oop, &[Format::Bytes], index);
         (space.load(b + index / 8) >> (8 * (index % 8))) as u8

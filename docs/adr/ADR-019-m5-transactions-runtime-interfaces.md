@@ -2210,6 +2210,17 @@ takes them over):
   and leaves the tick-bound 15-worker rate where it was (13.2 → 13.4 M/s). Even so the protocol
   adds 2.6–3.1 ns per read, above D.1's 1 ns budget. Adopting it is a decision for M5's close.
 
+  *Decided in M7 (ADR-021 E.4 c's rule, slice WS-P1.2, 2026-10-27):* `#[inline]` on the heap
+  accessors a shared read crosses crates for — `SharedHeap`'s header and field reads (`header0`,
+  `header1`, `format`, `len`, `tag`, `ident_hash` and their kin), `Space::shape_at` behind every
+  inlined slot accessor, `mt-core`'s header helpers — recovers 109 % of a thin-LTO build's gain on
+  the shared-read rows (`tm_costs`: a `var` binding's read 9.62 → 5.26 ns against thin LTO's 5.16,
+  a stripe's 9.37 → 5.57 against 5.50, a cell's 19.35 → 16.21 against 16.70, the transactional
+  reads 14.8 / 24.7 / 14.8 → 13.8 / 20.8 / 11.9 ns), so **`#[inline]` is adopted and the release
+  profile keeps `lto = false`**, written out in `Cargo.toml`. The image-level loops gain with it:
+  C.1's `Plain` loop runs 13 % faster (thin LTO 17 %). The numbers are in
+  `crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the release profile".
+
 ## Amendments to earlier ADRs (for the integrator, with slice M5.0)
 
 - **ADR-001.** No header change: H0 bits 6–7 stay reserved, and the stripes key on `IDENT_HASH`
@@ -4062,7 +4073,9 @@ The owner's questions at the close; defaults apply until they are decided:
 2. **Thin LTO** (Evidence, D.9 "Inlining"). Adopt a thin-LTO release profile now, or keep the
    profile and let M7's §34.4 baseline first try `#[inline]` on the few heap accessors the reads
    cross crates for (default). Thin LTO lengthens every release build, and most of its read gain
-   is those accessors. *Decided 2026-10-21: the default; M7 measures both (D34).*
+   is those accessors. *Decided 2026-10-21: the default; M7 measures both (D34).* *Measured by
+   slice WS-P1.2 (2026-10-27; ADR-021 E.4 c): `#[inline]` recovers 109 % of thin LTO's gain on
+   the shared-read rows — adopted; thin LTO not (Evidence, "Inlining").*
 3. **The reference executor's clear of a moot wake** (ADR-011 "Fix notes (WS-K4, M5)", owner
    question 1). Leave `wake_pending` set for a wake from the blocking-service pool, as parallel mode
    does (recommended; a small slice), or keep the clear (the default until decided). *Decided
@@ -4193,3 +4206,9 @@ and value assessed inside the attempt (`boundaryAssessmentFor:mode:`), so no com
 a failed fill. A read-only attempt commits at its read version without validating (D.5), so only a
 writing attempt is retried by a conflicting write — `SharedCacheTest`'s retried-fill test writes a
 cell for that reason.
+
+*Decided by slice WS-P1.2 (2026-10-27; ADR-021 "Implementation notes of slice P1.2"):* the
+inlining question by E.4 (c)'s rule — `#[inline]` on the heap accessors a shared read crosses
+crates for recovers 109 % of a thin-LTO build's gain on `tm_costs`' shared-read rows, so it is
+built (`mt-heap`'s `SharedHeap` field reads and `Space::shape_at`, `mt-core`'s header helpers) and
+the release profile, written out in `Cargo.toml`, keeps `lto = false` (Evidence, "Inlining").
