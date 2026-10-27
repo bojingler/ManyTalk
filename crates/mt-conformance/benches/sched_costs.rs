@@ -908,7 +908,7 @@ fn class_side(cli: &Cli, args: &Args) {
     // class-side `var` slot), whose class method is the read's send.
     let read = |temps: &str, setup: &str, each: &str| {
         format!(
-            "| t0 e x {temps} | {setup} \
+            "| t0 e var x {temps} | {setup} \
              t0 := SystemClock monotonicMillis. \
              1 to: {n} do: [ :i | x := {each} ]. \
              e := SystemClock monotonicMillis - t0. x = 42 ifFalse: [ Error signal: 'classSide check' ]. {{ e }}"
