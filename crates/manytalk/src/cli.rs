@@ -23,7 +23,7 @@ use crate::test::TestArgs;
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M2: build, inspect, verify, run, test and serve images;
+manytalk — a parallel Smalltalk (ManyTalk 0.1: build, inspect, verify, run, test and serve images;
 run and test also under the parallel executor)
 
 Usage: manytalk [runtime options] <command> [args]
@@ -36,8 +36,10 @@ Commands:
   convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised]
                                   convert classic temporaries and class-side variables to the
                                   ADR-012/ADR-014 defaults (or back)
-  lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names and
-                                  keyword-per-facet plan selectors (ADR-012, ADR-013)
+  lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names, keyword-per-facet
+                                  plan selectors and boundary captures (ADR-012, ADR-013), and
+                                  classes and packages without a comment and code-modification
+                                  primitives declared outside the kernel's (ADR-021 C.2, F.6)
   verify <corpus-dir> <image> [--fixpoint [--package <name>]]
                                   recompile the corpus and compare with the image; with
                                   --fixpoint, run the in-image compiler's bootstrap fixpoint over
@@ -218,12 +220,13 @@ into build/kernel.mtimage from corpus/ in the working directory or next to the e
 when none exists, ADR-021 G.1),
 starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
-the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools
-until it is stopped. A clean stop (exit status 0) comes from a line `stop` or the end of standard
-input when standard input is a terminal, a pipe or a socket (never /dev/null or a file, so a server
-started in the background with `< /dev/null` keeps running), or from the page's Stop server button
-(the `server.stop` operation); Ctrl-C ends the process at once. The server never binds any other
-address. Transcript output is shown in the browser, not on the terminal.
+the token is shown nowhere else — and serves the browser, workspace, transcript, processes,
+regions and inspector tools until it is stopped. A clean stop (exit status 0) comes from a line
+`stop` or the end of standard input when standard input is a terminal, a pipe or a socket (never
+/dev/null or a file, so a server started in the background with `< /dev/null` keeps running), or
+from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once.
+The server never binds any other address. Transcript output is shown in the browser, not on the
+terminal.
 
 Options:
   --image <image>            the image to load
@@ -232,11 +235,14 @@ Options:
                              repository's web/ while developing them) instead of the copies
                              embedded in the image; the image may then read that directory
   --sources-dir <dir>        let the browser's edits rewrite the Tonel files of <dir>, a working
-                             copy of corpus/ (ADR-021 D.6): after every method save and removal
-                             the class's <Package>/<Class>.class.st (or <Class>.extension.st) is
-                             rewritten, so manytalk build and verify from <dir> see the change;
-                             the image may write, and read back, exactly the class, extension and
-                             package.st files of <dir>'s package directories, nothing else
+                             copy of corpus/ (ADR-021 D.6): after every change — a method saved
+                             or removed, a class or package defined, changed or versioned — the
+                             files it touches (<Package>/<Class>.class.st, <Class>.extension.st,
+                             package.st) are rewritten, so manytalk build and verify from <dir>
+                             see the change; a removal deletes no file but names the one to
+                             delete by hand; the image may write, and read back, exactly the
+                             class, extension and package.st files of <dir>'s package
+                             directories, nothing else
   --open                     launch the default browser on the printed URL (/usr/bin/open),
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
