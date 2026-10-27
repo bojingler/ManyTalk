@@ -8,6 +8,28 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-P1.2 (2026-10-27): the §34.4 baseline's experiments decided by their rules, and the
+  release profile written out (ADR-021 E.4 a, b, c, f, g and F.4; D34; D37 questions 3 and 5).
+  Numbers in `crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the release
+  profile".
+  - **`#[inline]` on the heap accessors** a shared read crosses crates for (`mt-heap`'s header and
+    field reads and `Space::shape_at`, `mt-core`'s header helpers): it recovers 109 % of a
+    thin-LTO build's gain on `tm_costs`' shared-read rows, so E.4 (c)'s rule adopts it and not thin
+    LTO. A `var` binding's read takes 5.3 ns instead of 9.6, a stripe's 5.6 instead of 9.4; every
+    loop of the kernel image runs 10–15 % faster (C.1's `Plain` loop ⟨…⟩), an exported failure
+    2–8 µs cheaper. ⟨round 1's in-attempt cost⟩
+  - **The release profile** written out in `Cargo.toml` — `opt-level = 3`, `lto = false`,
+    `codegen-units = 16`, `debug = false` — and `[profile.profiling]` with line tables for sample
+    profiles (`cargo build --profile profiling -p manytalk`).
+  - **The `barrier-stats` measuring build** (`--features barrier-stats`, never shipped; its counts
+    reported at exit under `MANYTALK_BARRIER_STATS`): over the suite, G.5's program, the stage-6
+    soak's selection and a browser session the barrier's caches collide on at most 0.000 5 % of
+    their probes, against E.4 (a)'s 0.5 %, so they stay direct-mapped by `tag & 15`.
+    `scripts/check.sh` lints the feature.
+  - ⟨the flag, (b), (f), (g), F.4, `parks`⟩
+  - **Bench sections**: `sched_costs`' `strings`, `subdivisions` and `classSide`; `gc_costs`'
+    `burst` and `soak`; `tx_costs`' `--build` (several builds, alternating) and `g5`;
+    `family_costs`' `--parks-members`.
 - Slice WS-P1.1 (2026-10-24 to 2026-10-27): the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h;
   D37 questions 3 and 10): every category of E.1 measured once on the M7.0 base (main 4ff745d), the
   rows reading WS-A11.1's counters after its merge; nothing decided (E.4's rules are P1.2's), no
