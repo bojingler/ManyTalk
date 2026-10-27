@@ -4721,8 +4721,8 @@ What landed, and where:
   subclasses bound to their names refused (the properties name them), else `Smalltalk removeKey:`
   — which publishes `#classRemoved` —, the class retired by it. New requests: `classify:against:`,
   `classify:package:against:`, `versionOf:`, `classNamesInPackage:`; `isRetired:` (C.5's rule as
-  written: the class's name is not bound to it — WS-E8.3's `ToolSession >> isRetiredClass:`); the class side's
-  `classifiedProperties`, `parallelCompileThreshold`, `protectedSelectors`, `policyChangeFrom:to:`
+  written: the class's name is not bound to it — WS-E8.3's `ToolSession >> isRetiredClass:`); the
+  class side's `classifiedProperties`, `parallelCompileThreshold`, `protectedSelectors`, `policyChangeFrom:to:`
   and the reflective readers the classifier uses (`kindOf:`, `formatOfType:`, `fieldsOf:`,
   `schemaOf:`, `projectionOf:`, `declaredRulesOf:`, `liveSubclassNamesOf:`, `hasSourcesOf:`, …).
   `classesInPackage:` counts the classes bound to their names, so a package whose classes were
@@ -4837,10 +4837,10 @@ departures):**
    package rule) and reflects every change accepted before it; a refused `ClassUpdate` or new
    version carries the classification in `CodeChangeRefusal >> classification`.
 7. *D.1's `version`* is the class's number among the versions of its name, which the manager
-   records (`versions`; `versionOf:`): a `ValueDescriptor`'s and an
-   `ExceptionEscapeSchema`'s `version` is a layout constant, and an identity class has neither. A
-   class the image was built with, and a class first defined, is version 1; a removed name defined
-   again starts at 1.
+   records (`versions`; `versionOf:`): a `ValueDescriptor`'s and an `ExceptionEscapeSchema`'s
+   `version` is a layout constant, and an identity class has neither (WS-E8.3's inspector tells two
+   versions apart by their nominal domains). A class the image was built with, and a class first
+   defined, is version 1; a removed name defined again starts at 1.
 8. *A `ClassSave` of a name bound to a class is refused without `newVersion`* (with the
    classification attached), not applied as an update: `ClassUpdate` is the in-place path.
 9. *No class is defined into a kernel package* (`Kernel-*`, `System`, `SUnit`): C.6 says "an

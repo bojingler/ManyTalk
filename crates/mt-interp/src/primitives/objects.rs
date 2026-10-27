@@ -1040,8 +1040,7 @@ pub fn behavior_format(
     if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
         return Ok(PrimResult::Fail);
     }
-    let Some((format, _)) = class_object::decode(rt_int(heap, class, class_object::FORMAT)?)
-    else {
+    let Some((format, _)) = class_object::decode(rt_int(heap, class, class_object::FORMAT)?) else {
         return Ok(PrimResult::Fail);
     };
     let name: &[u8] = match format {

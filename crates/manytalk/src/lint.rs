@@ -690,10 +690,7 @@ mod tests {
 
     /// A package directory of its own under the temporary directory, holding `files`.
     fn fixture(name: &str, files: &[(&str, &str)]) -> (PathBuf, TonelPackage) {
-        let dir = std::env::temp_dir().join(format!(
-            "manytalk-lint-{name}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("manytalk-lint-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (file, text) in files {
@@ -707,7 +704,8 @@ mod tests {
         findings.iter().map(|f| f.check).collect()
     }
 
-    const COMMENTED_PACKAGE: &str = "\"A package for the lint's tests.\"\nPackage { #name : #Linted }\n";
+    const COMMENTED_PACKAGE: &str =
+        "\"A package for the lint's tests.\"\nPackage { #name : #Linted }\n";
 
     #[test]
     fn a_class_without_a_comment_is_reported_at_its_header() {
@@ -750,7 +748,10 @@ mod tests {
             bare.at,
             format!("{}:3", dir.join("Bare.class.st").display())
         );
-        assert!(bare.line().contains(": missing-class-comment: the class Bare"));
+        assert!(
+            bare.line()
+                .contains(": missing-class-comment: the class Bare")
+        );
         let blank = findings
             .iter()
             .find(|f| f.message.contains("Blank"))
@@ -840,7 +841,11 @@ mod tests {
             findings[2].message
         );
         // compilerCompile installs nothing; the Behavior class's own declaration is legal.
-        assert!(!findings.iter().any(|f| f.message.contains("compilerCompile")));
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.message.contains("compilerCompile"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

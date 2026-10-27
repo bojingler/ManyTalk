@@ -358,11 +358,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-021 C.4, C.5 (slice WS-C8.2): the instance format a class's FORMAT slot records, which
     // the classifier compares a header's #type with and the browser's header renders.
-    entry(
-        "behaviorFormat",
-        E::ImmutableRead,
-        objects::behavior_format,
-    ),
+    entry("behaviorFormat", E::ImmutableRead, objects::behavior_format),
     entry(
         "behaviorCategory",
         E::ImmutableRead,
