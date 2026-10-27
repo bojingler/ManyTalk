@@ -6298,7 +6298,7 @@ and the owner's wakes `ReleaseWaking`'s. With neither kept, the model stays as s
 `family_costs`' `scaling` section, the inline loop and the operation timed in one process; an
 experiment binary of each form whose bound a scratch-only patch read from `MT_RUN_BOUND`, never
 committed; the binaries alternating run by run, medians of 5, the speed-up the ratio of the
-medians; a quiet machine before each section — 2.4 to 4.9 % —, under the measuring lock,
+medians; a quiet machine before each section — 4.0 to 4.95 % —, under the measuring lock,
 2026-10-27):
 
 | form, bound *b* | elapsed, ms (range) | speed-up |
@@ -6365,8 +6365,8 @@ environment sizes (`MT_PAD` of 0, 640, 1 280, 1 920, 2 560 and 3 200 bytes; `tm_
 `tx_costs` and `family_costs` build their doits (`tx_costs`' `doit(400 000, …)` and
 `failure_doit(20 000, …)`, `family_costs`' `parks` doit with 10 000 members on one worker); the
 in-process rows each build's own bench binary (`family_costs --only acceptor`, `tm_costs`, `--runs
-5`); a quiet machine before each section (3.3 % at 14:56; 2.2 to 4.9 % from 15:33), under the
-measuring lock, 2026-10-27 14:56–15:06 and 15:33–15:49:
+5`); a quiet machine before each section (3.3 % at 14:56; 2.9 to 4.9 % from 15:40), under the
+measuring lock, 2026-10-27 14:56–15:06 and 15:40–15:49:
 
 | row | 5f857e2 → b2dc524 at each size | over the sizes: median, slower at | verdict |
 |---|---|---|---|
@@ -6460,4 +6460,7 @@ fault-injection rows' 27), the Rust rows, the soak (929 tests over 100 parallel 
 and 44 skipped, 308 s), the fault-injection soak (234 tests), the exit tests, the model check (361
 s, 16.7 GB at its peak), the interleavings (152 tests over reference seeds 1..300), the stage plans
 and the matrix, stage 5's 236 rows and stage 6's 286 rows passing. `scripts/check.sh` green (865
-s).
+s). The throw-away server on port 8798 (stopped by its pid) with `tools/browser_check.py` under
+`MT_DEVTOOLS_PORT=9343`: the default leg — connection, the Browser first, the workspace's `doIt`
+with its transcript, the Actors section, the system browser down to a method's source, no console
+problem — and `--attempts`, its family legs included, pass.
