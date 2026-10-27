@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2 and WS-A11.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2 and WS-A11.4 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1636,6 +1636,21 @@ soak in 282 hours, a browser session in decades. Pass 2, after WS-A11.1's merge 
 measured the rows that read its counters, `parks` with 10 000 members (80–101 µs a park, growing
 with the family), the checks and the `Plain` loop with 4ff745d's binary beside the merged tree's.
 Nothing decided: E.4's experiments and rules are slice P1.2's; P1.3 measures the release candidate.
+
+Round 2, WS-A11.4 (2026-10-27): D38's one more lever, built and measured, not kept (ADR-021 D38,
+E.4 d; ADR-020's amendment, "As built by slice A11.4"). The runs of establishments were built as
+D38 names them — a holder of the acceptor's role recording up to *b* successes with each shared
+lock taken once for the run — and as a variant that publishes each position first; neither moves
+G.5's 10 µs bodies inside one transaction on 15 workers, so by E.4 (d)'s rule the runtime stays
+main's. D38's number is **6.04×** the inline loop, below the owner's 8×: the measured value becomes
+0.1's check for the row (the integrator records it for `tools/baseline_check.py`) and the
+remaining levers go to M8. The bound is no longer the holder, whose runs average 1.7 to 2.7
+positions as it catches up with the frontier's running candidate, but the operation's supply of
+drivers — about 11 live for 15 workers while about 8 ready positions wait some 15 µs for one, the
+row flat from 11 to 15 workers — and the cost of members waiting for their turn (ADR-021's notes of
+slice A11.4). The ratified checks hold (10.45× and 8.97×). A11.2's slower rows over six
+environment sizes: noise but `parks`' window-16 row on one worker, 1.0 % slower. 1597 SUnit tests
+(1553 passing, 44 skipped) under each executor, as on main.
 
 ### After the first outcome
 

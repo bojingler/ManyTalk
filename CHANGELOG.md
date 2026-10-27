@@ -8,6 +8,21 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-A11.4 (2026-10-27): D38's one more lever, built, measured and not kept (ADR-021 D38, E.4
+  d, D37 question 3; ADR-020 D.1, D.4, K.4 as amended). The runs of establishments — a holder of a
+  family's acceptor's role recording up to *b* successes with each shared lock taken once for the
+  run, as D38 names them, and a variant that publishes each position first — move neither G.5's
+  10 µs bodies inside one transaction on 15 workers (base 187 ms; the runs 176 to 206 ms at bounds
+  2 to 8 and 230 ms at 16; the variant 180 to 189 ms), so the runtime stays main's and D38's number
+  is **6.04×** the inline loop: 8× is not reached, the measured value becomes 0.1's check for the
+  row and the remaining levers go to M8. The ratified checks hold (10.45× and 8.97×); the default
+  window stays 16 (5.89× against 4.80× under 32). The profile found the bound moved: the holder
+  catches up with the frontier's running candidate at the end of nearly every tenure, and an
+  operation keeps about 11 live drivers for 15 workers while about 8 ready positions wait some 15
+  µs for one. A11.2's slower rows re-measured over six environment sizes: noise, the failure
+  publication faster since, but `family_costs`' `parks` row at window 16 on one worker, 1.0 %
+  slower. Documents only in the end: the suite counts are main's (1597 SUnit tests, 1553 passing
+  and 44 skipped, under each executor).
 - Slice WS-P1.1 (2026-10-24 to 2026-10-27): the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h;
   D37 questions 3 and 10): every category of E.1 measured once on the M7.0 base (main 4ff745d), the
   rows reading WS-A11.1's counters after its merge; nothing decided (E.4's rules are P1.2's), no
