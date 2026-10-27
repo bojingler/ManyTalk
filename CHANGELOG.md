@@ -37,16 +37,16 @@ once 0.1.0 is cut at milestone M7.
   and `classNamesInPackage:` are new requests, `isRetired:` C.5's rule (the class's name is not
   bound to it, as `ToolSession >> isRetiredClass:` reads it); `CodeChangeResult` carries a class
   change's `classKind`, `version` (D.1's `{ name, kind, version, epoch }`) and `package` (for
-  WS-E8.4's sources writer), `CodeChangeRefusal`
-  the refusing `Classification`. The classifier compares a header's `#type` with WS-E8.4's
-  `Behavior >> instanceShape`. `manytalk lint` gains the checks
-  `missing-class-comment`, `missing-package-comment` (F.6; `file:line`) and
+  WS-E8.4's sources writer), `CodeChangeRefusal` the refusing `Classification`. The classifier
+  compares a header's `#type` with WS-E8.4's `Behavior >> instanceShape`. `manytalk lint` gains
+  the checks `missing-class-comment`, `missing-package-comment` (F.6; `file:line`) and
   `code-modification-primitive` (C.2: a `<primitive:>` declaration of a code-modification
   primitive outside the class definitions of `Behavior`, `Class`, `ValueClass` and
   `SystemDictionary`), each with Rust unit tests; the corpus has none. `ClassDefinitionTest`'s
   corpus legs (31 tests, sixteen of them the corpus's own headers in groups that meet a
   collector-stress run's time limit) and `PackageManagerTest`'s class kinds (3 tests, replacing the
-  `unavailable` test).
+  `unavailable` test); WS-D7.2's two F-34.3-186 legs (`ConformanceSchemasTest`, a `#fields`
+  change; `ValueEvolutionTest`, an `#equalityKey` change) pass over the manager, unchanged.
 
 - Slice WS-D7.2 (2026-10-27), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3,
   E.6, I, A.2; D37 questions 3, 6 and 9): `scripts/release-gate.sh` runs all ten steps — step 2

@@ -5240,7 +5240,7 @@ What landed, and where:
   extra keys dropped), `Checkpoint reach: #packageManagerCompiled` before it; the models assembled
   (`MethodModel >> privateAssembleIn:source:category:`) and installed, the class-side `initialize`
   when the class side defines one (`initializeDeclaredBindings` never sent: C.8), `privateSealDefined`,
-  `primBind`, `#classDefined` (`complete:with:sources:kind:version:replacing:`). An `initialize`
+  `primBind`, `#classDefined` (`complete:with:sources:kind:version:`). An `initialize`
   that fails abandons the definition (`abandoned:by:`): `refused` with the error's class as the
   reason and its text, plus C.8's sentence (`classSideStateText`) for a `BoundaryViolation`; the
   unbound class stays in the class table, never listed. *A new version*
@@ -5317,8 +5317,8 @@ What landed, and where:
 - **Tests** (`Kernel-Tests`; 34 added, 1 replaced): `ClassDefinitionTest` (31) —
   `testOwnHeadersOfGroup1` to `testOwnHeadersOfGroup16` (the corpus's classes — bound to their
   names, in a package the image was built from — by the sum of their name's characters modulo 16,
-  each class's own header classified as `#noChange`: one test over all 542 classes takes about
-  15 minutes under `MANYTALK_GC_STRESS=17` in a debug build, beyond the parallel leg's 120 s, and
+  each class's own header classified as `#noChange`: one test over all of them (542 when measured)
+  takes about 15 minutes under `MANYTALK_GC_STRESS=17` in a debug build, beyond the parallel leg's 120 s, and
   a group's overrun left a process that slowed the tests after it), `testTheOwnHeaderGroupsCoverTheCorpus`,
   `testTheClassifiersOrdinaryRows`,
   `testTheClassifiersDescriptorChangingRows`, `testTheClassifiersRefusedRows`,
@@ -5344,8 +5344,7 @@ What landed, and where:
   rows 34 class redefinition and 35 the browser's ephemeral edits); `docs/programming-model/
   07-value-versions.md` (the manager's new-version workflow as §28.6.2's interactive form; the
   browser's button with E8.2); `docs/architecture.md` (one paragraph); `docs/development.md`
-  (`lint`'s and `check.sh`'s rows); `docs/web-tools.md` (`definition`'s `#type`); dated notes in
-  ADR-014 and ADR-011; `README.md`; `CHANGELOG.md`; `docs/roadmap.md`; this section.
+  (`lint`'s and `check.sh`'s rows); dated notes in ADR-014 and ADR-011; `README.md`; `CHANGELOG.md`; `docs/roadmap.md`; this section.
 
 **Decided conservatively, where C.3–C.6 and C.8 left room or disagreed with the primitives (the
 departures):**
@@ -5474,27 +5473,33 @@ departures):**
   `ClassDefinitionTest >> testANewVersionOfAValueClassRetainsTheOldClassDescriptorAndValues` is the
   model.
 
-**Verification** (on the branch merged with main 2fbb428 — slice E8.3 — before the final runs, the
-slice's own binaries, 2026-10-27; the runs before that merge, on main 1919179's base, are named as
-such). `scripts/check.sh` green (rustfmt, the build, `cargo test --workspace` with `lint`'s four
-unit tests, `mt-interp`'s and `mt-tx`'s registry counts and `convert.rs`'s lint legs, clippy,
-rustdoc, `manytalk lint corpus` — `6138 methods checked: … 0 boundary captures, 0 missing class
-comments, 0 missing package comments, 0 code-modification primitive declarations` —, the matrix,
-`docs_check.py`, `embed.py --check`, the tools' tests). **1569 SUnit tests, 1525 passing and 44
-skipped, under each executor** (28.7 s and 29.1 s in release) — main 2fbb428's 1536 (1492, 44) plus
-exactly the 34 tests above less the one replaced, every one passing; before the merge, and before
-the own-header test was split into its sixteen groups, 1541 (1497, 44) over 1919179's 1524 (1480,
-44) —; **the fault-injection build passes all 1569** under each
-executor. `manytalk inspect` on the fresh image: runtime layout version 8, 543 classes (main's 542
-and `Classification`), 6138 methods, 247 primitives used (`behaviorFormat` the new one), 32 of 44
-class variables sealed, 4 idle actors; `manytalk verify` green, and the restored image's idle
-manager defines a package and a class, which classifies as `#noChange`. **The whole-corpus
-fixpoint** (`verify corpus <image> --fixpoint --parallel`, release): 6138 methods, 6867 blocks,
-**0 differences**, 21.9 s on 15 workers. `ClassDefinitionTest` and `PackageManagerTest` (62 tests)
-over **parallel seeds 1..100**: every seed passing (1501 s; before the merge, the 46 tests of the
-first form 724 s), and over **reference seeds 1..20**: every seed passing (102 s). The
-throw-away server on port 8797 (stopped by its pid) with `tools/browser_check.py` under
-`MT_DEVTOOLS_PORT=9342`: the default leg — connection, evaluation, transcript, the error case, the
-Actors section, the system browser down to a method source, no console problem — and `--edit` —
-`edit.ok`, the method half, `complete` false for E8.2's class-header part — pass. **Collector
-stress** (`MANYTALK_GC_STRESS=17`, the debug binary): GC-STRESS-PLACEHOLDER
+**Verification** (on the branch merged with main 68f889a — slices E8.3, D7.2 and E8.4 merged into it
+while it ran, the last before the final runs —, the slice's own binaries, 2026-10-27; earlier runs
+are named as such). `scripts/check.sh` green (rustfmt, the build, `cargo test --workspace` with
+`lint`'s four unit tests and `convert.rs`'s lint legs, clippy, rustdoc, `manytalk lint corpus` —
+`6257 methods checked: … 0 boundary captures, 0 missing class comments, 0 missing package
+comments, 0 code-modification primitive declarations` —, the matrix, `docs_check.py`, `embed.py
+--check`, the tools' tests). **1585 SUnit tests, 1541 passing and 44 skipped, under each
+executor** (28.5 s and 28.6 s in release) — main 68f889a's 1552 (1506, 46) plus exactly the 34
+tests above less the one replaced, every one passing, and WS-D7.2's two F-34.3-186 legs
+(`ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor`, a `#fields` change,
+and `ValueEvolutionTest >> testAnEqualityRevisionThroughThePackageManagerIsANewVersion`, an
+`#equalityKey` change) passing where they skipped, unchanged on either side; on the way, 1541
+(1497, 44) over 1919179's 1524 (1480, 44), 1569 (1525, 44) over 2fbb428's 1536 and 1572 (1528, 44)
+over 6b0b465's 1539 —; **the fault-injection build passes all 1585** under each executor.
+`manytalk inspect` on the fresh image: runtime layout version 8, 546 classes (main's 545 and
+`Classification`), 6257 methods, 248 primitives used (main's: the slice adds none since departure
+1), 32 of 44 class variables sealed, 4 idle actors; `manytalk verify` green, and a restored image's
+idle manager defines a package and a class, which classifies as `#noChange`. **The whole-corpus
+fixpoint** (`verify corpus <image> --fixpoint --parallel`, release): 6257 methods, 6968 blocks,
+**0 differences**, 21.9 s on 15 workers — and every method a definition installs equals its
+recompilation in the defined class (`assertReachesTheFixpoint:`). `ClassDefinitionTest` and
+`PackageManagerTest` (62 tests) **over parallel seeds 1..100** (1419.7 s on 15 workers) **and
+reference seeds 1..20** (96.5 s): every test passing under every seed. The throw-away
+server on port 8797 (stopped by its pid) with `tools/browser_check.py` under `MT_DEVTOOLS_PORT=9342`:
+the default leg — connection, evaluation, transcript, the error case, the Actors section, the
+system browser down to a method source, no console problem — and `--edit` — `edit.ok`, the method
+half, `complete` false for E8.2's class-header part — pass. **Collector stress**
+(`MANYTALK_GC_STRESS=17`, the debug binary): both classes, 62 tests, every one passing under the
+reference executor (2309.7 s) and under the parallel one with `--timeout 120` (2367.6 s on 15
+workers), the two legs side by side.
