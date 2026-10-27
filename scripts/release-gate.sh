@@ -39,8 +39,9 @@
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
-#      ratified numbers and the owner's target as checks —; --with-benches reruns the regression
-#      rows (family_costs --only scaling --runs 3) on a quiet machine under the measuring lock;
+#      ratified numbers and the owner's target row (at least 5×, D38) as checks —; --with-benches
+#      reruns the regression rows (family_costs --only scaling --runs 3) on a quiet machine under
+#      the measuring lock;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve

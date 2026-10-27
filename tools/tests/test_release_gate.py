@@ -209,7 +209,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "baseline_check: RESULTS.md has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)",
             "baseline_check: commit 4ff745d (from its heading): 60 file(s) changed since: re-measure",
             "baseline_check: category garbage collection: no row",
-            "baseline_check: recorded check the owner's target (at least 8×): 1.79× is under 8×",
+            "baseline_check: recorded check G.5's 10 µs bodies inside one transaction (at least 5×): 1.79× is under 5×",
             "baseline_check: FAILED: 2 problem(s)",
             "quickstart: line 7: exit status 0 in 26.5 s",
             "quickstart-check: passed: the README quickstart runs on a clean machine",

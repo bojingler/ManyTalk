@@ -734,6 +734,17 @@ transaction reach 6.02× the inline loop on 15 workers (1.90× before); the boun
 holder, one member establishing at about 1.5 µs per position, and the members' own path through the
 scheduler and the heap (ADR-021's notes of slice A11.2).
 
+**The role holder's runs, slice WS-A11.4 (D38; ADR-020's amendment, "As built by slice A11.4";
+2026-10-27).** The one more lever the owner allowed — the role's holder taking each shared lock
+once per run of establishments instead of once per position — was built in two forms and kept in
+neither: the runs measured 1.7 to 2.7 positions on average, since the holder catches up with the
+frontier's member, still running, at the end of nearly every tenure, and G.5's 10 µs bodies inside
+one transaction stay at 6.04× the inline loop on 15 workers, below the owner's 8×. The bound is no
+longer the holder but the operation's supply of drivers and the cost of members waiting for their
+turn: about 11 live drivers for 15 workers while about 8 ready positions wait some 15 µs for one,
+the row flat from 11 to 15 workers; more drivers or a wider window add members that finish early
+only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.4).
+
 ## 5. Transactions (ADR-006)
 
 *M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner

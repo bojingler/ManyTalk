@@ -4680,3 +4680,26 @@ the new scenario stale-success —, and the full bound holds: 179 193 347 states
 transitions, 359 s, 17 GB at its peak (16 354 478 states before). The model abstracts a member's
 sleep — a member waiting for its establishment is enabled once its slot is established —, so the
 parked mark (above) rests on its lock argument and on the parallel soaks.
+
+**As built by slice A11.4** (ADR-021, "Owner decision D38": one more lever, then the number
+decides). The lever was built in two forms and **neither is kept**, so everything above stands as
+slice A11.2 built it; nothing above is amended. In the first, as D38 names it, a member holding
+the acceptor's role collects up to *b* of the frontier's complete successes — each taken,
+validated against D after its predecessor's merge, merged into D and R_est — and then records
+them with each shared lock taken once for the run: the open labels' and the chunk table's for the
+members' relabels into the parent's label, the authority tables' read lock for the default leases'
+ends, the scope slab's for the positions' states and the window, the driver table's for one
+request; the frontier then moves past each position in turn. In the second, each position is
+established and published at once — its ledger state with the window, its slot, the frontier —
+and only the relabels, the driver request, the passes and the drops wait for the run's end.
+Measured on G.5's 10 µs bodies inside one transaction on 15 workers (ADR-021's notes of slice
+A11.4), neither moves the row: the runs average 1.7 to 2.7 positions, since the holder catches up
+with the frontier's member, still running as a candidate, at the end of nearly every tenure, and
+the first form loses at *b* 8 and 16, its members spinning and the window shut until the run is
+recorded. The model was not extended: both forms are sequences of its establishment steps, the
+frontier moving one position at a time, the turn flags and the owner's wakes those the
+establishments one by one give. The bound the slice found instead is the operation's supply of
+drivers (K.4 as built): about 11 live drivers for 15 workers while about 8 ready positions wait
+some 15 µs to be claimed — K.4's request adds drivers only until the live ones, mostly busy,
+reach the ready count —, and adding drivers or widening the window costs more in members waiting
+for their turn than it gains.

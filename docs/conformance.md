@@ -2766,9 +2766,11 @@ P1.3's release-candidate pass satisfy:
 4. **The checks**: a table whose header's first cell is `check` with a column `measured`, with a row
    whose first cell contains `10 µs bodies outside a transaction` (at least 8× on 15 workers,
    ADR-018 G.5, ratified), one with `100 µs bodies inside one transaction` (at least 7×, ADR-020
-   Q.2, ratified) and one with `10 µs bodies inside one transaction` (at least 8×, M4 parity: the
-   owner's target, D37 question 3); the number is the first `N.NN×` of the `measured` cell. Each is
-   reported as a check, and a missing row or a number under its criterion fails.
+   Q.2, ratified) and one with `10 µs bodies inside one transaction` (at least 5×: the owner's
+   target of M4 parity, 8× by D37 question 3, was not reached, and by D38 the value measured after
+   slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks keep); the number is the
+   first `N.NN×` of the `measured` cell. Each is reported as a check, and a missing row or a number
+   under its criterion fails.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and `cargo
 bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling` — on a quiet machine (total

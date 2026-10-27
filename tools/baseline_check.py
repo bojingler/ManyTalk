@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that the §34.4 baseline is present and measured on the tree being released (ADR-021 E.1,
-E.3, E.6, J.1 step 5; D37, question 3; slice WS-D7.2). The release gate's step 5.
+E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2). The release gate's step 5.
 
 The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 ``crates/mt-conformance/benches/RESULTS.md`` satisfy:
@@ -28,9 +28,10 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    with a row for each of the two ratified numbers and the owner's target, found by its first
    cell — ``10 µs bodies outside a transaction`` (at least 8× on 15 workers, ADR-018 G.5), ``100
    µs bodies inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one
-   transaction`` (at least 8×, M4 parity, D37 question 3) —, the number being the first ``N.NN×``
-   of its ``measured`` cell. Each is reported as a check; a missing row or a number under its
-   criterion fails.
+   transaction`` (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not
+   reached, and by D38 the value measured after slice A11.4, 6.04×, is 0.1's check, less the
+   margin the ratified checks keep) —, the number being the first ``N.NN×`` of its ``measured``
+   cell. Each is reported as a check; a missing row or a number under its criterion fails.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
@@ -96,7 +97,8 @@ QUIET_CPU = 5.0
 
 @dataclass(frozen=True)
 class Check:
-    """One of the two ratified numbers or the owner's target (E.3; D37, question 3)."""
+    """One of the two ratified numbers or the check of the owner's target row (E.3; D37, question 3;
+    D38)."""
     key: str
     pattern: re.Pattern
     criterion: float
@@ -120,8 +122,8 @@ CHECKS = (
           8.0, "ADR-018 G.5, ratified", "10 µs", "outside a transaction"),
     Check("Q.2's 100 µs bodies inside one transaction", _body(r"100 us bodies inside one transaction"),
           7.0, "ADR-020 Q.2, ratified", "100 µs", "inside, window 16"),
-    Check("the owner's target, 10 µs bodies inside one transaction",
-          _body(r"10 us bodies inside one transaction"), 8.0, "M4 parity, D37 question 3",
+    Check("G.5's 10 µs bodies inside one transaction", _body(r"10 us bodies inside one transaction"),
+          5.0, "D38: 6.04× measured after slice A11.4, the owner's 8× not reached",
           "10 µs", "inside, window 16"),
 )
 
