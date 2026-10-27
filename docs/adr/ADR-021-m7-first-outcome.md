@@ -6479,3 +6479,130 @@ s). The throw-away server on port 8798 (stopped by its pid) with `tools/browser_
 `MT_DEVTOOLS_PORT=9343`: the default leg — connection, the Browser first, the workspace's `doIt`
 with its transcript, the Actors section, the system browser down to a method's source, no console
 problem — and `--attempts`, its family legs included, pass.
+
+## Implementation notes of slice P1.2 (the baseline's experiments and the release profile, 2026-10-27)
+
+Slice WS-P1.2 (K "WS-P1", P1.2; E.4 a, b, c, f, g and F.4; D34; D37 questions 3 and 5) on main
+1d12046, merged with main 1e8a3b9 (slice WS-A11.4: documents and tools only) before its final
+verification. Every experiment ran as E.4 describes it, every rule decided as written; what a rule
+adopts is built here when it is local (`#[inline]`, the profile), and otherwise handed to slice
+A11.3 with its threshold. The numbers, with their commits, binaries, commands and readings, are in
+`crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the release profile (slice
+WS-P1.2, main 1d12046)".
+
+**What landed** on the slice's branch (the experiments' builds are on branches of their own, below):
+
+- **The `barrier-stats` measuring build** (E.4 a; `mt-authority`'s feature, forwarded by
+  `manytalk`'s; never shipped). The dispatch counts every application-level access it decides —
+  by the tag (a completed value's read or an immutable write, a runtime-protected object's refusal,
+  a region-0 location) or by a probe of the read or write set, hit or miss — and the slow path's
+  entries by cause, read before the refill: a tag's first use since the context was created, its
+  first use after a flush, a collision (the tag admitted at its way since the last flush and
+  evicted by another tag of the same `tag & 15`), the misses whose way held another tag apart, the
+  third set's hits and refills, the verdicts never cached, the refusals (with the waits and turns).
+  A context remembers the last 8 distinct tags each way admitted since its last flush
+  (`barrier_stats::CacheHistory`, a field of `AuthorityContext` in the measuring build only,
+  outside its equality) and counts a tag a way forgot, so the collision count is exact while that
+  counter stays 0. Per-thread rows of relaxed counters (`barrier::stats`); `manytalk`'s `main`
+  writes one line `barrier-stats: <command line> key=value …` as its command returns when
+  `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; any other value a file to
+  append to — a served image reports at its clean stop). The default build compiles none of it
+  (the hooks are `#[cfg]` statements behind a `stat!` macro); a unit test of the classification
+  under the feature; **`scripts/check.sh` gains one line** (D7's file): `cargo clippy -p
+  mt-authority -p manytalk --all-targets --features mt-authority/barrier-stats,manytalk/barrier-stats
+  --quiet -- -D warnings`.
+- **`#[inline]` on the heap accessors** a shared read crosses crates for (E.4 c's rule adopted it;
+  f520bc9): `SharedHeap`'s `header0`, `header1`, `format`, `class_index`, `len`, `object_words`,
+  `branch`, `is_completed`, `tag`, `ident_hash`, `word`, `set_word`, `byte`; `Space::shape_at`,
+  behind every inlined slot accessor, with `body_words` and `Shape::total_words`; `mt-core`'s
+  `Header0` and `Header1` field reads, `Format::from_u8`, `holds_oops`, `ClassIndex::get` — with
+  ADR-019's Evidence ("Inlining"), D34's question 2 and its ADR-021 amendment in the same commit.
+- **The release profile** written out in `Cargo.toml` (E.4 c; D37 question 5): `[profile.release]`
+  with `opt-level = 3`, `lto = false`, `codegen-units = 16`, `debug = false`, and
+  `[profile.profiling]` inheriting it with `debug = "line-tables-only"` (`cargo build --profile
+  profiling -p manytalk`, into `target/profiling/`).
+- **The benches' new sections**: `sched_costs`' `strings` (E.4 b), `subdivisions` (E.4 f) and
+  `classSide` (F.4); `gc_costs`' `burst` and `soak` (E.4 g), the soak composition's helpers moved
+  into `support::image` (`soak_filters`, `selection_statements`, shared with `sched_costs`'
+  horizon); `tx_costs`' `--build NAME=MANYTALK,IMAGE`, repeated — `rollback`, `detection`,
+  `failures` and `plain` on several builds, alternating round by round — and its `g5` section
+  (ADR-018 G.5's program on 1 and 15 workers on every build); `family_costs`' `--parks-members`.
+- **Documents**: `RESULTS.md`'s section and its title and bench table; `docs/development.md`'s rows
+  (below, for H1); ADR-019's three places; `CHANGELOG.md`; `docs/roadmap.md`'s M7 progress; these
+  notes.
+
+**The side branches**, never to be merged: `p1.2-home-tag-flag` — the home-tag flag's prototype,
+the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2-home-tag-flag-inline`
+— the same two rebuilt on the slice's `#[inline]` (d2cbc0b, 4fdb0c3) —, and `p1.2-inline` — the
+`#[inline]` experiment as measured (0b4bf2d), the commit f520bc9 took over.
+
+⟨the rules' outcomes⟩
+
+**Departures from E.4 and the brief, decided conservatively:**
+
+1. **E.4 (a)'s causes.** The counters tell a tag's first use, its first use after a flush and a
+   collision; E.4 names "a cold cache, a tag collision, a verdict change". A cold cache is the
+   first use; a verdict change reaches the caches only as a flush, which the runtime also makes at
+   every park and safepoint, so "after a flush" holds the verdict changes and those flushes together
+   — telling them apart would need a hook at each of the runtime's flush sites in `mt-interp` and
+   `mt-sched`, other streams' files. A collision is counted only for a tag that was in the cache:
+   a miss into a way another tag holds, the tag new since the flush, is a first use (and counted
+   apart as "the way held another tag"), since no placement would have kept it. The verdicts never
+   cached and the refusals are counted apart.
+2. **The collision rate's denominator** is the probes of the read and write sets — the accesses the
+   placement serves —, not every access the barrier decides: the stricter of the two.
+3. **The browser session** is one `browser_check.py --edit` leg, as the brief names it, not P1.1's
+   ten minutes of legs.
+4. **The flag's prototype** computes the flag at lowering from the bytecodes
+   (`mt_bytecode::layout::home_tag_flag`, called by `mt-boot`'s `lower_method` and `lower_block`)
+   rather than in `mt-compiler`'s scope analysis — equivalent for a prototype: every protected
+   access a method's own bytecodes make is to `self`'s slots (a global is region 0 or immutable, an
+   outer temporary a runtime-protected context), so the flag marks the code that has a
+   receiver-variable bytecode — and carries it in bit 16 of `NUM_TEMPS`, masked by every reader, so
+   the image's objects keep their places. The in-image compiler does not set it. Two variants were
+   measured: the **upper bound**, E.4 (a)'s words as they stand — the receiver's tag compared with
+   the process's own (its home's, or a structured child's default lease's) once at activation, the
+   barrier skipped for the whole activation —, which does not honour a grant accepted during the
+   activation that suspends the owner's own access; and the **sound variant**, which also asks the
+   write set at activation and skips only while the context's caches have not been flushed since (a
+   flush count in `AuthorityContext`, compared at each access), so a suspending grant's acceptance,
+   which flushes the caches, ends the skipping. The rule is read on the sound variant — the one a
+   build could ship —, the upper bound reported beside it; each prototype's binary also ran the
+   unflagged image (its control). The prototypes were measured on the slice's tree with `#[inline]`
+   (the one A11.3 would build on) and on the base.
+5. **E.4 (b)'s share** is read from the loop: an ASCII `at:` at 16 384 characters against one at 16
+   (whose prefix is at most two words), over the 16 K loop's cost per character.
+6. **E.4 (c)'s `tm_costs`** alternates the three builds invocation by invocation, round by round
+   (each its own bench binary: the in-process bench is built with each profile), not run by run
+   inside one process; the shared-read rows the rule weighs are the ordinary and the transactional
+   read of a binding, a cell and a stripe. The marked rounds are left out of each median, not
+   repeated one by one (three more rounds of the section that had lost most).
+7. **E.4 (c)'s release profile** writes `codegen-units = 16` as the brief asks; written out, the
+   default's own value changes the release binary's code by 0.1 % (RESULTS.md: most likely the
+   metadata hash that seeds the codegen-unit partitioning), the other three lines nothing.
+8. **Round 1's in-attempt cost** was measured on the M6 pair itself — the X2.1 merge (92b886f) and
+   WS-A10.2's merge (31c3341), which ADR-020's integrator had found it between — each with and
+   without the same `#[inline]` patch, over one image (92b886f's) and several environment sizes;
+   the "bisection of M6's round-1 merges" is that pair, WS-A10.2's code being one commit (9082790).
+9. **E.4 (f)'s allocating body** answers `(Array with: acc) first` — one small object, the
+   callback's first allocation in its default lease — and its inline loop allocates the same object
+   in the invoker's own region, so each program's speed-up is over its own work (P1.1's horizon
+   divided both by the compute-only loop).
+10. **E.4 (g)**: P1.1's `roots` table decides the four named roots as it stands (cited); this slice
+    reran `roots` on its tree (`gc_costs`' in-process section runs the bench's own runtime, the
+    slice's with `#[inline]`), measured the collection after a burst of G.5's members (WS-A11.2's
+    hand-over: 100 000 first chunks until the next collection) as a new row, and published the
+    soak's share from the selection composed as the horizon composes it (one `manytalk run` per
+    test class, every test a `Task`), not from `manytalk test`, which reads no diagnostic after its
+    last test.
+11. **F.4** reads the same datum at the image level through every form ADR-014's items name, a
+    shared region's object (item 4) against them, and cites `tm_costs`' per-access costs beside.
+12. **The holds**: macOS's media analysis held about 3.4 cores for most of the evening, so quiet
+    came in short windows; after the first holds the groups were cut short — a section or two each
+    — and a group that met no quiet reading in five minutes ended its hold, the rest moving to the
+    next. Two other checkouts' test runs that had started before a hold ran during its wait for
+    quiet.
+
+⟨for A11.3, P1.3, D7 and H1⟩
+
+⟨verification⟩
