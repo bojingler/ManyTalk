@@ -1545,6 +1545,159 @@ is 4.3 % of G.5's 10 µs operation on 15 workers and 10.3 % of the allocating ca
 section is the pass on the round-1 base: WS-A11.2's notes carry the later numbers of the rows it
 moved, and P1.3 measures the release candidate.
 
+## E.4's experiments and the release profile (slice WS-P1.2, main 1d12046)
+
+ADR-021 E.4 (a), (b), (c), (f), (g) and F.4, slice WS-P1.2 (K's second slice of WS-P1): each
+experiment as E.4 describes it, each rule applied as written, and the release profile 0.1 ships
+written out. **The rules decide**: what a rule adopts is built here when it is local — `#[inline]`
+(c), the profile —, and otherwise handed to slice A11.3 with its rule's threshold, to be measured
+again after the build; a decided "stays" changes nothing. E.4 (d), (e) and (h) are slices A11.2,
+A11.4, A11.1 and P1.1's. This section's heading leaves out the words `tools/baseline_check.py`
+looks for, so the baseline it reads stays pass 1's until P1.3 adds the release candidate's.
+
+**The tree.** Main 1d12046 (rounds 1 and 2 merged but this slice and A11.3; 546 classes, 6 309
+methods, layout 8), whose runtime and corpus did not change while the slice measured — main moved
+to 1e8a3b9 (slice WS-A11.4: documents and tools only), merged before the final verification. Every
+binary is a release build from a `git archive` of the commit its table names, in a target directory
+of its own, `manytalk` beside its bench binaries; the base binary is main 1d12046's. An experiment
+that compares binaries holds the image fixed (P1.1's lesson: the corpus moves the method cache's
+placement): the image main 1d12046's binary built from its corpus, unless a table names another.
+
+**Method** (E.2; the sections above): the measuring lock shared with the other slices, taken first
+and then held for a quiet reading — total CPU (user + sys) of the second sample of `top -l 2 -n 0
+-s 2` below 5 % —, at most 25 minutes' wait and at most 60 minutes a hold, ten minutes between
+holds, the groups back to back each from a quiet reading (a group that found none in five minutes
+ended its hold); every section brackets itself with readings and is marked at 5 % or more, and no
+table takes a row from a marked run — a marked section was repeated, or its marked rounds left out,
+as each table says —; medians of 5 (`--runs 5`), the scaling rows medians of 3; builds and
+operations alternating run by run; a row that moves between builds whose code on its path is
+identical measured again over environment sizes (`P11_PAD`) before it is believed.
+
+**Machine and runs.** The M4 Max above, macOS 27.2 (Darwin 27.2.0), rustc 1.99.1, the `bench`
+profile (release: `opt-level = 3`, no LTO, 16 codegen units — the profile this slice writes out);
+2026-10-27. The owner's monitors (`macmon`, `powermetrics`, iStat Menus) and macOS's daemons ran
+throughout; macOS's media analysis (`mediaanalysisd`, about 3.4 cores for twenty minutes to an hour
+at a time), a Time Machine backup and a large file copy kept the machine above 5 % for long
+stretches, and two other checkouts' debug test runs ran during a hold's wait for quiet (another
+worktree's 16:34–16:47, the main checkout's 17:20–17:36), which the holds waited out. Each group's
+quiet reading and its sections' readings before and after; **bold** marks 5 % or more:
+
+⟨the holds' table⟩
+
+⟨the rules at a glance⟩
+
+### E.4 (a): the barrier's cache placement — the collision rate
+
+**The counts** (the measuring build of the feature `barrier-stats`, 3fa4479 — main 1d12046 and the
+feature's counters, nothing else —, `cargo build --release --features barrier-stats -p manytalk`;
+2026-10-27 15:58–16:05). Counts do not depend on the machine's load, so these runs needed no quiet
+reading. Each report is the line `manytalk` writes as its command returns under
+`MANYTALK_BARRIER_STATS` (`docs/development.md`). The workloads: the whole suite under each
+executor (`manytalk test`, 1597 tests: 1553 passing, 44 skipped under both, as on main); ADR-018
+G.5's program (10 µs bodies, K = 100 000) outside a transaction on 15 workers and on one, and inside
+one transaction on 15 (window 16); the stage-6 soak's selection over 20 seeds (`manytalk test
+--parallel --seeds 1..20` with `scripts/stage6-gate.sh`'s 40 soak filters: 929 tests, 885 passing,
+44 skipped); a browser session (`tools/browser_check.py --edit` against a throw-away `manytalk serve
+--port 8799`, headless Chrome on DevTools port 9345, every `ok` of the leg true, the server stopped
+cleanly by the end of its standard input).
+
+| workload | accesses | decided by the tag (values, runtime objects, region 0) | probes of the read and write sets | misses, % of the probes | first use | after a flush | **collision** | (way held another tag) | third set: hits / refills | verdicts never cached | refused | flushes | **collision rate** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| the suite, reference executor | 120 830 811 | 21 128 918 | 99 701 893 | 28 941 (0.029 %) | 9 519 | 5 810 | **31** | 39 | 10 384 / 850 | 2 231 | 116 | 22 820 | **0.000 03 %** |
+| the suite, parallel executor (15 workers) | 120 688 347 | 20 977 290 | 99 711 057 | 47 738 (0.048 %) | 9 365 | 4 976 | **38** | 47 | 30 167 / 846 | 2 231 | 115 | 19 913 | **0.000 04 %** |
+| G.5's program, 15 workers | 200 190 | 100 033 | 100 157 | 4 (0.004 %) | 2 | 2 | **0** | 0 | 0 / 0 | 0 | 0 | 16 | **0** |
+| G.5's program, one worker | 200 203 | 100 034 | 100 169 | 4 (0.004 %) | 2 | 2 | **0** | 0 | 0 / 0 | 0 | 0 | 2 | **0** |
+| G.5's program inside one transaction, 15 workers | 200 191 | 100 034 | 100 157 | 4 (0.004 %) | 2 | 2 | **0** | 0 | 0 / 0 | 0 | 0 | 753 | **0** |
+| the stage-6 soak's selection, seeds 1..20 | 145 733 169 | 29 608 494 | 116 124 675 | 455 377 (0.392 %) | 118 691 | 64 879 | **567** | 705 | 207 686 / 16 894 | 44 620 | 2 040 | 410 124 | **0.000 49 %** |
+| a browser session (`--edit`) | 14 944 720 | 1 526 248 | 13 418 472 | 1 034 (0.008 %) | 169 | 865 | **0** | 0 | 0 / 0 | 0 | 0 | 774 | **0** |
+
+A context remembers the last 8 distinct tags each way of its read and write sets admitted since its
+last flush; no way forgot one in any workload (the counter `forgotten` stayed 0), so every
+collision is counted. **E.4 (a)'s rule** asks for more than 0.5 % misses from collisions in any
+workload before the placement changes: the highest rate is the soak's, 567 collisions in 116
+million probes, 0.000 49 % — a thousand times below. **The placement stays** — direct-mapped by
+`tag & 15`, ADR-002's default; nothing is built, no amendment. The misses that do occur are a tag's
+first use in a process (child processes start with empty caches) and its first use after a flush —
+at a park, a safepoint, a grant's acceptance or return: the runtime's way of carrying a verdict
+change to the caches —, the third set's hits for shared regions' tags, and the verdicts never
+cached (writes under a lease, range-checked storage), together under 0.4 % of the probes in the
+busiest workload. G.5's callbacks make no protected access of their own (their bodies touch
+temporaries only): its hundred thousand probes are the invoker's.
+
+⟨E.4 (a): the flag⟩
+
+⟨E.4 (b)⟩
+
+### E.4 (c): `#[inline]` against thin LTO, and the release profile
+
+**The builds** (ADR-019 D.9 "Inlining"; D34): the **current profile** — the slice's tree at
+af5dd54, whose runtime is main 1d12046's (the measuring counters compile out) —; **`#[inline]`** on
+the accessors a shared read crosses crates for — 0b4bf2d on the branch `p1.2-inline`:
+`SharedHeap`'s `header0`, `header1`, `format`, `class_index`, `len`, `object_words`, `branch`,
+`is_completed`, `tag`, `ident_hash`, `word`, `set_word`, `byte`; `Space::shape_at` behind every
+inlined slot accessor (`slot`, `pointer_body`, `slot_seqcst`), with `body_words` and
+`Shape::total_words`; `mt-core`'s header helpers on that path (`Header0`'s and `Header1`'s field
+reads, `Format::from_u8`, `holds_oops`, `ClassIndex::get`) —; and **thin LTO**, af5dd54 under
+`CARGO_PROFILE_RELEASE_LTO=thin` and `CARGO_PROFILE_BENCH_LTO=thin`. Each built from an empty
+target directory of its own, `manytalk` and the benches.
+
+**The release build's time** (`cargo build --release -p manytalk` from an empty target directory,
+the three alternating, three rounds; Hold A, 16:47–16:48, from a quiet reading of 4.8 %):
+
+| build | rounds, s | median, s | against the current profile |
+|---|---|---:|---:|
+| current profile | 7.23, 7.10, 7.22 | 7.22 | — |
+| `#[inline]` | 7.13, 7.08, 7.21 | 7.13 | −1 % |
+| thin LTO | 7.27, 7.27, 7.42 | 7.27 | +1 % |
+
+Building the seven benches after it takes 4.2, 4.0 and 14.3 s: thin LTO links every bench binary
+across all the crates. The release build is the one the rule weighs.
+
+**`tm_costs`** (`--only ordinary,transactional --runs 3`, each build's own bench binary, the three
+in turn: five rounds in Hold A, 16:48–16:54, and three more of `transactional` in Hold 2,
+17:37–17:41): ns per access, the median over the rounds of each run's median of three timed runs
+after a warm-up; the eleven of 39 section runs the bench marked (another checkout's tests ending,
+then a file copy) are left out, so each value is the median of four to six unmarked rounds. The
+shared-read rows E.4 (c) weighs first, then the rest:
+
+| row | current profile | `#[inline]` | thin LTO | thin LTO's gain | `#[inline]`'s gain | recovered |
+|---|---:|---:|---:|---:|---:|---:|
+| a `var` binding's ordinary read (`plain_read`) | 9.62 | 5.26 | 5.16 | 4.46 | 4.37 | 98 % |
+| a `SharedStorage` cell's ordinary read | 19.35 | 16.21 | 16.70 | 2.65 | 3.14 | 118 % |
+| a region-0 slot's (a stripe's) ordinary read | 9.37 | 5.57 | 5.50 | 3.87 | 3.79 | 98 % |
+| a transactional read with its read-set entry (64 per attempt), binding | 14.77 | 13.91 | 13.84 | 0.93 | 0.86 | 93 % |
+| the same, cell | 24.74 | 20.71 | 21.62 | 3.12 | 4.03 | 129 % |
+| the same, stripe | 14.74 | 11.80 | 12.19 | 2.55 | 2.94 | 115 % |
+| **the six shared-read rows** | | | | **17.58** | **19.13** | **109 %** |
+| the heap's relaxed accessor, read / write | 3.78 / 3.84 | 2.36 / 2.46 | 2.37 / 2.46 | | | 101 % / 100 % |
+| the heap's SeqCst accessor, read / write | 3.76 / 3.87 | 2.44 / 2.38 | 2.42 / 2.50 | | | 99 % / 108 % |
+| a binding's / a cell's / a stripe's ordinary write | 9.22 / 25.41 / 9.16 | 6.98 / 19.34 / 7.56 | 7.07 / 21.61 / 7.59 | | | 104 / 160 / 102 % |
+| an attempt's begin and read-only commit, binding / cell / stripe | 4.29 / 4.67 / 4.28 | 4.29 / 4.50 / 4.25 | 3.62 / 3.82 / 3.60 | | | 1 / 19 / 4 % |
+| a commit of one written location, binding / cell / stripe | 16.20 / 20.15 / 14.21 | 13.04 / 16.88 / 13.31 | 12.34 / 16.05 / 12.46 | | | 82 / 80 / 51 % |
+| a redo write (8 per attempt), binding / cell / stripe | 8.99 / 15.09 / 8.93 | 6.21 / 11.67 / 7.26 | 8.57 / 14.12 / 8.68 | | | 663 / 353 / 655 % |
+| a read-version extension at a read set of 64, binding / cell / stripe | 259.3 / 255.6 / 112.7 | 193.7 / 197.1 / 122.5 | 188.3 / 213.3 / 115.8 | | | 92 / 138 / — |
+| the loop alone | 2.37 | 2.37 | 2.35 | | | — |
+
+**E.4 (c)'s rule**: `#[inline]` is adopted when it recovers at least 80 % of thin LTO's gain on the
+shared-read rows, thin LTO only when `#[inline]` recovers less than 50 % and the release build stays
+under twice its time. `#[inline]` recovers **109 %** (every row 93–129 %): **`#[inline]` is
+adopted** — built on the slice's branch (f520bc9), in the same commit as ADR-019's Evidence and
+D34's note — and **thin LTO is not**; the profile keeps `lto = false`. Beyond the reads, `#[inline]`
+gains as thin LTO does or more on most rows (a redo write, where thin LTO gains almost nothing, 2–4
+ns); the attempt's begin and commit gain under thin LTO alone (0.7–0.9 ns: the tick and the orecs'
+code it leaves out of line); one row is slower with it, a stripe's read-version extension at 64
+reads (112.7 → 122.5 ns, thin LTO 115.8).
+
+⟨E.4 (c): the image-level rows, `Plain`, the release profile, round 1's in-attempt cost⟩
+
+⟨E.4 (f)⟩
+
+⟨E.4 (g)⟩
+
+⟨F.4⟩
+
+⟨`parks`⟩
+
 ## Commands
 
 ```
