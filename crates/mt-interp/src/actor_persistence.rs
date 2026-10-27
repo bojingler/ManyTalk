@@ -87,6 +87,10 @@ impl Interpreter {
         if marks.is_empty() {
             return Ok(None);
         }
+        // The session marks record the tag high-water mark: the workers' batches of reserved
+        // subdivision records give their unused tails at the top back first (ADR-021 E.4 f; no
+        // process runs any more), so the mark counts the tags issued.
+        self.authority.close_batches();
         let ids = self.ledger.actor_ids();
         let mut plans = Vec::with_capacity(ids.len());
         for aid in ids {
