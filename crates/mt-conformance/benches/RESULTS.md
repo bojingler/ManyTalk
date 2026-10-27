@@ -1626,7 +1626,39 @@ temporaries only): its hundred thousand probes are the invoker's.
 
 ⟨E.4 (a): the flag⟩
 
-⟨E.4 (b)⟩
+### E.4 (b): constant-time indexing of long strings
+
+`sched_costs --runs 5 --only strings` (Hold 4, 19:40, from a quiet reading of 2.6 %; the section 2.3
+% before, 4.5 % after; main 1d12046's binary and image): a String of n copies of one character
+built with `StringBuilder`, then `1 to: n do: [ :i | s at: i ]` (or `s size`) in passes repeated to
+the calls given, one worker; ns per call, medians of 5, the rows alternating run by run.
+
+| string | send | characters | calls | ms | ns per call |
+|---|---|---:|---:|---:|---:|
+| ASCII (`a`) | `at:` | 16 | 1 048 576 | 227 | 216.5 |
+| ASCII | `at:` | 1 024 | 1 048 576 | 222 | 211.7 |
+| ASCII | `at:` | 16 384 | 1 048 576 | 278 | **265.1** |
+| non-ASCII (`ä`, two bytes in UTF-8) | `at:` | 16 | 1 048 576 | 244 | 232.7 |
+| non-ASCII | `at:` | 1 024 | 262 144 | 237 | 904.1 |
+| non-ASCII | `at:` | 16 384 | 16 384 | 187 | 11 413.6 |
+| ASCII | `size` | 16 | 1 048 576 | 207 | 197.4 |
+| ASCII | `size` | 1 024 | 1 048 576 | 206 | 196.5 |
+| ASCII | `size` | 16 384 | 131 072 | 37 | 282.3 |
+| non-ASCII | `size` | 16 | 1 048 576 | 224 | 213.6 |
+| non-ASCII | `size` | 1 024 | 65 536 | 58 | 885.0 |
+| non-ASCII | `size` | 16 384 | 16 384 | 172 | 10 498.0 |
+
+An ASCII `at:` costs 216.5 ns in the loop over 16 characters — its prefix at most two words — and
+265.1 ns over 16 384: the word-at-a-time prefix check (`<[u8]>::is_ascii` over the bytes up to the
+index, 1 K words at the average index of 8 K) costs about **48.6 ns a character, 18.3 % of the
+ASCII loop at 16 K**. A non-ASCII `at:` decodes its prefix, 11.4 µs a call at 16 K (a loop over
+the characters of a 16 K string is quadratic: 0.19 s); `size` scans the whole string, ASCII 282 ns
+at 16 K, non-ASCII 10.5 µs. **E.4 (b)'s rule** adopts the ASCII mark — a format kind set at
+completion only (ADR-001's amendment), so that `at:` and `size` are O(1) for an all-ASCII `String`,
+`Symbol` or `ByteArray` — when the prefix check costs more than 10 % of the ASCII loop at 16 K:
+**18.3 % — adopted, for slice A11.3 to build** and measure again against the same threshold.
+Non-ASCII strings keep O(index) `at:` (the 32-bit representation recorded for the day a hot path
+needs it, E.4 b).
 
 ### E.4 (c): `#[inline]` against thin LTO, and the release profile
 
@@ -1715,7 +1747,20 @@ read gains every send and every slot gains —; the added costs, differences of 
 second (±2 ns), move both ways within their noise, but the exported failures, 2–8 µs cheaper (the
 boundary's encoder and the reconstruction run over the same accessors).
 
-⟨`Plain`⟩
+**C.1's `Plain` loop** under the three builds (`tx_costs --runs 5 --only plain --build …`, the
+builds alternating run by run over the base image; Hold 4, 19:45, the section 3.0 % before, 2.3 %
+after — the two earlier sets, 16:59 and 17:41, were marked at a bracket and agree within 2 %):
+
+| build | runs, ms | median, ms | against the current profile |
+|---|---|---:|---:|
+| current profile | 3 478, 3 477, 3 489, 3 471, 3 471 | 3 477 | — |
+| `#[inline]` | 3 061, 3 002, 2 980, 3 086, 3 002 | 3 002 | **−13.7 %** |
+| thin LTO | 2 903, 2 889, 2 888, 2 882, 2 881 | 2 888 | **−16.9 %** |
+
+Thin LTO would run the dispatch-bound loop 3.8 % faster than `#[inline]` does; the rule weighs the
+shared-read rows, where `#[inline]` recovers all of thin LTO's gain, and adopts `#[inline]` — the
+3.8 % is for the owner (D37 question 5 confirmed a thin-LTO profile should the rule choose it; it did
+not).
 
 **The release profile**, as `Cargo.toml` now writes it: `[profile.release] opt-level = 3, lto =
 false, codegen-units = 16, debug = false` — Cargo's defaults made explicit, the LTO line the rule's
@@ -1728,13 +1773,73 @@ then folds the setting into every crate's metadata hash, which seeds the codegen
 partitioning: the same code laid out anew. The rows that compare builds above were measured without
 the section; the flag's measurement below runs the slice's tree with it (`inline-base`).
 
-⟨round 1's in-attempt cost⟩
+**Round 1's in-attempt access cost** (ADR-020 "Round 1's costs": an access inside an attempt 2–3 %
+slower since WS-A10.2's merge, the hypothesis code generation). The three builds' `rollback` rows
+above move inside and outside an attempt alike; the cost itself is a difference between two trees,
+so it was measured on them: the X2.1 merge (92b886f, before WS-A10.2) and WS-A10.2's merge (31c3341)
+— WS-A10.2's code is one commit (9082790), so that pair is the bisection of M6's round-1 merges —,
+each built from its tree, both running the X2.1 merge's image (a binary experiment holds the image
+fixed), and each again with 0b4bf2d's `#[inline]` patch applied (`patch -p1`, clean on both): the
+four builds alternating round by round, `--runs 3`, over environment sizes of 0, 1 024 and 2 048
+bytes (Hold 4, 19:51–19:56, each size's section quiet: 2.9 / 2.9, 3.5 / 1.7, 2.4 / 2.2 %; the fourth
+size, 3 072, marked at its closing reading, left out). ms per loop inside an attempt, the median
+over the sizes (range), and the outside loop's:
+
+| loop (3 000 × 1 000) | X2.1 merge: inside / outside | WS-A10.2 merge | **inside** | X2.1 + `#[inline]` | WS-A10.2 + `#[inline]` | **inside** |
+|---|---:|---:|---:|---:|---:|---:|
+| an owned read | 956 (952–957) / 918 | 973 (969–977) / 927 | **+1.8 %** | 857 (852–862) / 822 | 859 (857–862) / 833 | **+0.2 %** |
+| an owned write, first in the attempt | 1 103 (1 101–1 113) / 1 062 | 1 120 (1 116–1 125) / 1 069 | **+1.5 %** | 982 (977–988) / 949 | 984 (981–986) / 962 | **+0.2 %** |
+| an owned write, repeated | 1 070 (1 069–1 073) / 1 030 | 1 098 (1 091–1 102) / 1 038 | **+2.6 %** | 960 (958–961) / 934 | 961 (960–962) / 942 | **+0.1 %** |
+
+Without `#[inline]` the cost holds at every size — WS-A10.2's binary 1.5–2.6 % slower inside an
+attempt, the ranges apart for the read and the repeated write, against 0.7–1.0 % outside; with the
+patch on both trees the in-attempt loops agree within 0.2 % (the outside ones 0.9–1.4 % apart:
+placement). **`#[inline]` recovers round 1's in-attempt cost**, and its cause is the code
+generation ADR-020 supposed, most likely this: the in-attempt path calls across crates into `mt-heap` — the
+attempt's mode asks `heap.tag` and the attempt's ownership before an owned write's undo entry —,
+whose out-of-line calls and their placement WS-A10.2's larger crates (`mt-authority`'s `fresh.rs`
+and `grants.rs` above all) moved; inlined, nothing is left to move. No bisection inside 9082790 was
+needed; nothing else is to fix.
 
 ⟨E.4 (f)⟩
 
 ⟨E.4 (g)⟩
 
-⟨F.4⟩
+### F.4: shared allocation for class-side objects
+
+`sched_costs --runs 5 --only classSide` (Hold 4, 19:44, the section 4.6 % before, 2.5 % after; main
+1d12046's binary and image): the SmallInteger 42 read a million times through each form, held as a
+class side would hold it — a constant (the doit's temporary), ADR-014's item 4 (a slot of an object
+allocated in a shared region, §4.14.5, every access a shared access), the region-0 shared cells
+(through Kernel-Tests' fixtures `TransactionRegionZeroBindings`' `var` class variable and
+`TransactionRegionZeroClassSide`'s class-side `var` slot, the fixtures' class methods the read's
+send), items 1 and 2 (a `ProcessLocal`'s and a `DynamicBinding`'s value, a bound `WriteOnce`), item
+3 (a `SharedCache` lookup) and a `SharedDictionary` read; one worker, medians of 5, the rows
+alternating run by run.
+
+| read of the datum | ns per read | beyond the loop's, ns |
+|---|---:|---:|
+| the loop with a literal | 152 | 0 |
+| a constant (the doit's temporary) | 145 | −7 |
+| **item 4: a slot of a shared region's object** | 352 | **200** |
+| a `var` class variable, through its class method | 330 | 178 |
+| a class-side `var` slot, through its class method | 334 | 182 |
+| item 1: `ProcessLocal default: 42`, `value` | 458 | 306 |
+| item 1: `DynamicBinding default: 42`, `value` (outside any binding) | 297 | 145 |
+| item 2: a bound `WriteOnce`, `value` | 477 | 325 |
+| item 3: `SharedCache at: #datum ifAbsent:` | 1 979 | 1 827 |
+| `SharedDictionary at: #datum` | 2 117 | 1 965 |
+
+The per-access costs behind them are `tm_costs`' (E.4 c's table above): a stripe's ordinary read,
+what a shared region's slot pays, 9.4 ns (5.6 with `#[inline]`); a `var` binding's 9.6 (5.3). At the
+image level a shared region's object costs 200 ns a read beyond the loop — the `at:` send, the
+third set's probe, the versioned read —, the shared cells' 178–182 ns, a dynamic binding's default
+145, a process-local value 306, a bound write-once cell 325, a `SharedCache` lookup 1 827 and a
+`SharedDictionary` read 1 965 (their Smalltalk-side bucket walks). **F.4**: the corpus adopts a
+shared-region class-side object only where a kernel class has such state and the measurement shows
+at least a 2× gain over items 1–3; the shared region gains 9× over a `SharedCache` lookup and 1.5–1.6×
+over a process-local or write-once read, and costs 1.4× a dynamic binding's — no 2× gain over items
+1–3 —, and no kernel class has such state (F.3): **recorded, nothing adopted**.
 
 ⟨`parks`⟩
 
