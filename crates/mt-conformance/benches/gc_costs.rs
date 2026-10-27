@@ -628,8 +628,13 @@ fn burst(cli: &Cli, args: &Args, has: bool) {
         } else {
             op.to_string()
         };
+        // Two collections first, so that both semispaces have been touched before the operation:
+        // the first collections of a process copy into pages it never used, which costs them the
+        // pages' first touch whatever the heap holds (the smoke run's 0.45 ms, inside a
+        // transaction and outside alike).
         format!(
             "| k t1 results elapsed c0 c1 c2 c3 | k := {k}. \
+             RuntimeDiagnostics collectGarbage. RuntimeDiagnostics collectGarbage. \
              c0 := RuntimeDiagnostics collections. t1 := SystemClock monotonicMillis. \
              results := {op}. elapsed := SystemClock monotonicMillis - t1. \
              c1 := RuntimeDiagnostics collections. RuntimeDiagnostics collectGarbage. \
