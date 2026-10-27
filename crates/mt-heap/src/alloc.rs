@@ -28,8 +28,8 @@ use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, NESTED_CHUNK_WORDS, body_words,
-    chunk_words_for, header_words,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS,
+    body_words, chunk_words_for, header_words,
 };
 use crate::{Heap, Roots};
 
@@ -380,7 +380,7 @@ impl Heap {
         if signature.is_some() && signature == self.published.get() {
             return;
         }
-        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = mt_core::sync::lock(&self.shared.chunks);
         for f in &self.state.frames {
             if let Some(ci) = f.chunk
                 && let Some(c) = table.chunks.get_mut(ci)
@@ -416,7 +416,7 @@ impl Heap {
         // The bump and the append are one step under the table's lock, so the table stays
         // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
         // object's chunk by halves).
-        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = mt_core::sync::lock(&self.shared.chunks);
         let start = space.acquire(words, limit)?;
         debug_assert!(
             table.chunks.last().is_none_or(|c| c.end <= start),
@@ -611,6 +611,16 @@ impl Heap {
         self.open_label(worker, label, NESTED_CHUNK_WORDS);
     }
 
+    /// Opens a family member's own label `label` on this worker (ADR-020 A.5, B.3–B.4, as
+    /// amended by ADR-021 E.4 d, slice WS-A11.2): as [`Heap::begin_nested_attempt`], but its
+    /// first chunk has [`MEMBER_CHUNK_WORDS`] (32) words — G.5's bodies allocate 26, where the
+    /// nested first chunk's 128 left 102 unused per member until the next collection —, doubling
+    /// at every refill as every label's does. A member's layers and its report label keep
+    /// [`NESTED_CHUNK_WORDS`].
+    pub fn begin_member_attempt(&mut self, worker: WorkerId, label: AttemptId) {
+        self.open_label(worker, label, MEMBER_CHUNK_WORDS);
+    }
+
     /// Pushes `label`'s allocation frame, whose first chunk takes `first_chunk_words`, and
     /// records the label open on this worker (debug builds: open nowhere else, ADR-020 A.5).
     fn open_label(&mut self, worker: WorkerId, label: AttemptId, first_chunk_words: usize) {
@@ -619,12 +629,7 @@ impl Heap {
             .frames
             .push(Frame::fresh(Some(label), first_chunk_words));
         self.state.attempt_changes += 1;
-        let previous = self
-            .shared
-            .open_attempts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(label, self.worker);
+        let previous = mt_core::sync::lock(&self.shared.open_attempts).insert(label, self.worker);
         debug_assert!(
             previous.is_none(),
             "attempt label {} opened on worker {} while it is open on worker {} already: a label is open on one worker at a time (ADR-020 A.5)",
@@ -648,16 +653,12 @@ impl Heap {
             let frame = frames.pop().expect("checked");
             self.state.attempt_changes += 1;
             if let Some(ci) = frame.chunk {
-                let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+                let mut table = mt_core::sync::lock(&self.shared.chunks);
                 if let Some(c) = table.chunks.get_mut(ci) {
                     c.top = frame.top;
                 }
             }
-            self.shared
-                .open_attempts
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&attempt);
+            mt_core::sync::lock(&self.shared.open_attempts).remove(&attempt);
             Ok(())
         } else {
             Err(AttemptError::NotCurrent(worker))
@@ -692,7 +693,7 @@ impl Heap {
     pub fn attempt_chunk_ranges(&self, attempt: AttemptId, out: &mut Vec<(u64, u64)>) {
         self.publish_tlab();
         let space = self.shared.active_space();
-        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let table = mt_core::sync::lock(&self.shared.chunks);
         out.extend(table.label(attempt).iter().map(|&position| {
             let c = &table.chunks[position];
             (space.address(c.start).raw(), space.address(c.end).raw())
@@ -706,7 +707,10 @@ impl Heap {
     /// record of `into` reads its ranges again before its next test (ADR-020 C.6). Into
     /// committed state it allocates nothing; into a parent label it merges the label's list into
     /// the parent's, at a cost of the moved chunks and the parent's chunks above the lowest of
-    /// them, never the parent's whole list (slice WS-F4.3), and may grow the parent's list.
+    /// them, never the parent's whole list (slice WS-F4.3), and may grow the parent's list. The
+    /// chunk table's lock is taken once: a relabel reads no chunk's top, so this worker's tops are
+    /// not published first (slice WS-A11.2, one of the lock acquisitions WS-F4.3 found on the
+    /// establishment's path; [`Heap::attempt_chunk_ranges`] publishes them for a reader of ranges).
     pub fn commit_attempt(
         &mut self,
         attempt: AttemptId,
@@ -715,13 +719,7 @@ impl Heap {
         if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
-        self.publish_tlab();
-        let n = self
-            .shared
-            .chunks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .relabel(attempt, into);
+        let n = mt_core::sync::lock(&self.shared.chunks).relabel(attempt, into);
         if n > 0 {
             self.state.attempt_changes += 1;
         }
@@ -738,12 +736,7 @@ impl Heap {
             return Err(AttemptError::StillOpen(w));
         }
         self.publish_tlab();
-        Ok(self
-            .shared
-            .chunks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .discard(attempt))
+        Ok(mt_core::sync::lock(&self.shared.chunks).discard(attempt))
     }
 
     /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup; this
@@ -751,7 +744,7 @@ impl Heap {
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
         self.publish_tlab();
         let i = self.shared.index(oop);
-        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let table = mt_core::sync::lock(&self.shared.chunks);
         let chunks = &table.chunks;
         let ci = chunks.partition_point(|c| c.start <= i);
         assert!(
@@ -764,18 +757,12 @@ impl Heap {
     /// An attempt that is open on some worker or still owns undecided chunks, if any. An image
     /// may only be saved when this is `None` (assumption A7).
     pub fn open_attempt(&self) -> Option<AttemptId> {
-        self.shared
-            .open_attempts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        mt_core::sync::lock(&self.shared.open_attempts)
             .keys()
             .next()
             .copied()
             .or_else(|| {
-                self.shared
-                    .chunks
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                mt_core::sync::lock(&self.shared.chunks)
                     .chunks
                     .iter()
                     .filter(|c| !c.discarded)
@@ -1083,16 +1070,17 @@ mod tests {
     #[test]
     fn a_nested_label_opens_with_a_small_first_chunk_doubling() {
         // ADR-020 A.5: a closed child's label's first chunk has NESTED_CHUNK_WORDS (128) words
-        // and each next one twice the last, up to the space's chunk size; an attempt's starts at
+        // and each next one twice the last, up to the space's chunk size; a family member's own
+        // label's MEMBER_CHUNK_WORDS (32; ADR-021 E.4 d, slice WS-A11.2); an attempt's starts at
         // ATTEMPT_CHUNK_WORDS (1 024). The newest object lies in the chunk its allocation opened
         // when it opened one, collector stress or not, so the sizes are read from those chunks.
         let mut h = heap(1);
         let mut roots = RootSet::new();
-        let sizes = |h: &mut Heap, roots: &mut RootSet, label, nested: bool| {
-            if nested {
-                h.begin_nested_attempt(W0, label);
-            } else {
-                h.begin_attempt(W0, label);
+        let sizes = |h: &mut Heap, roots: &mut RootSet, label, first: usize| {
+            match first {
+                NESTED_CHUNK_WORDS => h.begin_nested_attempt(W0, label),
+                MEMBER_CHUNK_WORDS => h.begin_member_attempt(W0, label),
+                _ => h.begin_attempt(W0, label),
             }
             let mut seen: Vec<(usize, usize)> = Vec::new();
             for _ in 0..600 {
@@ -1112,13 +1100,16 @@ mod tests {
             h.discard_attempt(label).unwrap();
             seen.into_iter().map(|(s, e)| e - s).collect::<Vec<_>>()
         };
-        let nested = sizes(&mut h, &mut roots, AttemptId(31), true);
+        let nested = sizes(&mut h, &mut roots, AttemptId(31), NESTED_CHUNK_WORDS);
         assert_eq!(nested[0], NESTED_CHUNK_WORDS);
         assert_eq!(nested[..4], [128, 256, 512, 1024]);
-        let outer = sizes(&mut h, &mut roots, AttemptId(32), false);
+        let member = sizes(&mut h, &mut roots, AttemptId(33), MEMBER_CHUNK_WORDS);
+        assert_eq!(member[0], MEMBER_CHUNK_WORDS);
+        assert_eq!(member[..4], [32, 64, 128, 256]);
+        let outer = sizes(&mut h, &mut roots, AttemptId(32), ATTEMPT_CHUNK_WORDS);
         assert_eq!(outer[0], ATTEMPT_CHUNK_WORDS);
         let cap = h.chunk_words();
-        for sizes in [&nested, &outer] {
+        for sizes in [&nested, &member, &outer] {
             assert!(
                 sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
                 "doubling up to the chunk size: {sizes:?}"

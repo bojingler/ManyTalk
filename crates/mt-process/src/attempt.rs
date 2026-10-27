@@ -435,6 +435,14 @@ impl ChunkRanges {
         self.ranges.clear();
         self.stamp = None;
     }
+
+    /// Makes the ranges stale, so the next test reads them again whatever the stamp says: a
+    /// family member's establishment relabelled chunks into the record's label on a worker whose
+    /// stamp the record's process never reads (ADR-020 C.6, A.5, as amended by slice WS-A11.2: a
+    /// member establishes itself on its own worker). Allocation-free.
+    pub fn invalidate(&mut self) {
+        self.stamp = None;
+    }
 }
 
 /// What an attempt's allocations charged to allocation-lease quotas (ADR-019 C.6): words per

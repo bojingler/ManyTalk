@@ -27,10 +27,17 @@ pub const CHUNK_WORDS: usize = 1 << 16;
 /// [`CHUNK_WORDS`], so a short attempt wastes little space.
 pub const ATTEMPT_CHUNK_WORDS: usize = 1 << 10;
 /// Words in the first chunk opened for a closed child's label (ADR-020 A.5; slice M6.0): an
-/// `atomicNested:` layer's, a family member's or a member's report label's (F.2), opened with
+/// `atomicNested:` layer's or a member's report label's (F.2), opened with
 /// `Heap::begin_nested_attempt`; doubled on every refill up to [`CHUNK_WORDS`] as an attempt's
-/// is, so a label that allocates little — most members and layers — keeps little.
+/// is, so a label that allocates little — most layers — keeps little. A family member's own
+/// label opens with [`MEMBER_CHUNK_WORDS`] since slice WS-A11.2.
 pub const NESTED_CHUNK_WORDS: usize = 1 << 7;
+/// Words in the first chunk opened for a family member's own label (ADR-021 E.4 d, slice
+/// WS-A11.2; ADR-020 A.5 as amended), opened with `Heap::begin_member_attempt`: 32, the smaller of
+/// the sizes E.4 (d) measured (32 and 64) that costs G.5's bodies no refill — they use 26 words,
+/// where the 128 of [`NESTED_CHUNK_WORDS`] left 102 unused per member until the next collection
+/// (WS-F4.3). Doubled on every refill up to [`CHUNK_WORDS`], as every label's is.
+pub const MEMBER_CHUNK_WORDS: usize = 1 << 5;
 
 /// One contiguous allocation chunk of the active space (ADR-006 hook 11).
 ///

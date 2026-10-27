@@ -5685,3 +5685,356 @@ a new version, the removals) left the leg's `package.st` and class file as the b
 the last version's header; the removals warn and delete nothing — and changed no other file, and
 `manytalk build` (0.2 s) and `manytalk verify` from the copy pass, the rebuilt image answering the
 class, its package and its comment.
+
+## Implementation notes of slice A11.2 (closed children toward M4 parity, 2026-10-27)
+
+Slice WS-A11.2 (K "WS-A11", round 2; E.4 d, D37 question 3; ADR-020 D.1, J, Q.2 and WS-F4.3's
+notes; §20.2, §16.7, §12.5) on main 5f857e2, which did not move. ADR-020 records the protocol as
+built in its "Amendment (ADR-021: closed children at M4 parity, slice A11.2)"; these notes hold
+what landed, the measurements and the hand-overs. Every number below is from a release build on
+the 16-core Apple Silicon machine; "base" is main 5f857e2's release `manytalk` and bench binaries,
+built once into the slice's scratch directory, and "head" the slice's last code commit; the image is
+5f857e2's (the slice changes no corpus: the head's image is byte-identical).
+
+**What landed**, commit by commit:
+
+- **19e41f6, E.4 (d)'s three bottlenecks.** `Scheduler::pass_unscripted` and the parallel
+  `note_parallel` read the clock and push a pass only while a trace is recorded — always in
+  reference mode, in parallel mode once a host or a script asked for one (`clear_trace`,
+  `install_script`; `Scheduler::records_trace`); a pass still marks its arrival for `await:` and
+  still sees an awaiter. `WitnessLog::way` hashes an entry with a cheap mix (`WayHasher`: a rotate,
+  xor and multiply per word, MurmurHash3's finaliser) in place of SipHash: over 100 000 sampled
+  verdict entries the mix keeps 9 432 duplicates against SipHash's 9 426 and spreads with a
+  chi-square of 2 038.9 against 2 007.1 over the filter's ways (the test bounds it at 1.15× plus 4).
+  A member's first chunk is `MEMBER_CHUNK_WORDS` = 32 words (G.5's bodies allocate 26) where the
+  nested first chunk's 128 left 102 unused per member until the next collection; layers and report
+  labels keep 128. `family_costs`' `heap` section (2 000 members of G.5's bodies, L 5 and L 50): 2
+  000 first chunks of 32 words, 26 used on average, 6 words (48 bytes) unused per member until the
+  next collection, **no refill** (the base: chunks of 128 words, 102 unused); 32 words, the smaller
+  of E.4 (d)'s two sizes, costs G.5's bodies no refill, so 64 was not needed.
+- **855b8b5, the model** (ADR-020 C.8, extended before the lever): the acceptor's role, the owner's
+  sleep and wakes, three seeded defects and the scenario stale-success, the full bound holding at
+  179 193 347 states (ADR-020's amendment).
+- **1cd080b, Q.2's first lever**: the acceptor's role (`TxFamily::acceptor`, `try_accept`,
+  `leave_acceptor`), a member's hand-in establishing (`accept_as_member`, `member_may_establish`,
+  `establish_by_member`), the owner's join taking the role for each pass and its last look,
+  `MemberStates::mark_complete` and `Ledger::settle_established_member` (a member's completion and
+  an established member's settlement without the scope slab's lock), `Ledger::wake_scope_waiters`,
+  the family's pid block (`TxFamily::member_pid`, no ledger lookup for a wake),
+  `Executor::run_family_driver` (one position claimed at a time), `Established::ready_total` (a
+  driver for every ready position), the fold re-reading the parent's ranges, and `commit_attempt`
+  no longer publishing the worker's chunk tops.
+- **3120ea8, the contention the profile showed next**: the slots striped
+  (`mt_process::family::Slots`, `SlotGuard`), a member's mode from the frontier (`is_head`,
+  `start_running`), `pass_unstarted` reading the later slots one at a time (`unstarted_passable`,
+  `started_later`), the family through the worker's operation cache
+  (`Interpreter::operation_family`), `#childCompleted` and `#childPromoted` passed by
+  `pass_if_unscripted`, and the lost wake of WS-F4.2's pass fixed (`unstarted_settled`).
+- **ac2f8e7, the locks that try before they block**: `mt_core::sync::lock` (twelve `try_lock`s,
+  1 to 64 spin hints between them, then `lock`), taken by the ledger's and the heap's `lock`
+  helpers, the chunk table's and the open labels' acquisitions in `alloc.rs`, and `Slots::lock`.
+- **34a5945, a member's wait for its establishment**: `await_establishment` (at most 30 µs, at most
+  8 establishments away), the parked marks (`TxFamily::parked`), an establishment by a member
+  waking only a parked member.
+- **dc1cc80 and 8a7a9be, the wait only where it can end**: only a contribution a member may
+  establish waits unparked, and only on a pool of more than one worker. `family_costs`' `parks`
+  section, whose members each hold a lent slot so that the owner establishes every contribution, had
+  run a third slower on one worker under 34a5945 — each member spinning its 30 µs on the only worker
+  while the owner it had woken waited for that worker (exploratory, one run each: 943/1741/1485/1346
+  ms, then 630/1427/1156/1155 ms, base 629/1401/1161/1142). dc1cc80 also stopped a waiting member's
+  wait once it had taken the role up without establishing its own position, which cost the target
+  about 5 % (session 1b: 186–189 against 34a5945's 172–180 ms); 8a7a9be lets it wait on, as 34a5945
+  did.
+- **e56c2f9, the wait only after a short body**: a member waits unparked only when its body ran
+  at most `AWAIT_STEPS` (2 048) interpreter steps since its invocation began (G.5's 10 µs bodies
+  run about 600): `family_costs`' scaling row of 100 µs bodies on 4 workers under window 16 had run
+  slower than the base under 8a7a9be (321 against 301 ms, medians of 3) — a member that finished
+  ahead of its predecessor spent its 30 µs while ready positions waited for its worker —, and runs
+  281–286 ms with it (exploratory; base 299–303).
+- **11b00e6, the wait only on a pool that fills half the window**: on fewer workers than half the
+  window's positions a waiting member keeps a worker from the ready positions the window still
+  holds (exploratory, G.5's 10 µs bodies under window 16, base / e56c2f9 / 11b00e6: 2 workers
+  735–744 / 663–674 / 652–656 ms, 4 workers 434–439 / 356 / 342–348, 15 workers 586–588 / 179–180
+  / 176–177).
+
+**The target and the ratified checks** (head 11b00e6, the slice's last code commit, against base
+5f857e2; `manytalk run --image <5f857e2's image> --workers 15 --eval <G.5's doit>`, the doit of
+`family_costs`' `scaling` section — the inline loop and the operation timed by `SystemClock
+monotonicMillis` in one process —, the builds alternating run by run, medians of 5, the speed-up the
+ratio of the medians, a quiet machine before each section — 1.8 to 4.6 % of CPU —, under the
+measuring lock, 2026-10-27 10:12–10:34):
+
+| row | base 5f857e2: inline, elapsed, speed-up | head 11b00e6: inline, elapsed, speed-up | the check |
+|---|---:|---:|---|
+| **10 µs bodies inside one transaction** (L 50, K 100 000, the default window 16; the owner's target, at least 8×) | 1 094 ms, 576 ms, **1.90×** | 1 065 ms, 177 ms, **6.02×** | not reached |
+| 10 µs bodies outside a transaction (L 50, K 100 000; ratified, at least 8×) | 1 105 ms, 106 ms, 10.42× | 1 081 ms, 104 ms, 10.39× | holds |
+| 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified, at least 7×) | 1 082 ms, 138 ms, 7.84× | 1 060 ms, 119 ms, 8.91× | holds |
+
+Run by run the target's speed-up was 1.86–1.94× on the base and 5.86–6.09× on the head; earlier
+sessions by the same method gave 1.91× and 6.05× (06:37, head 34a5945) and 1.93× and 6.01× (07:38,
+head 8a7a9be). The inline loop runs about 25 ms faster from ac2f8e7 on in every row: it allocates
+its bodies' 26 words through the same heap, whose locks now try before they block; that is why the
+10 µs row outside a transaction keeps its ratio while its elapsed time falls.
+
+**The target per commit** (the same command, conditions and session; each commit's release binary
+built from its own tree, `git archive` into one scratch directory, one target directory):
+
+| commit | what it adds | inline ms | elapsed ms | speed-up |
+|---|---|---:|---:|---:|
+| 5f857e2 (base) | — | 1 108 | 579 | 1.91× |
+| 19e41f6 | E.4 (d)'s three bottlenecks | 1 114 | 553 | 2.01× |
+| 1cd080b | Q.2's first lever, after 855b8b5's model | 1 087 | 413 | 2.63× |
+| 3120ea8 | the slots striped, the mode from the frontier, the family cached, the passes, the lost wake | 1 116 | 347 | 3.22× |
+| ac2f8e7 | the locks that try before they block | 1 057 | 225 | 4.70× |
+| 34a5945 | a member's wait for its establishment | 1 061 | 177 | 5.99× |
+| dc1cc80 | the wait only for a contribution a member may establish, on more than one worker, ended at a take-up | 1 065 | 189 | 5.63× |
+| 8a7a9be | the wait going on after a take-up, as at 34a5945 | 1 075 | 181 | 5.94× |
+| e56c2f9 | the wait only after a short body | 1 077 | 176 | 6.12× |
+| 11b00e6 | the wait only on a pool that fills half the window | 1 075 | 177 | 6.07× |
+
+19e41f6's 553 ms here against 570 and 546 ms in the earlier sessions (the base's 568 and 574 ms
+then): E.4 (d)'s three changes are within this row's noise, as their rule expects — they are kept
+because no row of `family_costs` is slower (below). The commits after 11b00e6 change documentation
+only; the merges of main c69f0da (slice E8.2) and a49ceeb (slice H1.2) touch no runtime file.
+
+**The window** (lever 3; the head with `--speculation-window w`, the same session, medians of 3):
+16 — 1 082 ms, 181 ms, **5.98×**; 32 — 1 075 ms, 226 ms, 4.76×; 64 — 1 079 ms, 212 ms, 5.09×. A
+larger window lets more members complete ahead of the frontier than `await_establishment`'s
+distance lets wait unparked, and they park and are woken again; at ac2f8e7, before the wait, 64
+had gained 12 % over 16 (exploratory: 195 against 220 ms), 128 a little more. **The default stays
+16.**
+
+**`family_costs`** (base 5f857e2's bench binary and `manytalk` against the head's, `--runs 5`,
+the sections alternating base and head, a quiet reading before each, under the measuring lock; the
+in-process sections run the bench binary's own code, the others its `--manytalk`). `members`,
+`recovery` and `parks` — whose members' path the slice's last commits changed — are from the final
+session (10:12–10:34, head 11b00e6); `layers`, `reads`, `witness`, `heap` and `acceptor`, whose code
+those commits leave alone (the reference executor, one worker, the TM and the heap in-process), from
+session 2c (07:58–08:17, head 8a7a9be):
+
+| section: row | base | head |
+|---|---:|---:|
+| `layers` (reference executor): an empty `atomicNested:` / a flattened `atomic:`, ns per operation | 1 075 / 795 | 1 050 / 790 |
+| `layers`: a layer's undo-logged write / the attempt's own / a discarded layer's, ns per entry | 59.5 / 54.0 / 55.0 | 57.5 / 49.0 / 54.0 |
+| `members`, one parallel worker: inside, window 0 / window 16, µs per invocation (M4's 0.59 / 0.52) | 2.06 / 1.66 | **0.96 / 0.96** |
+| `members`, the reference executor: inside, window 0 / window 16, µs (M4's 0.88 / 0.79) | 2.19 / 1.89 | 1.97 / 1.70 |
+| `reads`: ordinary / outer attempt / own redo / D / P / base, ns per read | 250.5 / 258.5 / 242.5 / 250.0 / 250.0 / 270.5 | 247.0 / 252.0 / 237.5 / 243.5 / 244.5 / 265.0 |
+| `recovery` (in-process, one worker), window 16, 0 / 16 / 256 redo entries, ms | 573 / 836 / 4 369 | 260 / 378 / 3 999 |
+| `recovery`: µs per re-execution beyond window 0, 256 redo entries | 107.6 | 100.2 |
+| `recovery`: the doom at 5 000 / 10 000 / 15 000 members, 0 redo entries, elapsed with it, ms | 358 / 423 / 497 | 322 / 390 / 453 |
+| `recovery`: the same, 64 redo entries, ms | 985 / 1 166 / 1 368 | 884 / 1 060 / 1 241 |
+| `witness`: a verdict entry recorded / dropped by the filter, ns | 15.64 / 14.38 | **5.52 / 3.96** |
+| `witness`: a datum recorded / dropped; item 3 / item 2 per entry, ns | 3.27 / 2.47; 0.51 / 3.47 | 3.35 / 2.23; 0.53 / 3.48 |
+| `parks`, 1 worker: predecessor's slot w0 / w16, successor's w0 / w16, ms | 627 / 1 411 / 1 164 / 1 153 | 624 / 1 436 / 1 185 / 1 170 |
+| `parks`, 15 workers: the same, ms | 735 / 1 413 / 1 263 / 986 | 714 / 1 399 / 1 276 / 996 |
+| `heap`: a relabel at 1 000 / 10 000 / 100 000 members in order, ns | 39.4 / 39.3 / 30.8 | 45.2 / 43.4 / 33.8 |
+| `heap`: a discard, ns; G.5's member's first chunk, words used of / unused | 24.1; 26 of 128 / 102 | 24.5; 26 of 32 / 6 |
+
+The `recovery` section's re-executions under window 16 are gone for bodies of 0 and 16 redo entries
+on its one worker: a member that hands in establishes itself at once, so its successor starts as the
+head and reads D, where the owner, woken, had let the successor start as a candidate; with 256
+entries a body outlasts its quantum and the next member still starts ahead. The doom's rows also
+give the derived "cost beyond the work it discards": −17 to +7 ms on the base, +1 to +6 ms on the
+head — within the ±10 ms that a difference of two runs carries here, every elapsed time lower. **The
+`parks` rows on one worker run 1.5 to 1.8 % above the base** (in three sessions: +1.5 to +2.0 % on
+window 16), on fifteen workers within ±1 %: its members hold a lent slot each, so the owner
+establishes every contribution, by M6's path, and what the slice adds there is a transactional
+driver claiming one position at a time (K.4 as built), where M6's claimed a chunk under one
+acquisition of the scope slab's lock, and the owner's role taken and left at each pass — a departure
+(below). The `heap` relabel's rows move between sessions by as much as base and head differ (session
+2b: base 43.6 / 43.0 / 32.9, head 45.9 / 42.9 / 32.2 ns); the relabel's code differs only in its two
+locks, and uncontended `mt_core::sync::lock` costs 3.6 ns against `Mutex::lock`'s 4.1 ns on this
+machine (a scratch loop of 20 million each). The `acceptor` section runs the same TM code in both
+builds (validation, merge, fold, family extension); its rows moved by −6 to +15 % between base and
+head, in both directions and by different rows in the two sessions that measured it (2b and 2c:
+"members reading one input", 2 000 members, 137.0 against 135.3 ns in 2b and 126.2 against 144.7 in
+2c; "a candidate's 256 reads", 3 744.8 against 3 608.0 and 3 633.9 against 3 760.0) — the layout
+effect E.2 names, not a cost of the slice; it was not measured over environment sizes.
+
+**`family_costs`' `scaling` and `conflict`** (G.5's method, medians of 3; the base's whole section
+in session 3, 08:28–08:55; the head's, 11b00e6's, on 4, 8 and 15 workers in the final session and on
+1 and 2 workers in the next, 10:44–10:57):
+
+| body | workers | outside (M4), base → head | inside, window 0, base → head | inside, window 16, base → head |
+|---|---:|---:|---:|---:|
+| 1 µs | 1 | 0.70× → 0.72× | 0.38× → 0.55× | 0.43× → 0.55× |
+| 1 µs | 2 | 1.26× → 1.29× | 0.30× → 0.55× | 0.53× → 0.72× |
+| 1 µs | 4 | 2.34× → 2.47× | 0.21× → 0.55× | 0.61× → 1.15× |
+| 1 µs | 8 | 3.49× → 3.69× | 0.16× → 0.53× | 0.35× → 0.85× |
+| 1 µs | 15 | 4.83× → 5.14× | 0.15× → 0.54× | 0.30× → 0.84× |
+| 10 µs | 1 | 0.94× → 0.95× | 0.79× → 0.90× | 0.81× → 0.88× |
+| 10 µs | 2 | 1.83× → 1.86× | 0.67× → 0.90× | 1.46× → 1.63× |
+| 10 µs | 4 | 3.58× → 3.67× | 0.62× → 0.89× | 2.53× → 3.11× |
+| 10 µs | 8 | 6.59× → 6.94× | 0.61× → 0.91× | 2.25× → 4.58× |
+| 10 µs | 15 | 10.30× → 10.25× | 0.56× → 0.89× | 1.92× → **6.02×** |
+| 100 µs | 1 | 0.99× → 0.99× | 0.97× → 1.00× | 0.95× → 0.97× |
+| 100 µs | 2 | 1.98× → 1.99× | 0.89× → 0.92× | 1.86× → 1.89× |
+| 100 µs | 4 | 3.91× → 3.93× | 0.89× → 0.92× | 3.62× → 3.74× |
+| 100 µs | 8 | 7.70× → 7.67× | 0.89× → 0.92× | 6.29× → 7.01× |
+| 100 µs | 15 | 12.09× → 12.11× | 0.89× → 0.91× | 7.93× → **9.10×** |
+
+Every elapsed time inside a transaction is lower on the head; outside one (M4's path, which the
+slice leaves alone but for the locks that try first) the speed-ups agree within the inline loop's
+own movement — the 10 µs row on 15 workers 108 → 105 ms, the 100 µs row on 8 workers 142 → 141 ms.
+Window 0 now runs the members' own establishment too: every member is the head, establishes itself
+at its hand-in and settles, where M6 woke the owner for each. `conflict` (50 000 bodies of 10 µs
+each incrementing one shared counter, so that every candidate re-executes): window 0 0.78×, 0.66×,
+0.59×, 0.58×, 0.56× → 0.84×, 0.85×, 0.85×, 0.85×, 0.85× on 1, 2, 4, 8, 15 workers; window 16 0.39×,
+0.65×, 0.53×, 0.49×, 0.48× → 0.84×, 0.72×, 0.60×, 0.54×, 0.52× — every row faster.
+
+**`tm_costs` and `tx_costs`** (base 5f857e2's bench binaries against the head's; `tm_costs` in the
+final session's second hold, 10:44–10:57; `tx_costs` in the third, 11:07–11:14): `tm_costs` measures
+the TM and the heap's accessors in-process, code the slice leaves alone but for the verdict filter's
+mix (on none of its rows) and the locks that try first (on none either). Its single-thread rows
+moved by −13 to +9 % in both directions (a `var` binding's plain read 8.74 → 9.37 ns, its extension
+at 8 reads 34.95 → 37.54 ns; a stripe's commit without the tick 14.20 → 12.39 ns, a cell's extension
+at 64 reads 265.8 → 260.3 ns), its multi-threaded rows by more (4 threads reading 1 000 bindings'
+`VALUE` 6.58 → 8.18 ns, 16 threads reading 1 000 `SharedStorage` cells 38.50 → 36.76 ns; the
+false-sharing layouts, as noisy as ever, both ways) — the layout effect of E.2 on identical code,
+measured once, not over environment sizes. `tx_costs` (each build beside its own release `manytalk`,
+the image built from its own corpus): the `Plain` loop runs 3 514 against 3 550 ms (medians of 7);
+every transaction loop's elapsed time inside an attempt is lower or equal (owned writes 1 146 → 1
+112 and 1 113 → 1 080 ms, owned reads 991 → 966, `sharedAt` 524 → 507, `sharedAtPut` 782 → 768, a
+`var` read 724 → 708 and write 763 → 743, a stripe's 732 → 715 and 901 → 875), and so is a rollback
+and a re-entry (0.12 / 0.83 against 0.12 / 0.88 µs at one undo entry); the derived "added inside"
+columns grow where the loop outside an attempt got faster still (an owned write, first: 18.03 →
+19.67 ns). **Slower:** the empty transaction, 447 → 458 ms inside (967.5 → 997.5 ns added per
+attempt, +3 %), and failure publication inside, 18.40 → 19.60, 22.75 → 23.80 and 37.50 → 40.40 µs
+per failure (+5 to +8 %; the 0-element payload 21.75 → 21.35). On those paths the slice changed only
+the shared locks' acquisition (cheaper uncontended, above) and the unscripted pass (no clock read
+now), so a layout effect is likely; it was measured once, not over environment sizes — recorded as
+departure 10's.
+
+**What was measured and not kept** (exploratory runs, alternating against the then head, 15 workers,
+window 16, G.5's 10 µs bodies inside one transaction, medians as given; the machine as noted):
+
+| experiment | its head | ms, experiment | ms, its head | kept |
+|---|---|---:|---:|---|
+| the members' wakes and the drivers deferred until the role is left | 3120ea8 | 348–358 | 345–349 | no |
+| the relabel left to the established member, wakes deferred (before the locks tried first) | 3120ea8 | 371–376 | 348–352 | no |
+| the scheduler's own `lock` helper trying first | ac2f8e7 | 267–274 | 263–272 | no |
+| the empty delta's lock skipped, the relabel without the open-label check | 34a5945 | 191–200 | 190–203 | no |
+| the order-free part of an establishment (relabel, scope record, drivers, pass) left to the member | 34a5945 | 252–262 | 190–199 | no |
+| the relabel alone left to the member | 34a5945 | 179–183 | 178–184 | no |
+| the frontier and the role on cache lines of their own | 34a5945 | 178–264 | 178–229 | no |
+| `await_establishment`'s distance 2, 4, 8, 16, 32 | 34a5945 | 205, 185, 168, 168, 169 | — | 8 |
+| its time 10, 20, 30, 60, 120 µs | 34a5945 | 175, 172, 180, 170, 168 | — | 30 µs |
+
+**The bound that remains** (the phase profile of 34a5945, whose path G.5's members still take at
+the head — a scratch-only build whose threads
+publish their phase and section timers, sampled every 20 µs, never committed —, 100 000 bodies, 15
+workers, window 16, a quiet machine; the profiling build runs about twice as slow as the release
+build, so its microseconds are upper bounds and its shares the evidence). The workers' samples:
+30.1 % in hand-ins — nearly all of it members waiting for their establishment, 15.6 µs each on
+average —, 27.9 % idle, 23.2 % running bodies, 2.9 % establishing, 2.5 % in drivers, 2.1 %
+materialising, under 1.2 % in any one lock (the slots' 1.1 %, the chunk table's 0.9 %, the open
+labels' 0.7 %, the scheduler's 0.6 %, the scope slab's 0.5 %). 89 044 of 89 422 members settled
+unparked (377 parked); the owner slept 97.2 % of the run. **The acceptor's role was held 83 % of
+the time**, in 57 tenures of 1 510 establishments on average, at 2.57 µs per establishment in the
+profiling build: the relabel 0.55, the scope record 0.28, the slot and the frontier 0.25, the take
+of the next contribution 0.21, the pass 0.19, the drivers 0.18, the next turn's signal 0.16, the
+delta 0.16, the default lease's end 0.11, the result and the validation 0.02 each (µs, the timers'
+own cost of about 0.05 µs each included). In the release build 100 000 establishments take about
+150 ms of the 175: **the bound left is the role's holder, establishing one position at a time at
+about 1.5 µs**, with the window full of completed members waiting for it. 8× needs at most about
+132 ms, so about a quarter less per establishment, or establishments that overlap. Moving parts of
+the establishment to the established member did not help (above): the window's opening, which the
+scope record's update makes, must not lag, and each moved part took its lock on the member's path
+instead. **The next lever** (size M, ADR-020 D.1 and the ledger's readiness, no observable change):
+a holder that establishes a run of complete positions takes each shared lock once per run — the
+scope slab's for the positions' states and the window, the chunk table's for the relabels, the
+driver table's for one request —, where today it takes each once per position; by the profile that
+removes about 0.6 of the holder's 1.5 µs when runs are long (they are: 1 510 on average). Beyond
+it, a transactional operation's claims by an atomic counter bounded by the window, so a driver's
+claim takes no lock (0.28 µs each, on the members' path).
+
+**Departures** from ADR-020 and E.4:
+
+1. **D.1 holds only under the reference executor and under a script.** Under the parallel
+   executor with no script members establish successes (ADR-020's amendment). Scripted rows keep
+   M6's schedules and traces; the parallel soaks and `tx_families` run the members' path.
+2. **The model abstracts a member's sleep**: `family_model.rs` checks the role, the owner's
+   sleep and its wakes, not the parked marks, which rest on a lock argument (ADR-020's amendment)
+   and on the parallel soaks. Their own model would add a sleeping bit per member to a state space
+   already at 17 GB.
+3. **K.4's driver of a transactional operation claims one position at a time**; every other
+   operation's driver still claims `DRIVER_CHUNK` (16) positions.
+4. **A latent lost wake of WS-F4.2's pass of an unstarted frontier** (parallel executor only) is
+   fixed in passing (ADR-020's amendment): the owner is woken when a claimed frontier position
+   settles without starting behind a started member.
+5. **Q.2's levers 2 and 4 are not built and lever 3 is not adopted**, each with its measurement
+   (ADR-020's amendment); the default window stays 16.
+6. **`mt-core` gains a helper beyond names**, `sync::lock` (its documentation says so): the
+   ledger, the heap and the family share it, and the scheduler keeps its own `lock`, which taking
+   it changed nothing on G.5 (above).
+7. **`family_costs`' `heap` section** counts the member's first chunks of `MEMBER_CHUNK_WORDS` and
+   their refills (a small addition, recorded here as the brief allows).
+8. **The target is not reached**: 6.02× against the owner's 8× (the bound above). No check's
+   threshold and no part of the program changed.
+9. **Two `family_costs` rows are slower than the base**: the `parks` section on one worker, 1.5 to
+   1.8 % (1.5 to 2.0 % on window 16 in three sessions), whose every contribution the owner
+   establishes by M6's path — a transactional driver claiming one position at a time and the
+   owner's role taken and left at each pass are what the slice adds there —; and, within their
+   noise, the derived doom cost of `recovery` (above). E.4 (d)'s rule asks for no slower row;
+   the brief's for levers that move the target without one: these are recorded, not fixed.
+10. **`tm_costs`, the `acceptor` section and two kinds of `tx_costs` rows moved on code the slice
+    leaves alone or made cheaper** — `tx_costs`' empty transaction (+3 %) and its failure
+    publication inside an attempt (+5 to +8 %) slower, the rest lower — and were measured once,
+    not over environment sizes (E.2 asks for that before a move is believed; the time went to the
+    target's sessions). P1.3's baseline remeasures them.
+
+**For P1.3 and A11.3:**
+
+- P1.3's baseline measures the target as the table above does; this machine's runs of the target
+  vary run to run by 3 to 4 % on a quiet machine, but a run right after another binary's has come
+  out up to three times slower in exploratory runs (one in a dozen): alternation and medians of 5
+  hold, a single run does not. `tools/baseline_check.py`'s target row stays "inside, window 16",
+  the default. `family_costs`' `scaling` rows inside a transaction under window 16 move with this
+  slice (the `scaling` table above); the rows under window 0 run the members' own establishment too.
+  Its `recovery` section no longer re-executes 10 µs bodies of 0 or 16 redo entries under window 16
+  (a member establishes itself at once on the section's one worker, so its successor starts as the
+  head): to keep measuring a re-execution's cost there, the section needs more workers or a script;
+  its 256-entry row still re-executes.
+- The OS's own indexing (`mediaanalysisd`, `corespotlightd`, at 130 to 310 % of a core for hours
+  on 2026-10-27) made several sessions noisy between quiet readings; the tables above are from the
+  sessions whose runs agreed with each other.
+- macOS's `std` mutex convoys under contention (a section of a fraction of a microsecond handed
+  over through a kernel wake): `sched_costs` may want a contended-lock row; the scheduler's own
+  locks are not on G.5's bound today (above).
+- A11.3, E.4 (f): an establishment ends its member's default allocation lease
+  (`Interpreter::end_default_of`), the authority tables' read lock and, when the fresh storage is
+  not shared, the write lock, on the role holder's path (0.11 µs a position in the profile); a
+  worker-local batch of subdivisions would take it off.
+- A11.3, E.4 (g): every member of G.5 allocates its 26 words in a first chunk of its own, so 100
+  000 members leave 100 000 chunks in the chunk table — and as many positions in the parent's
+  label list — until the next collection; the collector's pause against them is (g)'s to measure.
+
+**Verification** (the code at 11b00e6, merged with main a49ceeb, release builds unless named):
+`scripts/check.sh` green; a fresh image of 546 classes and 6 309 methods (main's). **1597 SUnit
+tests under each executor, 1553 passing and 44 skipped** — main's counts: the slice adds no SUnit
+test —, under `--speculation-window 0` 1529 passing and 68 skipped under each, and all 1597 passing
+in the fault-injection build. Rust tests added: `mt-core`'s `sync::tests` (a poisoned mutex locked
+as every caller treats it; contended increments all counted), `mt-sched`'s
+`a_parallel_pass_enters_the_trace_once_a_trace_is_asked_for`, `mt-authority`'s
+`the_verdict_filters_mix_spreads_as_siphash_did`; `mt-heap`'s first-chunk test extended to the
+member's chunks (32, 64, 128, 256 words), `family_model`'s three seeded defects and its scenario
+stale-success. The exit tests: `tx_families` (8), `tx_rows` (4), `tx_stress` (26), `tx_grants` (18)
+and `shared_cells` (18) pass, `tx_families` also under `MANYTALK_GC_STRESS=7` (115 s), `mt-heap`'s
+tests (24 and 24) with and without it; `family_model` at its full bound (5 tests, 346 s). The
+transaction selection (the six family classes and `--filter Transaction --filter
+Conformance-ClosedChildren --filter Conformance-TransactionLocal`, 289 tests) over parallel seeds
+1..100 (275 passing, 14 skipped, 59.6 s); the interleaving rows of those packages and
+Conformance-Transactions (74 tests) over reference seeds 1..300; window 2 over seeds 1..10 under
+each executor (272 passing, 17 skipped). **`MANYTALK_GC_STRESS=17`, the debug build**: the six
+family classes (82 tests: 78 passing, 4 skipped) and the whole transaction selection (289 tests: 275
+passing, 14 skipped) under the reference executor (153.7 s; 330.5 s) and under the parallel one with
+`--timeout 120` (182.8 s; 360.6 s), the legs side by side. **`scripts/stage6-gate.sh --seeds 100
+--dry-run`** passed every step in 948 s: the reference runs (1597 tests; the fault-injection rows'
+27), the Rust rows, the soak (929 tests over 100 parallel seeds, 885 passing and 44 skipped, 303 s),
+the fault-injection soak (234 tests), the exit tests, the model check (349 s, 16.5 GB at its peak),
+the interleavings (152 tests over reference seeds 1..300), the stage plans and the matrix, stage 5's
+236 rows and stage 6's 286 rows passing. The throw-away server on port 8798 (stopped by its pid)
+with `tools/browser_check.py` under `MT_DEVTOOLS_PORT=9343`: the default leg — connection, the
+Browser first, the workspace's `doIt` with its transcript, the click, the error case, the Actors
+section, the system browser down to `Integer >> +`, no console problem — and `--attempts`, its
+family legs included, pass.

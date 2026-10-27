@@ -712,6 +712,9 @@ impl<'vm> Executor<'vm> {
             return Progress::Ran(0);
         };
         let parallel = self.is_parallel();
+        if parallel && self.interp.is_transactional_operation(self.heap, scope) {
+            return self.run_family_driver(id, scope);
+        }
         let chunk = if parallel { DRIVER_CHUNK } else { 1 };
         let mut claimed = [0u32; DRIVER_CHUNK];
         let mut n = self
@@ -752,6 +755,75 @@ impl<'vm> Executor<'vm> {
                 n as u64
             }
         };
+        self.sched.requeue_driver(id);
+        Progress::Ran(ran.max(1))
+    }
+
+    /// Parallel mode's driver of a transactional operation (ADR-020 K.4 as amended, slice
+    /// WS-A11.2): it claims **one** position at a time and runs it at once on this worker, as
+    /// [`run_claimed`](Self::run_claimed) runs a claim — then claims the next, up to
+    /// [`DRIVER_CHUNK`] positions a step. A window holds a few positions only, and a member that
+    /// establishes itself settles within its quantum: a chunk claimed at once would run the
+    /// window's positions one after another on this worker while the other workers' drivers find
+    /// none, and a driver that went back into its band after each position would leave the
+    /// positions ready meanwhile to the drivers an establishment requests. A member that parks —
+    /// a candidate handing its outcome in, waiting for its turn — or settles lets the driver go
+    /// on; one that yields is a runnable process of this worker's now, and the step ends, the
+    /// driver requeued. Nothing claimed waits behind a member that waits or spins (§27.4): a
+    /// position is claimed only once the one before it has parked or settled. A driver whose
+    /// first claim finds nothing ready retires (`Scheduler::retire_driver`).
+    fn run_family_driver(&mut self, id: Pid, scope: mt_core::ScopeIdx) -> Progress {
+        let takes_authority = self.interp.takes_authority(self.heap, scope);
+        let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
+        let mut ran = 0u64;
+        for k in 0..DRIVER_CHUNK {
+            let mut claimed = [0u32; 1];
+            if self.interp.ledger.claim_positions(scope, &mut claimed) == 0 {
+                if k > 0 {
+                    break;
+                }
+                let ledger = &self.interp.ledger;
+                let retired = self.sched.retire_driver(id, scope, || {
+                    ledger.claim_positions(scope, &mut claimed) == 1
+                });
+                if retired {
+                    return Progress::Ran(0);
+                }
+            }
+            let child = match self.interp.materialise_invocation(
+                self.heap,
+                &mut anchor,
+                scope,
+                claimed[0],
+                takes_authority,
+            ) {
+                Ok(Some(child)) => child,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.interp.host_mut().report_unhandled(&format!(
+                        "an invocation of a structured operation could not start: {error}"
+                    ));
+                    break;
+                }
+            };
+            let pid = Pid(child.pid);
+            let pool = self.interp.operation_pool(self.heap, scope);
+            self.sched.install_running(pid, child.priority, pool);
+            let mut process = child;
+            // ADR-019 B.8, as in `run_one` (a fresh invocation runs in no attempt yet).
+            self.interp.attach_attempt(self.heap, &process);
+            let before = process.steps;
+            let step = self.run_quanta(&mut process, 1);
+            ran += process.steps.saturating_sub(before);
+            let goes_on = matches!(
+                step,
+                Step::Parked(_) | Step::Done(_) | Step::Terminated(_) | Step::Error(_)
+            );
+            self.end_run(pid, process, step);
+            if !goes_on {
+                break;
+            }
+        }
         self.sched.requeue_driver(id);
         Progress::Ran(ran.max(1))
     }
@@ -893,7 +965,7 @@ impl<'vm> Executor<'vm> {
             self.return_unspent_credit(&mut process);
             let parked = self
                 .interp
-                .settle_family_member(&mut process, scope, position);
+                .settle_family_member(self.heap, &mut process, scope, position);
             self.interp.settling = false;
             if let Some(reason) = parked {
                 self.interp

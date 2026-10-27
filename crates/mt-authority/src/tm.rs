@@ -2019,6 +2019,65 @@ impl WitnessEntry {
 /// (ADR-020 D.3).
 const WITNESS_FILTER_WAYS: usize = 64;
 
+/// The verdict filter's mix (ADR-021 E.4 d, slice WS-A11.2): a `Hasher` that folds every word the
+/// derived `Hash` of a [`VerdictEntry`] writes — its enums' discriminants and their fields — by a
+/// rotate, an exclusive or and a multiply, and finishes with the 64-bit finaliser of
+/// MurmurHash3, so that the way, taken from the top bits, depends on every field. Not a
+/// keyed hash: an entry's way decides only which earlier entry its record compares with (a
+/// direct-mapped filter that never loses an entry), so nothing an application controls can do
+/// more than keep a duplicate.
+#[derive(Default)]
+struct WayHasher(u64);
+
+impl WayHasher {
+    /// One word folded in.
+    #[inline]
+    fn fold(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(23) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+impl std::hash::Hasher for WayHasher {
+    fn finish(&self) -> u64 {
+        let mut x = self.0;
+        x = (x ^ (x >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        x = (x ^ (x >> 33)).wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+        x ^ (x >> 33)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.fold(u64::from_le_bytes(word) ^ ((chunk.len() as u64) << 59));
+        }
+    }
+
+    fn write_u8(&mut self, i: u8) {
+        self.fold(u64::from(i));
+    }
+
+    fn write_u16(&mut self, i: u16) {
+        self.fold(u64::from(i));
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.fold(u64::from(i));
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.fold(i);
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.fold(i as u64);
+    }
+
+    fn write_isize(&mut self, i: isize) {
+        self.fold(i as u64);
+    }
+}
+
 /// A member's witness beside its read set (ADR-020 D.3; `mt_process::attempt::Attempt.witness`):
 /// a candidate's datums ([`WitnessEntry`], M6b) and every member's authority verdicts
 /// ([`VerdictEntry`]), each kind deduplicated by a direct-mapped filter as the read set's
@@ -2173,12 +2232,17 @@ impl WitnessLog {
         true
     }
 
-    /// The filter's way of `entry`.
+    /// The filter's way of `entry`: its fields folded by [`WayHasher`], a multiply per word and
+    /// a final avalanche (ADR-021 E.4 d, slice WS-A11.2), where a SipHash cost 16 ns a record — a
+    /// duplicate's drop included — against 3.3 ns for a datum's mix (WS-F4.3). The way only picks
+    /// which remembered entry a record compares with, so the mix decides nothing but how often
+    /// two live entries share a way — a duplicate kept, never an entry lost —, and it spreads
+    /// entries over the ways as evenly as SipHash did (`the_verdict_filters_mix_spreads_as_siphash_did`).
     fn way(entry: &VerdictEntry) -> usize {
         use std::hash::{Hash, Hasher};
-        let mut hasher = std::hash::DefaultHasher::new();
+        let mut hasher = WayHasher::default();
         entry.hash(&mut hasher);
-        (hasher.finish() % WITNESS_FILTER_WAYS as u64) as usize
+        (hasher.finish() >> 58) as usize % WITNESS_FILTER_WAYS
     }
 
     /// Empties the log (an establishment, a discard) without allocating, its exhaustion
@@ -4683,6 +4747,133 @@ mod tests {
         assert_eq!(log, WitnessLog::new(), "an emptied log equals a new one");
         assert!(log.record_verdict(read), "a cleared filter forgets");
         assert_ne!(log, copy);
+    }
+
+    /// The `n`-th of a pseudo-random population of verdict entries shaped as members record
+    /// them: tags, footprints, storages and slot ranges of word-aligned objects, the six
+    /// operations, admissions and the usual refusals, and every kind of decider.
+    fn sample_verdict(n: u64) -> VerdictEntry {
+        let mut x = n.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x9E37_79B9;
+        let mut next = |bound: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % bound
+        };
+        let object = Oop::from_raw(0x10_0000 + 8 * next(1 << 16));
+        let subject = match next(4) {
+            0 => VerdictSubject::Tag(Tag(next(4096) as u32)),
+            1 => VerdictSubject::Footprint(crate::tables::FootprintId(next(4096) as u32)),
+            2 => VerdictSubject::Storage(object),
+            _ => VerdictSubject::Slots {
+                object,
+                first: next(64) as u32,
+                len: 1 + next(4) as u32,
+            },
+        };
+        let op = match next(6) {
+            0 => VerdictOp::Read,
+            1 => VerdictOp::Write,
+            2 => VerdictOp::Establish(mt_ledger::LeaseKind::Exclusive),
+            3 => VerdictOp::Lease,
+            4 => VerdictOp::Structural,
+            _ => VerdictOp::Boundary(crate::boundary::Recipient::Shared),
+        };
+        let verdict = match next(3) {
+            0 => VerdictOutcome::Admitted,
+            1 => VerdictOutcome::Fault(crate::AccessFault::Ownership),
+            _ => VerdictOutcome::Fault(crate::AccessFault::Suspended),
+        };
+        let decider = match next(5) {
+            0 => Decider::None,
+            1 => Decider::Own,
+            2 => Decider::Parent,
+            3 => Decider::Position {
+                scope: ScopeIdx::new(next(64) as u32, 1),
+                position: next(1024) as u32,
+            },
+            _ => Decider::External,
+        };
+        VerdictEntry {
+            subject,
+            op,
+            verdict,
+            decider,
+        }
+    }
+
+    #[test]
+    fn the_verdict_filters_mix_spreads_as_siphash_did() {
+        // ADR-021 E.4 d (slice WS-A11.2): the verdict filter's way is a cheap mix of the entry's
+        // fields where it was a SipHash. A way decides only which remembered entry a record is
+        // compared with, so its quality is the filter's miss rate: how often a re-record of an
+        // entry still in the log is kept as a duplicate because another entry took its way.
+        // Over streams of 16 to 1 024 distinct entries, each recorded and then recorded again in
+        // another order, the mix keeps no more duplicates than SipHash did (a 15 % margin and a
+        // floor of 4 for the noise of small streams), and spreads the entries over the 64 ways as
+        // evenly (a chi-square within the same bound).
+        use std::hash::{Hash, Hasher};
+        let siphash = |entry: &VerdictEntry| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            entry.hash(&mut hasher);
+            (hasher.finish() % WITNESS_FILTER_WAYS as u64) as usize
+        };
+        let duplicates = |way: &dyn Fn(&VerdictEntry) -> usize, entries: &[VerdictEntry]| {
+            let mut filter = [usize::MAX; WITNESS_FILTER_WAYS];
+            let mut kept = 0usize;
+            let first = 0..entries.len();
+            let again = (0..entries.len()).rev();
+            for (pass, index) in first.map(|i| (0, i)).chain(again.map(|i| (1, i))) {
+                let w = way(&entries[index]);
+                if filter[w] == index {
+                    continue;
+                }
+                kept += pass;
+                filter[w] = index;
+            }
+            kept
+        };
+        let chi_square = |way: &dyn Fn(&VerdictEntry) -> usize, entries: &[VerdictEntry]| {
+            let mut counts = [0f64; WITNESS_FILTER_WAYS];
+            for entry in entries {
+                counts[way(entry)] += 1.0;
+            }
+            let expected = entries.len() as f64 / WITNESS_FILTER_WAYS as f64;
+            counts
+                .iter()
+                .map(|c| (c - expected) * (c - expected) / expected)
+                .sum::<f64>()
+        };
+        let mix = |entry: &VerdictEntry| WitnessLog::way(entry);
+        let (mut ours, mut theirs, mut ours_chi, mut theirs_chi) = (0, 0, 0.0, 0.0);
+        for (k, size) in [16usize, 64, 256, 1024].into_iter().enumerate() {
+            for round in 0..8u64 {
+                let mut entries: Vec<VerdictEntry> = Vec::new();
+                let mut n = (k as u64) << 32 | round << 20;
+                while entries.len() < size {
+                    let entry = sample_verdict(n);
+                    n += 1;
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+                ours += duplicates(&mix, &entries);
+                theirs += duplicates(&siphash, &entries);
+                ours_chi += chi_square(&mix, &entries);
+                theirs_chi += chi_square(&siphash, &entries);
+            }
+        }
+        println!(
+            "duplicates kept: the mix {ours}, SipHash {theirs}; chi-square: the mix {ours_chi:.1}, SipHash {theirs_chi:.1}"
+        );
+        assert!(
+            ours as f64 <= theirs as f64 * 1.15 + 4.0,
+            "the mix kept {ours} duplicates where SipHash kept {theirs}"
+        );
+        assert!(
+            ours_chi <= theirs_chi * 1.15 + 4.0,
+            "the mix's chi-square {ours_chi:.1} against SipHash's {theirs_chi:.1}"
+        );
     }
 
     #[test]

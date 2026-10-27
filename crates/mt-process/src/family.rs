@@ -36,7 +36,7 @@
 //! pids only, never contents, locations or versions.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 pub use mt_authority::tm::Delta;
 use mt_authority::tm::{FrozenReads, FrozenRedo};
@@ -219,6 +219,109 @@ impl Slot {
     }
 }
 
+/// The slots of a family's positions (ADR-020 C.2), **striped** over a few leaf locks (slice
+/// WS-A11.2): position `p`'s slot lies in stripe `p mod n` under that stripe's lock, so the
+/// members of a window — consecutive positions — take different locks at their start, hand-in,
+/// wake and settlement, where one lock over every slot was the operation's most contended one
+/// once 15 workers ran its members. A step holds one slot's stripe at a time; nothing needs two:
+/// a member's start decides its mode from the family's frontier (C.3, J.2), not from its
+/// predecessor's slot. Each stripe's lock is a leaf lock, as the single one was (C.2), and is
+/// taken once when the family is built, so that its lazily boxed mutex is allocated at the
+/// admission and never inside a `NoAllocZone` (an abandonment's). Each stripe has a cache line of
+/// its own (128 bytes, Apple silicon's), so that neighbouring positions' locks do not share one.
+#[derive(Debug)]
+pub struct Slots {
+    stripes: Box<[Stripe]>,
+    positions: u32,
+}
+
+/// One stripe of [`Slots`], aligned to a cache line.
+#[derive(Debug)]
+#[repr(align(128))]
+struct Stripe(Mutex<Vec<Slot>>);
+
+/// One position's slot under its stripe's lock ([`Slots::lock`]).
+pub struct SlotGuard<'a> {
+    stripe: MutexGuard<'a, Vec<Slot>>,
+    at: usize,
+}
+
+impl std::ops::Deref for SlotGuard<'_> {
+    type Target = Slot;
+
+    fn deref(&self) -> &Slot {
+        &self.stripe[self.at]
+    }
+}
+
+impl std::ops::DerefMut for SlotGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Slot {
+        &mut self.stripe[self.at]
+    }
+}
+
+impl Slots {
+    /// The most stripes a family's slots are spread over.
+    pub const STRIPES: usize = 32;
+
+    /// `positions` unstarted slots over at most [`Slots::STRIPES`] stripes, every stripe's lock
+    /// taken once (its mutex allocated now, at the admission).
+    pub fn new(positions: u32) -> Slots {
+        let n = (positions as usize).clamp(1, Self::STRIPES);
+        let stripes: Box<[Stripe]> = (0..n)
+            .map(|k| {
+                Stripe(Mutex::new(
+                    (k..positions as usize)
+                        .step_by(n)
+                        .map(|_| Slot::Unstarted)
+                        .collect(),
+                ))
+            })
+            .collect();
+        for stripe in stripes.iter() {
+            drop(stripe.0.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+        Slots { stripes, positions }
+    }
+
+    /// The number of positions.
+    pub fn len(&self) -> u32 {
+        self.positions
+    }
+
+    /// Whether the family has no position.
+    pub fn is_empty(&self) -> bool {
+        self.positions == 0
+    }
+
+    /// Position `position`'s slot under its stripe's lock, tried before it blocks
+    /// (`mt_core::sync::lock`); `None` past the last position.
+    pub fn lock(&self, position: u32) -> Option<SlotGuard<'_>> {
+        if position >= self.positions {
+            return None;
+        }
+        let n = self.stripes.len();
+        let p = position as usize;
+        Some(SlotGuard {
+            stripe: mt_core::sync::lock(&self.stripes[p % n].0),
+            at: p / n,
+        })
+    }
+
+    /// Visits every slot with its position, stripe by stripe — each stripe's lock held while its
+    /// slots are visited, so the visit is no snapshot of the whole family: the diagnostics'
+    /// census, the tracing of a stopped world, a test's look.
+    pub fn for_each(&self, mut f: impl FnMut(u32, &mut Slot)) {
+        let n = self.stripes.len();
+        for (k, stripe) in self.stripes.iter().enumerate() {
+            let mut slots = stripe.0.lock().unwrap_or_else(PoisonError::into_inner);
+            for (at, slot) in slots.iter_mut().enumerate() {
+                f((k + at * n) as u32, slot);
+            }
+        }
+    }
+}
+
 /// One family (ADR-020 C.2), behind an `Arc` held by its parent's `Attempt::operation` and by each
 /// member's `MemberLink`: the transaction's root, the parent's label and process, the operation's
 /// scope record, the number of positions, the window of positions that may run ahead of the
@@ -249,13 +352,20 @@ pub struct TxFamily {
     pub frozen: FrozenView,
     /// D and R_est, under the delta lock (a leaf lock).
     pub delta: Mutex<Delta>,
-    /// One slot per position, under the slot lock (a leaf lock).
-    pub slots: Mutex<Vec<Slot>>,
+    /// One slot per position, under its stripe's lock (leaf locks; striped since slice WS-A11.2).
+    pub slots: Slots,
     /// One turn flag per position: set by the owner when the frontier reaches a running
     /// candidate — its slot `Running { Candidate }`, read under the slot lock its start publishes
     /// its mode under —, cleared by the candidate's promotion and by every start of its member
     /// (J.3; slice WS-F4.2).
     pub turns: Box<[AtomicBool]>,
+    /// One flag per position: set by a member that parks to wait for its contribution's
+    /// establishment, under its slot's lock while the slot is not established yet, and taken by
+    /// a member that establishes it when it sets the slot established, under the same lock — the
+    /// establishment wakes the member only then (slice WS-A11.2): a member that waited without
+    /// parking, spinning a moment for its establishment, is not woken; the owner's
+    /// establishments wake their members always (D.1).
+    pub parked: Box<[AtomicBool]>,
     /// The family the parent belongs to when the parent is itself a member (H.6), with the
     /// parent's position in it — the nested link [`FamilyTm::outer`] answers, behind which the
     /// parent's view chain lies; `None` under an outer attempt (slice WS-F4.1).
@@ -282,6 +392,17 @@ pub struct TxFamily {
     /// re-executes nothing allocates nothing for it — and read by the diagnostics only (slice
     /// WS-E7.1).
     pub reexecutions: OnceLock<Box<[AtomicU32]>>,
+    /// The acceptor's role (ADR-020 D.1 as amended by ADR-021, slice WS-A11.2; Q.2's first
+    /// lever): held by the one process that establishes the frontier's contributions — the owner
+    /// for its join step, or a member for its hand-in, which establishes itself and the complete
+    /// successes after it without waking the owner — and taken by a compare-and-swap
+    /// ([`try_accept`](Self::try_accept)), so establishments stay one at a time and in logical
+    /// order. A holder that leaves it because the frontier's member has not completed looks at the
+    /// frontier once more, so a hand-in that found the role taken is never left waiting.
+    pub acceptor: AtomicBool,
+    /// The operation's pid block's base (ADR-018 F.2): position `i`'s member is `base_pid + i`, so
+    /// an establishment wakes a member without asking the ledger (slice WS-A11.2).
+    pub base_pid: Pid,
 }
 
 /// The positions of a family by the state of their slots, read under the slot lock for the
@@ -365,15 +486,50 @@ impl TxFamily {
             rv: AtomicU64::new(rv),
             frozen,
             delta: Mutex::new(Delta::new()),
-            slots: Mutex::new((0..positions).map(|_| Slot::Unstarted).collect()),
+            slots: Slots::new(positions),
             turns: (0..positions).map(|_| AtomicBool::new(false)).collect(),
+            parked: (0..positions).map(|_| AtomicBool::new(false)).collect(),
             outer: None,
             code_epoch: 0,
             frontier: AtomicU32::new(0),
             arrival: AtomicU8::new(0),
             invalidations: AtomicU32::new(0),
             reexecutions: OnceLock::new(),
+            acceptor: AtomicBool::new(false),
+            base_pid: Pid(0),
         }
+    }
+
+    /// This family over the pid block based at `base` (ADR-018 F.2; slice WS-A11.2).
+    pub fn with_base_pid(self, base: Pid) -> TxFamily {
+        TxFamily {
+            base_pid: base,
+            ..self
+        }
+    }
+
+    /// The pid of the member at `position` (ADR-018 F.2): the pid block's base plus the
+    /// position, whether or not it has started.
+    pub fn member_pid(&self, position: u32) -> Pid {
+        Pid(self.base_pid.0 + u64::from(position))
+    }
+
+    /// Takes the acceptor's role ([`TxFamily::acceptor`]) when nobody holds it: answers whether
+    /// this call took it (acquire, so the holder sees what the last holder established).
+    pub fn try_accept(&self) -> bool {
+        self.acceptor
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    /// Leaves the acceptor's role (release, so the next holder sees the establishments made).
+    pub fn leave_acceptor(&self) {
+        self.acceptor.store(false, Ordering::Release);
+    }
+
+    /// Whether somebody holds the acceptor's role.
+    pub fn accepting(&self) -> bool {
+        self.acceptor.load(Ordering::Acquire)
     }
 
     /// Counts an invalid contribution the owner discarded (ADR-020 E.1; N.1): one relaxed add,
@@ -412,12 +568,11 @@ impl TxFamily {
         })
     }
 
-    /// The positions by the state of their slots (N.1): one pass under the slot lock, a leaf
-    /// lock, allocation-free.
+    /// The positions by the state of their slots (N.1): one pass, stripe by stripe under the
+    /// stripes' leaf locks ([`Slots::for_each`]), allocation-free.
     pub fn census(&self) -> FamilyCensus {
         let mut census = FamilyCensus::default();
-        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        for slot in slots.iter() {
+        self.slots.for_each(|_, slot| {
             let count = match slot {
                 Slot::Unstarted => &mut census.unstarted,
                 Slot::Running { .. } => &mut census.running,
@@ -430,15 +585,15 @@ impl TxFamily {
                 }
             };
             *count += 1;
-        }
+        });
         census
     }
 
-    /// The slot of `position` as the diagnostics see it (N.1), under the slot lock,
+    /// The slot of `position` as the diagnostics see it (N.1), under its stripe's lock,
     /// allocation-free; `None` outside the family.
     pub fn slot_view(&self, position: u32) -> Option<SlotView> {
-        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(match slots.get(position as usize)? {
+        let slot = self.slots.lock(position)?;
+        Some(match &*slot {
             Slot::Unstarted => SlotView::Unstarted,
             Slot::Running { mode } => SlotView::Running { mode: *mode },
             Slot::Complete(contribution) => {
@@ -507,14 +662,7 @@ impl TxFamily {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .trace(visitor);
-        for slot in self
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter_mut()
-        {
-            slot.trace(visitor);
-        }
+        self.slots.for_each(|_, slot| slot.trace(visitor));
     }
 }
 
@@ -611,7 +759,7 @@ mod tests {
             17,
             FrozenView::new(),
         ));
-        assert_eq!(family.slots.lock().unwrap().len(), 3);
+        assert_eq!(family.slots.len(), 3);
         assert_eq!(family.turns.len(), 3);
         assert_eq!(family.rv.load(Ordering::Relaxed), 17);
         assert!(!root.is_doomed());
@@ -623,7 +771,7 @@ mod tests {
             position: 0,
             mode: MemberMode::Head,
         });
-        family.slots.lock().unwrap()[0] = Slot::Complete(Box::new(Contribution {
+        *family.slots.lock(0).unwrap() = Slot::Complete(Box::new(Contribution {
             record: member,
             outcome: MemberOutcome::Succeeded,
             payload: int(72),
@@ -632,7 +780,7 @@ mod tests {
         }));
         let mut again = record(8);
         again.after_commit.push(int(81));
-        family.slots.lock().unwrap()[1] = Slot::Reexecute(again);
+        *family.slots.lock(1).unwrap() = Slot::Reexecute(again);
         let mut parent = record(6);
         parent.operation = Some(Arc::clone(&family));
         parent.root = Some(Arc::clone(&root));
@@ -703,21 +851,18 @@ mod tests {
             position: 1,
             mode: MemberMode::Candidate,
         });
-        {
-            let mut slots = family.slots.lock().unwrap();
-            slots[0] = Slot::Established(MemberOutcome::Succeeded);
-            slots[1] = Slot::Complete(Box::new(Contribution {
-                record: member,
-                outcome: MemberOutcome::Failed,
-                payload: Oop::NULL,
-                minimal: None,
-                report: None,
-            }));
-            slots[2] = Slot::Running {
-                mode: MemberMode::Head,
-            };
-            slots[3] = Slot::Reexecute(record(8));
-        }
+        *family.slots.lock(0).unwrap() = Slot::Established(MemberOutcome::Succeeded);
+        *family.slots.lock(1).unwrap() = Slot::Complete(Box::new(Contribution {
+            record: member,
+            outcome: MemberOutcome::Failed,
+            payload: Oop::NULL,
+            minimal: None,
+            report: None,
+        }));
+        *family.slots.lock(2).unwrap() = Slot::Running {
+            mode: MemberMode::Head,
+        };
+        *family.slots.lock(3).unwrap() = Slot::Reexecute(record(8));
         assert_eq!(
             family.census(),
             FamilyCensus {

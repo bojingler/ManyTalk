@@ -635,6 +635,37 @@ impl MemberStates {
     pub fn unsettled(&self) -> u32 {
         self.unsettled.load(Ordering::Acquire)
     }
+
+    /// The state of `position`, read without the slab's lock.
+    pub fn state(&self, position: u32) -> Option<PositionState> {
+        self.positions
+            .get(position as usize)
+            .map(|s| PositionState::from_u8(s.load(Ordering::Acquire)))
+    }
+
+    /// A transactional operation's member has handed its candidate outcome in and takes the
+    /// acceptor's role itself (ADR-020 D.1 as amended, slice WS-A11.2): its position goes from
+    /// `Running` — or `Reexecuting` — to `Complete` by a compare-and-swap, without the slab's lock
+    /// and without waking the owner, which [`Ledger::complete_position`] does for a hand-in to it.
+    /// A position established meanwhile keeps its state. Answers whether it changed.
+    /// Allocation-free.
+    pub fn mark_complete(&self, position: u32) -> bool {
+        let Some(state) = self.positions.get(position as usize) else {
+            return false;
+        };
+        [PositionState::Running, PositionState::Reexecuting]
+            .into_iter()
+            .any(|from| {
+                state
+                    .compare_exchange(
+                        from as u8,
+                        PositionState::Complete as u8,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+            })
+    }
 }
 
 /// One structured operation from admission to exit (ADR-018 E.2): its lifecycle, kind and
@@ -698,6 +729,9 @@ pub struct ScopeRecord {
     ready_next: Vec<u32>,
     /// The top of the ready stack.
     ready_head: u32,
+    /// How many positions the ready stack holds (slice WS-A11.2: an establishment requests a
+    /// driver for each, up to the pool's workers, [`Established::ready_total`]).
+    ready_count: u32,
     /// The failure aggregate (D.5).
     pub aggregate: Aggregate,
     /// The recorded outcome, once settled.
@@ -860,6 +894,7 @@ impl ScopeRecord {
         self.set_position(position, PositionState::Ready);
         self.ready_next[position as usize] = self.ready_head;
         self.ready_head = position;
+        self.ready_count += 1;
     }
 
     /// Puts `position` on the ready stack in ascending order (ADR-020 K.1, K.4; slice WS-F4.2): a
@@ -868,6 +903,7 @@ impl ScopeRecord {
     /// order. A walk of the stack, which holds at most the window's positions. Allocation-free.
     fn insert_ready(&mut self, position: u32) {
         self.set_position(position, PositionState::Ready);
+        self.ready_count += 1;
         if self.ready_head == NO_POSITION || position < self.ready_head {
             self.ready_next[position as usize] = self.ready_head;
             self.ready_head = position;
@@ -941,6 +977,7 @@ impl ScopeRecord {
             }
         }
         self.ready_head = NO_POSITION;
+        self.ready_count = 0;
         if never_started > 0 {
             self.aggregate.cancellation.child_cancelled = true;
             self.states
@@ -1085,6 +1122,12 @@ pub struct Established {
     /// of 0, M6a's serial readiness (J.1), usually one past the window's old end under a wider
     /// one —, on the ready stack for the drivers to claim.
     pub ready: u32,
+    /// How many positions the ready stack holds after the establishment, the ones it made ready
+    /// among them (slice WS-A11.2): the drivers an establishment requests, up to the pool's
+    /// workers — under a window, positions become ready one at a time while drivers that found
+    /// none ready retire, so a request for the new ones alone would leave the rest to the few
+    /// drivers still busy running members.
+    pub ready_total: u32,
     /// The derived decision was taken: the word set, the positions that never started settled
     /// cancelled (E.4).
     pub derived: bool,
@@ -1193,6 +1236,7 @@ impl Ledger {
             pending,
             ready_next: vec![NO_POSITION; count],
             ready_head: NO_POSITION,
+            ready_count: 0,
             aggregate: Aggregate::new(),
             recorded: None,
             delivered: false,
@@ -1563,6 +1607,7 @@ impl Ledger {
                 let position = r.ready_head;
                 r.ready_head = r.ready_next[position as usize];
                 r.ready_next[position as usize] = NO_POSITION;
+                r.ready_count = r.ready_count.saturating_sub(1);
                 r.set_position(position, PositionState::Running);
                 out[n] = position;
                 n += 1;
@@ -1595,6 +1640,7 @@ impl Ledger {
                 }
             }
             r.ready_head = NO_POSITION;
+            r.ready_count = 0;
             r.open_window(0);
             r.window
         })
@@ -1699,6 +1745,7 @@ impl Ledger {
                 }
                 done.derived = r.cancel_members(&mut wake);
             }
+            done.ready_total = r.ready_count;
             done
         })
     }
@@ -1764,6 +1811,55 @@ impl Ledger {
             wake_owner(&mut waiters);
         }
         settled
+    }
+
+    /// [`settle_established`](Self::settle_established) for a member whose position is
+    /// established (ADR-020 H.3; slice WS-A11.2, as [`settle_succeeded`](Self::settle_succeeded)
+    /// for M4's members): only the unsettled count drops, through the operation's shared `states`
+    /// without the slab's lock; the settlement that takes it to zero locks the slab to record the
+    /// outcome and hands the owner's waiters to `wake_owner`. A position that is not established
+    /// — an abandonment, which leaves it `Cancelled` and always wakes the owner — takes
+    /// `settle_established`'s locked path. Allocation-free; answers whether the operation settled.
+    pub fn settle_established_member(
+        &self,
+        idx: ScopeIdx,
+        states: &MemberStates,
+        position: u32,
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) -> bool {
+        let established = states.state(position).is_some_and(|s| s.is_settled());
+        if !established {
+            return self.settle_established(idx, position, wake_owner);
+        }
+        let _zone = NoAllocZone::enter();
+        if states.unsettled.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return false;
+        }
+        let mut owner_waiters = None;
+        let settled = self
+            .with_scope_mut(idx, |r| {
+                let settled = r.try_record();
+                if settled {
+                    owner_waiters = Some(std::mem::take(&mut r.waiters));
+                }
+                settled
+            })
+            .unwrap_or(false);
+        if let Some(mut waiters) = owner_waiters {
+            wake_owner(&mut waiters);
+        }
+        settled
+    }
+
+    /// Hands the owner's waiters of scope `idx` to `wake` (ADR-020 D.1 as amended, slice
+    /// WS-A11.2): a member that holds a transactional operation's acceptor's role leaves a
+    /// contribution to the owner — a failure, an invalid one, one it may not establish —, or the
+    /// operation is doomed or established, and wakes the owner parked in its join. Allocation-free.
+    pub fn wake_scope_waiters(&self, idx: ScopeIdx, wake: impl FnOnce(&mut WaitList)) {
+        let waiters = self.with_scope_mut(idx, |r| std::mem::take(&mut r.waiters));
+        if let Some(mut waiters) = waiters {
+            wake(&mut waiters);
+        }
     }
 
     /// Spends one of scope `idx`'s tag credits for a materialised position (D.2): answers whether

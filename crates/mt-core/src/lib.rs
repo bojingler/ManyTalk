@@ -18,7 +18,10 @@
 //! `transaction_failure` and `shared_region` layouts, the `OREC` slot of every global binding
 //! (§3.3–3.4, §4.9.1) and the well-known classes 73–75, and the fault operations `AttemptEntry`,
 //! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10); ADR-020 A.4 (slice M6.0) the fault
-//! operation `NestedEntry` of a nested abort boundary's reservation (§20.14, §27.6.10 row 3).
+//! operation `NestedEntry` of a nested abort boundary's reservation (§20.14, §27.6.10 row 3);
+//! ADR-021 E.4 (d) as built (slice WS-A11.2) the one helper beyond names, [`sync::lock`], the
+//! mutex acquisition that tries before it blocks, which the ledger's, the chunk table's and a
+//! family's slot stripes' hot sections take.
 //!
 //! # Invariants maintained
 //!
@@ -36,7 +39,7 @@
 //!   SmallInteger too; a valid [`AttemptId`] lies in `1..2⁶⁰`, the payload of an orec.
 //!
 //! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits
-//! (the xorshift generator is integer arithmetic).
+//! (the xorshift generator is integer arithmetic; [`sync::lock`] only calls `std`'s mutex).
 // The workspace denies `unsafe_code`; this crate is one of the two allowed to opt in (ADR-007),
 // but its current contents need none and the allowance is left unused on purpose.
 
@@ -47,6 +50,7 @@ pub mod layout;
 pub mod no_alloc;
 mod oop;
 pub mod rng;
+pub mod sync;
 
 pub use categories::{
     AllocationClass, ErrorCategory, FaultOperation, InjectionPoint, UnknownSymbol,

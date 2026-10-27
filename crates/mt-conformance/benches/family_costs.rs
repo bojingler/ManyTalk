@@ -68,7 +68,7 @@ use mt_authority::tm::{
     VerdictOp, VerdictOutcome, VerdictSubject, ViewRef, WitnessEntry, WitnessLog,
 };
 use mt_core::{AttemptId, ClassIndex, Oop, Pid, ScopeIdx, Tag, WorkerId};
-use mt_heap::{AllocRequest, Heap, HeapConfig, NESTED_CHUNK_WORDS, RootSet};
+use mt_heap::{AllocRequest, Heap, HeapConfig, MEMBER_CHUNK_WORDS, RootSet};
 use mt_interp::World;
 use mt_process::FrameRef;
 use mt_process::attempt::{Attempt, EntryCheckpoint, MemberLink, MemberMode, UndoEntry, Undone};
@@ -1385,8 +1385,11 @@ fn heap_costs(args: &Args) {
         "\nA discard of a member's or layer's label of one chunk: {} ns ({members} discards). A layer's merge is the same relabel, into the enclosing label.",
         f1(discard.as_nanos() as f64 / members as f64)
     );
-    // The nested first chunk's unused space: G.5's members on the booted image, before any
-    // collection, their first chunks (NESTED_CHUNK_WORDS words) found in the chunk table.
+    // A member's first chunk's unused space: G.5's members on the booted image, before any
+    // collection, their first chunks (MEMBER_CHUNK_WORDS words since slice WS-A11.2,
+    // NESTED_CHUNK_WORDS before) found in the chunk table, and the chunks of twice that size a
+    // refill opens (ADR-021 E.4 d: the first chunk is the smaller that costs G.5's bodies none).
+    let first = MEMBER_CHUNK_WORDS;
     let mut session = ExecSession::booted(Executors::Parallel(1));
     for (l, k) in [(5u64, 2_000u64), (50, 2_000)] {
         let collections = session.heap.stats().collections;
@@ -1401,19 +1404,24 @@ fn heap_costs(args: &Args) {
             continue;
         }
         let chunks = session.heap.chunks();
-        let nested: Vec<_> = chunks[before..]
+        let firsts: Vec<_> = chunks[before..]
             .iter()
-            .filter(|c| c.end - c.start == NESTED_CHUNK_WORDS)
+            .filter(|c| c.end - c.start == first)
             .collect();
-        let used: usize = nested.iter().map(|c| c.top - c.start).sum();
+        let refills = chunks[before..]
+            .iter()
+            .filter(|c| c.end - c.start == 2 * first)
+            .count();
+        let used: usize = firsts.iter().map(|c| c.top - c.start).sum();
+        let unused = (first * firsts.len() - used) as f64;
         println!(
-            "\nG.5's bodies (L = {l}), {k} members inside a transaction: {} first chunks of {NESTED_CHUNK_WORDS} words, {} words used each on average, so {} words ({} bytes) per member stay unused until the next collection ({} KiB over the operation).",
-            nested.len(),
-            f1(used as f64 / nested.len().max(1) as f64),
-            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 / nested.len().max(1) as f64),
-            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 * 8.0
-                / nested.len().max(1) as f64),
-            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 * 8.0 / 1024.0)
+            "\nG.5's bodies (L = {l}), {k} members inside a transaction: {} first chunks of {first} words, {} words used each on average, so {} words ({} bytes) per member stay unused until the next collection ({} KiB over the operation); {refills} chunks of {} words (refills).",
+            firsts.len(),
+            f1(used as f64 / firsts.len().max(1) as f64),
+            f1(unused / firsts.len().max(1) as f64),
+            f1(unused * 8.0 / firsts.len().max(1) as f64),
+            f1(unused * 8.0 / 1024.0),
+            2 * first
         );
     }
     s.end();
