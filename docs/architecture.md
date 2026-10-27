@@ -325,9 +325,10 @@ cell. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
 `report_unhandled` queues each report and `serve` hands the queue to the `Transcript` service
 between two slices, in a doit of its own (D.5); `run` and `test` print it on standard error. With
 `--sources-dir`, a `SourcesWriter` actor, whose turns are the one writer of the granted directory's
-Tonel files, rewrites a class's file in place after each browser save through `mt-net`'s
-`fileWrite`, which the host confines to the package directories' Tonel files (`mt_net::sources`;
-D.6).
+Tonel files, rewrites a class's file in place after each browser save — and since slice WS-E8.2
+after each class definition, header change and new version, and a package's `package.st` after its
+definition — through `mt-net`'s `fileWrite`, which the host confines to the package directories'
+Tonel files (`mt_net::sources`; D.6); a removal is a warning naming what to delete by hand.
 
 **Freeing actor records (M4 slice 0; ADR-017 amendment, D17).** An actor's record counts its
 holds — every accepted message until its child record has settled and its turn's process is gone,
@@ -1387,6 +1388,23 @@ through `Smalltalk removeKey:`, which publishes `#classRemoved`; the class objec
 reachability. `manytalk lint` checks the corpus's class and package comments and that only
 `Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the code-modification primitives
 (C.2, F.6).
+
+*The browser's class and package editing (ADR-021 D.1, D.2, D.6, D.9; slice WS-E8.2, 2026-10-27).*
+The tools reach the manager's class changes through `ToolSession`, one `apply:` per operation:
+`code.classify` asks the classifier for a header the page holds (the dry run Save makes first),
+`code.defineClass` sends a `ClassSave` — a new class with its methods, or with `newVersion` a new
+version — or, for a header of a bound name, a `ClassUpdate`, `code.removeClass` a `ClassRemoval`,
+`code.definePackage` and `code.removePackage` the package changes; the session reads the header
+first only to know which change it is, and maps every refusal onto D.1's error tags, a refused
+header change with its classification. `code.classes` lists a retired class beside the one bound to
+its name, with its version (`PackageManager versionOf:`, asked only for a name linked more than
+once) and an identity hash by which the read operations reach it; `code.packages` lists the
+registry's packages, a run-time one without a class included. `<mt-browser>` edits a class's header
+and comment in its source pane, classifies before it saves, offers Create new version for a
+descriptor-changing header and says why there is none otherwise (the subclasses named), lists
+retired classes marked and shows them read-only, and shows the generated
+`initializeDeclaredBindings` derived. Under `--sources-dir` every class and package change asks the
+`SourcesWriter` for its files.
 
 **The class-side forms are shortcuts over facilities (ADR-021 F.1, §4.9.1; slice WS-B7.1,
 2026-10-24).** `local`, `dynamic` and `once` are markers before the name in `#classVars`,

@@ -8,6 +8,30 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-E8.2 (2026-10-27), the browser's class and package editing — the editing half complete
+  (ADR-021 D.1, D.2, D.6, D.9, C.3–C.7; spec §28.3, §28.6.1–28.6.6, §1.10): `ToolSession` answers
+  `code.classify` (a header edit's dry run: no change, ordinary, descriptor-changing or refused, the
+  deciding properties, whether a new version is possible, the subclasses that prevent one),
+  `code.defineClass` (a class of any kind defined into a package with its methods, a header change
+  of a bound class applied in place or refused with its classification, and with `newVersion` a new
+  version of the class, the old one retired), `code.removeClass`, `code.definePackage` and
+  `code.removePackage`, each one `PackageManager apply:`, every refusal before effect on D.1's tags;
+  only `inspect.elements` (cut from 0.1) stays `unavailable`. `code.classes` marks retired classes
+  with their version and answers an identity hash by which `code.class`, `code.protocols` and
+  `code.source` reach them read-only; `code.packages` lists the run-time packages without a class;
+  `code.source` answers whether a method is the generated `initializeDeclaredBindings`, which the
+  session refuses to save or remove, and `code.save` answers the method's boundary-capture warnings.
+  In `<mt-browser>` the class pane edits a class's header and comment, Save classifies first, an
+  ordinary change applies in place, a descriptor-changing one offers Create new version or says why
+  there is none (naming the subclasses); New class…, New package… and Remove… join the lists' tool
+  bars; retired classes are listed with their version and shown read-only, the generated method
+  derived, Ctrl/Cmd-I in the editor inspects; `code.classes` and `code.packages` walk the classes
+  unsorted (61 → 13 ms and 87 → 33 ms). Under `manytalk serve --sources-dir` every class and
+  package change rewrites its Tonel files (a removal warns, naming what to delete). The `--edit`
+  browser leg is D.9's whole (`edit.complete` true), the release gate's step 4 with it;
+  `ToolSessionTest` gains 12 tests, `serve.rs` one over real sockets with the written files built
+  and verified, `test_browser_check.py` 16.
+
 - Slice WS-C8.2 (2026-10-27), class definition, the classifier, new versions and removal in
   `PackageManager` (ADR-021 C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
   §19.11.12): `PackageManager apply:` now applies `ClassSave`, `ClassUpdate` and `ClassRemoval`.

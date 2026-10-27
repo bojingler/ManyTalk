@@ -1,16 +1,15 @@
 # Web tools
 
-The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists in milestone M7 — the **system
-browser** (editing methods since M7), the **workspace**, the **transcript**, the **processes** tool
-with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region and
-lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one main
-menu — how
-`manytalk serve` starts and stops them, the URL and
-token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
-listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
-`--assets-dir` works, how `--sources-dir` writes the browser's edits back to the Tonel files
-(since M7), and how to add a tool. `SECURITY.md` has the threat model.
+The image is headless; its development tools are a web application the image itself serves (mission
+statement, ADR-008). This guide covers what exists in milestone M7 — the **system browser** (editing
+methods, classes and packages since M7), the **workspace**, the **transcript**, the **processes**
+tool with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region
+and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one
+main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
+protocol of `ToolSession`, the security headers, the process model (a listener actor, one task per
+connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how
+`--sources-dir` writes the browser's edits back to the Tonel files (since M7), and how to add a
+tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -34,7 +33,9 @@ type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 Open the URL in Safari or Chrome. The page shows the connection status and a main menu with six
 items: **Browser** (selected when the page opens), **Workspace**, **Transcript**, **Processes**,
 **Regions** and **Inspector**. The Browser shows packages, classes, protocols and selectors of the
-live image with the class definition or method source in a read-only pane; the Workspace view shows
+live image with the class's header and comment, or a method's source, in an editable pane — it
+defines and removes packages and classes, saves classes' headers and methods, and makes new
+versions of classes —; the Workspace view shows
 the workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
 result after the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to
 the transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'` evaluated
@@ -115,7 +116,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 (WS-E8.1) the method half of the editing: `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; the method saves and removals through the §28.3 code-modification path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every save and removal (`fileWrite`, an external effect; since WS-E8.4) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the session's own process — is listed under the status line (ADR-021 D.5; since WS-E8.4) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the connection's task reads of an object it holds, under its own authority, through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -126,7 +127,8 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 ### The browser
 
 Four lists — packages, classes, protocols (with an **Instance** / **Class** side switch) and
-selectors — and a read-only source pane. Selecting a package loads its classes
+selectors — and a source pane (read-only before M7; it edits classes and methods since, below).
+Selecting a package loads its classes
 (`code.classes`); selecting a class shows its Tonel-style definition and class comment
 (`code.class`) and loads the protocols of the selected side (`code.protocols`, the method
 categories, `as yet unclassified` for a method without one); selecting a protocol lists its
@@ -135,32 +137,82 @@ pragmas in the heading (`code.source`). Lists are keyboard operable (Tab to a li
 Home, End). Everything is loaded lazily on selection, a request error is shown in the pane
 with its tag, and the lists reload (keeping the selection where it still exists) whenever the
 connection (re)connects. Classes declared at run time (`ValueClass named:…`) belong to no
-package and appear under `(unpackaged)`.
+package and appear under `(unpackaged)`; one never bound to its name counts as retired by
+ADR-021 C.5's rule as written and is shown read-only.
 
-Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method
-shows its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D
-and Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
+Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method shows
+its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D and
+Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
 **Protocol** field; **New method…** in the selectors' tool bar opens a template for the selected
 class, side and protocol; **Remove method…** removes the selected method after a confirmation;
-**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a
-read-only pane with a Copy button. **Save** compiles through `code.save` and installs through the
-§28.3 path; a compile error is marked under the editor at its line and column, the stale check
-refuses a save of a method that changed since it was loaded (the marker says to Revert or save
-again with the answered epoch), a protected selector of a value class is refused, and the
-compiler's boundary-capture warnings are listed as the workspace lists them. Under `manytalk serve
---sources-dir` (since WS-E8.4) the status line of a save or a removal also names the Tonel files
-it rewrote ("Saved Foo >> bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that could
-not be written is listed among the warnings while the image keeps the change ("Writing the
-sources: `--sources-dir`", below). The lists refresh
-on `code.changed` events, so another tab's save shows here, and a method shown while it changes
-elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere". Class-header editing,
-the classifier, new classes and packages, and remove-class are the editing half's second slice
-(E8.2); the inspector, slice E8.3, has a view of its own (below).
+**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a read-only
+pane with a Copy button. **Save** compiles through `code.save` and installs through the §28.3 path;
+a compile error is marked under the editor at its line and column, the stale check refuses a save of
+a method that changed since it was loaded (the marker says to Revert or save again with the answered
+epoch), a protected selector of a value class is refused, and the compiler's boundary-capture
+warnings are listed as the workspace lists them. Under `manytalk serve --sources-dir` (since
+WS-E8.4) the status line of a save or a removal also names the Tonel files it rewrote ("Saved Foo >>
+bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that could not be written is listed
+among the warnings while the image keeps the change ("Writing the sources: `--sources-dir`", below).
+The lists refresh on `code.changed` events, so another tab's save shows here, and a method shown
+while it changes elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere".
+Ctrl/Cmd-I in the editor evaluates the selection and opens the result in the Inspector, as the
+workspace's Inspect it does. The class side's `initializeDeclaredBindings` that a header's `local`,
+`dynamic` and `once` declarations generate (ADR-021 F.1) is shown **derived**: read-only, without
+Save, Revert or Remove method…, a note saying to edit the header instead (`code.source` answers
+`generated`). The inspector, slice E8.3, has a view of its own (below).
+
+Since slice WS-E8.2 (ADR-021 D.1, D.2, C.3–C.6; §28.6) the browser edits **classes and packages**.
+Selecting a class without a selector shows its **class pane**: the Tonel header (`code.class`'s
+`definition`) and the comment, each in a `<textarea>` (Tab inserts a tab in the header, Ctrl/Cmd-S
+saves), the value fields or the escape schema noted under them, and **Save**, **Revert** and — when
+offered — **Create new version**. **Save classifies first**: `code.classify` asks the image what the
+edited header would change, without changing anything, and the page shows its sentence under the
+tool bar — *no change*; *an ordinary change* (the comment, the category, the package under equal
+policies, a class variable added), which Save then applies in place (`code.defineClass`, the
+header change; the comment, edited apart from the header, counts as ordinary for every class, the
+kernel's included); *a descriptor-changing change* (the instance variables, the type, a value
+class's fields, equality key or constraints, an escape schema, an export projection, the superclass,
+the kind, a class variable removed or its rule changed, any class-side instance variable), which is
+never applied to the class (§28.6.1) — the page names the deciding properties and offers **Create
+new version**, which defines a new class under the name with the new header (§28.6.2: its methods
+recompiled from their sources, a fresh descriptor and domain; the old class retired, its instances
+keeping it), or, when no new version is possible, says why: a class with subclasses gets none in
+0.1 (D37 question 12), and the sentence names the subclasses —; or *refused* (a rename — define the
+new class and remove the old —, `Object` as the superclass, a privileged `#domain`, an unknown
+package, anything beyond the comment and the category of a class of `Kernel-*`, `System` or
+`SUnit`), with the reason. A header that does not read is marked under the pane at its line and
+column, as a method's compile error is. **New class…** in the classes' tool bar opens the class pane
+on a header template for the selected package (an identity class `MyClass` under `IdentityObject`,
+the package as its category, and a comment to replace); Save defines it (`code.defineClass`) and
+selects it. **New package…** in the packages' tool bar opens a small pane — the name, the packages
+it requires (prefilled with `Kernel-Objects`, the package of the two roots `IdentityObject` and
+`ValueObject`; any packages the image's registry holds, separated by spaces or commas), the
+comment —, and
+**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove…** in
+the packages' and in the classes' tool bars removes the selected package or class after a
+confirmation (`code.removePackage`, `code.removeClass`): a package with classes is refused until
+they are removed, a kernel class and a class with subclasses are refused. **Export as Tonel** stays
+in both tool bars. A **retired** class — a version a new version replaced, or a removed class: its
+name no longer finds it (ADR-021 C.5, §28.6.6) — stays listed beside the class bound to its name,
+marked *retired* with its version (`v1 retired`, in italics; a later version shows `v2`), and opens
+read-only: its header and comment with a sentence saying what retired means, its protocols and
+methods browsable, nothing editable. Class and package changes reach every subscribed tab as
+`code.changed` events: another tab's change refreshes the lists — the packages, the selected
+package's classes, the shown class's protocols — and reloads the shown class unless its pane holds
+unsaved text, which is then marked "changed elsewhere" and kept; this tab's own changes refresh what
+they changed themselves.
 
 Known limits of this first version, observed in a real browser session on 2026-10-17: the four
 lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
 scrolling; and the binary selectors (`+`, `-`, `*`, …) are shown but carry no accessible name in
-the selectors list, so screen readers and the `find` tools cannot address them by text.
+the selectors list, so screen readers and the `find` tools cannot address them by text. And of the
+class editing (WS-E8.2): a header change in place moves a class to another package only through its
+header's `#package` key (`code.defineClass`'s `package` names the class's package then); a class
+defined with methods, or a new version with methods of its own, is the protocol's
+(`code.defineClass`'s `methods`) — the page defines a class and then adds its methods one by one; a
+retired class is addressed by its identity hash, which `code.classes` answers, since its name finds
+another class or none.
 
 ### The processes tool
 
@@ -382,14 +434,11 @@ reads outside any transaction, to which a transaction's tentative writes are inv
 transaction-local grants (§4.16.7), addresses, worker identities, record indices, another
 principal's contents.
 
-Planned for the rest of milestone M7 (ADR-008, ADR-021 D): the class and package editing of
-`<mt-browser>` (class-header edits classified per §28.6.1, the new-version workflow, new and
-removed classes and packages — `code.classify`, `code.defineClass`, `code.removeClass`,
-`code.definePackage`, `code.removePackage`; slice E8.2). The method half of the editing —
-`code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and the `code.changed` event —
-landed in slice WS-E8.1, the inspector in slice WS-E8.3, and the collection diagnostics, the lease
-records' regions, `server.cancelConnection`, the error-report viewer and `--sources-dir` in slice
-WS-E8.4 (above and below).
+Milestone M7's tools are complete (ADR-008, ADR-021 D): the editing half of the browser — methods
+in slice WS-E8.1, classes and packages in slice WS-E8.2 —, the inspector in slice WS-E8.3, and the
+collection diagnostics, the lease records' regions, `server.cancelConnection`, the error-report
+viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's tools is planned
+beyond them; what 0.1 leaves out are the cuts below.
 
 Known limits of 0.1, the owner's cuts to a 0.1.x release (D37, question 6): there is no
 `diag.workers` — the page shows neither the executor's pools nor how many of their workers are
@@ -768,26 +817,37 @@ The browser's read operations (`code.*`, all read-only):
 { "id": 10, "error": { "tag": "notFound", "text": "no class named Nope" } }
 ```
 
-Shapes: `code.packages` answers `[{ name, classes }]` sorted by name, with the classes declared
-at run time counted under `(unpackaged)`; `code.classes { package }` answers `[{ name,
-superclass, kind, category }]` sorted by name, `kind` being `identity`, `value` (a concrete value
-class) or `abstract` (a value class without a descriptor); `code.class { name }` answers `{ name,
-superclass, package, category, comment, kind, instanceVariableNames, classVariableNames,
-classInstanceVariableNames, definition }` plus `fields`, `equalityKey`, `constraints` (field →
-constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value
-class with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions,
-causalLimit }` for an exception class with one; `definition` is the Tonel class header as
-`code.export` renders it from the image — since slice WS-E8.4 with `#type` as `Behavior >>
-instanceShape` answers it (`#variableByte`, `#variableWord`, `#weak`, `#immediate`,
-`#compiledMethod`); the runtime records neither a `#variable` pointer class apart from a
-`#normal` one nor an `#exportDescriber`, which therefore appear only in an export under
-`--sources-dir`, taken from the class's file (below) —; `code.protocols { class,
-side }` (`side` is `instance` or `class`) answers `[{ name, selectors }]` sorted with sorted
-selectors; `code.source { class, side, selector }` answers `{ source, category, primitive,
-pragmas, epoch }` with `source` `null` in an image built with `--no-sources`, `primitive` the
-`primitive:` name or `null`, `pragmas` as `[{ selector, arguments }]` with the arguments as
-printStrings, and `epoch` the code-modification epoch read at the load, which `code.save` takes
-back.
+Shapes: `code.packages` answers `[{ name, classes }]` sorted by name, with the classes declared at
+run time counted under `(unpackaged)` and, since slice WS-E8.2, every package `PackageManager`'s
+registry holds — one defined at run time without a class among them, with `classes` 0 —; a package
+neither the registry holds nor a class bound to its name names (one removed with its classes, which
+stay linked as retired classes) is not listed. `code.classes { package }` answers `[{ name,
+superclass, kind, category, retired, version }]` sorted by name, `kind` being `identity`, `value` (a
+concrete value class) or `abstract` (a value class without a descriptor), `retired` whether the
+class's name is no longer bound to it (ADR-021 C.5's rule: a version a new one replaced, a removed
+class, a class declared at run time and never bound) and `version` its number among the versions of
+its name (`PackageManager versionOf:`; 1 for a class the image was built with or first defined); a
+retired class also answers `identityHash`, by which `code.class`, `code.protocols` and `code.source`
+reach it (an optional `identityHash` argument of each); under one name the class bound to it comes
+first, then its retired versions, the latest first; `[]` for a package the registry holds without a
+class. `code.class { name, identityHash? }` answers `{ name, superclass, package, category, comment,
+kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired,
+version }` (`identityHash` for a retired class) plus `fields`, `equalityKey`, `constraints` (field →
+constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value class
+with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit }`
+for an exception class with one; `definition` is the Tonel class header as `code.export` renders it
+from the image — since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it
+(`#variableByte`, `#variableWord`, `#weak`, `#immediate`, `#compiledMethod`); the runtime records
+neither a `#variable` pointer class apart from a `#normal` one nor an `#exportDescriber`, which
+therefore appear only in an export under `--sources-dir`, taken from the class's file (below) —;
+`code.protocols { class, side, identityHash? }` (`side` is `instance` or `class`) answers `[{ name,
+selectors }]` sorted with sorted selectors; `code.source { class, side, selector, identityHash? }`
+answers `{ source, category, primitive, pragmas, epoch, generated }` with `source` `null` in an
+image built with `--no-sources`, `primitive` the `primitive:` name or `null`, `pragmas` as `[{
+selector, arguments }]` with the arguments as printStrings, `epoch` the code-modification epoch read
+at the load, which `code.save` takes back, and `generated` (since slice WS-E8.2) whether the method
+is the class side's `initializeDeclaredBindings` the class header generates (ADR-021 F.1), which
+`code.save` and `code.removeMethod` refuse to change.
 
 The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.2, C.7; §28.3):
 
@@ -829,37 +889,48 @@ Shapes: `code.save { class, side, source, category?, epoch? }` is one `PackageMa
 `MethodSave` (the one writer of code modification, ADR-021 C.1; since WS-C8.1), whose turn compiles
 the source as a method of the class or metaclass (`Compiler compile:in:classified:`, M7.0's
 `compilerCompile`), checks the save against the method's last change by `epoch` (the one
-`code.source` answered; any writer's change the notifier announced), installs
-it through `Behavior >> addSelector:withMethod:` — the primitive advances the code-modification
-epoch and the extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector,
-category, epoch, warnings }` with the epoch read after the install (`warnings` is an Array of
-Strings, empty until a later compiler gives method saves boundary-capture warnings). Its error tags,
-each refusing before any effect: `compileFailed { line, column, text }` (the compiler's position and
-message; `line` and `column` `null` when the message carries no position), `stale { epoch }` (the
-method changed since the page loaded it; `epoch` is the epoch of that change, with which a
-second save overwrites deliberately), `refused { reason, properties }` (the refusing exception's
-class name and the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or
-`identityHash` of a value class, §1.10; `TransactionEffectError` inside a transaction, §28.3), and
-`notFound` for an unknown class, `badRequest` for a missing or mistyped argument. `code.removeMethod
-{ class, side, selector }` — one `PackageManager apply:` of a `MethodRemoval` — answers `{ epoch }`
-after `Behavior >> removeSelector:`
-(`#methodRemoved`), `notFound` for a method the class does not define itself. `code.subscribe` and
-`code.unsubscribe` answer `true` and switch the `code.changed` events on and off: the session
-subscribes its own `SharedQueue` with `SystemChangeNotifier` (ADR-014 §5's first planned subscriber)
-and pushes each `SystemChange` it offers, between two polls, as `code.changed { kind, class, side,
-selector, epoch }` — the three method kinds, `#classDeclared` and `#globalBound` today, the class
-and package kinds once their slices publish them —, so every tab that subscribed sees another tab's
-save. `code.export { name }` or `{ package }` answers `{ tonel, files: [{ path, tonel }] }`: the
-Tonel text of one class in the corpus's file form (the comment, the header, every own method under
-its category, the class side first) or of every class of a package with its extension methods on
-other classes as `<Class>.extension.st`, `tonel` being the files joined by a blank line; the user
-pastes it into `corpus/` — the sources stay the truth (D2) —, and `unavailable` in an image built
-with `--no-sources`. Since slice WS-E8.4 the export reads back exactly through the Tonel reader of
-`manytalk build`: the header carries `#type` (`Behavior >> instanceShape`, above) and, under
-`--sources-dir`, the `#type` and `#exportDescriber` of the class's file, which the runtime does
-not record; and a class's generated class-side `initializeDeclaredBindings` — the method the class
-header's `local`, `dynamic` and `once` declarations generate (ADR-021 F.1), which the boot refuses
-in a source — is left out, as it is of every file `--sources-dir` writes.
+`code.source` answered; any writer's change the notifier announced), installs it through
+`Behavior >> addSelector:withMethod:` — the primitive advances the code-modification epoch and the
+extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector, category, epoch,
+warnings }` with the epoch read after the install, `warnings` an Array of Strings: since slice
+WS-E8.2 the saved method's boundary-capture warnings (`MethodCompiler warningsFor:in:`, the in-image
+compiler's analysis of slice A13's rule — a block literal sent to a boundary operation that captures
+a `var` cell without a snapshot or `self` of an identity class —, worded as `eval.evaluate` words
+its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
+analysed, over the boundary declarations of the selectors it sends). Its error tags, each refusing
+before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
+`line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
+changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
+overwrites deliberately), `refused { reason, properties }` (the refusing exception's class name and
+the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or `identityHash` of a
+value class, §1.10; `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2
+`reason` `null` with `properties` `["initializeDeclaredBindings"]` for the class side's generated
+method, which the header derives, and `["retired"]` for a method of a retired version — addressed by
+its `identityHash`, or a removed class whose name the class enumeration still finds: the browser
+edits the class bound to a name), and `notFound` for an unknown class, `badRequest` for a missing or
+mistyped argument. `code.removeMethod { class, side, selector }` — one `PackageManager apply:` of a
+`MethodRemoval` — answers `{ epoch }` after `Behavior >> removeSelector:` (`#methodRemoved`),
+`notFound` for a method the class does not define itself, `refused` for the generated method and a
+retired version's. `code.subscribe` and `code.unsubscribe` answer `true` and switch the
+`code.changed` events on and off: the session subscribes its own `SharedQueue` with
+`SystemChangeNotifier` (ADR-014 §5's first planned subscriber) and pushes each `SystemChange` it
+offers, between two polls, as `code.changed { kind, class, side, selector, epoch }` — the three
+method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
+kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
+`packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
+every tab that subscribed sees another tab's change. `code.export { name }` or `{ package }` answers
+`{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
+comment, the header, every own method under its category, the class side first) or of every class of
+a package — the classes bound to their names, since slice WS-E8.2: a retired version has no file of
+its own — with its extension methods on other classes as `<Class>.extension.st`, `tonel` being the
+files joined by a blank line; the user pastes it into `corpus/` — the sources stay the truth (D2) —,
+and `unavailable` in an image built with `--no-sources`. Since slice WS-E8.4 the export reads back
+exactly through the Tonel reader of `manytalk build`: the header carries `#type` (`Behavior >>
+instanceShape`, above) and, under `--sources-dir`, the `#type` and `#exportDescriber` of the class's
+file, which the runtime does not record; and a class's generated class-side
+`initializeDeclaredBindings` — the method the class header's `local`, `dynamic` and `once`
+declarations generate (ADR-021 F.1), which the boot refuses in a source — is left out, as it is of
+every file `--sources-dir` writes.
 
 Under `manytalk serve --sources-dir <dir>` (since slice WS-E8.4; ADR-021 D.6) a successful
 `code.save` answers `written` besides, the paths of the Tonel files it rewrote relative to the
@@ -869,6 +940,116 @@ knows — adds a sentence naming it to `warnings`, and the reply is still a resu
 write never undoes the image's change**, it only says that the file and the image now differ (save
 again, or export the class and paste it). Without `--sources-dir` the replies are as above, with
 no `written`.
+
+The browser's class and package editing (`code.*`, since M7; slice WS-E8.2, ADR-021 D.1, D.2, D.6,
+C.3–C.7; §28.3, §28.6.1–28.6.6, §1.10):
+
+```text
+{ "id": 40, "op": "code.definePackage", "args": { "name": "Shapes", "requires": ["Kernel-Objects"], "comment": "Points and their kin." } }
+{ "id": 40, "result": { "name": "Shapes", "epoch": 1250 } }
+
+{ "id": 41, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.",
+    "definition": "Class { #name : #Point2, #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #category : 'Shapes' }",
+    "methods": [ { "side": "instance", "source": "x\n\t^ x", "category": "accessing" } ] } }
+{ "id": 41, "result": { "name": "Point2", "kind": "value", "version": 1, "epoch": 1253, "change": "classDefined", "package": "Shapes" } }
+
+{ "id": 42, "op": "code.classify", "args": { "class": "Point2", "package": "Shapes",
+    "definition": "Class { #name : #Point2, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #equalityKey : [ #x ], #category : 'Shapes' }" } }
+{ "id": 42, "result": { "kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": true, "subclasses": [],
+                        "text": "a descriptor-changing change of Point2 (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)" } }
+
+{ "id": 43, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.", "definition": "Class { #name : #Point2, … #fields : [ #x, #y ], … }" } }
+{ "id": 43, "error": { "tag": "refused", "reason": null, "properties": ["fields"], "text": "a descriptor-changing change of Point2 (fields): …",
+                       "classification": { "kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": true, "subclasses": [], "text": "…" } } }
+
+{ "id": 44, "op": "code.defineClass", "args": { "package": "Shapes", "comment": "A point.", "newVersion": true, "definition": "Class { #name : #Point2, … #fields : [ #x, #y ], … }" } }
+{ "id": 44, "result": { "name": "Point2", "kind": "value", "version": 2, "epoch": 1258, "change": "classVersioned", "package": "Shapes" } }
+
+{ "id": 45, "op": "code.classes", "args": { "package": "Shapes" } }
+{ "id": 45, "result": [ { "name": "Point2", "superclass": "ValueObject", "kind": "value", "category": "Shapes", "retired": false, "version": 2 },
+                        { "name": "Point2", "superclass": "ValueObject", "kind": "value", "category": "Shapes", "retired": true, "version": 1,
+                          "identityHash": 2381757 } ] }
+
+{ "id": 46, "op": "code.removeClass", "args": { "name": "Point2" } }
+{ "id": 46, "result": { "epoch": 1260 } }
+
+{ "id": 47, "op": "code.removePackage", "args": { "name": "Shapes" } }
+{ "id": 47, "result": { "name": "Shapes", "epoch": 1260 } }
+```
+
+Shapes: every operation is one `PackageManager apply:` (the one writer, ADR-021 C.1), the session
+first reading what it needs to know which change it is, and every refusal comes before any effect
+(D.2) as `reply:refusal:` maps the manager's onto D.1's tags. `code.classify { definition, package?,
+class? }` is the dry run of a header edit and changes nothing (`PackageManager
+classify:package:against:`, answered in the manager's turn): `definition` the Tonel class header as
+`code.class`'s `definition` renders it, `package` the package the class is to be in (absent or
+`null`: the header's `#package`, else the class's own), `class` the class the header edits (absent:
+the header's own name — so a header naming another class, sent as an edit of this one, is the rename
+it is, refused with `name`); the answer `{ kind, properties, newVersionPossible, subclasses, text
+}`: `kind` `noChange`, `ordinary`, `descriptorChanging` or `refused` (C.4's table, row by row
+against the class's reflective state), `properties` the deciding ones (`name`, `superclass`, `kind`,
+`type`, `instanceVariables`, `fields`, `equalityKey`, `constraints`, `domain`, `escapeSchema`,
+`exportProjection`, `classVariables`, `classInstanceVariables`, `package`, `category`, `comment`, in
+that order), `newVersionPossible` whether the new-version workflow may apply the header — not
+refused, no class of `Kernel-*`, `System` or `SUnit`, no subclass bound to its name (D37 question
+12), every method's source in the image —, `subclasses` the subclasses that prevent one, sorted, and
+`text` the classifier's sentence. Its refusals: `compileFailed { line, column, text }` for a header
+that does not read (the header's own line and column), `notFound` when no class is bound to the name
+(a header of a new class: `code.defineClass` defines it), `refused` for an `Extension` header and
+inside a transaction, `badRequest`. `code.defineClass { package, definition, comment?, newVersion?,
+methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name, its kind (`identity`,
+`value`, `abstract`), its number among the versions of its name, the code-modification epoch after
+the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
+`noChange`), and `package`, the class's package after it:
+
+- a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
+  an abstract value or an exception class — into `package` (a package of the registry, never
+  `Kernel-*`, `System` or `SUnit`), with `methods`, `[{ side, source, category }]` (`side`
+  `instance` or `class`, `category` a string or `null`), every one compiled in the image against the
+  class that does not exist yet before anything is defined; the class-side `initialize` runs, the
+  class is sealed and bound last (C.3);
+- with `newVersion: true` it makes a **new version** of the class bound to the name (C.5): every
+  method of the old class and metaclass recompiled from its source against the new definition —
+  `methods` replace those of their side and selector —, a fresh descriptor and nominal domain for a
+  value, a fresh schema for an exception, the name rebound; the old class is retired, its
+  instances, descriptor, domain and methods kept (§28.6.6);
+- a header of a bound name without `newVersion` is the **header change in place** (a `ClassUpdate`,
+  C.4): classified first, `noChange` changes nothing, an ordinary change applies through `Class >>
+  primUpdate:` (`classChanged`), and a descriptor-changing or refused header is refused with its
+  `classification` and never applied to the class (§28.6.1). It takes no `methods` (`badRequest`;
+  save them with `code.save`), and moves the class to another package only through the header's
+  `#package` key, so `package` names the class's package then (or the header's).
+
+The refusals of `code.defineClass`: `compileFailed` (a header that does not read, at its line and
+column; methods that do not compile, every one listed in `text` as `Point2>>x: 3:7: …`, `line` and
+`column` `null`), `notFound` (no such package, no superclass, no class bound to a new version's
+name), `refused { reason, properties }` with `reason` `null` for the manager's own rules — a kernel
+package (`package`), a bound name without `newVersion` (`name`), the subclasses that keep a class
+from a new version (named as the properties), a header change's properties with its
+`classification` — or with the refusing exception's name: `ProtectedSemanticsError` for `=`, `==`,
+`hash` or `identityHash` among a value class's methods, `BoundaryViolation` for a definition whose
+class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds that a
+class defined at run time holds only shareable data in its class-side bindings, C.8),
+`InvalidDeclaration` for a header the class-definition primitives refuse, `TransactionEffectError`
+inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch }`: the name
+is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class retired, still linked, listed by
+`code.classes` with its mark; refused with `package` for a class of the kernel's packages and with
+the subclasses' names for a class with subclasses bound to their names; `notFound` for a name no
+class is bound to. `code.definePackage { name, requires?, comment? }` answers `{ name, epoch }`: the
+package joins the registry with the `#immutable` policies of code written in the image
+(`packageDefined`) and is listed at once; refused for a name the registry holds or a requirement it
+does not. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+(`packageRemoved`); refused while a class bound to its name is in the package or another package
+requires it, `notFound` for a name the registry does not hold. A package change advances no
+code-modification epoch: its `epoch` is the epoch it was published at.
+
+Under `manytalk serve --sources-dir <dir>` every class and package change writes its files, the
+reply gaining `written` and the writer's `warnings`, as a method's save does: a class definition, a
+header change and a new version rewrite the class's file (a file that does not exist yet rendered
+whole, an existing one with its header re-rendered and every method's chunk made the image's), a
+package definition writes its `package.st`; a class removal and a package removal write nothing and
+warn, naming the file or the directory to delete by hand (`fileWrite` deletes nothing), and a class
+moved to another package warns that its old file stays.
 
 The inspector (`eval.evaluate`'s `object`, `inspect.*` and `diag.owner`, since M7; slice WS-E8.3,
 ADR-021 D.3; §28.1, §28.2, §2.1, §2.5, §31):
@@ -953,10 +1134,11 @@ mistyped argument — the `id` is echoed when there was one, `null` otherwise), 
 `evaluationFailed` (the exception's `description`, and since WS-E8.4 its logical `stack`),
 `notFound` (an unknown package, class or selector in a `code.*` request, a ref the inspector keeps
 nothing under, a pid no connection has in `server.cancelConnection`), `unavailable` (`server.stop`
-and `server.cancelConnection` without a listener actor, an operation of a later slice, the cut
-`inspect.elements`), `ownConnection` (`server.cancelConnection` of the asking session's own task;
-since WS-E8.4), the editing refusals `compileFailed`, `stale` and `refused` (above; `refused` also
-for `inspect.id` of a value), and the inspector's `notReadable`. Compile errors are
+and `server.cancelConnection` without a listener actor, the cut `inspect.elements`),
+`ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4), the
+editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and packages; a
+refused header change carries its `classification`; `refused` also for `inspect.id` of a value),
+and the inspector's `notReadable`. Compile errors are
 `evaluationFailed` too: `Compiler evaluate:` signals `CompilationError`, whose description names
 position and problem. Binary frames
 are ignored; pings are answered; a close frame is answered and ends the session, which then
@@ -1125,14 +1307,19 @@ ADR-021's A7) — unless the server is given the working copy the image was buil
 ```sh
 target/release/manytalk build corpus -o build/kernel.mtimage
 target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
-# … save and remove methods in the browser: git diff corpus/ shows each change …
+# … define packages and classes, save headers and methods, make new versions in the browser:
+#   git diff corpus/ shows each change …
 target/release/manytalk build corpus -o build/kernel.mtimage
 target/release/manytalk verify corpus build/kernel.mtimage
 ```
 
 After every successful `code.save` and `code.removeMethod` the image rewrites the Tonel files of
-the class in that directory, so the sources stay the truth while the browser edits (D2): `git
-diff` shows the change, and `manytalk build` and `manytalk verify` from the directory see it.
+the class in that directory, and since slice WS-E8.2 after every class and package change too —
+`code.defineClass` (a new class, a header change in place, a new version), `code.definePackage` —,
+so the sources stay the truth while the browser edits (D2): `git diff` shows the change, and
+`manytalk build` and `manytalk verify` from the directory see it. A removal (`code.removeClass`,
+`code.removePackage`) writes nothing: its reply's warning names the file or the directory to delete
+by hand.
 
 - **The grant.** `serve` canonicalises the directory once — a directory that does not exist is an
   error before the server starts — and grants it to the host as it grants `--assets-dir`
@@ -1150,15 +1337,19 @@ diff` shows the change, and `manytalk build` and `manytalk verify` from the dire
   (a package the image defined) created one level deep. Every other path is refused, and so is
   every write without `--sources-dir`. `fileRead` may read the same files back, which the writer
   needs to edit them in place.
-- **The writer.** `SourcesWriter` (`corpus/Web-Tools`), an actor named `sources writer` spawned
-  over the directory when the server starts; every connection task hands its reference to its
-  session, which asks it after a successful save or removal and waits for its answer. Its turns
-  are the one writer of the files, so two tabs' saves of one class never write over each other,
-  and each turn renders what the image holds at that moment. It writes only the packages
+- **The writer.** `SourcesWriter` (`corpus/Web-Tools`), an actor named `sources writer` spawned over
+  the directory when the server starts; every connection task hands its reference to its session,
+  which asks it after a successful save or removal — `syncMethod:side:className:categories:` —, and
+  since slice WS-E8.2 after a class definition, a header change or a new version
+  (`syncClass:categories:`: the class's files made the image's, its header re-rendered), a package
+  definition (`syncPackage:`: its `package.st` from `PackageManager`'s record) and the removals
+  (`classRemoved:package:`, `packageRemoved:`: a warning each), and waits for its answer. Its turns
+  are the one writer of the files, so two tabs' saves of one class never write over each other, and
+  each turn renders what the image holds at that moment. It writes only the packages
   `PackageManager` knows, loaded or defined (ADR-021 C.6): the class's own file, and the
   `<Class>.extension.st` of a package whose extension category (`*Other-Package`) a method of the
-  class is filed under — a method moved between the class file and an extension file leaves the
-  one and joins the other.
+  class is filed under — a method moved between the class file and an extension file leaves the one
+  and joins the other.
 - **In place.** A file is edited, not regenerated: the writer cuts it into its header and its
   methods' chunks as `manytalk build`'s Tonel reader does and replaces, adds or removes the chunk
   of the method that changed, keeping every other byte — the comment, the header with its
@@ -1173,9 +1364,14 @@ diff` shows the change, and `manytalk build` and `manytalk verify` from the dire
   the warnings under its editor and names the written files on its status line.
 - **Known limits.** Only the browser's operations are written: a method compiled and installed
   by evaluating code in the workspace changes the image alone. `fileWrite` replaces files and
-  deletes none, so removing a class or a package (slice E8.2's operations) answers a warning
-  naming the file or the directory to delete by hand. A file edited on disk while the image runs
-  keeps those edits outside the chunk the writer replaces; inside it the image's version wins.
+  deletes none, so removing a class or a package answers a warning naming the file or the directory
+  to delete by hand, and a class moved to another package (its header's `#package`) is written into
+  the new package's directory while its old file stays, with a warning: delete it before the next
+  `manytalk build`, which would find the class twice. A file edited on disk while the image runs
+  keeps those edits outside the chunk the writer replaces; inside it the image's version wins. A
+  package defined in the browser is written with the requirements its definition names, each a
+  package `manytalk build` then finds in the directory (the registry accepts only packages it
+  holds).
 
 **Security** (ADR-021 D.8, `SECURITY.md`): the flag is opt-in, and the directory it names is the
 one place the image may write; whoever holds the session token already controls the image by
@@ -1309,6 +1505,26 @@ method's chunk added, replaced and removed, a method moved between a class file 
 file, a missing file rendered whole, a refused write reported, `fileWrite` refused inside a
 transaction and without a grant).
 
+Since slice WS-E8.2 `serve.rs` checks the class and package editing over real sockets under
+`--sources-dir`
+(`a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sources_directory`: on a
+scratch copy of `corpus/`, a package defined and its `package.st` written, a value class defined
+with a method and its file written whole, the header with a field added classified
+descriptor-changing with a new version possible and refused in place with its classification, the
+new version made — version 2, a method of its own, the file rewritten —, `code.classes` listing
+version 2 bound and version 1 retired, a second class defined and removed with the warning naming
+its file, a watcher seeing the five change events in order; the files read back by the Rust Tonel
+reader, the class file as the image's own export reads, and `manytalk build` and `manytalk verify`
+from the copy passing, the rebuilt image running the new version). In the image `ToolSessionTest`
+checks `code.classify` of every kind and its refusals, a package and a value class defined with its
+methods, a header changed in place, refused with its classification and unchanged, a new version
+with the retired one listed, reached by its identity hash and read-only, its instances marked
+retired with their own descriptor, a class with subclasses refused a new version and a removal
+naming them, every refusal before effect, a removal leaving the class listed retired, a package
+defined, refused while it has a class and removed, the sources writer's files after every class and
+package change, `code.save`'s boundary-capture warnings, the generated method answered derived and
+refused, and the class and package kinds of `code.changed` in order.
+
 ### In a real browser
 
 `tools/browser_check.py` drives the page in headless Google Chrome through the DevTools protocol
@@ -1439,9 +1655,31 @@ handle `notFound`; and the view renders synthetic answers — a retired value wi
 fields the page does not know by name, a field not readable, an observed ID, an object not readable
 through `AccessSuspended` — with the page's client stubbed for the inspector's operations.
 `inspect.ok` summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
-A doit that holds something open in a served image waits on the monotonic clock with yields (`[
-SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`): written while a sleep in a
-served image could last until the server stopped, it works on either clock, and since WS-K3
+The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2) uses two tabs and real
+clicks throughout: New package… defines `BrowserCheck<n>` (its requirements prefilled), which the
+second tab's list gains from the `code.changed` event; New class… opens the package's header
+template, and a value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the
+second tab's list gains too; New method…'s template, Ctrl-I on `3/4` in the editor opening the
+Inspector, a method that does not compile marked at its line and column, a method saved into the
+protocol `accessing` and re-read through `code.source` with its epoch, the second tab's protocols
+and selectors gaining it, a change saved from the second tab reloaded and marked "changed elsewhere"
+in the first, Remove method… taking it from both tabs; the second tab opens `ClassSideFormsFixture
+class >> initializeDeclaredBindings`, shown derived and read-only; an instance of the class kept by
+the workspace's Inspect it; the class pane's header gains the field `y` and Save classifies it —
+descriptor-changing (`fields`), never applied, Create new version offered
+(`build/edit-classify.png`; the protocol's own refusal of the header change, with its
+classification, checked through the page's client) —, the page renders synthetic classifications of
+every kind through its own `renderClassification`, compared with the check's mirror of
+`classificationView`; Create new version makes version 2, listed beside version 1 marked retired
+(`build/edit-version.png`); the retired version opens read-only; `inspect.object` shows the two
+descriptor versions — the old instance retired with the field `x`, a new one with `x` and `y`, their
+nominal domains apart; Export as Tonel of the class and of the package (one file, the bound
+version's; `build/edit-export.png`); Remove… the class, both versions then listed retired, and
+Remove… the package, gone from both tabs. `edit.ok` summarises and `edit.complete` is true (D.9's
+leg whole); a console problem fails it. An instance and the retired classes stay: a throw-away
+server. A doit that holds something open in a served image waits on the monotonic clock with yields
+(`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`): written while a sleep in
+a served image could last until the server stopped, it works on either clock, and since WS-K3
 `SystemClock sleepMillis:` would serve as well (see "Process model" above). The protocol-level tests
 cannot see a page that connects but renders nothing: the transcript component once shadowed the
 DOM's `append` with its own text method, so its output element was never attached, and only this

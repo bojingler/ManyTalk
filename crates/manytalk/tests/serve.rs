@@ -20,7 +20,11 @@
 //! Transcript instead of standard error, and `--sources-dir` over a scratch copy of `corpus/` — a
 //! save rewriting the class's file, the export of a class only its file describes exactly read
 //! back through the Rust Tonel reader, writes outside the directory refused, `manytalk build` and
-//! `manytalk verify` from the copy seeing the change.
+//! `manytalk verify` from the copy seeing the change. Since slice WS-E8.2 (ADR-021 D.1, D.6,
+//! C.3–C.7): a package and a value class defined, the class's header classified and refused in
+//! place, a new version created and a second class removed over a real socket under
+//! `--sources-dir`, the change events in order, the package's and the class's files read back by
+//! the Rust Tonel reader, and `manytalk build` and `manytalk verify` from the copy passing.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1867,6 +1871,296 @@ fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_veri
     assert_eq!(
         String::from_utf8_lossy(&answered.stdout).trim(),
         "#(#fromTheBrowser #saved)",
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The objects of a JSON array reply's array whose objects are flat (no nested object or array),
+/// each as its text: the entries of `code.classes`.
+fn flat_entries(reply: &str) -> Vec<String> {
+    let start = reply.find("\"result\":[").expect("an array result") + "\"result\":[".len();
+    reply[start..]
+        .split('}')
+        .take_while(|entry| !entry.trim_start_matches(',').starts_with(']'))
+        .filter(|entry| entry.contains('{'))
+        .map(|entry| entry.trim_start_matches(',').to_string())
+        .collect()
+}
+
+/// The browser's class and package editing over real sockets under `--sources-dir` (ADR-021 D.1,
+/// D.2, D.6, C.3–C.7; slice WS-E8.2), on a scratch copy of `corpus/`: a watcher subscribed to
+/// `code.changed`; `code.definePackage` writing the package's `package.st`; `code.defineClass`
+/// defining a value class with a method, its file rendered whole; `code.classify` of the header
+/// with a field added — descriptor-changing, a new version possible — and the header change in
+/// place refused with that classification; the new version (`classVersioned`, version 2, a method
+/// of its own) rewriting the file; `code.classes` listing both versions, the first retired; a second
+/// class defined and removed, whose file stays with the warning naming it; the five change events in
+/// order. Every file reads back through the Rust Tonel reader — the class file as the image's own
+/// export reads —, and once the server has stopped `manytalk build` and `manytalk verify` from the
+/// copy pass and the rebuilt image runs the new version.
+#[test]
+fn a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sources_directory() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-classes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let copy = dir.join("corpus");
+    copy_tree(&corpus, &copy);
+    let copy = copy.canonicalize().unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let server = Server::start(&image, &["--sources-dir", copy.to_str().unwrap()]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut editor = upgrade(port, &token);
+    let mut watcher = upgrade(port, &token);
+    send_text(
+        &mut watcher,
+        r#"{"id": 1, "op": "code.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut watcher).contains("\"result\":true"));
+
+    // A package, its package.st written.
+    send_text(
+        &mut editor,
+        r#"{"id": 1, "op": "code.definePackage", "args": {"name": "ServedCheck", "requires": ["Kernel-Objects"], "comment": "A package serve.rs defines."}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"name\":\"ServedCheck\"",
+        "\"epoch\":",
+        "\"written\":[\"ServedCheck/package.st\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let manifest_path = copy.join("ServedCheck/package.st");
+    let manifest = mt_syntax::tonel::parse_package(
+        &manifest_path,
+        &std::fs::read_to_string(&manifest_path).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.name, "ServedCheck");
+    assert_eq!(manifest.requires, vec!["Kernel-Objects".to_string()]);
+    assert_eq!(
+        manifest.comment.as_deref(),
+        Some("A package serve.rs defines.")
+    );
+
+    // A value class with a method, its file written whole.
+    send_text(
+        &mut editor,
+        r#"{"id": 2, "op": "code.defineClass", "args": {"package": "ServedCheck", "definition": "Class { #name : #ServedPoint, #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #category : 'ServedCheck' }", "comment": "A point serve.rs defines.", "methods": [{"side": "instance", "source": "x\n\t^ x", "category": "accessing"}]}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"name\":\"ServedPoint\"",
+        "\"kind\":\"value\"",
+        "\"version\":1",
+        "\"change\":\"classDefined\"",
+        "\"package\":\"ServedCheck\"",
+        "\"written\":[\"ServedCheck/ServedPoint.class.st\"]",
+        "\"warnings\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let point = copy.join("ServedCheck/ServedPoint.class.st");
+    let first =
+        mt_syntax::tonel::parse_class(&point, &std::fs::read_to_string(&point).unwrap()).unwrap();
+    assert_eq!(first.fields, vec!["x".to_string()]);
+    assert_eq!(first.comment.as_deref(), Some("A point serve.rs defines."));
+
+    // A field added: descriptor-changing, never applied in place, a new version possible.
+    let widened = "Class { #name : #ServedPoint, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #category : 'ServedCheck' }";
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 3, "op": "code.classify", "args": {{"definition": "{widened}", "package": "ServedCheck"}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    // The header names no equality key, so every field is in it (§1.7.1): the key changes too.
+    for field in [
+        "\"kind\":\"descriptorChanging\"",
+        "\"properties\":[\"fields\",\"equalityKey\"]",
+        "\"newVersionPossible\":true",
+        "\"subclasses\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 4, "op": "code.defineClass", "args": {{"package": "ServedCheck", "definition": "{widened}", "comment": "A point serve.rs defines."}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"tag\":\"refused\""), "{reply}");
+    assert!(reply.contains("\"classification\":{"), "{reply}");
+
+    // The new version, with a method of its own; the file rewritten.
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 5, "op": "code.defineClass", "args": {{"package": "ServedCheck", "definition": "{widened}", "comment": "A point serve.rs defines, version 2.", "newVersion": true, "methods": [{{"side": "instance", "source": "y\n\t^ y", "category": "accessing"}}]}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"change\":\"classVersioned\"",
+        "\"version\":2",
+        "\"written\":[\"ServedCheck/ServedPoint.class.st\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    send_text(
+        &mut editor,
+        r#"{"id": 6, "op": "code.classes", "args": {"package": "ServedCheck"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    let versions: Vec<String> = flat_entries(&reply)
+        .into_iter()
+        .filter(|entry| entry.contains("\"name\":\"ServedPoint\""))
+        .collect();
+    assert_eq!(versions.len(), 2, "{reply}");
+    assert!(
+        versions
+            .iter()
+            .any(|entry| entry.contains("\"retired\":false") && entry.contains("\"version\":2")),
+        "{reply}"
+    );
+    assert!(
+        versions
+            .iter()
+            .any(|entry| entry.contains("\"retired\":true")
+                && entry.contains("\"version\":1")
+                && entry.contains("\"identityHash\":")),
+        "{reply}"
+    );
+
+    // The file reads as the image's export of the class does.
+    send_text(
+        &mut editor,
+        r#"{"id": 7, "op": "code.export", "args": {"name": "ServedPoint"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    let exported = json_string(&reply.replace("\\\"", "\u{1}"), "tonel")
+        .unwrap_or_else(|| panic!("no tonel in {reply}"))
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace('\u{1}', "\"");
+    let written = std::fs::read_to_string(&point).unwrap();
+    assert_eq!(
+        class_reading(&point, &written),
+        class_reading(&point, &exported)
+    );
+    let second = mt_syntax::tonel::parse_class(&point, &written).unwrap();
+    assert_eq!(second.fields, vec!["x".to_string(), "y".to_string()]);
+    let mut selectors: Vec<&str> = second.methods.iter().map(|m| m.selector.as_str()).collect();
+    selectors.sort_unstable();
+    assert_eq!(selectors, vec!["x", "y"]);
+
+    // A class removed: unbound in the image, its file left with the warning naming it.
+    send_text(
+        &mut editor,
+        r#"{"id": 8, "op": "code.defineClass", "args": {"package": "ServedCheck", "definition": "Class { #name : #ServedGone, #superclass : #IdentityObject, #category : 'ServedCheck' }", "comment": "A class serve.rs removes."}}"#,
+    );
+    assert!(read_text(&mut editor).contains("\"change\":\"classDefined\""));
+    send_text(
+        &mut editor,
+        r#"{"id": 9, "op": "code.removeClass", "args": {"name": "ServedGone"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"written\":[]"), "{reply}");
+    assert!(
+        reply.contains("ServedCheck/ServedGone.class.st was not deleted"),
+        "{reply}"
+    );
+    assert!(copy.join("ServedCheck/ServedGone.class.st").is_file());
+
+    // The watcher saw the five changes, in order.
+    let mut kinds = Vec::new();
+    while kinds.len() < 5 {
+        let event = read_text(&mut watcher);
+        assert!(event.contains("\"event\":\"code.changed\""), "{event}");
+        let name = json_string(&event, "class").unwrap_or_default();
+        if name.starts_with("Served") {
+            kinds.push((json_string(&event, "kind").unwrap(), name));
+        }
+    }
+    assert_eq!(
+        kinds,
+        [
+            ("packageDefined", "ServedCheck"),
+            ("classDefined", "ServedPoint"),
+            ("classVersioned", "ServedPoint"),
+            ("classDefined", "ServedGone"),
+            ("classRemoved", "ServedGone"),
+        ]
+        .map(|(kind, name)| (kind.to_string(), name.to_string()))
+    );
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+
+    // `manytalk build` and `manytalk verify` from the copy see the package and the new version.
+    let rebuilt = dir.join("rebuilt.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            rebuilt.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let verified = manytalk()
+        .args(["verify", copy.to_str().unwrap(), rebuilt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let answered = manytalk()
+        .args([
+            "run",
+            "--image",
+            rebuilt.to_str().unwrap(),
+            "--eval",
+            "{ (ServedPoint fromFields: #(3 4)) y. ServedPoint comment. ServedPoint package }",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&answered.stdout).trim(),
+        "#(4 'A point serve.rs defines, version 2.' #ServedCheck)",
         "{}",
         String::from_utf8_lossy(&answered.stderr)
     );

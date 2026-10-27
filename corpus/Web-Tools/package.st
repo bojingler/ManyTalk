@@ -19,7 +19,11 @@ WS-E8.4 (ADR-021 D.5-D.7) the collector's counters (diag.collections), the lease
 regions, the failing evaluation's logical stack, server.cancelConnection (the listener cancels
 another tab's connection task through its table's capability) and, under manytalk serve
 --sources-dir, the SourcesWriter actor, which rewrites the Tonel files of the image's packages
-after every method save and removal through SystemFile's fileWrite; RecordingConnection is its
+after every method save and removal through SystemFile's fileWrite, and since slice WS-E8.2
+(ADR-021 D.1, C.3-C.7) the class and package editing: code.classify (a header edit's dry run),
+code.defineClass (a class defined with its methods, a header changed in place, a new version),
+code.removeClass, code.definePackage and code.removePackage, each one PackageManager apply:,
+their files written under --sources-dir; RecordingConnection is its
 test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks."
