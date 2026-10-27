@@ -16,8 +16,10 @@ once 0.1.0 is cut at milestone M7.
     field reads and `Space::shape_at`, `mt-core`'s header helpers): it recovers 109 % of a
     thin-LTO build's gain on `tm_costs`' shared-read rows, so E.4 (c)'s rule adopts it and not thin
     LTO. A `var` binding's read takes 5.3 ns instead of 9.6, a stripe's 5.6 instead of 9.4; every
-    loop of the kernel image runs 10–15 % faster (C.1's `Plain` loop ⟨…⟩), an exported failure
-    2–8 µs cheaper. ⟨round 1's in-attempt cost⟩
+    loop of the kernel image runs 10–15 % faster (C.1's `Plain` loop 13.7 %), an exported failure
+    2–8 µs cheaper, and round 1's in-attempt access cost (ADR-020: an access inside an attempt 2–3 %
+    slower since WS-A10.2) is gone — its cause the out-of-line calls into `mt-heap`, whose placement
+    WS-A10.2's larger crates had moved.
   - **The release profile** written out in `Cargo.toml` — `opt-level = 3`, `lto = false`,
     `codegen-units = 16`, `debug = false` — and `[profile.profiling]` with line tables for sample
     profiles (`cargo build --profile profiling -p manytalk`).
@@ -26,7 +28,14 @@ once 0.1.0 is cut at milestone M7.
     soak's selection and a browser session the barrier's caches collide on at most 0.000 5 % of
     their probes, against E.4 (a)'s 0.5 %, so they stay direct-mapped by `tag & 15`.
     `scripts/check.sh` lints the feature.
-  - ⟨the flag, (b), (f), (g), F.4, `parks`⟩
+  - **E.4's other rules**: the home-tag flag's prototype (side branches only) gains 0.9 % on `Plain`
+    in its sound form, under the rule's 2 %, and is dropped; the ASCII mark for long strings is
+    adopted (the prefix check 18.3 % of the ASCII loop at 16 K, over 10 %) and the worker-local
+    batch of subdivision records is needed (allocating callbacks at ⟨73 %⟩ of compute-only
+    callbacks' speed-up on 15 workers, under 90 %), both for slice A11.3 to build; no root that
+    follows a peak reaches 5 % of a pause (the largest 0.04 %); shared-region class-side objects
+    (F.4) gain no 2× over ADR-014's items 1–3 and are not adopted; `parks`' cost a member still
+    grows with the family, ⟨the cause⟩.
   - **Bench sections**: `sched_costs`' `strings`, `subdivisions` and `classSide`; `gc_costs`'
     `burst` and `soak`; `tx_costs`' `--build` (several builds, alternating) and `g5`;
     `family_costs`' `--parks-members`.

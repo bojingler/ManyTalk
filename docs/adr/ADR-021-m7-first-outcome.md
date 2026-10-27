@@ -6536,7 +6536,61 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
 — the same two rebuilt on the slice's `#[inline]` (d2cbc0b, 4fdb0c3) —, and `p1.2-inline` — the
 `#[inline]` experiment as measured (0b4bf2d), the commit f520bc9 took over.
 
-⟨the rules' outcomes⟩
+**The rules' outcomes:**
+
+- **E.4 (a), the cache placement: stays.** The measuring build counted the whole suite under each
+  executor (99.7 million probes of the read and write sets each), G.5's program outside a
+  transaction on 15 and on one worker and inside one on 15 (100 thousand each), the stage-6 soak's
+  selection over seeds 1..20 (116 million) and a browser session's `--edit` leg (13.4 million):
+  collisions 31, 38, 0, 0, 0, 567 and 0 — **at most 0.000 49 % of the probes (the soak's)**, against
+  the rule's 0.5 %. No way forgot a tag, so the count is exact. The misses that occur are first uses
+  and first uses after a flush, the third set's shared tags and the verdicts never cached, together
+  under 0.4 % of the probes in the busiest workload. Direct-mapped by `tag & 15` stays; nothing is
+  built, no amendment.
+- **E.4 (a), the home-tag flag: dropped.** On the slice's tree the sound variant runs C.1's `Plain`
+  loop **0.9 %** faster (2 950 against 2 978 ms; the upper bound 2.3 %, by skipping the check
+  soundness needs, and by less than the layout moves its control) and gains nothing on the tight
+  owned loop — its accesses are primitives, whose barrier the flag leaves — or on G.5, whose bodies
+  have no receiver-variable bytecode; on main 1d12046 it gains ⟨3.2 %⟩ on `Plain`, but its binary
+  runs the tight loop's writes 1.2–2.5 % slower (its control alike). Under 2 % on dispatch-bound
+  code and 10 % on the tight loop without a loss elsewhere: recorded, not built; the branches stay,
+  nothing goes to A11.3.
+- **E.4 (b): the ASCII mark is adopted, for A11.3 to build.** The prefix check costs 48.6 ns a call
+  at 16 384 characters — an ASCII `at:` 265.1 ns there against 216.5 ns at 16 —, **18.3 %** of the
+  ASCII loop at 16 K, over the rule's 10 %. A non-ASCII `at:` decodes its prefix (11.4 µs a call at
+  16 K) and keeps doing so.
+- **E.4 (c): `#[inline]` adopted, thin LTO not.** Over `tm_costs`' six shared-read rows (the ordinary
+  and the transactional read of a binding, a cell and a stripe) thin LTO gains 17.58 ns and
+  `#[inline]` 19.13: **109 %** recovered, every row 93–129 %. Built on the branch (f520bc9), with
+  ADR-019's Evidence ("Inlining"), D34's question 2 and its decided paragraph. The release build
+  takes 7.13 s with it, 7.22 s without, 7.27 s under thin LTO. At the image level C.1's `Plain` loop
+  runs **13.7 %** faster with `#[inline]` (16.9 % under thin LTO: the 3.8 % between them is for the
+  owner, the rule weighing the shared reads), every `tx_costs` loop 10–15 %, an exported failure
+  2–8 µs cheaper; one `tm_costs` row is slower, a stripe's read-version extension at 64 reads
+  (112.7 → 122.5 ns). **The profile as written**: `[profile.release] opt-level = 3, lto = false,
+  codegen-units = 16, debug = false` and `[profile.profiling] inherits = "release", debug =
+  "line-tables-only"`.
+- **Round 1's in-attempt access cost: recovered by `#[inline]`.** On the M6 pair itself over the
+  X2.1 merge's image and four environment sizes, WS-A10.2's binary runs the owned loops 1.5–2.7 %
+  slower inside an attempt (0.8–1.0 % outside); with the same `#[inline]` patch on both trees,
+  0.0–0.5 % (outside 0.8–1.5 %: placement). The cause is the code generation ADR-020 supposed: the
+  in-attempt path's out-of-line calls into `mt-heap` (the attempt's mode asks `heap.tag` before an
+  owned write's undo entry), whose placement WS-A10.2's larger crates moved; inlined, nothing is
+  left to move. No bisection inside 9082790 was needed, nothing else to fix.
+- **E.4 (f): the worker-local batch is A11.3's to build.** Allocating callbacks reach **⟨73.3 %⟩** of
+  compute-only callbacks' speed-up on 15 workers (⟨7.59× against 10.35×⟩), under the 90 % at which
+  the remedy is not needed; the table is A11.3's "before".
+- **E.4 (g): every root recorded, none fixed.** The largest share of a pause after a burst is the
+  actor table's high-water mark, **0.04 %** (1.1 µs of a 3.06 ms pause; rerun on the slice's tree,
+  0.039 %), then the regions map 0.02 %, the slot shards 0.006 %, `by_lease` 0 — against the rule's
+  5 %; the first collection after a burst of G.5's members ⟨…⟩. The stage-6 soak's selection pauses
+  **8.9 %** of its tests' time (186 collections of 3.24 ms in 6.75 s of tests), beside G.5's 4.3 %.
+- **F.4: recorded, nothing adopted.** A shared region's slot costs 200 ns a read beyond the loop, a
+  `SharedCache` lookup 1 827 ns, a `SharedDictionary` read 1 965, a process-local value 306, a bound
+  write-once cell 325, a dynamic binding's default 145: no 2× gain over items 1–3 (9× over item 3's
+  cache, 1.5–1.6× over items 1 and 2's cells, 0.7× a dynamic binding's), and no kernel class has
+  such state (F.3).
+- **`parks` (no rule): the growth stays**, ⟨…⟩
 
 **Departures from E.4 and the brief, decided conservatively:**
 
@@ -6603,6 +6657,34 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
     next. Two other checkouts' test runs that had started before a hold ran during its wait for
     quiet.
 
-⟨for A11.3, P1.3, D7 and H1⟩
+**For A11.3, P1.3, D7 and H1:**
+
+- **A11.3 builds two remedies**, each measured again after its build against its rule's threshold
+  (the tables in RESULTS.md are their "before"):
+  1. **The ASCII mark** (E.4 b; ADR-001's amendment, ADR-005's format kinds): a format kind set at
+     completion only, so that `at:` and `size` are O(1) on an all-ASCII `String`, `Symbol` or
+     `ByteArray`. Measured on `sched_costs --only strings`: the prefix check's share of the ASCII
+     loop at 16 K at most 10 % after (18.3 % before).
+  2. **The worker-local batch of subdivision records and tag credits** (E.4 f; ADR-018 A9.6, G.3):
+     measured on `sched_costs --only subdivisions` — allocating callbacks at 90 % or more of
+     compute-only callbacks' speed-up on 15 workers after (⟨73.3 %⟩ before) — with no `tx_costs` or
+     `family_costs` row slower.
+  Nothing else: the placement stays, the flag is dropped, thin LTO is not adopted, no root reaches
+  5 %, F.4 adopts nothing. **`parks`' cause** (no rule of E.4) is ⟨…⟩, named for ⟨A11.3 or M8⟩.
+- **P1.3** reruns the baseline on the release candidate, which carries `#[inline]` and the profile
+  written out: the image-level rows moved with `#[inline]` (every `tx_costs` loop 10–15 % faster,
+  `Plain` 13.7 %, `tm_costs`' shared reads 3–4 ns), so the candidate is compared with pass 1 through
+  this section's three-build tables, not row by row; writing out `codegen-units = 16` laid the code
+  out anew (0.1 % of `__text`), so a row that moves 2–3 % on a path whose code is identical is the
+  layout until measured over environment sizes; and A11.3's two after-measurements and `parks` at
+  2 000 and 10 000 members if A11.3 takes its cause.
+- **D7**: `scripts/check.sh` gains one step, "cargo clippy --features barrier-stats (ADR-021 E.4 a's
+  measuring build, never shipped)": `cargo clippy -p mt-authority -p manytalk --all-targets
+  --features mt-authority/barrier-stats,manytalk/barrier-stats --quiet -- -D warnings`.
+- **H1**: `Cargo.toml`'s `[profile.release]` is what `scripts/package.sh` builds (no change in what
+  ships: Cargo's defaults made explicit, `lto = false`), `[profile.profiling]` the sample profiles'
+  build; `docs/development.md` gains the rows "`cargo build --release --features barrier-stats -p
+  manytalk`" and "`cargo build --profile profiling -p manytalk`", and its rows of `tx_costs`,
+  `family_costs`, `sched_costs` and `gc_costs` name the new sections and options.
 
 ⟨verification⟩

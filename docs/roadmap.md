@@ -1654,7 +1654,16 @@ sizes: noise but `parks`' window-16 row on one worker, 1.0 % slower. 1597 SUnit 
 
 Round 2, WS-P1.2 (2026-10-27): the §34.4 baseline's experiments decided by their rules, and the
 release profile written out (ADR-021 E.4 a, b, c, f, g and F.4; RESULTS.md, "E.4's experiments and
-the release profile"). ⟨the outcomes⟩
+the release profile"). Built: `#[inline]` on the heap accessors a shared read crosses crates for —
+it recovers 109 % of thin LTO's gain on the shared reads, so E.4 (c) adopts it and not thin LTO;
+C.1's `Plain` loop 13.7 % faster, round 1's in-attempt cost gone —, the release profile in
+`Cargo.toml` (`lto = false`, Cargo's defaults made explicit, and `[profile.profiling]`) and the
+`barrier-stats` measuring build. Decided: the barrier's caches stay direct-mapped (collisions at
+most 0.000 49 % of the probes, against 0.5 %); the home-tag flag is dropped (0.9 % on `Plain`,
+under 2 %); the ASCII mark (18.3 % at 16 K, over 10 %) and the worker-local subdivision batch
+(⟨73 %⟩ of the compute-only speed-up on 15 workers, under 90 %) go to slice A11.3; no
+peak-following root reaches 5 % of a pause; F.4 adopts nothing; `parks`' growth with the family
+⟨the cause⟩. 1597 SUnit tests (1553 passing, 44 skipped) under each executor, as on main.
 
 ### After the first outcome
 
