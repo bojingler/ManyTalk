@@ -145,6 +145,14 @@ type Out = Result<PrimResult, VmError>;
 /// The owner's arrivals that a hold can interrupt (ADR-020 P; `TxFamily::arrival`): the join frame
 /// keeps no phase (D.1), so the family records which arrival a released hold re-arrives at — the
 /// scheduler records a held arrival's pass at its re-arrival.
+/// How far behind its position the frontier may be for a member whose hand-in found the acceptor's
+/// role taken to wait for its establishment without parking (`await_establishment`; slice
+/// WS-A11.2): a few establishments.
+const AWAIT_DISTANCE: u32 = 8;
+
+/// How long such a member waits before it parks (`await_establishment`).
+const AWAIT_SPIN: std::time::Duration = std::time::Duration::from_micros(30);
+
 const ARRIVALS: [&str; 4] = ["", "childEstablished", "childInvalidated", "familyDoomed"];
 const ARRIVAL_ESTABLISHED: u8 = 1;
 const ARRIVAL_INVALIDATED: u8 = 2;
@@ -917,9 +925,17 @@ impl Interpreter {
             if let Some(op) = self.operation(heap, scope) {
                 op.view.states.mark_complete(position);
             }
-            if self.accept_as_member(heap, scope, &family, position) {
+            if self.accept_as_member(heap, scope, &family, position)
+                || self.await_establishment(heap, scope, &family, position)
+            {
                 return self.step_child_settling(process, index);
             }
+            // The awaiting step parks it with its slot marked parked, or finds it established,
+            // handed back or abandoned meanwhile.
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Awaiting,
+            });
+            return Step::Continue;
         } else {
             let sched = Arc::clone(&self.sched);
             self.ledger
@@ -1160,12 +1176,21 @@ impl Interpreter {
                 sched.wake(pid);
             },
         );
-        if let Some(mut slot) = family.slots.lock(position) {
-            *slot = Slot::Established(MemberOutcome::Succeeded);
-        }
+        // The parked mark is taken with the slot's establishment, under its lock: a member that
+        // waited without parking is not woken (`await_establishment`).
+        let parked = match family.slots.lock(position) {
+            Some(mut slot) => {
+                *slot = Slot::Established(MemberOutcome::Succeeded);
+                family
+                    .parked
+                    .get(position as usize)
+                    .is_some_and(|flag| flag.swap(false, Ordering::Relaxed))
+            }
+            None => false,
+        };
         family.frontier.store(position + 1, Ordering::Release);
         self.signal_turn(family, position + 1);
-        if position != establishing {
+        if position != establishing && parked {
             self.sched.wake(member_pid);
         }
         // K.4 as amended (slice WS-A11.2): a driver for every position ready now, up to the
@@ -1228,12 +1253,60 @@ impl Interpreter {
                 set(process, ChildPhase::Reexecute)
             }
             Slot::Complete(_) | Slot::Running { .. } => {
+                // Marked parked under the slot's lock, so that a member establishing it, which
+                // takes the mark when it sets the slot established, wakes it (slice WS-A11.2).
+                if let Some(flag) = family.parked.get(position as usize) {
+                    flag.store(true, Ordering::Relaxed);
+                }
                 drop(slot);
                 Step::Parked(WaitReason::Turn(scope))
             }
             Slot::Unstarted => {
                 drop(slot);
                 set(process, ChildPhase::Abandoning { detector: false })
+            }
+        }
+    }
+
+    /// A member whose hand-in left its contribution to the acceptor's current holder waits a
+    /// moment for its establishment before it parks (slice WS-A11.2): while the frontier is close
+    /// — a few establishments away, [`AWAIT_DISTANCE`] —, for at most [`AWAIT_SPIN`], it watches
+    /// the frontier pass its position (established: it settles at once, and nobody wakes it, the
+    /// slot holding no parked mark), a doom, and the role left with a contribution at the
+    /// frontier, which it takes up (`accept_as_member`). Answers whether its position was
+    /// established meanwhile. A park costs the member its park, its wake by the establishment —
+    /// on the one-at-a-time path of the establishments — and a step to settle; under a window
+    /// that keeps the workers busy the wait is short.
+    fn await_establishment(
+        &mut self,
+        heap: &mut Heap,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+    ) -> bool {
+        let start = std::time::Instant::now();
+        loop {
+            let frontier = family.frontier.load(Ordering::Acquire);
+            if frontier > position {
+                return true;
+            }
+            if family.root.is_doomed()
+                || position - frontier > AWAIT_DISTANCE
+                || start.elapsed() > AWAIT_SPIN
+            {
+                return false;
+            }
+            if !family.accepting()
+                && family
+                    .slots
+                    .lock(frontier)
+                    .is_some_and(|slot| matches!(*slot, Slot::Complete(_)))
+                && self.accept_as_member(heap, scope, family, position)
+            {
+                return true;
+            }
+            for _ in 0..64 {
+                std::hint::spin_loop();
             }
         }
     }
@@ -2623,6 +2696,9 @@ fn start_running(family: &TxFamily, position: u32) -> MemberMode {
     }
     if let Some(flag) = family.turns.get(position as usize) {
         flag.store(false, Ordering::Release);
+    }
+    if let Some(flag) = family.parked.get(position as usize) {
+        flag.store(false, Ordering::Relaxed);
     }
     drop(guard);
     mode

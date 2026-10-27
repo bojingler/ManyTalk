@@ -359,6 +359,13 @@ pub struct TxFamily {
     /// its mode under —, cleared by the candidate's promotion and by every start of its member
     /// (J.3; slice WS-F4.2).
     pub turns: Box<[AtomicBool]>,
+    /// One flag per position: set by a member that parks to wait for its contribution's
+    /// establishment, under its slot's lock while the slot is not established yet, and taken by
+    /// a member that establishes it when it sets the slot established, under the same lock — the
+    /// establishment wakes the member only then (slice WS-A11.2): a member that waited without
+    /// parking, spinning a moment for its establishment, is not woken; the owner's
+    /// establishments wake their members always (D.1).
+    pub parked: Box<[AtomicBool]>,
     /// The family the parent belongs to when the parent is itself a member (H.6), with the
     /// parent's position in it — the nested link [`FamilyTm::outer`] answers, behind which the
     /// parent's view chain lies; `None` under an outer attempt (slice WS-F4.1).
@@ -481,6 +488,7 @@ impl TxFamily {
             delta: Mutex::new(Delta::new()),
             slots: Slots::new(positions),
             turns: (0..positions).map(|_| AtomicBool::new(false)).collect(),
+            parked: (0..positions).map(|_| AtomicBool::new(false)).collect(),
             outer: None,
             code_epoch: 0,
             frontier: AtomicU32::new(0),
