@@ -8,6 +8,22 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-H1.2 (2026-10-27), the release documentation brought up to what is built (ADR-021 H,
+  the plan of H1.1's notes; D37): the README points to the staged-conformance statement under its
+  status table and, after the Quickstart block, describes `serve --open` and the browser's editing;
+  `SECURITY.md` gains "Code modification through the tools", `server.cancelConnection`, the
+  collection diagnostics and the leases' regions; `CONTRIBUTING.md` lists the gates as
+  `scripts/check.sh` runs them and the release gate's flags; `docs/development.md` its repository
+  map without "M7 adds", M7's parts of the crates, `serve --open` and the class-side forms among
+  the conventions; `docs/architecture.md` reaches ADR-009's phase 3 "as a mechanism and a
+  fixpoint" and gains a §9 on the web tools and the code-modification path;
+  `docs/getting-started.md` describes 0.1 — the archive, the image lookup, the fixpoint, the
+  class-side forms in standard Smalltalk first, the inspector, a section "Edit in the browser",
+  what 0.1 leaves out —; `docs/glossary.md` gains M7's terms; `manytalk`'s crate documentation
+  lists `verify --fixpoint`, `serve --open` and `--sources-dir`. `tools/docs_check.py` fails on a
+  line outside a fenced code block that begins with `>>` (a selector split from its class, which
+  renders as a block quote), with two tests; the nine such lines of `docs/web-tools.md` and the
+  ADRs are rejoined, no word changed. The CHANGELOG's 0.1.0 section is drafted for round 3.
 - Slice WS-E8.2 (2026-10-27), the browser's class and package editing — the editing half complete
   (ADR-021 D.1, D.2, D.6, D.9, C.3–C.7; spec §28.3, §28.6.1–28.6.6, §1.10): `ToolSession` answers
   `code.classify` (a header edit's dry run: no change, ordinary, descriptor-changing or refused, the

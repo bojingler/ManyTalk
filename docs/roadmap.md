@@ -1580,6 +1580,21 @@ whole leg (`edit.complete` true), which the release gate's step 4 needed. 1597 S
 passing, 44 skipped) under each executor — main's 1585 plus the 12 new `ToolSessionTest` tests —,
 all 1597 passing in the fault-injection build (ADR-021's "Implementation notes of slice E8.2").
 
+Round 2, WS-H1.2 (2026-10-27): the release documentation brought up to what is built on main
+c69f0da (ADR-021 H, the plan of H1.1's notes): the README's pointer to the staged-conformance
+statement and, after the Quickstart block, `serve --open` and the browser's editing; `SECURITY.md`'s
+code modification through the tools, `server.cancelConnection` and the collection diagnostics;
+`CONTRIBUTING.md`'s gates and the release gate's flags; `docs/development.md`'s repository map,
+crates and conventions; `docs/architecture.md`'s phase 3 reached as a mechanism and a fixpoint and
+its new §9, the web tools and the code-modification path; `docs/getting-started.md` for 0.1 — the
+archive, the lookup order, the class-side forms in standard Smalltalk first, the inspector, "Edit
+in the browser", what 0.1 leaves out —; `docs/glossary.md`'s M7 terms; the decision queue's items
+11 and 12 read as decided; `manytalk`'s command table; nine Markdown lines that began with `>>`
+rejoined and `tools/docs_check.py`'s rule against them. The CHANGELOG's 0.1.0 section is drafted
+for round 3, which also writes what waits for the baseline (WS-P1) and WS-A11.2: the README's
+baseline pointer, the tag budget's horizon, the closed milestone. Documentation only: the suite
+counts are unchanged (1597 SUnit tests, 1553 passing and 44 skipped, under each executor).
+
 Round 2, WS-A11.2 (2026-10-27): closed children toward M4 parity (ADR-021 E.4 d, D37 question 3;
 ADR-020 D.1, C.2, J.3, K.4 and Q.2 as amended at the end of that record). E.4 (d)'s three local
 bottlenecks first — no clock read at an unscripted pass unless a trace is recorded, the verdict
@@ -1651,12 +1666,11 @@ parcel — `docs/compatibility-plan.md` is the running list.
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
     accepted).
-11. Browser editor: textarea first (default) vs vendored CodeMirror 5. ADR-021 D.4 proposes the
-    textarea for 0.1 (Proposed, its open question 1). **Decided 2026-10-23 (D37):** the textarea.
+11. Browser editor: textarea first (default) vs vendored CodeMirror 5 — decided 2026-10-23 (D37,
+    question 1; ADR-021 D.4): the textarea, no third-party file in `web/` or the image; built by
+    WS-E8.1 (methods, 2026-10-24) and WS-E8.2 (class headers and comments, 2026-10-27).
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
-    (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
-    deferred until the repository becomes public. ADR-021 G.7 proposes going public with the
-    `v0.1.0` tag and naming the contact in `SECURITY.md` then (Proposed, its open question 7).
-    **Decided 2026-10-23 (D37):** the repository stays private past 0.1; the contact is named when
-    it goes public.
+    (2026-10-17) — decided 2026-10-23 (D37, question 7; ADR-021 G.7): it stays private past 0.1,
+    the release being the tag `v0.1.0` and the archive in the private repository, and the security
+    contact in `SECURITY.md` is named when the repository goes public.
 13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).

@@ -20,10 +20,10 @@ target/release/manytalk serve --assets-dir web/    # serve the page from the wor
 target/release/manytalk serve --sources-dir corpus/  # the browser's saves rewrite corpus/'s Tonel files
 ```
 
-`serve` loads the image (building `build/kernel.mtimage` from `corpus/` when it is missing, as
-`run` does), binds `127.0.0.1` and spawns the listener actor in the image (`WebTools
-spawnListenerOn:assetsDir:`), and prints exactly one line with the URL, then a hint how to stop
-it:
+`serve` loads the image (building `build/kernel.mtimage` from `corpus/` when it is missing, as `run`
+does), binds `127.0.0.1` and spawns the listener actor in the image (`WebTools
+spawnListenerOn:assetsDir:sourcesDir:`), and prints exactly one line with the URL, then a hint how
+to stop it:
 
 ```
 serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
@@ -330,8 +330,8 @@ first:
   or the actor whose turn did — holds its management capability (`control`): it registers
   subregions and ranges of the region's objects and lends them, and it alone inspects them. A
   region the session's task manages — it created it in this tab — shows its id, that it is never
-  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion
-  >> grants`), read through the management capability as an owned region's are read through its
+  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion >>
+  grants`), read through the management capability as an owned region's are read through its
   owner. A region the session only holds — another process created it and handed it over, through
   a global or a future's value — shows only what any holder may know: that it is a shared region
   managed elsewhere, without id, registrations or grants.
@@ -887,9 +887,9 @@ refused:
 
 Shapes: `code.save { class, side, source, category?, epoch? }` is one `PackageManager apply:` of a
 `MethodSave` (the one writer of code modification, ADR-021 C.1; since WS-C8.1), whose turn compiles
-the source as a method of the class or metaclass (`Compiler compile:in:classified:`, M7.0's
-`compilerCompile`), checks the save against the method's last change by `epoch` (the one
-`code.source` answered; any writer's change the notifier announced), installs it through
+the source as a method of the class or metaclass (`Compiler compile:in:classified:`, the in-image
+`MethodCompiler` since slice WS-B6.3), checks the save against the method's last change by `epoch`
+(the one `code.source` answered; any writer's change the notifier announced), installs it through
 `Behavior >> addSelector:withMethod:` — the primitive advances the code-modification epoch and the
 extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector, category, epoch,
 warnings }` with the epoch read after the install, `warnings` an Array of Strings: since slice

@@ -95,9 +95,9 @@ is Cargo's default):
   §2.2) and `hash`; nothing answers a numeric object ID (§2.1, §2.5). `ValueDescriptor` answers
   `version`. `ProcessLocal` has `default:`, `copying:` and `fresh:`, `DynamicBinding` `default:`
   (§6.3–6.4). `Kernel-Shared` has `SharedStorage`, `SharedReference`, `SharedStorageControl`,
-  `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`. `String
-  >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix checked a
-  word at a time, non-ASCII decoded — since WS-K2.
+  `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`.
+  `String >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix
+  checked a word at a time, non-ASCII decoded — since WS-K2.
 - *The two roots of `Object`* (a hand-over the owner added on 2026-10-23, verified on f448f22): spec
   §1 says "`Object` is abstract. Its only direct subclasses are `ValueObject` and `IdentityObject`.
   Ordinary subclass creation and reflective modification must preserve this division", and
@@ -235,7 +235,7 @@ of the sections named, which `tools/spec_matrix.py` keeps as `R-` rows):
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | the header key `#exportDescriber` is read and kept as data, never run; an export uses the projection, and the statement lists describers as an extension outside the baseline | `R-21.1-05`: a class declaring `#exportDescriber` is exported through its projection, the describer method never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle or holds a region an image cannot carry; no run-time save protocol exists (`Smalltalk snapshot` is not defined) | `R-21.1-06`: `mt-boot`'s existing refusal, cited as the row's test; the absence of a save protocol | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; `PackageManager` loads no parcel (C.1) | `R-21.1-07`: `crates/manytalk/tests/cli.rs`'s existing test, linked | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2) | `R-21.1-08`: `inspect.*` and `server.cancelConnection` reach no other process's context | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of D.5 and the cancellation of a connection's evaluation (D.5), which grant no context inspection or mutation (§28.2) | `R-21.1-08`: `inspect.*` and `server.cancelConnection` reach no other process's context | M10 |
 | Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only | the existing `mt-net` tests, SECURITY.md | M10 (Linux); when remote development is requested (ADR-008) |
 
 Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After
@@ -4731,12 +4731,12 @@ step that cannot pass yet fails for a named reason. What landed, and where:
   `registry/cache`, `registry/src` and `git/`; `CARGO_TARGET_DIR` the clone's fresh `target/`;
   `MANYTALK_IMAGE` and `RUSTFLAGS` unset; the one `sh` block under `## Quickstart` line by line
   through `bash -c` in a process group of its own, 600 s for the build and 60 s for every other
-  line, every exit status 0; the serve line with `--port 0` and a pipe, one `code.source` (`Integer
-  >> +`) and one `eval.evaluate` (`3 + 4` → 7) over a standard-library WebSocket client (the
-  handshake's accept checked, masked frames, events skipped), a `stop` line and exit status 0, the
-  token never printed and its appearance in the server's later output a failure. `--warm` runs the
-  block in the checkout itself; `--fresh-cargo-home` is G.5's online alternative; `--keep` keeps the
-  scratch directory.
+  line, every exit status 0; the serve line with `--port 0` and a pipe, one `code.source`
+  (`Integer >> +`) and one `eval.evaluate` (`3 + 4` → 7) over a standard-library WebSocket client
+  (the handshake's accept checked, masked frames, events skipped), a `stop` line and exit status 0,
+  the token never printed and its appearance in the server's later output a failure. `--warm` runs
+  the block in the checkout itself; `--fresh-cargo-home` is G.5's online alternative; `--keep` keeps
+  the scratch directory.
 - **The legs (I).** F-34.3-187: `ConformanceTransactionExportTest >>
   testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists` (the row's second test; its M5 test
   stands): seven invalid schemas of a run-time exception class (a field that is no instance
@@ -5262,12 +5262,12 @@ What landed, and where:
   `#package`), a class with subclasses bound to their names refused (the properties name them), else
   `Smalltalk removeKey:` — which publishes `#classRemoved` —, the class retired by it. New requests:
   `classify:against:`, `classify:package:against:`, `versionOf:`, `classNamesInPackage:`;
-  `isRetired:` (C.5's rule as written: the class's name is not bound to it — WS-E8.3's `ToolSession
-  >> isRetiredClass:`); the class side's `classifiedProperties`, `parallelCompileThreshold`,
-  `protectedSelectors`, `policyChangeFrom:to:` and the reflective readers the classifier uses
-  (`kindOf:`, `shapeOfType:`, `fieldsOf:`, `schemaOf:`, `projectionOf:`, `declaredRulesOf:`,
-  `liveSubclassNamesOf:`, `hasSourcesOf:`, …). `classesInPackage:` counts the classes bound to their
-  names, so a package whose classes were removed or retired can be removed.
+  `isRetired:` (C.5's rule as written: the class's name is not bound to it — WS-E8.3's
+  `ToolSession >> isRetiredClass:`); the class side's `classifiedProperties`,
+  `parallelCompileThreshold`, `protectedSelectors`, `policyChangeFrom:to:` and the reflective
+  readers the classifier uses (`kindOf:`, `shapeOfType:`, `fieldsOf:`, `schemaOf:`, `projectionOf:`,
+  `declaredRulesOf:`, `liveSubclassNamesOf:`, `hasSourcesOf:`, …). `classesInPackage:` counts the
+  classes bound to their names, so a package whose classes were removed or retired can be removed.
 - **The classifier** (`classificationOf:package:comment:against:`, C.4's table row by row against
   the class's reflective state — the comparison B.4's headers leg makes): refused — a rename
   (`#name`), Object or an unbound name as the superclass (`#superclass`), a type no run-time class

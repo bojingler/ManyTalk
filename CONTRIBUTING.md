@@ -36,8 +36,17 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
 - `manytalk lint corpus` (no capture-plan findings and no boundary captures: a block literal sent
   to a boundary operation that captures a `var` cell no plan snapshots or a process-owned `self`;
-  a test of the rejection itself declares `<expectsBoundaryRejection>`)
-- `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs)
+  a test of the rejection itself declares `<expectsBoundaryRejection>`; and the checks of the
+  sources ADR-021 F.6 and C.2 add: `missing-class-comment` and `missing-package-comment` — every
+  class file and every `package.st` carries its comment — and `code-modification-primitive`, a
+  code-modification primitive declared anywhere but the definitions of `Behavior`, `Class`,
+  `ValueClass` and `SystemDictionary`)
+- `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
+  staged-conformance statement's rows as the matrix has them, ADR-021 A.2)
+- `tools/docs_check.py` (every relative link in a `*.md` file resolves, the owner's
+  `docs/history.md` link allowed until it does, and no line outside a fenced code block begins
+  with `>>`)
+- `web/embed.py --check` (the image's embedded copy of `web/` is current)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 
 ## The release
@@ -49,14 +58,19 @@ ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
    release candidate with every step green: the stage-6 conformance gate over both executors, the
    bootstrap fixpoint, the staged-conformance statement, the browser checks, the §34.4 baseline
    measured on that candidate, the README quickstart from a fresh clone, `scripts/check.sh`, the
-   version and the archive. Until the gate exists in full, `scripts/check.sh` and the stage-6 gate
-   are what every merge keeps green.
+   version and the archive. It runs on a machine with Chrome installed and a free
+   `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the measuring lock
+   `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
+   machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the ten steps with their commands
+   and limits (`docs/conformance.md`, "The release gate"). Between releases `scripts/check.sh` and
+   the stage-6 gate are what every merge keeps green.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
    `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
-   series, `README.md`'s status table and `docs/roadmap.md` close the milestone, and the toolchain
-   of the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
-   (G.3). `[workspace.package] version` is the version `manytalk --version` prints with the image
+   series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
+   `docs/adr/README.md` records the milestone's ADR as accepted, and the toolchain of the release
+   build (`rustc --version`) is recorded in the CHANGELOG section and the baseline (G.3).
+   `[workspace.package] version` is the version `manytalk --version` prints with the image
    format, bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
@@ -77,12 +91,13 @@ ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
   `// SAFETY:` comment.
 - Every crate has a `//!` crate-level comment naming the specification sections it implements
   and the invariants it maintains.
-- Every corpus class has a class comment; every package a package comment. Kernel code is
-  Level 0-friendly and uses ManyTalk's facilities (ADR-009 Decision 3); a compatibility question
-  becomes a row in `docs/compatibility-plan.md`, not a kernel feature. Corpus code follows the
-  language conventions of `docs/development.md`: immutable temporaries with `var` for cells
-  (ADR-012), one `under:` plan per operation (ADR-013), sealed class-side state and system
-  services (ADR-014).
+- Every corpus class has a class comment; every package a package comment (`manytalk lint`
+  checks both since slice WS-C8.2). Kernel code is Level 0-friendly and uses ManyTalk's facilities
+  (ADR-009 Decision 3); a compatibility question becomes a row in `docs/compatibility-plan.md`,
+  not a kernel feature. Corpus code follows the language conventions of `docs/development.md`:
+  immutable temporaries with `var` for cells (ADR-012), one `under:` plan per operation (ADR-013),
+  sealed class-side state — constants, or one of the forms `var`, `local`, `dynamic` and `once`
+  (ADR-021 F.1) — and system services (ADR-014).
 - A class is a subclass of `IdentityObject` or `ValueObject`, never of `Object` (Foundation §1:
   the two roots; ADR-021 F.7). A class with mutable state, or a class-side-only class whose
   protocol is external effects or mutation of its arguments, is an identity class; a class whose

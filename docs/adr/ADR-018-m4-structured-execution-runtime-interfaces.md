@@ -2757,10 +2757,11 @@ every other footprint keep the issuer-first order: a stranger lending a live one
 `InvalidFootprint` for a dead descriptor before its holder check. The same answer comes from a
 plan's resolution (`resolve_borrows`) and from installation (`install_grants` validates again).
 Verification: a Rust test (dead by its lease's return and by release, lent by each of those
-issuers; a live one and a freed registration keeping the order) and `ConformanceTemporaryFootprintTest
->> testDescendantTemporaryDescriptorsDieWithTheirLease` (F-34.3-137), no longer skipped, under both
-executors, over 100 parallel and 100 reference seeds, under collector stress at every allocation
-in both executors and in the fault-injection build (866 tests, all passing).
+issuers; a live one and a freed registration keeping the order) and
+`ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTheirLease`
+(F-34.3-137), no longer skipped, under both executors, over 100 parallel and 100 reference seeds,
+under collector stress at every allocation in both executors and in the fault-injection build (866
+tests, all passing).
 
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 

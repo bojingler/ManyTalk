@@ -13,8 +13,8 @@ remains justified by the reference language.
 ## 1. Layers
 
 ```
-manytalk (CLI)         build | run | serve | test | verify | pack        --reference
-mt-boot                corpus → image, verify, pack
+manytalk (CLI)         build | inspect | verify | run | test | serve | lint    --reference | --parallel
+mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
 mt-interp              interpreter loop, method cache, closures, primitives
@@ -34,7 +34,10 @@ mt-net                 external effects: sockets, files, clock, entropy
 Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
 `Quiescer` (authority asks the scheduler for a safepoint handshake), `TxPolicy` (the interpreter
 and authority ask the transaction layer how to treat a store or conflict), and `Roots` (the heap
-asks every holder of references to enumerate them for GC).
+asks every holder of references to enumerate them for GC). Above the crates, the image carries
+the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
+(`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
+web tools with their server (§9).
 
 ## 2. Object header (ADR-001)
 
@@ -365,7 +368,9 @@ what they store, and a child's result is judged by the invoker's authority, fres
 ancestry. The regions of forgotten processes and reclaimed actors are retired, one kind bit per tag
 keeping every verdict unchanged. Tags stay 32-bit and are never reissued, so the tag space bounds a
 long-running image: admission secures a tag credit for every child, so exhausting it is a
-`ResourceExhausted`, and reissuing retired tags that a full collection proves absent is left to M7.
+`ResourceExhausted`, and reissuing retired tags that a full collection proves absent was left to
+M7 — which measures the tag budget's horizon and publishes it as a known limit of 0.1, the census
+and the reissue going to M8 (the owner's decision D37, question 10; ADR-021 E.4 h).
 
 **Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
 48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
@@ -1282,7 +1287,7 @@ streams have built-in ones (`mt_boot::KERNEL_PROJECTIONS`). The encoder's projec
 projection's limits capped by the export's, allocates only `Reporting` storage after the fault
 hook and falls back to the minimal failure on exhaustion.
 
-## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014)
+## 6. Syntax, sources, image, the in-image compiler (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014, ADR-021 B, F)
 
 Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
 its desugaring to a standard form. Method and block arguments are immutable bindings; an
@@ -1351,7 +1356,9 @@ refused by the primitive) and answers a `CodeChangeResult` (`kind`, `className`,
 a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
 is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
 `#packageDefined` and `#packageRemoved` (C.7). Inside a transaction the request is refused before
-effect (ADR-019 H.4). Beside it, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
+effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
+at run time, the classifier, new versions, removal — and the browser that sends every change are
+§9's. Beside the manager, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
 F.2): `WriteOnce`, the once form's cell — unbound until a first store that wins by one `Transaction
 atomic:` of read-check-store, the rule evaluated in the reading process inside the attempt when
 there is one, `ImmutableError` on a later store, a private region-0 marker so `nil` is bindable
@@ -1359,53 +1366,6 @@ there is one, `ImmutableError` on a later store, a private region-0 marker so `n
 cache over buckets of immutable chains with any number of writers, a fill one linearizable write
 that may be lost but never leaves a bucket inconsistent, deferred to the commit inside a
 transaction (K.2).
-
-*Class definition, the classifier and new versions (ADR-021 C.3–C.6, C.8; slice WS-C8.2,
-2026-10-27).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
-package — one of the registry's, never the kernel's —, the Tonel header text, the comment, the
-methods, `newVersion`) is read by `Kernel-Compiler`'s `ClassDefinitionReader`; every method is
-compiled first against the definition — `ScopeAnalyser forDefinition:superclass:meta:` gives the
-compiler the context of the class that does not exist yet, so the in-image compiler, by B.5's
-`parallelCollect:` from eight methods on, answers the models before anything is defined — and any
-failure refuses the whole change before effect, every failure listed; then `Behavior primDefine:`
-(the argument built from the `ClassDefinition`: instance variables or fields, the class-side
-declarations with their rules' source text, the schema and projection as pairs, the package), the
-models assembled and installed, the class-side `initialize` (never `initializeDeclaredBindings`,
-whose facilities `classDefine` built into region 0: C.8), `privateSealDefined`, `primBind` and
-`#classDefined`; a class-side `initialize` that stores a fresh identity object meets ADR-011 E.3 and
-abandons the definition, refused with C.8's text. `PackageManager classify:against:`, a request that
-changes nothing, compares a header with the class's reflective state row by row (C.4; the comparison
-B.4's headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`) and answers a
-`Classification` — `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties
-that decide it, `newVersionPossible`, the subclasses that prevent one. A `ClassUpdate` applies an
-ordinary header change in place through `Class >> primUpdate:` (`#classChanged`) and refuses any
-other with its classification; a `ClassSave` with `newVersion` recompiles every method of the class
-bound to the name from its source against the new definition, defines the new class under that name
-and rebinds it (`#classVersioned`): the old class is retired — unbound, still linked, its
-descriptor, domain, schema, methods and instances kept, so old values keep their class and hash
-(§28.6.6) —, and a class with subclasses gets no new version in 0.1 (D37 question 12). A
-`ClassRemoval` refuses a kernel class and one with subclasses, and otherwise unbinds the name
-through `Smalltalk removeKey:`, which publishes `#classRemoved`; the class object is left to
-reachability. `manytalk lint` checks the corpus's class and package comments and that only
-`Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the code-modification primitives
-(C.2, F.6).
-
-*The browser's class and package editing (ADR-021 D.1, D.2, D.6, D.9; slice WS-E8.2, 2026-10-27).*
-The tools reach the manager's class changes through `ToolSession`, one `apply:` per operation:
-`code.classify` asks the classifier for a header the page holds (the dry run Save makes first),
-`code.defineClass` sends a `ClassSave` — a new class with its methods, or with `newVersion` a new
-version — or, for a header of a bound name, a `ClassUpdate`, `code.removeClass` a `ClassRemoval`,
-`code.definePackage` and `code.removePackage` the package changes; the session reads the header
-first only to know which change it is, and maps every refusal onto D.1's error tags, a refused
-header change with its classification. `code.classes` lists a retired class beside the one bound to
-its name, with its version (`PackageManager versionOf:`, asked only for a name linked more than
-once) and an identity hash by which the read operations reach it; `code.packages` lists the
-registry's packages, a run-time one without a class included. `<mt-browser>` edits a class's header
-and comment in its source pane, classifies before it saves, offers Create new version for a
-descriptor-changing header and says why there is none otherwise (the subclasses named), lists
-retired classes marked and shows them read-only, and shows the generated
-`initializeDeclaredBindings` derived. Under `--sources-dir` every class and package change asks the
-`SourcesWriter` for its files.
 
 **The class-side forms are shortcuts over facilities (ADR-021 F.1, §4.9.1; slice WS-B7.1,
 2026-10-24).** `local`, `dynamic` and `once` are markers before the name in `#classVars`,
@@ -1526,8 +1486,15 @@ The image is built from the Tonel sources in three phases, each handing a heap t
    checks the image (`bootstrapCheck`); the boot process is dropped and the image is saved with the
    `BOOTED` flag. Build-time initialisation therefore lives in the corpus, never in Rust, and never
    at run start; `run`, `test` and `serve` initialise nothing.
-3. **Self-hosting boot** (milestone M7): the in-image compiler recompiles the corpus; the bootstrap
-   fixpoint (byte-identical bytecode) is its acceptance test.
+3. **Self-hosting** (milestone M7; ADR-021 B.3, B.4): reached as a **mechanism and a fixpoint**.
+   The in-image compiler (`Kernel-Compiler`, §6) compiles every method the tools install — the
+   browser's save, a class defined at run time, a new version (§9) — and the bootstrap fixpoint
+   recompiles every method of the corpus in the image, the generated ones included, to the
+   bytecode `build` installed, byte for byte: 0 differences (`manytalk verify <corpus> <image>
+   --fixpoint --parallel`, the release gate's step 2). `manytalk build` keeps the Rust lowering of
+   phase 1 to build the image (the owner's decision D37, question 14: the fixpoint only in 0.1, a
+   self-hosted build deferred, ADR-009's phase 3 amended), and doits stay on the Rust compiler
+   (question 13); parcels (M10) will be the first build-time users of the in-image path.
 
 *M7's design round (2026-10-23):* ADR-021 (Proposed) proposes how ManyTalk 0.1 reaches phase 3 and
 what else the first outcome adds — the in-image compiler (`Kernel-Compiler`) proven at the fixpoint
@@ -1536,8 +1503,9 @@ modification by tools through one writer, the `PackageManager` actor, with class
 time and the §28.6.1 classifier; the editing web tools and an inspector; the §34.4 baseline and the
 decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
 staged-conformance statement; packaging and the release gate. Where this document and ADR-021
-differ, ADR-021 is the newer proposal; it is folded in here as its slices land. The owner decided
-its sixteen questions the same day (roadmap decision D37).
+differ, ADR-021 is the newer proposal; it is folded in here as its slices land — every slice of
+rounds 1 and 2 but the baseline's (WS-P1) and WS-A11.2 by 2026-10-27. The owner decided its
+sixteen questions the same day (roadmap decision D37).
 
 *Slice M7.0 (2026-10-23)* put ADR-021's vocabulary in the tree, with nothing that behaves
 differently: the workspace is version 0.1.0 and `manytalk version` prints the image format, bytecode
@@ -1583,3 +1551,111 @@ Level 0-friendly (pure or immutable-read wherever possible, barrier-free hot pat
 effects); class concepts are reconsidered under the well-known class and method names so existing
 application code keeps working; and classic behaviour the kernel deliberately lacks is logged in
 `docs/compatibility-plan.md` for a deferred compatibility parcel rather than built into the kernel.
+
+## 9. The web tools and the code-modification path (ADR-008, ADR-021 C, D)
+
+The image serves its own development tools (decision D4). `manytalk serve` drives the in-image
+HTTP and WebSocket server of `corpus/Web-Server`, whose listener is an actor and whose every
+connection is a task of its own (§4, "System services and the web listener as actors"); the page
+— `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML, CSS and ES
+modules, one custom element per tool, and speaks JSON over one WebSocket to its connection's
+`ToolSession` (`corpus/Web-Tools`): requests answered by id, events pushed (`docs/web-tools.md`
+has the protocol and the shapes). Every operation runs in the connection's task, under that task's
+authority, and its namespace says what kind of fact it handles (§28.1, §31): `eval.*` evaluates,
+`code.*` reads and changes code through logical reflection, `inspect.*` and `lifecycle.*` answer
+what the session's own task may know, `diag.*` answers implementation observations — the
+scheduler's processes, the actors and their wait chains, the provisional attempts (§5), the leases
+and scopes (§3), the collector's counters — and is never a lifecycle API, and `server.*` controls
+the server itself. Editing adds no privilege: whoever holds the session token can evaluate code,
+which already grants everything (ADR-021 D.8; `SECURITY.md`).
+
+*The browser's method editing (ADR-021 D.1, D.4; slice WS-E8.1, through the one writer since
+WS-C8.1).* `code.save` is one `MethodSave` sent to `PackageManager` (§6, "The one-writer path"):
+the method compiled in the image by `Compiler compile:in:classified:` on `MethodCompiler` (since
+slice WS-B6.3), refused as `stale` when it changed after the epoch the page read it at, installed
+through `Behavior >> addSelector:withMethod:`; `code.removeMethod` is one `MethodRemoval`;
+`code.export` renders a class or a package as Tonel text from reflection — the generated
+`initializeDeclaredBindings` left out, `#type` rendered from `Behavior >> instanceShape` —; and
+`code.subscribe` pushes `SystemChangeNotifier`'s change records to the tab as `code.changed`
+events, so one tab's change refreshes another's lists. The editor is a `<textarea>` (the owner's
+decision D37, question 1): a compile error is marked at its line and column, a saved method's
+boundary-capture warnings are listed as the workspace lists an evaluation's.
+
+*Class definition, the classifier and new versions (ADR-021 C.3–C.6, C.8; slice WS-C8.2,
+2026-10-27).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
+package — one of the registry's, never the kernel's —, the Tonel header text, the comment, the
+methods, `newVersion`) is read by `Kernel-Compiler`'s `ClassDefinitionReader`; every method is
+compiled first against the definition — `ScopeAnalyser forDefinition:superclass:meta:` gives the
+compiler the context of the class that does not exist yet, so the in-image compiler, by B.5's
+`parallelCollect:` from eight methods on, answers the models before anything is defined — and any
+failure refuses the whole change before effect, every failure listed; then `Behavior primDefine:`
+(the argument built from the `ClassDefinition`: instance variables or fields, the class-side
+declarations with their rules' source text, the schema and projection as pairs, the package), the
+models assembled and installed, the class-side `initialize` (never `initializeDeclaredBindings`,
+whose facilities `classDefine` built into region 0: C.8), `privateSealDefined`, `primBind` and
+`#classDefined`; a class-side `initialize` that stores a fresh identity object meets ADR-011 E.3 and
+abandons the definition, refused with C.8's text. `PackageManager classify:against:`, a request that
+changes nothing, compares a header with the class's reflective state row by row (C.4; the comparison
+B.4's headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`) and answers a
+`Classification` — `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties
+that decide it, `newVersionPossible`, the subclasses that prevent one. A `ClassUpdate` applies an
+ordinary header change in place through `Class >> primUpdate:` (`#classChanged`) and refuses any
+other with its classification; a `ClassSave` with `newVersion` recompiles every method of the class
+bound to the name from its source against the new definition, defines the new class under that name
+and rebinds it (`#classVersioned`): the old class is retired — unbound, still linked, its
+descriptor, domain, schema, methods and instances kept, so old values keep their class and hash
+(§28.6.6) —, and a class with subclasses gets no new version in 0.1 (D37 question 12). A
+`ClassRemoval` refuses a kernel class and one with subclasses, and otherwise unbinds the name
+through `Smalltalk removeKey:`, which publishes `#classRemoved`; the class object is left to
+reachability. `manytalk lint` checks the corpus's class and package comments and that only
+`Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the code-modification primitives
+(C.2, F.6).
+
+*The browser's class and package editing (ADR-021 D.1, D.2, D.6, D.9; slice WS-E8.2, 2026-10-27).*
+The tools reach the manager's class changes through `ToolSession`, one `apply:` per operation:
+`code.classify` asks the classifier for a header the page holds (the dry run Save makes first),
+`code.defineClass` sends a `ClassSave` — a new class with its methods, or with `newVersion` a new
+version — or, for a header of a bound name, a `ClassUpdate`, `code.removeClass` a `ClassRemoval`,
+`code.definePackage` and `code.removePackage` the package changes; the session reads the header
+first only to know which change it is, and maps every refusal onto D.1's error tags, a refused
+header change with its classification. `code.classes` lists a retired class beside the one bound to
+its name, with its version (`PackageManager versionOf:`, asked only for a name linked more than
+once) and an identity hash by which the read operations reach it; `code.packages` lists the
+registry's packages, a run-time one without a class included. `<mt-browser>` edits a class's header
+and comment in its source pane, classifies before it saves, offers Create new version for a
+descriptor-changing header and says why there is none otherwise (the subclasses named), lists
+retired classes marked and shows them read-only, and shows the generated
+`initializeDeclaredBindings` derived. Under `--sources-dir` every class and package change asks the
+`SourcesWriter` for its files.
+
+*The inspector (ADR-021 D.3; slice WS-E8.3).* `eval.evaluate` answers a handle for a result with
+state, which the session keeps in its table of inspected objects (at most 64, a root of the
+connection's task, the least recently handed out released beyond the bound, a handle never
+reused). `inspect.object` answers the object's class, kind, print string, hashes, descriptor and
+whether its class is a retired version; `inspect.fields` its named instance variables, each with a
+handle of its own; `inspect.id` the numeric object ID, on request only, since observing an ID
+reserves it (§2.5; the primitive `objectId`); `inspect.release` drops a handle; and the diagnostic
+`diag.owner` names the owning domain (`RuntimeDiagnostics ownerOf:`). Every read is an ordinary
+read under the task's authority, through the access barrier, so an object another principal owns,
+or one a live grant suspends, answers `notReadable` and nothing of its contents (§28.2). Indexed
+elements are not listed in 0.1 (`inspect.elements` paging, one of the owner's cuts, D37 question 6).
+
+*Where a debugger would be (ADR-021 D.5; slice WS-E8.4; D37, question 2).* 0.1 has no debugger and
+no debug authority. A failed evaluation answers its logical stack — one `{ className, selector,
+isBlock }` per activation of the session's own process, from the exception's signaller through
+`sender`, never a value —, which the workspace lists under its status line; under `serve` a
+callback's unhandled-error report reaches the `Transcript` service instead of standard error; and
+`server.cancelConnection` cancels another tab's connection task through the cancellation
+capability the listener holds for it, reading nothing of that process. The staged-conformance
+statement lists the debugger among what 0.1 leaves out (row `R-21.1-08`).
+
+*The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
+live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless
+`manytalk serve --sources-dir <dir>` grants the working copy the image was built from: the
+`SourcesWriter` actor then rewrites a class's Tonel file in place after every method save and
+removal, class definition, header change and new version, and a package's `package.st` after its
+definition (a class or package removal deletes nothing: a warning names the file to delete),
+through `fileWrite`, which the host confines to the Tonel files of the directory's packages
+(`mt_net::sources`; §4, "System services and the web listener as actors"). `manytalk build` and
+`manytalk verify` from the directory then see the change, and the bootstrap fixpoint (§8) proves
+that the in-image compiler, which compiled it, agrees with the Rust compiler on every method.
