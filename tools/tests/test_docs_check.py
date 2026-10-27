@@ -2,7 +2,9 @@
 files of a tree resolves — inline links, images, reference definitions, angle-bracket and quoted
 forms, fragments and queries dropped —, URLs, bare fragments and links inside code are not links,
 the skipped directories are skipped, the allow-list reports the owner's links as known failures
-without failing, and the repository itself passes."""
+without failing, and the repository itself passes. Since WS-H1.2 a line beginning with ``>>``
+outside a fenced code block — a selector split from its class, which renders as a block quote —
+fails the check too, with its file and line."""
 
 from __future__ import annotations
 
@@ -103,6 +105,80 @@ class DocsCheckTreeTests(ToolCase):
         self.assertIn("expected '<markdown file> <destination>'", err)
         code, out, err = self.run_main(docs_check.main, ["--root", str(self.root / "nowhere")])
         self.assertEqual(code, 2)
+
+    def test_a_line_beginning_with_a_selector_send_fails_the_check(self):
+        self.write("a.md", """
+            # A
+
+            A selector split from its class at a line break, `Behavior
+            >> addSelector:withMethod:`, and one in a list item:
+
+            - the class `SharedRegion
+              >> grants` answers them;
+            - and `Exception >>
+              resume:` is how it should break.
+
+            >> a nested quote is reported too: no Markdown file of the repository means one.
+
+            In the middle of a line `Behavior >> addSelector:` is fine.
+
+            ```smalltalk
+            >> fenced lines are code
+            ```
+
+              ~~~
+              >> an indented tilde fence is code too
+              ~~~
+
+            ````md
+            ```
+            >> still inside the four-backtick fence
+            ````
+
+            ```not a fence``` and then
+            >> outside again.
+            """)
+        self.write("b.md", "# B\n\nNothing to report: `Object >>\nprintOn:`.\n")
+        report = self.check()
+        self.assertEqual([(q.source, q.line) for q in report.quote_lines],
+                         [("a.md", 4), ("a.md", 7), ("a.md", 11), ("a.md", 29)])
+        self.assertEqual(report.quote_lines[0].text, ">> addSelector:withMethod:`, and one in a list item:")
+        self.assertEqual(str(report.quote_lines[1]), "a.md:7: >> grants` answers them;")
+        self.assertEqual(report.unresolved, [])
+        self.assertFalse(report.ok)
+        code, out, err = self.run_main(docs_check.main, ["--root", str(self.root), "--allow", ""])
+        self.assertEqual(code, 1)
+        self.assertIn("a.md:4: >> addSelector:withMethod:`", err)
+        self.assertIn("renders as a block quote", err)
+        self.assertIn("4 line(s) beginning with '>>': FAILED", err)
+        # Moving the line breaks — no word changed — passes.
+        self.write("a.md", "A selector kept with its class, `Behavior >>\naddSelector:withMethod:`.\n")
+        report = self.check()
+        self.assertEqual(report.quote_lines, [])
+        self.assertTrue(report.ok)
+        code, out, err = self.run_main(docs_check.main, ["--root", str(self.root), "--allow", ""])
+        self.assertEqual(code, 0, err)
+        self.assertIn("0 line(s) beginning with '>>'", out)
+
+    def test_selector_quote_lines_tracks_fences(self):
+        text = textwrap.dedent("""
+            >> one
+            ~~~
+            >> fenced
+            ```
+            >> still fenced: a backtick line does not close a tilde fence
+            ~~~
+            >> two
+            ```
+            >> fenced
+            ``` trailing text keeps the fence open
+            >> fenced
+            ```
+            >> three
+            ```
+            >> an unclosed fence runs to the end
+            """).lstrip("\n")
+        self.assertEqual([n for n, _ in docs_check.selector_quote_lines(text)], [1, 7, 13])
 
     def test_the_allow_list_format(self):
         path = self.write("allow.txt", """

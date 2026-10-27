@@ -3256,9 +3256,9 @@ For the slices after it:
   undone by a re-execution, dropped with a discarded layer; an ordinary lease's return refused;
   the abandonment's returns after `#familyDoomed` and the discard, before the retry; temporary
   footprints over an ordinary lease refused; a sequential lending, its regrant waiting out an
-  ordinary waiter and dooming a younger holder. Changed: `TransactionalCollectionTest
-  >> testAPlanThatLendsGrantsTransactionLocally`, `SharedRegionTest
-  >> testLendingInsideATransactionGrantsTransactionLocally`. Unit tests in `fresh.rs`.
+  ordinary waiter and dooming a younger holder. Changed: `TransactionalCollectionTest >>
+  testAPlanThatLendsGrantsTransactionLocally`, `SharedRegionTest >>
+  testLendingInsideATransactionGrantsTransactionLocally`. Unit tests in `fresh.rs`.
 
 **Verification**, on the merge with main 92b886f:
 - `scripts/check.sh` is green.

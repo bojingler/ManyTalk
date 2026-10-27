@@ -95,9 +95,9 @@ is Cargo's default):
   §2.2) and `hash`; nothing answers a numeric object ID (§2.1, §2.5). `ValueDescriptor` answers
   `version`. `ProcessLocal` has `default:`, `copying:` and `fresh:`, `DynamicBinding` `default:`
   (§6.3–6.4). `Kernel-Shared` has `SharedStorage`, `SharedReference`, `SharedStorageControl`,
-  `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`. `String
-  >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix checked a
-  word at a time, non-ASCII decoded — since WS-K2.
+  `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`.
+  `String >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix
+  checked a word at a time, non-ASCII decoded — since WS-K2.
 - *The two roots of `Object`* (a hand-over the owner added on 2026-10-23, verified on f448f22): spec
   §1 says "`Object` is abstract. Its only direct subclasses are `ValueObject` and `IdentityObject`.
   Ordinary subclass creation and reflective modification must preserve this division", and
@@ -4731,12 +4731,12 @@ step that cannot pass yet fails for a named reason. What landed, and where:
   `registry/cache`, `registry/src` and `git/`; `CARGO_TARGET_DIR` the clone's fresh `target/`;
   `MANYTALK_IMAGE` and `RUSTFLAGS` unset; the one `sh` block under `## Quickstart` line by line
   through `bash -c` in a process group of its own, 600 s for the build and 60 s for every other
-  line, every exit status 0; the serve line with `--port 0` and a pipe, one `code.source` (`Integer
-  >> +`) and one `eval.evaluate` (`3 + 4` → 7) over a standard-library WebSocket client (the
-  handshake's accept checked, masked frames, events skipped), a `stop` line and exit status 0, the
-  token never printed and its appearance in the server's later output a failure. `--warm` runs the
-  block in the checkout itself; `--fresh-cargo-home` is G.5's online alternative; `--keep` keeps the
-  scratch directory.
+  line, every exit status 0; the serve line with `--port 0` and a pipe, one `code.source`
+  (`Integer >> +`) and one `eval.evaluate` (`3 + 4` → 7) over a standard-library WebSocket client
+  (the handshake's accept checked, masked frames, events skipped), a `stop` line and exit status 0,
+  the token never printed and its appearance in the server's later output a failure. `--warm` runs
+  the block in the checkout itself; `--fresh-cargo-home` is G.5's online alternative; `--keep` keeps
+  the scratch directory.
 - **The legs (I).** F-34.3-187: `ConformanceTransactionExportTest >>
   testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists` (the row's second test; its M5 test
   stands): seven invalid schemas of a run-time exception class (a field that is no instance
@@ -5262,12 +5262,12 @@ What landed, and where:
   `#package`), a class with subclasses bound to their names refused (the properties name them), else
   `Smalltalk removeKey:` — which publishes `#classRemoved` —, the class retired by it. New requests:
   `classify:against:`, `classify:package:against:`, `versionOf:`, `classNamesInPackage:`;
-  `isRetired:` (C.5's rule as written: the class's name is not bound to it — WS-E8.3's `ToolSession
-  >> isRetiredClass:`); the class side's `classifiedProperties`, `parallelCompileThreshold`,
-  `protectedSelectors`, `policyChangeFrom:to:` and the reflective readers the classifier uses
-  (`kindOf:`, `shapeOfType:`, `fieldsOf:`, `schemaOf:`, `projectionOf:`, `declaredRulesOf:`,
-  `liveSubclassNamesOf:`, `hasSourcesOf:`, …). `classesInPackage:` counts the classes bound to their
-  names, so a package whose classes were removed or retired can be removed.
+  `isRetired:` (C.5's rule as written: the class's name is not bound to it — WS-E8.3's
+  `ToolSession >> isRetiredClass:`); the class side's `classifiedProperties`,
+  `parallelCompileThreshold`, `protectedSelectors`, `policyChangeFrom:to:` and the reflective
+  readers the classifier uses (`kindOf:`, `shapeOfType:`, `fieldsOf:`, `schemaOf:`, `projectionOf:`,
+  `declaredRulesOf:`, `liveSubclassNamesOf:`, `hasSourcesOf:`, …). `classesInPackage:` counts the
+  classes bound to their names, so a package whose classes were removed or retired can be removed.
 - **The classifier** (`classificationOf:package:comment:against:`, C.4's table row by row against
   the class's reflective state — the comparison B.4's headers leg makes): refused — a rename
   (`#name`), Object or an unbound name as the superclass (`#superclass`), a type no run-time class

@@ -330,8 +330,8 @@ first:
   or the actor whose turn did — holds its management capability (`control`): it registers
   subregions and ranges of the region's objects and lends them, and it alone inspects them. A
   region the session's task manages — it created it in this tab — shows its id, that it is never
-  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion
-  >> grants`), read through the management capability as an owned region's are read through its
+  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion >>
+  grants`), read through the management capability as an owned region's are read through its
   owner. A region the session only holds — another process created it and handed it over, through
   a global or a future's value — shows only what any holder may know: that it is a shared region
   managed elsewhere, without id, registrations or grants.
