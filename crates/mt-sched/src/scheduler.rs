@@ -895,6 +895,17 @@ pub struct Scheduler {
     awaiting: AtomicUsize,
     /// Parallel mode: the clear epoch (advanced by `clear_trace` and `install_script`).
     trace_epoch: AtomicU64,
+    /// Parallel mode: whether a pass trace is being recorded — since a host or a script asked
+    /// for one, at its first [`clear_trace`](Scheduler::clear_trace) or
+    /// [`install_script`](Scheduler::install_script) (ADR-021 E.4 d, slice WS-A11.2). Until then
+    /// a pass records its arrival only, and reads no clock: the merged trace orders passes by the
+    /// time each was recorded at, a clock read of about 17 ns at every unscripted checkpoint
+    /// (`#callbackStarted`, `#childCompleted`, `#childEstablished` per family member).
+    /// `manytalk test` clears the trace before every test, so every test's trace is recorded;
+    /// a session that never asks for one records none, as the trace it would answer is "the
+    /// names passed since the last script install (or clear)". Reference mode records its trace
+    /// always (it reads no clock).
+    trace_recording: AtomicBool,
     /// Parallel mode: one pass log per worker, and one more for threads that are not workers.
     pass_logs: Box<[Mutex<PassLog>]>,
     /// Parallel mode: every name met so far.
@@ -964,6 +975,7 @@ impl Scheduler {
             script_installed: AtomicBool::new(false),
             awaiting: AtomicUsize::new(0),
             trace_epoch: AtomicU64::new(1),
+            trace_recording: AtomicBool::new(false),
             pass_logs: Self::pass_logs_for(match mode {
                 Mode::Reference { .. } => 0,
                 Mode::Parallel { workers } => workers.max(1) as usize,
@@ -2561,26 +2573,35 @@ impl Scheduler {
     }
 
     /// Parallel mode: records that `name` was arrived at in the current clear epoch (for
-    /// `await:`) and, with `pass`, the pass in this worker's part of the trace.
+    /// `await:`) and, with `pass`, the pass in this worker's part of the trace while a trace is
+    /// being recorded ([`Scheduler::trace_recording`]).
     fn note_parallel(&self, name: &str, pass: bool) {
         let mut log = lock(self.pass_log());
         self.meet_name(&mut log, name);
         let (record, text) = log.last.as_ref().expect("met above");
         self.note_arrival(record);
-        let text = Arc::clone(text);
-        if pass {
-            if log.passes.len() >= TRACE_LIMIT {
-                log.passes.pop_front();
-            }
-            let at = self.origin.elapsed().as_nanos() as u64;
-            log.passes.push_back((at, text));
+        if pass && self.trace_recording.load(Ordering::Relaxed) {
+            let text = Arc::clone(text);
+            Self::push_pass(&mut log, self.origin.elapsed().as_nanos() as u64, text);
         }
+    }
+
+    /// Appends a pass recorded at `at` (ns since the scheduler's origin) to a worker's log, the
+    /// oldest dropped once the log holds [`TRACE_LIMIT`] passes.
+    fn push_pass(log: &mut PassLog, at: u64, text: Arc<str>) {
+        if log.passes.len() >= TRACE_LIMIT {
+            log.passes.pop_front();
+        }
+        log.passes.push_back((at, text));
     }
 
     /// Parallel mode's pass of an unscripted checkpoint without the checkpoint lock: records the
     /// arrival, then — when nobody awaits a checkpoint — the pass, and answers `true`; `false`
     /// when an awaiter must be woken under the lock (the caller takes the locked path, which
-    /// records the pass).
+    /// records the pass). The pass enters the trace — with the clock read the merged trace
+    /// orders it by — only while a trace is being recorded ([`Scheduler::trace_recording`];
+    /// ADR-021 E.4 d, slice WS-A11.2): otherwise the arrival is all that is recorded, and no
+    /// clock is read.
     fn pass_unscripted(&self, name: &str) -> bool {
         let mut log = lock(self.pass_log());
         self.meet_name(&mut log, name);
@@ -2589,13 +2610,17 @@ impl Scheduler {
         if self.awaiting.load(Ordering::SeqCst) > 0 {
             return false;
         }
-        let text = Arc::clone(text);
-        if log.passes.len() >= TRACE_LIMIT {
-            log.passes.pop_front();
+        if self.trace_recording.load(Ordering::Relaxed) {
+            let text = Arc::clone(text);
+            Self::push_pass(&mut log, self.origin.elapsed().as_nanos() as u64, text);
         }
-        let at = self.origin.elapsed().as_nanos() as u64;
-        log.passes.push_back((at, text));
         true
+    }
+
+    /// Whether the pass trace is being recorded (see [`Scheduler::trace_recording`]): always in
+    /// reference mode; in parallel mode once a host or a script asked for a trace.
+    pub fn records_trace(&self) -> bool {
+        self.is_reference() || self.trace_recording.load(Ordering::Relaxed)
     }
 
     /// `Checkpoint reach:`'s pass in parallel mode without a script (ADR-011 A.1: a no-op save
@@ -2899,6 +2924,8 @@ impl Scheduler {
             progress: script.into_progress(),
         });
         self.clear_parallel();
+        // A script's run is a trace being recorded (ADR-021 E.4 d).
+        self.trace_recording.store(true, Ordering::Relaxed);
         self.script_installed.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -2966,12 +2993,15 @@ impl Scheduler {
         }
     }
 
-    /// Forgets the pass trace and the arrivals (the host does this before every test).
+    /// Forgets the pass trace and the arrivals (the host does this before every test), and
+    /// records the trace from now on (ADR-021 E.4 d: in parallel mode a pass trace is recorded
+    /// once a host or a script asked for one, [`Scheduler::trace_recording`]).
     pub fn clear_trace(&self) {
         let mut state = lock(&self.checkpoints);
         state.trace.clear();
         state.arrived.clear();
         self.clear_parallel();
+        self.trace_recording.store(true, Ordering::Relaxed);
     }
 
     /// The names of the scripts completed and uninstalled since the last call (the host's
@@ -3782,6 +3812,42 @@ mod tests {
         assert_eq!(solo.reach(p[0], "unscripted", None, &ctx), Reach::Proceed);
         assert_eq!(*lock(&solo.rng), before);
         assert_eq!(solo.script_status().trace, vec!["unscripted"]);
+    }
+
+    #[test]
+    fn a_parallel_pass_enters_the_trace_once_a_trace_is_asked_for() {
+        // ADR-021 E.4 d (slice WS-A11.2): in parallel mode an unscripted checkpoint's pass records
+        // its arrival always — `await:` sees it — and enters the trace, with the clock read the
+        // merged trace orders it by, only once a host or a script asked for a trace: the host's
+        // `clear_trace` before every test, or an installed script. Reference mode records always.
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(0));
+        let ctx = FrameContext::none();
+        let waiter = Pid(sched.next_pid().unwrap());
+        assert!(!sched.records_trace());
+        assert!(sched.pass_if_unscripted("before"));
+        assert_eq!(sched.reach(waiter, "beforeToo", None, &ctx), Reach::Proceed);
+        assert!(sched.script_status().trace.is_empty(), "no trace asked for");
+        assert_eq!(
+            sched.await_checkpoint(waiter, "before"),
+            Reach::Proceed,
+            "the arrival is recorded all the same"
+        );
+        sched.clear_trace();
+        assert!(sched.records_trace());
+        assert!(sched.pass_if_unscripted("first"));
+        assert!(sched.pass_if_unscripted("second"));
+        assert_eq!(sched.script_status().trace, vec!["first", "second"]);
+        // A script asks for one as well.
+        let scripted = parallel(2);
+        scripted.enter_worker(WorkerId(0));
+        let script = ScheduleScript::new().sequence(&["x"]).validate().unwrap();
+        scripted.install_script("x", script).unwrap();
+        assert!(scripted.records_trace());
+        assert_eq!(scripted.uninstall_script(), Some(false));
+        assert!(scripted.pass_if_unscripted("after"));
+        assert_eq!(scripted.script_status().trace, vec!["after"]);
+        assert!(reference(1).records_trace());
     }
 
     #[test]

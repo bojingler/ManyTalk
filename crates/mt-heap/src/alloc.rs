@@ -28,8 +28,8 @@ use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, NESTED_CHUNK_WORDS, body_words,
-    chunk_words_for, header_words,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS,
+    body_words, chunk_words_for, header_words,
 };
 use crate::{Heap, Roots};
 
@@ -611,6 +611,16 @@ impl Heap {
         self.open_label(worker, label, NESTED_CHUNK_WORDS);
     }
 
+    /// Opens a family member's own label `label` on this worker (ADR-020 A.5, B.3–B.4, as
+    /// amended by ADR-021 E.4 d, slice WS-A11.2): as [`Heap::begin_nested_attempt`], but its
+    /// first chunk has [`MEMBER_CHUNK_WORDS`] (32) words — G.5's bodies allocate 26, where the
+    /// nested first chunk's 128 left 102 unused per member until the next collection —, doubling
+    /// at every refill as every label's does. A member's layers and its report label keep
+    /// [`NESTED_CHUNK_WORDS`].
+    pub fn begin_member_attempt(&mut self, worker: WorkerId, label: AttemptId) {
+        self.open_label(worker, label, MEMBER_CHUNK_WORDS);
+    }
+
     /// Pushes `label`'s allocation frame, whose first chunk takes `first_chunk_words`, and
     /// records the label open on this worker (debug builds: open nowhere else, ADR-020 A.5).
     fn open_label(&mut self, worker: WorkerId, label: AttemptId, first_chunk_words: usize) {
@@ -1083,16 +1093,17 @@ mod tests {
     #[test]
     fn a_nested_label_opens_with_a_small_first_chunk_doubling() {
         // ADR-020 A.5: a closed child's label's first chunk has NESTED_CHUNK_WORDS (128) words
-        // and each next one twice the last, up to the space's chunk size; an attempt's starts at
+        // and each next one twice the last, up to the space's chunk size; a family member's own
+        // label's MEMBER_CHUNK_WORDS (32; ADR-021 E.4 d, slice WS-A11.2); an attempt's starts at
         // ATTEMPT_CHUNK_WORDS (1 024). The newest object lies in the chunk its allocation opened
         // when it opened one, collector stress or not, so the sizes are read from those chunks.
         let mut h = heap(1);
         let mut roots = RootSet::new();
-        let sizes = |h: &mut Heap, roots: &mut RootSet, label, nested: bool| {
-            if nested {
-                h.begin_nested_attempt(W0, label);
-            } else {
-                h.begin_attempt(W0, label);
+        let sizes = |h: &mut Heap, roots: &mut RootSet, label, first: usize| {
+            match first {
+                NESTED_CHUNK_WORDS => h.begin_nested_attempt(W0, label),
+                MEMBER_CHUNK_WORDS => h.begin_member_attempt(W0, label),
+                _ => h.begin_attempt(W0, label),
             }
             let mut seen: Vec<(usize, usize)> = Vec::new();
             for _ in 0..600 {
@@ -1112,13 +1123,16 @@ mod tests {
             h.discard_attempt(label).unwrap();
             seen.into_iter().map(|(s, e)| e - s).collect::<Vec<_>>()
         };
-        let nested = sizes(&mut h, &mut roots, AttemptId(31), true);
+        let nested = sizes(&mut h, &mut roots, AttemptId(31), NESTED_CHUNK_WORDS);
         assert_eq!(nested[0], NESTED_CHUNK_WORDS);
         assert_eq!(nested[..4], [128, 256, 512, 1024]);
-        let outer = sizes(&mut h, &mut roots, AttemptId(32), false);
+        let member = sizes(&mut h, &mut roots, AttemptId(33), MEMBER_CHUNK_WORDS);
+        assert_eq!(member[0], MEMBER_CHUNK_WORDS);
+        assert_eq!(member[..4], [32, 64, 128, 256]);
+        let outer = sizes(&mut h, &mut roots, AttemptId(32), ATTEMPT_CHUNK_WORDS);
         assert_eq!(outer[0], ATTEMPT_CHUNK_WORDS);
         let cap = h.chunk_words();
-        for sizes in [&nested, &outer] {
+        for sizes in [&nested, &member, &outer] {
             assert!(
                 sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
                 "doubling up to the chunk size: {sizes:?}"
