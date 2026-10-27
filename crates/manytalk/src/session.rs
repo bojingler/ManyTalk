@@ -350,7 +350,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
                 IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
             )
         })?;
-    eprintln!(
+    errln!(
         "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
         corpus.display()
@@ -362,7 +362,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     let plan = plan_corpus(&corpus, &options).map_err(|e| e.to_string())?;
     if !plan.is_ok() {
         for error in &plan.errors {
-            eprintln!("{error}");
+            errln!("{error}");
         }
         return Err("the corpus does not compile; no image built".to_string());
     }
@@ -373,7 +373,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     crate::build::build(&plan, &options, true, &path)?;
-    eprintln!(
+    errln!(
         "manytalk {command}: built {} from {}/",
         path.display(),
         corpus.display()
@@ -546,7 +546,7 @@ impl Session {
     /// uninitialised (`run`/`test` never initialise anything, ADR-009).
     pub fn warn_if_pre_boot(&self, command: &str) {
         if !self.booted {
-            eprintln!(
+            errln!(
                 "manytalk {command}: warning: the image is pre-boot (built without the boot phase); global services such as Transcript are uninitialised"
             );
         }
@@ -793,7 +793,7 @@ impl Session {
         printed.unwrap_or_else(|| {
             if let Some(report) = self.reports.last.borrow().as_deref() {
                 let first = report.lines().next().unwrap_or(report);
-                eprintln!("manytalk: printString failed ({first}); showing the class instead");
+                errln!("manytalk: printString failed ({first}); showing the class instead");
             }
             self.describe(value)
         })

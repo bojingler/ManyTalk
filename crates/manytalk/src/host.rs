@@ -83,7 +83,8 @@
 //! to its subscribers itself — the browser sessions' `SharedQueue`s —, so Rust never routes
 //! transcript text to a connection (ADR-008 "Rust serves bytes only"); M2's take buffer and its
 //! `transcriptTake` primitive are retired. `transcript_write` feeds two sinks: standard output
-//! when `echo` is set (`manytalk run`), and [`ReportSink::transcript`] unless
+//! when `echo` is set (`manytalk run`; a reader that went away ends the command quietly, slice
+//! WS-K7's [`crate::output`]), and [`ReportSink::transcript`] unless
 //! [`HostSettings::discard_transcript`] is set (`manytalk test` prints it after the run; `manytalk
 //! serve` keeps nothing). The commands drain the service before they read the device
 //! (`Session::drain_transcript`).
@@ -563,15 +564,19 @@ impl Host for CliHost {
                     text.push(*byte);
                 }
             }
+            // A reader of standard output that went away ends the command quietly (slice WS-K7,
+            // `crate::output`), as the result's line would; any other failure is ignored, as
+            // before.
             let mut out = std::io::stdout().lock();
-            let _ = out.write_all(&text);
-            let _ = out.flush();
+            let written = out.write_all(&text).and_then(|()| out.flush());
+            drop(out);
+            let _ = crate::output::ending_on_broken_pipe(written);
         }
     }
 
     fn transcript_flush(&mut self) {
         if self.echo {
-            let _ = std::io::stdout().flush();
+            let _ = crate::output::ending_on_broken_pipe(std::io::stdout().flush());
         }
     }
 
@@ -587,7 +592,7 @@ impl Host for CliHost {
         if self.settings.report_to_transcript.get() {
             self.reports.pending.borrow_mut().push(report);
         } else {
-            eprintln!("{report}");
+            errln!("{report}");
         }
     }
 

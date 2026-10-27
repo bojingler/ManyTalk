@@ -39,7 +39,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
     let image = match ensure_image(args.image.as_deref(), "run") {
         Ok(image) => image,
         Err(message) => {
-            eprintln!("manytalk run: {message}");
+            errln!("manytalk run: {message}");
             return ExitCode::from(1);
         }
     };
@@ -51,7 +51,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
     let mut session = match Session::open_with(&image, true, &options) {
         Ok(session) => session,
         Err(message) => {
-            eprintln!("manytalk run: {message}");
+            errln!("manytalk run: {message}");
             return ExitCode::from(1);
         }
     };
@@ -59,14 +59,14 @@ pub fn run(args: &RunArgs) -> ExitCode {
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {
         for warning in session.doit_warnings(source) {
-            eprintln!("warning: {warning}");
+            errln!("warning: {warning}");
         }
     }
     let method = match &args.eval {
         Some(source) => match session.compile(source) {
             Ok(method) => method,
             Err(error) => {
-                eprintln!("manytalk run: {error}");
+                errln!("manytalk run: {error}");
                 return ExitCode::from(1);
             }
         },
@@ -75,7 +75,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
                 .heap
                 .slot(session.heap.image_root(), special_objects::ENTRY_POINT);
             if !entry.is_reference() || entry == nil {
-                println!(
+                outln!(
                     "{}: the image has no entry point; use --eval <expression>",
                     image.display()
                 );
@@ -87,7 +87,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
     let pid = match session.spawn_eval(method) {
         Ok(pid) => pid,
         Err(error) => {
-            eprintln!("manytalk run: {error}");
+            errln!("manytalk run: {error}");
             return ExitCode::from(1);
         }
     };
@@ -101,37 +101,37 @@ pub fn run(args: &RunArgs) -> ExitCode {
     session.drain_transcript(None);
     let code = match outcome {
         Outcome::Step(Step::Done(_)) => {
-            println!("{}", printed.unwrap_or_default());
+            outln!("{}", printed.unwrap_or_default());
             ExitCode::SUCCESS
         }
         Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
             if !session.reports.reported.get() {
-                eprintln!("{}", session.describe_exception(pid, exception));
+                errln!("{}", session.describe_exception(pid, exception));
             }
             ExitCode::from(1)
         }
         Outcome::Step(Step::Terminated(Termination::Cancelled)) => {
-            eprintln!("manytalk run: the process was cancelled");
+            errln!("manytalk run: the process was cancelled");
             ExitCode::from(1)
         }
         Outcome::Step(Step::Error(error)) => {
-            eprintln!("manytalk run: fatal interpreter error: {error}");
+            errln!("manytalk run: fatal interpreter error: {error}");
             ExitCode::from(1)
         }
         Outcome::Looped => {
-            eprintln!("manytalk run: step budget exhausted; the expression does not finish");
+            errln!("manytalk run: step budget exhausted; the expression does not finish");
             ExitCode::from(1)
         }
         Outcome::Deadlock(report) => {
             if args.runtime.is_parallel() {
-                eprintln!("manytalk run: {report} (parallel)");
+                errln!("manytalk run: {report} (parallel)");
             } else {
-                eprintln!("manytalk run: {report} (seed {})", args.runtime.seed);
+                errln!("manytalk run: {report} (seed {})", args.runtime.seed);
             }
             ExitCode::from(1)
         }
         Outcome::Timeout => {
-            eprintln!("manytalk run: timeout");
+            errln!("manytalk run: timeout");
             ExitCode::from(1)
         }
         Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {

@@ -241,7 +241,7 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     if let Some(before) = watched {
         let after = session.interp.ledger.counts();
         if after.endpoints > before {
-            eprintln!(
+            errln!(
                 "ledger watch: {} [seed {seed}] left {} endpoint record(s) live (pending {}, ready {}, abandoned {})",
                 test.name,
                 after.endpoints - before,
@@ -602,20 +602,20 @@ fn results_json(
 /// Runs the command.
 pub fn run(args: &TestArgs) -> ExitCode {
     if args.coverage && args.output.is_none() {
-        eprintln!("manytalk test: --coverage needs -o <results.json>");
+        errln!("manytalk test: --coverage needs -o <results.json>");
         return ExitCode::from(2);
     }
     let image = match ensure_image(args.image.as_deref(), "test") {
         Ok(image) => image,
         Err(message) => {
-            eprintln!("manytalk test: {message}");
+            errln!("manytalk test: {message}");
             return ExitCode::from(1);
         }
     };
     let mut session = match Session::open_with(&image, false, &args.runtime) {
         Ok(session) => session,
         Err(message) => {
-            eprintln!("manytalk test: {message}");
+            errln!("manytalk test: {message}");
             return ExitCode::from(1);
         }
     };
@@ -631,7 +631,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
         })
         .collect();
     if tests.is_empty() {
-        eprintln!("manytalk test: no test matches");
+        errln!("manytalk test: no test matches");
         return ExitCode::from(1);
     }
     let seeds: Vec<u64> = args.runtime.seed_range().collect();
@@ -658,11 +658,11 @@ pub fn run(args: &TestArgs) -> ExitCode {
         match result.status {
             Status::Passed => {
                 passed += 1;
-                println!("{} ... ok{seeds_note}", test.name);
+                outln!("{} ... ok{seeds_note}", test.name);
             }
             Status::Skipped => {
                 skipped += 1;
-                println!(
+                outln!(
                     "{} ... skipped: {}",
                     test.name,
                     result.message.lines().next().unwrap_or("")
@@ -670,7 +670,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             }
             Status::Failed => {
                 failed += 1;
-                println!(
+                outln!(
                     "{} ... FAIL: {}",
                     test.name,
                     result.message.lines().next().unwrap_or("")
@@ -678,7 +678,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             }
             Status::Error => {
                 errors += 1;
-                println!(
+                outln!(
                     "{} ... ERROR: {}",
                     test.name,
                     result.message.lines().next().unwrap_or("")
@@ -695,8 +695,8 @@ pub fn run(args: &TestArgs) -> ExitCode {
     );
     let transcript = session.reports.transcript.borrow();
     if !transcript.is_empty() {
-        println!("transcript:");
-        println!("{}", String::from_utf8_lossy(&transcript).trim_end());
+        outln!("transcript:");
+        outln!("{}", String::from_utf8_lossy(&transcript).trim_end());
     }
     drop(transcript);
     // The default pool's workers, and a secondary pool's apart (`--secondary-pool N` adds
@@ -714,7 +714,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
         (false, Some((a, b))) => format!(", seeds {a}..{b}"),
         (false, None) => format!(", seed {}", args.runtime.seed),
     };
-    println!(
+    outln!(
         "{} tests: {passed} passed, {failed} failed, {errors} errors, {skipped} skipped ({:.3} s{seeds_summary})",
         tests.len(),
         clock.elapsed().as_secs_f64()
@@ -734,14 +734,14 @@ pub fn run(args: &TestArgs) -> ExitCode {
             && !parent.as_os_str().is_empty()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            eprintln!("manytalk test: cannot create {}: {error}", parent.display());
+            errln!("manytalk test: cannot create {}: {error}", parent.display());
             return ExitCode::from(1);
         }
         if let Err(error) = std::fs::write(output, json) {
-            eprintln!("manytalk test: cannot write {}: {error}", output.display());
+            errln!("manytalk test: cannot write {}: {error}", output.display());
             return ExitCode::from(1);
         }
-        println!("results written to {}", output.display());
+        outln!("results written to {}", output.display());
     }
     if failed + errors == 0 {
         ExitCode::SUCCESS

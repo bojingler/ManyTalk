@@ -253,14 +253,14 @@ fn watch_stdin() -> Arc<AtomicBool> {
                     Ok(_) if is_stop_line(&line) => break,
                     Ok(_) if line.trim().is_empty() => {}
                     Ok(_) => {
-                        eprintln!("manytalk serve: type stop (or end the input) to stop the server")
+                        errln!("manytalk serve: type stop (or end the input) to stop the server")
                     }
                 }
             }
             set.store(true, Ordering::Release);
         });
     if spawned.is_err() {
-        eprintln!("manytalk serve: cannot watch standard input; press Ctrl-C to stop");
+        errln!("manytalk serve: cannot watch standard input; press Ctrl-C to stop");
     }
     flag
 }
@@ -354,8 +354,8 @@ fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
     match spawned {
         Ok(pid) => deliveries.push(pid),
         Err(error) => {
-            eprint!("{text}");
-            eprintln!("manytalk serve: the report above could not reach the Transcript ({error})");
+            err!("{text}");
+            errln!("manytalk serve: the report above could not reach the Transcript ({error})");
         }
     }
 }
@@ -365,7 +365,7 @@ fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
 fn flush_reports(session: &Session) {
     session.settings.report_to_transcript.set(false);
     if let Some(text) = session.reports.pending.borrow_mut().take() {
-        eprint!("{text}");
+        err!("{text}");
     }
 }
 
@@ -374,7 +374,7 @@ pub fn run(args: &ServeArgs) -> ExitCode {
     match serve(args) {
         Ok(code) => code,
         Err(message) => {
-            eprintln!("manytalk serve: {message}");
+            errln!("manytalk serve: {message}");
             ExitCode::from(1)
         }
     }
@@ -441,10 +441,14 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
 
     let stdin = stdin_kind();
     {
+        // A reader of standard output that went away ends the server quietly (slice WS-K7,
+        // `crate::output`); any other failure is the start's error, as before.
         let mut out = std::io::stdout().lock();
-        writeln!(out, "serving {url}").map_err(|error| error.to_string())?;
-        writeln!(out, "{}", stdin.hint()).map_err(|error| error.to_string())?;
-        out.flush().map_err(|error| error.to_string())?;
+        let written = writeln!(out, "serving {url}")
+            .and_then(|()| writeln!(out, "{}", stdin.hint()))
+            .and_then(|()| out.flush());
+        drop(out);
+        crate::output::ending_on_broken_pipe(written).map_err(|error| error.to_string())?;
     }
     // `--open` (ADR-021 G.4; off by default): launch the default browser on the printed URL, after
     // the `serving …` line so the token is on standard output first. The URL carries the token and
@@ -454,7 +458,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     if should_open(args)
         && let Err(error) = open_in_browser(&url)
     {
-        eprintln!(
+        errln!(
             "manytalk serve: could not open the browser ({error}); open the URL above yourself"
         );
     }
@@ -524,19 +528,19 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
                 .run_all_until(None, Some(Instant::now() + GRACE));
             session.drain_transcript(Some(Instant::now() + GRACE));
             flush_reports(&session);
-            eprintln!("manytalk serve: stopped");
+            errln!("manytalk serve: stopped");
             ExitCode::SUCCESS
         }
         Ended::Broken => {
             flush_reports(&session);
-            eprintln!(
+            errln!(
                 "manytalk serve: the listener actor stopped serving (its serving chain ended)"
             );
             ExitCode::from(1)
         }
         Ended::Failed(report) => {
             flush_reports(&session);
-            eprintln!("manytalk serve: {report}");
+            errln!("manytalk serve: {report}");
             ExitCode::from(1)
         }
     };
