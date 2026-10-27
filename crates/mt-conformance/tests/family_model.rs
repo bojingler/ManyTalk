@@ -83,18 +83,6 @@
 //! An external access to a location a family's grant covers waits for its return (I.4); the
 //! other transaction waits in place, where the record has it retry and wait.
 //!
-//! **A run of establishments** (slice WS-A11.4; ADR-020 D.4 as amended) is a sequence of this
-//! model's `MemberEstablish` steps, not a step of its own. The runtime's holder establishes each
-//! of the frontier's complete successes with that position's own steps in their order — validated
-//! against D after its predecessors, merged into D and R_est, then published: its ledger state,
-//! its slot and the frontier past it, one position at a time —, and leaves to the run's end only
-//! what this model does not have: the relabels of heap labels, the driver request, the passes
-//! and the contributions' drops. The next running candidate's turn flag is set there too; the
-//! turn flags the establishments one by one would have set inside a run are none, since every
-//! position inside it has handed in. So the frontier never moves by more than one position, the
-//! turn flags are the ones `MemberSetTurn` sets, and the owner's wakes are the model's
-//! `ReleaseWaking` after the run's last establishment.
-//!
 //! # The properties
 //!
 //! In every reachable state, by stateright's breadth-first search:

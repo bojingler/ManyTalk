@@ -726,40 +726,6 @@ impl Heap {
         Ok(n)
     }
 
-    /// [`Heap::commit_attempt`] for several labels at once (ADR-020 D.4 as amended by ADR-021,
-    /// slice WS-A11.4: a run of establishments relabels its members' chunks together): every
-    /// label of `attempts` relabelled into `into`, in order, under **one** take of the open
-    /// labels' lock — none may be open on any worker, or nothing is relabelled and the first open
-    /// one's worker is answered — and **one** take of the chunk table's lock, where one call per
-    /// label takes each once per label. The labels' chunks and lists end as the calls one by one
-    /// would leave them (each label's list merged into `into`'s in turn), and this worker's
-    /// relabel stamp advances once when any chunk moved: a record of `into` reads its ranges
-    /// again before its next test either way (ADR-020 C.6). Allocation as one call's: into a
-    /// parent label the parent's list may grow. Answers the chunks relabelled.
-    pub fn commit_attempts(
-        &mut self,
-        attempts: &[AttemptId],
-        into: Option<AttemptId>,
-    ) -> Result<usize, AttemptError> {
-        {
-            let open = mt_core::sync::lock(&self.shared.open_attempts);
-            if let Some(w) = attempts.iter().find_map(|a| open.get(a).copied()) {
-                return Err(AttemptError::StillOpen(w));
-            }
-        }
-        let n = {
-            let mut table = mt_core::sync::lock(&self.shared.chunks);
-            attempts
-                .iter()
-                .map(|&attempt| table.relabel(attempt, into))
-                .sum()
-        };
-        if n > 0 {
-            self.state.attempt_changes += 1;
-        }
-        Ok(n)
-    }
-
     /// Marks every chunk of `attempt` discarded: the next collection drops their objects and
     /// clears any reference to them to `nil`. Legal only once the attempt is closed on every
     /// worker (affected execution has parked, §29). Returns the number of chunks discarded.
@@ -1099,77 +1065,6 @@ mod tests {
         h.end_attempt(W0, parent).unwrap();
         h.discard_attempt(parent).unwrap();
         check(&h, &[parent, child], "after the discard");
-    }
-
-    #[test]
-    fn a_run_of_labels_relabels_as_one_label_after_another() {
-        // ADR-020 D.4 as amended (slice WS-A11.4): `commit_attempts` over a run of members' labels
-        // leaves the chunks and the lists as one `commit_attempt` per label in turn — on twin heaps
-        // driven alike, the parent's list holds the same positions in the same order, and every
-        // list agrees with its table —, advances the worker's stamp once where the calls one by one
-        // advance it per label, and refuses the whole run, relabelling nothing, while one of its
-        // labels is open.
-        let parent = AttemptId(41);
-        let children = [AttemptId(42), AttemptId(43), AttemptId(44), AttemptId(45)];
-        let mut labels = vec![parent];
-        labels.extend(children);
-        let build = || {
-            let mut h = heap(1);
-            let mut roots = RootSet::new();
-            // The members take turns with the parent, as a window's members leave their chunks.
-            for turn in 0..24 {
-                let label = labels[(turn * 3 + turn / 4) % labels.len()];
-                h.begin_member_attempt(W0, label);
-                for _ in 0..(1 + turn % 3) {
-                    alloc(&mut h, &mut roots, 9 + turn);
-                }
-                h.end_attempt(W0, label).unwrap();
-                alloc(&mut h, &mut roots, 1);
-            }
-            (h, roots)
-        };
-        let (mut one, _roots_one) = build();
-        let (mut run, _roots_run) = build();
-        let positions =
-            |h: &Heap, label: AttemptId| h.shared.chunks.lock().unwrap().label(label).to_vec();
-        for &label in &labels {
-            assert_eq!(positions(&one, label), positions(&run, label), "alike");
-        }
-        let (stamp_one, stamp_run) = (one.state.attempt_changes, run.state.attempt_changes);
-        let moved: usize = children
-            .iter()
-            .map(|&child| one.commit_attempt(child, Some(parent)).unwrap())
-            .sum();
-        assert_eq!(run.commit_attempts(&children, Some(parent)), Ok(moved));
-        assert!(moved >= children.len(), "every child had chunks");
-        assert_eq!(positions(&one, parent), positions(&run, parent));
-        check(&one, &labels, "one label after another");
-        check(&run, &labels, "the run");
-        assert_eq!(one.state.attempt_changes, stamp_one + children.len() as u64);
-        assert_eq!(run.state.attempt_changes, stamp_run + 1, "the stamp advances once");
-        // An open label refuses the run before anything moves.
-        let (late, open) = (AttemptId(46), AttemptId(47));
-        let mut kept = RootSet::new();
-        for label in [late, open] {
-            run.begin_member_attempt(W0, label);
-            alloc(&mut run, &mut kept, 3);
-            if label == late {
-                run.end_attempt(W0, label).unwrap();
-            }
-        }
-        let before = positions(&run, parent);
-        assert_eq!(
-            run.commit_attempts(&[late, open], Some(parent)),
-            Err(AttemptError::StillOpen(W0))
-        );
-        assert_eq!(positions(&run, parent), before, "nothing relabelled");
-        assert!(!positions(&run, late).is_empty(), "the closed label keeps its chunks");
-        run.end_attempt(W0, open).unwrap();
-        assert_eq!(run.commit_attempts(&[], Some(parent)), Ok(0), "an empty run");
-        let stamp = run.state.attempt_changes;
-        assert!(run.commit_attempts(&[late, open], None).unwrap() >= 2);
-        assert_eq!(run.state.attempt_changes, stamp + 1);
-        check(&run, &[parent, late, open], "into committed state");
     }
 
     #[test]
