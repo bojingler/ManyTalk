@@ -1,20 +1,28 @@
 # Getting started
 
-This walkthrough takes you from a checkout to evaluating ManyTalk code in a freshly built image
-and in the browser. It reflects the state after "first light" (2026-10-17); facilities that are
-not yet available are listed at the end.
+This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
+code in a freshly built image, in the browser, and to changing the image's classes and methods from
+the browser. It describes ManyTalk 0.1 (version `0.1.0`, milestone M7); what 0.1 leaves out is
+listed at the end.
 
 ## 1. Prerequisites
 
 - macOS on Apple Silicon (the first target); the code is portable Rust.
-- Rust on the stable channel (`rust-toolchain.toml` pins it; `rustup` installs it).
+- Rust on the stable channel (`rust-toolchain.toml` names it; `rustup` installs it).
 - Python 3 for the conformance tools.
 
 ```sh
 git clone <this repository> ManyTalk && cd ManyTalk
 cargo build --release
-scripts/check.sh            # every gate: rustfmt, build, tests, clippy, rustdoc, matrix, tool tests
+scripts/check.sh            # every gate: rustfmt, build, tests, clippy, rustdoc, lint, matrix, links, tool tests
 ```
+
+The release archive is the other way in: `manytalk-0.1.0-macos-arm64.tar.gz` holds the `manytalk`
+binary, a `kernel.mtimage` built from the `corpus/` it also holds, and these documents — nothing to
+build. Check its digest and unpack it as the README's section
+[The release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
+`target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
+next to itself (section 3).
 
 ## 2. Build the kernel image
 
@@ -29,12 +37,22 @@ into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileg
 process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
 class-side state and global bindings, ADR-014), runs the work the boot left — the first turns
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
-to `build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
-byte-identical.
+to `build/kernel.mtimage` (about 11 MB with the method sources, in about a quarter of a second).
+Two builds of the same sources are byte-identical.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
 target/release/manytalk verify corpus build/kernel.mtimage # fails if the sources no longer match the image
+```
+
+`verify` compares the corpus's content hash and the format versions with the image's header. With
+`--fixpoint` it then runs the bootstrap fixpoint (ADR-021 B.4): the image's own compiler,
+`Kernel-Compiler`, recompiles every method of the image from its source and compares the result
+with the method `build` installed, byte for byte — the proof that the compiler in the image and
+the Rust compiler that built it agree:
+
+```sh
+target/release/manytalk verify corpus build/kernel.mtimage --fixpoint --parallel   # "fixpoint: … 0 differences", under a minute
 ```
 
 ## 3. Evaluate expressions
@@ -55,7 +73,7 @@ $ target/release/manytalk run --eval '3 / 4'
 (3/4)
 $ target/release/manytalk run --eval '1.5 + 1'
 2.5
-$ target/release/manytalk run --eval '| n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n'
+$ target/release/manytalk run --eval '| var n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n'
 55
 $ target/release/manytalk run --eval "Transcript show: 'hi'; cr. 42"
 hi
@@ -70,9 +88,12 @@ one-way message, and its turns write it to the terminal — asynchronously, but 
 sender. `run` waits for the service before it prints the result, so the output above always
 comes first; code that must know its output was written sends `Transcript flush`, which answers
 once everything written before it is out (`manytalk test` waits the same way after every test).
-The value class declared in the last example exists only in that process's image copy:
-declarations at run time are the §28.6 new-version route, declarations in Tonel headers the
-ordinary one.
+The value class declared in the last example is answered, not bound to a name, and exists only in
+that run's image: `ValueClass named:…` is the §28.6 route for a new version of a value class,
+while a class of any kind is defined into a package of the running image through `PackageManager`,
+as the browser does it (section 7), and into the sources by its Tonel header (section 4). The
+`n` of the sum is declared `var` because a block assigns it: a plain temporary is bound once
+(ADR-012, section 4).
 
 An unhandled exception prints a safe report (class, signal context, the sending methods) to
 stderr and exits with status 1:
@@ -86,8 +107,12 @@ Unhandled MessageNotUnderstood
 ```
 
 Compile errors (syntax, undeclared variables, the ManyTalk policy rules such as a statement after
-`^`) are reported with line and column before anything runs. If `build/kernel.mtimage` does not
-exist, `run` builds it from `corpus/` first and says so.
+`^`) are reported with line and column before anything runs. `run`, `test` and `serve` find their
+image in this order: `--image`, else `$MANYTALK_IMAGE` (a value naming no file is an error), else
+`build/kernel.mtimage` in the working directory, else `kernel.mtimage` next to the executable —
+the release archive's layout; when there is none, they build `build/kernel.mtimage` from `corpus/`
+in the working directory, else from the `corpus/` next to the executable, and say so on standard
+error.
 
 ## 4. Change the corpus
 
@@ -97,11 +122,15 @@ Value classes declare `#kind : #value` with `#fields` and `#equalityKey`; see `c
 for the conventions and ADR-004 for the reasons.
 
 ```sh
-$EDITOR corpus/Kernel-Numbers/Integer.class.st
+$EDITOR corpus/Kernel-Numbers/Integer.class.st   # say, add a method isPrime
 cargo test -p mt-boot --test corpus          # the whole corpus must read and compile
+target/release/manytalk lint corpus          # capture plans, boundary captures, class and package comments
 target/release/manytalk build corpus -o build/kernel.mtimage
 target/release/manytalk run --eval '7 isPrime'
 ```
+
+The browser makes the same changes in the running image and, given the directory, writes them back
+to these files (section 7).
 
 Primitives are symbolic `<primitive: #name>` pragmas documented in `corpus/PRIMITIVES.md`; the
 image inspector lists which ones this binary implements.
@@ -131,10 +160,11 @@ CapturePlan build: [ :plan | plan snapshot: #total ].   "the cascade form"
 ```
 
 The plan is inert data; futures, tasks, generators and safe callables take snapshot entries only
-(borrow and allocation requests are for the structured operations of M4, section 8). `manytalk lint corpus`
-lists plan entries that are redundant (an immutable binding, or an empty plan: write `future`) or
-unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
-specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
+(borrow and allocation requests are for the structured operations of M4, section 9).
+`manytalk lint corpus` lists plan entries that are redundant (an immutable binding, or an empty
+plan: write `future`) or unknown to the block, and `--fix` also rewrites the keyword-per-facet
+selectors of the specification's examples (`futureSnapshotting: #(total)` →
+`futureUnder: #(total)`).
 
 **Work over a receiver.** The first thing a Smalltalk programmer types, `[ self compute ] future`,
 fails for nearly every receiver: lexical `self` is an immutable binding with no boundary
@@ -172,30 +202,65 @@ by the runtime's admission capacity (Foundation §15.10). Transferring
 owned inputs into an independent future needs an input-transfer facility (§6.8.7) that ManyTalk
 does not have yet.
 
-Class-side state is constants (ADR-014). A class variable (`#classVars : [ 'Limit' ]`) or a
-class-side instance variable (`#classInstVars`) is bound by the class-side `initialize`, which the
-boot phase runs, and sealed afterwards: an assignment anywhere else — a method, a doit,
-`classVarNamed:put:` — fails with `ImmutableError`, so there is no lazy initialisation. Declare
-`'var Hits'` for a variable that must change at run time (its stores accept shareable values
-only) and name its writer in the class comment. Every global binding is sealed too:
-`Smalltalk at: #Name put: value` is the one way to rebind a name. `manytalk convert` marks the
-class-side variables that classic code assigns outside `initialize`.
+Class-side state is constant by default (ADR-014): a class variable (`#classVars : [ 'Limit' ]`)
+or a class-side instance variable (`#classInstVars`) is bound by the class-side `initialize`, which
+the boot phase runs, and sealed afterwards: an assignment anywhere else — a method, a doit,
+`classVarNamed:put:` — fails with `ImmutableError`, so there is no lazy initialisation. Every
+global binding is sealed too: `Smalltalk at: #Name put: value` is the one way to rebind a name.
+State that changes, or differs per process, takes another of the forms of §4.9.1. In standard
+Smalltalk each is a constant holding a facility, bound in `initialize` and used through the
+facility's `value` and `value:`; a header may declare it instead with a form word before the name,
+and the plain name becomes the shortcut for that protocol — a read compiles to `value`, a store to
+`value:`, the same bytecode as the standard form (ADR-021 F.1) —, while the facility is bound by a
+class-side method generated from the header, `initializeDeclaredBindings`, which the browser shows
+as derived:
+
+| Form | Standard Smalltalk: bound in the class-side `initialize` | The shortcut: declared in the header, the plain name in methods |
+|---|---|---|
+| once | `Version := WriteOnce rule: [ StagedConformance current version ] asSafeCallable`; read `Version value` | `#classVars : [ 'once Version := [ StagedConformance current version ]' ]`; read `Version` |
+| local | `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`; `Cache value at: #answer put: 42` | `'local Cache := [ Dictionary new ]'`; `Cache at: #answer put: 42` |
+| dynamic | `Current := DynamicBinding default: nil`; read `Current value` | `'dynamic Current := nil'`; read `Current` |
+| var | the classic class variable, a mutable cell (every plain one under a package's `#classVariables : #classic`) | `'var Hits'`; `Hits := Hits + 1` |
+
+- `once Version := [ … ]` is computed by its first reader, in the reading process, then fixed
+  (`WriteOnce rule:`); a later store fails with `ImmutableError`. The rule must answer shareable
+  data — a value, a String, a number: an identity object the reading process makes cannot be
+  stored into the shared cell (`BoundaryViolation`), so a rule `[ self new ]` suits a value class
+  only.
+- `var Hits` is a shared cell with a named writer (name it in the class comment); its stores accept
+  shareable values only, and a compound update such as `Hits := Hits + 1` is atomic only inside
+  `Transaction atomic:`.
+- `local Cache := [ Dictionary new ]` keeps one value per process (`ProcessLocal fresh:`): each
+  process that reads it first gets a Dictionary of its own; `local Count` without a rule starts at
+  `nil`.
+- `dynamic Current := nil` passes context to the work a process starts: `Current value: x during:
+  [ … ]` binds it for the extent of the block, children included, and a store `Current := x` is a
+  compile error.
+
+State with several writers or with effects belongs in a service, an actor reached through a sealed
+reference; a cache that several processes fill is a `SharedCache`. A class defined at run time —
+in the browser, section 7 — gets these forms from its header, so its class-side `initialize` stores
+only shareable data. `manytalk inspect corpus` lists the forms a corpus declares, and `manytalk
+convert` marks the class-side variables that classic code assigns outside `initialize`
+([the compatibility plan](compatibility-plan.md), row 32).
 
 ## 5. Run the tests
 
 The conformance suite lives in the image: every `TestCase` subclass of the corpus. `manytalk test`
 runs each `test*` method in a fresh logical process and reports it; `--filter` selects by
-substring of `Package.Class>>selector`:
+substring of `Package.Class>>selector`, and a test runs when it matches any of the filters given:
 
 ```sh
-$ target/release/manytalk test --filter Example
+$ target/release/manytalk test --filter Example07 --filter Example10
 Examples-ProgrammingModel.Example07ValueVersions>>testValueVersionWorkflow ... ok
 Examples-ProgrammingModel.Example10InvocationPrivateCells>>testIndependentInvocationPrivateCells ... ok
-2 tests: 2 passed, 0 failed, 0 errors (0.001 s)
+2 tests: 2 passed, 0 failed, 0 errors, 0 skipped (0.003 s, seed 1)
 ```
 
+`--parallel` runs the same tests under the parallel executor, `--seeds 1..100` once per seed.
 `--coverage -o build/results.json` writes the results file that flips the rows of the conformance
-matrix (see [conformance.md](conformance.md)); the whole suite takes about a minute:
+matrix (see [conformance.md](conformance.md)); the whole suite — about 1600 tests, those that need
+a build with the cargo feature `fault-injection` skipped — takes about half a minute:
 
 ```sh
 target/release/manytalk test --coverage -o build/results.json
@@ -217,27 +282,43 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
-Open that URL in Safari or Chrome. The main menu at the top has four items; the **Browser**
-is selected when the page opens. It is a view-only system browser of the live image: pick a
-package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows the class
-definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
-selector (`+`), and the pane shows the method source with its category, primitive and pragmas.
-The **Instance** / **Class** switch above the protocols shows the class side. Everything is read
-from the image, so what you see is what `manytalk build` compiled from `corpus/` (and
-`manytalk verify` proves the two agree); editing arrives with milestone M7.
+Open that URL in Safari or Chrome — or start the server with `--open`, which hands it to the
+default browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`).
+The main menu at the top has six items — **Browser**, **Workspace**, **Transcript**,
+**Processes**, **Regions** and **Inspector** —, and the Browser is selected when the page opens.
+It is the system browser of the live image: pick a package (say `Kernel-Numbers`), then a class
+(`Integer`) — the pane below shows the class definition as a Tonel header and the class comment —
+then a protocol (`arithmetic`) and a selector (`+`), and the pane shows the method source with its
+category, primitive and pragmas. The **Instance** / **Class** switch above the protocols shows the
+class side. Everything is read from the image, so what you see is what `manytalk build` compiled
+from `corpus/` (and `manytalk verify` proves the two agree) — until you change it: the pane is an
+editor (section 7).
 
 The **Workspace** item shows the workspace next to the transcript: the workspace evaluates the
 selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it**
-(Ctrl/Cmd-P) inserts it after the selection. The transcript shows what the image writes to
-`Transcript`: evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript
-pane while `7` appears in the workspace. The **Transcript** item shows the same transcript full
-width. The selected item is remembered per browser tab; the menu is keyboard operable (Tab to
-it, Left/Right to switch). Without the token the page answers `403`; `--port 0` picks a free
-port; `--assets-dir web/` serves the page from the working copy while you edit it. The
-**Processes** item shows the task serving your tab (every tab has one, so a long evaluation
-holds up its own tab only) and, labelled as diagnostics, the scheduler's processes, the actors
-with their wait chains — a request cycle between actors is highlighted — and the admission
-ledger's counts. [web-tools.md](web-tools.md) has the protocol, the security headers and the
+(Ctrl/Cmd-P) inserts it after the selection, and **Inspect it** (Ctrl/Cmd-I) opens it in the
+Inspector. A failed evaluation lists its logical stack under the status line — the class and
+selector of each activation of your evaluation, `[] in` for a block —, which is where a debugger
+would be: 0.1 has none (section 11). The transcript shows what the image writes to `Transcript`:
+evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7`
+appears in the workspace; under `serve` it also shows the report of an error a callback did not
+handle. The **Transcript** item shows the same transcript full width. The selected item is
+remembered per browser tab; the menu is keyboard operable (Tab to it, Left/Right to switch).
+Without the token the page answers `403`; `--port 0` picks a free port; `--assets-dir web/` serves
+the page from the working copy while you edit it.
+
+The **Processes** item shows the task serving your tab (every tab has one, so a long evaluation
+holds up its own tab only) and, labelled as diagnostics, the scheduler's processes, the
+transactions in progress, the actors with their wait chains — a request cycle between actors is
+highlighted —, the admission ledger's counts and the collector's; **Cancel…** on another tab's
+row cancels that tab's evaluation, and the tab reconnects. The **Regions** item shows the regions
+your evaluations created and kept, and the leases and structured operations of the whole image.
+The **Inspector** shows one object an evaluation answered: its class, kind, print string, hashes,
+descriptor and named fields, a field with state one click away, and its owner as a diagnostic; the
+numeric object ID only when you press **Observe ID**, since observing an ID reserves it (§2.5). It
+reads under your tab's authority: an object another principal owns — an actor's, say — is shown as
+*not readable from this session*, never its contents, and an Array's elements are not listed, only
+its print string. [web-tools.md](web-tools.md) has the protocol, the security headers and the
 process model (a listener actor, one task per connection).
 
 **Stopping the server.** The listener is an actor (ADR-017 J); a clean stop cancels every
@@ -261,7 +342,67 @@ nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/nu
 
 The log then holds the URL with the token: keep it out of version control (`build/` is ignored).
 
-## 7. Futures
+## 7. Edit in the browser
+
+The browser edits the image it shows (ADR-021 D, milestone M7). Every change is one request to
+`PackageManager`, the image's one writer of code modification: compiled in the image by its own
+compiler, it is applied whole or refused before it changes anything, and every open tab sees it at
+once through change events. The editor is a plain `<textarea>` — monospace, Tab inserts a tab, no
+syntax colouring (the owner's decision D37, question 1).
+
+Edits live in the running image and vanish with it — no image is saved at run time — unless the
+server is given the sources directory, which writes every change the browser makes back to the
+Tonel files (D37, question 9):
+
+```sh
+target/release/manytalk build corpus -o build/kernel.mtimage
+target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/ --open
+```
+
+- **Save a method:** pick a class and a method, edit, **Save** (Ctrl/Cmd-S); **New method…** in the
+  selectors' tool bar opens a template, **Revert** reloads. A compile error is marked under the
+  editor at its line and column, and the image keeps the method it had; a boundary-capture warning
+  (section 4, "Work over a receiver") is listed under the editor. Ctrl/Cmd-I inspects the
+  selection. A save is refused as stale when the method changed elsewhere since you loaded it:
+  Revert, or save again on purpose.
+- **New package… / New class…:** **New package…** asks for the name, the packages it requires and a
+  comment, and **Define** adds it. **New class…** opens a header template in the selected package,
+  an identity class `MyClass` under `IdentityObject`: fill in the name, the superclass and the
+  instance variables — for a value class `#kind : #value` and its `#fields` —, replace the comment,
+  and **Save**.
+- **Change a class:** edit its header or comment and **Save**. Save classifies first and changes
+  nothing until it knows what kind of change it is. An ordinary change — the comment, the category,
+  the package under equal policies, a class variable added — applies in place. A
+  descriptor-changing one — the instance variables or a value class's fields, the superclass or the
+  kind, the equality key, a class variable removed, among others — is never applied to the class
+  (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
+  the name with the methods recompiled from their sources; the old class stays listed, marked
+  `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
+  with subclasses gets no new version in 0.1 (D37, question 12), and the pane names them. A
+  rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
+  class are refused.
+- **Remove…:** removes the selected class or package after a confirmation; a package goes once its
+  classes are gone, and a kernel class or a class with subclasses is refused. Files are never
+  deleted: under `--sources-dir` a warning names what to delete by hand.
+- **Export as Tonel:** the class's or the package's text, to paste into `corpus/` when the server
+  runs without `--sources-dir`.
+
+Then `git diff corpus/` shows what the browser wrote, a rebuild takes it in, and `verify` proves
+that the image and the sources agree:
+
+```sh
+git diff corpus/
+target/release/manytalk build corpus -o build/kernel.mtimage
+target/release/manytalk verify corpus build/kernel.mtimage
+```
+
+Only the browser's operations are written: a method installed by evaluating code in the workspace
+changes the image alone. Where a debugger would be, 0.1 has the error-report viewer of section 6 —
+a failed evaluation's logical stack, a callback's unhandled errors in the Transcript, **Cancel…**
+for another tab's evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has
+the details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
+
+## 8. Futures
 
 A block becomes an independent child with `future` (milestone M2, ADR-011): the child runs in
 its own process under the reference executor, and `value` on the `Future` parks the caller until
@@ -294,7 +435,7 @@ $ target/release/manytalk run --eval "| t | t := SystemClock monotonicMillis. Sy
 true
 ```
 
-## 8. Structured concurrency
+## 9. Structured concurrency
 
 A *structured* child cannot outlive the operation that created it (milestone M4, ADR-018): a task
 scope's forks, a parallel collection's callbacks and a reduction's combining steps have settled —
@@ -412,12 +553,12 @@ default and explicit leases, a recursive builder without an allocation plan and 
 initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
 `ParallelCollectionTest` cover the protocol.
 
-## 9. Transactions
+## 10. Transactions
 
 `Transaction atomic: [ ... ]` runs its block as one atomic, isolated transaction (milestone M5,
 ADR-019; §16–19; its closed child transactions milestone M6, ADR-020, §20): its writes become
 visible all at once when the block returns, or not at all.
-Run the snippets as in section 8.
+Run the snippets as in section 9.
 
 **A first transaction.** Writes to shared storage inside the block wait in the transaction and
 are published together by its commit, so no other process ever sees one without the other; the
@@ -592,18 +733,44 @@ detected at once, established and answered after an earlier callback's outcome �
 of failures an aggregate reports depends on the schedule while their order does not (§20.12);
 `Kernel-Tests/NestedTransactionTest` and `TransactionalCollectionTest` cover the protocol.
 
-## 10. Not yet available
+## 11. What 0.1 leaves out
 
-- Since slice WS-T2.2 a transaction reads and writes `var` class variables and class-side `var`
-  slots as it reads and writes a `SharedStorage`'s cells. The web server's listener and the system
-  services (`Transcript`, `SystemChangeNotifier`) are actors since M3, the connections stay tasks;
-  the browser is view-only (editing, the inspector and the debugger arrive with M7).
+ManyTalk 0.1 is the reference language — stages 1 to 6 of the specification's sequence under both
+executors, Level 0 disabled (§21.1). The staged-conformance statement in
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-01) lists what it
+leaves out, each refused before it has any effect and each refusal tested: Level 0 (stages 7–8),
+replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
+images, parcels (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than
+macOS on Apple Silicon, and remote access. The image carries its own copy of the statement:
 
-## 11. Where to look next
+```sh
+$ target/release/manytalk run --eval 'StagedConformance current levelZero'
+#disabled
+```
+
+Beside the statement, the known limits of 0.1:
+
+- The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
+  to the sources (section 7), and a new version of a class with subclasses is refused (the owner's
+  decision D37, question 12).
+- `manytalk build` builds the image with the Rust compiler; the in-image compiler compiles what
+  the browser changes, and the fixpoint proves that the two agree on every method (section 2; D37,
+  question 14).
+- The web tools have no view of the executor's workers and no lifecycle view of the actors an
+  evaluation spawned, and the inspector lists no indexed elements — cuts the owner moved to a
+  0.1.x release (D37, question 6).
+- The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.
+
+## 12. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
-- [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, adding a tool.
+- [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
+  directory, adding a tool.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
   decisions behind them.
-- [conformance.md](conformance.md) — how the specification's required tests become matrix rows.
+- [conformance.md](conformance.md) — how the specification's required tests become matrix rows,
+  the staged-conformance statement and the release gate.
+- [programming-model/](programming-model/README.md) — the §33.6 examples with their narratives, and
+  [compatibility-plan.md](compatibility-plan.md) — what classic Smalltalk code meets in ManyTalk.
+- [glossary.md](glossary.md) — the vocabulary.
 - `spec/foundation_specification.md` — the contract everything implements.

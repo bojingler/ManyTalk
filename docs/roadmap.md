@@ -1634,12 +1634,11 @@ parcel — `docs/compatibility-plan.md` is the running list.
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
     accepted).
-11. Browser editor: textarea first (default) vs vendored CodeMirror 5. ADR-021 D.4 proposes the
-    textarea for 0.1 (Proposed, its open question 1). **Decided 2026-10-23 (D37):** the textarea.
+11. Browser editor: textarea first (default) vs vendored CodeMirror 5 — decided 2026-10-23 (D37,
+    question 1; ADR-021 D.4): the textarea, no third-party file in `web/` or the image; built by
+    WS-E8.1 (methods, 2026-10-24) and WS-E8.2 (class headers and comments, 2026-10-27).
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
-    (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
-    deferred until the repository becomes public. ADR-021 G.7 proposes going public with the
-    `v0.1.0` tag and naming the contact in `SECURITY.md` then (Proposed, its open question 7).
-    **Decided 2026-10-23 (D37):** the repository stays private past 0.1; the contact is named when
-    it goes public.
+    (2026-10-17) — decided 2026-10-23 (D37, question 7; ADR-021 G.7): it stays private past 0.1,
+    the release being the tag `v0.1.0` and the archive in the private repository, and the security
+    contact in `SECURITY.md` is named when the repository goes public.
 13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).
