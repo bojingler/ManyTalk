@@ -55,8 +55,11 @@
 //!   16 K — an `at:` there against one over 16 characters.
 //! - `subdivisions` (E.4 f): ADR-018 G.5's program with compute-only callbacks against callbacks
 //!   that each allocate one small object (the default lease's fresh subdivision created under the
-//!   authority tables' write lock), on 1 to 15 workers, medians of 3; each program's speed-up
-//!   over its own inline loop, and the allocating callbacks' share of the compute-only speed-up.
+//!   authority tables' write lock — since slice WS-A11.5 taken from its worker's batch of reserved
+//!   records), on 1 to 15 workers, medians of 3; each program's speed-up over its own inline loop,
+//!   and the allocating callbacks' share of the compute-only speed-up. `--build
+//!   NAME=MANYTALK,IMAGE`, repeated, runs the section on several builds, alternating them run by
+//!   run (slice WS-A11.5: the rule's before and after).
 //! - `classSide` (F.4; §4.9.2): the same datum read through a shared region's object (ADR-014's
 //!   item 4) against the region-0 shared cells, the class-side forms of items 1 and 2
 //!   (`ProcessLocal`, `DynamicBinding`, `WriteOnce`), a `SharedCache` lookup (item 3) and a
@@ -848,6 +851,38 @@ fn g5_bodies(l: u64, k: u64, answer: &str) -> String {
     )
 }
 
+/// The builds `subdivisions` compares (slice WS-A11.5): `--build NAME=MANYTALK,IMAGE`, repeated,
+/// or this bench's own binary and image alone.
+fn subdivision_builds(cli: &Cli, args: &Args) -> Vec<(String, Cli)> {
+    let given: Vec<(String, Cli)> = args
+        .options
+        .iter()
+        .filter(|(key, _)| key == "build")
+        .filter_map(|(_, value)| {
+            let (name, paths) = value.split_once('=')?;
+            let (manytalk, image) = paths.split_once(',')?;
+            Some((
+                name.to_string(),
+                Cli {
+                    manytalk: manytalk.into(),
+                    image: image.into(),
+                },
+            ))
+        })
+        .collect();
+    if given.is_empty() {
+        vec![(
+            "this build".to_string(),
+            Cli {
+                manytalk: cli.manytalk.clone(),
+                image: cli.image.clone(),
+            },
+        )]
+    } else {
+        given
+    }
+}
+
 fn subdivisions(cli: &Cli, args: &Args) {
     let s = Section::start(
         "fresh subdivisions and the tables' write lock (E.4 f): G.5's program with compute-only and with allocating callbacks, through `manytalk run`",
@@ -855,40 +890,61 @@ fn subdivisions(cli: &Cli, args: &Args) {
     let runs = if args.quick { 1 } else { 3 };
     let k = args.scaled(100_000);
     let workers = worker_counts(args, &[1, 2, 4, 8, 15]);
+    let builds = subdivision_builds(cli, args);
     println!(
-        "| workers | compute-only: inline, ms | elapsed, ms | speed-up | allocating: inline, ms | elapsed, ms | speed-up | allocating / compute-only speed-up |"
+        "| workers | build | compute-only: inline, ms | elapsed, ms | speed-up | allocating: inline, ms | elapsed, ms | speed-up | allocating / compute-only speed-up |"
     );
-    println!("|---:|---:|---:|---:|---:|---:|---:|---:|");
-    let mut last = f64::NAN;
+    println!("|---:|---|---:|---:|---:|---:|---:|---:|---:|");
+    let mut last = vec![f64::NAN; builds.len()];
     for &w in &workers {
-        let doits = vec![
-            (flags(Some(w), &[]), g5_bodies(50, k, "acc")),
-            (
-                flags(Some(w), &[]),
-                g5_bodies(50, k, "(Array with: acc) first"),
-            ),
+        let programs = [
+            g5_bodies(50, k, "acc"),
+            g5_bodies(50, k, "(Array with: acc) first"),
         ];
-        let t = rounds(cli, runs, &doits);
-        let (compute, allocating) = (t[0][0] / t[0][1], t[1][0] / t[1][1]);
-        last = allocating / compute;
+        let flags = flags(Some(w), &[]);
+        // One warm-up of every program on every build, then `runs` rounds that run each build's
+        // two programs in turn (slice WS-A11.5: the builds alternate run by run, E.2).
+        for (_, build) in &builds {
+            for program in &programs {
+                let _ = build.run(&flags, program);
+            }
+        }
+        let mut samples: Vec<Vec<Vec<f64>>> = vec![Vec::new(); builds.len() * programs.len()];
+        for _ in 0..runs {
+            for (b, (_, build)) in builds.iter().enumerate() {
+                for (p, program) in programs.iter().enumerate() {
+                    samples[b * programs.len() + p].push(build.run(&flags, program));
+                }
+            }
+        }
+        let t = support::image::medians(&samples);
+        for (b, (name, _)) in builds.iter().enumerate() {
+            let (c, a) = (&t[b * 2], &t[b * 2 + 1]);
+            let (compute, allocating) = (c[0] / c[1], a[0] / a[1]);
+            last[b] = allocating / compute;
+            println!(
+                "| {w} | {name} | {} | {} | {}× | {} | {} | {}× | {} % |",
+                f1(c[0]),
+                f1(c[1]),
+                f2(compute),
+                f1(a[0]),
+                f1(a[1]),
+                f2(allocating),
+                f1(last[b] * 100.0)
+            );
+        }
+    }
+    for (b, (name, build)) in builds.iter().enumerate() {
         println!(
-            "| {w} | {} | {} | {}× | {} | {} | {}× | {} % |",
-            f1(t[0][0]),
-            f1(t[0][1]),
-            f2(compute),
-            f1(t[1][0]),
-            f1(t[1][1]),
-            f2(allocating),
-            f1(last * 100.0)
+            "\nE.4 (f)'s rule on {} workers, {name} ({}, {}): allocating callbacks reach **{} %** of compute-only callbacks' speed-up (the remedy is kept at 90 % or more).",
+            workers.last().copied().unwrap_or(0),
+            build.manytalk.display(),
+            build.image.display(),
+            f1(last[b] * 100.0)
         );
     }
     println!(
-        "\nE.4 (f)'s precondition on {} workers: allocating callbacks reach **{} %** of compute-only callbacks' speed-up (the remedy is not needed at 90 % or more).",
-        workers.last().copied().unwrap_or(0),
-        f1(last * 100.0)
-    );
-    println!(
-        "\nMedians of {runs} (ADR-018 G.5's method), the two programs alternating run by run; K = {k} bodies of L = 50 iterations (10 µs). An allocating body answers `(Array with: acc) first`: one small object, the callback's first allocation, which creates its default lease's fresh subdivision (ADR-018 A9.1, G.3) under the authority tables' write lock; its inline loop allocates the same object in the invoker's own region, so that each program's speed-up is over its own work."
+        "\nMedians of {runs} (ADR-018 G.5's method), the programs alternating run by run and the builds with them (`--build NAME=MANYTALK,IMAGE`, repeated; slice WS-A11.5); K = {k} bodies of L = 50 iterations (10 µs). An allocating body answers `(Array with: acc) first`: one small object, the callback's first allocation, which creates its default lease's fresh subdivision (ADR-018 A9.1, G.3) — under the authority tables' write lock before slice WS-A11.5, from its worker's batch of reserved records since —; its inline loop allocates the same object in the invoker's own region, so that each program's speed-up is over its own work."
     );
     s.end();
 }
