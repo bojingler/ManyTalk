@@ -6009,4 +6009,32 @@ claim takes no lock (0.28 µs each, on the members' path).
   000 members leave 100 000 chunks in the chunk table — and as many positions in the parent's
   label list — until the next collection; the collector's pause against them is (g)'s to measure.
 
-**Verification** (the tree at ‹HEAD›): ‹COUNTS›
+**Verification** (the code at 11b00e6, merged with main a49ceeb, release builds unless named):
+`scripts/check.sh` green; a fresh image of 546 classes and 6 309 methods (main's). **1597 SUnit
+tests under each executor, 1553 passing and 44 skipped** — main's counts: the slice adds no SUnit
+test —, under `--speculation-window 0` 1529 passing and 68 skipped under each, and all 1597
+passing in the fault-injection build. Rust tests added: `mt-core`'s `sync::tests` (a poisoned
+mutex locked as every caller treats it; contended increments all counted), `mt-sched`'s
+`a_parallel_pass_enters_the_trace_once_a_trace_is_asked_for`, `mt-authority`'s
+`the_verdict_filters_mix_spreads_as_siphash_did`; `mt-heap`'s first-chunk test extended to the
+member's chunks (32, 64, 128, 256 words), `family_model`'s three seeded defects and its scenario
+stale-success. The exit tests: `tx_families` (8), `tx_rows` (4), `tx_stress` (26), `tx_grants`
+(18) and `shared_cells` (18) pass, `tx_families` also under `MANYTALK_GC_STRESS=7` (115 s), `mt-heap`'s
+tests (24 and 24) with and without it; `family_model` at its full bound (5 tests, 346 s). The
+transaction selection (the six family classes and `--filter Transaction --filter
+Conformance-ClosedChildren --filter Conformance-TransactionLocal`, 289 tests) over parallel seeds
+1..100 (275 passing, 14 skipped, 59.6 s); the interleaving rows of those packages and
+Conformance-Transactions (74 tests) over reference seeds 1..300; window 2 over seeds 1..10 under
+each executor (272 passing, 17 skipped). **`MANYTALK_GC_STRESS=17`, the debug build**: the six
+family classes (82 tests: 78 passing, 4 skipped) and the whole transaction selection (289 tests:
+275 passing, 14 skipped) under the reference executor (153.7 s; 330.5 s) and under the parallel
+one with `--timeout 120` (182.8 s; 360.6 s), the legs side by side. **`scripts/stage6-gate.sh
+--seeds 100 --dry-run`** passed every step in 948 s: the reference runs (1597 tests; the
+fault-injection rows' 27), the Rust rows, the soak (929 tests over 100 parallel seeds, 885 passing
+and 44 skipped, 303 s), the fault-injection soak (234 tests), the exit tests, the model check (349
+s, 16.5 GB at its peak), the interleavings (152 tests over reference seeds 1..300), the stage plans
+and the matrix, stage 5's 236 rows and stage 6's 286 rows passing. The throw-away server on port
+8798 (stopped by its pid) with `tools/browser_check.py` under `MT_DEVTOOLS_PORT=9343`: the default
+leg — connection, the Browser first, the workspace's `doIt` with its transcript, the click, the
+error case, the Actors section, the system browser down to `Integer >> +`, no console problem — and
+`--attempts`, its family legs included, pass.

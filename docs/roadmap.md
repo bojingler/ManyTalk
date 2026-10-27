@@ -1607,10 +1607,16 @@ parent's record, the reference executor and scripts unchanged. The profile then 
 contention fixes, kept one at a time when the target moved: the slots striped, a member's mode from
 the frontier, a transactional driver claiming one position at a time, the family through the
 worker's operation cache, the hot shared locks trying before they block (macOS's mutex convoyed),
-and a member waiting up to 30 µs for its establishment before it parks. A larger window, a delta
-snapshot and moving the relabel off the establishments' path were measured and not kept. G.5's 10 µs
-bodies inside one transaction: ‹TARGET›; ‹COUNTS› (ADR-021's "Implementation notes of slice
-A11.2").
+and a member waiting up to 30 µs for its establishment before it parks (after a short body, on a
+pool that fills half the window). A larger window, a delta snapshot and moving the relabel off the
+establishments' path were measured and not kept. G.5's 10 µs bodies inside one transaction reach
+6.02× the inline loop on 15 workers (1.90× on main 5f857e2) — below the owner's 8×; the bound left
+is the acceptor's holder, one member establishing a position at a time in about 1.5 µs, and the
+next lever takes each shared lock once per run of establishments —; the ratified checks hold
+(10.39× outside a transaction, 8.91× for 100 µs bodies inside one). 1597 SUnit tests (1553 passing,
+44 skipped) under each executor, as on main, all 1597 in the fault-injection build; the transaction
+selection over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` under each executor; the
+family model at its full bound (ADR-021's "Implementation notes of slice A11.2").
 
 ### After the first outcome
 
