@@ -5504,3 +5504,184 @@ console problem — and `--edit` — `edit.ok`, the method half, `complete` fals
 class-header part — pass. **Collector stress** (`MANYTALK_GC_STRESS=17`, the debug binary): both
 classes, 62 tests, every one passing under the reference executor (2309.7 s) and under the parallel
 one with `--timeout 120` (2367.6 s on 15 workers), the two legs side by side.
+
+## Implementation notes of slice E8.2 (the browser's class and package editing, the `--edit` leg complete, 2026-10-27)
+
+Slice WS-E8.2 (K "WS-E8", round 2; D.1, D.2, D.6, D.9, C.3–C.7; spec §28.3, §28.6.1–28.6.6, §1.10;
+ADR-008) on main 5f857e2 (rounds 1 and 2 merged, C8.2 last). It completes the browser's editing
+half over WS-C8.2's class definition, classifier and new-version workflow, in `corpus/Web-Tools`
+(`ToolSession`, `ToolSessionTest`, the package comment), `web/mt-browser.js` and `web/style.css`
+(re-embedded by `web/embed.py`), `tools/browser_check.py`, `tools/tests/test_browser_check.py`,
+`crates/manytalk/tests/serve.rs` and the docs. No primitive, no runtime file, no change of
+`PackageManager` or `SourcesWriter`. ADR-008's "Implementation notes (M7, the editing half's classes
+and packages, WS-E8.2)" record what landed; `docs/web-tools.md` has the shapes. In one paragraph:
+`code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage` and
+`code.removePackage`, each one `PackageManager apply:` with every refusal on D.1's tags (a refused
+header change with its classification); `code.classes` marking retired classes with their version
+and an identity hash, `code.packages` listing run-time packages without a class, `code.source`'s
+`generated`, `code.save`'s warnings; the class pane with Save classifying first and Create new
+version, New class…, New package…, Remove…, retired classes read-only, the generated method derived,
+Ctrl/Cmd-I in the editor; the sources writer asked after every class and package change; `--edit`
+whole.
+
+**Departures from D.1, D.2, D.6 and D.9, decided conservatively.**
+
+1. *`code.classify` takes `class` and answers `text`* (D.1: `{ definition }`, `{ package }` → `{
+   kind, properties, newVersionPossible, subclasses }`). `class` names the class the header is an
+   edit of, absent meaning the header's own name: D.1's arguments cannot tell a rename from a new
+   class, and C.4 refuses a rename. `text` is the classifier's sentence (C8.2's fifth field), which
+   the page reads only for a refusal's reason; the page words the rest itself
+   (`classificationView`). A header whose name no class is bound to answers `notFound` — a new class
+   has nothing to be classified against; `code.defineClass` defines it —, an `Extension` header
+   `refused` (the manager's `InvalidArgument`, answered by the session before the request).
+2. *`code.defineClass` answers `change` and `package`* beside D.1's `{ name, kind, version, epoch }`
+   (`kind` the class's kind, as C8.2 mapped it): the page must know whether a save defined, changed
+   in place, versioned or changed nothing, and which package the class is in after it. A header of a
+   bound name without `newVersion` is the header change in place — C8.2's `ClassUpdate`, which D.1's
+   table did not list —, which takes no `methods` (`badRequest`: a `ClassUpdate` carries none) and
+   moves a class only through its header's `#package` key, the one channel `ClassUpdate` reads: a
+   `package` argument naming neither the class's package nor the header's is a `badRequest`, never
+   silently ignored. A new class or a new version takes `methods` as D.1's `[{ side, source,
+   category }]` objects (`side` `instance` when absent), turned into C8.2's triples.
+3. *The package operations answer `{ name, epoch }`* (D.1: `{ name }`), as every other change
+   answers its epoch; a package change advances no code-modification epoch, so its epoch is the one
+   it was published at.
+4. *The read side grew for versions* (C.5 asks `code.classes` for a retired mark and its version and
+   `code.class` to show them; D.1 names no address for a retired class): every `code.classes` entry
+   answers `retired` and `version`, and a retired class `identityHash`, which `code.class`,
+   `code.protocols` and `code.source` take to reach it — its name finds the bound class or none.
+   `version` is asked of the manager (`versionOf:`, a request) only for a name the image links more
+   than once: a version above 1 always has a linked predecessor, there being no unlink. Under one
+   name the bound class comes first, then its retired versions, the latest first.
+5. *`code.packages` lists the registry's packages and drops removed ones*: a package defined at run
+   time has no class until one is defined into it, and the page must reach it to do so, so the
+   registry's names are listed (`classes` 0) and `code.classes` answers `[]` for them; a package
+   neither the registry holds nor a class bound to its name names — removed with its classes, which
+   stay linked, retired — is no longer listed, and `code.classes` answers `notFound` for it.
+6. *A retired class is read-only* (C.5 shows it; D.1 says nothing of editing it): `code.save` and
+   `code.removeMethod` refuse a retired class (`refused`, properties `retired`) — one addressed by
+   its identity hash, and a removed class its name still finds through `Smalltalk classNamed:`'s
+   class enumeration, which `PackageManager`'s method changes would otherwise install into. A class
+   declared at run time and never bound (`ValueClass named:…`, under `(unpackaged)`) meets C.5's
+   rule as written too, and is read-only in the browser with it. A package's `code.export` leaves
+   retired versions out, which have no file of their own (two files of one path otherwise).
+7. *The generated `initializeDeclaredBindings` is refused, not only hidden* (A11.1's "For WS-E8"
+   asked the browser not to offer it): `code.source` answers `generated`, and `code.save` and
+   `code.removeMethod` of the class side's generated method answer `refused` (`reason` null,
+   properties `initializeDeclaredBindings`) before the manager is asked, so no client replaces the
+   method the header derives.
+8. *`code.save`'s warnings come from the session* (C8.2's manager answers `#()`): after a successful
+   save the session runs `MethodCompiler warningsFor:in:`'s analysis (`BoundaryRules
+   warningsOf:model: scope:table:`), worded `line L:C: …` as `eval.evaluate`'s are, only for a
+   source holding a block literal — only a block literal can draw a warning — and over a table of
+   the selectors the method sends (`boundaryTableFor:`), built as `BoundaryRules tableFromImage`
+   builds it but reading only those selectors' methods, in the classes defining one, ordered by
+   `allClasses`' own stable sort: about 12 ms a save in a release build, where `tableFromImage`
+   reads every method of the image, 0.13 s, and more than the parallel executor's 120 s per test
+   under `MANYTALK_GC_STRESS=17` in a debug build. The warnings are the same, the analysis asking
+   its table for the method's own sends only (`specOf:`): over 174 probe sources sending each of the
+   image's 29 boundary operations in six positions (a statement, a brace element, an assignment, a
+   block, an initialised temporary, a cascade) from an identity class, 132 warnings, the restricted
+   table's and the whole image's agree on every one. `warningsFor:in:` itself might take the
+   restricted table (B6's file).
+9. *The session reads the header first* (D.2 has the manager validate): `ClassDefinitionReader
+   read:` in the session decides which change a request is (a new class, a new version, a header
+   change), answering a header that does not read with the same `compileFailed { line, column, text
+   }` the manager would; the manager reads it again in its turn. Nothing has an effect before the
+   manager's turn either way.
+10. *The page words the classification and counts the comment* (D.1: "shows the property and offers
+    Create new version"): `classificationView` turns a classification into the pane's sentence, its
+    kind and whether Save applies or offers; the comment is edited apart from the header (a textarea
+    of its own), and since `code.classify` carries no comment, a changed comment makes a `noChange`
+    classification an ordinary change on the page — as C.4's comment row is ordinary for every
+    class, the kernel's included —, while the manager classifies the comment itself when the save
+    arrives.
+11. *`Remove…` is one button per list* (D.1: "**Remove…**"): the packages' and the classes' tool
+    bars each have one, beside `New package…`/`New class…` and `Export as Tonel`, confirmed; the
+    method's stays `Remove method…`.
+12. *Another tab's class or package change refreshes the lists and keeps the pane* (E8.1's plan
+    reloaded the whole tree, re-showing the pane): `refreshPlan` answers `tree` — the packages, the
+    selected package's classes and the shown class's protocols, the pane untouched —, and for the
+    shown class `class` (reloaded) or `classMark` (unsaved text kept, marked "changed elsewhere") or
+    `classRemoved`; this tab's own class and package changes refresh nothing through their events,
+    the operation refreshing what it changed itself (B6.3's departure 10 met the race this avoids).
+13. *`--sources-dir` writes are the session's* (D.6 lists the operations; C8.2 kept the writer out
+    of the manager): after `#classDefined`, `#classVersioned` and `#classChanged` the session asks
+    `syncClass:categories:` (the class's extension categories before the change; none for a new
+    class), after `#packageDefined` `syncPackage:`, after the removals `classRemoved:package:` and
+    `packageRemoved:` (a warning each: `fileWrite` deletes nothing), merging each answer into the
+    reply (`askSourcesWriter:with:into:`); a `#noChange` writes nothing; a class moved to another
+    package adds a warning that its old file stays — two files of one class would not build.
+14. *D.9's leg runs on a class it defines* (D.9: "define a package and a class from the browser,
+    save a method …; then edit the class header to add a field (a value class)"): the method half
+    moved from `ToolSessionEditFixture` to the leg's own value class `BrowserPoint<n>` in its own
+    package `BrowserCheck<n>`; "the classifier's refusal" is checked twice — the page's Save
+    classifying and not applying, and the protocol's own refusal of the header change through the
+    page's client —; the old instance for "two descriptor versions" is kept by the inspector's
+    handle (the workspace's Inspect it), and the two instances are told apart by `retired` and their
+    nominal domains (the descriptors' `version` is 1 for both, E8.3's note). The leg also checks
+    Ctrl-I in the editor, the derived method, the retired version's read-only view, the export after
+    the version and the removals, and renders synthetic classifications of every kind through the
+    page; it removes what it made, but an instance and the retired classes stay: a throw-away
+    server.
+15. *What the manager answers that the page meets* (recorded, not changed: `PackageManager` is
+    C8's): `PackageManager >> behaviorNamed:side:` finds a class through `Smalltalk classNamed:`,
+    which enumerates unbound classes too, so a `MethodSave` naming a removed class installs into the
+    retired class object — departure 6 keeps the browser from asking; the manager might use
+    `boundClassNamed:` for method changes, as it does for class changes. And a header without
+    `#equalityKey` takes every field as its key (§1.7.1), so adding a field to such a header is
+    descriptor-changing in `fields` and `equalityKey` both; the page names both.
+
+**For H1.2 and round 3.**
+
+- *H1.2*: `docs/getting-started.md` gains the section "Edit in the browser" this slice's report
+  drafts (save, classify, a new version, export, `--sources-dir`). `SECURITY.md` needs no new
+  sentence: class and package editing is what evaluation already grants, through the one writer,
+  and `--sources-dir`'s paragraph (E8.4's) covers the class and package files the browser now writes
+  ("the browser's method saves and removals rewrite them" may read "the browser's changes"). The
+  README's quickstart is unchanged.
+- *Round 3*: the release gate's step 4 runs `--edit` whole (`edit.complete` true). Every browser leg
+  passes against a throw-away server of this slice's build; `--edit` leaves a retired class and an
+  instance behind, as `--actor-cycle`, `--regions` and `--inspect` leave theirs, which
+  `tools/browser_legs.py`'s server per leg already absorbs.
+
+**Verification** (on main 5f857e2, which did not move while the slice ran, the slice's own binaries,
+2026-10-27). `scripts/check.sh` green (rustfmt, the build, `cargo test --workspace`, clippy,
+rustdoc, `manytalk lint corpus` — `6309 methods checked: … 0 boundary captures, 0 missing class
+comments, 0 missing package comments, 0 code-modification primitive declarations` —, the matrix,
+`docs_check.py`, `embed.py --check`, the tools' tests with `test_browser_check.py`'s 45, main's 29
+and 16 new). **1597 SUnit tests, 1553 passing and 44 skipped, under each executor** (34.2 s and
+33.2 s in release) — main's 1585 (1541, 44) plus exactly the 12 `ToolSessionTest` tests above
+(`testClassifiesAHeaderWithoutEffect`, `testDefinesAPackageAndAValueClassWithItsMethods`,
+`testChangesAHeaderInPlaceOrRefusesItWithItsClassification`,
+`testCreatesANewVersionAndListsTheRetiredOne`,
+`testRefusesANewVersionOfAClassWithSubclassesNamingThem`, `testRefusesClassChangesBeforeEffect`,
+`testRemovesAClassWhichStaysListedRetired`, `testDefinesAndRemovesAPackage`,
+`testWritesTheSourcesOfClassAndPackageChanges`, `testAnswersTheCompilersWarningsForASave`,
+`testShowsTheGeneratedMethodDerivedAndRefusesToChangeIt`,
+`testPushesClassAndPackageChangesAsEvents`), every one passing; **the fault-injection build passes
+all 1597** under each executor. **The whole-corpus fixpoint**: 6309 methods, 7065 blocks, **0
+differences**, 27.0 s on 15 workers. `ToolSessionTest` (79 tests) **over parallel seeds 1..100**:
+every test passing under every seed (384.6 s on 15 workers). **Collector stress**
+(`MANYTALK_GC_STRESS=17`, the debug binary): the 79 tests, every one passing under the reference
+executor (919.7 s) and under the parallel one with `--timeout 120` (922.9 s on 15 workers), the two
+legs side by side. The first runs found four of the new tests over the parallel executor's 120 s:
+`code.save`'s warnings read the whole image's boundary table (departure 8), and `code.classes` and
+`code.packages` walked `Smalltalk allClasses`, whose sort by name makes most of a walk's
+allocations (25 s of a 41 s `code.classes` under stress). The session now walks the classes
+unsorted with one allocation a class (`linkedClasses`, also behind `classNamed:` and the lookup of a
+retired version by its identity hash) and counts the packages by their Symbols: `code.classes` 61 →
+13 ms and `code.packages` 87 → 33 ms in release, 41 → 8 s and 53 → 20 s under stress, the answers
+unchanged. `PackageManager >> classesInPackage:` walks `Object withAllSubclasses`, 12 s of each
+package removal under stress (C8's file, recorded, not changed). `serve.rs`'s 17 tests pass in
+debug (11.5 s) and release (6.8 s), the new one among them. The throw-away server on port 8797
+(stopped by its stop line) over the fresh image, the page embedded, with `tools/browser_check.py`
+under `MT_DEVTOOLS_PORT=9342`: the default leg, `--two-tabs`, `--actor-cycle`, `--regions`,
+`--attempts`, `--edit` (`ok` and `complete` true) and `--inspect` pass with no console problem, and
+`tools/browser_legs.py` as the release gate's step 4 runs them: 7 of 7 legs passed. **The
+development loop** on a scratch copy of `corpus/`: a server with `--sources-dir` on the copy and
+`--edit` run against it (a package, a value class, a method saved and removed, a header classified,
+a new version, the removals) left the leg's `package.st` and class file as the browser wrote them —
+the last version's header; the removals warn and delete nothing — and changed no other file, and
+`manytalk build` (0.2 s) and `manytalk verify` from the copy pass, the rebuilt image answering the
+class, its package and its comment.
