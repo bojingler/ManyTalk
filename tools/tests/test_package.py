@@ -4,7 +4,11 @@ stub repository whose ``target/release/manytalk`` is a shell script standing in 
 binary — the archive's name and listing (exactly G.1's contents under one directory, the tracked
 files only, nothing of ``web/`` or ``target/``, no untracked draft), its neutral ownership, the
 smoke test's three commands, and the failures the script must report: a wrong ``3 + 4``, an
-unreadable version, a stale ``WebAssets``."""
+unreadable version, a stale ``WebAssets``. Since slice WS-K7 the archive carries ``spec/`` and
+``CONTRIBUTING.md``, which the README links, and every relative link of the staged Markdown must
+resolve inside the staged directory (``tools/docs_check.py --root``, with the repository's
+allow-list): a link to a document the archive lacks fails the packaging before the archive is
+written."""
 
 from __future__ import annotations
 
@@ -23,9 +27,21 @@ from helpers import REPO
 
 SCRIPT = REPO / "scripts" / "package.sh"
 
-# ADR-021 G.1: what the archive holds, and nothing else.
+# ADR-021 G.1: what the archive holds, and nothing else (spec/ and CONTRIBUTING.md since slice
+# WS-K7, so the README's links resolve).
 CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md", "SECURITY.md",
-            "LICENSE", "docs"}
+            "LICENSE", "docs", "spec", "CONTRIBUTING.md"}
+DOCS_CHECK = REPO / "tools" / "docs_check.py"
+DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
+# The stub's README links as the real one does: the specification, CONTRIBUTING.md and the owner's
+# docs/history.md, which the repository's allow-list names (an untracked draft does not travel).
+README = textwrap.dedent('''
+    # ManyTalk
+
+    The [Foundation](spec/foundation_specification.md), the [Companion](spec/companion.md),
+    [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
+    [the guide](docs/development.md#commands).
+''').lstrip("\n")
 VERSION_LINE = "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)"
 
 STUB = textwrap.dedent('''
@@ -57,17 +73,23 @@ class StubRepository:
     """A temporary checkout with the script, a stub binary and the files the archive takes."""
 
     def __init__(self, root: Path, version_line: str = VERSION_LINE, answer: str = "7",
-                 embed_check_exit: int = 0) -> None:
+                 embed_check_exit: int = 0, readme: str = README) -> None:
         self.root = root
         self.write("scripts/package.sh", SCRIPT.read_text(encoding="utf-8"), executable=True)
         stub = STUB.replace("VERSION_LINE", version_line).replace("ANSWER", answer)
         self.write("target/release/manytalk", stub, executable=True)
+        self.write("tools/docs_check.py", DOCS_CHECK.read_text(encoding="utf-8"))
+        self.write("tools/docs_check_allow.txt", DOCS_CHECK_ALLOW.read_text(encoding="utf-8"))
+        self.write("tools/README.md", "# Tools (not packaged)\n")
         self.write("corpus/Kernel-Objects/package.st", "Package { #name : #'Kernel-Objects' }\n")
         self.write("corpus/Kernel-Objects/Object.class.st", "Class { #name : #Object }\n")
         self.write("corpus/Web-Assets/WebAssets.class.st", "Class { #name : #WebAssets }\n")
-        self.write("docs/development.md", "# Development guide\n")
-        self.write("docs/adr/README.md", "# ADRs\n")
-        self.write("README.md", "# ManyTalk\n")
+        self.write("docs/development.md", "# Development guide\n\n## Commands\n")
+        self.write("docs/adr/README.md", "# ADRs\n\nSee [the guide](../development.md).\n")
+        self.write("spec/foundation_specification.md", "# Foundation\n")
+        self.write("spec/companion.md", "# Companion\n\nRead with [the Foundation](foundation_specification.md).\n")
+        self.write("README.md", readme)
+        self.write("CONTRIBUTING.md", "# Contributing\n\nSee [the README](README.md).\n")
         self.write("CHANGELOG.md", "# Changelog\n")
         self.write("SECURITY.md", "# Security\n")
         self.write("LICENSE", "MIT\n")
@@ -113,7 +135,8 @@ class PackageScriptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         body = text[text.index("set -uo pipefail"):]  # after the header comment
         steps = ["unset MANYTALK_IMAGE", "cargo build --release -p manytalk", '"$manytalk" --version',
-                 "web/embed.py --check", "build corpus -o", "git ls-files -z", "tar -c -z -f",
+                 "web/embed.py --check", "build corpus -o", "git ls-files -z",
+                 'tools/docs_check.py --root "$top" --allow tools/docs_check_allow.txt', "tar -c -z -f",
                  "shasum -a 256", "./manytalk --version", "./manytalk run --eval '3 + 4'",
                  "./manytalk verify corpus kernel.mtimage"]
         positions = [body.index(step) for step in steps]
@@ -142,13 +165,21 @@ class PackageScriptTests(unittest.TestCase):
         self.assertEqual(top_level, CONTENTS)
         self.assertIn(f"{name}/corpus/Kernel-Objects/Object.class.st", names)
         self.assertIn(f"{name}/docs/adr/README.md", names)
-        for forbidden in ("web/", "target/", "history.md", ".DS_Store", "._"):
+        self.assertIn(f"{name}/spec/foundation_specification.md", names)
+        self.assertIn(f"{name}/spec/companion.md", names)
+        self.assertIn(f"{name}/CONTRIBUTING.md", names)
+        for forbidden in ("web/", "target/", "tools/", "history.md", ".DS_Store", "._"):
             self.assertEqual([n for n in names if forbidden in n], [], forbidden)
         for member in members:
             self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, "root", "root"), member.name)
         binary = next(m for m in members if m.name == f"{name}/manytalk")
         self.assertTrue(binary.mode & stat.S_IXUSR, "the binary stays executable")
         out = result.stdout
+        # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/history.md
+        # an allowed failure (the untracked draft does not travel).
+        self.assertIn("docs_check: 8 relative link(s) in 8 Markdown file(s), 0 unresolved, "
+                      "1 allowed failure(s)", out)
+        self.assertIn("README.md -> docs/history.md does not resolve yet", out)
         self.assertIn(f"./manytalk --version: {VERSION_LINE}", out)
         self.assertIn("./manytalk run --eval '3 + 4': 7", out)
         self.assertIn("from an unrelated directory: 7", out)
@@ -176,6 +207,25 @@ class PackageScriptTests(unittest.TestCase):
         result = repo.package()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("corpus/Web-Assets is out of date", result.stderr)
+
+    def test_a_link_to_a_document_the_archive_lacks_fails_the_packaging(self):
+        # Slice WS-K7: the README links tools/README.md, a tracked file of the checkout that the
+        # archive does not carry, so the link would be dead in the unpacked archive.
+        repo = StubRepository(self.tmp, readme=README + "\nThe [tools](tools/README.md).\n")
+        result = repo.package()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("docs_check: unresolved link README.md -> tools/README.md", result.stderr)
+        self.assertIn("a relative link of the staged Markdown does not resolve inside the archive",
+                      result.stderr)
+        self.assertNotIn("package: ok", result.stdout)
+        self.assertEqual(list((self.tmp / "out").glob("*.tar.gz")), [], "no archive is written")
+
+    def test_without_the_link_check_the_script_says_so(self):
+        repo = StubRepository(self.tmp)
+        (self.tmp / "tools" / "docs_check.py").unlink()
+        result = repo.package()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("tools/docs_check.py is missing", result.stderr)
 
     def test_without_the_release_binary_the_script_says_so(self):
         repo = StubRepository(self.tmp)
