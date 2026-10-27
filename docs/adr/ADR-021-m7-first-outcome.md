@@ -6658,8 +6658,8 @@ WS-P1.2, main 1d12046)".
   append to — a served image reports at its clean stop). The default build compiles none of it
   (the hooks are `#[cfg]` statements behind a `stat!` macro); a unit test of the classification
   under the feature; **`scripts/check.sh` gains one line** (D7's file): `cargo clippy -p
-  mt-authority -p manytalk --all-targets --features mt-authority/barrier-stats,manytalk/barrier-stats
-  --quiet -- -D warnings`.
+  mt-authority -p manytalk --all-targets --features
+  mt-authority/barrier-stats,manytalk/barrier-stats --quiet -- -D warnings`.
 - **`#[inline]` on the heap accessors** a shared read crosses crates for (E.4 c's rule adopted it;
   f520bc9): `SharedHeap`'s `header0`, `header1`, `format`, `class_index`, `len`, `object_words`,
   `branch`, `is_completed`, `tag`, `ident_hash`, `word`, `set_word`, `byte`; `Space::shape_at`,
@@ -6677,8 +6677,8 @@ WS-P1.2, main 1d12046)".
   `failures` and `plain` on several builds, alternating round by round — and its `g5` section
   (ADR-018 G.5's program on 1 and 15 workers on every build); `family_costs`' `--parks-members`.
 - **Documents**: `RESULTS.md`'s section and its title and bench table; `docs/development.md`'s rows
-  (below, for H1); ADR-019's three places; `CHANGELOG.md`; `docs/roadmap.md`'s M7 progress; these
-  notes.
+  (below, for H1); ADR-019's three places; `CHANGELOG.md`; `docs/roadmap.md`'s M7 progress; the
+  README's status; `docs/architecture.md`'s paragraph on the caches measured (§3); these notes.
 
 **The side branches**, never to be merged: `p1.2-home-tag-flag` — the home-tag flag's prototype,
 the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2-home-tag-flag-inline`
@@ -6696,15 +6696,15 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
   and first uses after a flush, the third set's shared tags and the verdicts never cached, together
   under 0.4 % of the probes in the busiest workload. Direct-mapped by `tag & 15` stays; nothing is
   built, no amendment.
-- **E.4 (a), the home-tag flag: dropped.** Read on the sound variant, the one a build could ship.
-  On the merged tree, where a build would land, it runs C.1's `Plain` loop **2.3 %** faster (the
-  median over four environments, 2 901 against 2 969 ms) but G.5's operation **2.0 % slower on one
-  worker and 2.1 % on 15** — its check at the activation of flagged code, which the code that runs
-  G.5's bodies has —, and gains nothing on the tight owned loop, whose accesses are primitives the
-  flag leaves to their own barrier: a loss elsewhere. On the slice's tree before the merge it gained
-  0.9 % (the upper bound 2.3 %, by skipping the check soundness needs), on main 1d12046 3.7 % with
-  the tight loop's writes 1.2–2.5 % slower: on no tree 2 % without a loss elsewhere. Recorded, not
-  built; the branches stay, nothing goes to A11.3.
+- **E.4 (a), the home-tag flag: dropped.** Read on the sound variant, the one a build could ship. On
+  the merged tree, where a build would land, it runs C.1's `Plain` loop **2.3 %** faster (the median
+  over four environments, 2 901 against 2 969 ms) but G.5's operation **2.0 % slower on one worker
+  and 2.1 % on 15** — the mechanism (its control 1.5 % and 0.5 %) and its check at the activation of
+  flagged code, which the code that runs G.5's bodies has —, and gains nothing on the tight owned
+  loop, whose accesses are primitives the flag leaves to their own barrier: a loss elsewhere. On the
+  slice's tree before the merge it gained 0.9 % (the upper bound 2.3 %, by skipping the check
+  soundness needs), on main 1d12046 3.7 % with the tight loop's writes 1.2–2.5 % slower: on no tree
+  2 % without a loss elsewhere. Recorded, not built; the branches stay, nothing goes to A11.3.
 - **E.4 (b): the ASCII mark is adopted, for A11.3 to build.** The prefix check costs 48.6 ns a call
   at 16 384 characters — an ASCII `at:` 265.1 ns there against 216.5 ns at 16 —, **18.3 %** of the
   ASCII loop at 16 K (17.7 % on the merged tree), over the rule's 10 %. A non-ASCII `at:` decodes
@@ -6746,8 +6746,8 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
   cache, 1.5–1.6× over items 1 and 2's cells, 0.7× a dynamic binding's), and no kernel class has
   such state (F.3).
 - **`parks` (no rule): the growth stays, and its cause is located.** A park costs 14.5–16 µs a
-  member at 2 000 members and 81–96 µs at 10 000 (P1.1: 80–101), the denials alike (22.5 → 61.1 and 32.5
-  → 115.0 µs a member under window 0, one worker). A profile of the profiling build (macOS
+  member at 2 000 members and 81–96 µs at 10 000 (P1.1: 80–101), the denials alike (22.5 → 61.1 and
+  32.5 → 115.0 µs a member under window 0, one worker). A profile of the profiling build (macOS
   `sample`, one worker) puts 67–72 % of the interpreter thread's time at 10 000 members in the
   barrier's slow path and 20–22 % in the operation's admission; the park's own machinery is under
   0.1 %. Every access to the lent Array is decided per access (a live range grant over the
@@ -6761,9 +6761,9 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
   walking the rest — range grants apart from a region's subtree grants, an object's range grants
   ordered by first slot (O(log n), as WS-A11.1 made the registration), the admission validated
   against the same index —, measured by `family_costs --only parks --parks-members 2000,10000`: the
-  cost a member at 10 000 within the 2 000 members'. Not A11.3's: no rule of E.4 asks for it, no
-  0.1 row depends on thousands of per-member range grants over one object, and the change is in
-  the grant decision every protected access shares (`crates/mt-authority/src/grants.rs`).
+  cost a member at 10 000 within the 2 000 members'. Not A11.3's: no rule of E.4 asks for it, no 0.1
+  row depends on thousands of per-member range grants over one object, and the change is in the
+  grant decision every protected access shares (`crates/mt-authority/src/grants.rs`).
 
 **Departures from E.4 and the brief, decided conservatively:**
 
@@ -6865,9 +6865,9 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
 - **P1.3** reruns the baseline on the release candidate, which carries `#[inline]` and the profile
   written out: the image-level rows moved with `#[inline]` (on the merged tree `Plain` 14.2 %
   faster, the owned loops 8–12 %, `tm_costs`' shared reads 3–4 ns), so the candidate is compared
-  with pass 1 through this section's tables of builds side by side, not row by row; that the
-  corpus alone moves `Plain` and the flag's gain by a point or more is this slice's lesson again
-  (the flag: 0.9 % over 1d12046's corpus, 2.3 % over 2b8b868's); writing out `codegen-units = 16` laid the code
+  with pass 1 through this section's tables of builds side by side, not row by row; that the corpus
+  alone moves `Plain` and the flag's gain by a point or more is this slice's lesson again (the flag:
+  0.9 % over 1d12046's corpus, 2.3 % over 2b8b868's); writing out `codegen-units = 16` laid the code
   out anew (0.1 % of `__text`), so a row that moves 2–3 % on a path whose code is identical is the
   layout until measured over environment sizes; and A11.3's two after-measurements beside the
   baseline's rows.
@@ -6880,4 +6880,15 @@ the upper bound (f63ab9d) and the sound variant (407ae4f) on the base —, `p1.2
   manytalk`" and "`cargo build --profile profiling -p manytalk`", and its rows of `tx_costs`,
   `family_costs`, `sched_costs` and `gc_costs` name the new sections and options.
 
-⟨verification⟩
+**Verification** (on the merged tree, main 2b8b868 merged, before the final commit's documents):
+`scripts/check.sh` green with its new `barrier-stats` step (21:45); 1600 SUnit tests, 1556 passing
+and 44 skipped, under each executor — main's counts: the slice adds no test — and all 1600 in the
+fault-injection build under both; the image 546 classes and 6 313 methods, layout 8; `mt-heap`'s
+tests plain and under `MANYTALK_GC_STRESS=7`; `tx_rows`, `tx_stress`, `tx_grants` and
+`shared_cells` in release; the measuring build's unit tests under the feature (`cargo test -p
+mt-authority --features barrier-stats --lib -- barrier`, 13); `cargo bench --workspace --no-run`;
+and the new sections end to end under a time limit (`sched_costs --quick --only
+strings,subdivisions,classSide`, `gc_costs --quick --only burst,soak`, `tx_costs --quick --only
+plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-members 200,400`). The
+prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
+they were measured.

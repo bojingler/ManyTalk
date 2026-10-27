@@ -1605,7 +1605,7 @@ quiet reading and its sections' readings before and after; **bold** marks 5 % or
 |---|---|---:|---|---|
 | E.4 (a), the placement | misses from collisions, the highest workload | 0.000 49 % (the soak's) | > 0.5 %: hash or 2-way | **stays**, direct-mapped by `tag & 15` |
 | E.4 (a), the home-tag flag | the sound variant's gain on `Plain`, and G.5 (one / 15 workers), on the merged tree | 2.3 %; G.5 2.0 / 2.1 % slower (0.9 % on `Plain` before the merge) | ≥ 2 % (10 % on the tight loop) without a loss elsewhere | **dropped** (recorded; branches kept) |
-| E.4 (b) | the prefix check's share of the ASCII loop at 16 K | 18.3 % | > 10 % | **the ASCII mark adopted**, for A11.3 |
+| E.4 (b) | the prefix check's share of the ASCII loop at 16 K | 18.3 % (17.7 % on the merged tree) | > 10 % | **the ASCII mark adopted**, for A11.3 |
 | E.4 (c) | `#[inline]`'s share of thin LTO's gain on the shared-read rows | 109 % | ≥ 80 %: `#[inline]`; < 50 %: thin LTO | **`#[inline]` adopted**, built (f520bc9); `lto = false` |
 | E.4 (c), round 1's cost | the M6 pair's in-attempt difference, without / with `#[inline]` | 1.5–2.7 % / 0.0–0.5 % | bisect if `#[inline]` does not recover it | **recovered** by `#[inline]` |
 | E.4 (f) | allocating callbacks' share of compute-only callbacks' speed-up, 15 workers | 69.5 % | ≥ 90 %: not needed | **the worker-local batch**, for A11.3 |
@@ -1706,11 +1706,11 @@ binaries over the unflagged and the flagged image; the tight loop: Hold 4, 20:04
 corpus moves the dispatch-bound loop's placement): the sound variant applied to it (f520bc9..4fdb0c3
 over 7cce792) beside the slice merged, both over the image main 2b8b868's binary builds from its
 corpus and the sound variant's binary over the flagged image it builds from the same corpus (1 710
-bytes differ again); `Plain` and G.5 over four environments — `P11_PAD` of 0, 2 048 and 3 072
-bytes and none for `Plain` (the 1 024 bytes' section was marked twice at its closing reading, its
-runs −2.4 and −1.8 %), 0 to 3 072 for G.5 —, the median and range; the tight loop at one size
-(Hold M1, 20:48, 2.0 / 1.5 %). Hold M1, 20:48–21:11, and Hold M2, 21:21–21:26, every section of
-the table quiet (1.5 to 3.8 % before and after):
+bytes differ again); `Plain` and G.5 over four environments — `P11_PAD` of 0, 2 048 and 3 072 bytes
+and none for `Plain` (the 1 024 bytes' section was marked twice at its closing reading, its runs
+−2.4 and −1.8 %), 0 to 3 072 for G.5 —, the median and range; the tight loop at one size (Hold M1,
+20:48, 2.0 / 1.5 %). Hold M1, 20:48–21:11, and Hold M2, 21:21–21:26, every section of the table
+quiet (1.5 to 3.8 % before and after):
 
 | build | `Plain`, ms | against the base | the tight owned loop: read / first write / repeated write, ms | G.5, one worker: elapsed, ms | against the base | G.5, 15 workers: elapsed, ms | against the base |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -1722,14 +1722,14 @@ What the skip saves is the barrier's dispatch on the receiver-variable bytecodes
 `OrderedCollection`'s `addLast:`, `removeFirst`, `size` and `isEmpty` in the `Plain` loop: against
 its own control 2.1 % on the slice's tree and 3.4 % on the merged one (the upper bound 3.7 % on the
 slice's); the mechanism costs 1.1–1.4 % on `Plain` where nothing is flagged on those two trees,
-nothing on main 1d12046 (the frame's new fields
-written at every activation, the flag tested at every receiver-variable bytecode), and the sound
-variant's check at the activation of flagged code — the write set asked — costs G.5's operation
-about 2 % more: its bodies have no receiver-variable bytecode, but the code that runs them does.
-The tight owned loop's accesses are primitives (`at:`, `at:put:`), whose own barrier the flag
-leaves: it gains nothing there. The skip's gain moves with the image's placement as much as with
-the binary — 0.9 % over main 1d12046's corpus on the slice's tree, 2.3 % over 2b8b868's —, as P1.1
-found the `Plain` loop does.
+nothing on main 1d12046 (the frame's new fields written at every activation, the flag tested at
+every receiver-variable bytecode); on G.5's operation the mechanism and the sound variant's check at
+the activation of flagged code — the write set asked — cost about 2 % (the control alone 1.5 % on
+one worker, 0.5 % on 15): G.5's bodies have no receiver-variable bytecode, but the code that runs
+them does. The tight owned loop's accesses are primitives (`at:`, `at:put:`), whose own barrier the
+flag leaves: it gains nothing there. The skip's gain moves with the image's placement as much as
+with the binary — 0.9 % over main 1d12046's corpus on the slice's tree, 2.3 % over 2b8b868's —, as
+P1.1 found the `Plain` loop does.
 
 **E.4 (a)'s rule for the flag**: adopted when it gains at least 2 % on dispatch-bound code or 10 %
 on the tight loop without a loss elsewhere; read on the sound variant, the one a build could ship

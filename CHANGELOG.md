@@ -30,13 +30,13 @@ once 0.1.0 is cut at milestone M7.
     `scripts/check.sh` lints the feature.
   - **E.4's other rules**: the home-tag flag's prototype (side branches only), in its sound form,
     gains 0.9 % on `Plain` before main's last merge and 2.3 % after it, where it costs G.5's
-    operation 2 % — never 2 % without a loss elsewhere —, and is dropped; the ASCII mark for long strings is
-    adopted (the prefix check 18.3 % of the ASCII loop at 16 K, over 10 %) and the worker-local
-    batch of subdivision records is needed (allocating callbacks at 69.5 % of compute-only
-    callbacks' speed-up on 15 workers, under 90 %), both for slice A11.3 to build; no root that
-    follows a peak reaches 5 % of a pause (the largest 0.04 %); shared-region class-side objects
-    (F.4) gain no 2× over ADR-014's items 1–3 and are not adopted; `parks`' cost a member still
-    grows with the family (81–96 µs a park at 10 000 members, 14.5–16 at 2 000), and a sample
+    operation 2 % — never 2 % without a loss elsewhere —, and is dropped; the ASCII mark for long
+    strings is adopted (the prefix check 18.3 % of the ASCII loop at 16 K, over 10 %) and the
+    worker-local batch of subdivision records is needed (allocating callbacks at 69.5 % of
+    compute-only callbacks' speed-up on 15 workers, under 90 %), both for slice A11.3 to build; no
+    root that follows a peak reaches 5 % of a pause (the largest 0.04 %); shared-region class-side
+    objects (F.4) gain no 2× over ADR-014's items 1–3 and are not adopted; `parks`' cost a member
+    still grows with the family (81–96 µs a park at 10 000 members, 14.5–16 at 2 000), and a sample
     profile locates it — every access to the lent object walks all the family's grants, the
     admission validates them in pairs —, named for M8.
   - **Bench sections**: `sched_costs`' `strings`, `subdivisions` and `classSide`; `gc_costs`'
