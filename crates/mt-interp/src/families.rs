@@ -124,9 +124,10 @@
 //!   Under the reference executor and under a script the owner establishes everything, as M6
 //!   built it.
 //! - **A member's wait** (`await_establishment`): one whose hand-in found the role taken — its
-//!   contribution one a member may establish, its pool larger than one worker — watches the
-//!   frontier for at most `AWAIT_SPIN` while it is at most `AWAIT_DISTANCE` establishments away
-//!   and settles unwoken once established; one that parks marks its slot parked
+//!   contribution one a member may establish, its pool's workers at least half the window, its
+//!   body at most `AWAIT_STEPS` steps — watches the frontier for at most `AWAIT_SPIN` while it is
+//!   at most `AWAIT_DISTANCE` establishments away and settles unwoken once established; one that
+//!   parks marks its slot parked
 //!   (`TxFamily::parked`) under the slot's lock, and an establishment by a member wakes only a
 //!   parked member.
 //! - **The slots** are striped (`mt_process::family::Slots`); a member's mode is decided from the
@@ -933,14 +934,19 @@ impl Interpreter {
             minimal,
             report,
         });
-        // A contribution that only the owner may establish is not waited for unparked (slice
-        // WS-A11.2, `await_establishment`): the owner needs a worker to establish it.
+        // Who waits unparked for its establishment (slice WS-A11.2, `await_establishment`): a
+        // member a member may establish — the owner, which establishes the others, needs a
+        // worker —, after a short body, on a pool whose workers fill at least half the window — on
+        // fewer a waiting member keeps a worker from the ready positions the window still holds.
         let self_establishing = self.self_establishing();
         let pool = self.operation(heap, scope).map(|op| op.view.pool);
         let may_wait = self_establishing
             && process.steps <= AWAIT_STEPS
             && self.member_may_establish(&family, position, &contribution)
-            && pool.is_some_and(|pool| self.sched.pool_workers(pool) > 1);
+            && pool.is_some_and(|pool| {
+                let workers = self.sched.pool_workers(pool);
+                workers > 1 && workers.saturating_mul(2) >= family.window
+            });
         let refused = {
             let mut slot = family.slots.lock(position);
             match slot.as_deref_mut() {
@@ -1315,11 +1321,12 @@ impl Interpreter {
     /// slot holding no parked mark), a doom, and the role left with a contribution at the
     /// frontier, which it takes up (`accept_as_member`), waiting on when that did not establish its
     /// own position. Answers whether its position was established meanwhile. A park costs the
-    /// member its park,
-    /// its wake by the establishment — on the one-at-a-time path of the establishments — and a
-    /// step to settle; under a window that keeps the workers busy the wait is short. Only a
-    /// contribution a member may establish waits so, and only on a pool of more than one worker
-    /// (`hand_in_outcome`): the owner, which establishes the others, needs a worker.
+    /// member its park, its wake by the establishment — on the one-at-a-time path of the
+    /// establishments — and a step to settle; under a window that keeps the workers busy the wait
+    /// is short. Only a contribution a member may establish waits so, after a short body, on a
+    /// pool of more than one worker whose workers fill at least half the window
+    /// (`hand_in_outcome`): the owner, which establishes the others, needs a worker, and on a
+    /// smaller pool a waiting member keeps a worker from the ready positions the window holds.
     fn await_establishment(
         &mut self,
         heap: &mut Heap,
