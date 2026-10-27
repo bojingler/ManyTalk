@@ -41,7 +41,7 @@ Kernel-Compiler's ClassDefinition as ClassDefinitionReader reads it, with the cl
 state, row by row as C.4's table reads, the comparison B.4's headers leg makes: the comment, the
 category, the package when the new one's #temporaries and #classVariables policies equal the old
 one's, class variables added with their forms are ordinary; the superclass, the kind, the type
-(Behavior >> instanceFormat), the instance variables, a value class's fields, equality key and
+(Behavior >> instanceShape, slice WS-E8.4), the instance variables, a value class's fields, equality key and
 constraints, an exception's escape schema, the export projection, a class variable removed or its
 form or rule changed (local N and local N := nil being one declaration), the class-side instance
 variables (any change: the class object's layout) and the package with other policies are
@@ -340,14 +340,14 @@ PackageManager class >> kindOf: aClass [
 ]
 
 { #category : #classifying }
-PackageManager class >> formatOfType: aType [
-	"The heap format of a header's #type (mt_boot::heap_format; Behavior >> instanceFormat):
-	#normal, #variable and #immediate are #pointers; #ephemeron has none."
-	(#(#normal #variable #immediate) includes: aType) ifTrue: [ ^ #pointers ].
+PackageManager class >> shapeOfType: aType [
+	"The instance shape a header's #type gives, in Behavior >> instanceShape's vocabulary (slice
+	WS-E8.4): #normal and #variable are #pointers — the heap does not tell them apart —,
+	#variableByte is #bytes, #variableWord #words, and #immediate, #weak and #compiledMethod are
+	themselves; #ephemeron has no shape."
+	(#(#normal #variable) includes: aType) ifTrue: [ ^ #pointers ].
 	aType == #variableByte ifTrue: [ ^ #bytes ].
 	aType == #variableWord ifTrue: [ ^ #words ].
-	aType == #weak ifTrue: [ ^ #weak ].
-	aType == #compiledMethod ifTrue: [ ^ #compiledCode ].
 	^ aType
 ]
 
@@ -729,7 +729,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
 	classification := self classificationOf: definition package: nil comment: aClassUpdate comment against: class.
 	classification isNoChange ifTrue: [
-		^ CodeChangeResult kind: #noChange className: class name asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) epoch: RuntimeDiagnostics codeModificationEpoch ].
+		^ CodeChangeResult kind: #noChange className: class name asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) package: class package epoch: RuntimeDiagnostics codeModificationEpoch ].
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	class primUpdate: update.
@@ -754,7 +754,7 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 	version := self versionOf: class.
 	Smalltalk removeKey: class name asSymbol.
 	applied := applied + 1.
-	^ CodeChangeResult kind: #classRemoved className: class name asSymbol classKind: (self class kindOf: class) version: version epoch: RuntimeDiagnostics codeModificationEpoch
+	^ CodeChangeResult kind: #classRemoved className: class name asSymbol classKind: (self class kindOf: class) version: version package: class package epoch: RuntimeDiagnostics codeModificationEpoch
 ]
 
 { #category : #defining }
@@ -1005,7 +1005,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	(self class superclassNameOf: aClass) == aDefinition superclassName ifFalse: [
 		self classifySuperclass: aDefinition superclassName refused: refused changing: changing reasons: reasons ].
 	(self class kindOf: aClass) == aDefinition kind ifFalse: [ changing add: #kind ].
-	(self class formatOfType: aDefinition type) == aClass instanceFormat ifFalse: [
+	(self class shapeOfType: aDefinition type) == aClass instanceShape ifFalse: [
 		((self class definableTypesOf: aDefinition kind) includes: aDefinition type)
 			ifTrue: [ changing add: #type ]
 			ifFalse: [
@@ -1303,7 +1303,7 @@ PackageManager >> publishClass: aKind of: aClass [
 	after the change, the record's."
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aClass name asSymbol).
-	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) epoch: change epoch
+	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: aClass package epoch: change epoch
 ]
 
 { #category : #printing }

@@ -10,10 +10,12 @@ category is the installed method's protocol (nil for anything but a save), epoch
 code-modification epoch read after the change (§28.3; the change record the subscribers receive
 carries the same number), warnings a read-only Array of Strings, the compiler's warnings for the
 saved method (empty so far; MethodCompiler warningsFor:in: can fill it, ADR-021's notes of slice
-B6.3), and for a class change classKind (#identity, #value or #abstract) and version (the class's
+B6.3), and for a class change classKind (#identity, #value or #abstract), version (the class's
 number among the versions of its name: 1 for a class the image was built with or the manager
 defined, n + 1 for the new version of a class of version n; PackageManager versionOf:) — D.1's
-{ name, kind, version, epoch } of code.defineClass —, nil otherwise. isRefusal answers false: a
+{ name, kind, version, epoch } of code.defineClass — and package (the class's package after the
+change; for a removal the package it was in, which the unbound name no longer finds, for the
+sources writer's classRemoved:package: hook of WS-E8.4), nil otherwise. isRefusal answers false: a
 CodeChangeRefusal is the other reply. I am a value of Symbols, Integers and a read-only Array of
 Strings, so I cross out of the manager's turn as the request's reply (the read-only Array keeps me
 from the reference-free mark of ADR-016 §2; every element is validated when I cross)."
@@ -21,7 +23,7 @@ Class {
 	#name : #CodeChangeResult,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version ],
+	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version, #package ],
 	#category : 'System'
 }
 
@@ -32,19 +34,21 @@ CodeChangeResult class >> kind: aKind className: aName side: aSide selector: aSe
 		setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch
 			warnings: (anArray isReadOnly ifTrue: [ anArray ] ifFalse: [ anArray asArray asReadOnlyCopy ])
 			classKind: nil
-			version: nil;
+			version: nil
+			package: nil;
 		complete
 ]
 
 { #category : #'instance creation' }
-CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger epoch: anEpoch [
+CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch [
 	"The result of a change of a whole class (ADR-021 C.3-C.6; slice WS-C8.2): the published kind,
-	the class's name, its kind (#identity, #value or #abstract) and version, the epoch."
+	the class's name, its kind (#identity, #value or #abstract), version and package, the epoch."
 	^ self basicNew
 		setKind: aKind className: aName side: nil selector: nil category: nil epoch: anEpoch
 			warnings: #()
 			classKind: aClassKind
-			version: anInteger;
+			version: anInteger
+			package: aPackageName;
 		complete
 ]
 
@@ -55,7 +59,7 @@ CodeChangeResult class >> kind: aKind named: aName epoch: anEpoch [
 ]
 
 { #category : #initialization }
-CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch warnings: anArray classKind: aClassKind version: anInteger [
+CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch warnings: anArray classKind: aClassKind version: anInteger package: aPackageName [
 	kind := aKind.
 	className := aName.
 	side := aSide.
@@ -64,7 +68,8 @@ CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelec
 	epoch := anEpoch.
 	warnings := anArray.
 	classKind := aClassKind.
-	version := anInteger
+	version := anInteger.
+	package := aPackageName
 ]
 
 { #category : #accessing }
@@ -122,6 +127,13 @@ CodeChangeResult >> version [
 	"For a class change, the class's version among the versions of its name (1 for a class first
 	defined, n + 1 for the new version of a class of version n); nil otherwise."
 	^ version
+]
+
+{ #category : #accessing }
+CodeChangeResult >> package [
+	"For a class change, the class's package after the change — for a removal, the package it was
+	in —; nil otherwise."
+	^ package
 ]
 
 { #category : #testing }

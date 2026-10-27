@@ -1,12 +1,12 @@
-"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1, and since milestone M3 the behaviour of the listener actor (ADR-017 J). The process that configures a server binds it (start) and hands the bound listener to a new actor (spawnListener, which answers the actor's reference): the actor's init turn rebuilds the server from an HttpListenerSpec — the listener's handle, the port, the token text, the assets directory and the session class, all values — and every later turn is one serving slice, serveNext: accept the next connection if one arrives within acceptWaitMillis (netAccept parks the turn, ADR-011 B.3) and spawn one Task for it — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, forget the connections whose task has ended, and end the turn by sending serveNext to the actor itself: a later-message continuation (§15.9.4), so a message accepted meanwhile is served between two slices. That is how #stop arrives — from manytalk serve (a stop line or the end of its standard input, Executor::send_to_actor) or from the page (the server.stop operation): stop cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener (shutDown), and the slice queued behind it closes the actor (Actor currentControl close; ADR-017 open question 7: a service stops itself), so nothing queued is discarded. A slice that fails is reported on the Transcript and serving goes on.
+"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1, and since milestone M3 the behaviour of the listener actor (ADR-017 J). The process that configures a server binds it (start) and hands the bound listener to a new actor (spawnListener, which answers the actor's reference): the actor's init turn rebuilds the server from an HttpListenerSpec — the listener's handle, the port, the token text, the assets directory and the session class, all values — and every later turn is one serving slice, serveNext: accept the next connection if one arrives within acceptWaitMillis (netAccept parks the turn, ADR-011 B.3) and spawn one Task for it — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, forget the connections whose task has ended, and end the turn by sending serveNext to the actor itself: a later-message continuation (§15.9.4), so a message accepted meanwhile is served between two slices. That is how #stop arrives — from manytalk serve (a stop line or the end of its standard input, Executor::send_to_actor) or from the page (the server.stop operation): stop cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener (shutDown), and the slice queued behind it closes the actor (Actor currentControl close; ADR-017 open question 7: a service stops itself), so nothing queued is discarded. A slice that fails is reported on the Transcript and serving goes on. cancelConnection: is a request served the same way (ADR-021 D.5; slice WS-E8.4): it cancels the one connection task whose process has the pid a session names — the task recorded its pid in its control cell when its session started — through the cancellation capability the table keeps, and answers #cancelled or #notFound; the cancelled task unwinds at its next send, backward jump or park, its ensure: blocks close the socket, and the page reconnects. It is a control of the server over its own capabilities, the server.* operations' kind (ADR-008), not a debug authority: nothing of the cancelled process is read, its objects stay its own (section 28.2).
 
-Only values, shared references, an actor reference and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReference of the connection's control cell, the session class and the listener actor's reference (server.stop sends it #stop) — never the server, a block or a socket object. Each turn is a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so the connection table keeps what every later turn may use: the task's observation (a Future, isPending and awaitOutcome) and its CancellationCapability (ServerConnection); the table itself is actor-owned. Transcript output reaches the browser sessions without me: each ToolSession subscribes its own SharedQueue with the Transcript service (ADR-017 J). Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
+Only values, shared references, actor references and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReference of the connection's control cell (two cells: the state, then the task's pid), the session class, the listener actor's reference (server.stop sends it #stop, server.cancelConnection asks it cancelConnection:) and the sources writer's reference (manytalk serve --sources-dir's SourcesWriter actor, ADR-021 D.6; nil without the flag) — never the server, a block or a socket object. Each turn is a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so the connection table keeps what every later turn may use: the task's observation (a Future, isPending and awaitOutcome) and its CancellationCapability (ServerConnection); the table itself is actor-owned. Transcript output reaches the browser sessions without me: each ToolSession subscribes its own SharedQueue with the Transcript service (ADR-017 J). Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
 
 What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter' ],
 	#category : 'Web-Server'
 }
 
@@ -27,6 +27,7 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 	^ (self on: anHttpListenerSpec port token: (SessionToken withText: anHttpListenerSpec token))
 		adoptListenerHandle: anHttpListenerSpec handle;
 		assetsDir: anHttpListenerSpec assetsDir;
+		sourcesWriter: anHttpListenerSpec sourcesWriter;
 		sessionClass: anHttpListenerSpec sessionClass;
 		beginServing;
 		yourself
@@ -100,6 +101,18 @@ HttpServer >> assetsDir: aPathStringOrNil [
 ]
 
 { #category : #accessing }
+HttpServer >> sourcesWriter [
+	"The reference of the SourcesWriter actor every connection task hands its session (manytalk serve --sources-dir, ADR-021 D.6), or nil."
+	^ sourcesWriter
+]
+
+{ #category : #accessing }
+HttpServer >> sourcesWriter: aWriterReferenceOrNil [
+	"The sources writer's reference the connection tasks hand their sessions: an ActorReference (a protocol object, admissible at every boundary) or nil."
+	sourcesWriter := aWriterReferenceOrNil
+]
+
+{ #category : #accessing }
 HttpServer >> sessionClass [
 	^ handler sessionClass
 ]
@@ -147,7 +160,7 @@ HttpServer >> spawnListener [
 	"Bind if not yet started, then hand the bound listener to a new listener actor (ADR-017 J) named listenerName, and answer the actor's reference: what #stop is sent to. Its spec carries values only (HttpListenerSpec); I keep nothing of the listener, which the actor closes when it stops."
 	| spec reference |
 	self start.
-	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sessionClass: handler sessionClass.
+	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sourcesWriter: sourcesWriter sessionClass: handler sessionClass.
 	reference := (Actor spawn: self class with: (ActorSpec build: [ :actorSpec |
 		actorSpec name: self class listenerName; arguments: spec ])) reference.
 	listener := nil.
@@ -184,6 +197,23 @@ HttpServer >> stop [
 ]
 
 { #category : #lifecycle }
+HttpServer >> cancelConnection: aPid [
+	"server.cancelConnection (ADR-021 D.5; slice WS-E8.4), a request to the listener actor: cancel the connection task whose process has aPid — the pid its task recorded in its control cell when its session started — through the cancellation capability the table keeps (ADR-011 B.4: delivered at the task's next send, backward jump or park; its ensure: blocks close the socket), and answer #cancelled; #notFound when no connection of this server has that pid. A control of the server over its own capabilities, not a debug authority: nothing of the cancelled process is read (section 28.2). The session refuses its own connection before it asks (ToolSession)."
+	| record |
+	record := connections detect: [ :each | each pid = aPid ] ifNone: [ nil ].
+	record isNil ifTrue: [ ^ #notFound ].
+	record cancel.
+	^ #cancelled
+]
+
+{ #category : #lifecycle }
+HttpServer >> addConnection: aServerConnection [
+	"Add a record to the connection table as accepted: does for a spawned task; for the tests, which build the record over a task of their own. Answers the record."
+	connections add: aServerConnection.
+	^ aServerConnection
+]
+
+{ #category : #lifecycle }
 HttpServer >> shutDown [
 	"Cancel every connection task (ADR-011 B.4: the request is delivered at the task's park and its ensure: block closes the socket), forget them and close the listener."
 	connections do: [:each | each cancel].
@@ -215,9 +245,10 @@ HttpServer >> acceptOne [
 
 { #category : #accepting }
 HttpServer >> accepted: aHandle [
-	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its control cell (the state, #request until the task upgrades it to #session), spawn the task, and record its observation and its cancellation capability — what every later turn may use (ServerConnection). Public for the tests, which pass a handle no socket answers to."
+	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its control cell (two cells: the state, #request until the task upgrades it to #session, and the task's pid, which the task records then), spawn the task, and record its observation and its cancellation capability — what every later turn may use (ServerConnection). Public for the tests, which pass a handle no socket answers to."
 	| control record |
-	control := SharedStorage size: 1 initial: #request.
+	control := SharedStorage size: 2 initial: nil.
+	control at: 1 put: #request.
 	record := ServerConnection onHandle: aHandle control: control.
 	record task: (self
 		spawnTaskOn: aHandle
@@ -225,15 +256,16 @@ HttpServer >> accepted: aHandle [
 		assetsDir: handler assetsDir
 		control: control
 		sessionClass: handler sessionClass
-		listener: Actor current).
+		listener: Actor current
+		sourcesWriter: sourcesWriter).
 	connections add: record.
 	^ record
 ]
 
 { #category : #accepting }
-HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil [
-	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil and an ActorReference or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
-	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil) run ]
+HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil [
+	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil and two ActorReferences or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
+	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil) run ]
 ]
 
 { #category : #serving }

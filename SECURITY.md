@@ -38,10 +38,21 @@ The baseline protections, as implemented in milestones M1 to M4:
   frame-ancestors 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; the page uses no inline script or style, no external resource
   and no shadow DOM, so nothing but the served files runs in it.
-- **No file access by default.** The image reaches the file system only through the `fileRead`
-  primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
-  reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the nine asset files of the page (ten request paths) are ever mapped to files.
+- **No file access by default.** The image reaches the file system only through the `fileRead` and
+  `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir <dir>` (reads)
+  or `--sources-dir <dir>` (reads and writes) was given; under `--assets-dir` it reads files inside
+  that directory only (paths are canonicalised and must stay under it), and only the nine asset
+  files of the page (ten request paths) are ever mapped to files.
+- **One directory the image may write, on request** (M7, ADR-021 D.6, D.8). `manytalk serve
+  --sources-dir <dir>` grants the image the Tonel files of one directory — the working copy of
+  `corpus/` the image was built from — so that the browser's method saves and removals rewrite them:
+  `fileWrite` writes exactly `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and
+  `<Package>/package.st` one level under the canonicalised directory (no `..`, no symbolic link out
+  of it, no other file name), a whole file at a time through a temporary file created exclusively
+  beside it, never inside a transaction, and deletes nothing. Without the flag the image cannot
+  write a file. Whoever holds the session token already controls the image (remote code execution by
+  design); with the flag they can also rewrite the sources in that directory, and nothing else:
+  point it at a working copy under version control and read the diff before committing.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.

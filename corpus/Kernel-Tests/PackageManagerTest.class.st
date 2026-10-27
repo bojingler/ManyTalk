@@ -397,6 +397,7 @@ PackageManagerTest >> testClassChangesArePublishedWithTheirKindsAndEpochs [
 	self assert: versioned epoch < removed epoch.
 	self assert: #(1 1 2 2) equals: { defined version. changed version. versioned version. removed version }.
 	self assert: #(#identity #identity #identity #identity) equals: { defined classKind. changed classKind. versioned classKind. removed classKind }.
+	self assert: { package. package. package. package } equals: { defined package. changed package. versioned package. removed package }.
 	self assert: #noChange equals: same kind.
 	self assert: name equals: same className.
 	self assert: changed epoch <= same epoch.

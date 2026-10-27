@@ -10,7 +10,9 @@ never sent (R-21.1-05, with StatementDescribedReport and StatementDescribedFailu
 image save protocol exists (R-21.1-06), parcels are absent (R-21.1-07) and the tools' inspect.*
 and server.cancelConnection reach no other process's context (R-21.1-08, over a ToolSession on a
 RecordingConnection: another principal's object, the retained alias of a unit a keeper actor of
-ToolSessionInspectFixture took, answers notReadable with OwnershipError). The refusals of the command line — no --level0, --replay or --record
+ToolSessionInspectFixture took, answers notReadable with OwnershipError; server.cancelConnection
+cancels only the listener's own connection tasks, a pid its table does not hold answering
+#notFound). The refusals of the command line — no --level0, --replay or --record
 option, manytalk pack refused, a build that cannot save a non-quiescent image — are cargo tests
 of crates/manytalk/tests (statement.rs, cli.rs), named in the rows' notes. Every test runs under
 both executors and in the stage-6 gate's soak (Conformance- selects the package)."

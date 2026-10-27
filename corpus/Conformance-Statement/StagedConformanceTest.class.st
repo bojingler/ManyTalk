@@ -230,11 +230,13 @@ StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 	as the keeper (§4.2, §34.1; a process holds no reference to another process's owned storage
 	outside a borrow) — answers notReadable with the reason OwnershipError for inspect.object,
 	inspect.fields and inspect.id, and none of its contents reaches a reply. inspect.elements, cut
-	from 0.1 (D37, question 6), answers unavailable, and so does server.cancelConnection until
-	WS-E8.4 builds it as a control of the listener over the connection tasks' cancellation
-	capabilities; this test then asserts that answer."
+	from 0.1 (D37, question 6), answers unavailable. server.cancelConnection (slice WS-E8.4) is a
+	control of the listener over the connection tasks' cancellation capabilities, not a debug
+	authority: a session no listener serves answers unavailable, and the listener's table cancels
+	its own connection tasks only — a pid it does not hold, here this test's own process's, is
+	#notFound, and nothing of that process is read or touched."
 	<conforms: 'R-21.1-08'>
-	| control envelope root session ref replies |
+	| control envelope root session ref replies cancelReply |
 	#(#DebugAuthority #Debugger #DebuggerSession) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
 	self deny: (WebAssets paths anySatisfy: [ :path | path includesSubstring: 'debugger' ]).
@@ -257,11 +259,15 @@ StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 		self assert: 'notReadable' equals: ((reply at: 'error') at: 'tag').
 		self assert: 'OwnershipError' equals: ((reply at: 'error') at: 'reason') ].
 	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'statementSecret' ]).
-	#('inspect.elements' 'server.cancelConnection') doWithIndex: [ :op :i |
+	#('inspect.elements') doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
 		self assert: i equals: (reply at: 'id').
 		self assert: 'unavailable' equals: ((reply at: 'error') at: 'tag').
 		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
+	cancelReply := self replyTo: '{"id": 9, "op": "server.cancelConnection", "args": {"pid": 1}}'.
+	self assert: 'unavailable' equals: ((cancelReply at: 'error') at: 'tag').
+	Processor activeProcess name: 'statementCancelProbe'.
+	self assert: #notFound equals: ((HttpServer on: 0 token: (SessionToken withText: 'probe')) cancelConnection: ConnectionTask activeProcessPid).
 	self assert: #absent equals: StagedConformance current debugger
 ]

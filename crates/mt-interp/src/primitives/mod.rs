@@ -326,6 +326,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_inst_var_names,
     ),
+    // ADR-021 D.1, D.6 (slice WS-E8.4): the instances' shape as the runtime records it, which
+    // `code.export` and the file writes of `--sources-dir` render as the header's `#type`.
+    entry(
+        "behaviorInstanceShape",
+        E::ImmutableRead,
+        objects::behavior_instance_shape,
+    ),
     entry(
         "behaviorSubclasses",
         E::ManagedReadWrite,
@@ -356,9 +363,6 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_is_abstract,
     ),
-    // ADR-021 C.4, C.5 (slice WS-C8.2): the instance format a class's FORMAT slot records, which
-    // the classifier compares a header's #type with and the browser's header renders.
-    entry("behaviorFormat", E::ImmutableRead, objects::behavior_format),
     entry(
         "behaviorCategory",
         E::ImmutableRead,
@@ -842,6 +846,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("clockWallMillis", E::External, system::host_operation),
     entry("entropyBytes", E::External, system::host_operation),
     entry("fileRead", E::External, system::host_service),
+    // ADR-021 D.6 (slice WS-E8.4): the whole-file write of `manytalk serve --sources-dir`; an
+    // external effect, which the effect gate refuses inside a transaction before effect.
+    entry("fileWrite", E::External, system::host_service),
     entry("netAccept", E::Suspension, system::host_service),
     entry("netClose", E::External, system::host_operation),
     entry("netListen", E::External, system::host_operation),
@@ -1212,10 +1219,11 @@ mod tests {
         // WS-B6.2 built B.2's six and added `primitiveEffect`, the registry's effect category of
         // a primitive name for the in-image compiler; slice WS-B6.3 added
         // `classSideDeclarations`, the class side's declarations record read back for the
-        // in-image compiler's forms, ADR-021 F.1; slice WS-C8.2 added `behaviorFormat`, the
-        // instance format of a class for the classifier of ADR-021 C.4), the twelve `Web-*` host
-        // primitives and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 133 + 19 + 12 + 12);
+        // in-image compiler's forms, ADR-021 F.1; slice WS-E8.4 added `behaviorInstanceShape`,
+        // the instances' shape the export and the file writes render as `#type`, ADR-021 D.1,
+        // D.6), the thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice WS-E8.4,
+        // ADR-021 D.6) and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 133 + 19 + 13 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

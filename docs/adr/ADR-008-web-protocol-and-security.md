@@ -856,3 +856,51 @@ from D.3 and D.9 in ADR-021's notes of the slice):
   socket's session) in debug and release; `tools/tests/test_browser_check.py` (11 new); every
   `tools/browser_check.py` leg against a throw-away server, `--attempts` and `--inspect` also under
   load.
+
+## Implementation notes (M7, the diagnostics, the server's cancel, the error-report viewer and `--sources-dir`, WS-E8.4, 2026-10-27)
+
+ADR-021 D.5–D.8 assigned the rest of the processes tool, the error-report viewer and the sources
+directory to slice E8.4 (`corpus/Web-Server`, `corpus/Web-Tools`, `web/`, `crates/mt-net`,
+`crates/manytalk/src/serve.rs` and `host.rs`; the shapes in `docs/web-tools.md`; the departures in
+ADR-021's "Implementation notes of slice E8.4"). What landed:
+
+- **The controls.** `server.cancelConnection { pid }` → `true`, refused `ownConnection` (the asking
+  session's own task), `notFound`, `unavailable` (no listener) or `badRequest`. The listener actor
+  cancels the connection task through the `CancellationCapability` its table holds
+  (`HttpServer >> cancelConnection:`), the capability `server.stop` already used for every task;
+  the task records its pid in its control cell when its session starts, so the listener finds it
+  by the pid `diag.processes` shows. The cancelled task's evaluation ends with the cancellation,
+  its socket closes, its tab reconnects. It is a `server.*` control, not a debug authority: no
+  operation reads the cancelled process's stack or objects (§28.2). The Processes view offers
+  **Cancel…** on the other connections' rows only, after a confirmation.
+- **The diagnostics.** `diag.collections` → `RuntimeDiagnostics collections` under its names
+  (`count`, `totalMillis`, `maxMillis`, `lastLiveWords`, `lastRootsVisited`), shown in a
+  **Collections** section under the *diagnostics* badge; `diag.grants`' lease records name
+  `regionKind` and `regionId` (a domain kind and a diagnostic id, never an address), shown in a
+  **Region** column of the Regions view.
+- **The error-report viewer (no debugger, D37 question 2).** `evaluationFailed` carries `stack`, the
+  logical stack of the session's own process at the signal — `[{ className, selector, isBlock }]`
+  from `signalerContext` through `sender`, at most 64 frames, the session's machinery cut off; no
+  values, no addresses —, listed under the workspace's status line. Under `manytalk serve` the
+  host's `report_unhandled` queues a callback's unhandled-error report and `serve` hands it to the
+  `Transcript` service between two slices, so it appears in every subscribed tab's Transcript;
+  `run` and `test` keep standard error, and a report still queued at the stop goes there too.
+- **`--sources-dir <dir>` and `fileWrite`.** The second granted directory after `--assets-dir`,
+  and the only one the image may write: `mt-net`'s new `fileWrite` (`SystemFile write:contents:`;
+  an external effect, refused inside a transaction before effect; at most 16 MiB; a temporary
+  file renamed over the target) writes exactly the Tonel files of a package directory one level
+  under the canonical directory — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st`,
+  `<Package>/package.st` —, no `..`, no symbolic link out of it, nothing without the flag
+  (`mt_net::sources`, `HostSettings::writable_file`). The `SourcesWriter` actor rewrites the
+  class's files after every successful `code.save` and `code.removeMethod`, in place, for the
+  packages `PackageManager` knows; the reply names the files written, and a file not written is
+  a warning that never undoes the image's change. The page's assets, the CSP and the token flow
+  are unchanged: no new asset path, no inline script or style.
+
+**The threat model (D.8).** `--sources-dir` is opt-in and names the one directory the image may
+write; a token holder, who already controls the image by evaluating code (RCE by design), can
+write the Tonel files of that directory and no other file. The cancel, the stack, the collections
+and the Transcript report add no privilege: the cancel uses a capability the server already holds
+for `server.stop` and reads nothing of the cancelled process, the stack is the asking session's
+own, the counters are counts, and the reports were printed on the terminal before. `SECURITY.md`'s
+paragraph is WS-H1.2's (ADR-021 "Implementation notes of slice E8.4", "For E8.2, D7.2 and H1.2").

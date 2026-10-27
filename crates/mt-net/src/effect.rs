@@ -81,6 +81,9 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("clockSleepMillis", PrimitiveEffect::Suspension),
     ("entropyBytes", PrimitiveEffect::ExternalEffect),
     ("fileRead", PrimitiveEffect::ExternalEffect),
+    // ADR-021 D.6 (slice WS-E8.4): the whole-file write `manytalk serve --sources-dir` grants —
+    // an external effect, refused inside a transaction before effect like every one (§30, §16.6).
+    ("fileWrite", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
@@ -135,6 +138,11 @@ mod tests {
             Some(PrimitiveEffect::ExternalEffect)
         );
         assert!(!primitive_may_suspend("fileRead"));
+        assert_eq!(
+            primitive_effect("fileWrite"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert!(!primitive_may_suspend("fileWrite"));
         assert!(primitive_may_suspend("netRead"));
         assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());

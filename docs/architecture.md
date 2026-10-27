@@ -318,8 +318,16 @@ ending with a message to itself (§15.9.4), so `#stop` — from `manytalk serve`
 executor in slices (`Executor::run_all_until`) and sends it with `Executor::send_to_actor` on a
 `stop` line or the end of a watched standard input, or from the `server.stop` operation — is
 served between slices; connection tasks stay `Task`s, kept across turns by their observation and
-cancellation capability. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
-(`diag.actors`, `diag.waitChains`) with cycles highlighted.
+cancellation capability, through which `#cancelConnection:` (the `server.cancelConnection`
+control, ADR-021 D.5, slice WS-E8.4) cancels one of them by the pid it recorded in its control
+cell. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
+(`diag.actors`, `diag.waitChains`) with cycles highlighted. Under `serve`, the host's
+`report_unhandled` queues each report and `serve` hands the queue to the `Transcript` service
+between two slices, in a doit of its own (D.5); `run` and `test` print it on standard error. With
+`--sources-dir`, a `SourcesWriter` actor, whose turns are the one writer of the granted directory's
+Tonel files, rewrites a class's file in place after each browser save through `mt-net`'s
+`fileWrite`, which the host confines to the package directories' Tonel files (`mt_net::sources`;
+D.6).
 
 **Freeing actor records (M4 slice 0; ADR-017 amendment, D17).** An actor's record counts its
 holds — every accepted message until its child record has settled and its turn's process is gone,
@@ -1338,8 +1346,8 @@ whose facilities `classDefine` built into region 0: C.8), `privateSealDefined`, 
 `#classDefined`; a class-side `initialize` that stores a fresh identity object meets ADR-011 E.3 and
 abandons the definition, refused with C.8's text. `PackageManager classify:against:`, a request
 that changes nothing, compares a header with the class's reflective state row by row (C.4; the
-comparison B.4's headers leg makes, the instance format through the new reflection
-`Behavior >> instanceFormat`) and answers a `Classification` — `#noChange`, `#ordinary`,
+comparison B.4's headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`)
+and answers a `Classification` — `#noChange`, `#ordinary`,
 `#descriptorChanging` or `#refused`, the properties that decide it, `newVersionPossible`, the
 subclasses that prevent one. A `ClassUpdate` applies an ordinary header change in place through
 `Class >> primUpdate:` (`#classChanged`) and refuses any other with its classification; a

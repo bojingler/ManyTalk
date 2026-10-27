@@ -18,9 +18,8 @@ facilities that method would bind (ProcessLocal, DynamicBinding, WriteOnce) are 
 image-shared region by the primitive itself from the declarations' rules (the owner's decision
 D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
-consistent. instanceFormat answers the heap format of the instances (#pointers, #bytes, #words,
-#compiledCode or #weak; slice WS-C8.2), which a header's #type gives and PackageManager's
-classifier compares."
+consistent. instanceShape (slice WS-E8.4) answers the shape a header's #type gives the
+instances, which PackageManager's classifier compares a header with (slice WS-C8.2)."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -70,6 +69,18 @@ Behavior >> instanceVariableNames [
 	"The names of the named slots declared by the receiver (not its superclasses), as an
 	Array of Strings."
 	<primitive: #behaviorInstVarNames>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> instanceShape [
+	"The shape of the receiver's instances as far as the runtime records it, a Symbol a class
+	header's #type names (ADR-004; slice WS-E8.4): #immediate for the class of an immediate kind
+	(SmallInteger, Character), #bytes, #words, #weak or #compiledMethod by the instances' format,
+	and #pointers for instances of named and indexed slots alike — #normal and #variable lower to
+	the one format, and nothing records which of the two a header declared. ToolSession
+	definitionOf: renders it as the header's #type."
+	<primitive: #behaviorInstanceShape>
 	self primitiveFailed
 ]
 
@@ -260,18 +271,6 @@ Behavior >> isAbstract [
 	"Whether the runtime refuses to instantiate the receiver (Object, the branch roots,
 	abstract value classes and classes declared abstract)."
 	<primitive: #behaviorIsAbstract>
-	self primitiveFailed
-]
-
-{ #category : #accessing }
-Behavior >> instanceFormat [
-	"The heap format of the receiver's instances (ADR-021 C.4, C.5; slice WS-C8.2): #pointers —
-	the Tonel types #normal, #variable and #immediate, which the heap does not tell apart —,
-	#bytes (#variableByte), #words (#variableWord), #compiledCode (#compiledMethod) or #weak, read
-	from the class object's FORMAT slot. A class's format never changes; a header that changes it
-	describes a new version (PackageManager's classifier), and the browser's header renders #type
-	from it."
-	<primitive: #behaviorFormat>
 	self primitiveFailed
 ]
 

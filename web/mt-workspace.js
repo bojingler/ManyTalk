@@ -9,6 +9,12 @@
 // selects the Inspector view. Both the result and an evaluationFailed error may carry "warnings":
 // the compiler's boundary-capture warnings (a block sent to future, fork:, parallelCollect: ...
 // that captures a var cell without a snapshot or a process-owned self), shown below the status line.
+// The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
+// "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
+// listed under the status line as ClassName>>selector, a block's frame as [] in ClassName>>selector;
+// class and selector only, no values. An evaluation whose connection closes — its task cancelled
+// from another tab's Processes view (server.cancelConnection), or the server stopped — ends with
+// the closing, and the page reconnects.
 
 import { client, selectView } from './app.js';
 
@@ -16,6 +22,7 @@ class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
   #warnings = null;
+  #stack = null;
 
   connectedCallback() {
     if (this.#textarea === null) {
@@ -91,16 +98,37 @@ class MtWorkspace extends HTMLElement {
   async #evaluate(source) {
     this.#setStatus('Evaluating', 'busy');
     this.#setWarnings([]);
+    this.#setStack([]);
     try {
       const result = await client.request('eval.evaluate', { source });
       this.#setStatus('', 'idle');
       this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === 'string' ? result : { printString: String(result) };
     } catch (error) {
-      this.#setStatus(error.message || String(error), 'error');
+      const closed = error && error.tag === 'disconnected';
+      this.#setStatus(closed
+        ? 'The evaluation ended: its connection closed — cancelled from another tab\'s Processes view, or the server stopped. Reconnecting.'
+        : error.message || String(error), 'error');
       this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
+      this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
       return null;
     }
+  }
+
+  /** The frames of the last failed evaluation's logical stack, as the list shows them. */
+  get stack() {
+    return [...this.#stack.children].map((item) => item.textContent);
+  }
+
+  #setStack(frames) {
+    this.#stack.replaceChildren(...frames.map((frame) => {
+      const item = document.createElement('li');
+      const where = `${frame.className ?? '?'}>>${frame.selector ?? '?'}`;
+      item.textContent = frame.isBlock === true ? `[] in ${where}` : where;
+      item.dataset.block = String(frame.isBlock === true);
+      return item;
+    }));
+    this.#stack.hidden = frames.length === 0;
   }
 
   #setWarnings(warnings) {
@@ -162,7 +190,13 @@ class MtWorkspace extends HTMLElement {
     this.#warnings.setAttribute('aria-label', 'Compiler warnings');
     this.#warnings.hidden = true;
 
-    this.append(bar, this.#textarea, this.#status, this.#warnings);
+    this.#stack = document.createElement('ol');
+    this.#stack.className = 'mt-workspace-stack';
+    this.#stack.setAttribute('aria-label', 'Logical stack of the failed evaluation, innermost first');
+    this.#stack.title = 'The logical stack at the signal (§31): the class of each activation\'s receiver and its method\'s selector, innermost first — no values';
+    this.#stack.hidden = true;
+
+    this.append(bar, this.#textarea, this.#status, this.#stack, this.#warnings);
   }
 
   #button(label, title, onClick) {
