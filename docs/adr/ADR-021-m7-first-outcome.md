@@ -7659,4 +7659,10 @@ verify` ok) and `tools/browser_legs.py` with `MT_DEVTOOLS_PORT=9347`, each leg a
 `serve --port 0` of the embedded assets: the default leg (4 s), `--edit` (`ok` and `complete` true,
 `edit.panes` whole, 7 s — the base commit's leg took 7 s over the base image) and `--inspect` (3 s)
 passed with no console problem, every server stopped by its stop line with status 0. The tools' 249
-tests pass (237 before, the 12 above).
+tests pass (237 before, the 12 above). `scripts/check.sh` green on the slice's last code commit
+0fc6b59 (908 s, run after the release gate's run on main had ended): rustfmt, the build, `cargo
+test --workspace` (1071 tests passing, 3 ignored), both clippy runs, rustdoc, `manytalk lint
+corpus` (6322 methods checked, every count 0), the matrix (307 requirements), `docs_check.py` (106
+links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
+the tools' 249 tests. The measuring lock was held once, 09:48:51 to 09:51:49, while nothing of the
+slice ran.
