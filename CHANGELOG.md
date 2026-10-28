@@ -2329,6 +2329,23 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Slice WS-A11.5 (2026-10-27): fresh subdivisions without the authority tables' global write lock
+  (ADR-021 E.4 f, kept by its rule; ADR-018 A9.6, D.2, G.3; ADR-002's amendment). A structured
+  child's first allocation under its default allocation lease takes its fresh subdivision's record
+  from its worker's batch of reserved subdivision records — 64 tags reserved at a time under one
+  write lock, the batch held by the worker's thread — instead of creating it under the lock: the
+  record answers every lookup by tag as one of the tables' map does, moves into the map before
+  anything would change it, and ends and retires in its slot under the read lock. G.5's program
+  with callbacks that each allocate one small object now reaches **98.5 %** of compute-only
+  callbacks' speed-up on 15 workers (9.70× against 9.85×; 70.1 % before, 151 ms against 108 ms for
+  the operation), 97.8 % on 8; D38's row and the two ratified checks hold (5.53×, 9.99×, 8.59×), and
+  no `tx_costs` or `family_costs` row is slower beyond what the same row shows over environment
+  sizes. The tag budget stays exact: `issued`, `retired` and `credits` answer as before, and
+  `remaining` is fewer by the batches' unused tags, at most the workers times 64; an image save
+  gives the unused tail at the top back. New: the batch's unit tests and
+  `InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback` (1601 SUnit tests,
+  1557 passing and 44 skipped, under each executor); `sched_costs`' `subdivisions` takes `--build
+  NAME=MANYTALK,IMAGE`, repeated.
 - Slice WS-A11.4 (2026-10-27): D38's one more lever, built, measured and not kept (ADR-021 D38, E.4
   d, D37 question 3; ADR-020 D.1, D.4, K.4 as amended). The runs of establishments — a holder of a
   family's acceptor's role recording up to *b* successes with each shared lock taken once for the

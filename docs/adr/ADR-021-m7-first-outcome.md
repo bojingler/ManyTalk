@@ -6892,3 +6892,197 @@ strings,subdivisions,classSide`, `gc_costs --quick --only burst,soak`, `tx_costs
 plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-members 200,400`). The
 prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
 they were measured.
+
+## Implementation notes of slice A11.5 (subdivisions without the write lock, 2026-10-27)
+
+Slice WS-A11.5 (K "WS-A11", round 3; E.4 f as P1.2's rule adopted it; ADR-018 A9.6, D.2, G.3;
+ADR-002) on main 32e8193, beside slice A11.3 (the ASCII mark, E.4 b): of the two remedies P1.2
+handed to A11.3, the integrator gave this one its own slice. It builds E.4 (f)'s remedy — a
+worker-local batch of reserved subdivision records and tag credits —, measures it by E.2's method
+under the measuring lock, and E.4 (f)'s rule keeps it. ADR-002's amendment "worker-local batches of
+subdivision records" records the tables' storage as built; ADR-018's amendment of ADR-021 carries a
+note under A9.6 and G.3.
+
+**What landed** (`crates/mt-authority/src/batch.rs`, new; `tables.rs`, `fresh.rs`,
+`shared_tables.rs`; `crates/mt-interp/src/defaults.rs`, `families.rs`, `actor_persistence.rs`):
+
+- **The batch** (`SubdivisionBatch`, `BATCH_TAGS` = 64): consecutive tags above the high-water
+  mark — as many as the budget can spare beside the credits held, 64 at most — each with a slot,
+  a `OnceLock<Subdivision>` and a state word holding the slot's phase (reserved, active, promoted,
+  retired), the default lease's `live` and `escaped` and a retired tag's kind bits. Each worker's
+  thread holds one (`mt_interp::defaults`' thread-local `WORKER_BATCH`, with
+  `SharedTables::holds_batch` telling its session's from another session's) and replaces it under
+  one write lock when it is used up (`SharedTables::open_batch`, which closes the old one and drops
+  the spent ones, their retired tags' bits moving into the tables' bits). A child's first
+  allocation under its default lease (`Interpreter::create_default`,
+  `Interpreter::take_batched_default`) takes the next slot without any lock: the record —
+  `Default(pid)` under the lease's parent, in its region — is written once and published by the
+  state word, the live default leases counted, and the child's credit (its `tag_credit`, or one of
+  its operation's) spent on the slot's tag. A member of a transaction-compatible operation, whose
+  lease is transaction-local and which its role holder ends by its pid, and every child when the
+  budget has no tag to spare keep the old path, the record created under the write lock.
+- **The tables' storage**: the tables hold the batches (ordered by first tag), and
+  `AuthorityTables::subdivision` answers a slot's record when the map does not hold the tag (out of
+  line, `#[cold]`), so the barrier's slow path, the fresh arm's walks (`live_fresh_holder`,
+  `holds_fresh`, escape marking), `region_of_tag`, `retired_tag_kind`, `is_sealed`,
+  `subdivision_count` and `persistable_region` read it as a record of the map. A slot's record
+  never changes once published: `promote` moves it into the map — its parent's children, its lease
+  record with the slot's `live` and `escaped` — before anything would change it: its holder admits
+  a structured operation (`Interpreter::children_default`, so an invoker's record is the map's, which
+  result validation finds by its pid), issues temporary footprints (`establish_temporaries`), a
+  subdivision is created beneath it (`new_subdivision`), a mutable access counts a range grant
+  (`subdivision_entry`), or it escaped and its holder is forgotten.
+- **The end and retirement**: `end_default_shared(pid, sub)` ends a slot's lease in its state word
+  under the read lock (the holder's settlement passes its subdivision); a retirement batch retires
+  the slots of forgotten holders that never escaped under the read lock
+  (`retire_batched_defaults`; the write lock only for escaped records and the map's), and the write
+  lock's retirements retire the slots whose region or parent retired first
+  (`retire_orphaned_batched`). An image save closes the batches and gives the unused tail at the
+  top of the tag space back first (`close_batches`, from `persist_actors`).
+- **The first access**, outside an attempt, finds the new tag admitted: the creating path admits it
+  into the holder's read and write sets — the verdict the slow path gives a holder's own live
+  default storage, which no grant can cover at that instant —; inside an attempt the mode records
+  the slow path's verdicts (ADR-020 D.3), so the first access there still takes the slow path.
+- **The tag budget**: `TagBudget` gains `reserved`, the batches' unused tags; `issued` is the
+  high-water mark less them, `available` — `tagBudget`'s `remaining` — the limit less the mark and
+  the credits; admission's check and a creation's stay O(1).
+- **Tests**: six unit tests in `batch.rs` — a slot's record answering as the map's and ending in its
+  slot; retirement under the read lock and an escaped record's promotion; promotion before anything
+  hangs beneath a record, and orphans retiring with their parent; a slot retiring with its region,
+  an actor's; the budget's spare, exhaustion at admission and the image save's tail; temporary
+  footprints promoting first — and one SUnit test, `InspectorPrimitivesTest >>
+  testTagBudgetIssuesOneTagPerAllocatingCallback` (40 allocating callbacks issue 40 tags, the
+  credits back where they were, `remaining` never growing; it passes on the base too).
+  `sched_costs`' `subdivisions` takes `--build NAME=MANYTALK,IMAGE`, repeated, alternating the
+  builds run by run.
+
+**How the numbers were taken** (E.2): every build a release `manytalk` (and its benches) built from
+`git archive` of its commit into the slice's scratch directory, the paths of equal length; every
+row over main 32e8193's image (546 classes, 6 313 methods), the same for every build; the builds
+alternating run by run; medians of 5, the scaling rows medians of 3 (G.5's method); a quiet machine
+before each command and each section bracketed by CPU readings, under the measuring lock in five
+holds (2026-10-27 23:24 to 2026-10-28 {{HOLD_END}}). "base" is main 32e8193; "final" the slice's
+code at 797d5c9 (`fin1`), whose runtime the commits after it leave alone; the intermediate builds
+are named where they decided something.
+
+**The rule's outcome: kept.** `sched_costs --runs 5 --only subdivisions --build base=… --build
+fin1=…` (Hold 5, 01:18–01:21, the section 2.4 % before and 2.8 % after):
+
+| workers | base: compute-only, allocating (inline / elapsed, ms) | share | final: compute-only, allocating | share |
+|---:|---|---:|---|---:|
+| 1 | 0.96× (956 / 993), 0.94× (1 039 / 1 102) | 97.9 % | 0.96× (963 / 1 005), 0.96× (1 052 / 1 095) | 100.3 % |
+| 2 | 1.78× (945 / 530), 1.83× (1 035 / 565) | 102.7 % | 1.85× (967 / 522), 1.85× (1 060 / 572) | 100.0 % |
+| 4 | 3.61× (945 / 262), 3.52× (1 064 / 302) | 97.7 % | 3.68× (972 / 264), 3.66× (1 080 / 295) | 99.4 % |
+| 8 | 6.69× (957 / 143), 5.91× (1 052 / 178) | 88.3 % | 6.73× (969 / 144), 6.58× (1 066 / 162) | 97.8 % |
+| 15 | 9.92× (952 / 96), 6.95× (1 049 / 151) | **70.1 %** | 9.85× (975 / 99), 9.70× (1 048 / 108) | **98.5 %** |
+
+On 15 workers the allocating callbacks' operation runs 108 ms against the base's 151, at 98.5 % of
+the compute-only callbacks' speed-up against the rule's 90 %. Three earlier sessions of the same
+section agree (the base 72.5, 68.4 and 72.3 %; the slice's builds 99.3 %, 97.2 % and 99.4 % at the
+then heads ed9b034, 5e1b558 and 8b6c158, whose batches differ from the final's only in where the
+worker holds them), each marked by its closing CPU reading (8.1, 17.9 and 7.1 %: the last runs'
+own aftermath, the next command's opening readings 2.6, 4.1 and 2.5 %). **The batch's size**, Hold
+1 (23:24, the head ed9b034 and two scratch builds of it): on 15 workers 92.6 % with batches of 16,
+99.3 % with 64 and 103.3 % with 256 (on 8 workers 100.3, 96.1 and 99.3 %; the base 72.5 and 89.4
+%); 64 is kept, the smallest size at the compute-only speed-up, whose unused tags (at most 64 a
+worker) shorten the horizon least.
+
+**D38's row and the ratified checks** (`manytalk run --workers 15 --eval <G.5's doit>`, the doit
+of `family_costs`' `scaling` section, Hold 5, 01:21):
+
+| row | base: inline, elapsed, speed-up | final: inline, elapsed, speed-up | the check |
+|---|---:|---:|---|
+| 10 µs bodies inside one transaction (L 50, K 100 000, window 16; D38) | 954 ms, 176 ms, 5.42× | 968 ms, 175 ms, 5.53× | at least 5×: holds |
+| 10 µs bodies outside a transaction (L 50, K 100 000; ratified) | 959 ms, 96 ms, 9.99× | 959 ms, 96 ms, 9.99× | at least 8×: holds |
+| 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified) | 949 ms, 113 ms, 8.40× | 954 ms, 111 ms, 8.59× | at least 7×: holds |
+
+**`tx_costs` and `family_costs`: no row slower** beyond what the same row shows over environment
+sizes (E.2). `tx_costs --runs 5 --only rollback,detection,failures,plain,g5 --build base=… --build
+fin1=…` (Hold 5, 01:21–01:26; `rollback` marked, 12.9 % before it): every row within −1 to +1 % but
+the added costs, which are differences of differences (an owned write's 16.5 → 17.8 ns, a `var`
+class variable's read 13.7 → 17.2 ns: 1–4 ns on loops of 300 ns an operation, the outside and
+inside loops each within 1 %); an empty transaction adds 832.5 ns against 837.5; failure publication
+within 0.15 µs; C.1's `Plain` loop 2 994 against 2 998 ms; G.5's program outside a transaction 95
+against 95 ms on 15 workers and 995 against 983 ms on one. The rows that had moved were measured
+over six environment sizes (`MT_PAD` of 0 to 3 200 bytes in steps of 640, medians of 5 at each, the
+builds alternating; Hold 5, 01:26–01:32): `Plain` 3 004.5 against 2 992.5 ms (the final faster at
+three sizes, slower at three, its range 2 964–3 014 inside the base's 2 961–3 023) and G.5's
+operation on one worker 1 004 against 995 ms (faster at four sizes, its range 988–1 010 inside the
+base's 986–1 027): noise. `family_costs --runs 5`, the base's and the final's bench binaries and
+`manytalk`, the sections alternating: {{FAMILY}}
+
+**Where the worker holds its batch** (a finding of the measurement). The batch was first a field
+of `Interpreter` (head ed9b034, Hold 1): `tx_costs`' `Plain` loop ran 1.6 % slower and every inline
+loop 2–3 %, on code the batch does not run. Over six environment sizes (Holds 2 and 3) the field's
+build ran `Plain` 0.4–1.1 % slower at the median and 8.5–9.9 % slower at one size (2 560 bytes); the
+base with only an unused field of the same size (`RefCell<Option<Arc<_>>>`, a scratch build) did
+the same (+0.6 % at the median, +9.2 % at that size, G.5's inline loop +2.0 % and its operation on
+one worker +3.0 %), and the batch held by the worker's thread instead (`WORKER_BATCH`) did not
+(`Plain` 0.9 % faster at the median, no outlier, the inline loop equal): the interpreter's layout —
+the hot loop's — is what moved, and the batch left it. A second experiment, an early return of
+`Interpreter::end_default_of` when no default lease lives (the role holder's path, A11.2's
+hand-over: a read lock less at a member's establishment), was measured and dropped: D38's row did
+not move (175 against 175 ms), and the reference executor's member rows of `family_costs` ran 2–3 %
+slower with it at every environment size (window 0 388 against 378 ms, window 16 342 against 330)
+and as the base without it (376, 331 ms; Hold 4).
+
+**The tag budget's accounting and the horizon.** `tagBudget`'s `issued` counts the records created
+— the map's and the slots' — exactly as before (`InspectorPrimitivesTest >>
+testTagBudgetIssuesOneTagPerAllocatingCallback`: 40 allocating callbacks, 40 tags, on the base and
+the slice alike); `retired` is `issued` less the live records, the slots' active ones counted, and a
+record retires with its holder's retirement batch as before; `credits` are spent when a child takes
+its slot, as when it created its record. A batch's unused tags are reserved: below the high-water
+mark, neither issued nor available, counted in `TagBudget::reserved`, so `remaining` — what new
+credits and creations may still take — is fewer by them: at most 64 a worker, 960 on 15 workers,
+while the workers' batches are open; a worker replaces its batch only when it is used up, so a
+closed batch keeps no unused tag, and an image save gives the unused tail at the top back. **The
+horizon shrinks by at most the workers' batches' 64 tags each**: of 2³² − 3 tags, 960 on 15 workers
+— 1.5 ms of the allocating callbacks' 633 000 tags a second (P1.1), the published two hours unchanged.
+Admission still secures a credit for every child before acceptance and refuses one the budget
+cannot cover with `ResourceExhausted` before effect: a batch reserves only what the budget spares
+beside the credits held, and a child whose worker cannot get one creates its record from its credit
+under the write lock, which cannot fail; the fault-injection build passes all 1601 tests.
+
+**Departures**, decided conservatively:
+
+1. **The worker's thread holds the batch** (a thread-local of `mt_interp::defaults`), not
+   `mt-sched` nor the interpreter: the interpreter was measured to cost the hot loop (above); a
+   worker runs one interpreter at a time, and a batch of another session's tables (a host running
+   sessions one after the other on one thread, as tests do) is told apart by the counter it shares
+   with its tables (`SharedTables::holds_batch`) and never taken from. `mt-sched` is unchanged.
+2. **A member of a transaction-compatible operation keeps the write lock**: its lease is
+   transaction-local, and its role holder ends it by its pid at the establishment (ADR-020 I.6),
+   where a slot is found by its tag. G.5's members inside a transaction allocate no default storage
+   (`tagBudget` counts no tag for D38's row), so its row never took the lock there.
+3. **Promotion**, which E.4 (f) does not name: a slot's record moves into the map where a mutable
+   or by-pid use needs it; an invoker's own record when it admits a structured operation, so result
+   validation finds it by its pid as before.
+4. **The first access is admitted at creation**, outside an attempt (above), which the brief does
+   not name: no verdict changes, and the `barrier-stats` measuring build counts one first use fewer
+   per allocating child.
+5. **The role holder's end** is not taken off its path: the early return measured (above) moved
+   D38's row by nothing and other rows by 2–3 %, so it is dropped; the end of a member's lease costs
+   the read lock as before.
+6. **Unused tags are counted as reserved** and given back only at an image save's quiescence, as
+   the top of the tag space; a worker's batch outlives its last child until the session ends.
+7. **The reference executor batches too** (one worker, one batch): nothing observable changes, and
+   the suite's reference runs exercise the batch.
+8. **`sched_costs`' `subdivisions` takes `--build`** (the brief's "small addition, recorded"), so
+   the builds alternate run by run; the section's table names each build.
+
+**For P1.3 and the integrator:**
+
+- E.4 (f) is decided: the remedy is built and kept; the baseline's E.4 (f) row is 98.5 % on 15
+  workers (70.1 % on the base the same hour), and `sched_costs --only subdivisions` on the release
+  candidate should read about 97–99 %. The statement's known limits keep the horizon's sentence as
+  P1.1 wrote it: the batches' 960 tags do not change its two hours.
+- The scaling rows of `family_costs` are within their medians-of-3 spread (−4 to +5 %); the three
+  that moved more than 2 % were measured over environment sizes ({{SCALING_VERDICT}}).
+- P1.2's lesson again, and a sharper one: a field added to `Interpreter`, even unused, moved the
+  dispatch-bound loop by 0.4–1 % and by 9 % at one environment size; a change that needs per-worker
+  state is better off a thread-local than a field of the hot struct, and a row that moves on
+  identical code should be measured over environment sizes before it is believed — this slice's
+  were.
+- D38's row on the final: 5.53× (175 ms); the ratified checks 9.99× and 8.59×.
+
+**Verification** {{VERIFY}}
