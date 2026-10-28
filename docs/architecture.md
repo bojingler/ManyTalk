@@ -1599,7 +1599,10 @@ what slices WS-K8 and WS-K9 could move — the checks, the soak's composition an
 collector over the larger image; the binaries are the candidate's byte for byte — and carries every
 other row over with its reason. The release gate's step 5 (`tools/baseline_check.py`) reads the
 last of them: the section names its commit, and a later change to code, corpus or web makes the
-step ask for a re-measure.
+step ask for a re-measure. A third section, "ManyTalk 0.1 on a second machine: §34.4's categories on
+an Apple M3 Ultra (studio1, 36770fa)" (slice WS-P1.5), measures every category again on a 32-core M3
+Ultra over the same binary and image; its heading does not name the baseline, which stays the
+release machine's.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
