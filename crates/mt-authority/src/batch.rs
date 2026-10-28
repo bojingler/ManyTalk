@@ -183,7 +183,8 @@ impl BatchSlot {
     /// Retires the record whatever its flags (its region or its parent retired first; under the
     /// write lock): `true` when it was active.
     pub(crate) fn retire(&self, kind: RetiredKind, sealed: bool) -> bool {
-        self.update_active(|_| Some(retired(kind, sealed))).is_some()
+        self.update_active(|_| Some(retired(kind, sealed)))
+            .is_some()
     }
 
     /// Moves the record out (under the write lock): the record and its flags, the slot promoted;
@@ -682,10 +683,7 @@ mod tests {
         assert_eq!(t.next_tag(), mark - 7);
         assert_eq!(t.tag_budget().reserved, 0);
         assert_eq!(t.tag_budget().issued, before.issued + 1);
-        assert!(
-            batch.take(Pid(8), region, root, false).is_none(),
-            "closed"
-        );
+        assert!(batch.take(Pid(8), region, root, false).is_none(), "closed");
         assert!(t.subdivision(a.tag()).is_some(), "a taken slot stays");
         // Near the end of the tag space a batch takes what is left, then none.
         t.retire_tags(TAG_LIMIT - 4);

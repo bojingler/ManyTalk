@@ -787,9 +787,7 @@ impl AuthorityTables {
     /// Allocates nothing.
     pub fn retire_batched_defaults(&self, pids: &[u64]) -> bool {
         debug_assert!(pids.is_sorted(), "the pids are sorted");
-        let mut write = pids
-            .iter()
-            .any(|pid| self.fresh.defaults.contains_key(pid));
+        let mut write = pids.iter().any(|pid| self.fresh.defaults.contains_key(pid));
         for batch in self.batches() {
             if batch.active() == 0 {
                 continue;
@@ -801,13 +799,13 @@ impl AuthorityTables {
                 if pids.binary_search(&holder.0).is_err() {
                     continue;
                 }
-                let kind = slot
-                    .record()
-                    .and_then(|r| self.region(r.region))
-                    .map_or(RetiredKind::Process, |r| match r.domain {
+                let kind = slot.record().and_then(|r| self.region(r.region)).map_or(
+                    RetiredKind::Process,
+                    |r| match r.domain {
                         Domain::Actor(_) => RetiredKind::Actor,
                         _ => RetiredKind::Process,
-                    });
+                    },
+                );
                 match slot.retire_unescaped(kind) {
                     crate::batch::SlotRetirement::Retired => batch.deactivated(),
                     crate::batch::SlotRetirement::Kept => write = true,
@@ -1305,15 +1303,19 @@ impl AuthorityTables {
         let region = match issuer {
             FreshHolder::Lease(lease) => self.fresh.leases.get(&lease).map(|r| r.region),
             FreshHolder::Default(pid) => {
-                self.fresh.defaults.get(&pid.0).map(|d| d.region).or_else(|| {
-                    // The holder's record a worker's batch holds (ADR-021 E.4 f; the
-                    // establishment promotes it first).
-                    ctx.default
-                        .and_then(|d| d.sub)
-                        .and_then(|s| self.batch_slot(s.0))
-                        .and_then(|slot| slot.record())
-                        .map(|r| r.region)
-                })
+                self.fresh
+                    .defaults
+                    .get(&pid.0)
+                    .map(|d| d.region)
+                    .or_else(|| {
+                        // The holder's record a worker's batch holds (ADR-021 E.4 f; the
+                        // establishment promotes it first).
+                        ctx.default
+                            .and_then(|d| d.sub)
+                            .and_then(|s| self.batch_slot(s.0))
+                            .and_then(|slot| slot.record())
+                            .map(|r| r.region)
+                    })
             }
         }
         .ok_or(ErrorCategory::OwnershipError)?;
@@ -2608,13 +2610,21 @@ mod tests {
         {
             let _zone = mt_core::NoAllocZone::enter();
             assert_eq!(w.t.end_default_shared(Pid(7), None), Some(true));
-            assert_eq!(w.t.end_default_shared(Pid(7), None), Some(false), "ends once");
+            assert_eq!(
+                w.t.end_default_shared(Pid(7), None),
+                Some(false),
+                "ends once"
+            );
             assert_eq!(
                 w.t.end_default_shared(Pid(8), None),
                 None,
                 "temporary footprints need the write lock"
             );
-            assert_eq!(w.t.end_default_shared(Pid(9), None), Some(false), "no record");
+            assert_eq!(
+                w.t.end_default_shared(Pid(9), None),
+                Some(false),
+                "no record"
+            );
         }
         assert_eq!(w.t.live_default_lease_count(), 1);
         assert_eq!(w.t.default_sub_of(Pid(7)), None);

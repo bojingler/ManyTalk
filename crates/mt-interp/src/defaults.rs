@@ -190,9 +190,7 @@ impl Interpreter {
                 *current = mine;
                 return Some(sub);
             }
-            let batch = self
-                .authority
-                .open_batch(mine, mt_authority::BATCH_TAGS)?;
+            let batch = self.authority.open_batch(mine, mt_authority::BATCH_TAGS)?;
             let sub = batch.take(holder, lease.region, lease.parent, credited);
             *current = Some(batch);
             sub

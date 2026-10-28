@@ -2424,7 +2424,12 @@ impl Interpreter {
     /// parent. Idempotent and allocation-free. By the member's pid: a member never takes its
     /// record from a worker's batch (ADR-021 E.4 f), so the map holds it.
     pub(crate) fn end_default_of(&self, pid: Pid) {
-        if self.authority.read().end_default_shared(pid, None).is_none() {
+        if self
+            .authority
+            .read()
+            .end_default_shared(pid, None)
+            .is_none()
+        {
             self.authority.write().end_default(pid);
         }
     }
