@@ -6938,7 +6938,8 @@ against the rule's threshold.
 - **Both compilers agree, and the fixpoint checks it**: both complete their literals through
   `complete_value`, and `Recompiler >> literal:equals:` now also compares the kind of a String or
   ByteArray literal (`sameKind:as:`; a Symbol is compared by identity already), so the whole-corpus
-  fixpoint would report a literal the two compilers marked differently — @@FIXPOINT@@.
+  fixpoint would report a literal the two compilers marked differently — 0 differences over 6 321
+  methods and 7 091 blocks.
 - **Runtime layout version 9** (ADR-005's notes) and `manytalk inspect`'s line `byte values: N
   completed, M of the ASCII kind` (`ImageView::byte_value_counts`): the kernel image carries the
   kind on 35 421 of its 37 727 completed byte values.
@@ -6963,7 +6964,84 @@ against the rule's threshold.
   `testAtAndSizeAnswerTheCharactersOfEitherKind`, `testTheKindSurvivesCollectionsAndNoReaderSetsIt`,
   `testValuesOfTheKindAreEqualAndHashAsTheirContents`.
 
-@@MEASUREMENT@@
+**The measurement** (E.2's form). The machine and toolchain of P1.2's section (the M4 Max, macOS
+27.2, rustc 1.99.1, the release profile P1.2 wrote out); every binary a release build from a `git
+archive` of its commit in a target directory of its own, `manytalk` beside its bench binaries, over
+the image it built from its own corpus: **the base**, main 32e8193 (546 classes, 6 313 methods,
+layout 8); **the first build**, a207daf (kind 5); **the second build**, d2a0060 (kind 33; 547
+classes, 6 321 methods, layout 9). The measuring lock was shared with slice A11.5: Hold 1
+(23:35–23:41) and Hold 2 (00:08–00:26) each from a quiet reading (2.9 and 2.7 %), a third hold
+(00:43) given up when another slice's seed loops began during it, Hold 3 (00:55–01:18) with
+every section from a quiet reading of its own; every section brackets itself with readings, and a
+section marked at 5 % or more was repeated or is given as marked. `sched_costs` and `tx_costs`
+alternate their `--build`s run by run; `family_costs`, which has no `--build`, runs each build's own
+bench binary over its binary and image, the builds in turn section by section (`members` three times
+more). Medians of 5.
+
+**E.4 (b)'s rule** — `sched_costs --runs 5 --only strings --offsets 8 --build base=… --build
+after=…` (Hold 3, 00:55–01:00, the section 3.4 % before and 2.9 % after): every row the median over
+eight word offsets of its String (a pad Array of 0 to 7 slots allocated first), each offset's the
+median of five runs, the rows and the builds alternating run by run, one worker; ns per call:
+
+| string | send | characters | base | after (d2a0060) | the String's kind after | after against base |
+|---|---|---:|---:|---:|---|---:|
+| ASCII (`a`) | `at:` | 16 | 191.7 | 186.9 | ASCII | −2.5 % |
+| ASCII | `at:` | 1 024 | 188.8 | 176.4 | ASCII | −6.6 % |
+| ASCII | `at:` | 16 384 | **237.5** | **177.4** | ASCII | −25.3 % |
+| non-ASCII (`ä`, two bytes) | `at:` | 16 | 211.7 | 211.7 | plain | 0.0 % |
+| non-ASCII | `at:` | 1 024 | 900.3 | 888.8 | plain | −1.3 % |
+| non-ASCII | `at:` | 16 384 | 10 559.1 | 10 620.1 | plain | +0.6 % |
+| ASCII | `size` | 16 | 176.4 | 176.4 | ASCII | 0.0 % |
+| ASCII | `size` | 1 024 | 172.6 | 165.9 | ASCII | −3.9 % |
+| ASCII | `size` | 16 384 | 259.4 | 160.2 | ASCII | −38.2 % |
+| non-ASCII | `size` | 16 | 189.8 | 191.7 | plain | +1.0 % |
+| non-ASCII | `size` | 1 024 | 854.5 | 839.2 | plain | −1.8 % |
+| non-ASCII | `size` | 16 384 | 11 779.8 | 11 596.7 | plain | −1.6 % |
+| ASCII but the last (`ä` last) | `at:` | 16 384 | 238.4 | 255.6 | plain | +7.2 % |
+| ASCII but the last | `size` | 16 384 | 4 577.6 | 4 577.6 | plain | 0.0 % |
+
+**The rule's outcome: the prefix check's share of the ASCII loop at 16 K is 19.3 % on the base
+((237.5 − 191.7) / 237.5) and −5.4 % after ((177.4 − 186.9) / 177.4): at most 10 %, as the slice
+asks** — an ASCII `at:` at 16 384 characters now costs what one at 16 does. Over four environment
+sizes without the offsets (Hold 2, 00:08–00:13; three of the four runs marked, the 3 072 bytes' run
+quiet) the same: 19.6 % and −6.2 % (the runs' shares 18.1 to 23.5 % and −2.9 to −6.4 %). `size`
+of an ASCII String at 16 K costs what it does at 16 characters (160.2 ns against 259.4). The
+brief's non-ASCII rows are within ±1.8 % of the base's, the noise of rows decoding thousands of
+characters a call. The one slower row is the unmarked path's own: a String ASCII but its last
+character, `at:` at 16 K, 7.2 % slower at every one of the eight offsets (the base's 233.7–244.1
+ns, after 254.6–256.5) — **placement, not code**: `string_at` is the same code in both heads but
+for the kind's constant (`cmp` with 0x500 against `mov` and `cmp` with 0x2100), the 44-byte scan
+loop of `<[u8]>::is_ascii` the same instructions as the base's, but the second build placed it
+across a 128-byte boundary (0x100134ffc), where the base's (0x100157a3c) and the first build's
+(0x1001357b0) lie within one; the scan then costs 69 ns a call instead of 46, and the first build
+measured the row at −0.4 % (Hold 1). The candidate's layout will be another; P1.3 reads it there.
+
+**No loss elsewhere** (E.4's condition; the base against the second build, medians of 5, ms unless
+a row says otherwise):
+
+| bench, section (hold) | rows | base | after | after against base |
+|---|---|---:|---:|---:|
+| `tx_costs`, `plain` (2) | C.1's dispatch-bound `Plain` loop, ms per million iterations | 2 998 | 2 994 | −0.1 % |
+| `tx_costs`, `g5` (2, 3; @@G5@@) | G.5's inline loop, one worker; the operation on 1 and 15 workers | 961; 1 007; 95 | 959; 1 002; 96 | −0.2; −0.5 %; one ms |
+| `tx_costs`, `rollback` (3) | the empty transaction; the owned first write, repeated write and read, outside and inside | 386; 945 / 980, 923 / 961, 820 / 851 | 384; 928 / 981, 916 / 952, 802 / 851 | −0.5; −1.8 to +0.1 % |
+| `tx_costs`, `detection` (2) | `SharedStorage`, `var` binding and stripe reads and writes, outside and inside | 400–746 / 443–761 | 402–735 / 441–759 | −1.5 to +0.8 % |
+| `tx_costs`, `failures` (2) | four exports at the abort boundary, µs a failure inside | 16.55–32.65 | 16.40–32.65 | −0.9 to 0.0 % |
+| `tx_costs`, `retry` (2; in-process) | a retry by undo entries and by allocation, µs | 0.08–22.92 | 0.12–22.92 | within one 0.04 µs step |
+| `family_costs`, `layers` (2) | an empty layer, a flattened `atomic:`, the block; per entry | 180, 131, 28 ms; 719 / 656 / 1 007 | 179, 132, 28 ms; 715 / 662 / 1 006 | −0.6 to +0.9 % |
+| `family_costs`, `members` (2, 3: four rounds) | a member's empty body, one worker and the reference executor, windows 0 and 16 | 98, 184.5, 185; 151, 382.5, 333 | 97.5, 182, 184.5; 152.5, 380, 335 | −1.4 to +1.0 % |
+| `family_costs`, `reads` (2) | a member's reads by where they are answered, over 8 paddings | 412–462 | 412–461 | −0.9 to 0.0 % |
+| `family_costs`, `parks` (2) | 10 000 members, 1 and 15 workers, windows 0 and 16 | 601–1 392 | 599–1 391 | −1.3 to +0.1 % |
+| `family_costs`, `recovery` (3) | re-executions by redo entries and window; a doom and its retry | 232–3 417 | 231–3 425 | −2.5 to +0.6 % |
+| `family_costs`, `heap` (3; in-process) | a relabel in order and interleaved, by members relabelled, ns | 27.5–40.7 | 25.8–41.3 | −6.3 to +1.5 % |
+| `family_costs`, `acceptor`, `witness` (@@ACCW@@; in-process, tm level) | an establishment by contribution, the fold, an extension, the witness's entries, ns | @@ACCW-BASE@@ | @@ACCW-AFTER@@ | @@ACCW-CHANGE@@ |
+| `family_costs`, `scaling` (3, @@SCALING@@) | G.5's program on 1 to 15 workers, 1, 10 and 100 µs bodies, outside and inside, windows 0 and 16 (medians of 3) | 10 µs on 15: 9.80× out, 5.95× in; 100 µs in on 15: 8.75× | 9.85×, 5.91×; 8.64× | elapsed −4.0 to +2.6 % |
+| `family_costs`, `conflict` (3, @@CONFLICT@@) | full conflict, 1 to 15 workers, windows 0 and 16 | 582–991 | 568–987 | −2.6 to +1.1 % |
+| `mt-values`' `completion_cost_benchmark` (3; in-process, two runs each) | a two-field value over immediates, over values; a 4 096-byte String, ns | 277.8, 281.4; 68.5, 67.4; 1 936, 1 918 | 274.4, 274.1; 66.3, 65.4; 1 936, 1 935 | −2.5, −3.0, +0.4 % |
+
+The extra pass over a byte value's bytes at its completion is within the noise of a 4 KB String's
+completion (the semantic hash's pass dominates). The ratified checks hold on the second build:
+G.5's 10 µs bodies 9.85× on 15 workers (at least 8×), Q.2's 100 µs bodies inside one transaction
+8.64× (at least 7×), and D38's 10 µs bodies inside one transaction 5.91× (at least 5×).
 
 **Departures from E.4 (b) and the brief, decided conservatively:**
 
@@ -7001,8 +7079,11 @@ against the rule's threshold.
    in the assembly of the three candidate decodes). Kind 33 — the `Bytes` kind with the kind's high
    bit set — lets the runtime decode the low five bits (`Header0::live_format`), the base's code
    instruction for instruction; the exact decode (`Header0::format`, every unassigned kind
-   corrupt) stays where headers come from outside the heap, the image loader's validation. The
-   measurement below is of the second build (@@HEAD2@@).
+   corrupt) stays where headers come from outside the heap, the image loader's validation. On
+   the three builds side by side (Hold 2, 00:13, the three alternating run by run), C.1's `Plain`
+   loop takes 2 998 ms on the base, 3 095 with kind 5 (+3.2 %) and 2 994 with kind 33 (−0.1 %),
+   G.5's inline loop 954, 981 (+2.8 %) and 956 ms (+0.2 %). The measurement below is of the
+   second build (d2a0060, kind 33).
 
 **For P1.3 and the integrator:**
 
@@ -7027,4 +7108,16 @@ against the rule's threshold.
   binaries (about a minute) while slice A11.5 held the measuring lock (taken at 23:11, while this
   slice's `check.sh`, already going, finished); A11.5's readings around 23:25 may show it.
 
-@@VERIFICATION@@
+**Verification** (on the branch at 7eb4e74, the runtime of the second build; @@MERGE@@):
+`scripts/check.sh` green; **1605 SUnit tests, 1561 passing and 44 skipped, under each executor** —
+main's 1600 (1556 and 44) and `AsciiKindTest`'s five — and all 1605 in the fault-injection build
+under both; a fresh image of 547 classes and 6 321 methods, layout 9, `manytalk verify` ok, the
+whole-corpus fixpoint (`--fixpoint --parallel`) **6 321 methods, 7 091 blocks, 0 differences** in
+24 s on 15 workers with the kinds compared, `manytalk inspect` printing `byte values: 37727
+completed, 35421 of the ASCII kind`; `mt-heap`'s, `mt-values`' and `mt-boot`'s tests, `mt-heap`'s
+also under `MANYTALK_GC_STRESS=7`; the text classes' SUnit tests and the value tests
+(`AsciiKindTest`, `StringTest`, the iterable tests of String, Symbol, ByteArray and the streams,
+`StreamTest`, `ReferenceFreeValueTest`, `Conformance-Values`: 146 tests) under
+`MANYTALK_GC_STRESS=17` in a debug build, all passing; `tools/browser_check.py`'s default leg and
+`--inspect` against a throw-away `manytalk serve --port 8798` (DevTools 9343), both `ok`, the server
+stopped by its pid.
