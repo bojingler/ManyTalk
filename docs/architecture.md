@@ -1517,6 +1517,17 @@ the continuation waits at first observation. Broader Level 0 (stage 8) adds segm
 views, the irrevocable prefix and fallback. The hooks that keep both possible are listed in
 ADR-006.
 
+M8's design round (2026-10-28) proposes the restricted form as a flagged experiment in
+[ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md) (Proposed): `--level0`, off by
+default; a candidate send's attempt as a scheduler entry run by a helper worker in a `Speculative`
+interpreter mode whose guards drop it at the first access outside immutable data and its own
+allocations; the deferred reference as a tagged word (`TAG_DEFERRED`, the slot and generation of
+the process's attempt table) living only on the issuing frame's operand stack and temporaries; the
+continuation in a `Level0` mode whose observations and barriers resolve the live attempts in issue
+order, accepting after an epoch check or re-executing inline; the reference executor without the
+flag as the differential oracle; the flag kept only with a measured §34.4 win (ADR-022 G.5). The
+`Plain` and `InAttempt` paths of sections 4 and 5 are untouched by it.
+
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
 The image is built from the Tonel sources in three phases, each handing a heap to the next:

@@ -6,6 +6,15 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+### Added
+
+- ADR-022 (Proposed, 2026-10-28), the design of milestone M8: restricted Level 0 (stage 7) as a
+  flagged experiment — `--level0`, off by default; speculative pure prefetch on helper workers with
+  deferred references; the barriers; the differential oracle against the reference executor; the
+  §34.4 measurement with a go/no-go rule; M7's hand-overs scheduled
+  ([ADR-022](docs/adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)). Documentation only;
+  nothing of the runtime changes before the owner decides its questions.
+
 ## [0.1.0] - 2026-10-28
 
 ManyTalk 0.1, the first outcome of the mission statement — a Smalltalk image corpus and a VM for

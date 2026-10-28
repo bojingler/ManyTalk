@@ -60,7 +60,7 @@ and the production VM must agree on every row.
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | done (2026-10-28) |
-| M8 Restricted Level 0 | 7 | — | after first outcome |
+| [M8 Restricted Level 0](#m8-restricted-level-0-as-a-flagged-experiment) | 7 | L (ADR-022) | in progress: design round (2026-10-28) |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
 
@@ -1805,15 +1805,41 @@ not to the workers' idle wait (ADR-021 "Verification at M7's close"). ADR-021 wa
 on 2026-10-28 (D39), the three regression checks binding the release machine; ManyTalk 0.1 is
 tagged `v0.1.0`.
 
+### M8 Restricted Level 0 as a flagged experiment
+
+Specification stage 7 (§34: "pure or otherwise readily validated computations and deferred
+references"), built as a flagged experiment (D3): `--level0`, a session switch off by default, under
+which a send whose checked effect summary is pure or immutable-read with resolved operands runs on a
+helper worker as a speculative attempt, its result a deferred reference the continuation observes
+at the first use or barrier, a dropped attempt re-executed inline; kept only with a measured §34.4
+win, or the flag goes and the branch stays. From M7 (ADR-021 "Verification at M7's close", D38,
+D39): the owner's target row's levers — the operation's supply of drivers, the members' wait for
+their turn, lock-free claims — and the family's serial establishment that binds it, under its check
+on a two-die M3 Ultra (WS-P1.5, WS-A11.6); the checks measured warm, over several operations of one
+process; a literal `under:` plan built once; `parks`' range grants indexed by slot; the tag census
+and the reissue of retired tags (D37, question 10); `inspect`'s rebuilt registry, the test runner's
+soak line and per-test budget, the cuts to 0.1.x (D37, question 6), step 5's machine rule.
+
+Progress (2026-10-28): started with a design round. ADR-022 (Proposed; its open questions the
+owner's, defaults applying until decided) fixes the flag and the statement's change (its section A),
+the summary as runtime guards in the helper's mode with a static candidacy summary computed at the
+method cache (B), the attempt as a scheduler entry run by a helper in a `Speculative` mode over a
+reused `Attempt` record, accepted at observation after an epoch check and otherwise re-executed
+inline — rewound to the send when it had signalled (C) —, the deferred reference on the issuing
+frame's stack and temporaries only (D), the barriers as resolve-first operations enforced in a
+`Level0` continuation mode (E), the differential oracle as program-level digests against
+`--reference` without the flag, with a deterministic form under `--reference --level0` for the two
+stage-7 rows (F), the §34.4 measurement and the proposed rule — the flag kept, off by default, when
+the 4-way kernel of 100 µs bodies reaches 2× on 15 workers with the flag-off rows holding (G) —,
+scheduling and progress (H), collection and the epoch (I), the fourteen hand-overs decided (J: nine
+in a slice, one folded, three recorded, one the record itself), the stage-7 plan and gate (K), the
+streams and rounds (L: a vocabulary slice M8.0, then WS-L — Level 0, the critical path —, WS-A12,
+WS-B8, WS-D8, WS-E9, WS-P2 and WS-H2 in two rounds, and an integrator's round 3 with the owner's
+go/no-go), the release as 0.2.0 if the flag is kept and 0.1.1 otherwise (M); size L.
+
 ### After the first outcome
 
-- **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with
-  deferred references (§25); kept only with a measured §34.4 win. From M7 (ADR-021 "Verification at
-  M7's close", D39): the owner's target row's levers left — the operation's supply of drivers, the
-  members' wait for their turn, lock-free claims (D38) — and the family's serial establishment that
-  binds it, under its check on a two-die M3 Ultra (WS-P1.5, WS-A11.6); the checks measured warm,
-  over several operations of one process; a literal `under:` plan built once; `parks`' range grants
-  indexed by slot; the tag census and the reissue of retired tags (D37, question 10).
+- **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
