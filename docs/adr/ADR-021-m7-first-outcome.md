@@ -6923,15 +6923,18 @@ note under A9.6 and G.3.
   budget has no tag to spare keep the old path, the record created under the write lock.
 - **The tables' storage**: the tables hold the batches (ordered by first tag), and
   `AuthorityTables::subdivision` answers a slot's record when the map does not hold the tag (out of
-  line, `#[cold]`), so the barrier's slow path, the fresh arm's walks (`live_fresh_holder`,
-  `holds_fresh`, escape marking), `region_of_tag`, `retired_tag_kind`, `is_sealed`,
-  `subdivision_count` and `persistable_region` read it as a record of the map. A slot's record
-  never changes once published: `promote` moves it into the map — its parent's children, its lease
-  record with the slot's `live` and `escaped` — before anything would change it: its holder admits
-  a structured operation (`Interpreter::children_default`, so an invoker's record is the map's, which
-  result validation finds by its pid), issues temporary footprints (`establish_temporaries`), a
-  subdivision is created beneath it (`new_subdivision`), a mutable access counts a range grant
-  (`subdivision_entry`), or it escaped and its holder is forgotten.
+  line, `#[cold]`; `subdivision` itself stays a call, as on main — inlined, it slowed the
+  barrier's scan of range grants, below), so the barrier's slow path, the fresh arm's walks
+  (`live_fresh_holder`, `holds_fresh`, escape marking), `region_of_tag`, `retired_tag_kind`,
+  `is_sealed`, `subdivision_count` and `persistable_region` read it as a record of the map. A
+  slot's record never changes once published: `promote` moves it into the map — its parent's
+  children, its lease record with the slot's `live` and `escaped` — before anything would change
+  it: its holder admits a structured operation (`Interpreter::children_default`, so an invoker's
+  record is the map's, which result validation finds by its pid), issues temporary footprints
+  (`establish_temporaries`), a subdivision is created beneath it (`new_subdivision`), a mutable
+  access counts a range grant (`subdivision_entry`), or it escaped and its holder is forgotten.
+  Each of these asks no lookup while the tables hold no batch (`promote_default`), and a tag
+  outside every batch's range answers before the map is asked.
 - **The end and retirement**: `end_default_shared(pid, sub)` ends a slot's lease in its state word
   under the read lock (the holder's settlement passes its subdivision); a retirement batch retires
   the slots of forgotten holders that never escaped under the read lock
@@ -6960,71 +6963,131 @@ note under A9.6 and G.3.
 `git archive` of its commit into the slice's scratch directory, the paths of equal length; every
 row over main 32e8193's image (546 classes, 6 313 methods), the same for every build; the builds
 alternating run by run; medians of 5, the scaling rows medians of 3 (G.5's method); a quiet machine
-before each command and each section bracketed by CPU readings, under the measuring lock in five
-holds (2026-10-27 23:24 to 2026-10-28 {{HOLD_END}}). "base" is main 32e8193; "final" the slice's
-code at 797d5c9 (`fin1`), whose runtime the commits after it leave alone; the intermediate builds
-are named where they decided something.
+before each command and each section bracketed by CPU readings, under the measuring lock in eight
+holds (2026-10-27 23:24 to 2026-10-28 03:34). "base" is main 32e8193; "final" the slice's code at
+fb2a547 (`noin`), whose runtime the commits after it leave alone; 797d5c9 (`fin1`) the head before
+it, which inlined `AuthorityTables::subdivision` (below); the other intermediate builds are named
+where they decided something.
 
 **The rule's outcome: kept.** `sched_costs --runs 5 --only subdivisions --build base=… --build
-fin1=…` (Hold 5, 01:18–01:21, the section 2.4 % before and 2.8 % after):
+noin=…` (Hold 8, 03:01–03:03, the section 1.9 % before and 2.1 % after):
 
 | workers | base: compute-only, allocating (inline / elapsed, ms) | share | final: compute-only, allocating | share |
 |---:|---|---:|---|---:|
-| 1 | 0.96× (956 / 993), 0.94× (1 039 / 1 102) | 97.9 % | 0.96× (963 / 1 005), 0.96× (1 052 / 1 095) | 100.3 % |
-| 2 | 1.78× (945 / 530), 1.83× (1 035 / 565) | 102.7 % | 1.85× (967 / 522), 1.85× (1 060 / 572) | 100.0 % |
-| 4 | 3.61× (945 / 262), 3.52× (1 064 / 302) | 97.7 % | 3.68× (972 / 264), 3.66× (1 080 / 295) | 99.4 % |
-| 8 | 6.69× (957 / 143), 5.91× (1 052 / 178) | 88.3 % | 6.73× (969 / 144), 6.58× (1 066 / 162) | 97.8 % |
-| 15 | 9.92× (952 / 96), 6.95× (1 049 / 151) | **70.1 %** | 9.85× (975 / 99), 9.70× (1 048 / 108) | **98.5 %** |
+| 1 | 0.96× (965 / 1 004), 0.95× (1 056 / 1 107) | 99.2 % | 0.95× (969 / 1 022), 0.98× (1 079 / 1 097) | 103.7 % |
+| 2 | 1.92× (972 / 507), 1.87× (1 063 / 569) | 97.4 % | 1.84× (969 / 526), 1.89× (1 060 / 561) | 102.6 % |
+| 4 | 3.59× (954 / 266), 3.54× (1 057 / 299) | 98.6 % | 3.70× (984 / 266), 3.58× (1 074 / 300) | 96.8 % |
+| 8 | 6.74× (964 / 143), 5.99× (1 055 / 176) | 88.9 % | 6.60× (977 / 148), 6.51× (1 055 / 162) | 98.7 % |
+| 15 | 10.01× (941 / 94), 7.03× (1 054 / 150) | **70.2 %** | 9.75× (965 / 99), 9.74× (1 062 / 109) | **100.0 %** |
 
-On 15 workers the allocating callbacks' operation runs 108 ms against the base's 151, at 98.5 % of
-the compute-only callbacks' speed-up against the rule's 90 %. Three earlier sessions of the same
-section agree (the base 72.5, 68.4 and 72.3 %; the slice's builds 99.3 %, 97.2 % and 99.4 % at the
-then heads ed9b034, 5e1b558 and 8b6c158, whose batches differ from the final's only in where the
-worker holds them), each marked by its closing CPU reading (8.1, 17.9 and 7.1 %: the last runs'
-own aftermath, the next command's opening readings 2.6, 4.1 and 2.5 %). **The batch's size**, Hold
-1 (23:24, the head ed9b034 and two scratch builds of it): on 15 workers 92.6 % with batches of 16,
-99.3 % with 64 and 103.3 % with 256 (on 8 workers 100.3, 96.1 and 99.3 %; the base 72.5 and 89.4
-%); 64 is kept, the smallest size at the compute-only speed-up, whose unused tags (at most 64 a
-worker) shorten the horizon least.
+On 15 workers the allocating callbacks' operation runs 109 ms against the base's 150, at 100.0 % of
+the compute-only callbacks' speed-up against the rule's 90 %; the compute-only operation's 99
+against 94 ms in this section is the session's (over three environment sizes the same hour 95
+against 96 ms, below). 797d5c9 read 98.5 % in Hold 5 (01:18, 9.70× against 9.85×; the base 70.1 %,
+108 against 151 ms), and three earlier sessions agree (the base 72.5, 68.4 and 72.3 %; the slice's
+builds 99.3 %, 97.2 % and 99.4 % at the then heads ed9b034, 5e1b558 and 8b6c158, whose batch is the
+final's — they differ from it in where the worker holds the batch, in the out-of-line fallbacks,
+which 5e1b558 added, in the role holder's early return, which 5e1b558 and 8b6c158 had, and in
+`subdivision`'s inlining, below), each marked by its closing CPU reading (8.1, 17.9 and 7.1 %: the
+last runs' own aftermath, the next command's opening readings 2.6, 4.1 and 2.5 %). **The batch's
+size**, Hold 1 (23:24, the head ed9b034 and two scratch builds of it): on 15 workers 92.6 % with
+batches of 16, 99.3 % with 64 and 103.3 % with 256 (on 8 workers 100.3, 96.1 and 99.3 %; the base
+72.5 and 89.4 %); 64 is kept, the smallest size at the compute-only speed-up, whose unused tags (at
+most 64 a worker) shorten the horizon least.
 
 **D38's row and the ratified checks** (`manytalk run --workers 15 --eval <G.5's doit>`, the doit
-of `family_costs`' `scaling` section, Hold 5, 01:21):
+of `family_costs`' `scaling` section, Hold 8, 03:03):
 
 | row | base: inline, elapsed, speed-up | final: inline, elapsed, speed-up | the check |
 |---|---:|---:|---|
-| 10 µs bodies inside one transaction (L 50, K 100 000, window 16; D38) | 954 ms, 176 ms, 5.42× | 968 ms, 175 ms, 5.53× | at least 5×: holds |
-| 10 µs bodies outside a transaction (L 50, K 100 000; ratified) | 959 ms, 96 ms, 9.99× | 959 ms, 96 ms, 9.99× | at least 8×: holds |
-| 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified) | 949 ms, 113 ms, 8.40× | 954 ms, 111 ms, 8.59× | at least 7×: holds |
+| 10 µs bodies inside one transaction (L 50, K 100 000, window 16; D38) | 943 ms, 175 ms, 5.39× | 981 ms, 175 ms, 5.61× | at least 5×: holds |
+| 10 µs bodies outside a transaction (L 50, K 100 000; ratified) | 959 ms, 93 ms, 10.31× | 956 ms, 99 ms, 9.66× | at least 8×: holds |
+| 100 µs bodies inside one transaction (L 500, K 10 000, window 16; ratified) | 950 ms, 112 ms, 8.48× | 955 ms, 113 ms, 8.45× | at least 7×: holds |
+
+The outside row's 99 against 93 ms is this command's: `tx_costs`' `g5` section read the same
+program 95 against 94 ms twelve minutes later, and over three environment sizes (`MT_PAD` 0, 1 280
+and 2 560 bytes, medians of 5 at each, the builds alternating; Hold 8, 03:28) it reads 95 (95–97)
+against the base's 96 (95–96) ms. 797d5c9 in Hold 5: 5.53× (175 ms), 9.99× (96 ms) and 8.59× (111
+ms), the base 5.42×, 9.99× and 8.40×.
 
 **`tx_costs` and `family_costs`: no row slower** beyond what the same row shows over environment
-sizes (E.2). `tx_costs --runs 5 --only rollback,detection,failures,plain,g5 --build base=… --build
-fin1=…` (Hold 5, 01:21–01:26; `rollback` marked, 12.9 % before it): every row within −1 to +1 % but
-the added costs, which are differences of differences (an owned write's 16.5 → 17.8 ns, a `var`
-class variable's read 13.7 → 17.2 ns: 1–4 ns on loops of 300 ns an operation, the outside and
-inside loops each within 1 %); an empty transaction adds 832.5 ns against 837.5; failure publication
-within 0.15 µs; C.1's `Plain` loop 2 994 against 2 998 ms; G.5's program outside a transaction 95
-against 95 ms on 15 workers and 995 against 983 ms on one. The rows that had moved were measured
-over six environment sizes (`MT_PAD` of 0 to 3 200 bytes in steps of 640, medians of 5 at each, the
-builds alternating; Hold 5, 01:26–01:32): `Plain` 3 004.5 against 2 992.5 ms (the final faster at
-three sizes, slower at three, its range 2 964–3 014 inside the base's 2 961–3 023) and G.5's
-operation on one worker 1 004 against 995 ms (faster at four sizes, its range 988–1 010 inside the
-base's 986–1 027): noise. `family_costs --runs 5`, the base's and the final's bench binaries and
-`manytalk`, the sections alternating: {{FAMILY}}
+sizes or on code the slice leaves alone (E.2), the final against the base in Hold 8 (03:04–03:33)
+unless named. `tx_costs --runs 5 --only rollback,detection,failures,plain,g5 --build base=… --build
+noin=…` (`detection` and `failures` marked by someone else's run, 17.9 and 20.6 %, and repeated
+unmarked at 03:29): every row within −1.7 to +1.7 % but the empty transaction's outside loop, 52
+against 51 ms at the clock's resolution — the owned loops 954 against 943 and 986 against 977 ms, a
+`var` class variable's read 600 against 590 and 629 against 625, an empty transaction adding 830 ns
+against 837.5, failure publication within 0.2 µs —, the added costs (differences of differences)
+at most 4 ns more (a buffered shared write's 21.2 against 17.2 ns, its outside loop the faster);
+C.1's `Plain` loop 2 998 against 3 017 ms; G.5's program outside a transaction 95 against 94 ms on
+15 workers and 1 007 against 998 on one (797d5c9 in Hold 5 alike: `Plain` 2 998 against 2 994, and
+over six environment sizes 3 004.5 against 2 992.5, its range inside the base's: noise).
+`family_costs --runs 5`, the base's and the final's bench binaries and `manytalk`: `scaling` and
+`conflict` (55 rows, medians of 3) within −4.2 to +4.5 %, the rows past 2 % measured again over
+three environment sizes — G.5's 100 µs bodies outside a transaction on four workers 244 (240–245)
+against 243 (236–245) ms, its 1 µs bodies inside on eight workers and one below —; `members` over
+two environment sizes within 2 % but the reference executor's window 0 at one size (395 against 384
+ms; 382 against 383 at the other); `layers`, `reads` and `recovery` within −0.9 to +1.8 %; `parks`
+2.4–5 % faster over three sizes (below); the in-process `acceptor`, `witness` and `heap` rows within
+−10 to +9 %, both ways, on code the slice does not touch (below).
 
-**Where the worker holds its batch** (a finding of the measurement). The batch was first a field
-of `Interpreter` (head ed9b034, Hold 1): `tx_costs`' `Plain` loop ran 1.6 % slower and every inline
-loop 2–3 %, on code the batch does not run. Over six environment sizes (Holds 2 and 3) the field's
-build ran `Plain` 0.4–1.1 % slower at the median and 8.5–9.9 % slower at one size (2 560 bytes); the
-base with only an unused field of the same size (`RefCell<Option<Arc<_>>>`, a scratch build) did
-the same (+0.6 % at the median, +9.2 % at that size, G.5's inline loop +2.0 % and its operation on
-one worker +3.0 %), and the batch held by the worker's thread instead (`WORKER_BATCH`) did not
-(`Plain` 0.9 % faster at the median, no outlier, the inline loop equal): the interpreter's layout —
-the hot loop's — is what moved, and the batch left it. A second experiment, an early return of
-`Interpreter::end_default_of` when no default lease lives (the role holder's path, A11.2's
-hand-over: a read lock less at a member's establishment), was measured and dropped: D38's row did
-not move (175 against 175 ms), and the reference executor's member rows of `family_costs` ran 2–3 %
-slower with it at every environment size (window 0 388 against 378 ms, window 16 342 against 330)
-and as the base without it (376, 331 ms; Hold 4).
+**What moved rows** (E.2's trap three times, and one cause):
+
+- **`subdivision` inlined: `family_costs`' `parks` rows.** 797d5c9 marked
+  `AuthorityTables::subdivision` `#[inline]` — the map's hit inline, the batch's fallback out of
+  line. Its `parks` rows (10 000 members, each denied its neighbour's slot of one shared Array under
+  10 000 range grants: the barrier's slow path scans the Array's range grants, `decide`'s
+  `ranges_of`, at every denial, about 115 µs) ran slower than the base's over three environment
+  sizes (Hold 7, medians of 5 at each): on one worker the predecessor's slot under window 16 1 398
+  → 1 420 ms (+1.6 %), the successor's under window 0 1 140 → 1 161 (+1.8 %) and under window 16
+  1 138 → 1 153 (+1.3 %), on 15 workers the predecessor's under window 16 1 374 → 1 395 (+1.5 %),
+  the predecessor's under window 0 faster (600 → 589); the parks column 80.1 → 84.0 µs a member on
+  one worker, 92.2 → 95.7 on 15. The measuring build (`barrier-stats`) counts the same barrier work
+  on both builds for each of the four operations — a member's one slow-path decision of its own
+  slot, one refusal, one to three flushes —: the scan's code, unchanged, generated anew inside
+  `decide` and `subtree_verdict`, which call `subdivision` first. A control with only the
+  promotion's checks changed (`prom`) read as 797d5c9. Not inlined, as on main (fb2a547), every
+  `parks` column runs 2.4–5 % faster than the base's at every size (Hold 8: on one worker 602 →
+  572, 1 398 → 1 362, 1 147 → 1 116 and 1 138 → 1 108 ms; on 15 workers 697 → 671, 1 389 → 1 355,
+  1 251 → 1 218 and 1 012 → 981; the parks column 79.9 → 79.7 µs a member and 92.3 → 91.6). The
+  final keeps `subdivision` a call; its fallback stays out of line (`#[cold]`).
+- **G.5's 1 µs bodies inside a transaction**, on one worker and on eight: 797d5c9 read them 1.3–2.6
+  % slower (Hold 5: one worker, window 16 465 → 477 ms, window 0 463 → 469), over three environment
+  sizes 461 → 473 (Hold 6) and 468 → 475, equal at one size (Hold 7; window 0 462 → 469); the final
+  463 → 471 on one worker and 332 → 338 on eight (Hold 8, three sizes each): about 30–60 ns a
+  member. The measuring build counts the barrier's work in this program alike on both builds under
+  either window — 124 cache probes, three refills and two flushes for 200 000 members —: no member
+  reaches the slow path whose lookups the slice changed; a member's establishment ends its lease
+  with one branch more (`end_default_shared`'s `None`), and a retirement batch asks an empty list
+  of batches. Three controls of 797d5c9 that differ from it only off this path read the row as far
+  from the base or farther (Hold 7: `prom` 478 and 476 ms under windows 16 and 0; `padd`, `prom`
+  with the two counters the batches share each on a 128-byte line of its own, 476 and 471; `noin`
+  472): placement, as P1.2 found for the in-attempt loops; recorded for P1.3.
+- **The in-process `acceptor` and `heap` rows** time the TM's establishment and
+  `Heap::commit_attempt` in the bench process — code the slice does not touch, the sections
+  building no authority tables —, a relabel of about 30 ns between two clock reads: 797d5c9's
+  bench binary read the in-order relabels 7–9 % slower in one session (Hold 6) and 38–39 % slower
+  at 1 000 and 10 000 relabels over three environment sizes in the next (Hold 7: 31.0 → 42.8 and
+  28.5 → 39.6 ns, the same binary 36.6 ns at 1 000 the session before), the final's 6 % faster
+  (Hold 8: 34.0 → 32.0, 31.1 → 29.1, 28.3 → 26.5); the acceptor's rows within ±5 % both ways over
+  three sizes (Hold 7) and within −4 to +9 % in Hold 8. The bench binary's placement of a few
+  nanoseconds, not the product's: the establishments through `manytalk run` (`members`,
+  `scaling`) show none of it.
+- **Where the worker holds its batch.** The batch was first a field of `Interpreter` (head
+  ed9b034, Hold 1): `tx_costs`' `Plain` loop ran 1.6 % slower and every inline loop 2–3 %, on code
+  the batch does not run. Over six environment sizes (Holds 2 and 3) the field's build ran `Plain`
+  0.4–1.1 % slower at the median and 8.5–9.9 % slower at one size (2 560 bytes); the base with only
+  an unused field of the same size (`RefCell<Option<Arc<_>>>`, a scratch build) did the same (+0.6
+  % at the median, +9.2 % at that size, G.5's inline loop +2.0 % and its operation on one worker
+  +3.0 %), and the batch held by the worker's thread instead (`WORKER_BATCH`) did not (`Plain` 0.9 %
+  faster at the median, no outlier, the inline loop equal): the interpreter's layout — the hot
+  loop's — is what moved, and the batch left it.
+- **The role holder's early return.** An early return of `Interpreter::end_default_of` when no
+  default lease lives (the role holder's path, A11.2's hand-over: a read lock less at a member's
+  establishment) was measured and dropped: D38's row did not move (175 against 175 ms), and the
+  reference executor's member rows of `family_costs` ran 2–3 % slower with it at every environment
+  size (window 0 388 against 378 ms, window 16 342 against 330) and as the base without it (376,
+  331 ms; Hold 4).
 
 **The tag budget's accounting and the horizon.** `tagBudget`'s `issued` counts the records created
 — the map's and the slots' — exactly as before (`InspectorPrimitivesTest >>
@@ -7037,11 +7100,12 @@ credits and creations may still take — is fewer by them: at most 64 a worker, 
 while the workers' batches are open; a worker replaces its batch only when it is used up, so a
 closed batch keeps no unused tag, and an image save gives the unused tail at the top back. **The
 horizon shrinks by at most the workers' batches' 64 tags each**: of 2³² − 3 tags, 960 on 15 workers
-— 1.5 ms of the allocating callbacks' 633 000 tags a second (P1.1), the published two hours unchanged.
-Admission still secures a credit for every child before acceptance and refuses one the budget
-cannot cover with `ResourceExhausted` before effect: a batch reserves only what the budget spares
-beside the credits held, and a child whose worker cannot get one creates its record from its credit
-under the write lock, which cannot fail; the fault-injection build passes all 1601 tests.
+— 1.5 ms of the allocating callbacks' 633 000 tags a second (P1.1), the published two hours
+unchanged. Admission still secures a credit for every child before acceptance and refuses one the
+budget cannot cover with `ResourceExhausted` before effect: a batch reserves only what the budget
+spares beside the credits held, and a child whose worker cannot get one creates its record from its
+credit under the write lock, which cannot fail; the fault-injection build passes all {{FI_COUNT}}
+tests.
 
 **Departures**, decided conservatively:
 
@@ -7072,17 +7136,26 @@ under the write lock, which cannot fail; the fault-injection build passes all 16
 
 **For P1.3 and the integrator:**
 
-- E.4 (f) is decided: the remedy is built and kept; the baseline's E.4 (f) row is 98.5 % on 15
-  workers (70.1 % on the base the same hour), and `sched_costs --only subdivisions` on the release
-  candidate should read about 97–99 %. The statement's known limits keep the horizon's sentence as
-  P1.1 wrote it: the batches' 960 tags do not change its two hours.
-- The scaling rows of `family_costs` are within their medians-of-3 spread (−4 to +5 %); the three
-  that moved more than 2 % were measured over environment sizes ({{SCALING_VERDICT}}).
-- P1.2's lesson again, and a sharper one: a field added to `Interpreter`, even unused, moved the
-  dispatch-bound loop by 0.4–1 % and by 9 % at one environment size; a change that needs per-worker
-  state is better off a thread-local than a field of the hot struct, and a row that moves on
-  identical code should be measured over environment sizes before it is believed — this slice's
-  were.
-- D38's row on the final: 5.53× (175 ms); the ratified checks 9.99× and 8.59×.
+- E.4 (f) is decided: the remedy is built and kept; the baseline's E.4 (f) row is 100.0 % on 15
+  workers (70.2 % on the base the same hour; 797d5c9 98.5 %), and `sched_costs --only
+  subdivisions` on the release candidate should read about 97–100 %. The statement's known limits
+  keep the horizon's sentence as P1.1 wrote it: the batches' 960 tags do not change its two hours.
+- D38's row on the final: 5.61× (175 ms); the ratified checks 9.66× (99 ms, the command's; 95 ms
+  over three environment sizes) and 8.45×.
+- `family_costs`' `parks` rows run 2.4–5 % faster than main's on the final — a call where
+  797d5c9 inlined `subdivision`, not the batch —, so P1.2's `parks` growth stays as P1.2 located it
+  (the scan of the family's range grants at every denial).
+- G.5's 1 µs bodies inside a transaction read 1.5–2.6 % slower on every build of the slice and on
+  its controls, the barrier's work counted alike: placement, about 30–60 ns a member; the release
+  candidate's row is P1.3's to compare with main's.
+- The in-process `acceptor` and `heap` rows move by up to 9 % and 39 % with the bench binary's
+  layout alone (the heap's in-order relabel 36.6 and 42–43 ns in two sessions on one binary): P1.3
+  reads them over environment sizes and sessions before believing a move.
+- P1.2's lesson again, and two sharper ones: a field added to `Interpreter`, even unused, moved the
+  dispatch-bound loop by 0.4–1 % and by 9 % at one environment size — per-worker state is better
+  off a thread-local than a field of the hot struct —; and `#[inline]` on a lookup at the top of a
+  function with a long scan moved the scan by 1.3–1.8 %, the barrier counting the same work. A
+  row that moves on identical code is measured over environment sizes before it is believed, and
+  a control that differs only off its path tells placement from cost — this slice's were.
 
 **Verification** {{VERIFY}}

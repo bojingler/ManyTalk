@@ -1685,12 +1685,14 @@ its default allocation lease takes its fresh subdivision's record from its worke
 reserved subdivision records — 64 tags reserved at a time under one write lock, the batch held by
 the worker's thread — and the tables answer the record by its tag as one of their map; a record
 moves into the map before anything would change it, and ends and retires in its slot under the read
-lock. Callbacks that allocate one small object reach 98.5 % of compute-only callbacks' speed-up on
-15 workers (70.1 % before; batches of 16 reached 92.6 %, of 256 103.3 %), D38's row and the ratified
-checks hold (5.53×, 9.99×, 8.59×), and no `tx_costs` or `family_costs` row is slower beyond its
-spread over environment sizes — once the batch was held by the worker's thread: in the interpreter
-it cost the dispatch-bound loop up to 9 % at one environment size, as an unused field of its size
-did. The tag budget stays exact, its remaining fewer by the batches' unused tags (at most the
+lock. Callbacks that allocate one small object reach 100.0 % of compute-only callbacks' speed-up on
+15 workers (70.2 % before; batches of 16 reached 92.6 %, of 256 103.3 %), D38's row and the ratified
+checks hold (5.61×, 9.66×, 8.45×), and no `tx_costs` or `family_costs` row is slower beyond its
+spread over environment sizes or on code the slice leaves alone, once the batch was held by the
+worker's thread (in the interpreter it cost the dispatch-bound loop up to 9 % at one environment
+size, as an unused field of its size did) and `AuthorityTables::subdivision` stayed a call (inlined,
+it slowed `family_costs`' `parks` rows by 1.3–1.8 %; as a call they run 2.4–5 % faster). The tag
+budget stays exact, its remaining fewer by the batches' unused tags (at most the
 workers times 64). 1601 SUnit tests (1557 passing, 44 skipped) under each executor, main's 1600 and
 one new one; all 1601 in the fault-injection build.
 

@@ -2336,13 +2336,15 @@ once 0.1.0 is cut at milestone M7.
   write lock, the batch held by the worker's thread — instead of creating it under the lock: the
   record answers every lookup by tag as one of the tables' map does, moves into the map before
   anything would change it, and ends and retires in its slot under the read lock. G.5's program
-  with callbacks that each allocate one small object now reaches **98.5 %** of compute-only
-  callbacks' speed-up on 15 workers (9.70× against 9.85×; 70.1 % before, 151 ms against 108 ms for
-  the operation), 97.8 % on 8; D38's row and the two ratified checks hold (5.53×, 9.99×, 8.59×), and
+  with callbacks that each allocate one small object now reaches **100.0 %** of compute-only
+  callbacks' speed-up on 15 workers (9.74× against 9.75×; 70.2 % before, 150 ms against 109 ms for
+  the operation), 98.7 % on 8; D38's row and the two ratified checks hold (5.61×, 9.66×, 8.45×), and
   no `tx_costs` or `family_costs` row is slower beyond what the same row shows over environment
-  sizes. The tag budget stays exact: `issued`, `retired` and `credits` answer as before, and
-  `remaining` is fewer by the batches' unused tags, at most the workers times 64; an image save
-  gives the unused tail at the top back. New: the batch's unit tests and
+  sizes or on code the slice leaves alone: `AuthorityTables::subdivision` stays a call (inlined, it
+  slowed the barrier's scan of range grants, `family_costs`' `parks` rows 1.3–1.8 %; as a call they
+  run 2.4–5 % faster than before). The tag budget stays exact: `issued`, `retired` and `credits`
+  answer as before, and `remaining` is fewer by the batches' unused tags, at most the workers times
+  64; an image save gives the unused tail at the top back. New: the batch's unit tests and
   `InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback` (1601 SUnit tests,
   1557 passing and 44 skipped, under each executor); `sched_costs`' `subdivisions` takes `--build
   NAME=MANYTALK,IMAGE`, repeated.
