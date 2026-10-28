@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3, WS-K8, WS-K9 and WS-P1.4 (2026-10-28) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3, WS-K8, WS-K9, WS-P1.4 and WS-P1.5 (2026-10-28) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1760,6 +1760,21 @@ checks hold: 10.26×, 8.81× and, for D38's row, 5.72× against its 5×. K8's fi
 horizon is 276 hours, eleven and a half days of soaking instead of two weeks, and the statement's
 known limits say so. Nothing else moved beyond its spread. Documents only (the suite counts are
 main's: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor).
+
+Round 3, WS-P1.5 (2026-10-28): ManyTalk 0.1 on a second machine, the owner's request before the tag
+(ADR-021's notes of slice P1.5; `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1 on a
+second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)", which is not the
+baseline). On studio1, an Apple M3 Ultra with 32 cores that had never built ManyTalk, a clone of the
+release tree from GitHub ran the README's Quickstart as written, every line passing in 78 s, and the
+release gate at 1000 seeds passed every step but one: step 5's rerun of the regression rows read
+D38's row at 4.50× on 15 workers, under its 5×, the ratified rows at 11.10× and 11.35×. The
+measuring there — the six benches as P1.3 ran them, on 15 workers and on studio1's own 23 and 31 —
+finds one core 10 to 21 % slower than the release machine's, what is parallel scaling further (G.5's
+10 µs bodies 17.05× on 31 workers), and D38's row at 4.2 to 4.8× from 15 workers to 31: a family's
+serial establishment, about 2.5 µs a member on the M3 Ultra's two dies, bounds it from 8 workers on.
+The browser legs ran from the release machine's Chrome against servers on studio1 through an SSH
+tunnel, all seven passing. Documents only; no code changed (the suite on studio1: 1606 SUnit tests,
+1562 passing and 44 skipped, under each executor).
 
 ### After the first outcome
 

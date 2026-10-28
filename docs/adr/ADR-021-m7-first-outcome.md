@@ -7939,3 +7939,201 @@ run (documents only). The release tree's suite, run by its measuring build for E
 1606 SUnit tests, 1562 passing and 44 skipped, under each executor; the soak's selection over
 parallel seeds 1..100 on the release binary, 931 tests, 887 passing and 44 skipped, in both of its
 runs.
+
+## Implementation notes of slice P1.5 (ManyTalk 0.1 on a second machine, 2026-10-28)
+
+Slice WS-P1.5 (K "WS-P1", round 3; E.1, E.2, E.6, G.5, J.1) on main 36770fa, the release tree as
+GitHub's main has it, which did not move: the owner's request before the tag `v0.1.0` — a clean
+installation of ManyTalk from GitHub on a second machine, the full test suite and the measuring
+there. The machine is studio1, an Apple M3 Ultra (32 cores: 24 performance, 8 efficiency; 512 GB;
+macOS 27.0, build 26A428), a CPU configuration other than the release machine's M4 Max, reached
+with `ssh studio1`: on it the README's Quickstart from a fresh clone, the release gate at 1000 seeds
+with every step, and every category of E.1 measured; from this machine's Chrome the browser legs
+against servers on studio1 through an SSH tunnel. It measures and checks; it decides nothing and
+changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk 0.1 on a
+second machine: §34.4's categories on an Apple M3 Ultra (studio1, 36770fa)", whose heading does not
+name the baseline, so the release gate's step 5 (`tools/baseline_check.py`) keeps reading the
+release machine's section; `docs/conformance.md` gains "On a second machine" after the release
+gate's rehearsals and `docs/architecture.md` (§8) a sentence naming the section; the CHANGELOG's
+0.1.0 section, the roadmap and the README record the slice.
+
+**The clean installation** (13:17–13:22). Studio1 had never built ManyTalk: its
+`~/dev/ManyTalk-release` was empty, and nothing outside it was written (departure 1). GitHub
+answered a non-interactive ssh session (`GIT_SSH_COMMAND="ssh -o BatchMode=yes" git ls-remote`:
+main at 36770fa), and `git clone git@github.com:bojingler/ManyTalk.git
+~/dev/ManyTalk-release/ManyTalk` took 3.4 s (623 commits, 14 MB of history); `git log --oneline -1`
+named 36770fa. The README's Quickstart block then ran line by line as written — each line read from
+the clone's README by the parser the gate's step 6 uses and run through `bash` in the clone —, with
+the toolchain the clone's `rust-toolchain.toml` chose through rustup's proxies, rustc 1.99.1
+(58cf8f9c3 2026-10-13), the release's compiler (departure 2):
+
+| line | result | time |
+|---|---|---:|
+| `cargo build --release` | exit status 0; cargo read the crates.io index once (3.4 MB, no crate downloaded) and built the workspace | 9.1 s |
+| `target/release/manytalk build corpus -o build/kernel.mtimage` | 43 packages, 547 classes, 6 322 methods, 0 errors, 0 warnings; `boot: Smalltalk bootstrap done`; 11 375 024 bytes | 0.53 s |
+| `target/release/manytalk run --eval '3 + 4'` | 7 | 0.02 s |
+| `target/release/manytalk run --eval '([ 3 + 4 ] future) value'` | 7 | 0.02 s |
+| `target/release/manytalk inspect build/kernel.mtimage` | image format 1, bytecode 2, layout 9; 37 732 completed byte values, 35 424 of the ASCII kind; 4 actors; 547 of 547 class sides sealed; 43 packages | 0.39 s |
+| `target/release/manytalk verify corpus build/kernel.mtimage` | `ok: build/kernel.mtimage matches corpus` | 0.20 s |
+| `target/release/manytalk test` | 1606 tests: 1562 passed, 0 failed, 0 errors, 44 skipped (seed 1) | 32.9 s |
+| `target/release/manytalk test --parallel` | the same counts, on 31 workers (cores − 1) | 34.1 s |
+| `target/release/manytalk serve` | its URL on 127.0.0.1:8765 after 0.01 s (not shown); over the WebSocket `code.source` of `Integer >> +` in 2.5 ms and `3 + 4` answered 7 in 1.9 ms; the `stop` line ended it with exit status 0 | 0.38 s |
+
+Every line exited 0, 78 s in all. The image is byte for byte the release tree's image as the release
+machine builds it (SHA-256 `2368d4f9…`, P1.4's), and the binary is the release machine's code byte
+for byte: of its 5 618 640 bytes 47 differ from P1.4's build of 9b2c121 — the 16 of the Mach-O
+`LC_UUID` and 31 in the ad-hoc signature's hash of the page that holds it —, the SDK (27.0) and the
+linker (ld-27037.1) the same on both machines.
+
+**The release gate on studio1** (13:25:35–15:20:46): `scripts/release-gate.sh --seeds 1000
+--with-benches` in the clone, started with `nohup`, its log on studio1's disk, studio1's own Chrome
+on DevTools port 9341 and `MT_MEASURING_LOCK` studio1's own (`~/dev/ManyTalk-release/MEASURING`).
+It **failed one step**: step 5's rerun of the regression rows read D38's row at **4.50×** on 15
+workers, under its 5×, on a quiet machine (the bench's own readings 0.6 % before and 0.5 % after);
+every other step passed. Beside it the integrator's second run on the release machine the same
+afternoon (main's checkout, the same tree), which passed every step:
+
+| step | studio1: verdict, wall time, peak | the numbers on studio1 | the release machine |
+|---|---|---|---|
+| 0 | passed: 0, 7 and 1 s (36, 662 and 134 MB) | the Quickstart's release build up to date, the fault-injection build, the gate's image | passed |
+| 1 | passed, 5 651 s, 75 294 MB | the reference run, 1606 tests (1562 passed, 44 skipped) in 33 s; the fault-injection rows, 27 tests; the Rust rows in 64 s; the soak, 931 tests over parallel seeds 1..1000 on 31 workers — 887 passed, 44 skipped — in 3 826 s; the fault-injection build's soak, 234 tests in 303 s; the Rust rows over 1000 seeds in 926 s; the exit tests in 37 s (75.3 GB at their peak); the model check at its full bound in 414 s (15.5 GB); the interleaving rows, 152 tests over reference seeds 1..300 in 48 s; the plans; stage gate 5 all 236 rows, stage gate 6 all 286, every test over 1000 seeds | passed, 4 925 s, 66 516 MB |
+| 2 | passed, 26 s, 321 MB | `fixpoint: 6322 methods, 7093 blocks, 0 differences` on 31 workers | passed, 25 s |
+| 3 | passed, 0 s each | 10 tests under each executor; `spec_matrix: 307 requirements consistent with the specification` | passed |
+| 4 | passed, 48 s, 285 MB | 7 of 7 legs with studio1's Chrome 156.0.8078.74, seven throw-away servers, each stopped by its `stop` line with exit status 0 | passed, 43 s |
+| 5 | **FAILED**, 293 s, 264 MB | the section (9b2c121) and its recorded checks pass (10.26×, 8.81×, 5.72×); the bench's rerun on studio1 (`family_costs --runs 3 --only scaling` under studio1's lock, its section quiet): **11.10×** and **11.35×**, the ratified rows, and **4.50×, under 5×**, D38's | passed, 342 s: 9.68×, 8.64×, 5.41× (a run the bench marked, 6.8 % and 8.5 %) |
+| 6 | passed, 80 s, 662 MB | the 9 lines on a fresh clone, the build offline in 7.4 s, the suite in 34.4 and 35.2 s | passed, 73 s |
+| 7 | passed, 802 s, 75 261 MB | every gate; the owner's `docs/history.md` the one allowed link failure | passed, 893 s |
+| 8 | passed, 0 s | `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`; `## [0.1.0]` | passed |
+| 9 | passed, 3 s, 134 MB | 8 103 147 bytes, SHA-256 `0ed4087a…`; its smoke test passed | passed, 2 s: 8 106 101 bytes |
+
+The two archives differ as the files' modification times and the binary's UUID do. The gate's matrix
+write left the clone as it was (every row passing already), and no log of the run holds a session
+token. The soak's 3.83 s a seed on 31 workers is about twice the release machine's per seed on 15:
+the measuring (below) times the soak's first 100 seeds on studio1 on both worker counts.
+
+**The browser legs from this machine** (15:21:31–15:22:19; studio1 quiet at 0.5 %, this machine's
+measuring lock absent): `tools/browser_legs.py` once per leg (departure 4), its `--manytalk` a
+scratch wrapper, `remote_manytalk.py`, which takes the server's `serve --image <studio1's gate
+image> --port 0`, picks a port P of 8797–8799 free on both ends (a bind test here, one on studio1)
+and execs `ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -L P:127.0.0.1:P studio1 'cd
+~/dev/ManyTalk-release/ManyTalk && exec ./target/release/manytalk serve --image … --port P'`. Its
+standard input and output are ssh's: the server's `serving http://127.0.0.1:P/?token=…` line reaches
+`browser_legs.py` unchanged — the URL names the tunnel's local end, which this machine's Chrome
+(156.0.8078.48, DevTools port 9348) opens —, and the `stop` line reaches the server, whose exit
+status ssh passes back. **All seven legs passed** (`''`, `--two-tabs`, `--actor-cycle`, `--regions`,
+`--attempts`, `--edit`, `--inspect`), every server stopped by its `stop` line with exit status 0,
+48.4 s in all; afterwards no server of the slice ran on studio1 and no tunnel here, and no log or
+summary held a token. Nothing failed and no limit came near: `browser_check.py`'s own time per leg
+through the tunnel read 5, 8, 2, 14, 4, 8 and 3 s, against 5, 8, 2, 15, 5, 9 and 4 s for studio1's
+Chrome on loopback in the gate's step 4 — the legs wait on the page's own timers far more than on
+round trips. What the tunnel adds is the network's round trip: a scratch client of the protocol
+(`ws_latency.py`, with `quickstart_check.py`'s WebSocket client) timed 300 round trips each of
+`eval.evaluate` (`3 + 4`) and `code.source` (`Integer >> +`), alternating, against a throw-away
+server on studio1 started each way, twice each: through the tunnel 3.65 and 3.68 ms (medians; the
+90th percentiles 3.82 and 4.20 ms) and 4.96 and 4.99 ms; on studio1's loopback 1.57 and 1.56 ms and
+2.21 and 2.19 ms. The serving line arrived after 0.33 s through the tunnel, the ssh connection's
+setup, and after 0.01 s on loopback; a ping to studio1 reads 1.6 to 6.0 ms, 2.6 on average, so the
+tunnel's 2.1 to 2.8 ms are the network's. SECURITY.md's remote configuration — the server on
+loopback, remote access through a tunnel — works as written, the session token travelling inside the
+tunnel and never shown.
+
+**The measuring** (15:23–17:03, after the gate, every reading on studio1 between 0.4 and 3.0 %):
+every category of E.1 by the six benches as the release candidate's section ran them, in four holds
+of studio1's own measuring lock (P1.3's `hold2.sh`: the lock taken first, every command from a
+quiet reading of its own, ten minutes between holds) with E.4 (a)'s counts before them, the release
+tree beside P1.3's comparison builds where a row compares (main 32e8193, b2dc524 and e4b4bfb, built
+on studio1, departure 5), the scaling rows and the checks on 15 workers and on studio1's own sizes,
+23 and 31 workers, where a bench takes a worker count (departure 6). No section was marked. The
+numbers are RESULTS.md's new section: every single-threaded loop 10 to 21 % slower than on the
+release machine (one core of the M3 Ultra against one of the M4 Max), what is parallel scaling
+further (G.5's 10 µs bodies outside a transaction 11.18× on 15 workers, 17.05× on 31; 100 µs bodies
+inside one transaction 11.58× on 15), and **D38's row under its check: 4.27 to 4.78× on 15
+workers** in the gate's rerun, `scaling`, two sessions of medians of 5 and three environment sizes,
+4.17 to 4.55× on 23 and 31 — b2dc524, D38's own runtime, 4.87 to 5.16× beside it. On studio1 the
+row's operation reaches its bound by 8 workers, about 2.5 µs a member, which more workers do not
+shorten, while a member's own costs on one worker are 10 % over the release machine's: the bound is
+the family's serial establishment, a hand-off between workers that the M3 Ultra's four clusters on
+two dies lengthen (its commit clock's contended line 19 % slower at 15 workers); macOS offers no
+pinning to take the attribution further. E.4's rules read on studio1 as decided — D.8's tick stays,
+the barrier's placement stays (collisions at most 0.000 83 % of the probes, and the reference
+executor's suite counts the release machine's slow paths exactly), the ASCII kind holds (−6.0 %),
+F.4 adopts nothing —, and A11.5's batch keeps allocating callbacks at 91.0 % of compute-only
+callbacks' speed-up on 15 workers (73.5 % on 31). The tag budget's horizon on studio1: allocating
+callbacks 1.5 hours on 15 workers, about 1.1 on its own sizes; the soak 8 432 tags a seed, the
+release tree's count, in 2.38 s a seed, 337 hours.
+
+**Departures**, decided conservatively:
+
+1. **Nothing written on studio1 outside `~/dev/ManyTalk-release`**: cargo's caches (`CARGO_HOME`)
+   and every temporary file (`TMPDIR`) were directories inside it, so the owner's `~/.cargo`
+   registry was neither read nor updated; the gate's step 6 took that `CARGO_HOME` for the
+   developer's, read only and offline, and put its scratch clone, and step 4 its Chrome profiles,
+   in that `TMPDIR`. The Quickstart's lines ran as written (the variables are their environment);
+   a fresh `CARGO_HOME` is G.5's alternative, under which cargo reads the crates.io index once.
+2. **PATH named rustup's proxies first, then the owner's Python 3.15**: a non-interactive ssh
+   session on studio1 finds Xcode's Python 3.9.6 first (`/usr/bin/python3`), and a login shell
+   finds Homebrew's cargo 1.99.1 first, which does not read `rust-toolchain.toml`. The README asks
+   for the toolchain `rust-toolchain.toml` names, which rustup's proxies choose (the release's
+   compiler), and Python 3; the session's PATH was `~/.cargo/bin`, the framework's Python 3.15.2,
+   then the system's directories.
+3. **A pre-check of studio1's Chrome** before the gate: one default leg (`tools/browser_legs.py`,
+   studio1's Chrome on port 9341) against a throw-away server over the Quickstart's image, to know
+   that headless Chrome runs from an ssh session — it did, in 5 s — before step 4's limits could
+   spend an hour and a half.
+4. **The remote legs one `browser_legs.py` run per leg**, so that this machine's measuring lock was
+   looked at before each leg (it was never held then), and after the gate, on a quiet studio1, so
+   that their times compare with the gate's own legs; a scratch client of the protocol timed the
+   tunnel's round trips besides, to say what the tunnel adds.
+5. **P1.3's comparison builds rebuilt on studio1** — main 32e8193, b2dc524 and e4b4bfb, each a
+   release build of a `git archive` of the clone in a target directory of its own, over the image it
+   built from its own corpus —, so that the rows the candidate's section compares compare on studio1
+   too; the 15-worker checks ran the three builds alternating, the 23- and 31-worker checks the
+   release tree alone.
+6. **Studio1's own sizes where a bench takes a worker count** — `family_costs`' `scaling` and
+   `conflict`, `sched_costs`' futures demo and `subdivisions`, `gc_costs`' `rate`, the checks' doit
+   — and the horizon on 23 and 31 workers from `subdivisions`' allocating rows, the same program;
+   the benches with counts of their own (`commit_clock`'s 1 to 15, `tm_costs`' 1 to 16 threads, the
+   horizon section's 1 and 15, `gc_costs`' `heap`, `serial`, `burst` and `soak`, `tx_costs`' `g5`,
+   the round trips) ran as they are: no code changed.
+7. **A fourth hold that repeats nothing**: no section of Holds 1 to 3 was marked, so Hold 4 measured
+   the three checks over three environment sizes on 15 workers (E.2's check before a row is
+   believed — here the row the gate failed) and the three checks in a second session, as the
+   candidate's section measured D38's row in two.
+8. **E.4 (a)'s counts on 31 and on 15 workers**: the suite's parallel run and the soak's 20 seeds at
+   studio1's default, 31 workers, and at the release machine's 15, G.5's program on 15, 31 and one
+   worker and inside a transaction on 15 and 31, before Hold 1 without the lock (counts do not
+   depend on the machine's load).
+9. **The documents beyond the brief's list**: `docs/architecture.md` (§8) names the new section in a
+   sentence, since its paragraph says which section the gate reads, and RESULTS.md's opening
+   paragraph names the re-check and the second machine; its "Commands" and "Threats to validity"
+   take the slice as P1.3's and P1.4's did.
+
+**For the integrator:**
+
+- **The release gate fails on studio1 at step 5 alone**, by D38's row: 4.50× in the gate's rerun,
+  4.27 to 4.78× in every measurement on 15 workers. D38's check (E.3) is the release machine's
+  measured value less a margin; the same binary reads the row lower on an M3 Ultra, where the
+  ratified checks hold with wider margins (10.49 to 11.18× and 10.95 to 11.64×). Whether the check
+  is the release machine's alone, as E.6's baseline is, or a check of every machine, is the owner's
+  question; nothing in the tree changed. On the release machine the gate passed the same afternoon
+  (the integrator's second run).
+- The baseline stays the release machine's: the new section's heading does not contain `§34.4
+  baseline`, and `tools/baseline_check.py` reads P1.4's section and passes on this branch.
+- Studio1's `~/dev/ManyTalk-release` keeps the clone (its gate's output in `build/release-gate`),
+  the slice's builds, scripts and logs (`p15`, 0.5 GB), the slice's `cargo-home` and `tmp` (the
+  check's test leftovers): the owner's to keep or remove. Nothing outside it was written, nothing
+  runs there and no lock file is left.
+- Nothing is left running on either machine: no server, tunnel, Chrome or hold of the slice.
+
+**Verification** (on the branch, documents only over 36770fa):
+`python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes, reading P1.4's
+section (the section, its commit an ancestor of `HEAD` with nothing measured changed since, the nine
+categories, the three checks); `tools/docs_check.py` (104 links in 77 files, the owner's
+`docs/history.md` the one allowed failure, no line beginning with `>>`), `tools/spec_matrix.py
+--check` (307 requirements), `web/embed.py --check` and the tools' 249 tests (`python3 -B -m
+unittest discover -s tools/tests`) pass. `scripts/check.sh` was not run here — documents only,
+nothing built in the worktree —; it passed on studio1 over 36770fa as the gate's step 7 (802 s).
+The suite on studio1: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor (the
+Quickstart's lines 7 and 8, the gate's reference run, the measuring build's three runs); the soak's
+selection, 931 tests, 887 passing and 44 skipped, over parallel seeds 1..1000 on 31 workers in the
+gate and over 1..100 on 31 and on 15 workers in Hold 3.

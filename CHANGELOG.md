@@ -132,7 +132,10 @@ documents, its SHA-256 beside it.
     (WS-P1.3): G.5's 10 µs bodies 10.17× on 15 workers (at least 8×), 100 µs bodies inside one
     transaction 8.79× (at least 7×), 10 µs bodies inside one transaction 5.68× (at least 5×); and
     re-checked on the release tree (WS-P1.4), the candidate's binaries over an image with WS-K8's
-    test and WS-K9's assets, every other category carried over: 10.26×, 8.81× and 5.72×.
+    test and WS-K9's assets, every other category carried over: 10.26×, 8.81× and 5.72×. On a
+    second machine, an Apple M3 Ultra (WS-P1.5), a clean installation from GitHub passes the
+    quickstart and every step of the release gate but step 5's rerun of D38's row, which reads 4.50×
+    on 15 workers there (the ratified rows 11.10× and 11.35×).
   - *Documentation and the release* (WS-H1): `scripts/package.sh` with the archive's smoke test;
     the image found next to the executable and through `$MANYTALK_IMAGE`; the README's quickstart
     as the clean-machine check's input; the release documentation.
