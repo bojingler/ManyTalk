@@ -7547,3 +7547,115 @@ names its commit, binaries, command and readings. The candidate's suite, run by 
 for E.4 (a)'s counts, is main's: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor;
 the soak's selection over parallel seeds 1..100 on the candidate's release binary, 931 tests, 887
 passing and 44 skipped.
+
+## Implementation notes of slice K9 (the browser's panes, 2026-10-28)
+
+Slice WS-K9 (K, round 3; D.1, D.4, D.9; ADR-008) on main 4f3c8d6 — the release candidate 554287f
+in code, documentation commits on top —, beside slice K8 and the release gate's run on main. It
+fixes one defect of the class browser that the owner found on 2026-10-28, in `web/style.css` and
+`web/mt-browser.js` (with `corpus/Web-Assets/WebAssets.class.st` regenerated),
+`tools/browser_check.py` and `tools/tests/test_browser_check.py`; no other corpus class, no Rust, no
+layout change.
+
+**The finding**, in the owner's words: "The code and comment pane of the Browser both have handles
+to resize, but they do not work. However, resizing the code pane when there is no comment pane would
+not make much sense. The button pane should stay fixed in this case."
+
+**The cause.** Every text area of the tools had `resize: vertical`, and those of the panes that grow
+with the window are flex items that grow from a zero basis: the class definition (`flex: 2`) and the
+comment (`flex: 1`) of the class pane, the method editor, the export's text and the workspace's text
+(`flex: 1`). A grip's drag sets the element's `height`, which a flex item whose basis is not `auto`
+does not use: its height is its basis — here its padding — and its share of the free space. Measured
+in headless Chrome, a 60-pixel drag of each grip through DevTools input events wrote an inline
+height (`207px`, `146px`, `314px`, `307px`, `583px`) and moved no box; the package pane's comment
+(`flex: 0 1 auto`, a form field) grew from 68.5 to 128 pixels and pushed its Define bar down: that
+grip works. The same measurement showed the shares: the definition 147.5 and the comment 85.8
+pixels, each its 24 pixels of padding and 2:1 of the rest.
+
+**What was built.**
+
+1. **The divider** (the brief's recommendation; not the fallback grip). The class pane's *Comment*
+   row is a `role="separator"`, `aria-orientation="horizontal"`, `tabindex="0"` element, the
+   WAI-ARIA window splitter: it controls the definition (`aria-controls`), is labelled "Divider
+   between the class definition and the comment", and its ARIA values are the definition's per cent
+   of the two panes' height — now and at either pane's minimum. The pointer drags it under pointer
+   capture; a press on it leaves the focus where it was and starts no selection (`mousedown`'s
+   default prevented). Once it has the focus — Shift+Tab from the comment; Tab in the definition
+   inserts a tab, as before —, Up and Down move it by a line of the definition (19.5 pixels), Home
+   and End to either pane's minimum, and Enter to the definition's minimum and, pressed again there,
+   back. Its place is `dividerSplit` (exported, pure): the definition's wanted height clamped by the
+   two minimums within the pair's total, and the *split*, the definition's per cent of the height
+   the two grow into beyond their padding and border, which the class pane's custom property
+   `--mt-browser-split` carries — `.mt-browser-header { flex: var(--mt-browser-split) 1 0% }`,
+   `.mt-browser-comment { flex: calc(100 - var(--mt-browser-split)) 1 0% }`, by default 66.667, the
+   2:1 the pane had. A drag thus puts the boundary under the pointer (a 43-pixel drag moves it 43
+   pixels), the pair's total stays, and the class bar under them does not move. The split lasts
+   while the page lives — the property stays on the pane, hidden and shown for another class — and
+   keeps its proportion when the window's height changes, each pane within its minimum (below both
+   minimums the source pane scrolls, as before). A `ResizeObserver` on the definition keeps the ARIA
+   values current when the window, the pane's visibility or the classification under the tool bar
+   change the heights. The row keeps its label and gains a background, a lower border, a centred
+   grip mark, the `row-resize` cursor, a tint on hover and while dragged and a focus ring, all from
+   the theme's variables, so light and dark alike. The property is set through the CSSOM
+   (`style.setProperty`), which the page's Content-Security-Policy leaves alone: no console problem
+   in any leg.
+2. **No grip where it resizes nothing.** `resize: none` on the method editor (the one pane above
+   Save, Revert and the protocol: it fills the space, the bar stays fixed under it), the export's
+   text (the one pane under its tool bar), the workspace's text (the one pane between its buttons
+   and its status line) and the definition and the comment (the divider replaces their grips). The
+   package pane's comment keeps `resize: vertical`: its grip works, the form growing into the pane's
+   free space. The style sheet's comments say which and why.
+3. **The check** (`tools/browser_check.py --edit`, `edit.panes`). After the class is defined,
+   `divider_steps` runs with the viewport 1000 pixels high (DevTools' device metrics: at the check's
+   713 pixels a value class's notes leave the divider about 20 pixels of travel): the separator's
+   shape (role, orientation, tab stop, the definition controlled, label, cursor, neither text area
+   with a grip); a drag through input events while the definition has the focus, which keeps it;
+   Shift+Tab from the comment reaching the divider; Up, Enter, Enter again, End, Home and a last
+   drag. `assess_divider_move` checks each move: the heights changed in opposite directions by the
+   same amount, the definition where `divider_split` (the mirror of `dividerSplit`) puts it, each
+   pane within its minimum, the class bar where it was, the ARIA values those of the new heights.
+   After the method's save, `lone_editor_steps` makes the window 150 pixels taller and back, and
+   `assess_lone_editor` checks the editor without a grip and 150 pixels taller (and back), the edit
+   bar as high as before, right under the editor and as far from the window's bottom.
+   `text_area_grips` reads every text area's computed `resize` against `TEXT_AREA_GRIPS` (the
+   package pane's comment `vertical`, the others `none`), and the class pane, shown again for the
+   classification, keeps the split the steps left. `tools/tests/test_browser_check.py` gains 12
+   tests: `divider_split` against hand-computed places, its clamps, an overflowing pane and the
+   default's 2:1, the mirror's lines in `mt-browser.js` and `style.css`; the ARIA values; each
+   assessment passing and failing each of its checks on a departure of its own; and the style
+   sheet's `resize` declarations, `vertical` only on `.mt-browser-package-comment`.
+
+**Departures, decided conservatively.**
+
+1. *The split is a share of the height the panes grow into*, not of their heights: they grow from
+   their padding, so a share of their outer heights would put the boundary off by up to the
+   padding's share; the ARIA values, which a user hears, are the outer heights' share.
+2. *Enter is built*, the pattern's collapse and restore, the definition stopping at its minimum,
+   which the brief asks each pane to keep; Home and End, optional in the pattern, are built too.
+3. *A press keeps the focus where it was*: a drag while typing in the definition does not take the
+   caret away; the keyboard reaches the divider by Shift+Tab from the comment.
+4. *The package pane's comment keeps its grip*: it works and grows the form into the pane's free
+   space; the brief's rule removes the grips that resize nothing.
+5. *The workspace's text loses its grip*: its buttons are above it and its status line under it — a
+   lone pane all the same, whose grip resized nothing.
+6. *The leg brings its first tab to the front for the divider's steps* and the second back
+   afterwards: the first tab is hidden behind the second, and Chrome holds a hidden tab's pointer
+   moves for a frame it never draws, 5.00 s a move (measured; presses, releases and keys are not
+   held), so the leg first took 67 s instead of its 7 s. Its viewport is changed and restored by
+   device-metrics overrides, restored by an override of the window's own size: a cleared override
+   in a hidden tab lays out at a stale height until the tab renders (measured: 863 pixels three
+   seconds after clearing an override of 863 over 713).
+
+**For the integrator:** the measured paths touched are `web/mt-browser.js`, `web/style.css` and the
+generated `corpus/Web-Assets/WebAssets.class.st`, so `tools/baseline_check.py` answers "re-measure"
+for this tree, as the brief expects; `crates/mt-conformance/benches/RESULTS.md` is untouched.
+
+**Verification** (on the branch over main 4f3c8d6, 2026-10-28; every run while the measuring lock
+was absent). The cause's probe, the divider's probes and the dark theme (`prefers-color-scheme`
+emulated) against a throw-away `serve --port 8799 --assets-dir web/` with Chrome on DevTools port
+9347; then the release binary over an image of this tree (547 classes, 6 322 methods, `manytalk
+verify` ok) and `tools/browser_legs.py` with `MT_DEVTOOLS_PORT=9347`, each leg against a throw-away
+`serve --port 0` of the embedded assets: the default leg (4 s), `--edit` (`ok` and `complete` true,
+`edit.panes` whole, 7 s — the base commit's leg took 7 s over the base image) and `--inspect` (3 s)
+passed with no console problem, every server stopped by its stop line with status 0. The tools' 249
+tests pass (237 before, the 12 above).

@@ -238,6 +238,8 @@ body {
   outline-offset: 1px;
 }
 
+/* A lone pane above its status line: it fills the space, and a grip would resize nothing (a growing
+   flex item's height is its share, slice WS-K9). */
 .mt-workspace-text {
   flex: 1;
   width: 100%;
@@ -245,7 +247,7 @@ body {
   margin: 0;
   padding: 12px;
   border: 0;
-  resize: vertical;
+  resize: none;
   background: var(--mt-pane);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
@@ -517,6 +519,8 @@ body {
   border-color: var(--mt-border);
 }
 
+/* The method editor is the one pane above its tool bar: it fills the space, the bar stays fixed
+   under it, and it has no grip (slice WS-K9). */
 .mt-browser-editor {
   flex: 1;
   width: 100%;
@@ -524,7 +528,7 @@ body {
   margin: 0;
   padding: 12px;
   border: 0;
-  resize: vertical;
+  resize: none;
   background: var(--mt-pane);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
@@ -603,6 +607,7 @@ body {
   font: 13px var(--mt-mono);
 }
 
+/* The export's text is the one pane under its tool bar: no grip either (slice WS-K9). */
 .mt-browser-export-text {
   flex: 1;
   width: 100%;
@@ -610,7 +615,7 @@ body {
   margin: 0;
   padding: 12px;
   border: 0;
-  resize: vertical;
+  resize: none;
   background: var(--mt-pane);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
@@ -648,22 +653,64 @@ body {
   margin: 0;
   padding: 12px;
   border: 0;
-  resize: vertical;
+  resize: none;
   background: var(--mt-pane);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
   tab-size: 4;
 }
 
+/* The class definition and the comment share the class pane's height (slice WS-K9): each grows
+   from its padding by its share of the rest, --mt-browser-split per cent for the definition (2:1
+   until the divider between them first moves; mt-browser.js sets it on the pane), each within its
+   minimum height. Neither has a grip: a growing flex item's height is its share. */
+.mt-browser-classpane {
+  --mt-browser-split: 66.667;
+}
+
 .mt-browser-header {
-  flex: 2;
+  flex: var(--mt-browser-split) 1 0%;
   min-height: 11em;
 }
 
 .mt-browser-comment {
-  flex: 1;
+  flex: calc(100 - var(--mt-browser-split)) 1 0%;
   min-height: 3em;
   font-family: var(--mt-font);
+}
+
+/* The divider between them (the WAI-ARIA window splitter): the Comment label row, dragged with the
+   pointer, or moved with the arrow keys once it has the focus. */
+.mt-browser-divider {
+  position: relative;
+  border-bottom: 1px solid var(--mt-border);
+  background: var(--mt-bg);
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.mt-browser-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 5px;
+  border-top: 1px solid var(--mt-muted);
+  border-bottom: 1px solid var(--mt-muted);
+  opacity: 0.7;
+  transform: translate(-50%, -50%);
+}
+
+.mt-browser-divider:hover,
+.mt-browser-divider[data-dragging="true"] {
+  background: color-mix(in srgb, var(--mt-accent) 14%, var(--mt-bg));
+}
+
+.mt-browser-divider:focus-visible {
+  outline: 2px solid var(--mt-focus);
+  outline-offset: -2px;
 }
 
 /* A pane whose parts outgrow the window scrolls inside the source pane instead of running under
@@ -756,6 +803,8 @@ body {
   font: 13px/1.5 var(--mt-mono);
 }
 
+/* A form field, not a growing flex item: its grip sets its height and the form grows into the
+   pane's free space below it, so it keeps the grip (slice WS-K9). */
 .mt-browser-package-comment {
   min-height: 4em;
   resize: vertical;

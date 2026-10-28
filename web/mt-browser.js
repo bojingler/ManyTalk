@@ -22,6 +22,13 @@
 // version took, or a removed class (ADR-021 C.5) — is listed with its version and the mark retired,
 // and shown read-only.
 //
+// The panes (slice WS-K9): the class pane's header and comment share its height, and the Comment
+// row between them is a divider — a focusable separator, the WAI-ARIA window splitter — that the
+// pointer drags and Up, Down, Home, End and Enter move (dividerSplit places it), so one grows as the
+// other shrinks, each within its minimum height, and the tool bar under them stays where it is; the
+// split lasts while the page lives. A lone pane — the method editor above its tool bar, the export's
+// text under its own — fills its space and has no grip, which would resize nothing there.
+//
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
 // text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
@@ -219,6 +226,23 @@ export function classKey(name, classHash = null) {
   return classHash === null || classHash === undefined ? String(name) : `${name}@${classHash}`;
 }
 
+/**
+ * Where the divider between the class definition and the comment puts the boundary (slice WS-K9;
+ * the WAI-ARIA window splitter): the definition `wanted` pixels high, clamped so that each pane
+ * keeps its minimum height (`min`) within the two panes' `total`, the comment the rest, and
+ * `split`, the definition's per cent of the height the two grow into beyond their bases (`base`:
+ * padding and border) — the class pane's --mt-browser-split, which puts the boundary exactly there
+ * and keeps the proportion when the window's height changes; null when nothing is laid out. Pure:
+ * mirrored and tested by tools/tests/test_browser_check.py.
+ */
+export function dividerSplit(wanted, total, header, comment) {
+  const high = Math.max(header.min, total - comment.min);
+  const height = Math.min(Math.max(wanted, header.min), high);
+  const growable = total - header.base - comment.base;
+  const split = growable > 0 ? Math.min(100, Math.max(0, (100 * (height - header.base)) / growable)) : null;
+  return { header: height, comment: total - height, split };
+}
+
 /** The offset of (line, column) in `source`, for selecting a compile error in a textarea. */
 function offsetOf(source, line, column) {
   const lines = String(source ?? '').split('\n');
@@ -259,6 +283,9 @@ class MtBrowser extends HTMLElement {
   #classPane = null;
   #headerEditor = null;
   #commentEditor = null;
+  #divider = null;
+  #dividerDrag = null;
+  #dividerRestore = null;
   #classBar = null;
   #newVersionButton = null;
   #classificationBox = null;
@@ -1605,6 +1632,112 @@ class MtBrowser extends HTMLElement {
     }
   }
 
+  /** The class pane's two text areas as laid out — each one's height, minimum and base (padding and border) — with their total; null while they are not laid out (the pane or its view hidden). */
+  #dividerPanes() {
+    const measure = (textarea) => {
+      const style = getComputedStyle(textarea);
+      const px = (value) => parseFloat(value) || 0;
+      return {
+        height: textarea.getBoundingClientRect().height,
+        min: px(style.minHeight),
+        base: px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth),
+      };
+    };
+    const header = measure(this.#headerEditor);
+    const comment = measure(this.#commentEditor);
+    return header.height > 0 && comment.height > 0 ? { header, comment, total: header.height + comment.height } : null;
+  }
+
+  /** Moves the divider so that the class definition is `wanted` pixels high, as far as the panes' minimums allow, their total kept (`panes` as #dividerPanes measured them). */
+  #moveDivider(wanted, panes) {
+    const { split } = dividerSplit(wanted, panes.total, panes.header, panes.comment);
+    if (split !== null) {
+      this.#setSplit(split);
+    }
+  }
+
+  /** Sets the class pane's --mt-browser-split, which lasts while the page lives, and the divider's ARIA values. */
+  #setSplit(split) {
+    this.#classPane.style.setProperty('--mt-browser-split', split.toFixed(3));
+    this.#updateDivider();
+  }
+
+  /** The divider's ARIA values (the window splitter): the class definition's per cent of the two panes' height, now and at either pane's minimum. */
+  #updateDivider() {
+    const panes = this.#dividerPanes();
+    if (panes === null) {
+      return;
+    }
+    const percent = (height) => String(Math.round((100 * height) / panes.total));
+    const low = panes.header.min;
+    const high = Math.max(low, panes.total - panes.comment.min);
+    this.#divider.setAttribute('aria-valuenow', percent(Math.min(Math.max(panes.header.height, low), high)));
+    this.#divider.setAttribute('aria-valuemin', percent(low));
+    this.#divider.setAttribute('aria-valuemax', percent(high));
+  }
+
+  #onDividerPointerDown(event) {
+    if (event.button !== 0 || !event.isPrimary) {
+      return;
+    }
+    const panes = this.#dividerPanes();
+    if (panes === null) {
+      return;
+    }
+    this.#dividerDrag = { pointerId: event.pointerId, startY: event.clientY, panes };
+    this.#divider.setPointerCapture(event.pointerId);
+    this.#divider.dataset.dragging = 'true';
+  }
+
+  #onDividerPointerMove(event) {
+    const drag = this.#dividerDrag;
+    if (drag !== null && event.pointerId === drag.pointerId) {
+      this.#moveDivider(drag.panes.header.height + event.clientY - drag.startY, drag.panes);
+    }
+  }
+
+  #endDividerDrag(event) {
+    if (this.#dividerDrag !== null && event.pointerId === this.#dividerDrag.pointerId) {
+      this.#dividerDrag = null;
+      delete this.#divider.dataset.dragging;
+    }
+  }
+
+  /** The divider's keys (the WAI-ARIA window splitter): Up and Down move it by a line of the class definition, Home and End to either pane's minimum, Enter to the definition's minimum and, pressed again there, back. */
+  #onDividerKeyDown(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    const panes = this.#dividerPanes();
+    if (panes === null) {
+      return;
+    }
+    const height = panes.header.height;
+    const line = parseFloat(getComputedStyle(this.#headerEditor).lineHeight) || 20;
+    let wanted;
+    if (event.key === 'ArrowUp') {
+      wanted = height - line;
+    } else if (event.key === 'ArrowDown') {
+      wanted = height + line;
+    } else if (event.key === 'Home') {
+      wanted = panes.header.min;
+    } else if (event.key === 'End') {
+      wanted = panes.total - panes.comment.min;
+    } else if (event.key === 'Enter' && height > panes.header.min + 0.5) {
+      this.#dividerRestore = dividerSplit(height, panes.total, panes.header, panes.comment).split;
+      wanted = panes.header.min;
+    } else if (event.key === 'Enter' && this.#dividerRestore !== null) {
+      event.preventDefault();
+      this.#setSplit(this.#dividerRestore);
+      this.#dividerRestore = null;
+      return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    this.#moveDivider(wanted, panes);
+  }
+
   #build() {
     this.classList.add('mt-tool', 'mt-browser');
     const lists = document.createElement('div');
@@ -1731,15 +1864,14 @@ class MtBrowser extends HTMLElement {
     pane.className = 'mt-browser-classpane';
     pane.hidden = true;
     this.#headerEditor = this.#textarea('mt-browser-header', 'Class definition (Tonel header)', 9);
+    this.#headerEditor.id = 'browser-class-definition';
     this.#headerEditor.hidden = false;
     this.#commentEditor = this.#textarea('mt-browser-comment', 'Class comment', 4);
     this.#commentEditor.hidden = false;
     for (const textarea of [this.#headerEditor, this.#commentEditor]) {
       textarea.addEventListener('keydown', (event) => this.#onClassKeyDown(textarea, event));
     }
-    const commentLabel = document.createElement('div');
-    commentLabel.className = 'mt-browser-pane-label';
-    commentLabel.textContent = 'Comment';
+    this.#divider = this.#buildDivider();
     this.#classBar = document.createElement('div');
     this.#classBar.className = 'mt-toolbar mt-browser-classbar';
     this.#newVersionButton = this.#button('Create new version', 'Define a new class under the name with this header (§28.6.2): the old one is retired, its instances keep it', () => this.createNewVersion());
@@ -1756,8 +1888,43 @@ class MtBrowser extends HTMLElement {
     this.#classNotes = document.createElement('pre');
     this.#classNotes.className = 'mt-browser-notes';
     this.#classNotes.hidden = true;
-    pane.append(this.#headerEditor, commentLabel, this.#commentEditor, this.#classBar, this.#classificationBox, this.#classNotes);
+    pane.append(this.#headerEditor, this.#divider, this.#commentEditor, this.#classBar, this.#classificationBox, this.#classNotes);
     return pane;
+  }
+
+  /**
+   * The divider between the class definition and the comment (slice WS-K9; the WAI-ARIA window
+   * splitter): the Comment label row as a focusable horizontal separator that controls the
+   * definition. The pointer drags it under pointer capture, and pressing it leaves the focus where
+   * it was; with the focus, Up and Down move it by a line of the definition, Home and End to either
+   * pane's minimum, and Enter to the definition's minimum and back. Its ARIA values are the
+   * definition's per cent of the two panes' height, kept current by a ResizeObserver.
+   */
+  #buildDivider() {
+    const divider = document.createElement('div');
+    divider.className = 'mt-browser-pane-label mt-browser-divider';
+    divider.textContent = 'Comment';
+    divider.tabIndex = 0;
+    divider.title = 'Drag to share the height between the class definition and the comment; once it has the focus, Up and Down move it';
+    divider.setAttribute('role', 'separator');
+    divider.setAttribute('aria-orientation', 'horizontal');
+    divider.setAttribute('aria-controls', this.#headerEditor.id);
+    divider.setAttribute('aria-label', 'Divider between the class definition and the comment');
+    divider.setAttribute('aria-valuemin', '0');
+    divider.setAttribute('aria-valuemax', '100');
+    divider.setAttribute('aria-valuenow', '67');
+    divider.addEventListener('pointerdown', (event) => this.#onDividerPointerDown(event));
+    divider.addEventListener('pointermove', (event) => this.#onDividerPointerMove(event));
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      divider.addEventListener(type, (event) => this.#endDividerDrag(event));
+    }
+    // no focus change and no text selection from pressing it
+    divider.addEventListener('mousedown', (event) => event.preventDefault());
+    divider.addEventListener('keydown', (event) => this.#onDividerKeyDown(event));
+    // the ARIA values follow every change of the definition's height: the pane shown, the window
+    // resized, the classification shown under the tool bar
+    new ResizeObserver(() => this.#updateDivider()).observe(this.#headerEditor);
+    return divider;
   }
 
   /** The package pane of New package… (slice WS-E8.2): name, requirements, comment, Define and Cancel. */

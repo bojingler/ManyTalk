@@ -3,8 +3,10 @@ the window since M6's round 3) — the doit it evaluates with its forced order (
 predicate it polls with and the reason it gives, the assessment of one processes view under a
 window of 0 and under the default window, and the synthetic tree it renders —, the edit leg's
 method half (ADR-021 D.1, D.4, D.9; slice WS-E8.1) — the refresh logic of the browser on synthetic
-code.changed events, the marker it shows for a compile error, the sources it saves —, and the
-inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirrors (checked against
+code.changed events, the marker it shows for a compile error, the sources it saves — and its panes
+(slice WS-K9: where the class pane's divider puts the boundary, the assessments of a divider's move
+and of the method editor alone above its tool bar, the text areas' grips in the style sheet) —, and
+the inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirrors (checked against
 web/mt-inspector.js), the doits it evaluates, its assessments of Inspector views and the synthetic
 answers it renders. The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
@@ -13,6 +15,7 @@ answers it renders. The browser itself is not started here. Runs from the reposi
 from __future__ import annotations
 
 import copy
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -434,6 +437,158 @@ class EditSourcesTest(unittest.TestCase):
         self.assertIn("^ 'checked 7'", source)
         self.assertIn("^ 'changed 7'", bc.edit_method_source("7", "changed"))
         self.assertEqual(bc.broken_method_source("7").split("\n")[1], "\t^ bar baz")
+
+
+STYLE_CSS = (Path(__file__).resolve().parents[2] / "web" / "style.css").read_text(encoding="utf-8")
+HEADER, COMMENT = {"min": 143.0, "base": 24.0}, {"min": 39.0, "base": 24.0}
+
+
+def rules_with(declaration):
+    """The selectors of style.css's rules that hold `declaration`, their whitespace folded."""
+    css = re.sub(r"/\*.*?\*/", "", STYLE_CSS, flags=re.DOTALL)
+    found = []
+    for chunk in css.split("}"):
+        if "{" in chunk:
+            head, body = chunk.rsplit("{", 1)
+            if declaration in body:
+                found.append(" ".join(head.split("{")[-1].split()))
+    return found
+
+
+class DividerSplitTest(unittest.TestCase):
+    """Where the class pane's divider puts the boundary (mt-browser.js's dividerSplit, mirrored by
+    browser_check.divider_split; slice WS-K9) and the style sheet's share it sets."""
+
+    def test_the_definition_goes_where_the_pointer_goes(self):
+        placed = bc.divider_split(200.0, 400.0, HEADER, COMMENT)
+        self.assertEqual((placed["header"], placed["comment"]), (200.0, 200.0))
+        self.assertAlmostEqual(placed["split"], 100.0 * (200 - 24) / (400 - 48))
+
+    def test_each_pane_keeps_its_minimum(self):
+        self.assertEqual(bc.divider_split(100.0, 400.0, HEADER, COMMENT)["header"], 143.0)
+        low = bc.divider_split(390.0, 400.0, HEADER, COMMENT)
+        self.assertEqual((low["header"], low["comment"]), (361.0, 39.0))
+
+    def test_without_room_the_definition_keeps_its_minimum(self):
+        # The class pane overflows its source pane, which scrolls: both panes at their minimums.
+        crowded = bc.divider_split(160.0, 150.0, HEADER, COMMENT)
+        self.assertEqual(crowded["header"], 143.0)
+        self.assertEqual(crowded["split"], 100.0)
+
+    def test_nothing_laid_out_has_no_split(self):
+        self.assertIsNone(bc.divider_split(0.0, 0.0, HEADER, COMMENT)["split"])
+
+    def test_the_style_sheets_default_is_two_to_one(self):
+        # The definition grows from its padding by two thirds of the rest, as flex 2 and 1 did.
+        growable = 400.0 - 48.0
+        self.assertAlmostEqual(bc.divider_split(24.0 + 2 * growable / 3, 400.0, HEADER, COMMENT)["split"], 66.667, places=3)
+        self.assertIn("--mt-browser-split: 66.667;", STYLE_CSS)
+
+    def test_the_mirror_follows_the_page(self):
+        for line in ("export function dividerSplit(wanted, total, header, comment) {",
+                     "const high = Math.max(header.min, total - comment.min);",
+                     "const height = Math.min(Math.max(wanted, header.min), high);",
+                     "const growable = total - header.base - comment.base;",
+                     "this.#classPane.style.setProperty('--mt-browser-split', split.toFixed(3));",
+                     "divider.setAttribute('role', 'separator');",
+                     "divider.setAttribute('aria-orientation', 'horizontal');"):
+            self.assertIn(line, BROWSER_JS)
+        for line in ("flex: var(--mt-browser-split) 1 0%;", "flex: calc(100 - var(--mt-browser-split)) 1 0%;",
+                     "cursor: row-resize;"):
+            self.assertIn(line, STYLE_CSS)
+
+
+def panes(header, comment, bar=600.0, now=None):
+    """A class pane as browser_check.class_panes answers it, the divider's ARIA values those of the
+    heights in whole per cents unless `now` says otherwise."""
+    state = {"header": dict(HEADER, height=header, lineHeight=19.5, resize="none"),
+             "comment": dict(COMMENT, height=comment, lineHeight=19.5, resize="none"), "barTop": bar}
+    state["divider"] = {key: round(value) for key, value in bc.divider_values(state).items()}
+    state["divider"]["focused"] = True
+    if now is not None:
+        state["divider"]["now"] = now
+    return state
+
+
+class DividerAssessmentTest(unittest.TestCase):
+    """One move of the divider as the --edit leg assesses it (assess_divider_move; slice WS-K9)."""
+
+    def test_the_aria_values_are_the_definitions_share(self):
+        self.assertEqual(bc.divider_values(panes(200.0, 200.0)), {"now": 50.0, "min": 35.75, "max": 90.25})
+        crowded = bc.divider_values(panes(143.0, 39.0))
+        self.assertEqual(crowded["min"], crowded["max"])
+        for line in ("const percent = (height) => String(Math.round((100 * height) / panes.total));",
+                     "const high = Math.max(low, panes.total - panes.comment.min);",
+                     "new ResizeObserver(() => this.#updateDivider()).observe(this.#headerEditor);"):
+            self.assertIn(line, BROWSER_JS)
+
+    def test_a_move_that_trades_height_passes(self):
+        verdict = bc.assess_divider_move(panes(200.0, 200.0), panes(240.0, 160.0), 240.0)
+        self.assertTrue(verdict["ok"], verdict["checks"])
+        self.assertEqual(verdict["header"], [200.0, 240.0])
+
+    def test_each_departure_fails_its_own_check(self):
+        before = panes(200.0, 200.0)
+        departures = {
+            "moved": (panes(200.0, 200.0), 200.0),
+            "opposite": (panes(240.0, 200.0, bar=640.0), 240.0),
+            "where": (panes(220.0, 180.0), 240.0),
+            "minimums": (panes(370.0, 30.0), 370.0),
+            "bar_kept": (panes(240.0, 160.0, bar=610.0), 240.0),
+            "aria": (panes(240.0, 160.0, now=50), 240.0),
+        }
+        for check, (after, expected) in departures.items():
+            with self.subTest(check=check):
+                verdict = bc.assess_divider_move(before, after, expected)
+                self.assertFalse(verdict["ok"])
+                self.assertFalse(verdict["checks"][check])
+
+
+def method(editor_top, editor_height, bar_height=43.0, viewport=713.0, resize="none", gap=0.0):
+    """The method view as browser_check.method_panes answers it: the bar `gap` pixels under the editor."""
+    bar_top = editor_top + editor_height + gap
+    return {"editor": {"top": editor_top, "bottom": editor_top + editor_height, "height": editor_height, "resize": resize},
+            "bar": {"top": bar_top, "bottom": bar_top + bar_height, "height": bar_height, "resize": "visible"},
+            "viewport": viewport}
+
+
+class LoneEditorAssessmentTest(unittest.TestCase):
+    """The method editor alone above its tool bar as the --edit leg assesses it when the window grows
+    (assess_lone_editor; slice WS-K9)."""
+
+    def test_the_editor_takes_the_new_height_and_the_bar_stays_at_the_bottom(self):
+        verdict = bc.assess_lone_editor(method(375.0, 254.0), method(375.0, 404.0, viewport=863.0), 150)
+        self.assertTrue(verdict["ok"], verdict["checks"])
+        back = bc.assess_lone_editor(method(375.0, 404.0, viewport=863.0), method(375.0, 254.0), -150)
+        self.assertTrue(back["ok"], back["checks"])
+
+    def test_each_departure_fails_its_own_check(self):
+        before = method(375.0, 254.0)
+        departures = {
+            "no_grip": method(375.0, 404.0, viewport=863.0, resize="vertical"),
+            "editor_fills": method(375.0, 254.0, viewport=863.0),
+            "bar_height_kept": method(375.0, 394.0, bar_height=53.0, viewport=863.0),
+            "bar_under_editor": method(375.0, 394.0, viewport=863.0, gap=10.0),
+            "bar_at_bottom": method(375.0, 384.0, viewport=863.0),
+        }
+        for check, after in departures.items():
+            with self.subTest(check=check):
+                verdict = bc.assess_lone_editor(before, after, 150)
+                self.assertFalse(verdict["ok"])
+                self.assertFalse(verdict["checks"][check])
+
+
+class GripTest(unittest.TestCase):
+    """A handle only where it works and trades space (slice WS-K9): the package pane's comment, a
+    form field and no growing flex item, keeps its grip; every other text area has none."""
+
+    def test_only_the_package_comment_keeps_a_grip(self):
+        self.assertEqual(set(bc.TEXT_AREA_GRIPS), set(bc.TEXT_AREAS))
+        self.assertEqual([name for name, grip in bc.TEXT_AREA_GRIPS.items() if grip != "none"], ["packageComment"])
+        self.assertEqual(rules_with("resize: vertical"), [".mt-browser-package-comment"])
+        self.assertEqual(sorted(rules_with("resize: none")),
+                         sorted([".mt-workspace-text", ".mt-browser-editor", ".mt-browser-export-text",
+                                 ".mt-browser-header, .mt-browser-comment"]))
 
 
 class SyntheticFamilyTest(unittest.TestCase):
