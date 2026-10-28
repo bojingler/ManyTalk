@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1693,6 +1693,23 @@ binary would read the kind as a corrupt header); the whole-corpus fixpoint compa
 between the two compilers' literals, 0 differences. 1605 SUnit tests (1561 passing, 44 skipped)
 under each executor, main's 1600 and `AsciiKindTest`'s five; all 1605 in the fault-injection
 build.
+
+Round 3, WS-A11.5 (2026-10-27): fresh subdivisions without the authority tables' write lock (ADR-021
+E.4 f, kept by its rule; ADR-002's amendment). A structured child's first allocation under its
+default allocation lease takes its fresh subdivision's record from its worker's batch of reserved
+subdivision records — 64 tags reserved at a time under one write lock, the batch held by the
+worker's thread — and the tables answer the record by its tag as one of their map; a record moves
+into the map before anything would change it, and ends and retires in its slot under the read lock.
+Callbacks that allocate one small object reach 100.0 % of compute-only callbacks' speed-up on 15
+workers (70.2 % before; batches of 16 reached 92.6 %, of 256 103.3 %), D38's row and the ratified
+checks hold (5.61×, 9.66×, 8.45×), and no `tx_costs` or `family_costs` row is slower beyond its
+spread over environment sizes or on code the slice leaves alone, once the batch was held by the
+worker's thread (in the interpreter it cost the dispatch-bound loop up to 9 % at one environment
+size, as an unused field of its size did) and `AuthorityTables::subdivision` stayed a call (inlined,
+it slowed `family_costs`' `parks` rows by 1.3–1.8 %; as a call they run 2.4–5 % faster). The tag
+budget stays exact, its remaining fewer by the batches' unused tags (at most the workers times 64).
+1606 SUnit tests (1562 passing, 44 skipped) under each executor, main's 1605 and one new one; all
+1606 in the fault-injection build.
 
 ### After the first outcome
 

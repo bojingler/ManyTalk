@@ -44,8 +44,8 @@ use crate::barrier::AccessFault;
 use crate::context::AuthorityContext;
 use crate::grants::{Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, Verdict};
 use crate::tables::{
-    AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
-    SubdivisionKind, TagSpaceExhausted,
+    AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, RetiredKind,
+    SubdivisionId, SubdivisionKind, TagSpaceExhausted,
 };
 
 /// The footprint an allocation lease's grant names: none. Footprint ids are issued from 0 and
@@ -135,10 +135,12 @@ pub(crate) struct FreshTable {
     leases: HashMap<LeaseIdx, AllocationLeaseRecord, BuildHasherDefault<IdHasher>>,
     /// The default allocation leases with fresh storage, by holder pid (A9.1).
     defaults: HashMap<u64, DefaultLeaseRecord, BuildHasherDefault<IdHasher>>,
-    /// How many of `defaults` are live: the walk of the fresh arm is skipped while no lease and
-    /// no live default lease exists. Decremented under the read lock by
+    /// How many default allocation leases with fresh storage live — `defaults`' live records and
+    /// the live records of the workers' batches (ADR-021 E.4 f), which count theirs without the
+    /// lock (shared with each batch): the walk of the fresh arm is skipped while no lease and no
+    /// live default lease exists. Decremented under the read lock by
     /// [`AuthorityTables::end_default_shared`].
-    live_defaults: AtomicUsize,
+    pub(crate) live_defaults: std::sync::Arc<AtomicUsize>,
     /// How many of the live `defaults` are transaction-local (ADR-020 H.2; slice WS-A10.2): a
     /// refusal looks for a transaction-local exclusion only while one lives
     /// ([`AuthorityTables::has_local_exclusions`]). Decremented under the read lock with
@@ -151,6 +153,34 @@ pub(crate) struct FreshTable {
     /// issued again —, so a borrow of a dead temporary descriptor is told apart from one of any
     /// other footprint without allocating when its lease returns (slice A8.5).
     issued: crate::tables::Bits,
+}
+
+impl FreshTable {
+    /// Installs the default allocation lease record of a record promoted out of a worker's batch
+    /// (ADR-021 E.4 f; [`AuthorityTables::promote`]): its `live` and `escaped` as the slot had
+    /// them, no temporary footprint (issuing one promotes first), the ordinary class (a member of
+    /// a transaction-compatible operation never takes a slot). The live count already counts it.
+    pub(crate) fn install_promoted_default(
+        &mut self,
+        holder: Pid,
+        sub: SubdivisionId,
+        region: RegionId,
+        live: bool,
+        escaped: bool,
+    ) {
+        self.defaults.insert(
+            holder.0,
+            DefaultLeaseRecord {
+                sub,
+                region,
+                live: AtomicBool::new(live),
+                escaped: AtomicBool::new(escaped),
+                temporaries: Vec::new(),
+                class: GrantClass::Ordinary,
+                held_for: None,
+            },
+        );
+    }
 }
 
 /// One allocation request of a plan, resolved for acceptance (ADR-018 C.1, B.3 step 1): its
@@ -308,13 +338,7 @@ impl AuthorityTables {
                 SubdivisionKind::Fresh(lease) if self.fresh.leases.contains_key(&lease) => {
                     return Some(FreshHolder::Lease(lease));
                 }
-                SubdivisionKind::Default(pid)
-                    if self
-                        .fresh
-                        .defaults
-                        .get(&pid.0)
-                        .is_some_and(|d| d.live.load(Ordering::Acquire)) =>
-                {
+                SubdivisionKind::Default(pid) if self.default_live_at(s, pid) => {
                     return Some(FreshHolder::Default(pid));
                 }
                 _ => {}
@@ -322,6 +346,29 @@ impl AuthorityTables {
             at = record.parent;
         }
         None
+    }
+
+    /// Whether the default allocation lease whose fresh subdivision is `sub`, held by `pid`, lives
+    /// (A9.1): its record of the map, or the slot of the worker's batch that holds it (ADR-021
+    /// E.4 f).
+    fn default_live_at(&self, sub: SubdivisionId, pid: Pid) -> bool {
+        match self.fresh.defaults.get(&pid.0) {
+            Some(d) if d.sub == sub => d.live.load(Ordering::Acquire),
+            _ => self.batch_slot(sub.0).is_some_and(|slot| slot.is_live()),
+        }
+    }
+
+    /// Whether `pid`'s default allocation lease lives, its fresh subdivision being `sub` when the
+    /// caller knows it (the context of its holder does): the map's record, or the slot of a
+    /// worker's batch (ADR-021 E.4 f).
+    fn default_live_of(&self, pid: Pid, sub: Option<SubdivisionId>) -> bool {
+        match (self.fresh.defaults.get(&pid.0), sub) {
+            (Some(d), _) => d.live.load(Ordering::Acquire),
+            (None, Some(sub)) => self
+                .batch_slot(sub.0)
+                .is_some_and(|slot| slot.is_live() && slot.holder() == Some(pid)),
+            (None, None) => false,
+        }
     }
 
     /// The nearest live allocation lease whose fresh subdivision is `sub` or one of its
@@ -402,13 +449,7 @@ impl AuthorityTables {
                 SubdivisionKind::Fresh(lease) if self.fresh.leases.contains_key(&lease) => {
                     Some(FreshHolder::Lease(lease))
                 }
-                SubdivisionKind::Default(pid)
-                    if self
-                        .fresh
-                        .defaults
-                        .get(&pid.0)
-                        .is_some_and(|d| d.live.load(Ordering::Acquire)) =>
-                {
+                SubdivisionKind::Default(pid) if self.default_live_at(s, pid) => {
                     Some(FreshHolder::Default(pid))
                 }
                 _ => None,
@@ -486,12 +527,7 @@ impl AuthorityTables {
                     && ctx.leases.contains(&lease)
             }
             FreshHolder::Default(pid) => {
-                pid.0 == ctx.pid
-                    && self
-                        .fresh
-                        .defaults
-                        .get(&pid.0)
-                        .is_some_and(|d| d.live.load(Ordering::Acquire))
+                pid.0 == ctx.pid && self.default_live_of(pid, ctx.default.and_then(|d| d.sub))
             }
         }
     }
@@ -551,6 +587,13 @@ impl AuthorityTables {
     }
 
     /// The fresh subdivision of `pid`'s live default allocation lease, if it exists (A9.1).
+    ///
+    /// The map's records answer it (by pid), not a worker's batch's slots, which are found by tag
+    /// (ADR-021 E.4 f): its one caller, the result validation of `pid`'s structured operation
+    /// (`validate_result`'s ancestry arm and escape marking), asks it of an invoker, and an
+    /// invoker's own record moves out of its batch when it admits a structured operation
+    /// (`Interpreter::children_default`). An invoker whose record a batch still holds created it
+    /// after its operations' admissions, so none of its children's storage lies beneath it.
     pub fn default_sub_of(&self, pid: Pid) -> Option<SubdivisionId> {
         self.fresh
             .defaults
@@ -559,19 +602,23 @@ impl AuthorityTables {
             .map(|d| d.sub)
     }
 
-    /// The default allocation lease record of `pid`, live or settled and not yet forgotten.
+    /// The default allocation lease record of `pid` in the map, live or settled and not yet
+    /// forgotten; `None` too while a worker's batch holds it (ADR-021 E.4 f), whose record is of
+    /// the ordinary class and issued no temporary footprint.
     pub fn default_lease(&self, pid: Pid) -> Option<&DefaultLeaseRecord> {
         self.fresh.defaults.get(&pid.0)
     }
 
-    /// How many default allocation leases have fresh storage and live (diagnostics, A9.1).
+    /// How many default allocation leases have fresh storage and live (diagnostics, A9.1), the
+    /// workers' batches' included.
     pub fn live_default_lease_count(&self) -> usize {
         self.fresh.live_defaults.load(Ordering::Acquire)
     }
 
-    /// Whether any default allocation lease record exists, live or awaiting its retirement batch.
+    /// Whether any default allocation lease record exists, live or awaiting its retirement batch,
+    /// in the map or in a worker's batch (ADR-021 E.4 f).
     pub fn has_default_leases(&self) -> bool {
-        !self.fresh.defaults.is_empty()
+        !self.fresh.defaults.is_empty() || self.has_batched_records()
     }
 
     /// Whether `sub` is `pid`'s live default subdivision or lies beneath it (A9.1; the ancestry
@@ -615,7 +662,7 @@ impl AuthorityTables {
                 held_for: None,
             },
         );
-        *self.fresh.live_defaults.get_mut() += 1;
+        self.fresh.live_defaults.fetch_add(1, Ordering::AcqRel);
         sub
     }
 
@@ -682,7 +729,7 @@ impl AuthorityTables {
         *record.live.get_mut() = false;
         let temporaries = std::mem::take(&mut record.temporaries);
         let local = record.class != GrantClass::Ordinary;
-        *self.fresh.live_defaults.get_mut() -= 1;
+        self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
         if local {
             *self.fresh.local_defaults.get_mut() -= 1;
         }
@@ -700,7 +747,21 @@ impl AuthorityTables {
     /// the settlement's publication of the outcome orders before the invoker's first access to
     /// what survives. `None` when the lease issued temporary footprints, whose invalidation needs
     /// the write lock; otherwise whether a live one ended. Allocation-free.
-    pub fn end_default_shared(&self, holder: Pid) -> Option<bool> {
+    ///
+    /// `sub` is the lease's fresh subdivision when the caller knows it (the holder's context
+    /// does): a record a worker's batch holds is ended in its slot (ADR-021 E.4 f; a member of a
+    /// transaction-compatible operation, which the role holder ends by its pid, never takes a
+    /// slot). The read lock excludes the slot's promotion, which the write lock makes.
+    pub fn end_default_shared(&self, holder: Pid, sub: Option<SubdivisionId>) -> Option<bool> {
+        if let Some(sub) = sub
+            && let Some(slot) = self.batch_slot(sub.0)
+            && let Some(ended) = slot.end()
+        {
+            if ended {
+                self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
+            }
+            return Some(ended);
+        }
         let Some(record) = self.fresh.defaults.get(&holder.0) else {
             return Some(false);
         };
@@ -717,44 +778,117 @@ impl AuthorityTables {
         Some(true)
     }
 
+    /// The first half of a retirement batch's default allocation leases (ADR-021 E.4 f), under
+    /// the read lock: every record a worker's batch holds for a forgotten child of `pids` (sorted)
+    /// that never escaped retires in its slot — its tag keeping its region's kind, so no verdict
+    /// changes (ADR-018 G.3) —, as [`retire_defaults`](Self::retire_defaults) would retire it.
+    /// Answers whether the write lock's half has work: a record of the map for one of `pids`, or
+    /// a slot's record that escaped (it stays a subdivision of its destination, promoted).
+    /// Allocates nothing.
+    pub fn retire_batched_defaults(&self, pids: &[u64]) -> bool {
+        debug_assert!(pids.is_sorted(), "the pids are sorted");
+        let mut write = pids.iter().any(|pid| self.fresh.defaults.contains_key(pid));
+        for batch in self.batches() {
+            if batch.active() == 0 {
+                continue;
+            }
+            for (_, slot) in batch.taken_slots() {
+                let Some(holder) = slot.holder() else {
+                    continue;
+                };
+                if pids.binary_search(&holder.0).is_err() {
+                    continue;
+                }
+                let kind = slot.record().and_then(|r| self.region(r.region)).map_or(
+                    RetiredKind::Process,
+                    |r| match r.domain {
+                        Domain::Actor(_) => RetiredKind::Actor,
+                        _ => RetiredKind::Process,
+                    },
+                );
+                match slot.retire_unescaped(kind) {
+                    crate::batch::SlotRetirement::Retired => batch.deactivated(),
+                    crate::batch::SlotRetirement::Kept => write = true,
+                    crate::batch::SlotRetirement::Absent => {}
+                }
+            }
+        }
+        write
+    }
+
     /// The retirement of the forgotten children `pids`' default allocation leases (ADR-018 A9.1,
     /// G.3; a retirement batch, which may allocate): each record leaves the tables, and the fresh
     /// subdivision of one that never escaped retires with its subtree — nothing outside it can
     /// reach it —, while one that escaped stays a subdivision of its destination. Answers how many
     /// subdivisions retired.
+    ///
+    /// A record a worker's batch holds (ADR-021 E.4 f; `pids` sorted) retires in its slot when it
+    /// never escaped — [`retire_batched_defaults`](Self::retire_batched_defaults) retires those
+    /// first, under the read lock — and moves into the map when it did (its lease record left
+    /// behind), so it stays a child of its destination as a record of the map does. A record a
+    /// batch holds has no subdivision beneath it (one is promoted before anything hangs under
+    /// it), but its parent may retire here first: such orphans retire with it, keeping the
+    /// parent's kind, as its subtree's walk would retire them.
     pub fn retire_defaults(&mut self, pids: &[u64]) -> usize {
-        if self.fresh.defaults.is_empty() {
-            return 0;
-        }
         let mut retired = 0;
-        for pid in pids {
-            let Some(record) = self.fresh.defaults.remove(pid) else {
-                continue;
-            };
-            if record.live.load(Ordering::Acquire) {
-                // A forgotten child has settled; a record still live is a programming error, and
-                // keeping it is the safe answer.
-                self.fresh.defaults.insert(*pid, record);
-                continue;
-            }
-            if !record.escaped.load(Ordering::Acquire) {
+        let batched: Vec<(SubdivisionId, bool)> = self
+            .batches()
+            .iter()
+            .filter(|b| b.active() > 0)
+            .flat_map(|b| b.taken_slots())
+            // A forgotten child has settled; a record still live is a programming error, and
+            // keeping it is the safe answer (as for the map's records below).
+            .filter(|(_, slot)| {
+                !slot.is_live()
+                    && slot
+                        .holder()
+                        .is_some_and(|h| pids.binary_search(&h.0).is_ok())
+            })
+            .map(|(tag, slot)| (SubdivisionId(tag), slot.is_escaped()))
+            .collect();
+        for (sub, escaped) in batched {
+            if escaped {
+                self.promote(sub, false);
+            } else if let Some(record) = self.subdivision(sub.tag()) {
                 let actor = matches!(
                     self.region(record.region).map(|r| r.domain),
                     Some(Domain::Actor(_))
                 );
-                retired += self.retire_subtree(record.sub, actor);
+                retired += self.retire_batched(sub, actor);
             }
         }
-        retired
+        if !self.fresh.defaults.is_empty() {
+            for pid in pids {
+                let Some(record) = self.fresh.defaults.remove(pid) else {
+                    continue;
+                };
+                if record.live.load(Ordering::Acquire) {
+                    // A forgotten child has settled; a record still live is a programming error,
+                    // and keeping it is the safe answer.
+                    self.fresh.defaults.insert(*pid, record);
+                    continue;
+                }
+                if !record.escaped.load(Ordering::Acquire) {
+                    let actor = matches!(
+                        self.region(record.region).map(|r| r.domain),
+                        Some(Domain::Actor(_))
+                    );
+                    retired += self.retire_subtree(record.sub, actor);
+                }
+            }
+        }
+        // The records a batch holds whose parent retired above (ADR-021 E.4 f).
+        retired + self.retire_orphaned_batched(&Default::default())
     }
 
     /// Marks the default allocation leases an identity object tagged `object` escapes from
     /// (ADR-018 A9.1): every default subdivision on the chain from the object's subdivision up to,
     /// excluding, the first one on the chain of `target` — the subdivision of the storage the
     /// reference enters, or of the invoker's own storage for a result; the whole chain when
-    /// `target` is `None`. Under the read lock (the flag is atomic); allocates nothing.
+    /// `target` is `None`. Under the read lock (the flag is atomic); allocates nothing. A record a
+    /// worker's batch holds is marked in its slot (ADR-021 E.4 f).
     pub fn note_escape(&self, object: Tag, target: Option<SubdivisionId>) {
-        if self.fresh.defaults.is_empty() {
+        if self.fresh.defaults.is_empty() && !self.has_batched_records() {
             return;
         }
         let on_target_chain = |s: SubdivisionId| {
@@ -775,10 +909,17 @@ impl AuthorityTables {
             let Some(record) = self.subdivision(s.tag()) else {
                 return;
             };
-            if let SubdivisionKind::Default(pid) = record.kind
-                && let Some(default) = self.fresh.defaults.get(&pid.0)
-            {
-                default.escaped.store(true, Ordering::Release);
+            if let SubdivisionKind::Default(pid) = record.kind {
+                match self.fresh.defaults.get(&pid.0) {
+                    Some(default) if default.sub == s => {
+                        default.escaped.store(true, Ordering::Release);
+                    }
+                    _ => {
+                        if let Some(slot) = self.batch_slot(s.0) {
+                            slot.mark_escaped();
+                        }
+                    }
+                }
             }
             at = record.parent;
         }
@@ -1161,7 +1302,21 @@ impl AuthorityTables {
         }
         let region = match issuer {
             FreshHolder::Lease(lease) => self.fresh.leases.get(&lease).map(|r| r.region),
-            FreshHolder::Default(pid) => self.fresh.defaults.get(&pid.0).map(|d| d.region),
+            FreshHolder::Default(pid) => {
+                self.fresh
+                    .defaults
+                    .get(&pid.0)
+                    .map(|d| d.region)
+                    .or_else(|| {
+                        // The holder's record a worker's batch holds (ADR-021 E.4 f; the
+                        // establishment promotes it first).
+                        ctx.default
+                            .and_then(|d| d.sub)
+                            .and_then(|s| self.batch_slot(s.0))
+                            .and_then(|slot| slot.record())
+                            .map(|r| r.region)
+                    })
+            }
         }
         .ok_or(ErrorCategory::OwnershipError)?;
         if self.live_fresh_holder(SubdivisionId(tag.0)) != Some(issuer) {
@@ -1198,7 +1353,9 @@ impl AuthorityTables {
     /// ([`check_temporaries`](Self::check_temporaries)), then one range footprint record per span
     /// in the destination region, chained from the issuer, outside every registration list —
     /// never unregistered, released only by [`release_temporary`](Self::release_temporary) or the
-    /// issuer's end. Answers their ids in order.
+    /// issuer's end. Answers their ids in order. A default allocation lease whose record a
+    /// worker's batch holds moves into the map first (ADR-021 E.4 f): the record keeps its
+    /// temporary footprints.
     pub fn establish_temporaries(
         &mut self,
         ctx: &AuthorityContext,
@@ -1208,6 +1365,12 @@ impl AuthorityTables {
         hash: u32,
         spans: &[(u32, u32)],
     ) -> Result<Vec<FootprintId>, ErrorCategory> {
+        if let FreshHolder::Default(pid) = issuer
+            && pid.0 == ctx.pid
+            && let Some(sub) = ctx.default.and_then(|d| d.sub)
+        {
+            self.promote_default(sub);
+        }
         let region = self.check_temporaries(ctx, issuer, object, tag, hash, spans)?;
         let ids: Vec<FootprintId> = spans
             .iter()
@@ -2446,14 +2609,22 @@ mod tests {
         assert_eq!(w.t.live_default_lease_count(), 2);
         {
             let _zone = mt_core::NoAllocZone::enter();
-            assert_eq!(w.t.end_default_shared(Pid(7)), Some(true));
-            assert_eq!(w.t.end_default_shared(Pid(7)), Some(false), "ends once");
+            assert_eq!(w.t.end_default_shared(Pid(7), None), Some(true));
             assert_eq!(
-                w.t.end_default_shared(Pid(8)),
+                w.t.end_default_shared(Pid(7), None),
+                Some(false),
+                "ends once"
+            );
+            assert_eq!(
+                w.t.end_default_shared(Pid(8), None),
                 None,
                 "temporary footprints need the write lock"
             );
-            assert_eq!(w.t.end_default_shared(Pid(9)), Some(false), "no record");
+            assert_eq!(
+                w.t.end_default_shared(Pid(9), None),
+                Some(false),
+                "no record"
+            );
         }
         assert_eq!(w.t.live_default_lease_count(), 1);
         assert_eq!(w.t.default_sub_of(Pid(7)), None);
@@ -2793,7 +2964,7 @@ mod tests {
         }
         {
             let _zone = mt_core::NoAllocZone::enter();
-            assert_eq!(w.t.end_default_shared(Pid(9)), Some(true));
+            assert_eq!(w.t.end_default_shared(Pid(9), None), Some(true));
             w.t.remove_grant(l).unwrap();
         }
         assert!(!w.t.has_local_defaults());

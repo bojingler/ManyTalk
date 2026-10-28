@@ -4575,3 +4575,16 @@ defect fixed in A11.1 (E.4 e: registrations sorted per indexed object, O(log n))
 
 *Declared in slice M7.0 (2026-10-23):* `tagBudget` as an always-failing placeholder with its row in
 `corpus/PRIMITIVES.md`, built by WS-A11.1; nothing else changed here.
+
+*Built in slice WS-A11.5 (2026-10-27; ADR-021 E.4 f and its "Implementation notes of slice A11.5";
+ADR-002's amendment "worker-local batches of subdivision records"):* A9.6's remedy. A9.1's fresh
+subdivision of a child's default allocation lease is still created at the child's first allocation
+in its default domain from the tag credit its admission secured (D.2), but its record comes from
+the worker's batch of reserved subdivision records, without the tables' write lock, which is taken
+once per batch of 64 tags; the credit is spent on the slot's tag, so G.3's guarantee holds — the
+creation cannot fail for want of a tag — and a child that never allocates hands its credit back as
+before. G.3's retirement retires such a record with its holder's batch under the read lock when it
+never escaped, keeping its region's kind bits, and an escaped one stays a subdivision of its
+destination, moved into the tables' map; the budget counts a batch's unused tags as reserved. A9.6's
+measurement, G.5's allocating callbacks against compute-only ones on 15 workers, is in ADR-021's
+notes.

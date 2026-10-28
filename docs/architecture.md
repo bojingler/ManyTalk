@@ -106,7 +106,13 @@ reference. Runtime-protected structures reference each other by id, never by add
   (ADR-018 A.7, M4.0): a tag below the mark without a record is retired, belongs to no region and
   keeps one bit, the kind of its former owner, so retirement changes no verdict; a freed footprint
   keeps one validity bit; the tag budget counts the tags issued and the tag credits admissions
-  hold (an image lineage issues at most 2³² − 3 tags).
+  hold (an image lineage issues at most 2³² − 3 tags). Since slice WS-A11.5 (ADR-021 E.4 f;
+  ADR-002's amendment) they also hold the workers' **batches of reserved subdivision records**:
+  each worker's thread takes 64 tags at a time under one write lock, and a structured child's
+  default lease takes its record from its worker's batch without the lock — the record answers a
+  lookup by tag as one of the map does, moves into the map before anything would change it, ends
+  and retires in its slot under the read lock —; the budget counts the batches' unused tags as
+  reserved, neither issued nor available.
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age), ledger links, wait_queue }`
@@ -604,8 +610,10 @@ nondelegable lease, and a plan's `AllocationRequest private`, give the children 
 allocation, a lazy home region as before. A default lease has neither a ledger record nor a grant:
 the destination is recorded with the child (`AuthorityContext.default`; once per operation for a
 collection's positions), its storage is a `Default(pid)` subdivision created at the child's first
-allocation from the tag credit its admission secured, and the destination region — and an explicit
-parent lease, whose return waits for them — counts the live ones. The barrier's fresh arm admits the
+allocation from the tag credit its admission secured — since slice WS-A11.5 its record taken from
+the worker's batch of reserved subdivision records, without the tables' write lock (ADR-021 E.4 f)
+—, and the destination region — and an explicit parent lease, whose return waits for them — counts
+the live ones. The barrier's fresh arm admits the
 holder alone, as an owner (cached; its stores are not validated, since a child keeps its handles,
 blocks and exceptions there), and refuses everyone else; settlement ends the lease allocation-free,
 and its storage then answers as its parent does, so the invoker reads what the child installed or

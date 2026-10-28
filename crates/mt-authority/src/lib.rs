@@ -224,6 +224,7 @@
 //! [`shared::cell_granted`] tells from an ordinary grant's `Granted` ones.
 
 mod barrier;
+pub mod batch;
 pub mod boundary;
 mod context;
 pub mod fresh;
@@ -252,6 +253,7 @@ pub use barrier::{
     write_shared_byte_trusted, write_shared_slot_trusted, write_slot, write_slot_resolving,
     write_slot_trusted, write_word, write_word_trusted,
 };
+pub use batch::{BATCH_TAGS, SubdivisionBatch};
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
     validate_store_into, validate_structured,
