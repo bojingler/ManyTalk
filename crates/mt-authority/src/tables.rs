@@ -951,7 +951,11 @@ impl AuthorityTables {
     /// The subdivision carrying `tag`, `None` for the reserved tags, unknown tags and retired
     /// tags: a record of the map, or one a worker's batch holds (ADR-021 E.4 f), which answers
     /// alike — out of line, so a record of the map costs what it did before the batches.
-    #[inline]
+    ///
+    /// Not `#[inline]`, as before the batches: inlined into the barrier's slow path (`decide`,
+    /// `subtree_verdict`), it slowed the scan of a region's range grants there — `family_costs`'
+    /// `parks` rows 1.3–1.8 % —; as a call they run 2.4–5 % faster than main 32e8193's
+    /// (ADR-021's notes of slice A11.5).
     pub fn subdivision(&self, tag: Tag) -> Option<&Subdivision> {
         let index = tag.subdivision_index()?;
         match self.subdivisions.get(&index) {
@@ -1000,8 +1004,8 @@ impl AuthorityTables {
 
     /// Whether `sub` is a record a worker's batch holds and answers for (ADR-021 E.4 f).
     pub fn is_batched(&self, sub: SubdivisionId) -> bool {
-        !self.subdivisions.contains_key(&sub.0)
-            && self.batch_slot(sub.0).is_some_and(|slot| slot.is_active())
+        self.batch_slot(sub.0).is_some_and(|slot| slot.is_active())
+            && !self.subdivisions.contains_key(&sub.0)
     }
 
     /// Opens a worker's batch of reserved subdivision records (ADR-021 E.4 f; [`crate::batch`]),
@@ -1083,9 +1087,10 @@ impl AuthorityTables {
     /// escaped one of the map does (ADR-018 A9.1). A slot's record is promoted before anything
     /// changes it: its holder invokes a structured operation (its subdivision becomes a parent),
     /// issues temporary footprints, a subdivision is created beneath it or a range grant counts
-    /// on it. Answers whether it moved; a record of the map, or none, stays where it is.
+    /// on it. Answers whether it moved; a record of the map, or none, stays where it is. A tag
+    /// outside every batch's range answers before the map is asked.
     pub fn promote(&mut self, sub: SubdivisionId, keep_lease: bool) -> bool {
-        if self.subdivisions.contains_key(&sub.0) {
+        if self.batch_of(sub.0).is_none() || self.subdivisions.contains_key(&sub.0) {
             return false;
         }
         let Some(batch) = self.batch_of(sub.0).cloned() else {
@@ -1119,9 +1124,11 @@ impl AuthorityTables {
         true
     }
 
-    /// [`promote`](Self::promote) of a record whose holder lives on (a parent, a mutable access).
+    /// [`promote`](Self::promote) of a record whose holder lives on (a parent, a mutable access):
+    /// nothing to do, and no lookup, while the tables hold no batch.
+    #[inline]
     pub fn promote_default(&mut self, sub: SubdivisionId) -> bool {
-        self.promote(sub, true)
+        !self.batches.is_empty() && self.promote(sub, true)
     }
 
     /// The workers' batches the tables hold (ADR-021 E.4 f), ordered by their first tag.
