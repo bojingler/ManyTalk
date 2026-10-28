@@ -8137,3 +8137,149 @@ The suite on studio1: 1606 SUnit tests, 1562 passing and 44 skipped, under each 
 Quickstart's lines 7 and 8, the gate's reference run, the measuring build's three runs); the soak's
 selection, 931 tests, 887 passing and 44 skipped, over parallel seeds 1..1000 on 31 workers in the
 gate and over 1..100 on 31 and on 15 workers in Hold 3.
+
+## Implementation notes of slice A11.6 (the workers' idle wait on macOS, 2026-10-28)
+
+Slice WS-A11.6 (K "WS-A11", round 3; ADR-011 A.2's idle wait; E.2; D38) on main 100b034, an A/B
+experiment the owner approved on 2026-10-28: nothing of it merges unless the owner decides so. **The
+question**: on studio1's M3 Ultra D38's row — G.5's 10 µs bodies inside one transaction under the
+window 16 — reads 4.27 to 4.78× on 15 workers (slice P1.5), under its 5×, where the release machine
+reads 5.72×; there the operation stops getting faster from 8 workers on, at about 2.5 µs a member,
+while a member on one worker costs only 10 % more. The owner, watching studio1 with btop at a 2 s
+rate, rarely saw more than five cores above 20 % and suspected macOS of putting several mostly idle
+workers on one core and/or on efficiency cores; his proposal: a micro variation of the waits and
+parks from random numbers drawn at start-up, one per possible worker, to disrupt virtual deadlocks
+and scheduling artefacts. The branch holds the experiment's code (commit 09d483f) and, in a commit
+of their own, these documents, which the integrator can merge alone: RESULTS.md's section "The
+workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)", whose heading does not name the
+baseline, so `tools/baseline_check.py` keeps reading P1.4's section; these notes; the roadmap's
+entry. No CHANGELOG entry: no arm is adopted.
+
+**The switches** (`crates/mt-sched/src/idle_switches.rs`; environment variables read once when a
+parallel scheduler is made, every one off by default, so that the default idle wait is the release's
+and one binary runs every arm): `MT_SCHED_JITTER=<amplitude>` with `MT_SCHED_JITTER_SEED` (one
+64-bit draw per possible worker: its high half varies the worker's park timeout, its low half its
+spin count and with it the poll's yield interval, each uniformly by up to the amplitude; the host's
+worker is one of the possible workers), `MT_SCHED_SPIN=<spinners>,<spins>,<doze 0|1>`,
+`MT_SCHED_QOS=interactive` (`pthread_set_qos_class_self_np` as each worker thread, the host's
+included, enters the executor loop) and `MT_SCHED_STATS=1` (per worker its idle waits, polls,
+parks and their ends, each push wake's latency from the pusher's stamp at its unpark to the worker's
+return from its park, its pushes' wakes, its QoS class and the CPU of each quantum's start with the
+CPU's kind, cluster and die from the device tree; printed to standard error when the workers stop).
+The scheduler's idle wait, push paths, `wake_one`, `enter_worker` and `next_quantum` read them, and
+`WorkerPool::stop_and_join` prints the report. Seven tests: the switches' parsing and defaults, the
+jitter's range and replay, the latency bins, the device tree's parse, the platform's calls, and the
+counters of a park a push ends and of two that time out.
+
+**The arms** (RESULTS.md has the table): A (every switch off), `rel` (main 100b034's binary, the
+release code byte for byte), S (the stats alone), B1 and B2 (the jitter at 0.1 and 0.5, a seed per
+run), C1 and C2 (every worker polling 4 096 and 32 768 rounds, no dozing), D (QoS), and E, B2's
+and D's together. On studio1 at 15, 23 and 31 workers, on this machine at 15; D38's row and the
+control (the same bodies outside a transaction); the arms alternating run by run, medians of 5,
+every run bracketed by CPU readings and repeated when one read 5 % or more, every arm's environment
+padded to one size; two sessions; then the stats over the operation alone, in every arm.
+
+**The numbers** (D38's row on 15 workers, speed-up and the operation's ms, session 1 / session 2):
+
+| arm | studio1 | this machine |
+|---|---|---|
+| A | 4.25× (253) / 4.55× (240) | 5.49× (176) / 5.52× (174) |
+| rel | 4.51× (236) / 4.45× (240) | 5.51× (176) / 5.47× (175) |
+| S | 4.88× (224) / 4.64× (233) | 5.51× (176) / 5.53× (175) |
+| B1; B2 | 4.56× (242); 4.89× (228) / 4.63× (241) | 5.70× (175); 5.66× (176) / 5.65× (175) |
+| C1; C2 | 4.16× (260); 3.97× (276) | 4.77× (202); 3.85× (252) |
+| D | 4.69× (232) / 4.77× (226) | 5.51× (176) / 5.48× (175) |
+| E | — / 4.69× (239) | — / 5.63× (175) |
+
+**No arm is a candidate** by the brief's rule: none brings studio1's row to 5× on 15 workers in
+either session, and on 23 and 31 workers every arm reads 4.1 to 4.6× but the polling ones (C2 2.98×
+on 31). Every arm that does not poll lies within the release binary's own spread on both machines;
+the polling arms cost on both (studio1 up to +58 %, this machine +15 and +43 %); the jitter raises
+its ratio only by running the inline loop 2 to 8 % slower, the more so the more workers idle, its
+operation unchanged; QoS is granted (every thread `0x15` → `0x21`) and changes nothing measurable.
+
+**What the stats tell, and what binds.** No wake waited for its worker's timeout on either machine
+(the 1.8–2.5 ms bin and beyond empty): 93.4 % of studio1's 39 222 push wakes and 91.7 % of this
+machine's 28 492 took under 20 µs, the mean in D38's row 7 to 13 µs on both; this machine's few
+1–1.8 ms wakes are its control's, whose fifteen busy workers fill its sixteen cores. No efficiency
+core runs the operation (0.0 % of its quanta on studio1, 0.1 to 0.2 % here). macOS keeps it on one
+die's two performance clusters (97 to 99 % of the quanta in most of studio1's runs), not several
+idle workers to a core but the operation's own demand of about twelve cores: its workers are busy
+11.1 to 12.5 cores' worth on studio1 whatever the pool (15, 23 or 31 workers, every arm), 10.6 to
+11.1 here, and the process's CPU time agrees (11.1 to 12.0 cores on studio1, 10.8 to 10.9 here); the
+further workers park, most of their parks timing out unclaimed. On both machines the operation gets
+faster up to 12 workers and not beyond — the family's serial establishment and its drivers' supply,
+A11.4's bound, M8's by D38. Its steps pass between the workers that ran neighbouring members, and a
+scratch probe of one cache line bounced between two threads prices the crossing: between the two
+performance clusters of a die 240 to 366 ns a round trip on studio1 and 241 to 284 on this machine,
+against 65 to 77 within a cluster; across studio1's dies 346 ns. With the same twelve busy workers
+studio1's operation costs about 25 % more CPU (its cores 10 to 20 % slower, its crossings up to 30 %
+dearer under load). The idle wait is not on that path.
+
+**Beside the experiment: where the operation sits.** The stats' shape — three operations inside
+`(1 to: 3) collect:` — ran this machine's operation at about 211 ms against the check's 175, so two
+short experiments compared shapes (arm A, 15 workers): on the release machine the operation takes
+173 to 176 ms (medians) at the doit's top level, once or three times, or inside a block sent
+`value:`, and 209 to 245 ms from inside `collect:` — about 14 % more CPU an operation with the same
+busy workers, the operation's own work; why is not established —, so its 5.5× is that of the
+check's shape (about 4.5× from inside `collect:`). On studio1 the place matters less (about 10 %),
+but a process's first operation pays: every shape's first operation takes 218 to 319 ms and the
+later ones 202 to 261, the top level's later ones 220 ms — a top-level operation that is not a
+process's first would read about 4.9 to 5.3×, where the check, a process's first, reads 4.2 to
+4.8×. The two machines' gap in D38's row thus depends on the doit: about 13 % warm inside
+`collect:`, 27 % warm at the top level, 42 % in the check's own shape.
+
+**Departures**, decided conservatively:
+
+1. **An `unsafe extern "C"` block in `mt-sched`**: ADR-007 lets only `mt-core` and `mt-heap` opt in
+   to `unsafe`; the brief asked for the declaration in the scheduler. The block is item-level
+   (`#[allow(unsafe_code)]`), its three libSystem functions declared `safe` (`pthread_cpu_number_np`
+   takes a `&mut usize`), so no call needs an `unsafe` block. Adopting `MT_SCHED_QOS` or
+   `MT_SCHED_STATS` would amend ADR-007 or move the block into one of the two crates.
+2. **The stats ran the operation alone**, three times in one process inside `collect:`, not the
+   timing runs' doit, whose inline loop would have buried the operation's counts under a second of
+   idle workers' timeouts. That shape turned out slower on the release machine (above); in the
+   check's shape (`top1`'s stats, two runs a machine) the placement, the busy workers and the share
+   of timed-out parks are the same, no wake is late, and this machine's mean wake is 18 to 25 µs
+   against 13 to 15.
+3. **Arms beyond the brief's**: `rel`, main's binary, beside A, which tells what the switches cost
+   while off from a session's spread; E, the combination, B2's and D's together, since no arm
+   clearly helped and those two read best in session 1.
+4. **Measurements beyond the brief's**: the process's CPU time over the operation (studio1 15, 23
+   and 31 workers; this machine 15), arm A's stats on 2 to 12 workers, the hand-off probe on both
+   machines, and the two shape experiments, so that what binds is told by numbers rather than by
+   elimination. One worker was left out of the scaling: three operations in one process exceed
+   `manytalk run`'s step budget there (P1.5 has a member on one worker, 0.90 µs).
+5. **This machine's holds**: the first met the owner's video call and found no quiet reading in 25
+   minutes; the second ran session 1's D38 row between bursts until macOS's media analysis stopped
+   it in the control row, and the third found no quiet reading; the fourth ran the rest, session 1's
+   control row again in full (`s1b`, the cut-off runs not used); 37 of this machine's runs were
+   marked and repeated, 2 of studio1's.
+6. **The jitter's seed**: a seed per run (the session's base plus the worker count and the round),
+   so that each run draws its own variation and every run can be replayed; session 2's base differs
+   from session 1's.
+7. **Every arm's environment padded to one size** (`MT_PAD`), against E.2's stack placement.
+
+**For the integrator:**
+
+- The documents' commit stands alone: it names the branch's commit for the code and changes no file
+  `baseline_check.py` watches but RESULTS.md, whose new heading does not name the baseline. On the
+  branch as a whole the check answers "re-measure", as it must: the code commit changes `*.rs`.
+- Nothing to adopt: by the brief's rule no arm is a candidate. What would move D38's row on the M3
+  Ultra is the operation's own work — M8's levers by D38: fewer cross-core crossings a member (an
+  established member that need not run again to settle, the drivers' supply), or more members a
+  step —, and two findings of this slice for that work: the release machine's operation runs about
+  a quarter slower from inside `collect:` than at the doit's top level, and on studio1 a process's
+  first operation pays some 5 to 18 % over its later ones (the check's 248 ms against the top
+  level's later 220); whether D38's check, a process's first operation in one shape, measures what
+  the owner's target means is the owner's question.
+- The scratch tools — the harness `ab.py`, the hold and chain scripts, the stats' parsers, the
+  probe, the shape experiments — lie in the slice's scratch directory, never committed; on studio1
+  the slice's directory `~/dev/ManyTalk-release/a116` holds its builds, scripts, cargo cache copy
+  and logs, the owner's to keep or remove; nothing outside it was written there.
+- Nothing is left running on either machine: no hold, lock file, server or probe of the slice.
+
+**Verification**: `scripts/check.sh` green on the code's commit 09d483f (879 s: every gate, 1078
+Rust tests, the tools' 249); on the documents' commit `tools/docs_check.py`, `tools/spec_matrix.py
+--check` and the tools' tests pass, and `tools/baseline_check.py` passes with main's code in the
+working tree (the documents alone) and answers "re-measure" with the branch's.

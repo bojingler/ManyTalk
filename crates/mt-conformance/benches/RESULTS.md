@@ -12,8 +12,9 @@ experiments and the release profile" after that (slice WS-P1.2); the baseline Ma
 0.1 publishes, every category measured again on the release candidate, is the section
 "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" after them (slice WS-P1.3),
 re-checked on the release tree in the section after it (slice WS-P1.4), the one
-`tools/baseline_check.py` reads; the last section measures every category again on a second
-machine, an Apple M3 Ultra, and is not the baseline (slice WS-P1.5).
+`tools/baseline_check.py` reads; the section after that measures every category again on a second
+machine, an Apple M3 Ultra, and is not the baseline (slice WS-P1.5), nor is the last, an A/B
+experiment on the parallel workers' idle wait on both machines (slice WS-A11.6).
 
 | bench | measures | record |
 |---|---|---|
@@ -3860,6 +3861,354 @@ there and spent 8.4 million tags, 0.2 % of the budget. A browser session is pass
    —; the collector's share of the soak's tests (10.0 %), of G.5's run (4.85 %) and of the
    allocating callbacks on 15 workers (10.7 %).
 
+## The workers' idle wait on macOS: an A/B experiment (slice WS-A11.6)
+
+ADR-011 A.2's idle wait, slice WS-A11.6 (M7's round 3): an A/B experiment the owner approved on
+2026-10-28, to tell why D38's row — G.5's 10 µs bodies inside one transaction under the window 16 —
+reads 4.27 to 4.78× on 15 workers on studio1's M3 Ultra (the section above), under its 5×, where the
+release machine reads 5.72×, and whether a change of the parallel workers' idle wait brings it over.
+The owner had watched studio1 with btop (a 2 s rate) and rarely seen more than five cores above 20
+%, and suspected macOS of putting several mostly idle workers — polling, waiting, parking — on one
+core or on efficiency cores; his proposal was a micro variation of the waits and parks, derived from
+random numbers drawn at start-up, one per possible worker, to disrupt virtual deadlocks and
+scheduling artefacts. **It is not the baseline and adopts nothing**: this heading does not name the
+baseline, so `tools/baseline_check.py` keeps reading P1.4's section, and the switches exist only on
+the slice's branch (commit `09d483f` over main `100b034`, kept as the local branch
+`a11.6-idle-switches`), not in the release; whether any of it is adopted is the owner's decision.
+
+**The switches** (`crates/mt-sched/src/idle_switches.rs` on the branch): environment variables
+read once when a parallel scheduler is made, every one off by default — with none set the idle
+wait is the release's: at most 4 workers of a pool polling at once, 512 rounds each with a
+`yield_now` every 64, then a park of the executor's 2 ms, and a worker whose park ended unclaimed
+and without work *dozing*, parking at once next time —, so that one binary runs every arm:
+
+- `MT_SCHED_JITTER=<amplitude>`, the owner's arm: one 64-bit number per possible worker, drawn at
+  start-up from `MT_SCHED_JITTER_SEED` (the harness gave every run its own), varies that worker's
+  park timeout by its high half and its spin count by its low half, each uniformly by up to the
+  amplitude around the release's value — at 0.5 a worker parks 1 to 3 ms and polls 256 to 768
+  rounds —, and with the spin count the poll's yield interval, so that a worker's whole rhythm
+  differs from its neighbours'; the host's worker is one of the possible workers;
+- `MT_SCHED_SPIN=<spinners>,<spins>,<doze 0|1>`, hot workers: more pollers (a number at least the
+  pool's lets every worker poll), longer polls, dozing off;
+- `MT_SCHED_QOS=interactive`: every worker thread, the host's included, asks for
+  `QOS_CLASS_USER_INTERACTIVE` (`pthread_set_qos_class_self_np`) as it enters the executor loop;
+- `MT_SCHED_STATS=1`, the instrumentation, printed to standard error when the session's workers
+  stop: per worker its idle waits, polls and parks and how each park ended — claimed by a push,
+  unclaimed after its timeout, or early —, each push wake's latency (the pusher's time stamp at
+  its unpark against the worker's at its return from the park, a histogram with a bin from 1.8 to
+  2.5 ms around the timeout), the wakes its own pushes paid, its QoS class, and the CPU each of its
+  quanta started on (`pthread_cpu_number_np`) with that CPU's kind, cluster and die.
+
+**How the CPUs are named.** `sysctl hw.perflevel0` and `hw.perflevel1` count the performance and
+efficiency cores (studio1 24 and 8, this machine 12 and 4); the device tree
+(`ioreg -p IODeviceTree -n cpus`) gives each CPU's `logical-cpu-id` with its `cluster-type`,
+`logical-cluster-id` and `die-id`, and `pthread_cpu_number_np` answers the `logical-cpu-id`: on this
+machine three of four spinning threads at `QOS_CLASS_BACKGROUND`, which macOS keeps to the
+efficiency cores, sampled CPUs 0 to 3 only, the device tree's efficiency cluster (the fourth stayed
+on the performance cores it had started on). **studio1**: die 0 holds CPUs 0–3 (efficiency,
+cluster 0), 4–9 and 10–15 (performance, clusters 1 and 2), die 1 holds 16–19 (efficiency, cluster
+3), 20–25 and 26–31 (performance, clusters 4 and 5). **This machine** (one die): 0–3 efficiency
+(cluster 0), 4–9 and 10–15 performance (clusters 1 and 2). The stats print the map they read.
+
+**The program** (P1.3's checks, the doit of `family_costs`' `scaling` section): ADR-018 G.5's 10 µs
+bodies, K = 100 000 and L = 50, the inline loop and the operation timed in one process through
+`manytalk run --workers W` — D38's row inside one transaction under `--speculation-window 16`,
+and as the control the same bodies outside a transaction, the first ratified row; the speed-up
+is the inline loop over the operation. The stats ran the operation alone, three times in one
+process inside `(1 to: 3) collect:`, so that their counts describe the operation and not the inline
+loop, during which the host computes and every other worker idles; that shape turned out to run
+the release machine's operation slower than the check's doit does (the last part of this section).
+
+**The arms**, all one binary but `rel`:
+
+| arm | switches | what it asks |
+|---|---|---|
+| A | none | the branch's binary with every switch off: the release's idle wait |
+| rel | — | main 100b034's binary, the release code byte for byte: what the switches cost while off |
+| S | `MT_SCHED_STATS=1` | the instrumentation alone: what it costs |
+| B1, B2 | `MT_SCHED_JITTER=0.1`, `0.5`, a seed per run | the owner's arm: each worker's park timeout and spin count varied by up to 10 and 50 % |
+| C1 | `MT_SCHED_SPIN=64,4096,0` | hot workers: every worker may poll, 4 096 rounds, no dozing |
+| C2 | `MT_SCHED_SPIN=64,32768,0` | hotter: 32 768 rounds a poll |
+| D | `MT_SCHED_QOS=interactive` | every worker thread asks for `QOS_CLASS_USER_INTERACTIVE` |
+| E | B2's and D's together | the combination of the two arms that read best in session 1 |
+
+**The method.** One binary for every arm — the branch's release build of `09d483f`, a `git archive`
+built in a target directory of its own on each machine — and beside it main 100b034's the same way
+(`rel`: on this machine `d859a574…`, P1.4's release binary, on studio1 `37a51903…`, P1.5's), both
+over the release image (`2368d4f9…`); the experiment's binaries of the two machines differ in 48
+bytes, the Mach-O `LC_UUID` and the signature's page hash. The arms alternated run by run after a
+warm-up run of each, medians of 5; every run was bracketed by CPU readings (total CPU, user + sys,
+of the second sample of `top -l 2 -n 0 -s 2`; the reading after a run is the next one's before
+it), and a run at 5 % or more was marked and repeated after a quiet reading. Every arm's
+environment was padded to one size (`MT_PAD`), so that the arms differ in their switches' values,
+not in where the stack lies (E.2). Two sessions: session 1 every arm, session 2 the candidates and
+E, the jitter seeded anew. Each machine's own measuring lock, taken first and held for a quiet
+reading — at most 25 minutes' wait, 60 minutes a hold, ten minutes between holds —, the two
+machines measuring at the same time. **studio1** (macOS 27.0), commands from an ssh session under
+`nohup`, every thread there at the default QoS class (`0x15`, the host's included): six holds
+(18:42–19:04 session 1 and its stats, 19:13–19:27 session 2, 19:37 and 19:47–19:50 the probe, the
+scaling and the CPU time, 20:47–20:49 and 20:59–21:01 the shapes), every reading 0.3 to 4.8 % but
+two marked runs, repeated. **This machine** (macOS 27.2), commands from the slice's shell, the
+host's thread at `0x21` (`QOS_CLASS_USER_INTERACTIVE`) and the pool's at `0x15`: the first hold met
+the owner's video call (Teams at half a core with the camera's codecs, 10 to 24 % in all) and found
+no quiet reading in 25 minutes; the second ran session 1's D38 row between bursts (19:19–19:31)
+until macOS's media analysis (`mediaanalysisd`, three cores, for over an hour) stopped it in the
+control row; the third found no quiet reading; the fourth (20:27–20:44) ran the probe, the CPU time,
+the stats, the control row of session 1 in full, the scaling and session 2; the fifth and sixth
+(20:54–20:56, 21:06–21:08) the shapes. Of this machine's runs 37 were marked and repeated, of
+studio1's 2; every row below comes from runs read at 0.3 to 4.9 %.
+
+### D38's row and the control under every arm
+
+**D38's row** — G.5's 10 µs bodies inside one transaction, window 16 —, the speed-up and in
+parentheses the operation's milliseconds, medians of 5 per arm and session (`—`: the arm did not
+run in that session):
+
+| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+|---|---|---|---|---|
+| A | 4.25× (253) / 4.55× (240) | 4.26× (254) / 4.27× (253) | 4.27× (253) / 4.33× (252) | 5.49× (176) / 5.52× (174) |
+| rel | 4.51× (236) / 4.45× (240) | 4.33× (245) / 4.18× (254) | 4.08× (263) / 4.11× (262) | 5.51× (176) / 5.47× (175) |
+| S | 4.88× (224) / 4.64× (233) | 4.23× (255) / — | 4.34× (250) / — | 5.51× (176) / 5.53× (175) |
+| B1 | 4.56× (242) / — | 4.48× (250) / — | 4.36× (259) / — | 5.70× (175) / — |
+| B2 | 4.89× (228) / 4.63× (241) | 4.44× (254) / 4.24× (265) | 4.52× (256) / 4.56× (257) | 5.66× (176) / 5.65× (175) |
+| C1 | 4.16× (260) / — | 4.07× (268) / — | 3.74× (293) / — | 4.77× (202) / — |
+| C2 | 3.97× (276) / — | 3.97× (282) / — | 2.98× (400) / — | 3.85× (252) / — |
+| D | 4.69× (232) / 4.77× (226) | 4.27× (252) / 4.35× (248) | 4.19× (258) / 4.23× (256) | 5.51× (176) / 5.48× (175) |
+| E | — / 4.69× (239) | — / 4.51× (249) | — / 4.50× (262) | — / 5.63× (175) |
+
+**The control** — the same bodies outside a transaction, the first ratified row:
+
+| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+|---|---|---|---|---|
+| A | 10.32× (104) / 10.45× (103) | 14.96× (72) / 15.24× (71) | 16.66× (65) / 16.91× (64) | 10.11× (95) / 10.08× (95) |
+| rel | 10.42× (102) / 10.13× (105) | 15.04× (71) / 15.00× (71) | 16.77× (64) / 16.75× (64) | 9.94× (97) / 9.78× (97) |
+| S | 10.53× (103) / 10.44× (103) | 15.20× (71) / — | 17.17× (63) / — | 9.82× (98) / 9.95× (96) |
+| B1 | 10.74× (103) / — | 15.26× (74) / — | 17.37× (65) / — | 10.14× (97) / — |
+| B2 | 10.73× (104) / 10.82× (103) | 15.27× (74) / 15.62× (73) | 17.55× (65) / 18.38× (64) | 9.94× (99) / 10.12× (97) |
+| C1 | 10.68× (102) / — | 14.85× (73) / — | 17.12× (64) / — | 10.06× (95) / — |
+| C2 | 10.73× (103) / — | 15.73× (71) / — | 18.42× (64) / — | 10.27× (94) / — |
+| D | 10.36× (104) / 10.45× (103) | 15.00× (72) / 15.23× (71) | 16.92× (64) / 16.98× (64) | 10.04× (96) / 9.85× (97) |
+| E | — / 10.84× (103) | — / 15.92× (72) | — / 18.03× (65) | — / 10.31× (95) |
+
+**No arm is a candidate for 0.1**: none brings studio1's D38 row to 5× on 15 workers in either
+session — the best are B2 at 4.89× and 4.63× (228 and 241 ms), S, the stats alone, at 4.88× and
+4.64×, and D at 4.69× and 4.77× (232 and 226 ms) —, and on studio1's own sizes every arm reads 4.1
+to 4.6× but the polling ones. Read by the operation's milliseconds, every arm that does not poll
+lies within the spread of the release binary's own runs, which read 236 and 240 ms on 15 workers
+where A, the same code, read 253 and 240 (run by run every such arm spans about 215 to 270 ms); on
+this machine every such arm reads 174 to 176 ms in both sessions: the switches neither shorten nor
+lengthen the operation. **The polling arms cost**: C1 2.8 to 15.8 % and C2 9.1 to 58 % more than A
+on studio1 (C2 400 ms on 31 workers), and on this machine C1 +15 % and C2 +43 % (202 and 252 ms
+against 176). **The jitter's ratio is inflated**: B1, B2 and E run the inline loop 2.2 to 8.1 %
+slower than A in the same session, the more so the more workers idle — 2.2 to 3.7 % on 15 workers,
+3.4 to 4.3 % on 23, 4.5 to 8.1 % on 31, 2.6 to 3.1 % on this machine —, while A's inline loop stays
+at 1 075 to 1 091 ms from 15 workers to 31; the control shows it plainly, B2 at 18.38× on 31
+workers against A's 16.91× over the same 64 ms operation. Which part of a jittered idle worker's
+wakeups slows the host's loop is not established: their deadlines no longer coincide, so what the
+kernel serves together for A it serves apart for B. The inline loop in ms, D38's row:
+
+| arm | studio1, 15 workers: session 1 / 2 | 23 workers | 31 workers | this machine, 15 workers |
+|---|---|---|---|---|
+| A | 1 075 / 1 091 | 1 082 / 1 080 | 1 080 / 1 091 | 967 / 961 |
+| rel | 1 064 / 1 069 | 1 062 / 1 061 | 1 074 / 1 077 | 969 / 958 |
+| S | 1 093 / 1 082 | 1 078 / — | 1 084 / — | 969 / 967 |
+| B1 | 1 104 / — | 1 119 / — | 1 129 / — | 997 / — |
+| B2 | 1 115 / 1 115 | 1 129 / 1 123 | 1 157 / 1 172 | 996 / 989 |
+| C1 | 1 081 / — | 1 090 / — | 1 095 / — | 963 / — |
+| C2 | 1 097 / — | 1 119 / — | 1 194 / — | 969 / — |
+| D | 1 087 / 1 078 | 1 076 / 1 078 | 1 080 / 1 083 | 970 / 959 |
+| E | — / 1 120 | — / 1 123 | — / 1 179 | — / 986 |
+
+### What the stats tell
+
+`MT_SCHED_STATS` over the operation alone (three in a process), medians over the group's stats
+runs, both sessions; the cores are the workers' time neither parked nor polling, the time parked
+and the time polling, in cores; a timed-out park is the median of the workers' mean durations of
+the parks that timed out:
+
+| machine, workers, row, arm (runs) | cores busy / parked / polling | parks a second; timed out; a timed-out park | push wakes: mean µs; under 20 µs; at 1.8 ms or later | quanta on efficiency cores | the main die's share; clusters at 10 % or more |
+|---|---|---|---|---:|---|
+| studio1, 15, D38's row, A (5) | 11.5 / 3.5 / 0.02 | 1 799; 58 %; 2.92 ms | 13.0; 89 %; 0 of 2 780 | 0.0 % | 98 %; 2 |
+| studio1, 15, D38's row, B2 (5) | 11.5 / 3.5 / 0.01 | 2 034; 59 %; 2.50 ms | 10.7; 93 %; 0 of 2 677 | 0.0 % | 98 %; 2 |
+| studio1, 15, D38's row, C1 (2) | 11.1 / 3.6 / 0.28 | 1 587; 56 %; 2.97 ms | 8.4; 99 %; 0 of 1 101 | 0.0 % | 78 %; 3 |
+| studio1, 15, D38's row, C2 (2) | 11.2 / 0.4 / 3.40 | 163; 69 %; 3.01 ms | 12.9; 90 %; 0 of 88 | 0.0 % | 88 %; 3 |
+| studio1, 15, D38's row, D (5) | 11.3 / 3.6 / 0.01 | 1 711; 58 %; 2.94 ms | 12.1; 90 %; 0 of 2 576 | 0.0 % | 98 %; 2 |
+| studio1, 15, D38's row, E (3) | 11.5 / 3.5 / 0.01 | 2 108; 64 %; 2.35 ms | 11.0; 91 %; 0 of 1 472 | 0.0 % | 97 %; 2 |
+| studio1, 15, control, A (5) | 14.7 / 0.3 / 0.00 | 365; 1 %; 2.73 ms | 11.2; 84 %; 0 of 291 | 0.0 % | 80 %; 3 |
+| studio1, 23, D38's row, A (2) | 11.9 / 11.1 / 0.02 | 4 455; 76 %; 2.92 ms | 9.8; 95 %; 0 of 1 505 | 0.0 % | 79 %; 3 |
+| studio1, 31, D38's row, A (2) | 12.1 / 18.9 / 0.02 | 7 219; 83 %; 2.94 ms | 10.8; 94 %; 0 of 1 675 | 0.0 % | 86 %; 2.5 |
+| studio1, 31, D38's row, C2 (2) | 12.0 / 0.6 / 18.35 | 237; 81 %; 3.01 ms | 15.1; 77 %; 0 of 75 | 10.1 % | 61 %; 4 |
+| studio1, 31, control, A (2) | 29.9 / 1.0 / 0.02 | 1 443; 11 %; 2.68 ms | 16.2; 78 %; 0 of 248 | 11.2 % | 51 %; 4 |
+| this machine, 15, D38's row, A (3) | 11.1 / 3.8 / 0.06 | 3 074; 22 %; 2.82 ms | 12.5; 89 %; 0 of 4 853 | 0.2 % | 100 %; 2 |
+| this machine, 15, D38's row, B2 (3) | 11.1 / 3.8 / 0.05 | 3 408; 29 %; 2.70 ms | 13.3; 90 %; 0 of 4 776 | 0.1 % | 100 %; 2 |
+| this machine, 15, D38's row, C1 (3) | 10.8 / 2.3 / 1.91 | 3 412; 8 %; 2.97 ms | 9.2; 96 %; 0 of 6 668 | 1.6 % | 100 %; 2 |
+| this machine, 15, D38's row, C2 (3) | 10.6 / 0.4 / 4.00 | 145; 64 %; 3.01 ms | 11.8; 85 %; 0 of 110 | 3.9 % | 100 %; 2 |
+| this machine, 15, D38's row, D (3) | 11.1 / 3.8 / 0.05 | 3 050; 23 %; 2.85 ms | 13.1; 91 %; 0 of 4 303 | 0.1 % | 100 %; 2 |
+| this machine, 15, D38's row, E (3) | 11.0 / 3.9 / 0.05 | 3 442; 24 %; 2.60 ms | 12.8; 90 %; 0 of 5 177 | 0.1 % | 100 %; 2 |
+| this machine, 15, control, A (3) | 14.6 / 0.4 / 0.00 | 441; 13 %; 2.90 ms | 109.4; 84 %; 0 of 177 | 8.3 % | 100 %; 2 |
+
+1. **No wake is late, none lost.** No push wake on either machine resumed its worker at its
+   timeout: the 1.8–2.5 ms bin and the one beyond are empty. On studio1, of 39 222 stamped push
+   wakes 25 took 100 µs or more, one between 1 and 1.8 ms, 93.4 % under 20 µs, the mean 7 to 13 µs
+   (up to 21 under C2); on this machine, of 28 492, 91.7 % under 20 µs, the mean 7 to 13 µs in
+   D38's row, and 45 between 1 and 1.8 ms, 37 of them in the control on 15 workers, where fifteen
+   busy workers fill the machine's sixteen cores and a woken worker waits for one (the control's
+   mean there 109 µs). ADR-011 A.2's protocol holds: no virtual deadlock in its sharp form, and
+   nothing for a jitter to spread.
+2. **No efficiency core.** D38's quanta started on an efficiency core 0.0 % of the time on studio1
+   on 15 and 23 workers under every arm (on 31, 1.1 % under C1 and 10 % under C2, whose pollers fill
+   the machine) and 0.1 to 0.2 % on this machine but under the polling arms (1.6 and 3.9 %); the
+   control used them for 11 % on studio1's 31 workers and 8 % on this machine's 15.
+3. **One die, and no core shared by idle workers.** macOS keeps D38's operation on one die's two
+   performance clusters — 97 to 99 % of the quanta in most runs on studio1, die 0 or die 1 run by
+   run, where the control spreads over all four (50 to 80 % on the busier die); this machine has one
+   die and two such clusters, and the operation uses both. That is the operation's own demand,
+   **about twelve cores**: its workers are busy (neither parked nor polling) 11.1 to 12.5 cores'
+   worth whatever the pool — 15, 23 or 31 workers, every arm —, 10.6 to 11.1 on this machine, and
+   the process's CPU time over its wall time says the same (the table after this list): the busy
+   workers are running, and the further workers park (3.5, 11.1 and 18.9 cores of them under A on
+   studio1's 15, 23 and 31 workers). The runs macOS spread over both of studio1's dies without
+   polling (D and E on 15 workers, 238 to 250 ms) were no slower than its one-die runs (241 ms).
+4. **The parks are idle workers', not lost hand-offs**: on studio1 58 % of the parks time out
+   unclaimed on 15 workers, 76 to 87 % on 23 and 31 — workers with nothing to do for 2 ms —; on this
+   machine's 15 workers 22 %, its idle workers claimed more often (about 540 push wakes an operation
+   against 185). A timed-out park of the release's 2 ms lasts 2.7 to 2.9 ms on both machines (timer
+   slack; `QOS_CLASS_USER_INTERACTIVE` does not shorten it).
+5. **Hot workers spread, and cost.** C1's workers still park, half their parks timing out on
+   studio1; C2's poll through the gaps, 3.4 cores of 15 workers polling and 18.4 of 31 there, 4.0 of
+   15 here. On studio1 busy pollers make macOS spread the process over both dies; on both machines
+   they take cores the members need, the operation's busy cores staying at 11 to 12 while it slows.
+6. **QoS is granted and changes nothing measurable**: every thread moved from `0x15` to `0x21`, the
+   placement stayed one die's two clusters, the wakes and the timeouts as A's.
+
+**The process's CPU time** over its wall time, the operation alone three times in one process under
+A (`getrusage` of the child's user and system time; each run bracketed by CPU readings, one of this
+machine's opened at 10.2 %), in cores:
+
+| machine, workers | D38's row: cores (three runs) | the control |
+|---|---|---|
+| studio1, 15 | 11.08, 11.16, 11.06 | 13.96, 13.98, 14.03 |
+| studio1, 23 | 11.51, 11.34, 11.79 | 20.72, 20.73, 20.71 |
+| studio1, 31 | 11.96, 11.87, 11.99 | 27.34, 27.44, 27.76 |
+| this machine, 15 | 10.91, 10.85, 10.84 | 13.97, 13.69, 13.89 |
+
+### What binds, and what a hand-off between cores costs
+
+**The family's serial establishment**, A11.4's bound and M8's by D38 — the members establish in
+their logical order, each establishment a step of a chain that passes between the workers that ran
+its neighbours, and the operation keeps about as many workers busy as its drivers' supply allows
+(A11.4 counted about 11 live drivers on 15 workers). The operation alone under A by workers, in the
+stats' shape (medians of two stats runs — on 15 workers three to five —, the mean of the last two of
+three operations; the busy cores from the stats; µs a member is the operation over K):
+
+| workers | studio1: D38's row, ms (µs a member) | busy cores | the control, ms | this machine: D38's row, ms (µs a member) | busy cores | the control, ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 711 (7.11) | 2.0 | 596 | 625 (6.25) | 2.0 | 528 |
+| 4 | 404 (4.04) | 4.0 | 330 | 344 (3.44) | 4.0 | 268 |
+| 6 | 293 (2.93) | 5.9 | 226 | 253 (2.53) | 5.9 | 184 |
+| 8 | 277 (2.77) | 7.9 | 175 | 246 (2.46) | 7.9 | 144 |
+| 12 | 224 (2.24) | 11.4 | 124 | 211 (2.11) | 11.0 | 98 |
+| 15 | 242 (2.42) | 11.5 | 103 | 211 (2.11) | 11.1 | 92 |
+| 23 | 250 (2.50) | 11.9 | 72 | — | — | — |
+| 31 | 258 (2.58) | 12.1 | 64 | — | — | — |
+
+On both machines the operation gets faster up to 12 workers, all of them busy, and from there it
+does not: its demand stays at about eleven to twelve busy workers, and the further workers park.
+On studio1 six workers sat in one or two clusters, eight and more in two of one die.
+
+**A hand-off between cores** (a scratch probe, `pingpong`, never committed: P pairs of threads at
+once, in each pair one thread writes a number into a cache line of its own and waits for the other's
+answer, 1 000 round trips a batch, 2 000 batches a pair; a batch counts only when both threads
+stayed on one CPU through it, by `pthread_cpu_number_np`, and is classed by the device tree's map;
+the median round trip in ns, with the pairs at once and the batches classed so):
+
+| the two threads' CPUs | studio1: median ns a round trip (pairs at once, batches) | this machine |
+|---|---|---|
+| same cluster (PP) | 74 (1 pair, 1 760); 75 (4 pairs, 6 908); 77 (8 pairs, 15 094); 77 (12 pairs, 22 974) | 65 (1 pair, 1 999); 74 (4 pairs, 7 079); 76 (8 pairs, 10 739) |
+| other cluster, same die (PP) | 249 (4 pairs, 1 084); 366 (8 pairs, 438); 240 (12 pairs, 32) | 241 (4 pairs, 895); 284 (8 pairs, 2 043) |
+| other die (PP) | 346 (8 pairs, 456); 346 (12 pairs, 977) | — |
+| same cluster (EE) | 123 (1 pair, 218) | 82 (4 pairs, 16); 82 (8 pairs, 1 260) |
+| other cluster, same die (PE) | — | 309 (8 pairs, 931) |
+| other cluster, same die (EP) | — | 299 (8 pairs, 795) |
+| other die (EE) | 447 (1 pair, 10) | — |
+| other die (PE) | 464 (1 pair, 1) | — |
+
+A cache line's round trip between the two performance clusters of a die costs three to four times
+one within a cluster on both machines — 240 to 366 ns on studio1 and 241 to 284 on this machine,
+against 65 to 77 ns —, studio1's crossing up to 30 % dearer when eight pairs bounce at once, and a
+crossing of studio1's dies 346 ns. A member's establishment reads what its member wrote on another
+core — the contribution, the slot, the frontier, the scope record, the chunk table's and the labels'
+locks —, and twelve busy workers do not fit one cluster of six, so the chain's steps pay such
+crossings on both machines. With the same eleven to twelve busy workers, studio1's operation costs
+about 25 % more CPU than this machine's (2.6 to 3.1 core-seconds an operation against 2.1 to 2.4,
+the shapes' stats below): its cores 10 to 20 % slower (the section above) and its crossings dearer
+under load. The idle wait is not on that path: its wakes take about 10 µs, the workers it parks have
+no work to take, and the arms that keep them hot take cores from the chain.
+
+**The owner's btop reading** follows from the program's shape: each run spends 1.1 s in the inline
+loop on one core and a quarter of a second in the operation on one die's twelve cores, so a 2 s
+sample of runs back to back shows one core high, twelve at about 15 % and the rest idle.
+
+### Beside the experiment: where the operation sits, and what runs before it
+
+The stats' shape — three operations inside `(1 to: 3) collect:` — ran this machine's D38 operation
+at about 211 ms where the check's doit runs it at 175, while on studio1 both read about 240. Two
+short experiments followed (scratch `shapes.py` and `shapes2.py`, never committed; arm A, 15
+workers, the shapes alternating run by run after a warm-up, four rounds, every run bracketed by
+CPU readings; studio1's holds 5 and 6, this machine's 5 and 6): the operation's milliseconds as the
+process's first operation and as its later ones, medians and ranges:
+
+| D38's row: what runs, and where the operation sits | studio1: the first operation, ms | its later ones | this machine: the first | its later ones |
+|---|---:|---:|---:|---:|
+| the check's doit: the inline loop, then the operation at the doit's top level | 248.5 (228–277) | — | 174.5 (173–178) | — |
+| the operation once at the doit's top level | 261 (247–273) | — | 175.5 (175–178) | — |
+| three operations at the doit's top level | 232 (218–233) | 220.5 (202–240) | 173.5 (171–207) | 174 (171–192) |
+| the operation once inside a block sent `value:` | 246.5 (239–250) | — | 173.5 (172–175) | — |
+| the inline loop, then three operations inside `(1 to: 3) collect:` | 260.5 (251–269) | 246 (242–258) | 227 (226–228) | 215 (211–227) |
+| a 1 s sleep, then three operations inside `collect:` | 293 (285–319) | 247.5 (241–261) | 241 (238–245) | 214 (211–226) |
+| three operations inside `collect:`, the stats' shape | 265.5 (234–278) | 239 (222–256) | 225.5 (224–226) | 211 (209–225) |
+
+| the control: what runs, and where the operation sits | studio1: the first operation, ms | its later ones | this machine: the first | its later ones |
+|---|---:|---:|---:|---:|
+| the check's doit: the inline loop, then the operation at the doit's top level | 104 (102–108) | — | 96.5 (95–99) | — |
+| the inline loop, then three operations inside `(1 to: 3) collect:` | 104 (103–104) | 103.5 (103–105) | 96 (95–99) | 91.5 (90–95) |
+| a 1 s sleep, then three operations inside `collect:` | 141 (138–142) | 104 (102–109) | 119.5 (119–124) | 91 (90–93) |
+| three operations inside `collect:`, the stats' shape | 102.5 (100–103) | 103 (101–106) | 98 (96–99) | 91 (90–92) |
+
+**On the release machine the operation's place in the doit matters by a quarter**: medians of 173
+to 176 ms at the doit's top level, once or three times, or inside a block sent `value:`, whatever
+ran before it — the check's shape —, and 209 to 245 ms whenever it runs from inside `collect:` (the
+stats' shape, about 4.5× had the check run so). Its stats in the two shapes (two runs each) show
+the same eleven to twelve busy workers (11.4–11.7 and 11.0) on the same die, and about 14 % more CPU
+an operation from inside `collect:` (2.40 against 2.10 core-seconds) with more idle cycling (650 to
+725 parks an operation against 500): the operation's own work, not the idle wait; what in the
+runtime makes it dearer there is not established.
+
+**On studio1 the place matters less** (inside `collect:` about 10 % slower; its stats there 11.0 to
+11.9 busy workers, 2.6 to 2.7 core-seconds an operation at the top level and 2.8 to 3.1 inside
+`collect:`) **and a process's first operation pays**: every shape's first operation takes 218 to
+319 ms, the later ones 202 to 261, the top level's later ones 220 ms (202–240) — the check, a
+process's first operation at the top level, reads 228 to 277 ms there, and a top-level operation
+that is not a process's first would read about 4.9 to 5.3×. The control moves only after a 1 s
+sleep, on both machines (a first operation 119–142 ms against 90–109): a short idle second is paid
+at the next start, the inline loop's busy second is not. So the two machines' gap in D38's row
+depends on the doit: about 13 % warm inside `collect:`, 27 % warm at the top level, 42 % in the
+check's own shape.
+
+### The switches' cost
+
+- **Every switch off** (A against `rel`, the same code but the new module): the operation within
+  the release binary's spread on both machines (studio1's D38 row 253 and 240 ms against 236 and
+  240, the control 104 and 103 against 102 and 105; this machine 176 and 174 against 176 and 175,
+  the control 95 and 95 against 97 and 97); studio1's inline loop 1 to 2 % slower in A than in
+  `rel` (1 075–1 091 against 1 061–1 077 ms; this machine 961–967 against 958–969), a code-layout
+  effect of the kind E.2 names: the branch's binary is 63 040 bytes larger.
+- **The stats alone** (S against A): the operation within A's spread on both machines (studio1 224
+  and 233 against 253 and 240 ms on 15 workers, 255 and 250 against 254 and 253 on 23 and 31; this
+  machine 176 and 175 against 176 and 174), the inline loop as A's: per quantum a
+  `pthread_cpu_number_np` of about 1 ns and three or four counter updates, per idle wait up to five
+  clock readings.
+
 ## Commands
 
 ```
@@ -4021,6 +4370,14 @@ MANYTALK_BARRIER_STATS=<file> <dir>/target-stats/release/manytalk test --image <
 # SSH tunnel: browser_legs.py's --manytalk a wrapper that picks a port P free on both ends and execs
 # ssh -o ExitOnForwardFailure=yes -L P:127.0.0.1:P studio1 'manytalk serve --image <gate image> --port P'
 MT_DEVTOOLS_PORT=9348 python3 tools/browser_legs.py --manytalk <the wrapper> --image <gate image> --out <dir> -- <flag>
+# the workers' idle wait, an A/B experiment (slice WS-A11.6): the slice's branch (09d483f) and main
+# 100b034, each a release build of a `git archive` in a target directory of its own on each machine,
+# over the release image; the arms by environment, every arm's padded to one size (MT_PAD), the arms
+# alternating run by run, every run bracketed by CPU readings; the stats over the operation alone
+[MT_SCHED_JITTER=0.1|0.5 MT_SCHED_JITTER_SEED=<n>] [MT_SCHED_SPIN=64,4096,0|64,32768,0] \
+    [MT_SCHED_QOS=interactive] [MT_SCHED_STATS=1] \
+    manytalk run --workers 2..31 [--speculation-window 16] --eval <G.5's doit, or its operation x3>
+pingpong <pairs> 2000 1000 '<the device tree's CPU map>'   # the scratch hand-off probe
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
@@ -4169,3 +4526,12 @@ more had marked once the machine was quiet again.
   machine (D38's row read 4.16 to 5.04× run by run on 15 workers); there is no pinning. Other users'
   processes ran on studio1 throughout, the holds quieter than any on the release machine (0.4 to
   3.0 %, 1.6 cores of 32 the 5 % limit).
+- **The idle wait's experiment** (slice WS-A11.6): the arms are switches of one binary on the
+  slice's branch, `rel` main's binary beside it. Which cores, cluster and die a run gets is macOS's
+  choice, run by run — studio1's D38 row on die 0 or on die 1 —, and so is the QoS class a command
+  starts with: an ssh session's threads at the default class, the slice's shell's host thread at
+  `QOS_CLASS_USER_INTERACTIVE`. The stats sample the CPU at each quantum's start and time the idle
+  waits — samples and totals, not a trace —, over the operation alone and apart from the timing
+  runs; the hand-off probe's pairs sat where macOS put them, a class counted only from the batches
+  whose two threads stayed put. This machine's holds met the owner's video calls and macOS's media
+  analysis between quiet readings; every table's row comes from runs whose readings were below 5 %.

@@ -1776,6 +1776,18 @@ The browser legs ran from the release machine's Chrome against servers on studio
 tunnel, all seven passing. Documents only; no code changed (the suite on studio1: 1606 SUnit tests,
 1562 passing and 44 skipped, under each executor).
 
+Round 3, WS-A11.6 (2026-10-28): an A/B experiment on the parallel workers' idle wait, the owner's
+approved experiment — its switches on the slice's branch only, nothing adopted (ADR-021's notes of
+slice A11.6; `crates/mt-conformance/benches/RESULTS.md`, "The workers' idle wait on macOS: an A/B
+experiment (slice WS-A11.6)"). Neither the owner's jitter of each worker's park and polls nor hot
+workers nor `QOS_CLASS_USER_INTERACTIVE` brings D38's row to its 5× on studio1 (at most 4.89× on 15
+workers, in one of two sessions), and polling slows it on both machines; no wake is late or lost and
+no efficiency core runs it. The operation keeps about twelve workers busy on either machine, which
+macOS fits onto one die, bounded by the family's serial establishment; studio1 spends about 25 %
+more CPU on it, and the gap in D38's row also depends on the doit — the release machine runs the
+check's top-level operation a quarter faster than one inside `collect:`, and on studio1 a process's
+first operation pays 5 to 18 % over its later ones.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with
