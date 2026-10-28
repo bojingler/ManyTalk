@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3 and WS-K8 (2026-10-28) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3, WS-K8 and WS-K9 (2026-10-28) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1736,6 +1736,16 @@ of them after the earlier tests' 1000 seeds. The check counts the name among `Id
 subclasses, where both definitions put a class: 40 ms a seed at 28 000 classes, 3.8 s before. One
 assertion of one test changed; the runner's question — noticing a leftover that outlives its
 grace — answered with a recommendation, nothing built.
+
+Round 3, WS-K9 (2026-10-28): the browser's panes, after the owner's finding that the class
+definition's and the comment's grips did not resize them (ADR-021's notes of slice K9). Every text
+area of the tools had a grip, and a pane that grows with the window takes its share of the space
+whatever height a grip sets. The class pane's definition and comment now share its height through a
+divider, the *Comment* row between them — a focusable separator the pointer drags and Up, Down,
+Home, End and Enter move (the WAI-ARIA window splitter) —, the tool bar under them fixed; the method
+editor, the export's text and the workspace's text, each the one pane at its tool bar, fill their
+space without a grip. `tools/browser_check.py --edit` checks the divider's drag and keys, both
+panes' minimums and the fixed bars.
 
 ### After the first outcome
 

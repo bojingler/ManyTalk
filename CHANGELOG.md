@@ -208,6 +208,12 @@ documents, its SHA-256 beside it.
   that one class bears the name sorted every linked class by name (`Smalltalk allClasses`), some
   29 000 after the earlier tests' seeds, since a removed or replaced class stays linked; it counts
   the name among `IdentityObject`'s subclasses, 40 ms a seed there (WS-K8).
+- The browser's text panes had grips that resized nothing, the class definition's and the comment's
+  among them: a pane that grows with the window takes its share of the space, whatever height a
+  grip sets. The class pane's definition and comment now share its height through a divider, the
+  *Comment* row between them, which the pointer drags and the arrow keys move (the WAI-ARIA window
+  splitter), the tool bar under them staying where it is; the method editor, the export's text and
+  the workspace's text, each the one pane at its tool bar, fill their space without a grip (WS-K9).
 
 ### Specification
 

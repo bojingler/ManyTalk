@@ -203,6 +203,20 @@ package's classes, the shown class's protocols — and reloads the shown class u
 unsaved text, which is then marked "changed elsewhere" and kept; this tab's own changes refresh what
 they changed themselves.
 
+The class pane's header and comment share its height through a **divider** (slice WS-K9): the
+*Comment* row between them is a separator, the WAI-ARIA window splitter, which the pointer drags —
+pressing it leaves the focus where it was — and which, once it has the focus (Shift+Tab from the
+comment: Tab in the header inserts a tab), Up and Down move by a line of the header, Home and End
+to either pane's minimum, and Enter to the header's minimum and, pressed again there, back. One pane
+grows as the other shrinks, each within its minimum height, and the tool bar under them stays where
+it is; the split lasts while the page lives and keeps its proportion when the window's height
+changes. A pane alone above or below its tool bar — the method editor above Save, Revert and the
+protocol, the export's text, the workspace's text — fills its space and has no grip, so its tool bar
+stays fixed. Until slice WS-K9 every text area had a grip, and those of the panes that grow with the
+window resized nothing: a growing flex item's height is its share of the space, which the height a
+grip sets does not change. The package pane's comment, a form field, keeps its grip, which works:
+the form grows into the pane's free space below it.
+
 Known limits of this first version, observed in a real browser session on 2026-10-17: the four
 lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
 scrolling; and the binary selectors (`+`, `-`, `*`, …) are shown but carry no accessible name in
@@ -1659,13 +1673,24 @@ The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2) use
 clicks throughout: New package… defines `BrowserCheck<n>` (its requirements prefilled), which the
 second tab's list gains from the `code.changed` event; New class… opens the package's header
 template, and a value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the
-second tab's list gains too; New method…'s template, Ctrl-I on `3/4` in the editor opening the
-Inspector, a method that does not compile marked at its line and column, a method saved into the
-protocol `accessing` and re-read through `code.source` with its epoch, the second tab's protocols
-and selectors gaining it, a change saved from the second tab reloaded and marked "changed elsewhere"
-in the first, Remove method… taking it from both tabs; the second tab opens `ClassSideFormsFixture
-class >> initializeDeclaredBindings`, shown derived and read-only; an instance of the class kept by
-the workspace's Inspect it; the class pane's header gains the field `y` and Save classifies it —
+second tab's list gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels
+high so that every move has room: a separator, horizontal, a tab stop controlling the header, its
+cursor `row-resize`, neither pane with a grip; a drag through input events puts the boundary where
+the pointer goes, the focus staying in the header; Shift+Tab from the comment reaches the divider,
+and Up, Enter, Enter again, End and Home move it, then a last drag — each move assessed: the
+header's and the comment's heights changed in opposite directions, the header where
+`divider_split` puts it, each pane within its minimum, the class bar where it was, the ARIA value
+following; New method…'s template, Ctrl-I on `3/4` in the editor opening the Inspector, a method
+that does not compile marked at its line and column, a method saved into the protocol `accessing`
+and re-read through `code.source` with its epoch — the editor without a grip, 150 pixels taller in
+a window 150 pixels taller and back, the edit bar as high as before, right under it and as far from
+the window's bottom, and every text area's grip as the style sheet means it, the package pane's
+comment the only one with a grip —, the second tab's protocols and selectors gaining it, a change
+saved from the second tab reloaded and marked "changed elsewhere" in the first, Remove method…
+taking it from both tabs; the second tab opens `ClassSideFormsFixture class >>
+initializeDeclaredBindings`, shown derived and read-only; an instance of the class kept by the
+workspace's Inspect it; the class pane shown again with the divider's split kept (`edit.panes`
+summarises the panes); the class pane's header gains the field `y` and Save classifies it —
 descriptor-changing (`fields`), never applied, Create new version offered
 (`build/edit-classify.png`; the protocol's own refusal of the header change, with its
 classification, checked through the page's client) —, the page renders synthetic classifications of

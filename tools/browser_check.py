@@ -157,18 +157,31 @@ BrowserCheck<n> (code.definePackage), which is selected with no class yet; the s
 list gains it from the code.changed event, without a click, and the second tab selects it. (2) New
 class…: the class pane opens on the package's header template (new_class_template), and a value
 class BrowserPoint<n> with the field x and a comment is saved (code.defineClass); the second tab's
-class list gains it from the event. (3) The method half, on that class: New method…'s template;
+class list gains it from the event. The class pane's divider (slice WS-K9, divider_steps), with the
+viewport PANES_HEIGHT high so that every move has room: a separator, horizontal, a tab stop that
+controls the header, the cursor row-resize, neither text area with a grip; a drag through input
+events while the header has the focus, Shift+Tab from the comment reaching the divider, Up, Enter
+(the header's minimum), Enter again (back), End, Home and a last drag, each move checked by
+assess_divider_move against divider_split's place (mt-browser.js's dividerSplit): the header's and
+the comment's heights changed in opposite directions, each within its minimum, the class bar where
+it was, the ARIA value following, and the focus left in the header by the drag. (3) The method
+half, on that class: New method…'s template;
 Ctrl-I on `3/4` selected in the editor opens the Inspector on the Fraction (D.4); a method that does
 not compile is saved and the compile error is marked under the editor at its line and column
 (compile_error_marker spells the marker the page shows), nothing installed; then a method of this
 run's own (edit_method_source) is saved into the protocol accessing: the reply selects it, the
 editor shows the source the image re-read through code.source with its epoch, and the second tab's
-protocols and then selectors gain it from the event. (4) The second tab saves a new body, and the
+protocols and then selectors gain it from the event; the editor, alone above its tool bar, has no
+grip and, the window PANES_TALLER pixels taller and back, fills the space while the edit bar keeps
+its height right under it, as far from the window's bottom (lone_editor_steps, assess_lone_editor),
+and every text area's grip is TEXT_AREA_GRIPS' (the package pane's comment the only one with a
+grip). (4) The second tab saves a new body, and the
 first — showing the method, unmodified — reloads it and marks it "changed elsewhere". (5) Remove
 method… (the confirmation accepted): both lists lose it. (6) The second tab opens
 ClassSideFormsFixture class >> initializeDeclaredBindings, which the class header generates: shown
 derived, read-only, without Save, Remove method… off. (7) The workspace's Inspect it keeps an
-instance of the class. (8) The class pane's header gains the field y and Save classifies it first
+instance of the class; the class pane, shown again, keeps the divider's split (`edit.panes`
+summarises the panes). (8) The class pane's header gains the field y and Save classifies it first
 (code.classify): descriptor-changing (fields), never applied — the protocol's own refusal of the
 header change checked through the page's client, with its classification —, and Create new version
 is offered (<name>-classify.png); the page also renders synthetic classifications of every kind
@@ -2296,6 +2309,215 @@ def synthetic_classification_rendering(cdp):
                         and shown["shown"] and shown["offer"] == expected["offer"])
     return {"rendered": rendered, "checks": checks, "ok": all(checks.values())}
 
+# --edit's panes (slice WS-K9): the class pane's divider and the method editor alone above its bar --
+
+PANES_HEIGHT = 1000  # the viewport's height while the divider is checked: room for every move
+PANES_TALLER = 150  # how much taller the window gets while the method editor is checked
+# Each text area's grip (its computed resize): a handle only where it works and trades space.
+TEXT_AREA_GRIPS = {"header": "none", "comment": "none", "editor": "none", "export": "none",
+                   "workspace": "none", "packageComment": "vertical"}
+TEXT_AREAS = {"header": "mt-browser .mt-browser-header", "comment": "mt-browser .mt-browser-comment",
+              "editor": "mt-browser .mt-browser-editor", "export": "mt-browser .mt-browser-export-text",
+              "workspace": "mt-workspace textarea", "packageComment": "mt-browser .mt-browser-package-comment"}
+
+def divider_split(wanted, total, header, comment):
+    """Where the class pane's divider puts the boundary (mt-browser.js's dividerSplit; slice WS-K9):
+    the definition `wanted` pixels high, clamped so that each pane keeps its minimum height (`min`)
+    within the two panes' `total`, the comment the rest, and `split`, the definition's per cent of
+    the height the two grow into beyond their bases (`base`: padding and border); None when nothing
+    is laid out."""
+    high = max(header["min"], total - comment["min"])
+    height = min(max(wanted, header["min"]), high)
+    growable = total - header["base"] - comment["base"]
+    split = min(100.0, max(0.0, 100.0 * (height - header["base"]) / growable)) if growable > 0 else None
+    return {"header": height, "comment": total - height, "split": split}
+
+def class_panes(cdp):
+    """The class pane as laid out (slice WS-K9): the definition's and the comment's boxes with their
+    minimum and base heights, line height and grip, the divider's place, role, orientation, tab stop,
+    the pane it controls, label, ARIA values, cursor and focus, the class bar's top, the pane's
+    --mt-browser-split and the element that has the focus."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const px = (value) => parseFloat(value) || 0;
+               const box = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+                 return { top: r.top, height: r.height, bottom: r.bottom, min: px(s.minHeight), resize: s.resize,
+                          base: px(s.paddingTop) + px(s.paddingBottom) + px(s.borderTopWidth) + px(s.borderBottomWidth),
+                          lineHeight: px(s.lineHeight) }; };
+               const header = b.querySelector('.mt-browser-header');
+               const divider = b.querySelector('.mt-browser-divider');
+               const d = divider.getBoundingClientRect();
+               const active = document.activeElement;
+               return JSON.stringify({ header: box(header), comment: box(b.querySelector('.mt-browser-comment')),
+                 divider: { x: d.left + d.width / 2, y: d.top + d.height / 2, text: divider.textContent,
+                            role: divider.getAttribute('role'), orientation: divider.getAttribute('aria-orientation'),
+                            tabIndex: divider.tabIndex, label: divider.getAttribute('aria-label'),
+                            controlsDefinition: document.getElementById(divider.getAttribute('aria-controls')) === header,
+                            now: Number(divider.getAttribute('aria-valuenow')), min: Number(divider.getAttribute('aria-valuemin')),
+                            max: Number(divider.getAttribute('aria-valuemax')), cursor: getComputedStyle(divider).cursor,
+                            focused: active === divider },
+                 barTop: b.querySelector('.mt-browser-classbar').getBoundingClientRect().top,
+                 split: b.querySelector('.mt-browser-classpane').style.getPropertyValue('--mt-browser-split'),
+                 active: active ? `${active.tagName.toLowerCase()}.${active.className}` : null }); })()
+    """))
+
+def resize_viewport(cdp, size, height=None):
+    """The viewport `height` pixels high through DevTools' device metrics, or without `height` back to
+    the window's `size` by an override of that size: a cleared override takes effect only when the
+    tab renders next, which the --edit leg's first tab, hidden behind the second, does not do at once
+    (it lays out at a stale height meanwhile); an override of the window's own size changes nothing,
+    and the leg's browser closes with the leg. Waits until the page is laid out at the height."""
+    target = size[1] if height is None else height
+    cdp.call("Emulation.setDeviceMetricsOverride", width=size[0], height=target, deviceScaleFactor=0, mobile=False)
+    wait_until(cdp, f"window.innerHeight === {int(target)}", 5.0)
+
+def drag_vertically(cdp, x, y, dy, steps=5):
+    """A drag with the left button from (x, y) by dy pixels down, as DevTools input events."""
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", buttons=1, clickCount=1)
+    for step in range(1, steps + 1):
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y + dy * step / steps, button="left", buttons=1)
+    cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y + dy, button="left", buttons=0, clickCount=1)
+
+def divider_values(state):
+    """The ARIA values the divider should carry (the WAI-ARIA window splitter): the definition's per
+    cent of the two panes' height, now and at either pane's minimum, unrounded."""
+    header, comment = state["header"], state["comment"]
+    total = header["height"] + comment["height"]
+    return {"now": 100.0 * header["height"] / total, "min": 100.0 * header["min"] / total,
+            "max": 100.0 * max(header["min"], total - comment["min"]) / total}
+
+def assess_divider_move(before, after, expected_header, tolerance=1.0):
+    """Whether one move of the class pane's divider did what the owner asked (slice WS-K9): the
+    definition's and the comment's heights changed in opposite directions by the same amount, the
+    definition `expected_header` pixels high (divider_split's answer), each pane at least its
+    minimum, the class bar where it was, and the divider's ARIA values those of the new heights
+    (divider_values, rounded to whole per cents)."""
+    dh = after["header"]["height"] - before["header"]["height"]
+    dc = after["comment"]["height"] - before["comment"]["height"]
+    values = divider_values(after)
+    checks = {
+        "moved": abs(dh) > tolerance,
+        "opposite": dh * dc < 0 and abs(dh + dc) <= tolerance,
+        "where": abs(after["header"]["height"] - expected_header) <= tolerance,
+        "minimums": (after["header"]["height"] >= after["header"]["min"] - tolerance
+                     and after["comment"]["height"] >= after["comment"]["min"] - tolerance),
+        "bar_kept": abs(after["barTop"] - before["barTop"]) <= tolerance,
+        "aria": all(abs(after["divider"][key] - values[key]) <= 0.5 + 1e-9 for key in ("now", "min", "max")),
+    }
+    return {"header": [round(before["header"]["height"], 1), round(after["header"]["height"], 1)],
+            "comment": [round(before["comment"]["height"], 1), round(after["comment"]["height"], 1)],
+            "checks": checks, "ok": all(checks.values())}
+
+def divider_steps(cdp, front=None):
+    """The class pane's divider (slice WS-K9; the WAI-ARIA window splitter), with the viewport
+    PANES_HEIGHT high so that every move has room, restored afterwards: a separator, horizontal, a
+    tab stop, controlling the definition, the row-resize cursor; a drag through input events from
+    the definition's text moves the boundary where the pointer goes and leaves the focus there;
+    Shift+Tab from the comment reaches the divider, and Up, Enter (to the definition's minimum),
+    Enter again (back), End and Home move it; a last drag from Home. Each move is assessed by
+    assess_divider_move against divider_split's place. The tab is brought to the front first — a
+    pointer move waits for a frame, which a hidden tab does not draw (5 s a move) — and `front`, the
+    tab in front before, back afterwards."""
+    size = json.loads(cdp.evaluate("JSON.stringify([window.innerWidth, window.innerHeight])"))
+    moves = {}
+    cdp.call("Page.bringToFront")
+    resize_viewport(cdp, size, PANES_HEIGHT)
+    try:
+        cdp.evaluate("document.querySelector('mt-browser .mt-browser-header').focus(); 'focused'")
+        start = class_panes(cdp)
+        divider = start["divider"]
+        shape = {"role": divider["role"] == "separator", "orientation": divider["orientation"] == "horizontal",
+                 "tab_stop": divider["tabIndex"] == 0, "controls": divider["controlsDefinition"],
+                 "label": bool(divider["label"]) and divider["text"] == "Comment",
+                 "cursor": divider["cursor"] == "row-resize",
+                 "no_grips": start["header"]["resize"] == "none" and start["comment"]["resize"] == "none"}
+
+        def where(state, wanted):
+            total = state["header"]["height"] + state["comment"]["height"]
+            return divider_split(wanted, total, state["header"], state["comment"])["header"]
+
+        def move(name, state, expected, act):
+            act()
+            after = class_panes(cdp)
+            moves[name] = assess_divider_move(state, after, expected)
+            return after
+
+        # a third of the way to the comment's minimum, pressed while the definition has the focus
+        dy = round((start["comment"]["height"] - start["comment"]["min"]) / 3)
+        state = move("drag", start, where(start, start["header"]["height"] + dy),
+                     lambda: drag_vertically(cdp, divider["x"], divider["y"], dy))
+        moves["drag"]["checks"]["focus_kept"] = state["active"] == start["active"] == "textarea.mt-browser-header"
+        moves["drag"]["ok"] = all(moves["drag"]["checks"].values())
+        cdp.evaluate("document.querySelector('mt-browser .mt-browser-comment').focus(); 'focused'")
+        press_key(cdp, "Tab", "Tab", 9, modifiers=8)
+        state = class_panes(cdp)
+        reached = state["divider"]["focused"]
+        state = move("up", state, where(state, state["header"]["height"] - state["header"]["lineHeight"]),
+                     lambda: press_key(cdp, "ArrowUp", "ArrowUp", 38, modifiers=0))
+        kept = state["header"]["height"]
+        state = move("enter", state, state["header"]["min"], lambda: press_key(cdp, "Enter", "Enter", 13, modifiers=0))
+        state = move("enter_again", state, kept, lambda: press_key(cdp, "Enter", "Enter", 13, modifiers=0))
+        state = move("end", state, where(state, state["header"]["height"] + state["comment"]["height"] - state["comment"]["min"]),
+                     lambda: press_key(cdp, "End", "End", 35, modifiers=0))
+        state = move("home", state, state["header"]["min"], lambda: press_key(cdp, "Home", "Home", 36, modifiers=0))
+        x, y, half = state["divider"]["x"], state["divider"]["y"], round((state["comment"]["height"] - state["comment"]["min"]) / 2)
+        state = move("drag_back", state, where(state, state["header"]["height"] + half),
+                     lambda: drag_vertically(cdp, x, y, half))
+    finally:
+        resize_viewport(cdp, size)
+        if front is not None:
+            front.call("Page.bringToFront")
+    split = class_panes(cdp)["split"]
+    return {"shape": shape, "reached_by_shift_tab": reached, "moves": moves, "split": split,
+            "ok": all(shape.values()) and reached and all(each["ok"] for each in moves.values()) and bool(split)}
+
+def method_panes(cdp):
+    """The method editor and its tool bar as laid out (slice WS-K9): each one's top, bottom and height,
+    the editor's grip, and the viewport's height."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const box = (el) => { const r = el.getBoundingClientRect();
+                 return { top: r.top, bottom: r.bottom, height: r.height, resize: getComputedStyle(el).resize }; };
+               return JSON.stringify({ editor: box(b.querySelector('.mt-browser-editor')),
+                                       bar: box(b.querySelector('.mt-browser-editbar')), viewport: window.innerHeight }); })()
+    """))
+
+def assess_lone_editor(before, after, delta, tolerance=1.0):
+    """Whether the method editor, the one pane above its tool bar, fills the space and the bar stays
+    fixed under it when the window gets `delta` pixels taller (slice WS-K9): no grip, the editor
+    `delta` taller, the bar as high as before, right under the editor and as far from the window's
+    bottom as before."""
+    gap = lambda state: state["viewport"] - state["bar"]["bottom"]
+    checks = {
+        "no_grip": before["editor"]["resize"] == "none" and after["editor"]["resize"] == "none",
+        "editor_fills": abs(after["editor"]["height"] - before["editor"]["height"] - delta) <= tolerance,
+        "bar_height_kept": abs(after["bar"]["height"] - before["bar"]["height"]) <= tolerance,
+        "bar_under_editor": all(abs(state["bar"]["top"] - state["editor"]["bottom"]) <= tolerance for state in (before, after)),
+        "bar_at_bottom": abs(gap(after) - gap(before)) <= tolerance,
+    }
+    return {"editor": [round(before["editor"]["height"], 1), round(after["editor"]["height"], 1)],
+            "bar": [round(before["bar"]["top"], 1), round(after["bar"]["top"], 1)], "checks": checks, "ok": all(checks.values())}
+
+def lone_editor_steps(cdp):
+    """The method view (slice WS-K9): the window PANES_TALLER pixels taller and back, assessed by
+    assess_lone_editor both ways."""
+    before = method_panes(cdp)
+    size = json.loads(cdp.evaluate("JSON.stringify([window.innerWidth, window.innerHeight])"))
+    resize_viewport(cdp, size, size[1] + PANES_TALLER)
+    try:
+        taller = method_panes(cdp)
+    finally:
+        resize_viewport(cdp, size)
+    back = method_panes(cdp)
+    grown, restored = assess_lone_editor(before, taller, PANES_TALLER), assess_lone_editor(taller, back, -PANES_TALLER)
+    return {"taller": grown, "back": restored, "ok": grown["ok"] and restored["ok"]}
+
+def text_area_grips(cdp):
+    """Every text area's grip as the page computes it (its resize), by TEXT_AREAS' names."""
+    return json.loads(cdp.evaluate("JSON.stringify(Object.fromEntries(Object.entries(%s).map(([name, selector]) => "
+                                   "[name, getComputedStyle(document.querySelector(selector)).resize])))" % json.dumps(TEXT_AREAS)))
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -2356,6 +2578,8 @@ def edit(page_url, shot_path):
                                         and "version 1" in state["heading"]
                                         and any(item["value"] == klass and item["selected"] for item in state["classes"]) and bool(seen)}
         select_in_browser(second, "classes", klass)
+        # the class pane's divider (slice WS-K9): dragged, and moved by the keys
+        panes = {"divider": divider_steps(first, front=second)}
 
         # 3. New method…: the template; Ctrl-I in the editor opens the Inspector; a compile error
         #    marked at its line; the save, re-read through code.source; the other tab's protocols
@@ -2398,6 +2622,9 @@ def edit(page_url, shot_path):
                                 and state["source"] == edit_method_source(suffix)
                                 and state["editing"]["epoch"] == source.get("epoch") and not state["dirty"]}
         screenshot(first, shot_path)
+        # the method editor alone above its tool bar, and every text area's grip (slice WS-K9)
+        panes["editor"] = lone_editor_steps(first)
+        panes["grips"] = text_area_grips(first)
         protocols_seen = wait_until(second, has_item("protocols", EDIT_PROTOCOL), 10.0)
         select_in_browser(second, "protocols", EDIT_PROTOCOL)
         seen = wait_until(second, has_selector(selector), 10.0)
@@ -2447,6 +2674,11 @@ def edit(page_url, shot_path):
         show_browser(first)
         select_in_browser(first, "classes", klass)
         wait_until(first, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+        # the split lasts while the page lives (slice WS-K9)
+        panes["split_kept"] = class_panes(first)["split"] == panes["divider"]["split"]
+        panes["ok"] = (panes["divider"]["ok"] and panes["editor"]["ok"] and panes["grips"] == TEXT_AREA_GRIPS
+                       and panes["split_kept"])
+        result["panes"] = panes
         result["classification_rendering"] = synthetic_classification_rendering(first)
 
         # 8. a field added to the value class's header: Save classifies it — descriptor-changing,
@@ -2548,9 +2780,9 @@ def edit(page_url, shot_path):
                                     "ok": state["status"].startswith(f"Removed package {package}")
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
-            "package", "define_class", "template", "inspect_it", "compile_error", "save", "other_tab", "changed_elsewhere",
-            "remove_method", "derived", "classified", "classification_rendering", "new_version", "retired_view", "descriptors",
-            "export_class", "export_package", "remove_class", "remove_package")))
+            "package", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
+            "changed_elsewhere", "remove_method", "derived", "classified", "classification_rendering", "new_version",
+            "retired_view", "descriptors", "export_class", "export_package", "remove_class", "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
