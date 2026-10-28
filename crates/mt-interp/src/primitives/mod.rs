@@ -911,6 +911,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         objects::value_is_reference_free,
     ),
+    entry("valueIsAscii", E::Diagnostics, text::value_is_ascii),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
     entry(
         "childCreate",
@@ -1221,9 +1222,10 @@ mod tests {
         // `classSideDeclarations`, the class side's declarations record read back for the
         // in-image compiler's forms, ADR-021 F.1; slice WS-E8.4 added `behaviorInstanceShape`,
         // the instances' shape the export and the file writes render as `#type`, ADR-021 D.1,
-        // D.6), the thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice WS-E8.4,
-        // ADR-021 D.6) and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 133 + 19 + 13 + 12);
+        // D.6; slice WS-A11.3 added `valueIsAscii`, the diagnostic of the ASCII kind, ADR-021
+        // E.4 b), the thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice
+        // WS-E8.4, ADR-021 D.6) and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 133 + 20 + 13 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

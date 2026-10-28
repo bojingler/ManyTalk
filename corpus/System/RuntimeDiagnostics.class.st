@@ -182,6 +182,19 @@ RuntimeDiagnostics class >> isReferenceFree: anObject [
 	self primitiveFailed
 ]
 
+{ #category : #values }
+RuntimeDiagnostics class >> isAscii: anObject [
+	"Whether anObject is a byte value of the ASCII kind (ADR-021 E.4 b): a String, Symbol or
+	ByteArray whose bytes completion found all ASCII, which it records in the header's format
+	kind (variableByteAscii), so that String >> at: and size answer it in constant time. False
+	for anything else — a value with other bytes, one completed before the kind existed, an
+	identity object, an immediate. The kind is set at completion only, never by a reader. An
+	implementation observation for tests and the bootstrap fixpoint (§31): equality,
+	hashing and the value's protocol never observe it, and no application primitive answers it."
+	<primitive: #valueIsAscii>
+	self primitiveFailed
+]
+
 { #category : #memory }
 RuntimeDiagnostics class >> collectGarbage [
 	"Runs a stop-the-world collection led by the calling worker and answers the number of

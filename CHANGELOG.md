@@ -8,6 +8,25 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-A11.3 (2026-10-27): **the ASCII kind** — `String >> at:` and `size` in constant time on a
+  String or Symbol whose characters are all ASCII (ADR-021 E.4 b, adopted by slice P1.2's rule;
+  ADR-001's amendment, ADR-005's notes). Completion records that a byte value's bytes are all ASCII
+  in the header's format kind (`variableByteAscii`, the sixth kind of FORMAT bits 8–13), once, never
+  afterwards; every reader of the format sees `Bytes`, so the collector, the image, the barrier, the
+  boundary, equality, hashing and `==` treat both kinds alike, and only `at:`, `size` and
+  `StringBuilder >> nextPutAll:` read it. Measured (`sched_costs --only strings`): an ASCII `at:` at
+  16 384 characters 237.5 → 177.4 ns, what one at 16 costs, so the prefix check's share of the ASCII
+  loop at 16 K falls from 19.3 % to none (E.4 b asks at most 10 %); `size` at 16 K 259.4 → 160.2 ns;
+  non-ASCII strings and every row of `tx_costs` and `family_costs` unchanged within the noise. The
+  kind is 33 — the bytes kind with FORMAT bit 13 set — so that the runtime decodes a header's format
+  from the kind's low five bits with the old code; a first build with kind 5 had made every slot
+  access dearer (C.1's `Plain` loop 3.2 % slower). **Runtime layout version 9**: `manytalk version`
+  prints `runtime layout 9`, `verify` refuses an image of layout 8 and `build` rebuilds it; the
+  loader rejects the kind on bytes that are not all ASCII. `RuntimeDiagnostics isAscii:` (§31)
+  observes the kind; the bootstrap fixpoint compares it between the two compilers' literals;
+  `manytalk inspect` counts it; `sched_costs --only strings` takes `--build NAME=MANYTALK,IMAGE` to
+  compare builds. Tests: `AsciiKindTest` (5) and Rust tests in `mt-core`, `mt-heap`, `mt-values`,
+  `mt-interp` and `mt-boot`.
 - Slice WS-P1.2 (2026-10-27): the §34.4 baseline's experiments decided by their rules, and the
   release profile written out (ADR-021 E.4 a, b, c, f, g and F.4; D34; D37 questions 3 and 5).
   Numbers in `crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the release

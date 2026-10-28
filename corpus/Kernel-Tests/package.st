@@ -162,6 +162,10 @@ test the soak takes), InspectorPrimitivesTest (D.3, E.1, E.4 h: objectId lazy an
 collection and refused on a value, ownerOf: naming a domain, collections and tagBudget counting)
 and, to BorrowTest, the 10 000-registration bound of E.4 (e) and the lease record's region kind
 and id of D.7.
+Slice WS-A11.3 adds AsciiKindTest (ADR-021 E.4 b: the ASCII kind completion gives a String,
+Symbol or ByteArray of ASCII bytes — literals of both compilers, every primitive's fresh byte
+values —, never a reader; at: and size answering the same characters for either kind, ASCII
+strings of 16 to 16384 characters in constant time; equality and hashing by the bytes).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

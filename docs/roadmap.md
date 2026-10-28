@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7 and WS-A11.5 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1678,6 +1678,21 @@ method's own sends, the browser's table moved into Kernel-Compiler (0.13 s → 9
 `scripts/package.sh` fails on a link of the staged Markdown the archive cannot resolve. 1600 SUnit
 tests (1556 passing, 44 skipped) under each executor, main's 1597 and three new ones; all 1600 in
 the fault-injection build; the whole-corpus fixpoint at 0 differences.
+
+Round 3, WS-A11.3 (2026-10-27): the ASCII kind, E.4 (b)'s remedy, built and measured again
+(ADR-021's notes of slice A11.3; ADR-001's amendment, ADR-005's notes "runtime layout version 9").
+Completion records in the header's format kind that a byte value's bytes are all ASCII — the sixth
+kind of FORMAT bits 8–13, `variableByteAscii`, written once and read as `Bytes` by everything but
+`String >> at:` and `size`, which answer such a String in constant time. E.4 (b)'s measure, the
+prefix check's share of the ASCII loop at 16 K, falls from 19.3 % to none (at most 10 % asked):
+an ASCII `at:` at 16 384 characters costs what one at 16 does, 177 ns; non-ASCII strings,
+`tx_costs` and `family_costs` unchanged within the noise, the ratified checks holding. The kind is
+33, the bytes kind with FORMAT bit 13 set, so that the runtime decodes formats with the old code (a
+first build with kind 5 cost every slot access 3 % on `Plain`). Runtime layout version 9 (an older
+binary would read the kind as a corrupt header); the whole-corpus fixpoint compares the kind
+between the two compilers' literals, 0 differences. 1605 SUnit tests (1561 passing, 44 skipped)
+under each executor, main's 1600 and `AsciiKindTest`'s five; all 1605 in the fault-injection
+build.
 
 Round 3, WS-A11.5 (2026-10-27): fresh subdivisions without the authority tables' write lock
 (ADR-021 E.4 f, kept by its rule; ADR-002's amendment). A structured child's first allocation under

@@ -300,6 +300,13 @@ holds for the ASCII mark E.4 (b) may adopt: set at completion only, never on a r
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
 
+*Built in slice WS-A11.3 (2026-10-27; ADR-001's amendment):* the mark is the format kind
+`variableByteAscii`, which `SharedHeap::complete_value` writes with COMPLETED on construction
+storage no other worker reaches yet, after one pass over the bytes its creator wrote; nothing
+writes it afterwards — `String >> at:` and `size` only read it, and a value's bytes never change
+(debug builds check every byte write into the heap) —, so §5's first forbidden pattern, a
+reader-side write, has no instance here.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static
