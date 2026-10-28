@@ -1708,8 +1708,8 @@ worker's thread (in the interpreter it cost the dispatch-bound loop up to 9 % at
 size, as an unused field of its size did) and `AuthorityTables::subdivision` stayed a call (inlined,
 it slowed `family_costs`' `parks` rows by 1.3–1.8 %; as a call they run 2.4–5 % faster). The tag
 budget stays exact, its remaining fewer by the batches' unused tags (at most the
-workers times 64). 1601 SUnit tests (1557 passing, 44 skipped) under each executor, main's 1600 and
-one new one; all 1601 in the fault-injection build.
+workers times 64). 1606 SUnit tests (1562 passing, 44 skipped) under each executor, main's 1605 and
+one new one; all 1606 in the fault-injection build.
 
 ### After the first outcome
 

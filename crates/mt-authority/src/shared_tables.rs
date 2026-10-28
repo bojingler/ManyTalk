@@ -266,7 +266,7 @@ impl SharedTables {
 
     /// Opens a worker's batch of `n` reserved subdivision records (ADR-021 E.4 f;
     /// [`crate::batch`]), closing `previous`, the worker's used-up one: the slots are allocated
-    /// before the write lock is taken, under which [`AuthorityTables::open_batch`] reserves their
+    /// before the write lock is taken, under which `AuthorityTables::open_batch` reserves their
     /// tags — once per batch, where every allocating child took the lock before. `None` when the
     /// budget has no tag to spare beside the credits held.
     pub fn open_batch(

@@ -8,7 +8,7 @@
 //! speed-up). A **batch** moves the lock off that path: a worker's thread holds one
 //! [`SubdivisionBatch`] — `n` consecutive tags reserved from the tag budget, each with a slot for
 //! its record —, taken from the tables under one write lock when it runs dry
-//! ([`AuthorityTables::open_batch`]); a child's first allocation takes the next slot without any
+//! (`AuthorityTables::open_batch`); a child's first allocation takes the next slot without any
 //! lock ([`SubdivisionBatch::take`]): the record is written into the slot, published by the slot's
 //! state word, and the tables find it there by its tag.
 //!
@@ -28,7 +28,7 @@
 //! slots are scanned then: they are few — the slots in flight, the forgotten ones awaiting their
 //! batch and the unused rest of each worker's batch). A closed batch whose every slot has retired,
 //! been promoted or stayed unused leaves the tables, its retired tags' kind bits moving into the
-//! tables' bits ([`AuthorityTables::open_batch`]).
+//! tables' bits (`AuthorityTables::open_batch`).
 //!
 //! **No retained alias gains authority** (ADR-002): a slot's tag is fresh — reserved above every
 //! tag issued before, handed to one holder, never reused, retired or not —, so no object carries it
@@ -39,6 +39,9 @@
 //! ([`crate::TagBudget::reserved`]) and are not available to new credits or creations, so the
 //! budget's horizon is shorter by at most the workers' batches' unused tags; a child's credit is
 //! spent when it takes a slot, so `credits` answers as before.
+//!
+//! [`AuthorityTables::subdivision`]: crate::tables::AuthorityTables::subdivision
+//! [`AuthorityTables::promote_default`]: crate::tables::AuthorityTables::promote_default
 
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};

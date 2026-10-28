@@ -7291,11 +7291,11 @@ ms; 382 against 383 at the other); `layers`, `reads` and `recovery` within −0.
   572, 1 398 → 1 362, 1 147 → 1 116 and 1 138 → 1 108 ms; on 15 workers 697 → 671, 1 389 → 1 355,
   1 251 → 1 218 and 1 012 → 981; the parks column 79.9 → 79.7 µs a member and 92.3 → 91.6). The
   final keeps `subdivision` a call; its fallback stays out of line (`#[cold]`).
-- **G.5's 1 µs bodies inside a transaction**, on one worker and on eight: 797d5c9 read them 1.3–2.6
-  % slower (Hold 5: one worker, window 16 465 → 477 ms, window 0 463 → 469), over three environment
-  sizes 461 → 473 (Hold 6) and 468 → 475, equal at one size (Hold 7; window 0 462 → 469); the final
-  463 → 471 on one worker and 332 → 338 on eight (Hold 8, three sizes each): about 30–60 ns a
-  member. The measuring build counts the barrier's work in this program alike on both builds under
+- **G.5's 1 µs bodies inside a transaction**, on one worker and on eight: 797d5c9 read them
+  1.3–2.6 % slower (Hold 5: one worker, window 16 465 → 477 ms, window 0 463 → 469), over three
+  environment sizes 461 → 473 (Hold 6) and 468 → 475, equal at one size (Hold 7; window 0 462 →
+  469); the final 463 → 471 on one worker and 332 → 338 on eight (Hold 8, three sizes each): about
+  30–60 ns a member. The measuring build counts the barrier's work in this program alike on both builds under
   either window — 124 cache probes, three refills and two flushes for 200 000 members —: no member
   reaches the slow path whose lookups the slice changed; a member's establishment ends its lease
   with one branch more (`end_default_shared`'s `None`), and a retirement batch asks an empty list
@@ -7344,7 +7344,7 @@ horizon shrinks by at most the workers' batches' 64 tags each**: of 2³² − 3 
 unchanged. Admission still secures a credit for every child before acceptance and refuses one the
 budget cannot cover with `ResourceExhausted` before effect: a batch reserves only what the budget
 spares beside the credits held, and a child whose worker cannot get one creates its record from its
-credit under the write lock, which cannot fail; the fault-injection build passes all {{FI_COUNT}}
+credit under the write lock, which cannot fail; the fault-injection build passes all 1606
 tests.
 
 **Departures**, decided conservatively:
@@ -7372,7 +7372,11 @@ tests.
 7. **The reference executor batches too** (one worker, one batch): nothing observable changes, and
    the suite's reference runs exercise the batch.
 8. **`sched_costs`' `subdivisions` takes `--build`** (the brief's "small addition, recorded"), so
-   the builds alternate run by run; the section's table names each build.
+   the builds alternate run by run; the section's table names each build. At the merge with A11.3
+   the option's parser became one helper for both sections (`named_builds`, A11.3's `strings`
+   parsing the same option); their rounds stay apart (A11.3's `rounds_on` and `subdivisions`' own
+   loop alternate the builds in different orders within a round, and the numbers above are the
+   latter's).
 
 **For P1.3 and the integrator:**
 

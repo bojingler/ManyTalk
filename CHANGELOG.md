@@ -2364,9 +2364,10 @@ once 0.1.0 is cut at milestone M7.
   run 2.4–5 % faster than before). The tag budget stays exact: `issued`, `retired` and `credits`
   answer as before, and `remaining` is fewer by the batches' unused tags, at most the workers times
   64; an image save gives the unused tail at the top back. New: the batch's unit tests and
-  `InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback` (1601 SUnit tests,
-  1557 passing and 44 skipped, under each executor); `sched_costs`' `subdivisions` takes `--build
-  NAME=MANYTALK,IMAGE`, repeated.
+  `InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback` (1606 SUnit tests
+  with slice WS-A11.3's, 1562 passing and 44 skipped, under each executor); `sched_costs`'
+  `subdivisions` takes `--build NAME=MANYTALK,IMAGE`, repeated, parsed by the helper it shares
+  with `strings`.
 - Slice WS-A11.4 (2026-10-27): D38's one more lever, built, measured and not kept (ADR-021 D38, E.4
   d, D37 question 3; ADR-020 D.1, D.4, K.4 as amended). The runs of establishments — a holder of a
   family's acceptor's role recording up to *b* successes with each shared lock taken once for the
