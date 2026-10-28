@@ -140,7 +140,10 @@ documents, its SHA-256 beside it.
     the image found next to the executable and through `$MANYTALK_IMAGE`; the README's quickstart
     as the clean-machine check's input; the release documentation.
   - 1606 SUnit tests, 1562 passing and 44 skipped under each executor, all 1606 passing in the
-    fault-injection build; every row of stages 1 to 6 passing under both executors.
+    fault-injection build; every row of stages 1 to 6 passing under both executors; the release
+    gate passing every step over 1000 seeds on the release machine, and on a clean installation
+    from GitHub on an Apple M3 Ultra every step but the bench rerun of D38's row, whose check
+    binds the release machine (D39).
 
 ### Changed
 
@@ -280,8 +283,9 @@ documents, its SHA-256 beside it.
 - The owner's target of M4 parity for closed children (D37, question 3) is not met: G.5's 10 µs
   bodies inside one transaction reach 6.04× on 15 workers against 8× (WS-A11.2, WS-A11.4), 5.68× on
   the release candidate, whose inline loop `#[inline]` made faster (WS-P1.3). By D38 the release
-  gate checks that row at at least 5×, and the remaining levers — the operation's supply of drivers,
-  the members' wait for their turn, lock-free claims — are M8's.
+  gate checks that row at at least 5× on the release machine (D39; an Apple M3 Ultra reads it at 4.3
+  to 4.9×, the family's serial establishment binding, WS-P1.5, WS-A11.6), and the remaining levers —
+  the operation's supply of drivers, the members' wait for their turn, lock-free claims — are M8's.
 - An `under:` plan is built in Smalltalk at every establishment, 14 to 263 µs against
   `childCreate`'s 1.7 µs (WS-P1.1); building a literal plan once is M8's.
 - A park in a large family costs more as the family grows, 81 to 96 µs at 10 000 members against

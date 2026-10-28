@@ -1548,9 +1548,11 @@ modification by tools through one writer, the `PackageManager` actor, with class
 time and the §28.6.1 classifier; the editing web tools and an inspector; the §34.4 baseline and the
 decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
 staged-conformance statement; packaging and the release gate. Where this document and ADR-021
-differ, ADR-021 is the newer proposal; it is folded in here as its slices land — every slice of
-rounds 1 and 2 but the baseline's (WS-P1) and WS-A11.2 by 2026-10-27. The owner decided its
-sixteen questions the same day (roadmap decision D37).
+differ, ADR-021 is the newer record; it is folded in here as its slices landed — every slice of
+its three rounds by 2026-10-28. The owner decided its sixteen questions the same day (roadmap
+decision D37). M7's streams built it, M7 closed on 2026-10-28 with the release gate passing
+(ADR-021 "Verification at M7's close"), and ADR-021 was accepted as built the same day (roadmap
+decision D39).
 
 *Slice M7.0 (2026-10-23)* put ADR-021's vocabulary in the tree, with nothing that behaves
 differently: the workspace is version 0.1.0 and `manytalk version` prints the image format, bytecode

@@ -341,10 +341,12 @@ What the record left to the stream, the choices made and what the implementation
 - Whether some service protocols may join a transaction in M5 (deferred effects) or all stay
   refused.
 
-## Amendment (the Foundation's §4.9.1–4.9.2, 2026-10-19): forms of class-side bindings — Proposed
+## Amendment (the Foundation's §4.9.1–4.9.2, 2026-10-19): forms of class-side bindings — Accepted
 
-Status of this amendment: Proposed (owner approval of the Foundation text and of the plan,
-2026-10-19, roadmap D19; built with the main corpus work). The decisions above stay accepted.
+Status of this amendment: Accepted as built (2026-10-28, D39): `local`, `dynamic` and `once` with
+`WriteOnce` and `SharedCache` (ADR-021 F.1, F.2; WS-B7.1, WS-C8.1, WS-B6.3, WS-A11.1); shared
+class-side allocation (§4.9.2) not built (ADR-021 F.4). Proposed from 2026-10-19 (owner approval
+of the Foundation text and of the plan, roadmap D19). The decisions above stay accepted.
 
 Classic Smalltalk keeps caches, registries and default instances in class-side bindings. Under
 §4.9 a mutable binding is shared managed storage — every access a shared access, nothing

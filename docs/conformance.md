@@ -2811,6 +2811,12 @@ uncommitted change, a commit off `HEAD`'s history, every missing, empty or place
 criteria, a heading inside a fence), parses a saved scaling section, and holds the tool's
 categories to E.1's table.
 
+**Which machine the checks bind** (the owner's decision D39, 2026-10-28). The three regression
+checks are the release machine's, as the baseline is (ADR-021 E.6 names the machine): on another
+machine `--with-benches` reruns the rows, and what they read there is data, not the gate's verdict.
+An Apple M3 Ultra reads D38's row at 4.3 to 4.9× on 15 workers, the family's serial establishment
+binding it ("On a second machine" below; RESULTS.md's sections of slices WS-P1.5 and WS-A11.6).
+
 ### The quickstart check
 
 `scripts/quickstart-check.sh [--warm] [--repo PATH|URL] [--commit REV] [--fresh-cargo-home]
@@ -2891,6 +2897,17 @@ them; seven throw-away servers, each stopped by its `stop` line with status 0), 
 fresh clone (61 s), `scripts/check.sh` (683 s) and the archive (7 506 530 bytes, its smoke test
 passed). No log held a session token. The table is in ADR-021's "Implementation notes of slice
 D7.2".
+
+**At M7's close** (integrator, 2026-10-28; main 36770fa, pushed).
+`scripts/release-gate.sh --seeds 1000 --with-benches` passed every step in 1 h 44 min: the stage-6
+gate in 4 925 s (the soak's 931 tests over 1000 parallel seeds in 3 190 s; all 236 rows of stages 1
+to 5 and all 286 of stages 1 to 6), the fixpoint (6 322 methods, 7 093 blocks, 0 differences), the
+statement, the seven browser legs, the baseline with its three checks rerun (9.68×, 8.64× and
+5.41×, a run marked by another slice's load), the quickstart on a fresh clone (73 s),
+`scripts/check.sh` (893 s), the version and the archive (8 106 101 bytes). The first run over 1000
+seeds, on 4f3c8d6, had failed two steps, each a finding fixed since: the soak's slow seeds in one
+test (WS-K8) and the archive's links to `RESULTS.md` (1d87455). No log held a session token. The
+table is in ADR-021's "Verification at M7's close".
 
 **On a second machine** (2026-10-28; slice WS-P1.5, the owner's request before the tag `v0.1.0`): a
 clean installation from GitHub on studio1, an Apple M3 Ultra (32 cores, 24 of them performance

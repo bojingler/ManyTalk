@@ -5,7 +5,9 @@ accepted in part (instrumentation rule and day-one hooks), its transaction desig
 until M5; open questions as recommended"). "Instrumentation follows authority" and "Day-one
 hooks" are Accepted and bind stages 1–4; "TL2-hybrid transactional memory", "Closed children",
 "Failure export" and "Level 0 staging" stay Proposed until M5's design round (defaults apply).
-Evidence from spike `spikes/versioned-cell` recorded below.
+Evidence from spike `spikes/versioned-cell` recorded below. Since 2026-10-28 (D39) the transaction
+design is accepted as ADR-019 (2026-10-21) and ADR-020 (2026-10-23) built it; "Level 0 staging"
+stays Proposed until M8.
 Date: 2026-10-17
 Spec: §3.3–3.4 (memory model), §4.11.5–4.11.6 (classification, grant classes), §4.16.5–4.16.7
 (transaction-local grants), §16–20 (transactions, witnesses, closed children), §21–26 (Level 0),

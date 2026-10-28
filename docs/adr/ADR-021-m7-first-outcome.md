@@ -1,7 +1,10 @@
 # ADR-021: M7 — the first outcome, ManyTalk 0.1 for macOS: the staged-conformance statement, the in-image compiler at the bootstrap fixpoint, the code-modification path and the editing web tools, the §34.4 baseline, the class-side forms, packaging and the release
 
-Status: Proposed (2026-10-23), M7's design round; defaults apply until the owner decides the
-questions listed at the end. Written as the design round of milestone M7, as ADR-020 was M6's,
+Status: Accepted (2026-10-28) as built, with the departures in its implementation notes and the
+amendments made at the merges (D39); its sixteen questions decided by the owner (D37, 2026-10-23),
+the outcome of the owner's §34.4 target by D38 (2026-10-27); built by M7's streams in three rounds
+and closed with M7 on 2026-10-28 ("Verification at M7's close"). Written as the design round of
+milestone M7, as ADR-020 was M6's,
 ADR-019 M5's, ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M7 is not one specification stage: it is
 the release named by the mission statement's first outcome ("A Smalltalk image corpus and a VM for
 MacOS"), **ManyTalk 0.1 for macOS**, over the six stages M1 to M6 built. This record fixes what 0.1
@@ -8283,3 +8286,108 @@ process's first would read about 4.9 to 5.3×, where the check, a process's firs
 Rust tests, the tools' 249); on the documents' commit `tools/docs_check.py`, `tools/spec_matrix.py
 --check` and the tools' tests pass, and `tools/baseline_check.py` passes with main's code in the
 working tree (the documents alone) and answers "re-measure" with the branch's.
+
+## Verification at M7's close (integrator, 2026-10-28)
+
+Main 36770fa, pushed, on the release machine (the 16-core Apple M4 Max of E.6). It holds the merges
+of:
+- slice M7.0 (86f2c41);
+- round 1: WS-C8.0, WS-D7.1, WS-H1.1, WS-B6.1, WS-E8.1 with the frame decoder's fix (4293e1b),
+  WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1; WS-P1.1, paused for the owner's restart and merged
+  (1d12046) after it;
+- round 2: WS-B6.3, WS-E8.3, WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2,
+  with `shared_cells`' test-isolation fix (1919179), the CLI's help texts (a49ceeb) and D38
+  (1fccc53); WS-H1.2, brought forward from round 3;
+- round 3: WS-K7, WS-A11.3, WS-A11.5 — the release candidate, 554287f —, WS-P1.3, the CHANGELOG's
+  0.1.0 section (4f3c8d6, G.6), the baseline's pointers as repository paths (1d87455), WS-K8,
+  WS-K9 (the owner's finding of the browser's panes) and WS-P1.4 (the baseline re-checked on the
+  release tree); after the gate, documents only: WS-P1.5 (the second machine) and WS-A11.6's
+  documents (the experiment's code kept on the branch `a11.6-idle-switches`).
+
+M7's exit (J.1) is met:
+- **The release gate.** `scripts/release-gate.sh --seeds 1000 --with-benches` (`MT_DEVTOOLS_PORT`
+  9341, `MT_MEASURING_LOCK` the session's lock) passed every step on 36770fa in 1 h 44 min: step 0
+  the binaries and a fresh image; step 1 the stage-6 gate — the reference run (30 s), the Rust rows
+  (63 s), the soak (931 tests, 887 passing and 44 skipped, over parallel seeds 1..1000 in 3 190 s,
+  561 MB peak), the fault-injection soak (239 s), the Rust rows' soak (980 s), the exit tests (30 s,
+  66.5 GB peak), the model check (351 s), the interleavings (41 s), the plans of stages 2 to 6 and
+  the matrix: all 236 rows of stages 1 to 5 and all 286 of stages 1 to 6 passing, every test over
+  1000 seeds, the ingest changing no row —; step 2 the fixpoint (6 322 methods, 7 093 blocks, 0
+  differences, 25 s); step 3 the statement under both executors; step 4 the seven browser legs (43
+  s, seven throw-away servers, each stopped by its `stop` line); step 5 the baseline, the section of
+  WS-P1.4 with its three checks, the bench's rerun reading 9.68×, 8.64× and 5.41× (marked at 6.8 %
+  CPU before and 8.5 % after, slice P1.5 working through this machine), every check holding; step 6
+  the clean-machine quickstart (73 s); step 7 `scripts/check.sh` (893 s); step 8 the version; step 9
+  the archive (8 106 101 bytes, its smoke test passing). The first run over 1000 seeds, on 4f3c8d6,
+  failed two steps, each a finding fixed since: its soak spent over an hour in one test, whose check
+  sorted every class the soak's seeds had linked (WS-K8; the integrator stopped it at 09:16, reading
+  two samples as a hang, which it was not), and the archive rejected the README's and the
+  architecture's links to `RESULTS.md`, which it does not ship (1d87455); every other step passed
+  then too.
+- **The suite.** 1606 SUnit tests, 1562 passing and 44 skipped, under each executor; all 1606 in
+  the fault-injection build; a fresh image of 547 classes and 6 322 methods (runtime layout
+  version 9).
+- **The baseline** (E.3, E.6): "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" in
+  `crates/mt-conformance/benches/RESULTS.md` (WS-P1.3), every category of E.1 measured, and its
+  re-check on the release tree 9b2c121 (WS-P1.4) after K8 and K9 changed `corpus/` and `web/` — the
+  binaries the candidate's byte for byte, what the two could move measured again, every other row
+  carried over with its reason; the owner confirmed the targeted re-check ("No need to re-measure
+  everything", 2026-10-28). The three checks on the release tree — G.5's 10 µs bodies 10.26× on 15
+  workers (at least 8×), 100 µs bodies inside one transaction 8.81× (at least 7×), 10 µs bodies
+  inside one transaction 5.72× (at least 5×, D38) —, rerun by the gate's step 5 at 9.68×, 8.64×
+  and 5.41×. The owner's target for the last row, 8× (D37, question 3), is not met; D38 made the
+  measured value its check and sent the levers left to M8.
+- **On a second machine** (WS-P1.5; the owner's request before the tag): a clean installation from
+  GitHub on studio1, an Apple M3 Ultra (32 cores, two dies, macOS 27.0) — `git clone` of 36770fa,
+  the README's Quickstart line by line, every line passing — and there the release gate over 1000
+  seeds, every step passing but step 5's bench rerun, which read D38's row at 4.50× under its 5×;
+  the browser legs from the release machine's Chrome through an SSH tunnel, SECURITY.md's remote
+  configuration, all seven passing; every category of E.1 measured there (RESULTS.md's section of
+  WS-P1.5). The owner then asked for an A/B experiment on the workers' idle wait (WS-A11.6: a
+  per-worker random variation of the waits and parks drawn at start-up, hot workers, the
+  user-interactive QoS class, instrumentation of cores, parks and wakes): no arm brought the row to
+  5×, no wake came late or got lost, no efficiency core ran the work, and the operation keeps
+  about 12 workers busy whatever the pool — the family's serial establishment binds, A11.4's bound.
+- **The archive** (G.1): `manytalk-0.1.0-macos-arm64.tar.gz`, 8 106 101 bytes on 36770fa, its
+  smoke test passing; the tag's archive is built again on the tagged commit, since it carries the
+  documents this close changes.
+
+The owner's questions at the close (2026-10-28, D39):
+
+1. **This record's acceptance**: as built, with the departures in its implementation notes and the
+   amendments made at the merges, as for ADR-017 to ADR-020; ADR-014's amendment (D19) and
+   ADR-006's transaction design accepted with it. *Decided 2026-10-28: accepted as built, and
+   0.1.0 released — the integrator tags the release commit `v0.1.0` and attaches the archive and
+   its `.sha256` to it in the repository (`CONTRIBUTING.md`, "The release") (D39).*
+2. **Where D38's check binds**, after the second machine read the row under it: the release
+   machine only, as the baseline is (default), every machine with the check at 4×, or 0.1 held
+   for the chain's lever. *Decided 2026-10-28: the release machine only — the three regression
+   checks are the release machine's, the second machine's numbers and the experiment's published
+   beside them, the chain's levers and a warmer measurement over several operations M8's (D39).*
+3. **Building a literal `under:` plan once** (P1.1: the plan built in Smalltalk at every
+   establishment, 14 to 263 µs against `childCreate`'s 1.7 µs): M8 (default) or a 0.1.x release.
+   *Decided 2026-10-28: M8 (D39).*
+4. **The streams' worktrees**: the 30 worktrees of M7's slices and slice P1.2's three prototype
+   branches (`p1.2-inline`, `p1.2-home-tag-flag`, `p1.2-home-tag-flag-inline`; never merged, their
+   outcomes in RESULTS.md). *Decided 2026-10-28: removed (D39); studio1's `~/dev/ManyTalk-release`
+   stays, and so does the branch `a11.6-idle-switches`.*
+
+Follow-ups recorded in the notes, none needed for 0.1:
+- The owner's target row's levers left (D38; WS-A11.4): the operation's supply of drivers, the
+  members' wait for their turn, lock-free claims — the family's serial establishment, which binds
+  the row at about 12 busy workers and, on a two-die machine, under its check (WS-P1.5,
+  WS-A11.6).
+- Measuring the checks warm, over several operations of one process: the doit's shape moves the
+  row by 10 to 20 % on both machines, and a process's first operation is the slowest (WS-A11.6).
+- A literal `under:` plan built once (WS-P1.1; question 3).
+- `parks`' growth with the family: index the range grants by slot (WS-P1.2).
+- The tag census and the reissue of retired tags (D37, question 10); the horizon is published.
+- A11.5's batches: a retirement batch scans the taken slots of every batch that still answers for a
+  record, so many long-lived structured children would pin their batches (an index of the slots by
+  holder if a workload shows it); unused batch tags come back only at an image save.
+- `inspect` rebuilds the primitive registry for every primitive name it prints, and a
+  selector→implementors index would serve the browser's senders and implementors (WS-K7).
+- The test runner (WS-K8's recommendations): a test's wall time on its soak line, a per-test budget
+  in a soak, a check for leftover actor turns.
+- The cuts to 0.1.x (D37, question 6): `diag.workers`, `lifecycle.actors` with
+  `lifecycle.closeActor`, `inspect.elements`' paging, the browser check's `--cancel` leg.
