@@ -759,6 +759,11 @@ Beside the statement, the known limits of 0.1:
 - The web tools have no view of the executor's workers and no lifecycle view of the actors an
   evaluation spawned, and the inspector lists no indexed elements — cuts the owner moved to a
   0.1.x release (D37, question 6).
+- An image, with every image saved from it, issues at most 2³² − 3 region tags and reissues none
+  before M8. Every child process that allocates spends one: parallel callbacks that each allocate,
+  run back to back on 15 workers, spend them all in about an hour and a quarter, and the next
+  region creation is then refused with `ResourceExhausted`. Compute-only callbacks and futures spend
+  none (the statement's known limits; D37, question 10).
 - The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.
 
 ## 12. Where to look next
