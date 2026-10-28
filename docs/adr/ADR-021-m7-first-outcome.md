@@ -7409,7 +7409,8 @@ which name them as code now; again from the top on the final commit); **1606 SUn
 passing and 44 skipped, under each executor** — main's 1605 (1561 and 44) and
 `testTagBudgetIssuesOneTagPerAllocatingCallback` — and all 1606 in the fault-injection build under
 both; under `--speculation-window 0` 1538 passing and 68 skipped under both (32e8193's 1532 and 68
-before A11.3's five and this slice's one); a fresh image of 547 classes and 6 322 methods;
+before A11.3's five and this slice's one); a fresh image of 547 classes and 6 322 methods, the
+whole-corpus fixpoint (`--fixpoint --parallel`) 6 322 methods, 7 093 blocks, 0 differences;
 `mt-authority`'s, `mt-sched`'s and `mt-heap`'s tests (174, 44 and 52), `mt-heap`'s also under
 `MANYTALK_GC_STRESS=7`; in release `tx_families` (8, also under `MANYTALK_GC_STRESS=7`), `tx_rows`
 (4), `tx_stress` (26), `tx_grants` (18) and `shared_cells` (18); the transaction selection (289
