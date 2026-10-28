@@ -2574,6 +2574,21 @@ rows they assert on. `manytalk test --parallel --timeout 120` gives the counts o
 candidate's marking under the default window (and M6a's expectations under `--speculation-window
 0`).
 
+**The soak's classes** (slice WS-K8, 2026-10-28). A class a test removes or replaces stays linked,
+retired, its instances working (§28.6.6; ADR-021 C.5, C.6), so the soak's session keeps every
+class its tests' seeds define: before `PackageManagerTest`'s two-process tests `ValueEvolutionTest`
+leaves 10 a seed, `ValueEqualityTest` 4, `ConformanceSchemasTest` 2, `ExportProjectionTest` and
+`Example07ValueVersions` one each and the class's earlier tests 11 — 29 a seed, counted by a probe
+over a seed of the selection —, some 29 000 linked classes after 1000 seeds. A test that walks
+every class pays for them at every seed: at 28 000 linked classes `Smalltalk allClasses`, the walk
+sorted by name, takes 3.4 s, `Object withAllSubclasses` 0.3 s, and counting a name among
+`IdentityObject subclasses`, all 28 000 of them there, 30 ms (the soak's are some 10 000). The
+release gate's first run spent about four seconds a seed in
+`testTwoProcessesClassDefinitionsNeverInterleaveInTheManager`, whose check that one class bears a
+name sorted them all; it now counts among `IdentityObject`'s subclasses, where both of its
+definitions link a class (ADR-021's notes of slice K8). A soaked test's check over the image's
+classes reads the smallest population the change it checks could reach.
+
 ## The staged-conformance statement of ManyTalk 0.1
 
 ADR-021 A.2 (§21.1, §21.4, §21.6, §34.1, §34.2; slice WS-D7.1). ManyTalk 0.1 is a conforming

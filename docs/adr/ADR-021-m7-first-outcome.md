@@ -7547,3 +7547,149 @@ names its commit, binaries, command and readings. The candidate's suite, run by 
 for E.4 (a)'s counts, is main's: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor;
 the soak's selection over parallel seeds 1..100 on the candidate's release binary, 931 tests, 887
 passing and 44 skipped.
+
+## Implementation notes of slice K8 (the soak's slow seeds in `PackageManagerTest`, 2026-10-28)
+
+Slice WS-K8 (K, round 3; C.1, C.3, C.5, C.6, J.1 step 1; §28.6.6) on main 4f3c8d6 — the release
+candidate 554287f with P1.3's baseline merged and the CHANGELOG's `## [0.1.0]` cut —, which did not
+move while the slice ran. One assertion of one test changes, with the test's comment, in
+`corpus/Kernel-Tests/PackageManagerTest.class.st`; no runtime crate, no primitive, no other corpus
+code, no change to the runner.
+
+**The finding.** `scripts/release-gate.sh --seeds 1000 --with-benches` on 4f3c8d6: its step 1's
+soak (`manytalk test --parallel --seeds 1..1000` over the stage-6 gate's soak filters) finished 561
+tests over 1000 seeds each by 07:56 and then stayed in
+`PackageManagerTest>>testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` for 74 minutes,
+until the integrator stopped it. Two samples of the soak showed one worker at a time executing
+Smalltalk — `behavior_name`, `string_at`, `character_code_point`, `string_size`, `basic_at`,
+`basic_at_put`, `block_value` — while the others idled, and the runner's main thread waiting in the
+test's `runCase`, briefly in `Session::forget` and `drain_transcript`. The brief's reading, to be
+checked: an actor's turn — the manager's — that the runner's leftover cancellation does not reach
+runs forever, and every later seed's requests wait behind it and time out.
+
+**The cause.** No wedged turn and no timeout: every seed of the test was slow, the slower the more
+classes the session had linked. The test checks that exactly one class bears the name with
+`Smalltalk allClasses count: [ :each | each name == name ]`, and `allClasses` is `Object
+withAllSubclasses sorted: [ :a :b | a name <= b name ]`: every linked class, merge-sorted by name
+in Smalltalk. A class removed or replaced stays linked — retired, its instances working (§28.6.6;
+C.5, C.6) —, and the soak runs each test's 1000 seeds, one test after another, in one session, so
+the classes the earlier tests' seeds define stay: `ValueEvolutionTest` leaves 10 linked classes a
+seed, `ValueEqualityTest` 4, `ConformanceSchemasTest` 2, `ExportProjectionTest` and
+`Example07ValueVersions` one each and `PackageManagerTest`'s tests before this one 11 — 29 a seed,
+576 linked classes after one seed of the selection and 605 after two, against the fresh image's
+547 (a probe test sorted just before this one, in a scratch copy of the corpus, printing `Object
+withAllSubclasses size`; one seed of a part of the selection at a time named the classes) —, some
+29 000 by this test's first seed, about 10 000 of them direct subclasses of `IdentityObject`. The
+evidence:
+
+1. *The samples' primitives are the sort's*: `behavior_name` is `a name` (the class's NAME slot,
+   no allocation), `string_at`, `character_code_point` and `string_size` are String `<=`,
+   `basic_at` and `basic_at_put` the merge, `block_value` the sort block.
+2. *`allClasses` grows with the linked classes*: a doit defining and removing classes through the
+   manager (release, 15 workers) times it at 86 ms with 1 047 linked classes, 337 ms with 3 547,
+   1.0 s with 9 547, 2.1 s with 18 547 and 3.2 s with 27 547, where `Object withAllSubclasses`
+   alone takes 225 ms: the sort is 93 % of it.
+3. *The test alone* over parallel seeds 1..1000 on a fresh image took 120 s, every seed passing,
+   where over 50 seeds four of the class's tests, this one among them, took about 15 ms a test and
+   seed: its own removed class, one a seed, grows the sort.
+4. *The soak's classes reproduced*: a probe test in a scratch copy of the corpus (never committed)
+   defined and removed 1 400 classes a seed through the manager over seeds 1..20 — 28 000 linked
+   classes, close to the soak's count —, then the test, instrumented in that copy, ran over
+   parallel seeds 1..20: every seed passing in 3.75 to 5.43 s, 3.52 to 5.16 s of it the one
+   assertion, none near the parallel executor's 10 s. The sibling,
+   `testTwoProcessesCompoundChangesNeverInterleaveInTheManager`, which walks no class, took 0.6 s
+   for its 20 seeds there: it does not share the cause.
+5. *The soak's 12 s sample* has the runner's main thread 14 ms outside the test's `runCase` and
+   never in the runs of `cancel_leftovers`: seeds that ended by themselves every few seconds, not
+   after a 10 s timeout and a cancellation. At the reproduction's 3.8 s a seed the test needs about
+   an hour for its 1000 seeds, more in the soak's larger session; it was stopped after 74 minutes.
+6. *Why 100 seeds passed* (the soaks of A11.5 and P1.3 over seeds 1..100): the earlier tests then
+   leave about 2 900 classes, `allClasses` some 0.3 s a seed. The test's time grows twice with the
+   seeds — a seed's sort with the classes, the classes with the seeds —, so ten times the seeds
+   cost it about a hundred times the time.
+
+The manager is not involved: its turns walk no class population (`boundClassNamed:` reads
+`Smalltalk at:`, `liveSubclassNamesOf:` one class's own `subclasses`), nor does a method save's
+compile (`MethodCompiler compile:in:classified:` asks for no warnings).
+
+**The fix.** The check counts the name among `IdentityObject subclasses`: `self assert: 1 equals:
+(IdentityObject subclasses count: [ :each | each name == name ])`. Both definitions' headers name
+`IdentityObject`, and `primBind` links and binds in one publication, so any class either of them
+bound is a direct subclass of `IdentityObject`, and so is a replaced first class, retired: the
+assertion's population for this test, without the walk of the hierarchy and without the sort. With
+28 000 linked classes, all of them the probe's subclasses of `IdentityObject`, the count takes 30 ms
+and a seed 40 ms (3.8 s before; the probe again, over the fixed test); in the soak it counts some
+10 000. The method comment says why; `Smalltalk allClasses` keeps its contract, sorted by
+name, the order the browser, `Recompiler` and `BoundaryRules` read. `docs/conformance.md` records
+the soak's classes beside M5's shared regions ("The soak's classes", in the stage-6 gate's section).
+
+**Departures**, decided conservatively:
+
+1. *The test, not the library.* A faster `allClasses` — a primitive String comparison, the names
+   read once — would make the sort a few times cheaper and keep its growth with the session; not
+   linking retired classes would change §28.6.6's reachability, which
+   `testAClassIsRemovedThroughTheManager` asserts (`IdentityObject subclasses includes: base`).
+2. *Two linear walks stay*: `testTheClassesOfAPackageAreItsBoundClasses`' `Object withAllSubclasses
+   select:`, the oracle it compares the manager's global-table read with (the walk K7 replaced in
+   the manager), and `testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect`'s `Smalltalk
+   classNamed:` of two unbound names (`Object allSubclasses detect:`, a walk each). With 28 000
+   linked classes (the probe, 20 seeds) the walk takes 260 to 284 ms of the first test's 279 to
+   303 ms a seed and the two lookups 412 to 438 ms of the second's 427 to 459; in the soak they
+   meet some 20 000 to 29 000 classes, about five minutes each of its 1000 seeds, and passed.
+   They are what those tests assert — the walk the manager's answer is compared with, the fallback
+   of `classNamed:` over the linked classes —, so they are recorded, not changed.
+3. *The runner is not changed* (below).
+
+**The runner's question** (the brief's item 4: one wedged turn making every later seed time out,
+so that the soak ran toward its step limit, 1 800 + 12 × 1 000 s, instead of failing in minutes).
+Here the runner had nothing to notice: no seed timed out and no process outlived a seed, neither
+the test's nor an actor's; every seed passed, slowly. What would have shown the slowdown within
+minutes is the soak's log, where a test's line names its seeds but not its time, so 74 minutes in
+one test were silence. Whether the runner could notice a leftover that outlives its grace: it
+could — the ledger records each actor's active turn with its pid (`ActorRecord::active`), and a
+turn begun after the test's own process (its pid the larger) that is still live after
+`cancel_leftovers`' grace is one the cancellation did not reach (actor messages are the actors'
+business); counted with the test's leftovers, it would stop the test's remaining seeds with the
+actor named. Not built: it is small but not clearly right. The check belongs after every test, not
+only after one that did not settle — a turn can outlive a test that passed —, so it would wait out
+every test that leaves an actor busy, which the runner leaves busy today (it closes idle actors
+only), and a turn an image service runs on a test's behalf would need a rule of its own.
+**For the integrator:** (a) the soak's line with the test's wall time, or the results file's entry
+with it, so that a slow test shows in the log; (b) a per-test budget in a soak — the remaining
+seeds stopped and the test failed once its seeds have used some multiple of the per-test limit —,
+the multiple a policy; (c) the leftover-turn check, once what a turn outliving a passing test
+means is decided.
+
+**The measured paths** (for the release gate's step 5): one file,
+`corpus/Kernel-Tests/PackageManagerTest.class.st`, so `tools/baseline_check.py` answers
+"re-measure". Two benches run the test, with the rest of the soak's selection: `sched_costs`'
+`horizon` (three passes, one `manytalk run` per test class) and `gc_costs`' `soak` (one pass), each
+class in a fresh session of some 580 linked classes, where the old check costs 43 to 45 ms and the
+count at most 1 ms (five readings each, 15 workers), so a pass of the selection — 2.36 s in P1.3's
+pass — runs about 2 % faster; neither issues a tag (`RuntimeDiagnostics tagBudget` read around
+each), so the horizon's tags a seed stay. No other bench runs a corpus test. RESULTS.md's sections
+and their `**Commit:**` lines are unchanged.
+
+**Verification** (on the branch over main 4f3c8d6, the slice's release binary and a fresh image of
+its corpus, 2026-10-28: the single-test runs while the release gate still ran, none while the
+measuring lock existed, the soak's selection and `scripts/check.sh` after the gate had ended):
+
+- the two tests over parallel seeds 1..1000: both passing every seed, 18.5 s (the
+  class-definition test alone took 120 s before); over reference seeds 1..1000: both passing,
+  17.1 s;
+- `PackageManagerTest` whole (16 tests) over parallel seeds 1..1000: every test passing every
+  seed, 314.1 s, where main's corpus took 1 925.7 s on the same binary (that run beside the gate's
+  `scripts/check.sh` and the slice's other runs); over reference seeds 1..1000: every test passing,
+  309.5 s;
+- the soak's selection, the stage-6 gate's soak step alone over parallel seeds 1..100: 931 tests,
+  887 passing, 0 failing and the 44 injection tests skipped, 212.1 s — P1.3's counts;
+- the whole suite under each executor: 1606 SUnit tests, 1562 passing and 44 skipped (30.0 s and
+  30.3 s), main's;
+- `scripts/check.sh` green (907 s): rustfmt, the build, `cargo test --workspace`, clippy with and
+  without `barrier-stats`, rustdoc, `manytalk lint corpus` (6322 methods checked, every count 0),
+  the matrix (307 requirements), `docs_check.py` (106 links in 77 files, the owner's
+  `docs/history.md` the one allowed failure, no line beginning with `>>`), `embed.py --check` and
+  the tools' 237 tests; the document gates again on the final text.
+
+Nothing is left running: no server, no lock, no process of the slice; its probes, logs and images
+lie in the slice's scratch directory.
