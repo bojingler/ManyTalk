@@ -1679,6 +1679,21 @@ method's own sends, the browser's table moved into Kernel-Compiler (0.13 s → 9
 tests (1556 passing, 44 skipped) under each executor, main's 1597 and three new ones; all 1600 in
 the fault-injection build; the whole-corpus fixpoint at 0 differences.
 
+Round 3, WS-A11.3 (2026-10-27): the ASCII kind, E.4 (b)'s remedy, built and measured again
+(ADR-021's notes of slice A11.3; ADR-001's amendment, ADR-005's notes "runtime layout version 9").
+Completion records in the header's format kind that a byte value's bytes are all ASCII — the sixth
+kind of FORMAT bits 8–13, `variableByteAscii`, written once and read as `Bytes` by everything but
+`String >> at:` and `size`, which answer such a String in constant time. E.4 (b)'s measure, the
+prefix check's share of the ASCII loop at 16 K, falls from 19.3 % to none (at most 10 % asked):
+an ASCII `at:` at 16 384 characters costs what one at 16 does, 177 ns; non-ASCII strings,
+`tx_costs` and `family_costs` unchanged within the noise, the ratified checks holding. The kind is
+33, the bytes kind with FORMAT bit 13 set, so that the runtime decodes formats with the old code (a
+first build with kind 5 cost every slot access 3 % on `Plain`). Runtime layout version 9 (an older
+binary would read the kind as a corrupt header); the whole-corpus fixpoint compares the kind
+between the two compilers' literals, 0 differences. 1605 SUnit tests (1561 passing, 44 skipped)
+under each executor, main's 1600 and `AsciiKindTest`'s five; all 1605 in the fault-injection
+build.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with

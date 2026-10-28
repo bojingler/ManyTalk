@@ -1,7 +1,9 @@
 "I am an immutable sequence of Characters, a value of the privileged #text domain (spec §1.8,
 ADR-004): two strings are equal exactly when they hold the same characters, and 'abc' ~= #abc
 because Symbol has its own domain. The literal 'text' denotes a String. My representation
-(encoding, indexing structure) belongs to the runtime; at: and size are primitives. Mutable text
+(encoding, indexing structure) belongs to the runtime; at: and size are primitives, in constant
+time when every character is ASCII — the runtime records it when the string is completed (ADR-021
+E.4 b) — and otherwise in time proportional to the index and the length. Mutable text
 is built with StringBuilder, and every derived string (collect:, copyFrom:to:, , reversed,
 asUppercase) is a fresh value produced by a builder. Ordering (<, <=, >, >=) compares code
 points lexicographically and is a separate protocol from equality."

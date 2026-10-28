@@ -11,7 +11,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-002](ADR-002-ownership-and-access-barrier.md) | Ownership representation and the access barrier | Accepted (2026-10-18) |
 | [ADR-003](ADR-003-process-scheduler-ledger.md) | Logical process, continuation, scheduler and admission ledger | Accepted (2026-10-18) |
 | [ADR-004](ADR-004-syntax-sources-declarations.md) | Syntax policy, Tonel sources, declarative forms, literals | Accepted (2026-10-18) |
-| [ADR-005](ADR-005-bytecode-and-image-format.md) | Bytecode set and image format | Accepted (2026-10-18); runtime layout version 8 since slice M7.0 (2026-10-23, ADR-021 F.1: the declarations record's `{ name. form }` pairs) |
+| [ADR-005](ADR-005-bytecode-and-image-format.md) | Bytecode set and image format | Accepted (2026-10-18); runtime layout version 9 since slice WS-A11.3 (2026-10-27, ADR-021 E.4 b: the ASCII kind among the format kinds), 8 since slice M7.0 (2026-10-23, ADR-021 F.1: the declarations record's `{ name. form }` pairs) |
 | [ADR-006](ADR-006-transactions-and-level0-hooks.md) | Transaction design and day-one hooks for transactions and Level 0 | Accepted in part (2026-10-18): the instrumentation rule and the day-one hooks; the transaction design Proposed until M5 |
 | [ADR-007](ADR-007-rust-dependency-policy.md) | Rust dependency policy | Accepted (2026-10-18) |
 | [ADR-008](ADR-008-web-protocol-and-security.md) | Web protocol and security model | Accepted (2026-10-18) |

@@ -707,6 +707,17 @@ impl SharedHeap {
     /// when every slot is an immediate, `nil` or a value marked reference-free — the parts of a
     /// value are completed before it, so one pass over the slots and their headers decides, in
     /// O(slots). Nothing clears the mark afterwards; the collector and the image copy it.
+    ///
+    /// And for a byte value whether its bytes are **all ASCII** (ADR-021 E.4 b, the ADR-001
+    /// amendment of slice WS-A11.3): the format kind becomes `variableByteAscii`
+    /// ([`mt_core::Format::BYTES_ASCII_KIND`]) when every byte is below 0x80, checked a word at a
+    /// time over the bytes the caller has written — every completer fills a value before it
+    /// completes it, since the semantic hash it passes is computed from them —, so that
+    /// `String >> at:` and `size` answer such a value in O(1). The kind is decided here alone,
+    /// for every path that completes a byte value (`mt-values` for the corpus and the runtime's
+    /// primitives, the image builder's completer, the interpreter's stub semantics), whatever its
+    /// class, and at completion only (ADR-015 §5.1): never afterwards, since a value's bytes never
+    /// change.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
@@ -716,25 +727,41 @@ impl SharedHeap {
         if h0.completed() {
             return Err(CompletionError::AlreadyCompleted);
         }
-        let reference_free = match shape.format {
-            Format::Bytes | Format::Words => true,
+        let (reference_free, ascii) = match shape.format {
+            Format::Bytes => (true, Self::byte_view(space, i, &shape).is_ascii()),
+            Format::Words => (true, false),
             Format::Pointers => {
                 let body = i + shape.body_offset;
-                (0..shape.len).all(|k| {
+                let free = (0..shape.len).all(|k| {
                     let slot = Oop::from_raw(space.load(body + k));
                     slot != oop && self.keeps_reference_free(slot)
-                })
+                });
+                (free, false)
             }
-            Format::CompiledCode | Format::Weak => false,
+            Format::CompiledCode | Format::Weak => (false, false),
         };
+        let completed = h0.with_completed(true).with_reference_free(reference_free);
         space.store(
             i,
-            h0.with_completed(true)
-                .with_reference_free(reference_free)
-                .raw(),
+            if ascii {
+                completed.with_ascii(true)
+            } else {
+                completed
+            }
+            .raw(),
         );
         space.store(i + 1, Header1::new(semantic_hash, Tag::VALUE).raw());
         Ok(())
+    }
+
+    /// Whether `value` is a byte value whose format kind completion made `variableByteAscii`
+    /// (ADR-021 E.4 b): a completed byte value whose bytes are all ASCII, each byte one
+    /// character. `false` for immediates, for every other object, and for a byte value completed
+    /// before the kind existed — "not known to be all ASCII", which is always correct. One load
+    /// of the header (inlined across crates: `String >> at:` and `size` ask it at every call).
+    #[inline]
+    pub fn is_ascii(&self, value: Oop) -> bool {
+        value.is_reference() && self.header0(value).ascii()
     }
 
     /// Whether `value` is a **reference-free** completed value (ADR-016 §2): a heap object
@@ -898,8 +925,13 @@ impl SharedHeap {
 
     /// Writes byte `index` of a byte object as an atomic read-modify-write of its word (ADR-011
     /// A.2 step 2): the other seven bytes of the word are never lost to a concurrent writer of
-    /// a neighbouring byte.
+    /// a neighbouring byte. Never into a value of the ASCII kind (ADR-021 E.4 b), whose bytes
+    /// completion vouched for — debug builds check it; a completed value's bytes never change.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
+        debug_assert!(
+            !self.header0(oop).ascii(),
+            "writing byte {index} of {oop:?}, a completed value of the ASCII kind"
+        );
         let (space, b) = self.body(oop, &[Format::Bytes], index);
         let shift = 8 * (index % 8);
         let mask = !(0xFFu64 << shift);
@@ -934,12 +966,17 @@ impl SharedHeap {
     /// Stores the bits of `bits` that `mask` selects into unit `unit` of a byte or word object,
     /// one sequentially consistent read-modify-write of its word (ADR-019 D.2, D.5): the bits
     /// `mask` leaves out — another writer's bytes of the unit — are kept, and a byte object's
-    /// bytes past its end stay zero whatever `mask` selects.
+    /// bytes past its end stay zero whatever `mask` selects. Never into a value of the ASCII kind
+    /// (ADR-021 E.4 b), which is no shared location — debug builds check it.
     ///
     /// # Panics
     ///
     /// Panics on another format or a unit out of bounds.
     pub fn update_unit_seqcst(&self, oop: Oop, unit: usize, mask: u64, bits: u64) {
+        debug_assert!(
+            !self.header0(oop).ascii(),
+            "writing unit {unit} of {oop:?}, a completed value of the ASCII kind"
+        );
         let (space, word, valid) = self.unit_word(oop, unit);
         let mask = mask & valid;
         space.words[word].update(Ordering::SeqCst, Ordering::SeqCst, |w| {
@@ -979,6 +1016,11 @@ impl SharedHeap {
     pub fn bytes(&self, oop: Oop) -> &[u8] {
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
+        Self::byte_view(space, i, &shape)
+    }
+
+    /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
+    fn byte_view<'s>(space: &'s Space, i: usize, shape: &Shape) -> &'s [u8] {
         let words = &space.words[i + shape.body_offset..i + shape.total_words()];
         // SAFETY: `AtomicU64` has the layout of `u64`; `u8` has alignment 1 and no invalid bit
         // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
@@ -991,7 +1033,9 @@ impl SharedHeap {
         &all[..shape.len]
     }
 
-    /// Copies `data` into a byte object of exactly `data.len()` bytes.
+    /// Copies `data` into a byte object of exactly `data.len()` bytes: construction storage or
+    /// an identity object, never a value of the ASCII kind (ADR-021 E.4 b), which debug builds
+    /// check.
     ///
     /// # Panics
     ///
@@ -1000,6 +1044,10 @@ impl SharedHeap {
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         assert_eq!(data.len(), shape.len, "byte length mismatch for {oop:?}");
+        debug_assert!(
+            !shape.header.ascii(),
+            "writing the bytes of {oop:?}, a completed value of the ASCII kind"
+        );
         let body = i + shape.body_offset;
         for (k, chunk) in data.chunks(8).enumerate() {
             let mut word = [0u8; 8];

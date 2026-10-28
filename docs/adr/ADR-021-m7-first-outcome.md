@@ -6892,3 +6892,242 @@ strings,subdivisions,classSide`, `gc_costs --quick --only burst,soak`, `tx_costs
 plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-members 200,400`). The
 prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
 they were measured.
+
+## Implementation notes of slice A11.3 (the ASCII kind, 2026-10-27 to 28)
+
+Slice WS-A11.3 (K "WS-A11"; E.4 b, adopted by slice P1.2's rule; ADR-001, ADR-005, ADR-015 §5.1,
+ADR-016 §2 as the precedent) on main 32e8193. E.4 (b)'s remedy is built as E.4 (b) describes it —
+a distinct **format kind** among FORMAT bits 8–13, set **at completion only** — and measured again
+against the rule's threshold.
+
+**What landed:**
+
+- **The format kind** `variableByteAscii` (`mt-core`): `Format::BYTES_ASCII_KIND` = 33 — the
+  `Bytes` kind (1) with the kind's high bit, FORMAT bit 13, set —, the sixth of the 64 kinds.
+  `Format::from_kind` and `Header0::format` (exact: every other kind but the five formats'
+  corrupt; the loader's) and `Header0::live_format` (the runtime's decode of the headers its heap
+  holds: the kind's low five bits, the code the five formats alone needed; `Space::shape_at`) read
+  it as `Format::Bytes`, so that every reader of the format — the collector, which copies H0 with
+  the object, image save and load, `become:`'s refusal (which no primitive reaches), the barrier,
+  the boundary's validation, value equality, hashing and representation identity — treats it as
+  `Bytes` unchanged, without a line of theirs touched; `Header0::kind`, `Header0::ascii` and
+  `Header0::with_ascii` (a byte header only) tell it apart and write it. **ADR-001's amendment**
+  records it. (The first build took kind 5, mapped onto `Bytes` in the one decode; departure 6
+  says what that cost and why 33.)
+- **Set at completion only** (`mt-heap`): `SharedHeap::complete_value` gives a byte value the kind
+  when one pass over its bytes, a word at a time (`<[u8]>::is_ascii`), finds them all below 0x80 —
+  every completer fills a value before completing it, its semantic hash computed from the bytes —,
+  beside the reference-free mark it already computed there (ADR-016 §2's precedent: the heap alone
+  decides, for every completion path — the image builder's literals, the live compiler's,
+  `mt-values` for the corpus and every primitive that answers a String, Symbol or ByteArray, the
+  interpreter's stub semantics). `SharedHeap::is_ascii` reads it (`#[inline]`, E.4 c's lesson).
+  Nothing writes it afterwards; debug builds check that no byte of a value of the kind is written
+  (`set_byte`, `set_bytes`, `update_unit_seqcst`), and ADR-015's amendment records that §5's
+  reader-side write has no instance. **The loader** rejects the kind on an object that is not a
+  completed value of all-ASCII bytes, checked a word at a time (`ImageError::Corrupt`), as it
+  rejects a reference-free mark the slots do not support.
+- **`at:` and `size` O(1) on the kind** (`mt-interp/src/primitives/text.rs`): `char_at` and
+  `char_count` take the receiver's kind — the byte at the index, the byte count —, the unmarked path
+  unchanged (the word-at-a-time prefix check, then the decoding); the receiver is still read under
+  the process's authority first (`read_bytes`). `StringBuilder >> nextPutAll:`'s character count is
+  O(1) for an argument of the kind. Every other reader of byte values keeps its code and its
+  answers; every primitive that answers a fresh byte value completes it, so it has the kind when
+  its bytes are ASCII.
+- **The diagnostic** `RuntimeDiagnostics isAscii:` (primitive `valueIsAscii`, effect diagnostics;
+  `corpus/PRIMITIVES.md`), beside `isReferenceFree:`: for the tests and for the fixpoint.
+- **Both compilers agree, and the fixpoint checks it**: both complete their literals through
+  `complete_value`, and `Recompiler >> literal:equals:` now also compares the kind of a String or
+  ByteArray literal (`sameKind:as:`; a Symbol is compared by identity already), so the whole-corpus
+  fixpoint would report a literal the two compilers marked differently — 0 differences over 6 321
+  methods and 7 091 blocks.
+- **Runtime layout version 9** (ADR-005's notes) and `manytalk inspect`'s line `byte values: N
+  completed, M of the ASCII kind` (`ImageView::byte_value_counts`): the kernel image carries the
+  kind on 35 421 of its 37 727 completed byte values.
+- **`sched_costs`' `strings`, a small addition**: `--build NAME=MANYTALK,IMAGE`, repeated, runs the
+  section on several builds, the rows and the builds alternating run by run, with each build's
+  share and a table against the first; each row's String's kind (`isAscii:`, `–` before the kind);
+  a String ASCII but its last character at 16 K, `at:` and `size`, which never has the kind — the
+  prefix-check path the kind leaves unchanged —; and `--offsets N`, every row at N word offsets of
+  its String (a pad Array allocated first), the median over them, since where the bytes start
+  depends on each build's image. The timed loop is P1.2's.
+- **Tests** (Rust): `mt-core`'s `the_ascii_kind_reads_as_bytes_and_is_told_apart`,
+  `only_a_byte_header_takes_the_ascii_kind` and
+  `layout_version_9_adds_the_ascii_kind_and_moves_nothing`;
+  `mt-heap`'s `ascii_kind_follows_completion_and_survives_collection_and_images` (completion over
+  eight byte strings, words, pointer values and an identity byte object, a collection, an image,
+  the kind forged on non-ASCII bytes and on construction storage refused, an ASCII value of the
+  plain kind accepted); `mt-values`' `ascii_twins_are_equal_hash_alike_and_identical` (a String,
+  Symbol and ByteArray of the kind against their twins of the plain kind from an image whose kinds
+  were set back: equal both ways, hashing alike, `==`); `mt-interp`'s
+  `a_value_of_the_ascii_kind_answers_what_the_decoding_answers`; `mt-boot`'s
+  `literals_of_ascii_bytes_have_the_ascii_kind_through_the_image` (the kind exactly on the
+  completed byte values of ASCII bytes, `inspect`'s counts). SUnit: **`AsciiKindTest`, five tests**
+  — `testLiteralsOfAsciiBytesHaveTheKind`, `testEveryPrimitiveThatAnswersAByteValueGivesItTheKind`,
+  `testAtAndSizeAnswerTheCharactersOfEitherKind`, `testTheKindSurvivesCollectionsAndNoReaderSetsIt`,
+  `testValuesOfTheKindAreEqualAndHashAsTheirContents`.
+
+**The measurement** (E.2's form). The machine and toolchain of P1.2's section (the M4 Max, macOS
+27.2, rustc 1.99.1, the release profile P1.2 wrote out); every binary a release build from a `git
+archive` of its commit in a target directory of its own, `manytalk` beside its bench binaries, over
+the image it built from its own corpus: **the base**, main 32e8193 (546 classes, 6 313 methods,
+layout 8); **the first build**, a207daf (kind 5); **the second build**, d2a0060 (kind 33; 547
+classes, 6 321 methods, layout 9). The measuring lock was shared with slice A11.5: Hold 1
+(23:35–23:41) and Hold 2 (00:08–00:26) each from a quiet reading (2.9 and 2.7 %), a third hold
+(00:43) given up when another slice's seed loops began during it, Hold 3 (00:55–01:18) and Hold 4
+(01:41–01:54, the sections marked before, again) with every section from a quiet reading of its
+own; every section brackets itself with readings, and a
+section marked at 5 % or more was repeated or is given as marked. `sched_costs` and `tx_costs`
+alternate their `--build`s run by run; `family_costs`, which has no `--build`, runs each build's own
+bench binary over its binary and image, the builds in turn section by section (`members` three times
+more). Medians of 5.
+
+**E.4 (b)'s rule** — `sched_costs --runs 5 --only strings --offsets 8 --build base=… --build
+after=…` (Hold 3, 00:55–01:00, the section 3.4 % before and 2.9 % after): every row the median over
+eight word offsets of its String (a pad Array of 0 to 7 slots allocated first), each offset's the
+median of five runs, the rows and the builds alternating run by run, one worker; ns per call:
+
+| string | send | characters | base | after (d2a0060) | the String's kind after | after against base |
+|---|---|---:|---:|---:|---|---:|
+| ASCII (`a`) | `at:` | 16 | 191.7 | 186.9 | ASCII | −2.5 % |
+| ASCII | `at:` | 1 024 | 188.8 | 176.4 | ASCII | −6.6 % |
+| ASCII | `at:` | 16 384 | **237.5** | **177.4** | ASCII | −25.3 % |
+| non-ASCII (`ä`, two bytes) | `at:` | 16 | 211.7 | 211.7 | plain | 0.0 % |
+| non-ASCII | `at:` | 1 024 | 900.3 | 888.8 | plain | −1.3 % |
+| non-ASCII | `at:` | 16 384 | 10 559.1 | 10 620.1 | plain | +0.6 % |
+| ASCII | `size` | 16 | 176.4 | 176.4 | ASCII | 0.0 % |
+| ASCII | `size` | 1 024 | 172.6 | 165.9 | ASCII | −3.9 % |
+| ASCII | `size` | 16 384 | 259.4 | 160.2 | ASCII | −38.2 % |
+| non-ASCII | `size` | 16 | 189.8 | 191.7 | plain | +1.0 % |
+| non-ASCII | `size` | 1 024 | 854.5 | 839.2 | plain | −1.8 % |
+| non-ASCII | `size` | 16 384 | 11 779.8 | 11 596.7 | plain | −1.6 % |
+| ASCII but the last (`ä` last) | `at:` | 16 384 | 238.4 | 255.6 | plain | +7.2 % |
+| ASCII but the last | `size` | 16 384 | 4 577.6 | 4 577.6 | plain | 0.0 % |
+
+**The rule's outcome: the prefix check's share of the ASCII loop at 16 K is 19.3 % on the base
+((237.5 − 191.7) / 237.5) and −5.4 % after ((177.4 − 186.9) / 177.4): at most 10 %, as the slice
+asks** — an ASCII `at:` at 16 384 characters now costs what one at 16 does. Over four environment
+sizes without the offsets (Hold 2, 00:08–00:13; three of the four runs marked, the 3 072 bytes' run
+quiet) the same: 19.6 % and −6.2 % (the runs' shares 18.1 to 23.5 % and −2.9 to −6.4 %). `size`
+of an ASCII String at 16 K costs what it does at 16 characters (160.2 ns against 259.4). The
+brief's non-ASCII rows are within ±1.8 % of the base's, the noise of rows decoding thousands of
+characters a call. The one slower row is the unmarked path's own: a String ASCII but its last
+character, `at:` at 16 K, 7.2 % slower at every one of the eight offsets (the base's 233.7–244.1
+ns, after 254.6–256.5) — **placement, not code**: `string_at` is the same code in both heads but
+for the kind's constant (`cmp` with 0x500 against `mov` and `cmp` with 0x2100), the 44-byte scan
+loop of `<[u8]>::is_ascii` the same instructions as the base's, but the second build placed it
+across a 128-byte boundary (0x100134ffc), where the base's (0x100157a3c) and the first build's
+(0x1001357b0) lie within one; the scan then costs 69 ns a call instead of 46, and the first build
+measured the row at −0.4 % (Hold 1, a section marked at its closing reading, 5.6 %). The
+candidate's layout will be another; P1.3 reads it there.
+
+**No loss elsewhere** (E.4's condition; the base against the second build, medians of 5, ms unless
+a row says otherwise):
+
+| bench, section (hold) | rows | base | after | after against base |
+|---|---|---:|---:|---:|
+| `tx_costs`, `plain` (2) | C.1's dispatch-bound `Plain` loop, ms per million iterations | 2 998 | 2 994 | −0.1 % |
+| `tx_costs`, `g5` (4; marked in 2 and 3) | G.5's inline loop, one worker; the operation on 1 and 15 workers | 954; 1 024; 96 (9.96×) | 947; 993; 95 (10.03×) | −0.7; −3.0 %; one ms |
+| `tx_costs`, `rollback` (3) | the empty transaction; the owned first write, repeated write and read, outside and inside | 386; 945 / 980, 923 / 961, 820 / 851 | 384; 928 / 981, 916 / 952, 802 / 851 | −0.5; −1.8 to +0.1 % |
+| `tx_costs`, `detection` (2) | `SharedStorage`, `var` binding and stripe reads and writes, outside and inside | 400–746 / 443–761 | 402–735 / 441–759 | −1.5 to +0.8 % |
+| `tx_costs`, `failures` (2) | four exports at the abort boundary, µs a failure inside | 16.55–32.65 | 16.40–32.65 | −0.9 to 0.0 % |
+| `tx_costs`, `retry` (2; in-process) | a retry by undo entries and by allocation, µs | 0.08–22.92 | 0.12–22.92 | within one 0.04 µs step |
+| `family_costs`, `layers` (2) | an empty layer, a flattened `atomic:`, the block; per entry | 180, 131, 28 ms; 719 / 656 / 1 007 | 179, 132, 28 ms; 715 / 662 / 1 006 | −0.6 to +0.9 % |
+| `family_costs`, `members` (2, 3: four rounds) | a member's empty body, one worker and the reference executor, windows 0 and 16 | 98, 184.5, 185; 151, 382.5, 333 | 97.5, 182, 184.5; 152.5, 380, 335 | −1.4 to +1.0 % |
+| `family_costs`, `reads` (2) | a member's reads by where they are answered, over 8 paddings | 412–462 | 412–461 | −0.9 to 0.0 % |
+| `family_costs`, `parks` (2) | 10 000 members, 1 and 15 workers, windows 0 and 16 | 601–1 392 | 599–1 391 | −1.3 to +0.1 % |
+| `family_costs`, `recovery` (3) | re-executions by redo entries and window; a doom and its retry | 232–3 417 | 231–3 425 | −2.5 to +0.6 % |
+| `family_costs`, `heap` (3; in-process) | a relabel in order and interleaved, by members relabelled, ns | 27.5–40.7 | 25.8–41.3 | −6.3 to +1.5 % |
+| `family_costs`, `acceptor`, `witness` (4: three rounds a build, the medians of the unmarked; in-process, tm level) | an establishment by contribution, R_est's deduplication, the fold, an extension, the witness's entries, ns | 0.51–25 567.9 | 0.515–25 545.3 | rows of 100 ns or more −4.5 to +1.8 %; rows of 30 ns or less −14.5 to +9.3 % |
+| `family_costs`, `scaling` (4; the base's run marked in 3) | G.5's program on 1 to 15 workers, 1, 10 and 100 µs bodies, outside and inside, windows 0 and 16 (medians of 3) | 10 µs on 15: 10.04× out, 5.76× in; 100 µs in on 15: 8.92× | 9.88×, 5.73×; 8.91× | elapsed −3.8 to +3.2 % |
+| `family_costs`, `conflict` (4; the base's run marked in 3) | full conflict, 1 to 15 workers, windows 0 and 16 | 584–987 | 571–984 | −3.5 to −0.3 % |
+| `mt-values`' `completion_cost_benchmark` (3; in-process, two runs each) | a two-field value over immediates, over values; a 4 096-byte String, ns | 277.8, 281.4; 68.5, 67.4; 1 936, 1 918 | 274.4, 274.1; 66.3, 65.4; 1 936, 1 935 | −2.5, −3.0, +0.4 % |
+
+The extra pass over a byte value's bytes at its completion is within the noise of a 4 KB String's
+completion (the semantic hash's pass dominates); the small in-process rows of the acceptor and the
+witness, code this slice does not touch, move by a few nanoseconds either way. The ratified checks
+hold on the second build (Hold 4): G.5's 10 µs bodies 9.88× on 15 workers (at least 8×; `tx_costs`'
+`g5` 10.03×), Q.2's 100 µs bodies inside one transaction 8.91× (at least 7×), and D38's 10 µs bodies
+inside one transaction 5.73× (at least 5×).
+
+**Departures from E.4 (b) and the brief, decided conservatively:**
+
+1. **Runtime layout version 9**, where E.4 (b) expected "the same runtime layout version": a binary
+   of layout 8 reads kind 33 as a corrupt header while its `verify`, which compares the header's
+   versions only, would answer "ok" for the image — the misreading ADR-005's version is there to
+   report, and what the brief's "bump what ADR-005 says to bump" asks. A layout-9 binary reads a
+   layout-8 image correctly (its values carry the plain kind, "not known to be all ASCII"), but
+   `verify` refuses it and `build` rebuilds it. The version line and its tests moved with it
+   (`crates/manytalk/tests/cli.rs`, `tools/tests/test_package.py`, the README's quickstart, the
+   release gate's step 8 in `docs/conformance.md`).
+2. **Every completed byte value**, not only a `String`, `Symbol` or `ByteArray`, takes the kind when
+   its bytes are ASCII — a LargeInteger, a byte value of a nominal value class, a method's bytecode
+   array: the heap decides it without class knowledge, as it decides the reference-free mark, so
+   that every completion path agrees by construction; nothing but `String >> at:`, `size` and
+   `nextPutAll:`'s count reads it, and on any byte value the kind's meaning (each byte a character
+   below 0x80) holds.
+3. **A diagnostic primitive and a fixpoint check the brief did not name**: `valueIsAscii` is the
+   only way a test in the image observes the kind (ADR-016's `valueIsReferenceFree` is the
+   precedent), and it makes scope item 3 a checked property (`Recompiler >> sameKind:as:`) rather
+   than an argument; B.4's equalities gain the kind for Strings and ByteArrays.
+4. **The twins** of scope item 1 are built in `mt-values`' test by setting the kinds back in a
+   saved image (a value completed before the kind existed), not through an API to clear the kind,
+   which would invite the header rewrite §5 forbids; in the image no ASCII value of the plain kind
+   can exist, so `AsciiKindTest` checks equality and hashing across ways of building one String.
+5. **`manytalk inspect`** gained one line (the byte values and those of the kind) —
+   `crates/mt-boot`'s report, not the CLI's code.
+6. **Kind 33, not the next free value 5.** The first build took kind 5 and read it as `Bytes` in
+   the one decode, `Header0::format`. Measured against the base (Hold 1, 23:36–23:41, the builds
+   alternating run by run), every `tx_costs` row ran 2–6 % slower — C.1's `Plain` loop 3.3 %, all
+   five of the head's runs above all five of the base's, and G.5's inline loop, which reads no
+   string, 5.7 %: the decode sits in every slot access (`Space::shape_at`, inlined everywhere
+   since E.4 c), and mapping a sixth value onto `Bytes` made LLVM compute both body sizes and
+   select between them, about twelve instructions where the base's pointer path has seven (read
+   in the assembly of the three candidate decodes). Kind 33 — the `Bytes` kind with the kind's high
+   bit set — lets the runtime decode the low five bits (`Header0::live_format`), the base's code
+   instruction for instruction; the exact decode (`Header0::format`, every unassigned kind
+   corrupt) stays where headers come from outside the heap, the image loader's validation. On
+   the three builds side by side (Hold 2, 00:13, the three alternating run by run), C.1's `Plain`
+   loop takes 2 998 ms on the base, 3 095 with kind 5 (+3.2 %) and 2 994 with kind 33 (−0.1 %),
+   G.5's inline loop 954, 981 (+2.8 %) and 956 ms (+0.2 %). The measurement above is of the
+   second build (d2a0060, kind 33).
+
+**For P1.3 and the integrator:**
+
+- **P1.3** measures the release candidate with the kind built: `sched_costs --only strings` (the
+  rule's measure as before, an `at:` at 16 384 characters against one at 16; each row says
+  whether its String has the kind; the two rows ASCII but their last character time the unchanged
+  prefix-check path; `--build` puts P1.2's binary beside the candidate's if the baseline wants
+  both). The table above is the "after" for RESULTS.md's E.4 (b), RESULTS.md being P1.3's. Every
+  image of layout 8 is rebuilt (`manytalk build`), the baseline's included.
+- **The integrator**: runtime layout version 9 means every image built before this merge — a
+  worktree's `build/`, a bench's image beside its binary, the owner's served image when its binary
+  is replaced — is refused by `verify` and rebuilt by `build`; a layout-9 binary still runs a
+  layout-8 image correctly (its strings without the kind). Files other streams share: one row and
+  the count of `crates/mt-interp/src/primitives/mod.rs` (`133 + 20 + 13 + 12`) and the count test
+  of `crates/mt-tx/src/lib.rs` (249 rows, 25 diagnostics), which every slice adding a primitive
+  touches; `corpus/PRIMITIVES.md`; `crates/manytalk/tests/cli.rs`'s version assertions and
+  `tools/tests/test_package.py`'s version line (WS-D7's file, one word); `docs/development.md`'s
+  rows of `inspect`, `version` and `sched_costs`; the README's status and quickstart lines, the
+  CHANGELOG and the roadmap. Slice A11.5, beside this one, works in `mt-authority` and the
+  first-allocation path, which this slice does not touch.
+- **The lock** (the brief's rule): at 23:25 this slice built its completion benchmark's two test
+  binaries (about a minute) while slice A11.5 held the measuring lock (taken at 23:11, while this
+  slice's `check.sh`, already going, finished); A11.5's readings around 23:25 may show it. At
+  00:44, a minute into this slice's third hold, A11.5's seed loops (`manytalk test --parallel
+  --seeds 1..100`) began; this slice gave that hold up, discarded its section and measured again
+  from 00:55 with every section waiting for a quiet reading of its own.
+
+**Verification** (on the branch at 7eb4e74, the runtime of the second build; main still 32e8193,
+nothing to merge): `scripts/check.sh` green, and again on the final commit with these notes;
+**1605 SUnit tests, 1561 passing and 44 skipped, under each executor** —
+main's 1600 (1556 and 44) and `AsciiKindTest`'s five — and all 1605 in the fault-injection build
+under both; a fresh image of 547 classes and 6 321 methods, layout 9, `manytalk verify` ok, the
+whole-corpus fixpoint (`--fixpoint --parallel`) **6 321 methods, 7 091 blocks, 0 differences** in
+24 s on 15 workers with the kinds compared, `manytalk inspect` printing `byte values: 37727
+completed, 35421 of the ASCII kind`; `mt-heap`'s, `mt-values`' and `mt-boot`'s tests, `mt-heap`'s
+also under `MANYTALK_GC_STRESS=7`; the text classes' SUnit tests and the value tests
+(`AsciiKindTest`, `StringTest`, the iterable tests of String, Symbol, ByteArray and the streams,
+`StreamTest`, `ReferenceFreeValueTest`, `Conformance-Values`: 146 tests) under
+`MANYTALK_GC_STRESS=17` in a debug build, all passing; `tools/browser_check.py`'s default leg and
+`--inspect` against a throw-away `manytalk serve --port 8798` (DevTools 9343), both `ok`, the server
+stopped by its pid.

@@ -71,7 +71,19 @@ use crate::Format;
 /// bare Symbols of the `var` names. Every entry the lowering writes in M7.0 is `{ name. #var }`,
 /// so nothing behaves differently; no slot index, object size, well-known class or header bit
 /// changed, and the image format (1) and bytecode (2) versions are unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 8;
+///
+/// 9 since slice WS-A11.3, the ASCII kind (ADR-021 E.4 b; the ADR-001 amendment; ADR-005 notes
+/// "runtime layout version 9"): FORMAT bits 8–13 of H0 take a sixth format kind,
+/// `variableByteAscii` (`crate::Format::BYTES_ASCII_KIND`, 33: the `Bytes` kind with bit 13 set)
+/// — a completed byte value whose bytes are all ASCII, written by completion only —, which an
+/// image built by this layout carries
+/// on its ASCII strings, symbols and byte arrays and which a binary of layout 8 would read as a
+/// corrupt header. An image of layout 8 is still read correctly — its values carry the plain
+/// `Bytes` kind, "not known to be all ASCII" —, but `manytalk verify` refuses it (layout
+/// mismatch) and `manytalk build` rebuilds it, as for every layout change. No slot index, object
+/// size or well-known class changed; the image format (1) and bytecode (2) versions are
+/// unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 9;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -1969,10 +1981,24 @@ mod tests {
         // ADR-021 F.1 (slice M7.0): the metaclass's declarations record holds `{ name. form }`
         // pairs in the slot the `var` Symbols occupied; nothing else moved — the class object
         // keeps its sixteen slots and the well-known classes their 76 positions.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 8);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 8) };
         assert_eq!(
             class_object::CLASS_SIDE_DECLARATIONS,
             class_object::CLASS_VARIABLES
+        );
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::COUNT, 76);
+    }
+
+    #[test]
+    fn layout_version_9_adds_the_ascii_kind_and_moves_nothing() {
+        // ADR-021 E.4 b (slice WS-A11.3): FORMAT kind 33 is `variableByteAscii`, read as `Bytes`;
+        // no slot index, object size or well-known class moved.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 9);
+        assert_eq!(Format::BYTES_ASCII_KIND, 33);
+        assert_eq!(
+            crate::Header0::from_raw(u64::from(Format::BYTES_ASCII_KIND) << 8).format(),
+            Some(Format::Bytes)
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
         assert_eq!(well_known_classes::COUNT, 76);

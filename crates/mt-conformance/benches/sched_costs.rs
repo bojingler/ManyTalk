@@ -52,7 +52,15 @@
 //! - `strings` (E.4 b): `String >> at:` and `size` in a character loop over Strings of 16, 1 024
 //!   and 16 384 characters, ASCII and non-ASCII (`ä`, two bytes in UTF-8), on one worker; ns per
 //!   call, and the rule's measure: the word-at-a-time prefix check's share of the ASCII loop at
-//!   16 K — an `at:` there against one over 16 characters.
+//!   16 K — an `at:` there against one over 16 characters. Since slice WS-A11.3, which built the
+//!   ASCII kind the rule adopted: each row says whether its String has the kind
+//!   (`RuntimeDiagnostics isAscii:`, `–` for an image without it), two rows time a String ASCII
+//!   but for its last character at 16 K (which never has the kind: the prefix-check path),
+//!   `--build NAME=MANYTALK,IMAGE`, repeated, runs the section on several builds, the rows and
+//!   the builds alternating run by run, with each build's share and a table against the first,
+//!   and `--offsets N` runs every row with its String's bytes at N word offsets (a pad Array of 0
+//!   to N − 1 slots allocated first), each row the median over them: a word-at-a-time scan's
+//!   speed depends on where the bytes start in a cache line, which each build's image fixes.
 //! - `subdivisions` (E.4 f): ADR-018 G.5's program with compute-only callbacks against callbacks
 //!   that each allocate one small object (the default lease's fresh subdivision created under the
 //!   authority tables' write lock), on 1 to 15 workers, medians of 3; each program's speed-up
@@ -65,13 +73,17 @@
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench sched_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only
 //! futures,contexts,publication,horizon,strings,subdivisions,classSide`; `--workers 1,2,4,8,15`;
-//! `--manytalk PATH`, `--image PATH`). The scaling rows of `futures-demo` and `subdivisions` are
-//! medians of 3 whatever `--runs` says (ADR-018 G.5's method).
+//! `--manytalk PATH`, `--image PATH`; `--build NAME=MANYTALK,IMAGE`, repeated, and `--offsets
+//! N` for `strings`).
+//! The scaling rows of `futures-demo` and `subdivisions` are medians of 3 whatever `--runs` says
+//! (ADR-018 G.5's method).
 
 mod support;
 
+use std::path::PathBuf;
+
 use support::image::{
-    Cli, executor, flags, rounds, selection_statements, soak_filters, worker_counts, zeros,
+    Cli, executor, flags, medians, rounds, selection_statements, soak_filters, worker_counts, zeros,
 };
 use support::{Args, Section, f1, f2};
 
@@ -735,96 +747,285 @@ fn hours(remaining: f64, rate: f64) -> String {
 // strings: constant-time indexing of long strings (E.4 b)
 // ------------------------------------------------------------------------------------------
 
-/// A doit that builds a String of `n` copies of the character `code` (a code point) with a
-/// `StringBuilder`, checks it, then sends `op` (`at: i` or `size`) `calls` times in a character
-/// loop — `n` characters a pass, `calls / n` passes — timed; answers `{ ms }`.
-fn string_doit(n: u64, code: u32, op: &str, calls: u64) -> String {
+/// A doit that builds a String of `n` characters with a `StringBuilder` — `n` copies of the
+/// character `code` (a code point), or `n - 1` of them and then one `last` —, checks it, then
+/// sends `op` (`at: i` or `size`) `calls` times in a character loop — `n` characters a pass,
+/// `calls / n` passes — timed; answers `{ ms. kind }`: `kind` 1 when the String has the ASCII
+/// kind of ADR-021 E.4 b (`RuntimeDiagnostics isAscii:`, slice WS-A11.3), 0 when it has not, 2
+/// when the image has no such diagnostic (a build before the kind). The timed loop is slice
+/// WS-P1.2's. With `offset` `Some(k)` an Array of `k` slots is allocated first, so that the
+/// String's bytes start `k + 2` words further on: a word-at-a-time scan's speed depends on where
+/// the bytes start in a cache line, which otherwise each build's image fixes (`--offsets`).
+fn string_doit(
+    n: u64,
+    code: u32,
+    last: Option<u32>,
+    op: &str,
+    calls: u64,
+    offset: Option<u64>,
+) -> String {
     let passes = (calls / n).max(1);
     let send = if op == "at:" { "s at: i" } else { "s size" };
+    let (copies, end, tail) = match last {
+        Some(last) => (
+            n - 1,
+            last,
+            format!("b nextPut: (Character value: {last}). "),
+        ),
+        None => (n, code, String::new()),
+    };
+    let pad = match offset {
+        Some(k) => format!("(Array new: {k}) size = {k} ifFalse: [ Error signal: 'pad' ]. "),
+        None => String::new(),
+    };
     format!(
-        "| b s t0 e | b := StringBuilder new. 1 to: {n} do: [ :i | b nextPut: (Character value: {code}) ]. \
+        "| b s t0 e kind | {pad}b := StringBuilder new. 1 to: {copies} do: [ :i | b nextPut: (Character value: {code}) ]. {tail}\
          s := b contents. \
-         ((s size = {n}) & ((s at: {n}) = (Character value: {code}))) ifFalse: [ Error signal: 'strings check' ]. \
+         ((s size = {n}) & ((s at: {n}) = (Character value: {end}))) ifFalse: [ Error signal: 'strings check' ]. \
+         kind := (RuntimeDiagnostics respondsTo: #isAscii:) ifTrue: [ (RuntimeDiagnostics isAscii: s) ifTrue: [ 1 ] ifFalse: [ 0 ] ] ifFalse: [ 2 ]. \
          t0 := SystemClock monotonicMillis. \
          1 to: {passes} do: [ :r | 1 to: {n} do: [ :i | {send} ] ]. \
-         e := SystemClock monotonicMillis - t0. {{ e }}"
+         e := SystemClock monotonicMillis - t0. {{ e. kind }}"
     )
 }
+
+/// The builds `strings` runs on (slice WS-A11.3): `--build NAME=MANYTALK,IMAGE`, repeated — each
+/// a release binary over its own image, as `tx_costs`' option names them —, or this build alone.
+fn string_builds(args: &Args, cli: &Cli) -> Vec<(String, Cli)> {
+    let given: Vec<(String, Cli)> = args
+        .options
+        .iter()
+        .filter(|(key, _)| key == "build")
+        .filter_map(|(_, value)| {
+            let (name, paths) = value.split_once('=')?;
+            let (manytalk, image) = paths.split_once(',')?;
+            Some((
+                name.to_string(),
+                Cli {
+                    manytalk: PathBuf::from(manytalk),
+                    image: PathBuf::from(image),
+                },
+            ))
+        })
+        .collect();
+    if given.is_empty() {
+        vec![(
+            "this build".to_string(),
+            Cli {
+                manytalk: cli.manytalk.clone(),
+                image: cli.image.clone(),
+            },
+        )]
+    } else {
+        given
+    }
+}
+
+/// Per build, per doit, per value, the median of `runs` runs: one warm-up of every doit on every
+/// build, then `runs` rounds, each running every doit on every build in turn — the builds
+/// alternating run by run (ADR-021 E.2).
+fn rounds_on(
+    builds: &[(String, Cli)],
+    runs: usize,
+    doits: &[(Vec<String>, String)],
+) -> Vec<Vec<Vec<f64>>> {
+    for (flags, doit) in doits {
+        for (_, cli) in builds {
+            let _ = cli.run(flags, doit);
+        }
+    }
+    let mut samples: Vec<Vec<Vec<f64>>> = vec![Vec::new(); doits.len() * builds.len()];
+    for _ in 0..runs {
+        for (k, (flags, doit)) in doits.iter().enumerate() {
+            for (b, (_, cli)) in builds.iter().enumerate() {
+                samples[b * doits.len() + k].push(cli.run(flags, doit));
+            }
+        }
+    }
+    medians(&samples)
+        .chunks(doits.len())
+        .map(<[Vec<f64>]>::to_vec)
+        .collect()
+}
+
+/// One row of `strings`: its label, the character's code point, the last character's (a String
+/// ASCII but for its last character) or none, the send, the characters and the calls.
+type StringRow = (&'static str, u32, Option<u32>, &'static str, u64, u64);
 
 fn strings(cli: &Cli, args: &Args) {
     let s = Section::start(
         "constant-time indexing of long strings (E.4 b): `String >> at:` and `size` in a character loop over 16, 1 024 and 16 384 characters, ASCII and not, through `manytalk run` (one worker)",
     );
+    let builds = string_builds(args, cli);
+    if builds.len() > 1 {
+        for (name, b) in &builds {
+            println!(
+                "- {name}: binary {}; image {}",
+                b.manytalk.display(),
+                b.image.display()
+            );
+        }
+        println!();
+    }
     // The calls each row times: a million where a call is O(1) or O(n / 8); fewer where the
-    // decoding is O(n) per call, so that every row stays near a second.
-    let rows: Vec<(&str, u32, &str, u64, u64)> = vec![
-        ("ASCII (`a`)", 97, "at:", 16, 1 << 20),
-        ("ASCII (`a`)", 97, "at:", 1_024, 1 << 20),
-        ("ASCII (`a`)", 97, "at:", 16_384, 1 << 20),
-        ("non-ASCII (`ä`, two bytes)", 228, "at:", 16, 1 << 20),
-        ("non-ASCII (`ä`, two bytes)", 228, "at:", 1_024, 1 << 18),
-        ("non-ASCII (`ä`, two bytes)", 228, "at:", 16_384, 1 << 14),
-        ("ASCII (`a`)", 97, "size", 16, 1 << 20),
-        ("ASCII (`a`)", 97, "size", 1_024, 1 << 20),
-        ("ASCII (`a`)", 97, "size", 16_384, 1 << 17),
-        ("non-ASCII (`ä`, two bytes)", 228, "size", 16, 1 << 20),
-        ("non-ASCII (`ä`, two bytes)", 228, "size", 1_024, 1 << 16),
-        ("non-ASCII (`ä`, two bytes)", 228, "size", 16_384, 1 << 12),
+    // decoding is O(n) per call, so that every row stays near a second. The last two rows (slice
+    // WS-A11.3): a String ASCII but for its last character, which never has the ASCII kind, so
+    // that its `at:` takes the word-at-a-time prefix check the kind leaves unchanged.
+    let a = "ASCII (`a`)";
+    let u = "non-ASCII (`ä`, two bytes)";
+    let m = "ASCII but the last (`ä`)";
+    let rows: Vec<StringRow> = vec![
+        (a, 97, None, "at:", 16, 1 << 20),
+        (a, 97, None, "at:", 1_024, 1 << 20),
+        (a, 97, None, "at:", 16_384, 1 << 20),
+        (u, 228, None, "at:", 16, 1 << 20),
+        (u, 228, None, "at:", 1_024, 1 << 18),
+        (u, 228, None, "at:", 16_384, 1 << 14),
+        (a, 97, None, "size", 16, 1 << 20),
+        (a, 97, None, "size", 1_024, 1 << 20),
+        (a, 97, None, "size", 16_384, 1 << 17),
+        (u, 228, None, "size", 16, 1 << 20),
+        (u, 228, None, "size", 1_024, 1 << 16),
+        (u, 228, None, "size", 16_384, 1 << 12),
+        (m, 97, Some(228), "at:", 16_384, 1 << 20),
+        (m, 97, Some(228), "size", 16_384, 1 << 12),
     ];
+    let done = |n: u64, calls: u64| (args.scaled(calls).max(n) / n).max(1) * n;
     let fl = flags(Some(1), &[]);
-    let doits: Vec<_> = rows
-        .iter()
-        .map(|&(_, code, op, n, calls)| {
-            (
+    // `--offsets N` (slice WS-A11.3): every row at N offsets of its String — a pad Array of 0 to
+    // N − 1 slots allocated first —, each row the median over them, since a scan's speed depends
+    // on where the String's bytes start in a cache line, which each build's image fixes.
+    let offsets: Vec<Option<u64>> = match args
+        .option("offsets")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+    {
+        Some(n) => (0..n).map(Some).collect(),
+        None => vec![None],
+    };
+    let mut doits = Vec::new();
+    for &(_, code, last, op, n, calls) in &rows {
+        for &offset in &offsets {
+            doits.push((
                 fl.clone(),
-                string_doit(n, code, op, args.scaled(calls).max(n)),
-            )
-        })
-        .collect();
-    let t = rounds(cli, args.runs, &doits);
-    let per: Vec<f64> = rows
+                string_doit(n, code, last, op, args.scaled(calls).max(n), offset),
+            ));
+        }
+    }
+    let raw = rounds_on(&builds, args.runs, &doits);
+    // Per build, per row: `{ ms. kind }`, the ms the median over the offsets.
+    let t: Vec<Vec<Vec<f64>>> = raw
         .iter()
-        .zip(&t)
-        .map(|(&(_, _, _, n, calls), r)| {
-            let calls = args.scaled(calls).max(n);
-            let done = (calls / n).max(1) * n;
-            r[0] * 1e6 / done as f64
+        .map(|on| {
+            on.chunks(offsets.len())
+                .map(|at| {
+                    let mut ms: Vec<f64> = at.iter().map(|r| r[0]).collect();
+                    vec![
+                        support::median(&mut ms),
+                        at[0].get(1).copied().unwrap_or(f64::NAN),
+                    ]
+                })
+                .collect()
         })
         .collect();
-    println!("| string | send | characters | calls | ms | ns per call |");
-    println!("|---|---|---:|---:|---:|---:|");
-    for ((&(name, _, op, n, calls), r), p) in rows.iter().zip(&t).zip(&per) {
-        let calls = args.scaled(calls).max(n);
-        println!(
-            "| {name} | `{op}` | {n} | {} | {} | {} |",
-            (calls / n).max(1) * n,
-            f1(r[0]),
-            f1(*p)
-        );
+    let per: Vec<Vec<f64>> = t
+        .iter()
+        .map(|on| {
+            rows.iter()
+                .zip(on)
+                .map(|(&(_, _, _, _, n, calls), r)| r[0] * 1e6 / done(n, calls) as f64)
+                .collect()
+        })
+        .collect();
+    println!("| string | send | characters | calls | build | the ASCII kind | ms | ns per call |");
+    println!("|---|---|---:|---:|---|---|---:|---:|");
+    for (k, &(name, _, _, op, n, calls)) in rows.iter().enumerate() {
+        for (b, (build, _)) in builds.iter().enumerate() {
+            let kind = match t[b][k].get(1).map(|v| *v as i64) {
+                Some(1) => "yes",
+                Some(0) => "no",
+                _ => "–",
+            };
+            println!(
+                "| {name} | `{op}` | {n} | {} | {build} | {kind} | {} | {} |",
+                done(n, calls),
+                f1(t[b][k][0]),
+                f1(per[b][k])
+            );
+        }
     }
     // E.4 (b)'s rule: the prefix check's share of the ASCII loop at 16 K — what an `at:` at 16 K
     // costs beyond one at 16 characters, whose prefix is at most two words — against the loop's
-    // whole cost per character at 16 K.
-    let prefix = per[2] - per[0];
+    // whole cost per character at 16 K; with the ASCII kind (slice WS-A11.3) at most 10 %.
+    for ((build, _), per) in builds.iter().zip(&per) {
+        let prefix = per[2] - per[0];
+        println!(
+            "\nE.4 (b), {build}: an ASCII `at:` costs {} ns in a loop over 16 characters and {} ns over 16 384, so the prefix check costs about {} ns a character at 16 K on average (index 8 K: 1 K words without the kind): **{} % of the ASCII loop at 16 K** (the rule adopts the ASCII mark above 10 %; after slice A11.3 it asks at most 10 %). A non-ASCII `at:` decodes its prefix: {} ns at 16 characters, {} at 1 024, {} at 16 384; `size`: ASCII {} / {} / {} ns, non-ASCII {} / {} / {} ns; a String ASCII but its last character at 16 384: `at:` {} ns, `size` {} ns.",
+            f1(per[0]),
+            f1(per[2]),
+            f1(prefix),
+            f1(prefix / per[2] * 100.0),
+            f1(per[3]),
+            f1(per[4]),
+            f1(per[5]),
+            f1(per[6]),
+            f1(per[7]),
+            f1(per[8]),
+            f1(per[9]),
+            f1(per[10]),
+            f1(per[11]),
+            f1(per[12]),
+            f1(per[13])
+        );
+    }
+    if offsets.len() > 1 {
+        println!(
+            "\nns per call by the String's offset (a pad Array of k slots first; `--offsets {}`):\n\n| string | send | characters | build | {} |",
+            offsets.len(),
+            (0..offsets.len())
+                .map(|k| format!("k = {k}"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+        println!("|---|---|---:|---|{}", "---:|".repeat(offsets.len()));
+        for (k, &(name, _, _, op, n, calls)) in rows.iter().enumerate() {
+            for (b, (build, _)) in builds.iter().enumerate() {
+                let at: Vec<String> = raw[b][k * offsets.len()..(k + 1) * offsets.len()]
+                    .iter()
+                    .map(|r| f1(r[0] * 1e6 / done(n, calls) as f64))
+                    .collect();
+                println!("| {name} | `{op}` | {n} | {build} | {} |", at.join(" | "));
+            }
+        }
+    }
+    if builds.len() > 1 {
+        println!(
+            "\n| string | send | characters | {} |",
+            builds[1..]
+                .iter()
+                .map(|(name, _)| format!("{name} against {}", builds[0].0))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+        println!("|---|---|---:|{}", "---:|".repeat(builds.len() - 1));
+        for (k, &(name, _, _, op, n, _)) in rows.iter().enumerate() {
+            let changes: Vec<String> = (1..builds.len())
+                .map(|b| format!("{:+.1} %", (per[b][k] / per[0][k] - 1.0) * 100.0))
+                .collect();
+            println!("| {name} | `{op}` | {n} | {} |", changes.join(" | "));
+        }
+    }
     println!(
-        "\nE.4 (b): an ASCII `at:` costs {} ns in a loop over 16 characters and {} ns over 16 384, so the word-at-a-time prefix check costs about {} ns a character at 16 K on average (index 8 K: 1 K words): **{} % of the ASCII loop at 16 K** (the rule adopts the ASCII mark above 10 %). A non-ASCII `at:` decodes its prefix: {} ns at 16 characters, {} at 1 024, {} at 16 384; `size` scans the whole string: ASCII {} / {} / {} ns, non-ASCII {} / {} / {} ns.",
-        f1(per[0]),
-        f1(per[2]),
-        f1(prefix),
-        f1(prefix / per[2] * 100.0),
-        f1(per[3]),
-        f1(per[4]),
-        f1(per[5]),
-        f1(per[6]),
-        f1(per[7]),
-        f1(per[8]),
-        f1(per[9]),
-        f1(per[10]),
-        f1(per[11])
-    );
-    println!(
-        "\nMedians of {}, the rows alternating run by run, one parallel worker; every row's loop is `1 to: n do: [ :i | s at: i ]` (or `s size`) over a String built with `StringBuilder`, passes repeated to the calls given.",
-        args.runs
+        "\nMedians of {}, the rows and the builds alternating run by run, one parallel worker; every row's loop is `1 to: n do: [ :i | s at: i ]` (or `s size`) over a String built with `StringBuilder`, passes repeated to the calls given{}.",
+        args.runs,
+        if offsets.len() > 1 {
+            format!(
+                "; each row the median over {} offsets of its String",
+                offsets.len()
+            )
+        } else {
+            String::new()
+        }
     );
     s.end();
 }

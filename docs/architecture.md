@@ -49,7 +49,7 @@ Two 64-bit words precede every heap object and travel with it through relocation
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak (bits 8–13); reference-free (bit 14, ADR-016); overflow length (bit 15) |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, all-ASCII bytes (the kinds of bits 8–13; the last ADR-021 E.4 b's); reference-free (bit 14, ADR-016); overflow length (bit 15) |
 | H0 16–39 | CLASS_INDEX | class table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects use a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker address-independent generator (§2.2); for values replaced at completion by the semantic hash so `identityHash = hash` (§1.1) |
@@ -60,13 +60,25 @@ pattern is reserved for internal deferred references (§25). The tag scheme is S
 set = SmallInteger (63-bit), `000` reference, `010` Character, `100` SmallFloat (reserved), `110`
 deferred (reserved). FORMAT bits 8–13 hold the kind, bit 14 marks a completed value as
 reference-free (no identity reference at any depth; set at completion, ADR-016 §2) and bit 15
-flags an overflow length word.
+flags an overflow length word. The kinds are the five formats and, since slice WS-A11.3 (runtime
+layout version 9), a sixth, `variableByteAscii` (33, the bytes kind with bit 13 set): a completed
+byte value whose bytes are all ASCII, written by completion only (`SharedHeap::complete_value`,
+one pass over the bytes, ADR-015 §5.1) and read as `Bytes` by every reader of the format — the
+collector, the image, the barrier, the boundary, equality, hashing and `==` —, so that only
+`Header0::ascii` tells it apart. The runtime decodes its heap's headers from the kind's low five
+bits (`Header0::live_format`), the five formats' own code; the loader validates every kind
+exactly (`Header0::format`).
 
 A String is a byte value holding UTF-8; `at:` and `size` count characters. The primitives read
-the bytes in place: `at:` answers the byte at the index when the bytes before it are ASCII
-(checked a word at a time) and decodes up to the index otherwise, and `size` of an ASCII string is
-its byte count — O(index) and O(length) with a small constant, never a copy (WS-K2; before, every
-call copied and decoded the whole string, so every character loop was quadratic).
+the bytes in place: a String or Symbol of the ASCII kind (ADR-021 E.4 b, the ADR-001 amendment)
+answers `at:` with the byte at the index and `size` with its byte count, in O(1); any other String
+— one with a byte from 0x80 on, or one of an image older than the kind — answers `at:` with the
+byte at the index when the bytes before it are ASCII (checked a word at a time) and decodes up to
+the index otherwise, and `size` of an ASCII one is its byte count — O(index) and O(length) with a
+small constant, never a copy (WS-K2; before, every call copied and decoded the whole string, so
+every character loop was quadratic). The kind's rule and its numbers (`sched_costs --only
+strings`): before, `crates/mt-conformance/benches/RESULTS.md` (E.4 b); after the build, ADR-021's
+"Implementation notes of slice A11.3".
 
 **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
 bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never

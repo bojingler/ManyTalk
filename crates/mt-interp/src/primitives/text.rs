@@ -77,13 +77,20 @@ fn lossy_chars(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
 }
 
 /// The character at the 0-based character `index` of the UTF-8 `bytes` (as [`lossy_chars`]
-/// counts them), `None` past the end. When every byte up to `index` is ASCII — checked a word
-/// at a time — it is the byte at `index`; otherwise the bytes are decoded up to it. The cost is
-/// proportional to `index` with a small constant, and nothing is allocated: `String >> at:`
-/// used to copy and decode the whole string, so a loop over the characters of a string was
-/// quadratic in its length with a large constant (a search through the `Transcript` service's
-/// 16 KB of recent output took over a second; ADR-017, "Fix notes (WS-K2, M4)").
-fn char_at(bytes: &[u8], index: usize) -> Option<char> {
+/// counts them), `None` past the end. `ascii` says the bytes are those of a value of the ASCII
+/// kind (`variableByteAscii`, ADR-021 E.4 b: completion found every byte below 0x80,
+/// [`mt_heap::SharedHeap::is_ascii`]): each byte is one character, so the answer is the byte at
+/// `index`, in O(1). Otherwise — a String with other bytes, or one completed before the kind
+/// existed — when every byte up to `index` is ASCII, checked a word at a time, it is the byte at
+/// `index`; otherwise the bytes are decoded up to it. That cost is proportional to `index` with a
+/// small constant, and nothing is allocated: `String >> at:` used to copy and decode the whole
+/// string, so a loop over the characters of a string was quadratic in its length with a large
+/// constant (a search through the `Transcript` service's 16 KB of recent output took over a
+/// second; ADR-017, "Fix notes (WS-K2, M4)").
+fn char_at(bytes: &[u8], index: usize, ascii: bool) -> Option<char> {
+    if ascii {
+        return bytes.get(index).map(|&b| char::from(b));
+    }
     match bytes.get(..=index) {
         Some(prefix) if prefix.is_ascii() => Some(char::from(prefix[index])),
         _ => lossy_chars(bytes).nth(index),
@@ -91,9 +98,11 @@ fn char_at(bytes: &[u8], index: usize) -> Option<char> {
 }
 
 /// The number of characters of the UTF-8 `bytes` (as [`lossy_chars`] counts them), without a
-/// copy: the byte count when they are ASCII.
-fn char_count(bytes: &[u8]) -> usize {
-    if bytes.is_ascii() {
+/// copy: the byte count, at once when `ascii` says the bytes are a value's of the ASCII kind
+/// (ADR-021 E.4 b; see [`char_at`]), after a check a word at a time when they are otherwise all
+/// ASCII.
+fn char_count(bytes: &[u8], ascii: bool) -> usize {
+    if ascii || bytes.is_ascii() {
         bytes.len()
     } else {
         lossy_chars(bytes).count()
@@ -131,7 +140,9 @@ pub fn character_code_point(
     })
 }
 
-/// `String >> at:` (1-based character index into UTF-8; [`char_at`]: no copy, ASCII directly).
+/// `String >> at:` (1-based character index into UTF-8; [`char_at`]: no copy, in O(1) for a
+/// value of the ASCII kind, ADR-021 E.4 b, the prefix checked a word at a time otherwise). The
+/// receiver is read under the process's authority first, whatever its kind.
 pub fn string_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -141,8 +152,9 @@ pub fn string_at(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
-    let found = match app_bytes_in(interp, heap, process, call.receiver(process)) {
-        Ok(bytes) if index >= 1 => char_at(&bytes, index as usize - 1),
+    let receiver = call.receiver(process);
+    let found = match app_bytes_in(interp, heap, process, receiver) {
+        Ok(bytes) if index >= 1 => char_at(&bytes, index as usize - 1, heap.is_ascii(receiver)),
         Ok(_) | Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
@@ -152,19 +164,39 @@ pub fn string_at(
     })
 }
 
-/// `String >> size` (characters; [`char_count`]: no copy, the byte count when ASCII).
+/// `String >> size` (characters; [`char_count`]: no copy, the byte count — at once for a value
+/// of the ASCII kind, ADR-021 E.4 b, after a check a word at a time when the bytes are otherwise
+/// ASCII).
 pub fn string_size(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let count = match app_bytes_in(interp, heap, process, call.receiver(process)) {
-        Ok(bytes) => char_count(&bytes),
+    let receiver = call.receiver(process);
+    let count = match app_bytes_in(interp, heap, process, receiver) {
+        Ok(bytes) => char_count(&bytes, heap.is_ascii(receiver)),
         Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
     Ok(PrimResult::Return(small(count as i64)))
+}
+
+/// `RuntimeDiagnostics class >> isAscii: anObject` (§31 diagnostics; ADR-021 E.4 b): whether
+/// anObject is a byte value of the ASCII kind (`variableByteAscii`) — a String, Symbol or
+/// ByteArray whose bytes completion found all ASCII, so that `String >> at:` and `size` answer
+/// it in O(1). `false` for anything else, a value with other bytes or one completed before the
+/// kind existed included. An implementation observation for tests and the bootstrap fixpoint
+/// (which compares the kinds of the two compilers' literals); equality, hashing and reflection
+/// never read the kind.
+pub fn value_is_ascii(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let value = call.arg(process, 0);
+    Ok(PrimResult::Return(interp.boolean(heap.is_ascii(value))))
 }
 
 /// `String >> asSymbol`.
@@ -516,7 +548,7 @@ pub fn string_builder_next_put_all<M: Mode>(
         Ok(b) => b,
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
-    let chars = char_count(&bytes) as i64;
+    let chars = char_count(&bytes, heap.is_ascii(text)) as i64;
     if let Some(r) = append_to_builder::<M>(interp, heap, process, call, &bytes, chars)? {
         return Ok(r);
     }
@@ -584,12 +616,12 @@ mod tests {
                 expected,
                 "{bytes:?}"
             );
-            assert_eq!(char_count(&bytes), expected.len(), "{bytes:?}");
+            assert_eq!(char_count(&bytes, false), expected.len(), "{bytes:?}");
             for (i, c) in expected.iter().enumerate() {
-                assert_eq!(char_at(&bytes, i), Some(*c), "{bytes:?} at {i}");
+                assert_eq!(char_at(&bytes, i, false), Some(*c), "{bytes:?} at {i}");
             }
-            assert_eq!(char_at(&bytes, expected.len()), None, "{bytes:?}");
-            assert_eq!(char_at(&bytes, usize::MAX), None, "{bytes:?}");
+            assert_eq!(char_at(&bytes, expected.len(), false), None, "{bytes:?}");
+            assert_eq!(char_at(&bytes, usize::MAX, false), None, "{bytes:?}");
         }
     }
 
@@ -598,10 +630,34 @@ mod tests {
         // The bytes after an ASCII index are not looked at: invalid UTF-8 there does not change
         // what `at:` answers before it, and the count of an ASCII string is its length.
         let mut bytes = b"abc".repeat(10_000);
-        assert_eq!(char_count(&bytes), 30_000);
+        assert_eq!(char_count(&bytes, false), 30_000);
         bytes.push(0xFF);
-        assert_eq!(char_at(&bytes, 29_999), Some('c'));
-        assert_eq!(char_at(&bytes, 30_000), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(char_count(&bytes), 30_001);
+        assert_eq!(char_at(&bytes, 29_999, false), Some('c'));
+        assert_eq!(
+            char_at(&bytes, 30_000, false),
+            Some(char::REPLACEMENT_CHARACTER)
+        );
+        assert_eq!(char_count(&bytes, false), 30_001);
+    }
+
+    #[test]
+    fn a_value_of_the_ascii_kind_answers_what_the_decoding_answers() {
+        // ADR-021 E.4 b: the kind's O(1) path and the word-at-a-time path agree on every byte
+        // string the kind is set on — completion sets it only when every byte is below 0x80.
+        let mut long = b"keptmissed".repeat(1638);
+        long.extend_from_slice(b"\x00\x7F end");
+        for bytes in [Vec::new(), b"a".to_vec(), b"one two\r3".to_vec(), long] {
+            assert!(bytes.is_ascii());
+            assert_eq!(char_count(&bytes, true), char_count(&bytes, false));
+            for i in 0..bytes.len() {
+                assert_eq!(
+                    char_at(&bytes, i, true),
+                    char_at(&bytes, i, false),
+                    "at {i}"
+                );
+            }
+            assert_eq!(char_at(&bytes, bytes.len(), true), None);
+            assert_eq!(char_at(&bytes, usize::MAX, true), None);
+        }
     }
 }
