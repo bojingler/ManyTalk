@@ -2896,6 +2896,304 @@ size): within the loop's noise. The in-process `acceptor` and `heap` rows over t
 bench's own environment: "Speculative bookkeeping" (a stack offset's threefold family extension at
 one size, believed for no build).
 
+## ManyTalk 0.1: the §34.4 baseline, re-checked on the release tree (9b2c121)
+
+ADR-021 E.3, E.6 and J.1 step 5, slice WS-P1.4 (K's round 3): the release candidate's baseline (the
+section above, slice P1.3's) re-checked on the release tree of ManyTalk 0.1, main 9b2c121. Two
+fixes merged after the candidate, so `tools/baseline_check.py` answered "re-measure" for the section
+above, rightly: it names a tree that is no longer the release's. By the integrator's decision this
+is **a targeted re-check, not a full re-measure**: what the two fixes can move is measured again on
+the release tree, the candidate beside it where a row compares, and every other row is carried over
+from the candidate's section, row by row with the reason. This is the section the release gate's
+step 5 reads. **Nothing here decides**: E.4's decisions, D38's check and the horizon's publication
+stand as the candidate's section records them.
+
+**Commit:** `9b2c121` (the release tree of ManyTalk 0.1)
+
+**The tree, and what changed since 554287f.** Main 9b2c121 is the candidate with slice WS-K8
+(fb78a03) and slice WS-K9 (9b2c121) merged, beside documents (P1.3's section, the CHANGELOG's 0.1.0
+cut). No `*.rs` or `Cargo.*` file changed, so the release binaries are the candidate's code: the
+release tree's `manytalk`, a release build of a `git archive` of 9b2c121 in a target directory of
+its own, is **byte-identical** to the candidate's (5 618 640 bytes, SHA-256 `d859a574…`), and so is
+its measuring build (`--features barrier-stats`); the bench binaries differ from the candidate's
+only in the source path they embed (`CARGO_MANIFEST_DIR`, of equal length) and in the Mach-O UUID
+and ad-hoc signature that follow from it. What changed is the image and what runs on it:
+
+- **WS-K8**: one assertion of one test, `corpus/Kernel-Tests/PackageManagerTest.class.st`
+  (`Smalltalk allClasses count:` → `IdentityObject subclasses count:`), which the suite and the
+  stage-6 soak's selection run — and with them `sched_costs`' `horizon` and `gc_costs`' `soak`,
+  which compose that selection, and E.4 (a)'s counts over the suite and the soak's seeds;
+- **WS-K9**: the browser's panes, `web/mt-browser.js` and `web/style.css`, and the embedded assets
+  regenerated into `corpus/Web-Assets/WebAssets.class.st`: the image grows by 21 152 bytes, all of
+  it heap (11 353 872 → 11 375 024 bytes; still 547 classes, 6 322 methods, 37 732 completed byte
+  values, 35 424 of the ASCII kind), which every collection copies and the suite's `HttpServerTest`
+  serves and compares.
+
+**What is measured again** (the brief's items, and one more):
+
+1. **The three checks** (E.3, D38): `family_costs --runs 3 --only scaling`, the rows the gate's
+   `--with-benches` reruns, on the release tree; the target row and the two ratified rows as medians
+   of 5 through `manytalk run --workers 15`, the release tree and the candidate alternating run by
+   run (A11.4's and P1.3's form).
+2. **The soak's composition**, of which K8's test is part: `sched_costs --runs 5 --only horizon`
+   (the soak's tags per seed) on the release tree, the soak's own wall time over 100 parallel seeds
+   with the stage-6 gate's filters on the release tree and on the candidate (the horizon's
+   denominator), and `gc_costs --runs 1 --only soak` (the pauses' share of the soak's tests) on
+   both.
+3. **The image's size**: `gc_costs --runs 5 --only heap,roots` on the release tree and on the
+   candidate, alternating invocation by invocation.
+4. **E.4 (a)'s counts over the workloads that run the changes** — the suite under each executor and
+   the soak's selection over seeds 1..20 —, which the slice's brief would have carried over: the
+   measuring build over the release tree's image, between holds (counts do not depend on the
+   machine's load).
+
+**Method** (E.2, as the candidate's section ran it): the measuring lock taken first — no other agent
+ran — and then held for a quiet reading, total CPU (user + sys) of the second sample of `top -l 2 -n
+0 -s 2` below 5 %, at most 25 minutes' wait and 60 minutes a hold, ten minutes between holds, every
+command from a quiet reading of its own (P1.3's `hold2.sh`); every section brackets itself with
+readings and is marked at 5 % or more, and no table takes a row from a marked run — the marked runs
+were repeated, as the holds' table says —; medians as the candidate's section took them. The builds:
+**the release tree** (`rel`), a release build of a `git archive` of 9b2c121 in a target directory of
+its own with its bench binaries, over the image it built from its own corpus; and **the candidate**
+(`cand`) beside it where a row compares, P1.3's own binaries and image (its scratch tree identical
+to a fresh `git archive` of 554287f), the two builds' paths of equal length. Where both run they
+alternate: run by run in the checks, invocation by invocation in `gc_costs`' `heap` and `roots`, and
+the soak's wall time in the order release tree, candidate, candidate, release tree over two holds.
+The benches are each tree's own bench binaries, run directly with `--manytalk` and `--image`; their
+in-process sections boot their own tree's corpus.
+
+**The machine** (E.6): the candidate's section's — Apple M4 Max, 16 cores (12 performance, 4
+efficiency), 128 GB; macOS 27.2 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)`
+and `cargo 1.99.1 (5f94df478 2026-08-27)`; the release profile `Cargo.toml` writes (`opt-level = 3,
+lto = false, codegen-units = 16, debug = false`). Measured on 2026-10-28 from 10:48 to 12:38; the
+owner's monitors (`powermetrics`, iStat Menus) and macOS's daemons ran throughout, and macOS's media
+analysis (`mediaanalysisd`, about three cores) came back about every 25 minutes from 11:11 on. Each
+hold's quiet reading and its commands' readings — the benches' and the checks' own sections', the
+hold's for the soak's wall time —; **bold** marks 5 % or more:
+
+| hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
+|---|---|---|---|---|
+| 1 | 10:48:40–11:16:34 | 10:48:45, 3.9 % | the checks 3.9 / 4.1, 3.3 / 3.5, 3.2 / 3.4; `family_costs --runs 3 --only scaling` 3.4 / **5.2**; `sched_costs --only horizon` 3.1 / 3.2 (the hold's reading after the command 7.8 %); the soak's wall time, the release tree 4.5 / 2.5, the candidate 2.6 / 3.1; `gc_costs --only soak`, the release tree 2.7 / **23.6** (`mediaanalysisd` from 11:11); then no quiet reading within 5 minutes, the candidate's `soak` left for Hold 2 | `scaling` (Holds 2 to 4), the release tree's `soak` (Hold 2) |
+| 2 | 11:26:41–11:55:12 | 11:26:43, 3.6 % | `scaling` **6.2** / 3.4; `gc_costs --only soak`, the release tree 2.9 / 3.6, the candidate 3.5 / **25.6**; the soak's wall time, the candidate 4.1 / 3.8, the release tree 2.8 / 3.5; `gc_costs --only heap,roots` (`heap`; `roots`), the release tree 2.9 / **6.4**; 3.9 / 2.7, the candidate **5.3** / 3.1; **5.4** / 2.9, the release tree 2.6 / 3.0; 3.3 / 3.2, the candidate **6.7** / **28.7**; **26.3** / 4.0 | `scaling`, the candidate's `soak`, `heap` and `roots` (Hold 3) |
+| 3 | 12:05:16–12:20:23 | 12:05:19, 3.4 % | `scaling` 3.3 / **22.4**; the candidate's `soak` **5.8** / **24.1**; `heap,roots`, the candidate **6.7** / 3.4; **13.5** / **5.7**, the release tree 4.0 / **10.7**; 3.8 / 3.0, the candidate 4.1 / 3.2; 3.2 / 3.3 | `scaling`, the candidate's `soak` (Hold 4) |
+| 4 | 12:30:25–12:37:53 | 12:30:28, 3.1 % | `scaling` 4.1 / 3.1; the candidate's `soak` 3.9 / **24.8** | the candidate's `soak` not again: its section's quiet run stands for it |
+
+Between Holds 1 and 2, with the lock free, the measuring build's counts (E.4 a; counts do not depend
+on the machine's load): 11:16–11:18.
+
+### The categories on the release tree
+
+One line per category of E.1 (§34.4's nine): the value re-checked on the release tree, or the
+candidate's value carried over from the section above with the reason it carries over. Every
+program a row carries over runs the candidate's code — the same `manytalk`, byte for byte, the same
+bench code — over doits and fixtures that load neither K8's test nor K9's assets; the image they run
+on differs from the candidate's by 21 152 bytes of asset strings, which the re-checked collector
+rows below price.
+
+| §34.4 category | program | on the release tree 9b2c121 | why it is re-checked or carried over |
+|---|---|---|---|
+| explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | **re-checked**: G.5's 10 µs bodies **10.26×** on 15 workers, 0.45 µs an invocation on one (1 µs bodies; `scaling`); carried over from the release candidate's section (554287f): a future 3.2 µs on one worker; 10 µs futures 2.18× on 15 workers; a request 3.1 µs, a scope of one fork 5.1 µs | G.5's rows are the release gate's (J.1 step 5), so they are the release tree's; the futures demo and the round trips are `sched_costs` doits over the kernel's future, task, actor and scope classes, untouched by K8 and K9 |
+| context establishment | `sched_costs --only contexts` | carried over from the release candidate's section (554287f): `childCreate` 1.45 µs, a future 1.65; `futureUnder: #(a1)` 25 µs, of it the plan 20; a fork under a read-only borrow 44 µs, of it the plan 32 | doits over the kernel's plan and child classes, which the two changes leave alone |
+| ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | **re-counted**: collisions at most 0.000 83 % of the probes (the soak's 20 seeds), all misses at most 0.43 %; carried over from the release candidate's section (554287f): `Plain` 12.8 % below e4b4bfb (2 978 against 3 414 ms); an owned read 274 ns a loop iteration | E.4 (a)'s workloads, the suite and the soak's selection, run both changes, so they were counted again (counts do not depend on the machine's load); C.1's loop and the owned loops are `tx_costs` doits over the kernel's integer and array classes |
+| transaction tracking | `tx_costs`, `tm_costs` | carried over from the release candidate's section (554287f): an empty transaction 0.84 µs; an owned write in an attempt +13.5 ns; a transactional read 13.1 ns a binding, 11.4 a stripe (an ordinary one 5.5 each) | `tx_costs`' doits and in-process retry, `tm_costs` on the heap's own cells and the kernel's fixture classes: none loads K8's test or K9's assets |
+| speculative bookkeeping | `family_costs` | carried over from the release candidate's section (554287f): a layer 0.76 µs over the block; a member 0.81 µs (window 16, one worker); an establishment 12.3 ns and 6.2 per read-set entry; a relabel 26–40 ns | `family_costs`' image-level sections are doits over the kernel's collection and transaction classes, its in-process sections the bench's own records; G.5's bodies inside one transaction are re-checked with the checks (below) |
+| conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | carried over from the release candidate's section (554287f): a retry 0.12 µs + 2.3 ns per undo entry; 0.359 aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 85.8 µs (256 redo entries) | `commit_clock` drives the TM alone, without an image; the retry and the families' recovery rows are doits and in-process records that load neither change |
+| fallback progress | — | not applicable: Level 0 disabled (A.2) | the release tree's statement says so, as the candidate's did |
+| result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | carried over from the release candidate's section (554287f): a failure across a transaction's boundary 14.1 µs; a future's result 1.8 µs a round trip, its typed failure 6.5 µs more, a transfer claim 12.2 µs more | doits over the kernel's exception, outcome and transfer classes, which the two changes leave alone |
+| garbage collection | `gc_costs` | **re-checked**: 0.31–0.34 ms of pause per MB live (1 GB: 352 ms on one worker), the candidate's beside it within 1.5 %; 10 000 live obligations 0.2–2.5 ms; peak-following roots ≤ 1.6 µs (0.05 %); 10.7 % of the soak's tests (the candidate's section 10.5 %); carried over from the release candidate's section (554287f): G.5's run collects once, its pause 4.8 % of the 10 µs operation on 15 workers; allocating callbacks 10.7 % of theirs | the image's 21 152 more bytes, which every collection copies, and the soak's selection, which runs K8's test: `heap`, `roots` and `soak` measured again; `rate`, `serial` and `burst` are G.5's doits, which load neither change, their pauses longer by 0.007 ms at the rate `heap` measures |
+
+### The checks on the release tree (E.3; J.1 step 5)
+
+ADR-018 G.5's program — K bodies of L iterations, `parallelCollect:` callbacks, the inline loop and
+the operation timed in one process — on 15 workers, the window 16 the default inside a transaction,
+as the candidate's section measured it. Two programs: `family_costs --runs 3 --only scaling` on the
+release tree (Hold 4, 12:30, 4.1 % before, 3.1 % after; Holds 1 to 3's runs, each marked at one of
+its readings — 5.2 % closing, 6.2 % opening, 22.4 % closing —, are left out), and the doit of that
+section through `manytalk run --workers 15`, the release tree and the candidate alternating run by
+run, one warm-up each and medians of 5 (Hold 1, 10:48, every row quiet: 3.9 / 4.1, 3.3 / 3.5, 3.2
+/ 3.4 %). The `measured` column is the release tree's: the ratified rows' `scaling` figure and the
+target row's medians of 5.
+
+| check | measured | criterion | `scaling` on the release tree, medians of 3 | medians of 5: the release tree | the candidate beside it | the candidate's section: `scaling` / medians of 5 |
+|---|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.26×** | at least 8× | 10.26× (975 / 95 ms) | 10.25× (984 / 96 ms) | 9.96× (966 / 97 ms) | 10.17× / 10.09× |
+| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **8.81×** | at least 7× | 8.81× (978 / 111 ms) | 8.66× (953 / 110 ms) | 8.74× (961 / 110 ms) | 8.79× / 8.75× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, 8× by D37 question 3) | **5.72×** (window 16; 0.89× under window 0) | at least 5× | 5.56× (957 / 172 ms) | 5.72× (956 / 167 ms) | 5.68× (971 / 171 ms) | 5.70× / 5.68× |
+
+**All three checks hold on the release tree**, with the margins the candidate's section found: the
+ratified rows 10.26× against 8× and 8.81× against 7× (the candidate's section 10.17× and 8.79×),
+D38's row 5.72× against 5× (5.68×). In the runs alternating with the candidate, the release tree
+reads every row within the candidate's run-by-run spread — D38's row 5.59–5.85× against 5.08–5.78×
+—: the same binary over two images, the release tree's larger by asset strings G.5's doit never
+reads. Over the four `scaling` runs, the marked ones included, the three rows read 9.93–10.26×,
+8.52–8.81× and 5.56–5.76×, so D38's row stood 0.56 to 0.76 over its check in five readings. An
+invocation on one worker costs 0.45 µs over 1 µs bodies (the candidate's section 0.41); over 10 µs
+bodies the figure is the difference of two one-second loops in one process, 0.73 µs in the quiet
+run and 0.17 to 0.54 in the marked ones (the candidate's section 0.36).
+
+### The soak's composition and the tag budget's horizon (E.4 h)
+
+**The soak's tags** (`sched_costs --runs 5 --only horizon`, the release tree, Hold 1, 10:54, 3.1 %
+before, 3.2 % after; the budget read around the operation; medians of 5, the workloads alternating
+run by run; the candidate's section's in parentheses):
+
+| workload | workers | operation, ms | tags issued | tags per second | horizon, hours |
+|---|---:|---:|---:|---:|---:|
+| G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) | 1 | 1 012 (983) | 0 | 0 | — |
+| | 15 | 100 (98) | 0 | 0 | — |
+| the same, each callback allocating one small object (E.4 f) | 1 | 1 111 (1 097) | 100 000 | 90 009 (91 158) | 13.3 (13.1) |
+| | 15 | 112 (107) | 100 000 | 892 857 (934 579) | **1.3** (1.3) |
+| ADR-011's futures demo, 10 µs bodies (100 000 futures in batches of 10 000) | 1 | 1 278 (1 322) | 0 | 0 | — |
+| | 15 | 455 (452) | 0 | 0 | — |
+
+These rows load neither change and read as the candidate's: allocating callbacks exhaust a lineage
+in 1.3 hours on 15 workers and 13.3 on one. The stage-6 soak's selection, composed as the
+candidate's section composed it (the 40 filters of `scripts/stage6-gate.sh`, 111 test classes, a
+`manytalk run --workers 15` per class, every test a `Task`, three passes), issues **8 432 tags per
+pass**, that is per seed (the candidate 8 431), 6 399 retired by the class's last reading: K8's
+check issues no tag, as its notes measured. `TaskSchedulingTest`'s second pass again waited on a
+checkpoint its first arrived at; it had not reached `run`'s step budget after 120 s, where the
+candidate's ended there, and the slice's scratch watcher stopped it by its exact pid: its 9 tests
+not counted, as in every pass since pass 1.
+
+**The soak's own wall time** (`manytalk test --parallel --seeds 1..100` with the gate's filters,
+each run from a quiet reading of its own; 931 tests in every run, 887 passing and the plain build's
+44 injection tests skipped):
+
+| hold, order | the release tree: s (a seed) | the candidate: s (a seed) | readings before / after, % |
+|---|---:|---:|---|
+| Hold 1, 11:01 and 11:04: the release tree, then the candidate | 194.6 (1.946) | 235.5 (2.355) | 4.5 / 2.5; 2.6 / 3.1 |
+| Hold 2, 11:38 and 11:42: the candidate, then the release tree | 195.5 (1.955) | 238.2 (2.382) | 4.1 / 3.8; 2.8 / 3.5 |
+
+**K8 runs the soak 17.6 % faster**: 1.95 s a seed on the release tree against 2.37 on the candidate
+beside it (the candidate's section 2.36). The class-definition test's check sorted every class the
+session had linked, at every seed — some 2 900 more classes by the 100th seed of this selection
+(K8's notes, item 6) —, and now counts `IdentityObject`'s subclasses. At 8 432 tags a seed, 1.95 s a
+seed is 4 320 tags a second: **a horizon of 276 hours, eleven and a half days of soaking** (the
+candidate's section: 334 hours, two weeks). The soak spends its tags faster, not more of them: the
+gate's 1 000 seeds still spend 8.4 million, 0.2 % of the budget.
+
+**A browser session** is pass 1's (the candidate's section says why): 2.2 tags a second, decades.
+
+**The known limits' sentence** (the statement's in `docs/conformance.md`, the CHANGELOG's 0.1.0
+section), the release tree's: *an image lineage issues at most 2³² − 3 region tags and reissues none
+before M8 (D37, question 10); every child process that allocates spends one, so parallel callbacks
+that each allocate exhaust a lineage in about an hour and a quarter on 15 workers (thirteen hours on
+one), while compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed
+(eleven and a half days of soaking) and a browser session about 130 a minute (decades).* Only the
+soak's figure moved: two weeks on the candidate.
+
+### The collector on the release tree's image (`gc_costs --only heap,roots,soak`)
+
+**Pauses over live heaps** (`heap`: a graph of 144-byte objects held by the invoker, one collection
+forced to settle it, then R forced and timed; medians of 5, the worker counts alternating; ms per
+forced collection, the doit's wall time): the release tree's quiet run (Hold 2, 11:51, 2.6 % before,
+3.0 % after) and the candidate's (Hold 3, 12:18, 4.1 / 3.2 %) of the seven invocations the two
+trees made alternating — the other five each marked at one reading, every one of their rows within
+1.5 % of its tree's quiet run —; the candidate's section's in parentheses.
+
+| graph | objects | the release tree: 1 / 4 / 15 workers, ms | the candidate: 1 / 4 / 15 workers, ms | live after, MB | ms per MB live | roots visited, 1 / 4 / 15 workers |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 MB | 73 000 | 6.60 / 6.75 / 6.85 | 6.70 / 6.70 / 6.90 (6.65 / 6.60 / 6.85) | 21.5 | 0.31–0.32 | 2 344 / 2 446 / 2 820 |
+| 100 MB | 729 000 | 38.4 / 38.9 / 39.3 | 38.4 / 39.0 / 39.4 (38.2 / 38.9 / 39.1) | 117.0 | 0.33–0.34 | |
+| 1 GB | 7 282 000 | 351.8 / 361.0 / 363.4 | 351.6 / 360.4 / 364.0 (349.0 / 359.8 / 361.2) | 1 067.5 | 0.33–0.34 | |
+
+The release tree's pauses are the candidate's: every row within 1.5 % of the candidate's beside it
+and within 2.3 % of the candidate's section, 0.31 to 0.34 ms of pause per MB live on both, the same
+live heaps after the collections and the same roots visited. The image's 21 152 more bytes are 0.007
+ms of a pause at that rate, below the rows' noise.
+
+**Pauses against the root set** (`roots`, in-process on each tree's booted image under the reference
+executor, each kind grown to a burst's peak and released; pauses the mean of 5 forced collections):
+the release tree's quiet run (Hold 2, 11:52, 3.3 / 3.2 %) and the candidate's (Hold 3, 12:20, 3.2 /
+3.3 %):
+
+| kind (records at the peak) | pause at the base / the peak / after the release, ms: the release tree | the candidate | ms per 10⁴ roots: the release tree / the candidate | the traces after the release beyond the base, µs: the release tree / the candidate |
+|---|---:|---:|---:|---:|
+| children, futures parked on a gate (10 000) | 3.41 / 5.24 / 3.52 | 3.27 / 5.21 / 3.41 | 0.09 / 0.09 | 0.2 / 0.4 |
+| endpoints, pending `TransferReceiver`s (10 000) | 3.28 / 3.57 / 3.28 | 3.21 / 3.46 / 3.16 | 0.10 / 0.08 | 0.3 / 0.3 |
+| leases and grants, forks under a read-only borrow (10 000) | 3.31 / 5.80 / 3.24 | 3.22 / 5.76 / 3.22 | 0.11 / 0.12 | 0.5 / 0.5 |
+| actors, idle, then closed (4 000) | 3.28 / 3.47 / 3.32 | 3.21 / 3.40 / 3.19 | 0.08 / 0.08 | 1.6 / 1.5 |
+| regions, explicit `OwnedRegion`s (10 000) | 3.31 / 3.87 / 3.26 | 3.31 / 3.84 / 3.19 | 0.56 / 0.53 | 0.7 / 0.7 |
+
+The base pause, a collection of the booted image's own heap, reads 3.28 to 3.41 ms on the release
+tree and 3.21 to 3.31 on the candidate in these two runs, 3.25–3.41 over the release tree's three
+runs and 3.21–3.46 over the candidate's four, marked ones included (the candidate's section
+3.25–3.36): the spread of one run against another, not the image's 21 KB. Live records cost what
+they cost on the candidate — 10 000 live obligations 0.2 to 2.5 ms of pause —, and **the roots that
+follow a peak** at most 1.6 µs after the release on both trees (the actor table's walk to its
+high-water mark), 0.05 % of a pause: E.4 (g)'s outcome stands.
+
+**The pauses' share of the stage-6 soak's selection** (`gc_costs --runs 1 --only soak`, one pass
+composed as the candidate's section composed it: the 40 filters, 111 test classes, one `manytalk run
+--workers 15` per class, every selected test once as a `Task`, `RuntimeDiagnostics collections` read
+around each class's tests; 925 tests, 87 not succeeding here, skips and the plain build's injection
+tests):
+
+| tree | run | the tests' time, s | collections | pauses, ms | pause per collection, ms | the pauses' share of the tests' time |
+|---|---|---:|---:|---:|---:|---:|
+| the release tree | Hold 2, 11:31 (2.9 / 3.6 %) | 5.89 | 192 | 632.3 | 3.29 | **10.73 %** |
+| the candidate | its section (P1.3's Hold 3, 06:13, 2.0 / 2.2 %) | 5.81 | 187 | 610.8 | 3.27 | 10.51 % |
+
+The release tree's tests pay 10.7 % of their time to the collector, the candidate's 10.5 % in its
+section. This slice's three runs of the candidate, each marked at its closing reading by macOS's
+media analysis (24–26 %), read 11.00, 10.62 and 10.35 % and are left out, as is the release tree's
+first run, marked the same way (10.77 %): the share does not move beyond a run's spread. K8's check
+costs this composition little — each class runs in a fresh session of some 580 linked classes,
+where the old check took 43 to 45 ms (K8's notes) —, unlike the soak itself, which runs each test's
+seeds one after another in one session.
+
+**Carried over** from the release candidate's section (554287f): `rate` (allocating callbacks 10.1
+times as fast on 15 workers as on one, one collection per 55 MB, 10.7 % of the operation on 15
+workers), `serial` (G.5's operation collects once, its pause 4.8 % of the 10 µs operation on 15
+workers) and `burst` (the members' 100 000 first chunks leave nothing beyond a pause's noise): G.5's
+doits, which load neither change, their collections copying the image's 21 152 more bytes — 0.007 ms
+of a pause of 3.3 to 4.9 ms at the rate `heap` measures, under 0.2 %.
+
+### E.4 (a)'s counts on the release tree's image
+
+The measuring build of the release tree (`cargo build --release --features barrier-stats -p
+manytalk` over 9b2c121's tree, in a target directory of its own: byte-identical to the candidate's,
+which the candidate's section counted with), its report (`MANYTALK_BARRIER_STATS`) over the two
+workloads that run the changes — the suite under each executor, where `PackageManagerTest` runs K8's
+check and `HttpServerTest` serves K9's assets and compares them byte by byte, and the stage-6 soak's
+selection over seeds 1..20 with the gate's 40 filters —, between Holds 1 and 2, 11:16–11:18, the
+lock free (counts do not depend on the machine's load); the candidate's section's counts in
+parentheses:
+
+| workload | accesses | decided by the tag | probes of the read and write sets | misses, % of the probes | first use | after a flush | **collisions** | third set: hits / refills | never cached | refused | flushes | **collision rate** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| the suite, reference executor (1606 tests) | 120 697 345 (120 574 011) | 20 963 035 | 99 734 310 | 47 395 (0.048 %) | 9 004 | 5 016 | **16** (16) | 30 167 / 846 | 2 231 | 115 | 19 955 | **0.000 016 %** |
+| the suite, parallel executor (15 workers) | 120 843 933 (120 719 694) | 21 133 047 | 99 710 886 | 27 189 (0.027 %) | 8 989 | 6 081 | **39** (26) | 8 883 / 850 | 2 232 | 115 | 22 272 | **0.000 039 %** |
+| the stage-6 soak's selection, seeds 1..20 (931 tests) | 131 108 505 (139 618 972) | 27 076 850 | 104 031 655 | 445 674 (0.428 %) | 116 919 | 64 909 | **865** (769) | 199 429 / 16 892 | 44 620 | 2 040 | 407 342 | **0.000 83 %** |
+
+No way forgot a tag (`forgotten` 0), so every collision is counted. The reference executor's count,
+the deterministic one, moved by the two changes alone: 123 334 more protected accesses of 120.6
+million (0.1 %: 150 482 more probes, 27 148 fewer decided by the tag), one more miss — a first use
+after a flush — and the same 16 collisions; the parallel executor's counts vary from run to run. The
+soak's 20 seeds made 8.5 million fewer accesses (6.1 %) — the sort K8's check no longer makes, which
+grew with the seeds — and **865 collisions in 104.0 million probes, 0.000 83 %** (the candidate's
+769, 0.000 70 %): six hundred times under E.4 (a)'s 0.5 %, so the placement stays as decided. The
+soak's other misses come to 0.43 % of its probes (0.41 %). G.5's three workloads run neither change,
+so their counts are the candidate's section's (4 misses in 100 145 probes, no collision), as P1.2's
+browser session is (no collision in 13.4 million probes).
+
+### What moved against the candidate, and what did not
+
+1. **The soak's time** (K8): its 100 seeds run 17.6 % faster, 1.95 s a seed against the candidate's
+   2.37 beside it, so **the horizon's soak figure falls from 334 to 276 hours**, from two weeks to
+   eleven and a half days of soaking, its tags per seed unchanged (8 432); the statement's known
+   limits take the release tree's sentence.
+2. **The soak's barrier counts** (K8): 6.1 % fewer protected accesses over its 20 seeds, collisions
+   0.000 83 % of the probes; E.4 (a)'s outcome unchanged.
+3. **Nothing else.** The three checks read as the candidate's beside them and as its section's; the
+   collector's pauses over live heaps and root sets are within 1.5 % of the candidate's beside them,
+   the image's 21 152 more bytes 0.007 ms a pause, below the noise; the soak's pauses' share is
+   within a run's spread of the candidate's; the horizon's other rows, the suite (1606 tests, 1562
+   passing and 44 skipped under each executor) and the reference executor's barrier counts, but for
+   the changes' own accesses, are the candidate's. The rows carried over stand as the candidate's
+   section measured them (the categories' table says why each carries over).
+
 ## Commands
 
 ```
@@ -3020,6 +3318,21 @@ CARGO_TARGET_DIR=<dir>/target-stats cargo build --release --features barrier-sta
 MANYTALK_BARRIER_STATS=<file> <dir>/target-stats/release/manytalk test --image <cand image> [--parallel]
 # the release gate's step 5 under the measuring lock
 MT_MEASURING_LOCK=<the lock file> python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md --with-benches
+# the baseline re-checked on the release tree (slice WS-P1.4): the release tree's binaries a release
+# build of a `git archive` of 9b2c121 in a target directory of its own (its `manytalk` and its
+# measuring build byte-identical to the candidate's), the candidate's binaries and image P1.3's own;
+# one group per hold, every command from a quiet reading of its own
+CARGO_TARGET_DIR=<dir>/target-9b2c121 cargo build --release -p manytalk --manifest-path <dir>/src-9b2c121/Cargo.toml
+CARGO_TARGET_DIR=<dir>/target-9b2c121 cargo bench -p mt-conformance --no-run --manifest-path <dir>/src-9b2c121/Cargo.toml
+<dir>/target-9b2c121/release/manytalk build <dir>/src-9b2c121/corpus -o <dir>/img-9b2c121.mtimage
+# the checks as P1.3 measured them, the release tree and the candidate alternating run by run
+<family_costs> --runs 3 --only scaling --manytalk <rel> --image <rel image>
+<sched_costs> --runs 5 --only horizon --manytalk <rel> --image <rel image>
+manytalk test --image <image> --parallel --seeds 1..100 <the soak's filters>   # rel, cand, cand, rel
+<gc_costs> --runs 1 --only soak | --runs 5 --only heap,roots --manytalk <m> --image <i>   # each tree's own bench binary, alternating
+CARGO_TARGET_DIR=<dir>/target-stats cargo build --release --features barrier-stats -p manytalk --manifest-path <dir>/src-9b2c121/Cargo.toml
+MANYTALK_BARRIER_STATS=<file> <dir>/target-stats/release/manytalk test --image <rel image> [--parallel] [--seeds 1..20 <the soak's filters>]
+python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
@@ -3148,3 +3461,13 @@ more had marked once the machine was quiet again.
   with one small object a callback, the fastest way a lineage spends tags that 0.1's programs
   have; the soak's is its own wall time over 100 seeds, which grows with the tests it selects (931
   here, 893 in pass 1); the browser session is pass 1's.
+- **The release tree's re-check** (slice WS-P1.4): the rows it carries over were measured on the
+  candidate's image; on the release tree's, what the boot places after the web assets lies 21 152
+  bytes further on — the kind of placement that moves an image-level loop by a point or so (E.2;
+  the corpus moves C.1's `Plain` loop) —, which the image-level rows measured again (the checks,
+  `scaling`, the collector's) did not show beyond their spread. The candidate's runs beside the
+  release tree's are P1.3's binary and image, the binaries byte-identical, so a difference between
+  them is the image's alone. macOS's media analysis (`mediaanalysisd`, about three cores) came back
+  about every 25 minutes from 11:11 on and, with other bursts, marked twelve runs; each kind of run
+  was repeated until it had a quiet one but the candidate's `soak` share, for which the candidate's
+  section's quiet run stands.

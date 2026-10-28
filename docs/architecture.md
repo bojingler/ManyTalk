@@ -1589,13 +1589,17 @@ the longest pause, the live words and the roots of the last collection for `coll
 `tagBudget` counts the tag space, and a lease record names its region in `RuntimeDiagnostics leases`
 (ADR-021 "Implementation notes of slice A11.1").
 
-*The §34.4 baseline, slice WS-P1.3 (2026-10-28):* ManyTalk 0.1's performance baseline (ADR-021 E) —
-every §34.4 category measured on the release candidate 554287f, the decisions of E.4 with their
-experiments, the release gate's three checks, the tag budget's horizon and the machine — is the
-section "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" of
-`crates/mt-conformance/benches/RESULTS.md` in the repository. The release gate's step 5
-(`tools/baseline_check.py`) reads it: the section names its commit, and a later change to code,
-corpus or web makes the step ask for a re-measure.
+*The §34.4 baseline, slices WS-P1.3 and WS-P1.4 (2026-10-28):* ManyTalk 0.1's performance baseline
+(ADR-021 E) — every §34.4 category measured on the release candidate 554287f, the decisions of E.4
+with their experiments, the release gate's three checks, the tag budget's horizon and the machine —
+is the section "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" of
+`crates/mt-conformance/benches/RESULTS.md` in the repository; the section after it, "ManyTalk 0.1:
+the §34.4 baseline, re-checked on the release tree (9b2c121)", measures again on the release tree
+what slices WS-K8 and WS-K9 could move — the checks, the soak's composition and the horizon, the
+collector over the larger image; the binaries are the candidate's byte for byte — and carries every
+other row over with its reason. The release gate's step 5 (`tools/baseline_check.py`) reads the
+last of them: the section names its commit, and a later change to code, corpus or web makes the
+step ask for a re-measure.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
