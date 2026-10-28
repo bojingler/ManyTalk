@@ -7812,3 +7812,130 @@ corpus` (6322 methods checked, every count 0), the matrix (307 requirements), `d
 links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
 the tools' 249 tests. The measuring lock was held once, 09:48:51 to 09:51:49, while nothing of the
 slice ran.
+
+## Implementation notes of slice P1.4 (the baseline re-checked on the release tree, 2026-10-28)
+
+Slice WS-P1.4 (K "WS-P1", round 3; E.3, E.6, E.4 a and h, J.1 step 5; D38) on main 9b2c121, the
+release tree of ManyTalk 0.1 — the release candidate 554287f with slices K8 and K9 merged, beside
+documents —, which did not move. It measures; it decides nothing and changes no code:
+`crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk 0.1: the §34.4 baseline,
+re-checked on the release tree (9b2c121)", whose `**Commit:**` line names the release tree; as the
+last section naming the baseline it is the one the release gate's step 5 reads
+(`tools/baseline_check.py`'s contract items 1 and 2). `docs/architecture.md` (§8) names both
+sections, the staged-conformance statement's known limits and the CHANGELOG's 0.1.0 section take
+the soak's new horizon, and the CHANGELOG's baseline item, the roadmap and the README record the
+re-check.
+
+**The reason.** After P1.3's section named the candidate, slices K8 (fb78a03: one assertion of
+`PackageManagerTest`, `Smalltalk allClasses count:` → `IdentityObject subclasses count:`) and K9
+(9b2c121: the browser's panes in `web/mt-browser.js` and `web/style.css`, the embedded assets
+regenerated into `corpus/Web-Assets/WebAssets.class.st`) merged, and `baseline_check.py` answered
+"re-measure" for four files under `corpus/` and `web/`. No `*.rs` or `Cargo.*` file changed: the
+release tree's `manytalk`, a release build of a `git archive` of 9b2c121 in a target directory of
+its own, is byte-identical to the candidate's (SHA-256 `d859a574…`), and so is its measuring build
+(`--features barrier-stats`); its bench binaries differ only in the source path they embed and in
+the Mach-O UUID and signature that follow from it. What changed is the image — 21 152 bytes more
+heap of asset strings, the same 547 classes and 6 322 methods — and what runs on it: the suite and
+the stage-6 soak's selection run K8's test, and the suite's `HttpServerTest` serves K9's assets.
+The integrator's decision: a targeted re-check, not a full re-measure.
+
+**What was re-measured**, in four holds of the measuring lock (10:48–11:16, 11:26–11:55,
+12:05–12:20 and 12:30–12:38), each taken first and held for a quiet reading, every command from a
+quiet reading of its own (P1.3's `hold2.sh`), ten minutes between them; the release tree beside
+P1.3's own candidate binaries and image wherever a row compares, the two alternating:
+
+1. the three checks: `family_costs --runs 3 --only scaling` on the release tree, and the checks'
+   doit through `manytalk run --workers 15` as medians of 5, the release tree and the candidate
+   alternating run by run;
+2. the soak's composition: `sched_costs --only horizon` (the soak's tags per seed), the soak's own
+   wall time over parallel seeds 1..100 on both trees (release tree, candidate, candidate, release
+   tree over two holds) and `gc_costs --only soak` on both;
+3. the image's size: `gc_costs --only heap,roots` on both trees, alternating invocation by
+   invocation;
+4. E.4 (a)'s counts over the suite under each executor and the soak's 20 seeds, on the release
+   tree's image (departure 2).
+
+**What carried over, and why** (RESULTS.md, "The categories on the release tree", row by row):
+every other row's program runs the candidate's code — the same `manytalk`, byte for byte, and the
+same bench code — over doits and fixtures that load neither K8's test nor K9's assets: the futures
+demo, the round trips, the establishments and the publications (`sched_costs`); C.1's `Plain` loop,
+the owned loops, the rollback and detection rows, the failures and the retry (`tx_costs`); the TM's
+costs on its own cells and the kernel's fixture classes (`tm_costs`); D.8's workload, without an
+image (`commit_clock`); the families' layers, members, reads, recovery, conflict, acceptor,
+witness, heap and parks (`family_costs`); the collector's `rate`, `serial` and `burst`, whose
+collections copy the 21 KB more, 0.007 ms of a pause at the rate `heap` measures; E.4's experiments
+(b), (c), (f) and F.4; G.5's three barrier workloads; and the browser session's tags, pass 1's.
+
+**The numbers.** The checks hold: G.5's 10 µs bodies outside a transaction **10.26×** on 15 workers
+(at least 8×) and Q.2's 100 µs bodies inside one transaction **8.81×** (at least 7×) in the quiet
+`scaling` run, D38's row **5.72×** in the medians of 5 (at least 5×; 5.56× in `scaling`), the
+candidate alternating beside the release tree at 9.96×, 8.74× and 5.68×. The soak issues 8 432 tags
+a seed (8 431 on the candidate) but runs **17.6 % faster** — 1.95 s a seed over 100 seeds against
+the candidate's 2.37 beside it: K8's check no longer sorts every linked class at every seed —, so
+**the horizon's soak figure falls from 334 to 276 hours**, from two weeks to eleven and a half days
+of soaking; allocating callbacks still exhaust a lineage in 1.3 hours on 15 workers (13.3 on one).
+The collector's pauses over live heaps are within 1.5 % of the candidate's beside them (0.31 to
+0.34 ms per MB live), the root set's within the runs' spread, the roots that follow a peak at most
+1.6 µs after the release (0.05 % of a pause), and the soak's pauses take 10.7 % of its tests' time
+(the candidate's section 10.5 %). E.4 (a): the reference suite's deterministic count gains the
+changes' own 0.1 % of accesses and keeps its 16 collisions; the soak's 20 seeds make 6.1 % fewer
+accesses, their collisions 0.000 83 % of the probes (0.000 70 % on the candidate), six hundred
+times under the rule's 0.5 %.
+
+**Departures**, decided conservatively:
+
+1. **The candidate's binaries and image are P1.3's own** (its scratch's `target-554287f` and
+   `img-554287f.mtimage`), not rebuilt: its source tree is identical to a fresh `git archive` of
+   554287f, and the release tree's binaries, built anew, are byte-identical to them (`manytalk`, the
+   measuring build) or identical but for the embedded path (the benches), so the candidate's runs
+   beside the release tree's are P1.3's binary over P1.3's image, and a difference between the two
+   is the image's.
+2. **E.4 (a)'s counts were counted again**, though the brief carried them over: its workloads, the
+   suite and the soak's selection, run both changes — K8's test, and `HttpServerTest` serving K9's
+   assets —, so "a program that does not load the changes" does not hold for them. They were counted
+   with the release tree's measuring build between Holds 1 and 2 (counts do not depend on load);
+   G.5's three workloads load neither change and keep P1.3's counts.
+3. **The soak's wall time and `gc_costs --only soak` ran on the candidate too**: K8's test is in
+   the soak, so the candidate beside the release tree in one session tells K8's effect from the
+   session's. The candidate read 2.355 and 2.382 s a seed (P1.3: 2.359), the release tree 1.946
+   and 1.955.
+4. **The candidate's `soak` share is its section's**: its three runs here were each marked at
+   their closing reading by macOS's media analysis (24–26 %) — 11.00, 10.62 and 10.35 % —, and the
+   candidate's section's quiet run (10.51 %) stands for it; the release tree's quiet run reads
+   10.73 %.
+5. **`scaling` ran four times** before both of a run's readings were under 5 % (marked at 5.2 %
+   closing, 6.2 % opening and 22.4 % closing); the marked runs read the three rows at
+   9.93–10.08×, 8.52–8.77× and 5.65–5.76×, the quiet one 10.26×, 8.81× and 5.56×.
+6. **`TaskSchedulingTest`'s stuck class** in the horizon's soak composition had not reached
+   `run`'s step budget after 120 s, where P1.3's had, and the slice's scratch watcher stopped it by
+   its exact pid: its 9 tests are not counted, as in every pass since pass 1.
+7. **The known limits' sentence** changes in its soak figure only — "(two weeks of soaking)"
+   becomes "(eleven and a half days of soaking)" — in the statement (`docs/conformance.md`) and the
+   CHANGELOG's 0.1.0 known limits; `docs/getting-started.md`'s list does not carry the soak, and
+   the README's pointer names the title the two sections share.
+8. **`--with-benches` was not run**: the brief asks for the check without it, and its bench,
+   `family_costs --runs 3 --only scaling`, ran four times here on the release tree's binary.
+
+**For the integrator:**
+
+- The section names 9b2c121: any change to `*.rs`, `Cargo.*`, `corpus/` or `web/` after it makes
+  step 5 answer "re-measure" again (documents only since: this branch).
+- The CHANGELOG's 0.1.0 section: the baseline item names the re-check and its checks (10.26×,
+  8.81×, 5.72×); the known limits' soak figure is the release tree's, eleven and a half days.
+- The release gate's step 5 with `--with-benches` on a quiet machine: D38's row read 5.56–5.76× in
+  five readings on the release tree, 0.56 to 0.76 over its check; macOS's media analysis came back
+  about every 25 minutes during this slice at about three cores, and a run it meets is worth a
+  repeat after a quiet reading before it is believed (P1.3's advice).
+- Nothing is left running: no lock file, no server, no process of the slice; the builds, logs and
+  scratch tools lie in the slice's scratch directory.
+
+**Verification** (on the branch, documents only over 9b2c121):
+`python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes (the section, its
+commit an ancestor of `HEAD` with nothing measured changed since, the nine categories, the three
+checks); `tools/docs_check.py` (104 links in 77 files, the owner's `docs/history.md` the one allowed
+failure, no line beginning with `>>`), `tools/spec_matrix.py --check` (307 requirements) and the
+tools' 249 tests (`python3 -B -m unittest discover -s tools/tests`) pass; `scripts/check.sh` was not
+run (documents only). The release tree's suite, run by its measuring build for E.4 (a)'s counts:
+1606 SUnit tests, 1562 passing and 44 skipped, under each executor; the soak's selection over
+parallel seeds 1..100 on the release binary, 931 tests, 887 passing and 44 skipped, in both of its
+runs.

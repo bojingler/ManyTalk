@@ -130,7 +130,9 @@ documents, its SHA-256 beside it.
     caches kept as they are; the two ratified numbers and D38's check of the owner's target row as
     the release gate's regression checks; every category measured again on the release candidate
     (WS-P1.3): G.5's 10 µs bodies 10.17× on 15 workers (at least 8×), 100 µs bodies inside one
-    transaction 8.79× (at least 7×), 10 µs bodies inside one transaction 5.68× (at least 5×).
+    transaction 8.79× (at least 7×), 10 µs bodies inside one transaction 5.68× (at least 5×); and
+    re-checked on the release tree (WS-P1.4), the candidate's binaries over an image with WS-K8's
+    test and WS-K9's assets, every other category carried over: 10.26×, 8.81× and 5.72×.
   - *Documentation and the release* (WS-H1): `scripts/package.sh` with the archive's smoke test;
     the image found next to the executable and through `$MANYTALK_IMAGE`; the README's quickstart
     as the clean-machine check's input; the release documentation.
@@ -250,10 +252,11 @@ documents, its SHA-256 beside it.
 - The tag budget: an image lineage issues at most 2³² − 3 region tags and reissues none in 0.1.
   Every child process that allocates spends one, so parallel callbacks that each allocate exhaust
   a lineage in about an hour and a quarter on 15 workers (thirteen hours on one), while
-  compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (two weeks of
-  soaking) and a browser session about 130 a minute (decades); a lineage whose tags are spent
-  refuses its next region creation with `ResourceExhausted` before any effect; the census and the
-  reissue are M8's (D37, question 10; measured on the release candidate, WS-P1.3).
+  compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (eleven and a
+  half days of soaking) and a browser session about 130 a minute (decades); a lineage whose tags
+  are spent refuses its next region creation with `ResourceExhausted` before any effect; the census
+  and the reissue are M8's (D37, question 10; measured on the release candidate, WS-P1.3, the
+  soak's figure on the release tree, WS-P1.4).
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
   to the sources (D37, question 9); a method installed by evaluating code in the workspace is never
   written, and a removal deletes no file.

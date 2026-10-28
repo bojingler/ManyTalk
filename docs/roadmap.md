@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3, WS-K8 and WS-K9 (2026-10-28) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3, WS-K8, WS-K9 and WS-P1.4 (2026-10-28) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1746,6 +1746,20 @@ Home, End and Enter move (the WAI-ARIA window splitter) —, the tool bar under 
 editor, the export's text and the workspace's text, each the one pane at its tool bar, fill their
 space without a grip. `tools/browser_check.py --edit` checks the divider's drag and keys, both
 panes' minimums and the fixed bars.
+
+Round 3, WS-P1.4 (2026-10-28): the §34.4 baseline re-checked on the release tree 9b2c121 (ADR-021
+E.3, J.1 step 5; `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1: the §34.4 baseline,
+re-checked on the release tree (9b2c121)", now the section the release gate's step 5 reads), after
+K8 and K9 had made `baseline_check.py` ask for a re-measure. A targeted re-check, by the
+integrator's decision: the release binaries are the candidate's byte for byte, so what the image's
+two changes can move — the checks, the soak's composition and the horizon, the collector over 21 KB
+more heap, E.4 (a)'s counts over the suite and the soak — was measured again, the candidate
+alternating beside the release tree, and every other row carried over with its reason. The three
+checks hold: 10.26×, 8.81× and, for D38's row, 5.72× against its 5×. K8's fix runs the stage-6 soak
+17.6 % faster (1.95 s a seed against the candidate's 2.37 beside it), so its tags come faster: its
+horizon is 276 hours, eleven and a half days of soaking instead of two weeks, and the statement's
+known limits say so. Nothing else moved beyond its spread. Documents only (the suite counts are
+main's: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor).
 
 ### After the first outcome
 
