@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27) and WS-P1.3 (2026-10-28) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27), WS-P1.3 and WS-K8 (2026-10-28) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1726,6 +1726,16 @@ candidate (collisions at most 0.000 70 % of the probes). The release gate's thre
 A11.5's faster allocating callbacks: 1.3 hours on 15 workers (1.9 in pass 1), the statement's known
 limits updated. Documents only (the suite counts are the candidate's: 1606 SUnit tests, 1562 passing
 and 44 skipped, under each executor).
+
+Round 3, WS-K8 (2026-10-28): the release gate's first 1000-seed soak stayed 74 minutes in
+`PackageManagerTest>>testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` (ADR-021's notes
+of slice K8). No turn was wedged: with the soak's classes reproduced, every seed passed, in about
+four seconds, because the test's check that one class bears the name sorted every linked class by
+name (`Smalltalk allClasses`), and a class removed or replaced stays linked (§28.6.6), some 29 000
+of them after the earlier tests' 1000 seeds. The check counts the name among `IdentityObject`'s
+subclasses, where both definitions put a class: 40 ms a seed at 28 000 classes, 3.8 s before. One
+assertion of one test changed; the runner's question — noticing a leftover that outlives its
+grace — answered with a recommendation, nothing built.
 
 ### After the first outcome
 

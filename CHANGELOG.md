@@ -203,6 +203,11 @@ documents, its SHA-256 beside it.
   subclass of `Object` (WS-K7).
 - The archive's README linked `spec/` and `CONTRIBUTING.md`, which the archive lacked: it ships
   both, and the release gate checks the archive's links (WS-K7; ADR-021 G.1).
+- The release gate's 1000-seed soak spent about four seconds a seed, over an hour in all, in
+  `PackageManagerTest>>testTwoProcessesClassDefinitionsNeverInterleaveInTheManager`: its check
+  that one class bears the name sorted every linked class by name (`Smalltalk allClasses`), some
+  29 000 after the earlier tests' seeds, since a removed or replaced class stays linked; it counts
+  the name among `IdentityObject`'s subclasses, 40 ms a seed there (WS-K8).
 
 ### Specification
 

@@ -420,7 +420,7 @@ PackageManagerTest >> testClassChangesArePublishedWithTheirKindsAndEpochs [
 
 { #category : #tests }
 PackageManagerTest >> testTwoProcessesClassDefinitionsNeverInterleaveInTheManager [
-	"ADR-021 C.1 for class definitions: process A's definition of a class is held inside the manager between the compile of its methods and its primDefine: (#packageManagerCompiled, the manager's first arrival) until the test's second definition of the same name has been accepted into the mailbox (#secondDefinitionAccepted). B's request waits for A's turn to end, so B finds the name bound and is refused, and exactly one class bears the name — where two plain processes that checked the name and then defined could both have bound it, the second silently replacing the first."
+	"ADR-021 C.1 for class definitions: process A's definition of a class is held inside the manager between the compile of its methods and its primDefine: (#packageManagerCompiled, the manager's first arrival) until the test's second definition of the same name has been accepted into the mailbox (#secondDefinitionAccepted). B's request waits for A's turn to end, so B finds the name bound and is refused, and exactly one class bears the name — where two plain processes that checked the name and then defined could both have bound it, the second silently replacing the first. The classes bearing the name are counted among IdentityObject's direct subclasses, where both headers put a class (primBind links and binds in one publication, and a replaced class stays linked, retired: §28.6.6), not in Smalltalk allClasses: that sorts by name every linked class, the retired and removed ones of the whole session among them, and in the release gate's 1000-seed soak the earlier tests had left some 29 000, so each seed took about 4 s (slice WS-K8)."
 	| package name script var changes var a var b var trace |
 	package := self scratchPackageNamed: 'PMInterleave'.
 	name := self freshName: 'PMInterleaved'.
@@ -441,7 +441,7 @@ PackageManagerTest >> testTwoProcessesClassDefinitionsNeverInterleaveInTheManage
 			trace := RuntimeDiagnostics checkpointTrace ] ].
 	self assert: #(#fromA) equals: ((Smalltalk at: name) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: 'A' equals: (Smalltalk at: name) comment.
-	self assert: 1 equals: (Smalltalk allClasses count: [ :each | each name == name ]).
+	self assert: 1 equals: (IdentityObject subclasses count: [ :each | each name == name ]).
 	self assert: #(#classDefined) equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (b value text includesSubstring: 'exists').
 	self assert: 1 equals: (self indicesOf: #packageManagerCompiled in: trace) size.
