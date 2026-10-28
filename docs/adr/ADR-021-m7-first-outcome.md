@@ -7422,3 +7422,128 @@ and the 236 of stage 5 passing, `family_model` at its full bound —; `cargo ben
 merged benches; `tools/browser_check.py`'s default leg, `--regions` and `--attempts` against a
 throw-away `manytalk serve --port 8799` each (DevTools 9345), each `ok` (`--regions` and
 `--attempts` complete), the server stopped by a `stop` line.
+
+## Implementation notes of slice P1.3 (the §34.4 baseline on the release candidate, 2026-10-28)
+
+Slice WS-P1.3 (K "WS-P1", round 3; E.1–E.6, E.4 h, J.1 step 5; D37 questions 3 and 10; D38) on main
+554287f, the release candidate — every slice of M7 merged —, which did not move. It measures; it
+decides nothing and changes no code: `crates/mt-conformance/benches/RESULTS.md` gains the section
+"ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)", whose `**Commit:**` line names the
+candidate (`tools/baseline_check.py`'s contract item 2); the README and `docs/architecture.md` (§8)
+point at it; the staged-conformance statement in `docs/conformance.md` carries the horizon's
+sentence as a known limit; the CHANGELOG has its entry under "Added", the roadmap its M7 progress.
+
+**The pass's conditions.** The machine of E.6 — the 16-core Apple M4 Max (12 performance, 4
+efficiency, 128 GB), macOS 27.2 (build 26B123), `rustc 1.99.1`, the release profile `Cargo.toml`
+writes (`opt-level = 3, lto = false, codegen-units = 16, debug = false`) —, no other agent running.
+Every binary a release build of a `git archive` of its commit in a target directory of its own, over
+the image it built from its own corpus: the candidate (547 classes, 6 322 methods, layout 9), and
+beside it where a comparison tells the code from the session main 32e8193 (P1.2's merge), b2dc524
+(D38's runtime, for the checks) and e4b4bfb (C.1's `Plain` reference), with the candidate's
+fault-injection build for the reserved failure; the benches the candidate's bench binaries, run
+directly. Four holds of the measuring lock (05:10–05:29, 05:39–05:58, 06:08–06:28, 06:38–06:42),
+each taken first and held for a quiet reading — found within seconds each time —, ten minutes
+between them, and the gate's own hold (06:52–06:57); from the third hold on every command waited for
+a quiet reading of its own. macOS's `corespotlightd` woke at about three cores during the second
+hold, and other bursts came and went: nine section runs were marked and repeated (the checks' first
+run and its 100 µs row, `tm_costs`' `ordinary`, `tx_costs`' `g5`, `reads`, `publication` and `parks`
+three times), and no table takes a row from a marked run.
+
+**What moved against pass 1 and P1.2** (RESULTS.md, "What moved against pass 1 and P1.2"), read
+through P1.2's tables of builds side by side: nothing new to this pass. `#[inline]` (P1.2) moved
+every image-level row — C.1's `Plain` loop from 9.4 % above e4b4bfb to 12.8 % below it, within 1.2 %
+of main 32e8193 alternating beside it; the loops 10–13 % faster, the TM's shared reads 3–4 ns
+cheaper and within 0.8 ns of P1.2's `#[inline]` build; establishments, publications and the round
+trips on one worker 10–28 % cheaper; an exported failure 14.1 µs (pass 1's +2–3 µs gone). Round 2's
+closed children (A11.2, A11.4) moved the family rows — a member 0.80 µs on one worker, the owner's
+target row 1.79× → 5.68× —; A11.3's ASCII kind the long strings' rows (the prefix check's share
+−5.9 %, 20.0 % on main 32e8193); A11.5's batch the allocating callbacks (95–99 % of compute-only
+callbacks' speed-up on 15 workers, 70 % on main 32e8193) and with them the horizon. The image grew
+by about 1 MB, so every collection copies about 0.3 ms more; the soak's tests run 14 % faster than
+on P1.2's tree and their pauses do not, 10.5 % of their time (8.9 %). Checked over environment sizes
+(Hold 4): G.5's 1 µs bodies inside a transaction, which A11.5 found 1.5–2.6 % slower on its builds
+(placement) and handed over, read main 32e8193's at every size on the candidate (450 against 451 ms
+on one worker, 311 against 313 on eight); pass 1's item 5, G.5's 10 µs bodies inside a transaction
+on one worker, +0.8 % against main 32e8193. The in-process `acceptor` rows ran three times slower (a
+family extension) at one of three sizes of the bench's own environment, as A11.5 found such rows
+moving with the bench binary's layout; they are read for their direction only.
+
+**The checks** (E.3, D38): G.5's 10 µs bodies outside a transaction **10.17×** on 15 workers (at
+least 8×), Q.2's 100 µs bodies inside one transaction **8.79×** (at least 7×) — `family_costs --runs
+3 --only scaling` —, and D38's check of the owner's target row, G.5's 10 µs bodies inside one
+transaction, **5.68×** — medians of 5 with the candidate, main 32e8193 and b2dc524 alternating run
+by run, as A11.4 measured it (Hold 2; 5.82× in Hold 1, 5.70× in `scaling`, 6.02× in the gate's
+rerun) — against at least 5×. The candidate's operation takes what D38's runtime's takes (166–167 ms
+against b2dc524's 169–172 in the same rounds, which read b2dc524 at 6.22–6.30×); its ratio is lower
+because `#[inline]` runs the inline loop it is divided by about 10 % faster.
+`tools/baseline_check.py` passes on the branch without `--with-benches` and with it under the lock
+(10.20×, 8.94×, 6.02×).
+
+**The horizon** (E.4 h): G.5's allocating callbacks run in 107 ms on 15 workers where pass 1 took
+158 (A11.5's batch), 935 000 tags a second: **a lineage lasts 1.3 hours of them** (pass 1 1.9), 13.1
+on one worker (15.6); the batches' reserve, 960 tags on 15 workers, is a millisecond of it. The
+stage-6 soak spends 8 431 tags a seed in 2.36 s (931 tests), 334 hours (282 in pass 1); a browser
+session is pass 1's, decades. The statement's known limits take this pass's sentence: *… exhaust a
+lineage in about an hour and a quarter on 15 workers (thirteen hours on one), … the stage-6 soak
+about 8 400 a seed (two weeks of soaking) and a browser session about 130 a minute (decades).*
+
+**Departures**, decided conservatively:
+
+1. **Reference builds beside the candidate**, each over its own image: a layout-8 binary cannot read
+   the candidate's ASCII kind, so main 32e8193 and b2dc524 run their own images, and a difference
+   between them and the candidate is the tree's — code and corpus — rather than the binary's alone;
+   rows that differ on code whose path is identical were measured over environment sizes.
+2. **The checks' `measured` column** takes the ratified rows from `family_costs --only scaling`
+   (medians of 3, the rows the gate reruns) and the target row from the medians of 5 of the session
+   whose three rows were all quiet (Hold 2), its other readings beside it; a checks script of the
+   slice's scratch (`manytalk run` alternating three builds, A11.4's form) brackets every row with
+   CPU readings as the benches do.
+3. **E.4 (a)'s counts were counted again** on the candidate's measuring build — the suite under each
+   executor, G.5's program and the soak's 20 seeds, not the browser session — between two holds
+   (counts do not depend on load): collisions at most 0.000 70 % of the probes (the soak's). P1.2's
+   table names its two suite rows the other way round (the reference executor's count is the
+   deterministic one, and the candidate's reference run counts exactly P1.2's "parallel" row's third
+   set, 30 167 hits and 846 refills); RESULTS.md says so in this pass's section and leaves P1.2's
+   table as recorded.
+4. **The browser session's tags are pass 1's**, not measured again: a session's tags are its
+   children's first allocations, one each, which neither A11.3 nor A11.5 changed in number, and its
+   horizon is decades.
+5. **The horizon's soak composition** keeps pass 1's form: `TaskSchedulingTest`'s second pass waits
+   on a checkpoint its first arrived at and ended at `manytalk run`'s step budget (a scratch watcher
+   that would have stopped it after 120 s was not needed), its 9 tests not counted.
+6. **`parks`** was run four times before both of a run's readings were under 5 %; the three marked
+   runs agree with the quiet one within 2 ms a row.
+7. **The in-process rows' environment**: `family_costs`' `acceptor` and `heap` sections were read at
+   three sizes of the bench's own environment (`P11_PAD`), the form pass 1 used for `tx_costs`,
+   since their code is the bench binary's.
+8. **The known limits' sentence** goes into the statement as a paragraph of its own after "Three
+   things the statement also says" — the statement had no known-limits list —, and the README's
+   pointer names the section and links the file (a link to the section's anchor would not fit a
+   line of 100 characters).
+
+**For the integrator:**
+
+- The section names 554287f: any change to `*.rs`, `Cargo.*`, `corpus/` or `web/` after it makes
+  step 5 answer "re-measure" (documents only since: this branch).
+- The CHANGELOG's 0.1.0 cut: the checks 10.17×, 8.79× and 5.68× (the gate's rerun 10.20×, 8.94×,
+  6.02×); **the horizon's sentence changed** — about an hour and a quarter on 15 workers, thirteen
+  hours on one, two weeks of soaking — where P1.1's entry says 1.9 hours and 282 hours (twelve
+  days), so the 0.1.0 section's known limits take this pass's sentence; `docs/getting-started.md`'s
+  "known limits of 0.1" list (H1's) does not carry the horizon.
+- The release gate's step 5 with `--with-benches` on a quiet machine: D38's row read 5.68–6.02× in
+  four readings over three holds here, 0.7–1.0 over its check; a burst of macOS's indexing during a
+  15-worker row reads it low (Hold 1's marked 100 µs row read 6.28× under one, under its 7×), so a
+  failing run there is worth a repeat after a quiet reading before it is believed.
+- Nothing is left running: no lock file, no server, no worktree process; the builds, logs and
+  scratch tools lie in the slice's scratch directory.
+
+**Verification** (on the branch, documents only over 554287f): `scripts/check.sh` green (851 s, all
+gates, 237 tool tests), and its document gates again on the final text (`tools/docs_check.py`,
+`tools/spec_matrix.py --check`, the tools' tests);
+`python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes (the section, its
+commit an ancestor of `HEAD` with nothing measured changed since, the nine categories, the three
+checks), and with `--with-benches` under the measuring lock (above); every table of the section
+names its commit, binaries, command and readings. The candidate's suite, run by its measuring build
+for E.4 (a)'s counts, is main's: 1606 SUnit tests, 1562 passing and 44 skipped, under each executor;
+the soak's selection over parallel seeds 1..100 on the candidate's release binary, 931 tests, 887
+passing and 44 skipped.
