@@ -7295,14 +7295,14 @@ ms; 382 against 383 at the other); `layers`, `reads` and `recovery` within −0.
   1.3–2.6 % slower (Hold 5: one worker, window 16 465 → 477 ms, window 0 463 → 469), over three
   environment sizes 461 → 473 (Hold 6) and 468 → 475, equal at one size (Hold 7; window 0 462 →
   469); the final 463 → 471 on one worker and 332 → 338 on eight (Hold 8, three sizes each): about
-  30–60 ns a member. The measuring build counts the barrier's work in this program alike on both builds under
-  either window — 124 cache probes, three refills and two flushes for 200 000 members —: no member
-  reaches the slow path whose lookups the slice changed; a member's establishment ends its lease
-  with one branch more (`end_default_shared`'s `None`), and a retirement batch asks an empty list
-  of batches. Three controls of 797d5c9 that differ from it only off this path read the row as far
-  from the base or farther (Hold 7: `prom` 478 and 476 ms under windows 16 and 0; `padd`, `prom`
-  with the two counters the batches share each on a 128-byte line of its own, 476 and 471; `noin`
-  472): placement, as P1.2 found for the in-attempt loops; recorded for P1.3.
+  30–60 ns a member. The measuring build counts the barrier's work in this program alike on both
+  builds under either window — 124 cache probes, three refills and two flushes for 200 000 members
+  —: no member reaches the slow path whose lookups the slice changed; a member's establishment ends
+  its lease with one branch more (`end_default_shared`'s `None`), and a retirement batch asks an
+  empty list of batches. Three controls of 797d5c9 that differ from it only off this path read the
+  row as far from the base or farther (Hold 7: `prom` 478 and 476 ms under windows 16 and 0;
+  `padd`, `prom` with the two counters the batches share each on a 128-byte line of its own, 476
+  and 471; `noin` 472): placement, as P1.2 found for the in-attempt loops; recorded for P1.3.
 - **The in-process `acceptor` and `heap` rows** time the TM's establishment and
   `Heap::commit_attempt` in the bench process — code the slice does not touch, the sections
   building no authority tables —, a relabel of about 30 ns between two clock reads: 797d5c9's
@@ -7402,4 +7402,22 @@ tests.
   row that moves on identical code is measured over environment sizes before it is believed, and
   a control that differs only off its path tells placement from cost — this slice's were.
 
-**Verification** {{VERIFY}}
+**Verification** (on the merged tree — main a5f179c, slice A11.3, merged at 72d02a9 — with the
+final's code, fb2a547's but for formatting and rustdoc, once): `scripts/check.sh` green (its first
+run stopped at `cargo doc` on two intra-doc links to the tables' crate-private batch functions,
+which name them as code now; again from the top on the final commit); **1606 SUnit tests, 1562
+passing and 44 skipped, under each executor** — main's 1605 (1561 and 44) and
+`testTagBudgetIssuesOneTagPerAllocatingCallback` — and all 1606 in the fault-injection build under
+both; under `--speculation-window 0` 1538 passing and 68 skipped under both (32e8193's 1532 and 68
+before A11.3's five and this slice's one); a fresh image of 547 classes and 6 322 methods;
+`mt-authority`'s, `mt-sched`'s and `mt-heap`'s tests (174, 44 and 52), `mt-heap`'s also under
+`MANYTALK_GC_STRESS=7`; in release `tx_families` (8, also under `MANYTALK_GC_STRESS=7`), `tx_rows`
+(4), `tx_stress` (26), `tx_grants` (18) and `shared_cells` (18); the transaction selection (289
+tests, 275 passing and 14 skipped) and the structured and ownership classes (236 tests, 202 passing
+and 34 skipped) over parallel seeds 1..100, and those classes under `MANYTALK_GC_STRESS=17` in a
+debug build under both executors (the parallel one with `--timeout 120`), all passing;
+`scripts/stage6-gate.sh --seeds 100 --dry-run` passed, every step — all 286 rows of stages 1 to 6
+and the 236 of stage 5 passing, `family_model` at its full bound —; `cargo bench --no-run` on the
+merged benches; `tools/browser_check.py`'s default leg, `--regions` and `--attempts` against a
+throw-away `manytalk serve --port 8799` each (DevTools 9345), each `ok` (`--regions` and
+`--attempts` complete), the server stopped by a `stop` line.
