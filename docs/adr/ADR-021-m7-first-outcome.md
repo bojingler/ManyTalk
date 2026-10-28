@@ -6893,7 +6893,7 @@ plain,g5` with two `--build`s, `family_costs --quick --only parks --parks-member
 prototypes passed the whole suite on their trees (1597 tests, 1553 passing, 44 skipped) before
 they were measured.
 
-## Implementation notes of slice A11.3 (the ASCII kind, 2026-10-27)
+## Implementation notes of slice A11.3 (the ASCII kind, 2026-10-27 to 28)
 
 Slice WS-A11.3 (K "WS-A11"; E.4 b, adopted by slice P1.2's rule; ADR-001, ADR-005, ADR-015 §5.1,
 ADR-016 §2 as the precedent) on main 32e8193. E.4 (b)'s remedy is built as E.4 (b) describes it —
@@ -6946,8 +6946,10 @@ against the rule's threshold.
 - **`sched_costs`' `strings`, a small addition**: `--build NAME=MANYTALK,IMAGE`, repeated, runs the
   section on several builds, the rows and the builds alternating run by run, with each build's
   share and a table against the first; each row's String's kind (`isAscii:`, `–` before the kind);
-  and a String ASCII but its last character at 16 K, `at:` and `size`, which never has the kind —
-  the prefix-check path the kind leaves unchanged. The timed loop is P1.2's.
+  a String ASCII but its last character at 16 K, `at:` and `size`, which never has the kind — the
+  prefix-check path the kind leaves unchanged —; and `--offsets N`, every row at N word offsets of
+  its String (a pad Array allocated first), the median over them, since where the bytes start
+  depends on each build's image. The timed loop is P1.2's.
 - **Tests** (Rust): `mt-core`'s `the_ascii_kind_reads_as_bytes_and_is_told_apart`,
   `only_a_byte_header_takes_the_ascii_kind` and
   `layout_version_9_adds_the_ascii_kind_and_moves_nothing`;
@@ -6971,8 +6973,9 @@ the image it built from its own corpus: **the base**, main 32e8193 (546 classes,
 layout 8); **the first build**, a207daf (kind 5); **the second build**, d2a0060 (kind 33; 547
 classes, 6 321 methods, layout 9). The measuring lock was shared with slice A11.5: Hold 1
 (23:35–23:41) and Hold 2 (00:08–00:26) each from a quiet reading (2.9 and 2.7 %), a third hold
-(00:43) given up when another slice's seed loops began during it, Hold 3 (00:55–01:18) with
-every section from a quiet reading of its own; every section brackets itself with readings, and a
+(00:43) given up when another slice's seed loops began during it, Hold 3 (00:55–01:18) and Hold 4
+(01:41–01:54, the sections marked before, again) with every section from a quiet reading of its
+own; every section brackets itself with readings, and a
 section marked at 5 % or more was repeated or is given as marked. `sched_costs` and `tx_costs`
 alternate their `--build`s run by run; `family_costs`, which has no `--build`, runs each build's own
 bench binary over its binary and image, the builds in turn section by section (`members` three times
@@ -7014,7 +7017,8 @@ for the kind's constant (`cmp` with 0x500 against `mov` and `cmp` with 0x2100), 
 loop of `<[u8]>::is_ascii` the same instructions as the base's, but the second build placed it
 across a 128-byte boundary (0x100134ffc), where the base's (0x100157a3c) and the first build's
 (0x1001357b0) lie within one; the scan then costs 69 ns a call instead of 46, and the first build
-measured the row at −0.4 % (Hold 1). The candidate's layout will be another; P1.3 reads it there.
+measured the row at −0.4 % (Hold 1, a section marked at its closing reading, 5.6 %). The
+candidate's layout will be another; P1.3 reads it there.
 
 **No loss elsewhere** (E.4's condition; the base against the second build, medians of 5, ms unless
 a row says otherwise):
@@ -7022,7 +7026,7 @@ a row says otherwise):
 | bench, section (hold) | rows | base | after | after against base |
 |---|---|---:|---:|---:|
 | `tx_costs`, `plain` (2) | C.1's dispatch-bound `Plain` loop, ms per million iterations | 2 998 | 2 994 | −0.1 % |
-| `tx_costs`, `g5` (2, 3; @@G5@@) | G.5's inline loop, one worker; the operation on 1 and 15 workers | 961; 1 007; 95 | 959; 1 002; 96 | −0.2; −0.5 %; one ms |
+| `tx_costs`, `g5` (4; marked in 2 and 3) | G.5's inline loop, one worker; the operation on 1 and 15 workers | 954; 1 024; 96 (9.96×) | 947; 993; 95 (10.03×) | −0.7; −3.0 %; one ms |
 | `tx_costs`, `rollback` (3) | the empty transaction; the owned first write, repeated write and read, outside and inside | 386; 945 / 980, 923 / 961, 820 / 851 | 384; 928 / 981, 916 / 952, 802 / 851 | −0.5; −1.8 to +0.1 % |
 | `tx_costs`, `detection` (2) | `SharedStorage`, `var` binding and stripe reads and writes, outside and inside | 400–746 / 443–761 | 402–735 / 441–759 | −1.5 to +0.8 % |
 | `tx_costs`, `failures` (2) | four exports at the abort boundary, µs a failure inside | 16.55–32.65 | 16.40–32.65 | −0.9 to 0.0 % |
@@ -7033,15 +7037,17 @@ a row says otherwise):
 | `family_costs`, `parks` (2) | 10 000 members, 1 and 15 workers, windows 0 and 16 | 601–1 392 | 599–1 391 | −1.3 to +0.1 % |
 | `family_costs`, `recovery` (3) | re-executions by redo entries and window; a doom and its retry | 232–3 417 | 231–3 425 | −2.5 to +0.6 % |
 | `family_costs`, `heap` (3; in-process) | a relabel in order and interleaved, by members relabelled, ns | 27.5–40.7 | 25.8–41.3 | −6.3 to +1.5 % |
-| `family_costs`, `acceptor`, `witness` (@@ACCW@@; in-process, tm level) | an establishment by contribution, the fold, an extension, the witness's entries, ns | @@ACCW-BASE@@ | @@ACCW-AFTER@@ | @@ACCW-CHANGE@@ |
-| `family_costs`, `scaling` (3, @@SCALING@@) | G.5's program on 1 to 15 workers, 1, 10 and 100 µs bodies, outside and inside, windows 0 and 16 (medians of 3) | 10 µs on 15: 9.80× out, 5.95× in; 100 µs in on 15: 8.75× | 9.85×, 5.91×; 8.64× | elapsed −4.0 to +2.6 % |
-| `family_costs`, `conflict` (3, @@CONFLICT@@) | full conflict, 1 to 15 workers, windows 0 and 16 | 582–991 | 568–987 | −2.6 to +1.1 % |
+| `family_costs`, `acceptor`, `witness` (4: three rounds a build, the medians of the unmarked; in-process, tm level) | an establishment by contribution, R_est's deduplication, the fold, an extension, the witness's entries, ns | 0.51–25 567.9 | 0.515–25 545.3 | rows of 100 ns or more −4.5 to +1.8 %; rows of 30 ns or less −14.5 to +9.3 % |
+| `family_costs`, `scaling` (4; the base's run marked in 3) | G.5's program on 1 to 15 workers, 1, 10 and 100 µs bodies, outside and inside, windows 0 and 16 (medians of 3) | 10 µs on 15: 10.04× out, 5.76× in; 100 µs in on 15: 8.92× | 9.88×, 5.73×; 8.91× | elapsed −3.8 to +3.2 % |
+| `family_costs`, `conflict` (4; the base's run marked in 3) | full conflict, 1 to 15 workers, windows 0 and 16 | 584–987 | 571–984 | −3.5 to −0.3 % |
 | `mt-values`' `completion_cost_benchmark` (3; in-process, two runs each) | a two-field value over immediates, over values; a 4 096-byte String, ns | 277.8, 281.4; 68.5, 67.4; 1 936, 1 918 | 274.4, 274.1; 66.3, 65.4; 1 936, 1 935 | −2.5, −3.0, +0.4 % |
 
 The extra pass over a byte value's bytes at its completion is within the noise of a 4 KB String's
-completion (the semantic hash's pass dominates). The ratified checks hold on the second build:
-G.5's 10 µs bodies 9.85× on 15 workers (at least 8×), Q.2's 100 µs bodies inside one transaction
-8.64× (at least 7×), and D38's 10 µs bodies inside one transaction 5.91× (at least 5×).
+completion (the semantic hash's pass dominates); the small in-process rows of the acceptor and the
+witness, code this slice does not touch, move by a few nanoseconds either way. The ratified checks
+hold on the second build (Hold 4): G.5's 10 µs bodies 9.88× on 15 workers (at least 8×; `tx_costs`'
+`g5` 10.03×), Q.2's 100 µs bodies inside one transaction 8.91× (at least 7×), and D38's 10 µs bodies
+inside one transaction 5.73× (at least 5×).
 
 **Departures from E.4 (b) and the brief, decided conservatively:**
 
@@ -7082,7 +7088,7 @@ G.5's 10 µs bodies 9.85× on 15 workers (at least 8×), Q.2's 100 µs bodies in
    corrupt) stays where headers come from outside the heap, the image loader's validation. On
    the three builds side by side (Hold 2, 00:13, the three alternating run by run), C.1's `Plain`
    loop takes 2 998 ms on the base, 3 095 with kind 5 (+3.2 %) and 2 994 with kind 33 (−0.1 %),
-   G.5's inline loop 954, 981 (+2.8 %) and 956 ms (+0.2 %). The measurement below is of the
+   G.5's inline loop 954, 981 (+2.8 %) and 956 ms (+0.2 %). The measurement above is of the
    second build (d2a0060, kind 33).
 
 **For P1.3 and the integrator:**
@@ -7106,10 +7112,14 @@ G.5's 10 µs bodies 9.85× on 15 workers (at least 8×), Q.2's 100 µs bodies in
   first-allocation path, which this slice does not touch.
 - **The lock** (the brief's rule): at 23:25 this slice built its completion benchmark's two test
   binaries (about a minute) while slice A11.5 held the measuring lock (taken at 23:11, while this
-  slice's `check.sh`, already going, finished); A11.5's readings around 23:25 may show it.
+  slice's `check.sh`, already going, finished); A11.5's readings around 23:25 may show it. At
+  00:44, a minute into this slice's third hold, A11.5's seed loops (`manytalk test --parallel
+  --seeds 1..100`) began; this slice gave that hold up, discarded its section and measured again
+  from 00:55 with every section waiting for a quiet reading of its own.
 
-**Verification** (on the branch at 7eb4e74, the runtime of the second build; @@MERGE@@):
-`scripts/check.sh` green; **1605 SUnit tests, 1561 passing and 44 skipped, under each executor** —
+**Verification** (on the branch at 7eb4e74, the runtime of the second build; main still 32e8193,
+nothing to merge): `scripts/check.sh` green, and again on the final commit with these notes;
+**1605 SUnit tests, 1561 passing and 44 skipped, under each executor** —
 main's 1600 (1556 and 44) and `AsciiKindTest`'s five — and all 1605 in the fault-injection build
 under both; a fresh image of 547 classes and 6 321 methods, layout 9, `manytalk verify` ok, the
 whole-corpus fixpoint (`--fixpoint --parallel`) **6 321 methods, 7 091 blocks, 0 differences** in
