@@ -482,7 +482,7 @@ class DividerSplitTest(unittest.TestCase):
         # The definition grows from its padding by two thirds of the rest, as flex 2 and 1 did.
         growable = 400.0 - 48.0
         self.assertAlmostEqual(bc.divider_split(24.0 + 2 * growable / 3, 400.0, HEADER, COMMENT)["split"], 66.667, places=3)
-        self.assertIn("--mt-browser-split: 66.667;", STYLE_CSS)
+        self.assertIn("--mt-browser-split: 66.667;\n  --mt-browser-rest: 33.333;", STYLE_CSS)
 
     def test_the_mirror_follows_the_page(self):
         for line in ("export function dividerSplit(wanted, total, header, comment) {",
@@ -490,12 +490,14 @@ class DividerSplitTest(unittest.TestCase):
                      "const height = Math.min(Math.max(wanted, header.min), high);",
                      "const growable = total - header.base - comment.base;",
                      "this.#classPane.style.setProperty('--mt-browser-split', split.toFixed(3));",
+                     "this.#classPane.style.setProperty('--mt-browser-rest', (100 - split).toFixed(3));",
                      "divider.setAttribute('role', 'separator');",
                      "divider.setAttribute('aria-orientation', 'horizontal');"):
             self.assertIn(line, BROWSER_JS)
-        for line in ("flex: var(--mt-browser-split) 1 0%;", "flex: calc(100 - var(--mt-browser-split)) 1 0%;",
-                     "cursor: row-resize;"):
+        for line in ("flex: var(--mt-browser-split) 1 0%;", "flex: var(--mt-browser-rest) 1 0%;", "cursor: row-resize;"):
             self.assertIn(line, STYLE_CSS)
+        # two properties, no calc() in a flex factor
+        self.assertNotIn("calc(", "".join(re.findall(r"flex:[^;]*;", STYLE_CSS)))
 
 
 def panes(header, comment, bar=600.0, now=None):

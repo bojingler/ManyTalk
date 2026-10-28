@@ -7586,19 +7586,20 @@ pixels, each its 24 pixels of padding and 2:1 of the rest.
    back. Its place is `dividerSplit` (exported, pure): the definition's wanted height clamped by the
    two minimums within the pair's total, and the *split*, the definition's per cent of the height
    the two grow into beyond their padding and border, which the class pane's custom property
-   `--mt-browser-split` carries — `.mt-browser-header { flex: var(--mt-browser-split) 1 0% }`,
-   `.mt-browser-comment { flex: calc(100 - var(--mt-browser-split)) 1 0% }`, by default 66.667, the
-   2:1 the pane had. A drag thus puts the boundary under the pointer (a 43-pixel drag moves it 43
-   pixels), the pair's total stays, and the class bar under them does not move. The split lasts
-   while the page lives — the property stays on the pane, hidden and shown for another class — and
-   keeps its proportion when the window's height changes, each pane within its minimum (below both
-   minimums the source pane scrolls, as before). A `ResizeObserver` on the definition keeps the ARIA
-   values current when the window, the pane's visibility or the classification under the tool bar
-   change the heights. The row keeps its label and gains a background, a lower border, a centred
-   grip mark, the `row-resize` cursor, a tint on hover and while dragged and a focus ring, all from
-   the theme's variables, so light and dark alike. The property is set through the CSSOM
-   (`style.setProperty`), which the page's Content-Security-Policy leaves alone: no console problem
-   in any leg.
+   `--mt-browser-split` carries, and `--mt-browser-rest`, 100 less it, for the comment — the
+   definition's `flex: var(--mt-browser-split) 1 0%` and the comment's
+   `flex: var(--mt-browser-rest) 1 0%`, by default 66.667 and 33.333, the 2:1 the pane had; two
+   properties rather than a `calc()` in a flex factor, which an engine might not take. A drag thus
+   puts the boundary under the pointer (a 43-pixel drag moves it 43 pixels), the pair's total stays,
+   and the class bar under them does not move. The split lasts while the page lives — the properties
+   stay on the pane, hidden and shown for another class — and keeps its proportion when the
+   window's height changes, each pane within its minimum (below both minimums the source pane
+   scrolls, as before). A `ResizeObserver` on the definition keeps the ARIA values current when the
+   window, the pane's visibility or the classification under the tool bar change the heights. The
+   row keeps its label and gains a background, a lower border, a centred grip mark, the `row-resize`
+   cursor, a tint on hover and while dragged and a focus ring, all from the theme's variables, so
+   light and dark alike. The properties are set through the CSSOM (`style.setProperty`), which the
+   page's Content-Security-Policy leaves alone: no console problem in any leg.
 2. **No grip where it resizes nothing.** `resize: none` on the method editor (the one pane above
    Save, Revert and the protocol: it fills the space, the bar stays fixed under it), the export's
    text (the one pane under its tool bar), the workspace's text (the one pane between its buttons

@@ -1656,9 +1656,10 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Sets the class pane's --mt-browser-split, which lasts while the page lives, and the divider's ARIA values. */
+  /** Sets the class pane's --mt-browser-split and --mt-browser-rest (the comment's 100 − split), which last while the page lives, and the divider's ARIA values. */
   #setSplit(split) {
     this.#classPane.style.setProperty('--mt-browser-split', split.toFixed(3));
+    this.#classPane.style.setProperty('--mt-browser-rest', (100 - split).toFixed(3));
     this.#updateDivider();
   }
 

@@ -661,11 +661,13 @@ body {
 }
 
 /* The class definition and the comment share the class pane's height (slice WS-K9): each grows
-   from its padding by its share of the rest, --mt-browser-split per cent for the definition (2:1
-   until the divider between them first moves; mt-browser.js sets it on the pane), each within its
-   minimum height. Neither has a grip: a growing flex item's height is its share. */
+   from its padding by its share of the rest, --mt-browser-split per cent for the definition and
+   --mt-browser-rest for the comment (2:1 until the divider between them first moves; mt-browser.js
+   sets both on the pane), each within its minimum height. Neither has a grip: a growing flex
+   item's height is its share. */
 .mt-browser-classpane {
   --mt-browser-split: 66.667;
+  --mt-browser-rest: 33.333;
 }
 
 .mt-browser-header {
@@ -674,7 +676,7 @@ body {
 }
 
 .mt-browser-comment {
-  flex: calc(100 - var(--mt-browser-split)) 1 0%;
+  flex: var(--mt-browser-rest) 1 0%;
   min-height: 3em;
   font-family: var(--mt-font);
 }
@@ -687,6 +689,7 @@ body {
   background: var(--mt-bg);
   cursor: row-resize;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 

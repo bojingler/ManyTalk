@@ -863,7 +863,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 93817 bytes."
+	"web/mt-browser.js, 93954 bytes."
 	^ '// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
 // with an instance/class side switch, selectors) and a source pane.
@@ -2522,9 +2522,10 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Sets the class pane''s --mt-browser-split, which lasts while the page lives, and the divider''s ARIA values. */
+  /** Sets the class pane''s --mt-browser-split and --mt-browser-rest (the comment''s 100 − split), which last while the page lives, and the divider''s ARIA values. */
   #setSplit(split) {
     this.#classPane.style.setProperty(''--mt-browser-split'', split.toFixed(3));
+    this.#classPane.style.setProperty(''--mt-browser-rest'', (100 - split).toFixed(3));
     this.#updateDivider();
   }
 
@@ -5616,7 +5617,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 25201 bytes."
+	"web/style.css, 25289 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -6280,11 +6281,13 @@ body {
 }
 
 /* The class definition and the comment share the class pane''s height (slice WS-K9): each grows
-   from its padding by its share of the rest, --mt-browser-split per cent for the definition (2:1
-   until the divider between them first moves; mt-browser.js sets it on the pane), each within its
-   minimum height. Neither has a grip: a growing flex item''s height is its share. */
+   from its padding by its share of the rest, --mt-browser-split per cent for the definition and
+   --mt-browser-rest for the comment (2:1 until the divider between them first moves; mt-browser.js
+   sets both on the pane), each within its minimum height. Neither has a grip: a growing flex
+   item''s height is its share. */
 .mt-browser-classpane {
   --mt-browser-split: 66.667;
+  --mt-browser-rest: 33.333;
 }
 
 .mt-browser-header {
@@ -6293,7 +6296,7 @@ body {
 }
 
 .mt-browser-comment {
-  flex: calc(100 - var(--mt-browser-split)) 1 0%;
+  flex: var(--mt-browser-rest) 1 0%;
   min-height: 3em;
   font-family: var(--mt-font);
 }
@@ -6306,6 +6309,7 @@ body {
   background: var(--mt-bg);
   cursor: row-resize;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 
