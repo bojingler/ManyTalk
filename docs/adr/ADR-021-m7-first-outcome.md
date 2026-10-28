@@ -7456,8 +7456,8 @@ of main 32e8193 alternating beside it; the loops 10–13 % faster, the TM's shar
 cheaper and within 0.8 ns of P1.2's `#[inline]` build; establishments, publications and the round
 trips on one worker 10–28 % cheaper; an exported failure 14.1 µs (pass 1's +2–3 µs gone). Round 2's
 closed children (A11.2, A11.4) moved the family rows — a member 0.80 µs on one worker, the owner's
-target row 1.79× → 5.68× —; A11.3's ASCII kind the long strings' rows (the prefix check's share −5.9
-%, 20.0 % on main 32e8193); A11.5's batch the allocating callbacks (95–99 % of compute-only
+target row 1.79× → 5.68× —; A11.3's ASCII kind the long strings' rows (the prefix check's share
+−5.9 %, 20.0 % on main 32e8193); A11.5's batch the allocating callbacks (95–99 % of compute-only
 callbacks' speed-up on 15 workers, 70 % on main 32e8193) and with them the horizon. The image grew
 by about 1 MB, so every collection copies about 0.3 ms more; the soak's tests run 14 % faster than
 on P1.2's tree and their pauses do not, 10.5 % of their time (8.9 %). Checked over environment sizes
@@ -7527,9 +7527,9 @@ about 8 400 a seed (two weeks of soaking) and a browser session about 130 a minu
   step 5 answer "re-measure" (documents only since: this branch).
 - The CHANGELOG's 0.1.0 cut: the checks 10.17×, 8.79× and 5.68× (the gate's rerun 10.20×, 8.94×,
   6.02×); **the horizon's sentence changed** — about an hour and a quarter on 15 workers, thirteen
-  hours on one, two weeks of soaking — where P1.1's entry and the drafted known limits, if any, say
-  two hours and twelve days; `docs/getting-started.md`'s "known limits of 0.1" list (H1's) does not
-  carry the horizon.
+  hours on one, two weeks of soaking — where P1.1's entry says 1.9 hours and 282 hours (twelve
+  days), so the 0.1.0 section's known limits take this pass's sentence; `docs/getting-started.md`'s
+  "known limits of 0.1" list (H1's) does not carry the horizon.
 - The release gate's step 5 with `--with-benches` on a quiet machine: D38's row read 5.68–6.02× in
   four readings over three holds here, 0.7–1.0 over its check; a burst of macOS's indexing during a
   15-worker row reads it low (Hold 1's marked 100 µs row read 6.28× under one, under its 7×), so a
@@ -7537,7 +7537,9 @@ about 8 400 a seed (two weeks of soaking) and a browser session about 130 a minu
 - Nothing is left running: no lock file, no server, no worktree process; the builds, logs and
   scratch tools lie in the slice's scratch directory.
 
-**Verification** (on the branch, documents only over 554287f): `scripts/check.sh` CHECK_RESULT;
+**Verification** (on the branch, documents only over 554287f): `scripts/check.sh` green (851 s, all
+gates, 237 tool tests), and its document gates again on the final text (`tools/docs_check.py`,
+`tools/spec_matrix.py --check`, the tools' tests);
 `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` passes (the section, its
 commit an ancestor of `HEAD` with nothing measured changed since, the nine categories, the three
 checks), and with `--with-benches` under the measuring lock (above); every table of the section

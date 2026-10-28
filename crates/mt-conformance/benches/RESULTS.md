@@ -2189,9 +2189,9 @@ a row that moved on code whose path is identical is measured again over environm
 (build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478
 2026-08-27)`, the stable channel `rust-toolchain.toml` names; the release profile as `Cargo.toml`
 writes it — `[profile.release] opt-level = 3, lto = false, codegen-units = 16, debug = false`,
-which the `bench` profile inherits. 2026-10-28; the owner's monitors (`powermetrics`) and macOS's
-daemons ran throughout. Each hold's quiet reading and its sections' readings before and after;
-**bold** marks 5 % or more:
+which the `bench` profile inherits. Measured on 2026-10-28 from 05:10 to 06:57; the owner's monitors
+(`powermetrics`, iStat Menus) and macOS's daemons ran throughout. Each hold's quiet reading and its
+sections' readings before and after; **bold** marks 5 % or more:
 
 | hold | the lock | the first quiet reading | groups (each section's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|
@@ -2331,9 +2331,9 @@ builds alternating run by run, ms per million iterations.
 
 Through the tables of builds: pass 1 put 4ff745d's binary 9.4 % above e4b4bfb (3 806 against 3 480
 ms, the image's placement); P1.2's `#[inline]` ran the loop 13.7 % faster on main 1d12046 and 14.2 %
-on its merged tree (2 969 against 3 460 ms); A11.3 and A11.5 left it where P1.2 left it (2 994 and 3
-017 against their base's 2 998); the candidate runs it in 2 978 ms, main 32e8193 in 3 015 beside it:
-**12.8 % below ADR-019's base**, where pass 1 stood 9.4 % above it. The owned loops outside an
+on its merged tree (2 969 against 3 460 ms); A11.3 and A11.5 left it where P1.2 left it (2 994 and
+3 017 against their base's 2 998); the candidate runs it in 2 978 ms, main 32e8193 in 3 015 beside
+it: **12.8 % below ADR-019's base**, where pass 1 stood 9.4 % above it. The owned loops outside an
 attempt (the next part's `rollback` rows): `a at: i` 274 ns per iteration (pass 1 305.8), `a at: i
 put: k` 313.7 and 308.7 ns (356.3 and 345.0), P1.2's merged tree's within 1.1 %. The barrier's
 per-access cost on owned storage is `tm_costs`' heap accessors, 2.35 ns relaxed and 2.43 ns SeqCst
@@ -2499,16 +2499,15 @@ extension over 4 096 + 4 096 retained reads 25 568 ns there, 25 606 here, 34 055
 `#[inline]` again. **These in-process rows are the bench binary's layout's as much as the code's**
 (A11.5's hand-over), so they were read again over three sizes of the bench's own environment (Hold
 4, 06:41, `P11_PAD` of 0, 1 280 and 2 560 bytes, every section quiet: 1.5–2.3 % before, 1.6–2.9 %
-after): at 1 280 and 2 560 bytes the establishment's rows of 100 ns or more match the table within
-4 % (a family extension over 64 retained reads 15 % slower at 2 560), but at the smallest size an
-extension ran three times slower (84 233 ns over 4 096 +
-4 096 retained reads, 660 over 64) and the fold of 4 096 members 35 % slower — on code the
-candidate shares with main 32e8193, a stack offset's effect, believed for no build —, and an
-in-order relabel at 1 000 members read 40 ns at all three sizes against Hold 1's 30.9 (A11.5 met the
-same row at 31 and 43 ns in two sessions of one binary). `parks` keeps the growth P1.2 located — a
-park and a denial cost time proportional to the family's size, every access walking the family's
-grants, named for M8 — and runs 2 to 6 % below P1.2's rows, as A11.5 found with `subdivision` kept a
-call.
+after): at 1 280 and 2 560 bytes the establishment's rows of 100 ns or more match the table within 4
+% (a family extension over 64 retained reads 15 % slower at 2 560), but at the smallest size an
+extension ran three times slower (84 233 ns over 4 096 + 4 096 retained reads, 660 over 64) and the
+fold of 4 096 members 35 % slower — on code the candidate shares with main 32e8193, a stack offset's
+effect, believed for no build —, and an in-order relabel at 1 000 members read 40 ns at all three
+sizes against Hold 1's 30.9 (A11.5 met the same row at 31 and 43 ns in two sessions of one binary).
+`parks` keeps the growth P1.2 located — a park and a denial cost time proportional to the family's
+size, every access walking the family's grants, named for M8 — and runs 2 to 6 % below P1.2's rows,
+as A11.5 found with `subdivision` kept a call.
 
 ### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
 
@@ -2654,9 +2653,10 @@ allocating 16 Arrays of 16 slots, 220 MB per operation; medians of 3):
 | | 4 | 515 (581) | 9 (14) | 17.5 | 427 | 0.041 | 6.1 % |
 | | 15 | 504 (560) | 9 (10) | 17.9 | 436 | 0.041 | 6.3 % |
 
-Allocating callbacks reach 10.1× on 15 workers (pass 1 8.8×: A11.5's batch takes their subdivision
-records off the tables' write lock) and allocate 1.5 GB/s, one collection per 55 MB; a collection
-stops every worker, so its share grows with the speed-up: 10.7 % of the operation on 15 workers.
+Allocating callbacks run 10.1 times as fast on 15 workers as on one (pass 1 8.8 times: A11.5's
+batch takes their subdivision records off the tables' write lock) and allocate 1.5 GB/s, one
+collection per 55 MB; a collection stops every worker, so its share grows with the speed-up: 10.7 %
+of the operation on 15 workers.
 
 **The pauses' share of G.5's run** (`serial`: G.5's program verbatim, compute-only callbacks;
 medians of 3, the rows alternating):
@@ -2736,7 +2736,7 @@ non-ASCII rows decode their prefix as before (within −6 to +5 % of main 32e819
 decoding thousands of characters a call). The row A11.3 found 7.2 % slower on its build, a String
 ASCII but its last character, `at:` at 16 K — the unchanged prefix-check path, whose scan loop its
 build had placed across a 128-byte boundary — reads **238.4 ns on the candidate against 236.5 on
-main 32e8193 (+0.8 %)** at every one of the eight offsets within 2 %: the candidate's layout does
+main 32e8193 (+0.8 %)** at every one of the eight offsets within 3 %: the candidate's layout does
 not have it, as A11.3 expected placement to move again.
 
 **E.4 (f) after its build** (`sched_costs --runs 5 --only subdivisions --build cand=… --build
@@ -2832,8 +2832,8 @@ issued per pass**, that is per seed (pass 1 8 350), 6 401 retired by the class's
 denominator, the soak's own wall time (`manytalk test --image <the candidate's> --parallel --seeds
 1..100` with the gate's filters; Hold 3, 06:21, from a quiet reading of 4.0 %, 2.2 % after it): 931
 tests (887 passing, 44 skipped) in 235.9 s, **2.36 s a seed** (pass 1 1.97 over 893 tests): 3 574
-tags a second, **a horizon of 334 hours**, fourteen days of soaking (pass 1 282 hours). The gate's 1
-000 seeds spend 8.4 million tags, 0.2 % of the budget.
+tags a second, **a horizon of 334 hours**, fourteen days of soaking (pass 1 282 hours). The gate's
+1 000 seeds spend 8.4 million tags, 0.2 % of the budget.
 
 **A browser session** is pass 1's (2026-10-27, `tools/browser_check.py`'s legs for ten minutes
 against a throw-away server): 1 312 tags in 606 s, 2.2 a second, decades. Not rerun: a session's
@@ -2841,12 +2841,12 @@ tags are its children's first allocations, one each, which neither A11.3 nor A11
 (A11.5 changed where a record comes from, not whether one is spent), and its horizon is four orders
 of magnitude from the others.
 
-**The known limits' sentence** (the statement's, `docs/conformance.md`, and the CHANGELOG's), this
-pass's: *an image lineage issues at most 2³² − 3 region tags and reissues none before M8 (D37,
-question 10); every child process that allocates spends one, so parallel callbacks that each
-allocate exhaust a lineage in about an hour and a quarter on 15 workers (thirteen hours on one),
-while compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (two weeks
-of soaking) and a browser session about 130 a minute (decades).*
+**The known limits' sentence** (for the statement's known limits in `docs/conformance.md` and the
+CHANGELOG's 0.1.0 section), this pass's: *an image lineage issues at most 2³² − 3 region tags and
+reissues none before M8 (D37, question 10); every child process that allocates spends one, so
+parallel callbacks that each allocate exhaust a lineage in about an hour and a quarter on 15 workers
+(thirteen hours on one), while compute-only callbacks and futures spend none, the stage-6 soak about
+8 400 a seed (two weeks of soaking) and a browser session about 130 a minute (decades).*
 
 ### What moved against pass 1 and P1.2, and what was checked over environment sizes
 
@@ -2891,7 +2891,7 @@ A11.5 found G.5's 1 µs bodies inside a transaction 1.5–2.6 % slower on every 
 on its controls, the barrier's work counted alike (placement, its notes), and handed the candidate's
 row to this pass: **on the candidate it is main 32e8193's at every size**, the placement A11.5 met
 gone with the merge's layout. Pass 1's item 5, G.5's 10 µs bodies inside a transaction on one worker
-1.6–2.3 % above its predecessor's, reads +0.8 % against P1.2's tree (+1.3 %, +0.0 % and +1.1 % by
+1.6–2.3 % above its predecessor's, reads +0.8 % against P1.2's tree (+1.2 %, −0.2 % and +1.1 % by
 size): within the loop's noise. The in-process `acceptor` and `heap` rows over three sizes of the
 bench's own environment: "Speculative bookkeeping" (a stack offset's threefold family extension at
 one size, believed for no build).
