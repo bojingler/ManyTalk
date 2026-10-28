@@ -2619,6 +2619,15 @@ their other class-side bindings hold only shareable data, and a class-side `init
 a fresh identity object — which passes at boot, in region 0 — is refused at run time with
 `BoundaryViolation` (ADR-011 E.3).
 
+**Known limits** beside the facilities left out — the tag budget (ADR-021 E.4 h; ADR-018 G.3),
+measured on the release candidate (`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1: the
+§34.4 baseline", slice WS-P1.3): *an image lineage issues at most 2³² − 3 region tags and reissues
+none before M8 (D37, question 10); every child process that allocates spends one, so parallel
+callbacks that each allocate exhaust a lineage in about an hour and a quarter on 15 workers
+(thirteen hours on one), while compute-only callbacks and futures spend none, the stage-6 soak about
+8 400 a seed (two weeks of soaking) and a browser session about 130 a minute (decades).* A lineage
+whose tags are spent refuses its next region creation with `ResourceExhausted` before any effect.
+
 **Where the statement lives.** This section is the normative text. `README.md` carries a
 two-sentence pointer. The image carries its own copy as data, the read-only value
 `StagedConformance current` (`corpus/System/StagedConformance.class.st`, a value class with the

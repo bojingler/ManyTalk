@@ -1589,6 +1589,14 @@ the longest pause, the live words and the roots of the last collection for `coll
 `tagBudget` counts the tag space, and a lease record names its region in `RuntimeDiagnostics leases`
 (ADR-021 "Implementation notes of slice A11.1").
 
+*The §34.4 baseline, slice WS-P1.3 (2026-10-28):* ManyTalk 0.1's performance baseline (ADR-021 E) —
+every §34.4 category measured on the release candidate 554287f, the decisions of E.4 with their
+experiments, the release gate's three checks, the tag budget's horizon and the machine — is the
+section "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" of
+[`crates/mt-conformance/benches/RESULTS.md`](../crates/mt-conformance/benches/RESULTS.md). The
+release gate's step 5 (`tools/baseline_check.py`) reads it: the section names its commit, and a
+later change to code, corpus or web makes the step ask for a re-measure.
+
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
 milestones deliver them (the per-milestone table is in `docs/roadmap.md`); methods are written to be

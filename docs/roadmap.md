@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7, WS-A11.3 and WS-A11.5 (2026-10-27) and WS-P1.3 (2026-10-28) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1710,6 +1710,22 @@ it slowed `family_costs`' `parks` rows by 1.3–1.8 %; as a call they run 2.4–
 budget stays exact, its remaining fewer by the batches' unused tags (at most the workers times 64).
 1606 SUnit tests (1562 passing, 44 skipped) under each executor, main's 1605 and one new one; all
 1606 in the fault-injection build.
+
+Round 3, WS-P1.3 (2026-10-28): the §34.4 baseline ManyTalk 0.1 publishes, measured on the release
+candidate 554287f (ADR-021 E.3, E.6; `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1: the
+§34.4 baseline (release candidate 554287f)", the section the release gate's step 5 reads). Every
+category of E.1 rerun on the candidate with main 32e8193 alternating beside it where a build
+comparison tells code from session, and read against pass 1 through P1.2's tables of builds: every
+image-level row where `#[inline]` put it (C.1's `Plain` loop 12.8 % below ADR-019's base, where pass
+1 stood 9.4 % above), the closed children where round 2 left them (a member 0.80 µs on one worker),
+A11.3's ASCII kind and A11.5's batch measured again (the prefix check's share −5.9 %; allocating
+callbacks at 95–99 % of compute-only callbacks' speed-up on 15 workers), E.4 (a)'s counts on the
+candidate (collisions at most 0.000 70 % of the probes). The release gate's three checks hold:
+10.17×, 8.79× and, for D38's row, 5.68× and 5.82× in two sessions against its 5×;
+`baseline_check.py` passes with and without `--with-benches`. The tag budget's horizon moved with
+A11.5's faster allocating callbacks: 1.3 hours on 15 workers (1.9 in pass 1), the statement's known
+limits updated. Documents only (the suite counts are the candidate's: 1606 SUnit tests, 1562 passing
+and 44 skipped, under each executor).
 
 ### After the first outcome
 

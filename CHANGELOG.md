@@ -8,6 +8,24 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-P1.3 (2026-10-28): **the §34.4 baseline ManyTalk 0.1 publishes**, every category of
+  ADR-021 E.1 measured on the release candidate 554287f (ADR-021 E.3, E.6, J.1 step 5; D37 questions
+  3 and 10; D38), in `crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1: the §34.4 baseline
+  (release candidate 554287f)" — the section `tools/baseline_check.py` reads, its commit the
+  candidate's —: `tx_costs`, `tm_costs`, `commit_clock`, `family_costs`, `sched_costs` and
+  `gc_costs` rerun beside main 32e8193 (P1.2's tree) and compared with pass 1 through P1.2's tables
+  of builds; the decisions of E.4 with their experiments and outcomes, A11.3's and A11.5's remedies
+  measured again (an ASCII `at:` at 16 K the prefix check's −5.9 % of the loop, allocating callbacks
+  at 95–99 % of compute-only callbacks' speed-up on 15 workers) and E.4 (a)'s counts on the
+  candidate (collisions at most 0.000 70 % of the probes); the machine (the M4 Max, macOS 27.2,
+  rustc 1.99.1, the release profile). **The release gate's three checks hold**: G.5's 10 µs bodies
+  10.17× on 15 workers (at least 8×), 100 µs bodies inside one transaction 8.79× (at least 7×), and
+  D38's check of the owner's target row, 10 µs bodies inside one transaction, 5.68× and 5.82× in two
+  sessions (at least 5×). **The tag budget's horizon moved**: A11.5's batch made allocating
+  callbacks faster, so they exhaust a lineage in 1.3 hours on 15 workers (1.9 in pass 1) and 13.1 on
+  one, the stage-6 soak in 334 hours; the staged-conformance statement's known limits carry the
+  sentence. The README and `docs/architecture.md` point at the section. Documents only: no code
+  changed.
 - Slice WS-A11.3 (2026-10-27): **the ASCII kind** — `String >> at:` and `size` in constant time on a
   String or Symbol whose characters are all ASCII (ADR-021 E.4 b, adopted by slice P1.2's rule;
   ADR-001's amendment, ADR-005's notes). Completion records that a byte value's bytes are all ASCII
