@@ -2509,6 +2509,16 @@ Each step runs under a wall-clock limit (a soak's grows with N) in a process gro
 stopped whole when the limit passes, writes its log into the output directory, and the summary
 lists every step with its outcome, wall time and peak resident size; the exit status is 1 when any
 step failed, and a failed step turns the stage-6 ingestion into a dry run, as in the stage-5 gate.
+**The soak's budget** (slice WS-D8.1; "Reference mode"): the main soak runs under `--test-budget
+100`, 1000 s a test, not `manytalk test`'s default of 200 s, because two tests of
+`PackageManagerTest` — `testTheClassesOfAPackageAreItsBoundClasses` and
+`testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect`, whose walks over every linked class
+WS-K8 recorded — meet the 20 000 to 29 000 classes the soak's earlier seeds link (K8's figures):
+run with the class-defining tests of the selection over parallel seeds 1..1000 they spent the
+default at seeds 731 and 617 (about 0.27 and 0.32 s a seed: some 270 and 320 s projected for the
+1000), every other test of that run under 52 s; the fault-injection soak keeps the default. A
+runaway test now stops within 1000 s rather than at the step's limit, 1800 + 12·N s, and its soak
+line says where the time went.
 The departures from R.6 as written: the selections (below); step 5 as two steps, the model check
 with `-- --include-ignored` alone (no other test binary has an ignored test, but its summary line
 gives the full bound's time and size apart); the interleavings step with E-33.6-24's and

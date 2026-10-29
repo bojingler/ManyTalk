@@ -45,10 +45,11 @@ from 0.1.0 on.
   written as 43 skeletons in the new package `Conformance-LevelZero`, each skipping until the
   slices it names have merged; `manytalk test` giving a soak's lines each test's wall time and the
   results file `duration_ms`, stopping a soaked test whose seeds use `--test-budget K` times the
-  per-test limit (20 by default, 0 for none) and reporting, never failing, the actor turns that
-  outlive their test; and `tools/baseline_check.py` reading the release machine from the
-  baseline's `**Machine:**` paragraph, a rerun of the regression rows elsewhere reported as data
-  with the note "not the release machine (D39)".
+  per-test limit (20 by default, 0 for none; the stage-6 gate's soak runs under 100, for
+  `PackageManagerTest`'s two walks over every linked class) and reporting, never failing, the
+  actor turns that outlive their test; and `tools/baseline_check.py` reading the release machine
+  from the baseline's `**Machine:**` paragraph, a rerun of the regression rows elsewhere reported
+  as data with the note "not the release machine (D39)".
 
 ### Changed
 
