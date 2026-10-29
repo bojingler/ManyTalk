@@ -3,6 +3,5 @@
 # The check reports an allowed link as a known failure while it does not resolve, and asks for
 # the entry's removal once it does.
 #
-# ADR-021 H and D37 (question 11): the owner adds docs/history.md before 0.1; the README's link
-# stays. Remove this entry when the document is in the tree.
-README.md docs/history.md
+# No entry today. The first, the README's link to docs/history.md (ADR-021 H; D37, question 11),
+# went when the owner released the document on 2026-10-29.

@@ -196,9 +196,11 @@ class DocsCheckRepositoryTests(unittest.TestCase):
         allow = REPO / "tools" / "docs_check_allow.txt"
         self.assertTrue(allow.exists())
         entries = docs_check.load_allow_list(allow)
-        self.assertIn(docs_check.Link("README.md", "docs/history.md"), entries)
         report = docs_check.check(REPO, entries)
         self.assertTrue(report.ok, [str(link) for link in report.unresolved])
+        # An entry goes once its link resolves: the README's link to docs/history.md did when the
+        # owner released the document (2026-10-29; D37, question 11).
+        self.assertEqual([str(link) for link in report.allowed_resolved], [])
         self.assertGreater(report.files, 50)
         self.assertGreater(report.links, 50)
 

@@ -34,7 +34,7 @@ CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md",
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
 # The stub's README links as the real one does: the specification, CONTRIBUTING.md and the owner's
-# docs/history.md, which the repository's allow-list names (an untracked draft does not travel).
+# docs/history.md, tracked since the owner released it on 2026-10-29 (D37, question 11).
 README = textwrap.dedent('''
     # ManyTalk
 
@@ -85,6 +85,7 @@ class StubRepository:
         self.write("corpus/Kernel-Objects/Object.class.st", "Class { #name : #Object }\n")
         self.write("corpus/Web-Assets/WebAssets.class.st", "Class { #name : #WebAssets }\n")
         self.write("docs/development.md", "# Development guide\n\n## Commands\n")
+        self.write("docs/history.md", "# Background and Technical Overview\n")
         self.write("docs/adr/README.md", "# ADRs\n\nSee [the guide](../development.md).\n")
         self.write("spec/foundation_specification.md", "# Foundation\n")
         self.write("spec/companion.md", "# Companion\n\nRead with [the Foundation](foundation_specification.md).\n")
@@ -97,8 +98,8 @@ class StubRepository:
         self.write("web/embed.py", f"import sys\nprint('stub embed --check')\nsys.exit({embed_check_exit})\n")
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, capture_output=True)
-        # The owner's draft of docs/history.md, untracked: it must not travel (D37, question 11).
-        self.write("docs/history.md", "# draft\n")
+        # An untracked draft must not travel: the archive takes the tracked files only (G.1).
+        self.write("docs/draft.md", "# draft\n")
         self.write("docs/.DS_Store", "junk\n")
 
     def write(self, rel: str, content: str, executable: bool = False) -> Path:
@@ -168,7 +169,8 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn(f"{name}/spec/foundation_specification.md", names)
         self.assertIn(f"{name}/spec/companion.md", names)
         self.assertIn(f"{name}/CONTRIBUTING.md", names)
-        for forbidden in ("web/", "target/", "tools/", "history.md", ".DS_Store", "._"):
+        self.assertIn(f"{name}/docs/history.md", names)
+        for forbidden in ("web/", "target/", "tools/", "draft.md", ".DS_Store", "._"):
             self.assertEqual([n for n in names if forbidden in n], [], forbidden)
         for member in members:
             self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, "root", "root"), member.name)
@@ -176,10 +178,10 @@ class PackageScriptTests(unittest.TestCase):
         self.assertTrue(binary.mode & stat.S_IXUSR, "the binary stays executable")
         out = result.stdout
         # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/history.md
-        # an allowed failure (the untracked draft does not travel).
-        self.assertIn("docs_check: 8 relative link(s) in 8 Markdown file(s), 0 unresolved, "
-                      "1 allowed failure(s)", out)
-        self.assertIn("README.md -> docs/history.md does not resolve yet", out)
+        # among them since its release (2026-10-29); the untracked draft does not travel.
+        self.assertIn("docs_check: 8 relative link(s) in 9 Markdown file(s), 0 unresolved, "
+                      "0 allowed failure(s)", out)
+        self.assertNotIn("does not resolve", out)
         self.assertIn(f"./manytalk --version: {VERSION_LINE}", out)
         self.assertIn("./manytalk run --eval '3 + 4': 7", out)
         self.assertIn("from an unrelated directory: 7", out)

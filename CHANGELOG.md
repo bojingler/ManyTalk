@@ -34,6 +34,9 @@ from 0.1.0 on.
   called by nothing; the deferred reference's encoding and the static candidacy summary; the stage-7
   vocabulary with an empty plan, and the staged-conformance statement's stage-7 rows listed apart
   from the later ones. With the flag off nothing changes.
+- `docs/history.md`, the owner's background and technical overview of the project, which the
+  README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
+  allow-list loses its one entry.
 
 ### Changed
 

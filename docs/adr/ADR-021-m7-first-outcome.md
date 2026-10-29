@@ -1815,7 +1815,8 @@ change to the slices' briefs.
 10. **Reissuing retired tags** (E.4 h). *Decided*: the horizon measured and published as a known
     limit; the census and the reissue in M8.
 11. **`docs/history.md`** (H). *Decided*: the owner adds the document before 0.1; the README's link
-    stays.
+    stays. *Released 2026-10-29:* the owner released the document after 0.1; it is in the tree, the
+    allow-list's entry for the README's link is gone, and the next release's archive carries it.
 12. **A new version of a class with subclasses** (C.5). *Decided*: refused in 0.1.
 13. **`Compiler evaluate:`** (B.1). *Decided*: the Rust path for doits.
 14. **A self-hosted `manytalk build`** (B.3). *Decided*: the fixpoint only in 0.1; ADR-009's phase 3
