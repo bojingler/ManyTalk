@@ -1641,8 +1641,14 @@ connection is a task of its own (§4, "System services and the web listener as a
 — `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML, CSS and ES
 modules, one custom element per tool, and speaks JSON over one WebSocket to its connection's
 `ToolSession` (`corpus/Web-Tools`): requests answered by id, events pushed (`docs/web-tools.md`
-has the protocol and the shapes). Every operation runs in the connection's task, under that task's
-authority, and its namespace says what kind of fact it handles (§28.1, §31): `eval.*` evaluates,
+has the protocol and the shapes). Since slice WS-E9.0 (the owner's decision D42) a tab's session
+outlives its connection — an id the tab keeps reattaches a reload to it — and is two processes:
+the connection task that started it, its front process, answers the browser, the diagnostics, the
+transcript and the server's controls, while its evaluator actor's turns run the evaluations and
+the operations that read what they answered (`inspect.*`, `diag.owner`, `lifecycle.regions`), so
+a long evaluation holds up the workspace and the inspector only. Every operation runs under its
+process's authority, and its namespace says what kind of fact it handles (§28.1, §31): `eval.*`
+evaluates,
 `code.*` reads and changes code through logical reflection, `inspect.*` and `lifecycle.*` answer
 what the session's own task may know, `diag.*` answers implementation observations — the
 scheduler's processes, the actors and their wait chains, the provisional attempts (§5), the leases

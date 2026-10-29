@@ -1,8 +1,8 @@
-"One browser tab's session over an authenticated WebSocketConnection (ADR-008), run by the connection's own Task (ADR-011 H.5; ConnectionTask). Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. run is the task's loop: deliver the transcript text the server queued (pump), handle one message when one is waiting within a short poll (a park of the task, ADR-011 B.3), repeat until the connection ends; step handles one message; close ends the session from the server side.
+"One browser tab's session over an authenticated WebSocketConnection (ADR-008), run by the connection's own Task (ADR-011 H.5; ConnectionTask) — since slice WS-E9.0 a durable session of two processes that outlives its connection, the paragraph Durable sessions below. Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. run is the task's loop: deliver the transcript text the server queued (pump), handle one message when one is waiting within a short poll (a park of the task, ADR-011 B.3), repeat until the connection ends; step handles one message; close ends the session from the server side.
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
 The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
@@ -16,11 +16,13 @@ The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.
 
 M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left is inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 (D37, question 6). diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above), and inspect.elements unavailable (above)."
+Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
+
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above), and inspect.elements unavailable (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired' ],
 	#category : 'Web-Tools'
 }
 
@@ -138,6 +140,37 @@ ToolSession class >> changeQueueCapacity [
 ]
 
 { #category : #constants }
+ToolSession class >> detachedGraceMillis [
+	"How long a durable session whose connection ended waits for a reattach before it retires, when no evaluation of it runs (the owner's decision D42: about a minute) — a reload takes well under a second; the grace period starts again when an evaluation that ran while detached ends."
+	^ 60000
+]
+
+{ #category : #constants }
+ToolSession class >> evaluatorOperations [
+	"The operations a durable session forwards to its evaluator actor (slice WS-E9.0): the evaluation and every operation that reads the objects it keeps — the inspector's handles and the kept regions. Every other operation is answered by the front process, an evaluation running or not."
+	^ #('eval.evaluate' 'inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'inspect.elements' 'diag.owner' 'lifecycle.regions')
+]
+
+{ #category : #constants }
+ToolSession class >> evaluatorNameFor: aNumber [
+	"The name of session aNumber's evaluator actor, which its turns' processes carry: what the processes view shows on an evaluation's row."
+	^ 'session ', aNumber printString, ' evaluations'
+]
+
+{ #category : #constants }
+ToolSession class >> sessionNumberOfEvaluator: aName [
+	"The session number an evaluator actor's name carries (evaluatorNameFor:), or nil for any other name."
+	| prefix suffix digits |
+	prefix := 'session '.
+	suffix := ' evaluations'.
+	(aName isKindOf: String) ifFalse: [ ^ nil ].
+	(aName size > (prefix size + suffix size) and: [ (aName beginsWith: prefix) and: [ aName endsWith: suffix ] ]) ifFalse: [ ^ nil ].
+	digits := aName copyFrom: prefix size + 1 to: aName size - suffix size.
+	(digits allSatisfy: [ :each | each isDigit ]) ifFalse: [ ^ nil ].
+	^ digits asInteger
+]
+
+{ #category : #constants }
 ToolSession class >> transcriptQueueCapacity [
 	"How many pieces of transcript output this session's queue holds before the Transcript service drops further pieces for it; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
 	^ 256
@@ -194,8 +227,10 @@ ToolSession >> transcriptQueue [
 
 { #category : #running }
 ToolSession >> run [
-	"Serve the connection until it ends (the body of the connection's Task, ADR-011 H.5): deliver the transcript text the server queued, then handle one message if one is waiting within the poll slice, and repeat; whatever ends the loop, the subscription is withdrawn."
-	[ [ self pump and: [ self stepIfInput ] ] whileTrue ] ensure: [ self finish ]
+	"Serve the connection until it ends (the body of the connection's Task, ADR-011 H.5): deliver the transcript text the server queued, then handle one message if one is waiting within the poll slice, and repeat; whatever ends the loop, the subscription is withdrawn. A durable session (serveAs:token:queue:control:; slice WS-E9.0) first tells its connection that it is attached, then serves slice by slice (serveSlice) until it retires — across the ends of its connections, the reattaches and the takeovers —, and on its end closes its evaluator too."
+	requests isNil ifTrue: [ ^ [ [ self pump and: [ self stepIfInput ] ] whileTrue ] ensure: [ self finish ] ].
+	[ self announce: false.
+	  [ self serveSlice ] whileTrue ] ensure: [ self finish ]
 ]
 
 { #category : #running }
@@ -210,11 +245,11 @@ ToolSession >> stepIfInput [
 ToolSession >> pump [
 	"Push every piece of transcript text the Transcript service queued since the last pump as a transcript.output event and every SystemChange the notifier queued as a code.changed event (ADR-021 C.7), dropping what arrived while unsubscribed; false once the connection is gone."
 	queue isNil ifFalse: [
-		[ queue isEmpty ] whileFalse: [ | text |
+		[ queue isEmpty or: [ connection isNil ] ] whileFalse: [ | text |
 			text := queue next.
 			(subscribed and: [ (self transcriptOutput: text) not ]) ifTrue: [ ^ false ] ] ].
 	changeQueue isNil ifFalse: [
-		[ changeQueue isEmpty ] whileFalse: [ | change |
+		[ changeQueue isEmpty or: [ connection isNil ] ] whileFalse: [ | change |
 			change := changeQueue next.
 			(changesSubscribed and: [ (self changeOutput: change) not ]) ifTrue: [ ^ false ] ] ].
 	^ true
@@ -226,7 +261,7 @@ ToolSession >> step [
 	| message |
 	message := connection receiveMessage.
 	message isNil ifTrue: [
-		self finish.
+		requests isNil ifTrue: [ self finish ].
 		^ false ].
 	message isText ifTrue: [ self handleText: message text ].
 	^ true
@@ -234,16 +269,373 @@ ToolSession >> step [
 
 { #category : #running }
 ToolSession >> finish [
-	"The connection is done: withdraw the transcript and the change subscriptions."
+	"The connection is done: withdraw the transcript and the change subscriptions. A durable session ends with it (slice WS-E9.0): it closes its evaluator actor — an evaluation it runs is cancelled with it (ADR-017 E.2) —, closes its connection and refuses what the listener handed over meanwhile; safe in the ensure: of run while the task unwinds."
 	self unsubscribeTranscript.
-	self unsubscribeChanges
+	self unsubscribeChanges.
+	requests isNil ifTrue: [ ^ self ].
+	retired := true.
+	evaluator isNil ifFalse: [
+		[ evaluator close ] on: Error do: [ :error | error return: nil ].
+		evaluator := nil ].
+	connection isNil ifFalse: [
+		[ connection close ] on: Error do: [ :error | error return: nil ].
+		connection := nil ].
+	self refuseRequests
 ]
 
 { #category : #running }
 ToolSession >> close [
-	"End the session from the server side: withdraw the subscription and close the connection."
+	"End the session from the server side: withdraw the subscription and close the connection (a durable session's finish closes it, and its evaluator)."
 	self finish.
-	connection close
+	connection isNil ifFalse: [ connection close ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> serveAs: aNumber token: aSessionToken queue: aSharedQueue control: aControlReferenceOrNil [
+	"Make me a durable session (the owner's decision D42, slice WS-E9.0): number aNumber, id aSessionToken, the listener's requests taken from aSharedQueue (its consumer side) and the control cell aControlReferenceOrNil, whose third cell my evaluator writes; then spawn my evaluator actor. ConnectionTask >> serveDurable: calls me before run; a test calls me over a connection of its own."
+	number := aNumber.
+	sessionToken := aSessionToken.
+	requests := aSharedQueue.
+	control := aControlReferenceOrNil.
+	generation := 1.
+	answers := OrderedCollection new.
+	retired := false.
+	graceMillis isNil ifTrue: [ graceMillis := self class detachedGraceMillis ].
+	connections isNil ifTrue: [ connections := self ].
+	evaluator := Actor spawn: ToolEvaluator with: (ActorSpec build: [ :spec |
+		spec
+			name: (self class evaluatorNameFor: aNumber);
+			arguments: aControlReferenceOrNil ]).
+	evaluatorReference := evaluator reference
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> isDurable [
+	"Whether I am a durable session (serveAs:token:queue:control:)."
+	^ requests notNil
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> number [
+	"My session number, or nil."
+	^ number
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> evaluatorName [
+	"The name of my evaluator actor, or nil."
+	^ number isNil ifTrue: [ nil ] ifFalse: [ self class evaluatorNameFor: number ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> evaluatorReference [
+	"My evaluator actor's reference, or nil."
+	^ evaluatorReference
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> requestQueue [
+	"The consumer side of the queue the listener hands me SessionRequests through, or nil."
+	^ requests
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> graceMillis [
+	"How long I wait for a reattach once detached, or nil before serveAs:token:queue:control:."
+	^ graceMillis
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> graceMillis: milliseconds [
+	"How long I wait for a reattach once detached (detachedGraceMillis by default); the tests shorten it."
+	graceMillis := milliseconds
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> connections: aFactory [
+	"What builds the connection of a handle the listener hands me (connectionFor:): myself by default — a WebSocketConnection over the socket of the handle —, a test's stand-in in the tests."
+	connections := aFactory
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> connectionFor: aHandle [
+	"The WebSocket over the socket aHandle names, whose upgrade the connection task that accepted it completed."
+	^ WebSocketConnection on: (NetSocket onHandle: aHandle)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> isAttached [
+	"Whether a connection is attached: false while detached and once retired."
+	^ connection notNil
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> isRetired [
+	"Whether the session has ended: its grace period passed, or it finished."
+	^ retired == true
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> isEvaluating [
+	"Whether an evaluation I forwarded to my evaluator has not been answered yet."
+	^ answers notNil and: [ answers anySatisfy: [ :each | each isEvaluation ] ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> evaluationPid [
+	"The pid of the process running my evaluation, as my evaluator recorded it in the control cell's third cell, or nil."
+	(control notNil and: [ control size >= 3 ]) ifFalse: [ ^ nil ].
+	^ control at: 3
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> pendingAnswers [
+	"How many forwarded requests wait for their answer."
+	^ answers isNil ifTrue: [ 0 ] ifFalse: [ answers size ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> serveSlice [
+	"One round of a durable session: attached, push the queued transcript text and code changes, deliver the evaluator's answers that are ready, take the listener's requests and handle one message when one is waiting within the poll slice (a park); detached, deliver and take, retire once the grace period has passed with no evaluation running, and otherwise wait one poll slice. Answers false once the session has retired."
+	retired == true ifTrue: [ ^ false ].
+	connection isNil
+		ifTrue: [ self serveDetached ]
+		ifFalse: [ self serveAttached ].
+	^ retired ~~ true
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> serveAttached [
+	"An attached slice (serveSlice)."
+	self pump ifFalse: [ ^ self detach ].
+	self deliverAnswers.
+	self takeRequests.
+	connection isNil ifTrue: [ ^ self ].
+	self stepIfInput ifFalse: [ self detach ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> serveDetached [
+	"A detached slice (serveSlice)."
+	self deliverAnswers.
+	self takeRequests.
+	connection isNil ifFalse: [ ^ self ].
+	(self isEvaluating not and: [ self graceHasPassed ]) ifTrue: [ ^ self retire ].
+	SystemClock sleepMillis: self class pollTimeoutMillis
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> graceHasPassed [
+	"Whether graceMillis have passed since the connection ended or, later, since an evaluation that ran meanwhile ended."
+	^ detachedAt notNil and: [ SystemClock monotonicMillis - detachedAt >= graceMillis ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> detach [
+	"The connection ended — its peer closed it, a write failed, or a newer connection took the session over: the session lives on without one, its subscriptions kept, and the grace period starts."
+	connection isNil ifTrue: [ ^ self ].
+	[ connection close ] on: Error do: [ :error | error return: nil ].
+	connection := nil.
+	detachedAt := SystemClock monotonicMillis
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> announce: resumed [
+	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis } — my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
+	self pushEvent: 'session.attached' data: (Dictionary new
+		at: 'session' put: sessionToken text;
+		at: 'number' put: number;
+		at: 'resumed' put: resumed;
+		at: 'evaluating' put: self isEvaluating;
+		at: 'evaluator' put: self evaluatorName;
+		at: 'graceMillis' put: graceMillis;
+		yourself)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> takeRequests [
+	"Take what the listener handed over since the last slice (SessionRequest): a newer connection presenting my id, a cancel of my evaluation."
+	[ requests isEmpty ] whileFalse: [ self take: requests next ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> take: aSessionRequest [
+	"One SessionRequest of the listener."
+	aSessionRequest isAttach ifTrue: [ ^ self attachHandle: aSessionRequest argument ].
+	aSessionRequest isCancelEvaluation ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> attachHandle: aHandle [
+	"Adopt the connection of aHandle: a detached session reattaches (a reload), an attached one is taken over (a second tab presenting my id: the older connection gets session.takenOver and is closed). The new connection gets session.attached first and then, when an evaluation ended while no connection of its started it was attached, eval.completed."
+	| next |
+	retired == true ifTrue: [ ^ self refuseHandle: aHandle ].
+	next := connections connectionFor: aHandle.
+	connection isNil ifFalse: [ self handOver ].
+	connection := next.
+	generation := generation + 1.
+	detachedAt := nil.
+	self announce: true.
+	completion isNil ifFalse: [
+		self pushEvent: 'eval.completed' data: completion.
+		completion := nil ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> handOver [
+	"A newer connection takes the session over: the attached one gets the final push session.takenOver { number }, after which its page does not reconnect by itself, and is closed."
+	self pushEvent: 'session.takenOver' data: (Dictionary new at: 'number' put: number; yourself).
+	self detach
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> refuseHandle: aHandle [
+	"A connection handed over once the session has retired: closed, so that its page reconnects and, its id unknown now, starts a new session."
+	[ (connections connectionFor: aHandle) close ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> refuseRequests [
+	"Close every connection handed over that the session will not serve any more."
+	requests isNil ifTrue: [ ^ self ].
+	[ requests isEmpty ] whileFalse: [ | request |
+		request := requests next.
+		request isAttach ifTrue: [ self refuseHandle: request argument ] ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> retire [
+	"The grace period has passed with no connection and no evaluation: ask the listener to forget my id (HttpServer >> retireSession:), refuse what was handed over meanwhile, and end — run's ensure: closes my evaluator."
+	retired := true.
+	listener isNil ifFalse: [
+		[ (listener request: #retireSession: with: self recordedPid) value ]
+			on: Error
+			do: [ :error | error return: nil ] ].
+	self refuseRequests
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> recordedPid [
+	"My pid as the connection task recorded it in the control cell's second cell, or as the diagnostics name it."
+	(control notNil and: [ control size >= 2 and: [ (control at: 2) notNil ] ]) ifTrue: [ ^ control at: 2 ].
+	^ self ownPid
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> forward: aRequestText op: op args: args id: id [
+	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled."
+	| task given purpose |
+	task := [ evaluatorReference request: #answer: with: aRequestText ]
+		on: Error
+		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the session''s evaluator takes no request: ', (self failureText: error) ].
+	given := args at: 'purpose' ifAbsent: [ nil ].
+	purpose := (given isKindOf: String) ifTrue: [ given ] ifFalse: [ nil ].
+	answers add: (EvaluatorRequest task: task id: id operation: op generation: generation purpose: purpose)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> deliverAnswers [
+	"Deliver every answer of my evaluator that is ready, in the order of the requests."
+	[ answers notEmpty and: [ answers first isAnswered ] ] whileTrue: [ self deliver: answers removeFirst ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> deliver: anEvaluatorRequest [
+	"Send the answer on the connection that asked; an evaluation answered for an earlier connection, or while none is attached, becomes eval.completed — pushed now, or kept for the next connection (the grace period starting again) —; any other answer of an earlier connection is dropped, its page being gone."
+	| text |
+	text := self answerTextOf: anEvaluatorRequest.
+	(anEvaluatorRequest generation = generation and: [ connection notNil ]) ifTrue: [ ^ self sendText: text ].
+	anEvaluatorRequest isEvaluation ifFalse: [ ^ self ].
+	completion := self completionOf: text purpose: anEvaluatorRequest purpose.
+	connection isNil ifTrue: [ ^ detachedAt := SystemClock monotonicMillis ].
+	self pushEvent: 'eval.completed' data: completion.
+	completion := nil
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> answerTextOf: anEvaluatorRequest [
+	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
+	| outcome |
+	outcome := anEvaluatorRequest task awaitOutcome.
+	outcome isSucceeded ifTrue: [ ^ outcome result ].
+	outcome isCancelled ifTrue: [
+		^ self errorText: anEvaluatorRequest id tag: 'evaluationCancelled' text: 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on' ].
+	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> outcomeText: anOutcome [
+	"A failed outcome's tag and message, for an unavailable reply."
+	| description |
+	description := anOutcome failureDescription.
+	description isNil ifTrue: [ ^ anOutcome variant asString ].
+	^ description messageText isNil
+		ifTrue: [ description tag asString ]
+		ifFalse: [ description tag asString, ': ', description messageText ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> errorText: id tag: aTag text: aText [
+	"An error reply as JSON text."
+	^ Json render: (Dictionary new
+		at: 'id' put: id;
+		at: 'error' put: (Dictionary new at: 'tag' put: aTag; at: 'text' put: aText; yourself);
+		yourself)
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> completionOf: aReplyText purpose: aPurposeOrNil [
+	"eval.completed's data: the reply's result or error, and the purpose the page gave the evaluation (do, print, inspect), so that a reloaded page shows the outcome."
+	| reply data |
+	reply := Json parse: aReplyText.
+	data := Dictionary new.
+	(reply includesKey: 'result') ifTrue: [ data at: 'result' put: (reply at: 'result') ].
+	(reply includesKey: 'error') ifTrue: [ data at: 'error' put: (reply at: 'error') ].
+	data at: 'purpose' put: aPurposeOrNil.
+	^ data
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> cancelEvaluationIn: aPid [
+	"Cancel my evaluation when it runs in the process aPid, through the request I made (its Task is mine); answers whether it did. The evaluation's turn unwinds at its next send, backward jump or park, and its reply is evaluationCancelled; my evaluator and its objects go on."
+	| evaluation |
+	(aPid notNil and: [ aPid = self evaluationPid ]) ifFalse: [ ^ false ].
+	evaluation := answers detect: [ :each | each isEvaluation and: [ each isAnswered not ] ] ifNone: [ nil ].
+	evaluation isNil ifTrue: [ ^ false ].
+	evaluation task cancel.
+	^ true
+]
+
+{ #category : #'operations - server' }
+ToolSession >> cancelEvaluation: args id: id [
+	"server.cancelEvaluation { pid } (the owner's decision D42, slice WS-E9.0): cancel the evaluation that runs in the process pid, as server.evaluations lists it — this session's own through the request it made (cancelEvaluationIn:), another session's through the listener actor (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation, so that every evaluation is cancelled by the session that started it and no session holds another's capability (ADR-011 C.5). Answers true. Refused: badRequest without an Integer pid, unavailable without a listener, notFound for a pid no session's evaluation runs in."
+	| pid answer |
+	pid := args at: 'pid' ifAbsent: [ nil ].
+	pid isInteger ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'server.cancelEvaluation needs a pid integer' ].
+	(requests notNil and: [ self cancelEvaluationIn: pid ]) ifTrue: [ ^ self reply: id result: true ].
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor' ].
+	answer := [ (listener request: #cancelEvaluation: with: pid) value ] on: ActorUnavailable do: [ :e | e return: #unavailable ].
+	answer == #cancelled ifTrue: [ ^ self reply: id result: true ].
+	(answer == #unavailable or: [ answer == #busy ]) ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'the listener actor could not hand the cancel over' ].
+	self replyError: id tag: 'notFound' text: 'no evaluation of a session of this server runs in process ', pid printString
+]
+
+{ #category : #'operations - server' }
+ToolSession >> evaluationsDescription [
+	"server.evaluations (slice WS-E9.0): { evaluations: [{ pid, session, evaluator, own }] } — the turn each session's evaluator actor runs now, its evaluation's (or, for a moment, an inspector request's), read from RuntimeDiagnostics actors (§31: an evaluator is named after its session, evaluatorNameFor:), own true for this session's. What the processes view puts its Cancel… on; a pid, a number and a name, nothing of the evaluation."
+	| found |
+	found := OrderedCollection new.
+	RuntimeDiagnostics actors do: [ :row | | sessionNumber turn |
+		sessionNumber := self class sessionNumberOfEvaluator: (row at: 1).
+		turn := row at: 3.
+		(sessionNumber notNil and: [ turn isInteger ]) ifTrue: [
+			found add: (Dictionary new
+				at: 'pid' put: turn;
+				at: 'session' put: sessionNumber;
+				at: 'evaluator' put: (row at: 1) asString;
+				at: 'own' put: sessionNumber = number;
+				yourself) ] ].
+	^ Dictionary new at: 'evaluations' put: found asArray; yourself
 ]
 
 { #category : #dispatching }
@@ -256,6 +648,7 @@ ToolSession >> handleText: aString [
 	args := request at: 'args' ifAbsent: [ Dictionary new ].
 	(op isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'op must be a string' ].
 	(args isKindOf: Dictionary) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'args must be an object' ].
+	(requests notNil and: [ self class evaluatorOperations includes: op ]) ifTrue: [ ^ self forward: aString op: op args: args id: id ].
 	self dispatch: op args: args id: id
 ]
 
@@ -303,6 +696,8 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.owner' ifTrue: [ ^ self owner: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	op = 'server.cancelConnection' ifTrue: [ ^ self cancelConnection: args id: id ].
+	op = 'server.cancelEvaluation' ifTrue: [ ^ self cancelEvaluation: args id: id ].
+	op = 'server.evaluations' ifTrue: [ ^ self reply: id result: self evaluationsDescription ].
 	(self class unavailableOperations includes: op) ifTrue: [
 		^ self replyError: id tag: 'unavailable' text: op, ' arrives with its M7 slice (ADR-021 D)' ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
@@ -937,7 +1332,15 @@ ToolSession >> pushEvent: aName data: anObject [
 
 { #category : #replying }
 ToolSession >> send: aDictionary [
-	connection sendText: (Json render: aDictionary)
+	self sendText: (Json render: aDictionary)
+]
+
+{ #category : #replying }
+ToolSession >> sendText: aString [
+	"Send one frame of JSON text. A durable session whose connection is gone detaches instead of failing (slice WS-E9.0): the piece is lost, the session lives on; any other session's NetError reaches its caller, as before."
+	requests isNil ifTrue: [ ^ connection sendText: aString ].
+	connection isNil ifTrue: [ ^ self ].
+	[ connection sendText: aString ] on: NetError do: [ :error | self detach ]
 ]
 
 { #category : #transcript }

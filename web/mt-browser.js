@@ -53,6 +53,11 @@
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
 //
+// The selection — package, class (a retired version by its identity hash), side, protocol and
+// method — is kept in the tab's sessionStorage (`manytalk.browser`) whenever it changes and
+// restored when the page loads, so a reload comes back to the method it showed (the owner's
+// decision D42, slice WS-E9.0); what no longer exists is left out as the lists reload.
+//
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): the classes live
 // in style.css under .mt-browser-* and .mt-list*. No method of this class carries a DOM method
 // name (append, remove, focus, click, ...): a method named append would shadow Element.append,
@@ -76,6 +81,46 @@ const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
 const NEW_METHOD_TEMPLATE = 'selector\n\t"comment"\n\t^ self';
 const NEW_CLASS_NAME = 'MyClass';
 const NEW_CLASS_COMMENT = 'I am MyClass: say what I am for, what I hold and who uses me.';
+
+const SELECTION_KEY = 'manytalk.browser';
+const NO_SELECTION = { package: null, klass: null, side: 'instance', protocol: null, selector: null, classHash: null };
+
+/**
+ * The selection this tab's browser kept (slice WS-E9.0), or none: { package, klass, side,
+ * protocol, selector, classHash }, every unknown or mistyped key left at its default.
+ */
+export function rememberedSelection() {
+  let kept = null;
+  try {
+    kept = JSON.parse(sessionStorage.getItem(SELECTION_KEY) || 'null');
+  } catch {
+    kept = null;
+  }
+  const selection = { ...NO_SELECTION };
+  if (kept && typeof kept === 'object') {
+    for (const key of ['package', 'klass', 'protocol', 'selector']) {
+      if (typeof kept[key] === 'string') {
+        selection[key] = kept[key];
+      }
+    }
+    if (kept.side === 'class') {
+      selection.side = 'class';
+    }
+    if (Number.isInteger(kept.classHash)) {
+      selection.classHash = kept.classHash;
+    }
+  }
+  return selection;
+}
+
+/** Keeps the selection in the tab's sessionStorage, so that a reload restores it. */
+function rememberSelection(selection) {
+  try {
+    sessionStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
+  } catch {
+    // Storage unavailable: the selection lives for this page only.
+  }
+}
 
 /**
  * What a code.changed event asks the browser to refresh, given its selection (ADR-021 C.7): the
@@ -303,7 +348,7 @@ class MtBrowser extends HTMLElement {
   #unsubscribe = [];
   #generation = 0;
   #treeGeneration = 0;
-  #selection = { package: null, klass: null, side: 'instance', protocol: null, selector: null, classHash: null };
+  #selection = rememberedSelection();
   #classInfo = null;
   #editing = null;
   #classEditing = null;
@@ -1491,6 +1536,7 @@ class MtBrowser extends HTMLElement {
 
   /** Enables the tool-bar buttons the selection allows. */
   #updateTools() {
+    rememberSelection(this.#selection);
     const { package: pkg, klass, selector, classHash } = this.#selection;
     const realPackage = pkg !== null && pkg !== UNPACKAGED;
     const boundClass = klass !== null && classHash === null;

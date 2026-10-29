@@ -1847,7 +1847,12 @@ attempt table and the helper entry's functions called by nothing, the deferred o
 candidacy summary, the stage-7 vocabulary with an empty plan and the statement's split lists
 (ADR-022 "Implementation notes (M8.0)"). Merged on 2026-10-29 (9e0b819); round 1 launched the same
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
-sessions in the browser.
+sessions in the browser. Slice WS-E9.0 built them: a session id the tab keeps reattaches a reload to
+its session, two processes per session — a front process serving the socket and every tool, an
+evaluator actor running the evaluations and holding the inspector's objects —, a detached session
+living a minute and while its evaluation runs, a newer tab taking the session over, the workspace
+busy with a busy cursor during an evaluation, which the Processes view cancels, and the workspace's
+text and the browser's selection kept (ADR-022 "Implementation notes of slice E9.0").
 
 ### After the first outcome
 

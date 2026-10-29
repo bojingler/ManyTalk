@@ -1,0 +1,66 @@
+"One request a durable ToolSession forwarded to its evaluator actor and has not answered yet (the owner's decision D42, slice WS-E9.0): the actor request's Task — owner-bound to the session's front process, which made it (ADR-011 C.5): its observation tells when the answer is ready, its cancel is how the session cancels its own evaluation —, the request's id and operation, the generation of the connection that asked (a reattach or a takeover starts a new one, so that an answer finds out whether its page is still the one attached) and, for an evaluation, the purpose the page gave it (do, print, inspect), which eval.completed carries back to a reloaded page. Process-owned: it never leaves the front process."
+Class {
+	#name : #EvaluatorRequest,
+	#superclass : #IdentityObject,
+	#instVars : [ 'task', 'id', 'operation', 'generation', 'purpose' ],
+	#category : 'Web-Tools'
+}
+
+{ #category : #'instance creation' }
+EvaluatorRequest class >> task: aTask id: anId operation: aString generation: anInteger purpose: aStringOrNil [
+	^ self basicNew setTask: aTask id: anId operation: aString generation: anInteger purpose: aStringOrNil
+]
+
+{ #category : #initialization }
+EvaluatorRequest >> setTask: aTask id: anId operation: aString generation: anInteger purpose: aStringOrNil [
+	task := aTask.
+	id := anId.
+	operation := aString.
+	generation := anInteger.
+	purpose := aStringOrNil
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> task [
+	"The Task the actor request answered; its observation is the reply future."
+	^ task
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> id [
+	"The request's id, as the page sent it."
+	^ id
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> operation [
+	^ operation
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> generation [
+	"The generation of the session's connection that sent the request."
+	^ generation
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> purpose [
+	"The purpose the page gave an evaluation — 'do', 'print', 'inspect' — or nil."
+	^ purpose
+]
+
+{ #category : #testing }
+EvaluatorRequest >> isEvaluation [
+	^ operation = 'eval.evaluate'
+]
+
+{ #category : #testing }
+EvaluatorRequest >> isAnswered [
+	"Whether the evaluator's turn has ended — answered, failed or cancelled: a Level 0 observation of the reply future."
+	^ task observation isPending not
+]
+
+{ #category : #printing }
+EvaluatorRequest >> printOn: aStream [
+	aStream nextPutAll: 'an EvaluatorRequest('; nextPutAll: operation asString; nextPut: $)
+]

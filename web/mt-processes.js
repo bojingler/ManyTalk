@@ -59,9 +59,20 @@
 // a debugger: nothing of that process is shown or read. This connection's own row has no such
 // button (the image refuses it, ownConnection). The Collections section shows the collector's
 // counters (diag.collections) under the diagnostics badge.
+// Durable sessions (the owner's decision D42, slice WS-E9.0): a tab's session is two processes —
+// its front process, the task named "session <n>" that serves the socket and every tool, and its
+// evaluator actor "session <n> evaluations", whose turns run the evaluations and hold the
+// inspector's objects. server.evaluations {} → { evaluations: [{ pid, session, evaluator, own }] }
+// names the turns the sessions' evaluators run now; the row of each, this tab's own included,
+// gets "Cancel…" in the Server control column: after a confirmation, server.cancelEvaluation
+// { pid } cancels that evaluation alone — the session, its tab, its other tools and its
+// inspector's other objects go on, and that tab's workspace says the evaluation was cancelled —,
+// through the session that started it (another tab's through the listener actor). The rows of
+// another session's front process keep their "Cancel…" (server.cancelConnection), which ends that
+// session, as a connection task's row does.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection's own task (the name
-// lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
+// lifecycle.self answers) is marked, so two tabs show each other as "session <n>" rows.
 // Processes in the state "terminal" (a host's settled process stays in its slot for the host to
 // read; a settled child, a connection's task included, is forgotten, ADR-011 A.2) are hidden
 // unless "Show ended processes" is on; they stay in the table's DOM, so `processes` reports them.
@@ -277,6 +288,7 @@ class MtProcesses extends HTMLElement {
   #timer = 0;
   #unsubscribe = [];
   #selfName = null;
+  #evaluationData = [];
   #generation = 0;
 
   connectedCallback() {
@@ -340,6 +352,11 @@ class MtProcesses extends HTMLElement {
     return this.#selfName;
   }
 
+  /** The evaluations the last refresh learnt (server.evaluations): [{ pid, session, evaluator, own }]. */
+  get evaluations() {
+    return this.#evaluationData.map((row) => ({ ...row }));
+  }
+
   /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
   get actors() {
     return this.#actorData.map((row) => ({ ...row, cycle: this.#cycleActors().has(row.name) }));
@@ -397,6 +414,8 @@ class MtProcesses extends HTMLElement {
       inTransaction: tr.dataset.transaction === 'true',
       cycle: tr.dataset.cycle === 'true',
       self: tr.dataset.self === 'true',
+      evaluation: tr.dataset.evaluation === '' ? null : tr.dataset.evaluation,
+      control: tr.querySelector('.mt-table-control button')?.dataset.control ?? null,
     }));
   }
 
@@ -406,17 +425,21 @@ class MtProcesses extends HTMLElement {
     this.#setStatus('Refreshing', 'busy');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains, collections] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections, evaluations] = await Promise.all([
         client.request('lifecycle.self'),
         client.request('diag.processes'),
         client.request('diag.attempts').catch(failed),
         client.request('diag.actors').catch(failed),
         client.request('diag.waitChains').catch(failed),
         client.request('diag.collections').catch(failed),
+        client.request('server.evaluations').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
       }
+      this.#evaluationData = evaluations && Array.isArray(evaluations.evaluations)
+        ? evaluations.evaluations.filter((row) => row && Number.isInteger(row.pid))
+        : [];
       this.#render(self, diagnostics);
       this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
@@ -474,7 +497,10 @@ class MtProcesses extends HTMLElement {
     this.#selfName = self && typeof self.name === 'string' ? self.name : null;
     const name = this.#selfName ?? '(unnamed)';
     const priority = self && self.priority !== undefined && self.priority !== null ? `, priority ${self.priority}` : '';
-    this.#self.textContent = `This connection runs in the task ${name}${priority}.`;
+    const evaluator = client.session?.evaluator;
+    this.#self.textContent = typeof evaluator === 'string'
+      ? `This connection runs in the task ${name}${priority}; its session's evaluations run in the turns of the actor ${evaluator}, which holds the inspector's objects.`
+      : `This connection runs in the task ${name}${priority}.`;
 
     const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
@@ -489,6 +515,8 @@ class MtProcesses extends HTMLElement {
       tr.dataset.waitKind = row.waitKind ?? '';
       tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
+      const evaluation = this.#evaluationOf(row.pid);
+      tr.dataset.evaluation = evaluation === null ? '' : evaluation.own ? 'own' : 'other';
       if (isSelf) {
         tr.title = 'This connection';
       }
@@ -506,6 +534,8 @@ class MtProcesses extends HTMLElement {
         }
         if (key === 'name' && isSelf) {
           td.textContent += '  ← this connection';
+        } else if (key === 'name' && evaluation !== null) {
+          td.textContent += evaluation.own ? '  ← this tab\'s evaluation' : `  ← session ${evaluation.session}'s evaluation`;
         }
         tr.append(td);
       }
@@ -531,25 +561,78 @@ class MtProcesses extends HTMLElement {
     }
   }
 
+  /** The evaluation server.evaluations named for pid, or null. */
+  #evaluationOf(pid) {
+    return this.#evaluationData.find((row) => row.pid === pid) ?? null;
+  }
+
   /**
-   * The server-control cell of a process row: "Cancel…" for another connection's task (a name
-   * "connection <handle>" that is not this connection's), nothing otherwise.
+   * The server-control cell of a process row: "Cancel…" for an evaluation of a session — this
+   * tab's own included (server.cancelEvaluation, slice WS-E9.0) —, and for the front process of
+   * another session or another connection's task (a name "session <n>" or "connection <handle>"
+   * that is not this connection's; server.cancelConnection); nothing otherwise.
    */
   #controlCell(row, isSelf) {
     const td = document.createElement('td');
     td.className = 'mt-table-cell mt-table-control';
-    const isConnection = typeof row.name === 'string' && row.name.startsWith('connection ');
-    if (isConnection && !isSelf && Number.isInteger(row.pid) && row.state !== 'terminal') {
+    if (!Number.isInteger(row.pid) || row.state === 'terminal') {
+      return td;
+    }
+    const evaluation = this.#evaluationOf(row.pid);
+    if (evaluation !== null) {
+      const label = evaluation.own ? 'this tab\'s evaluation' : `the evaluation of session ${evaluation.session}`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mt-button mt-button-small mt-cancel-evaluation';
+      button.textContent = 'Cancel…';
+      button.title = `Cancel ${label} (server.cancelEvaluation): that evaluation alone ends; its session, its tab, its other tools and its inspector's other objects go on — a control of the server, not a debugger`;
+      button.dataset.pid = String(row.pid);
+      button.dataset.control = evaluation.own ? 'ownEvaluation' : 'evaluation';
+      button.addEventListener('click', () => this.cancelEvaluation(row.pid, evaluation));
+      td.append(button);
+      return td;
+    }
+    const isConnection = typeof row.name === 'string'
+      && (row.name.startsWith('connection ') || /^session \d+$/.test(row.name));
+    if (isConnection && !isSelf) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'mt-button mt-button-small mt-cancel-connection';
       button.textContent = 'Cancel…';
-      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its evaluation ends with the cancellation and its tab reconnects — a control of the server over its own connection tasks, not a debugger`;
+      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its session ends, an evaluation it runs with it, and its tab reconnects to a new session — a control of the server over its own connection tasks, not a debugger`;
       button.dataset.pid = String(row.pid);
+      button.dataset.control = 'connection';
       button.addEventListener('click', () => this.cancelConnection(row.pid, row.name));
       td.append(button);
     }
     return td;
+  }
+
+  /**
+   * Cancels the evaluation of pid (server.cancelEvaluation, slice WS-E9.0), after a confirmation
+   * unless confirmed is true; answers whether the image accepted it. The evaluation alone ends:
+   * its session, its tab and the inspector's other objects go on.
+   */
+  async cancelEvaluation(pid, evaluation = null, confirmed = false) {
+    const known = evaluation ?? this.#evaluationOf(pid);
+    const label = known === null ? `the evaluation in process ${pid}` : known.own ? 'this tab\'s evaluation' : `the evaluation of session ${known.session}`;
+    if (!confirmed && !window.confirm(`Cancel ${label}? The evaluation alone ends; its session, its tab and its other objects go on, and its workspace says that the evaluation was cancelled.`)) {
+      return false;
+    }
+    this.#setStatus(`Cancelling ${label}`, 'busy');
+    try {
+      await client.request('server.cancelEvaluation', { pid });
+      this.#setStatus(`Cancelled ${label}: its session goes on.`, 'idle');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Cancelled ${label}: its session goes on.`, 'idle');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '';
+      this.#setStatus(`${error.message || String(error)}${tag}`, 'error');
+      return false;
+    }
   }
 
   /**
@@ -558,7 +641,7 @@ class MtProcesses extends HTMLElement {
    */
   async cancelConnection(pid, name, confirmed = false) {
     const label = typeof name === 'string' ? name : `process ${pid}`;
-    if (!confirmed && !window.confirm(`Cancel ${label}? Its evaluation ends with the cancellation, and its tab reconnects.`)) {
+    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
       return false;
     }
     this.#setStatus(`Cancelling ${label}`, 'busy');
@@ -1036,7 +1119,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append(' ', this.#kindBadge());
     const note = document.createElement('p');
     note.className = 'mt-processes-note';
-    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; Cancel… on another connection\'s row asks the server to cancel that task (server.cancelConnection): its evaluation ends and its tab reconnects. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
+    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
     const table = document.createElement('table');
     table.className = 'mt-table';
     const thead = document.createElement('thead');
@@ -1052,7 +1135,7 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = 'col';
     controlHead.className = 'mt-table-head mt-table-control';
     controlHead.textContent = 'Server control';
-    controlHead.title = 'server.cancelConnection: cancel another connection\'s task (ADR-021 D.5) — a control of the server, not a lifecycle or debug operation';
+    controlHead.title = 'server.cancelEvaluation: cancel a session\'s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\'s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement('tbody');

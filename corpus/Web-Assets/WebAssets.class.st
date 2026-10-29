@@ -62,7 +62,7 @@ WebAssets class >> fileNameFor: aPath [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 5995 bytes."
+	"web/index.html, 6662 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -99,6 +99,13 @@ WebAssets class >> indexHtml [
               title="Inspector: an object a workspace evaluation answered (Inspect it, Ctrl/Cmd-I) — its class, kind, hashes, descriptor and fields, read under this connection''s authority (lifecycle), the object ID on request only, and its owner (diagnostics)">Inspector</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
+    <div id="session-notice" class="mt-session-notice" role="alert" hidden>
+      <span class="mt-session-notice-text">This tab''s session continues in another tab (a newer tab presented its id). This tab does not reconnect by itself.</span>
+      <button type="button" id="session-back" class="mt-button"
+              title="Connect again with this tab''s session id: the session comes back to this tab, and the other tab''s connection closes">Take it back</button>
+      <button type="button" id="session-new" class="mt-button"
+              title="Forget this tab''s session id and connect anew: a new session of its own for this tab">New session</button>
+    </div>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
       <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
@@ -161,7 +168,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 12049 bytes."
+	"web/app.js, 21603 bytes."
 	^ '// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
 // Protocol, one WebSocket per tab:
@@ -174,6 +181,24 @@ WebAssets class >> appJs [
 // the page itself only with it, so the query stays in the address bar and a reload works),
 // from this tab''s sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
+//
+// Durable sessions (the owner''s decision D42, slice WS-E9.0). The server gives every new session
+// an id (16 bytes of operating-system entropy, as the token): the first push on a connection,
+// `session.attached { session, number, resumed, evaluating, evaluator, graceMillis }`, carries it,
+// and this client keeps it in the tab''s sessionStorage (`manytalk.session`) — never in the DOM,
+// never shown or logged — and presents it as the `session` query parameter beside the token when
+// it connects, so that a reload or a reconnection reattaches to the same session: its inspector''s
+// objects, its kept regions, its transcript queue and an evaluation that is still running. A
+// missing or unknown id starts a new session (resumed false), whose id the client then stores.
+// One evaluation at a time per session: while one runs (`client.evaluating`, the event
+// ''client.evaluating'') the workspace and the inspector are busy; an evaluation outlives a closed
+// socket (its request stays pending), and its outcome arrives after the reattach as the push
+// `eval.completed { result | error, purpose }`, which resolves the pending request or, after a
+// reload, reaches the workspace through the event of the same name. When a newer tab presents
+// the same id — Chrome''s Duplicate tab copies sessionStorage — the server takes the session over:
+// this tab gets `session.takenOver`, enters the state ''takenOver'' and does not reconnect by
+// itself; the notice offers to take the session back (reconnectHere) or to start a new one
+// (newSession).
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
 // `mt-regions.js`, `mt-inspector.js`) import `client` from this module (`mt-workspace.js` also
@@ -193,7 +218,14 @@ WebAssets class >> appJs [
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
+// How long a connection may stay without session.attached before the client closes it and
+// reconnects (a socket the server could not hand to its session).
+const ATTACH_TIMEOUT_MS = 5_000;
+// How long a reattached client waits for eval.completed when the session says its evaluation has
+// ended: the push follows session.attached at once, unless the answer went to the closed socket.
+const COMPLETION_WAIT_MS = 1_500;
 const TOKEN_KEY = ''manytalk.sessionToken'';
+const SESSION_KEY = ''manytalk.session'';
 
 /**
  * An error reported by the server or by the connection itself: the tag and text of the protocol''s
@@ -209,6 +241,13 @@ export class MtError extends Error {
     this.warnings = warnings;
     this.details = details;
   }
+}
+
+/** The MtError of a protocol error object. */
+function errorOf(error) {
+  const object = typeof error === ''object'' && error !== null ? error : {};
+  const warnings = Array.isArray(object.warnings) ? object.warnings.map(String) : [];
+  return new MtError(String(object.tag ?? ''error''), String(object.text ?? ''''), warnings, object);
 }
 
 /** A minimal event bus: `on` returns the matching unsubscribe function. */
@@ -248,11 +287,34 @@ export class EventBus {
   }
 }
 
+function rememberedSession() {
+  try {
+    return sessionStorage.getItem(SESSION_KEY) || '''';
+  } catch {
+    return '''';
+  }
+}
+
+function rememberSession(id) {
+  try {
+    if (id) {
+      sessionStorage.setItem(SESSION_KEY, id);
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // Storage unavailable: the id lives in memory for this page only.
+  }
+}
+
 /**
  * The connection to the image. States: ''disconnected'' (will reconnect), ''connecting'',
- * ''connected'', ''unauthorized'' (no token, or the token was refused: waits for a new one).
- * Local events on `events`: ''client.state'' with the new state. Server push events are emitted
- * under their own names (''transcript.output'', ...).
+ * ''connected'', ''unauthorized'' (no token, or the token was refused: waits for a new one),
+ * ''takenOver'' (a newer tab took this tab''s session over: waits for reconnectHere or newSession).
+ * Local events on `events`: ''client.state'' with the new state, ''client.evaluating'' with whether
+ * an evaluation of the session runs, ''session.attached'' with the session (its id left out).
+ * Server push events are emitted under their own names (''transcript.output'', ...);
+ * ''eval.completed'' only when no request of this page waits for it (a reloaded page).
  */
 export class MtClient {
   events = new EventBus();
@@ -265,9 +327,16 @@ export class MtClient {
   #pending = new Map();
   #retryMs = RECONNECT_MIN_MS;
   #retryTimer = 0;
+  #attachTimer = 0;
+  #completionTimer = 0;
+  #sessionId = '''';
+  #session = null;
+  #evaluation = null;
+  #resumed = false;
 
   constructor(url) {
     this.#url = url;
+    this.#sessionId = rememberedSession();
   }
 
   get state() {
@@ -276,6 +345,19 @@ export class MtClient {
 
   get isConnected() {
     return this.#state === ''connected'';
+  }
+
+  /**
+   * The session this tab is attached to, as the last session.attached described it — { number,
+   * resumed, evaluating, evaluator, graceMillis }, never its id —, or null before the first.
+   */
+  get session() {
+    return this.#session === null ? null : { ...this.#session };
+  }
+
+  /** Whether an evaluation of this tab''s session runs: one this page asked for, or after a reload one an earlier page did. */
+  get evaluating() {
+    return this.#evaluation !== null || this.#resumed;
   }
 
   /** Connects with `token` (or, without an argument, with the token used before). */
@@ -287,10 +369,12 @@ export class MtClient {
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
     if (!this.#token) {
+      this.#giveUpEvaluation(''unauthorized'', ''not connected to the image'');
       this.#setState(''unauthorized'');
       return;
     }
-    const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}`);
+    const session = this.#sessionId ? `&session=${encodeURIComponent(this.#sessionId)}` : '''';
+    const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}${session}`);
     this.#socket = socket;
     this.#setState(''connecting'');
     socket.addEventListener(''open'', () => {
@@ -299,6 +383,12 @@ export class MtClient {
       }
       this.#authorized = true;
       this.#retryMs = RECONNECT_MIN_MS;
+      clearTimeout(this.#attachTimer);
+      this.#attachTimer = setTimeout(() => {
+        if (socket === this.#socket && this.#session === null) {
+          socket.close();
+        }
+      }, ATTACH_TIMEOUT_MS);
       this.#setState(''connected'');
     });
     socket.addEventListener(''message'', (event) => {
@@ -311,12 +401,22 @@ export class MtClient {
         return;
       }
       this.#socket = null;
+      clearTimeout(this.#attachTimer);
+      this.#session = null;
       this.#failPending(''disconnected'', ''the connection to the image closed'');
+      if (this.#evaluation !== null) {
+        // The session lives on: the evaluation''s outcome comes after the reattach (eval.completed).
+        this.#evaluation.detached = true;
+      }
+      if (this.#state === ''takenOver'') {
+        return;
+      }
       if (this.#authorized) {
         this.#setState(''disconnected'');
         this.#retryTimer = setTimeout(() => this.connect(), this.#retryMs);
         this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
       } else {
+        this.#giveUpEvaluation(''unauthorized'', ''the image refused the session token'');
         this.#setState(''unauthorized'');
       }
     });
@@ -327,7 +427,22 @@ export class MtClient {
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
     this.#failPending(''disconnected'', ''disconnected'');
+    this.#giveUpEvaluation(''disconnected'', ''disconnected'');
     this.#setState(''disconnected'');
+  }
+
+  /** In a tab whose session a newer tab took over: connect again presenting the id, which takes the session back. */
+  reconnectHere() {
+    this.#retryMs = RECONNECT_MIN_MS;
+    this.connect();
+  }
+
+  /** Forget this tab''s session and connect anew: a new session, with its own id. */
+  newSession() {
+    this.#sessionId = '''';
+    rememberSession('''');
+    this.#retryMs = RECONNECT_MIN_MS;
+    this.connect();
   }
 
   /** Sends a request; resolves with the result or rejects with an MtError. */
@@ -337,9 +452,18 @@ export class MtClient {
         reject(new MtError(''disconnected'', ''not connected to the image''));
         return;
       }
+      if (op === ''eval.evaluate'' && this.evaluating) {
+        reject(new MtError(''evaluating'', ''an evaluation of this session runs: wait for its answer, or cancel it in the Processes view''));
+        return;
+      }
       const id = this.#nextId;
       this.#nextId += 1;
-      this.#pending.set(id, { resolve, reject });
+      if (op === ''eval.evaluate'') {
+        this.#evaluation = { id, resolve, reject, detached: false };
+        this.events.emit(''client.evaluating'', true);
+      } else {
+        this.#pending.set(id, { resolve, reject });
+      }
       this.#socket.send(JSON.stringify({ id, op, args }));
     });
   }
@@ -348,6 +472,7 @@ export class MtClient {
     const socket = this.#socket;
     if (socket !== null) {
       this.#socket = null;
+      clearTimeout(this.#attachTimer);
       socket.close();
     }
   }
@@ -364,7 +489,19 @@ export class MtClient {
       return;
     }
     if (typeof message.event === ''string'') {
-      this.events.emit(message.event, message.data);
+      if (message.event === ''session.attached'') {
+        this.#attached(message.data ?? {});
+      } else if (message.event === ''session.takenOver'') {
+        this.#takenOver();
+      } else if (message.event === ''eval.completed'') {
+        this.#completed(message.data ?? {});
+      } else {
+        this.events.emit(message.event, message.data);
+      }
+      return;
+    }
+    if (this.#evaluation !== null && message.id === this.#evaluation.id) {
+      this.#settleEvaluation(message.error ? errorOf(message.error) : null, message.result);
       return;
     }
     const pending = this.#pending.get(message.id);
@@ -373,11 +510,83 @@ export class MtClient {
     }
     this.#pending.delete(message.id);
     if (message.error) {
-      const warnings = Array.isArray(message.error.warnings) ? message.error.warnings.map(String) : [];
-      const details = typeof message.error === ''object'' && message.error !== null ? message.error : {};
-      pending.reject(new MtError(String(message.error.tag ?? ''error''), String(message.error.text ?? ''''), warnings, details));
+      pending.reject(errorOf(message.error));
     } else {
       pending.resolve(message.result);
+    }
+  }
+
+  /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
+  #attached(data) {
+    clearTimeout(this.#attachTimer);
+    if (typeof data.session === ''string'' && data.session !== '''') {
+      this.#sessionId = data.session;
+      rememberSession(data.session);
+    }
+    const { session: _id, ...visible } = data;
+    this.#session = visible;
+    if (visible.resumed !== true) {
+      // A new session: an evaluation an earlier connection started ended with its session.
+      this.#resumed = false;
+      this.#giveUpEvaluation(''sessionEnded'', ''the session this tab belonged to has ended: this is a new session (an evaluation it ran, the inspector\''s objects and the kept regions went with it)'');
+    } else if (visible.evaluating === true) {
+      if (this.#evaluation === null) {
+        this.#resumed = true;
+      }
+    } else if (this.#evaluation !== null && this.#evaluation.detached) {
+      clearTimeout(this.#completionTimer);
+      this.#completionTimer = setTimeout(() => {
+        if (this.#evaluation !== null && this.#evaluation.detached) {
+          this.#settleEvaluation(new MtError(''disconnected'', ''the evaluation ended while the connection was closed, and its answer did not reach this page''));
+        }
+      }, COMPLETION_WAIT_MS);
+    }
+    this.events.emit(''client.evaluating'', this.evaluating);
+    this.events.emit(''session.attached'', { ...visible });
+  }
+
+  /** session.takenOver: a newer tab took the session over; this tab does not reconnect by itself. */
+  #takenOver() {
+    this.#resumed = false;
+    this.#failPending(''takenOver'', ''this session continues in another tab'');
+    this.#giveUpEvaluation(''takenOver'', ''this session continues in another tab, which shows the evaluation\''s outcome'');
+    this.#setState(''takenOver'');
+  }
+
+  /** eval.completed: the outcome of an evaluation an earlier connection of the session started. */
+  #completed(data) {
+    clearTimeout(this.#completionTimer);
+    const error = data.error ? errorOf(data.error) : null;
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(error, data.result);
+      return;
+    }
+    this.#resumed = false;
+    this.events.emit(''client.evaluating'', false);
+    this.events.emit(''eval.completed'', data);
+  }
+
+  #settleEvaluation(error, result) {
+    const evaluation = this.#evaluation;
+    this.#evaluation = null;
+    this.#resumed = false;
+    this.events.emit(''client.evaluating'', false);
+    if (evaluation === null) {
+      return;
+    }
+    if (error) {
+      evaluation.reject(error);
+    } else {
+      evaluation.resolve(result);
+    }
+  }
+
+  #giveUpEvaluation(tag, text) {
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(new MtError(tag, text));
+    } else if (this.#resumed) {
+      this.#resumed = false;
+      this.events.emit(''client.evaluating'', false);
     }
   }
 
@@ -430,11 +639,13 @@ const STATE_LABELS = {
   connecting: ''Connecting'',
   connected: ''Connected'',
   unauthorized: ''Not connected: enter the session token printed at startup'',
+  takenOver: ''This session continues in another tab'',
 };
 
 const form = document.getElementById(''token-form'');
 const input = document.getElementById(''token'');
 const status = document.getElementById(''status'');
+const notice = document.getElementById(''session-notice'');
 
 if (form && input && status) {
   form.addEventListener(''submit'', (event) => {
@@ -449,13 +660,39 @@ if (form && input && status) {
   });
 
   client.events.on(''client.state'', (state) => {
-    status.textContent = STATE_LABELS[state] ?? state;
+    const number = client.session?.number;
+    status.textContent = state === ''connected'' && Number.isInteger(number)
+      ? `Connected, session ${number}`
+      : STATE_LABELS[state] ?? state;
     status.dataset.state = state;
     form.hidden = state !== ''unauthorized'';
+    if (notice) {
+      notice.hidden = state !== ''takenOver'';
+    }
     if (state === ''unauthorized'') {
       input.focus();
     }
   });
+
+  client.events.on(''session.attached'', (session) => {
+    if (client.isConnected && Number.isInteger(session.number)) {
+      status.textContent = `Connected, session ${session.number}`;
+      status.title = session.resumed
+        ? `This tab reattached to its session ${session.number}: its inspector''s objects, its kept regions and a running evaluation went on`
+        : `This tab''s session ${session.number} is new`;
+    }
+  });
+}
+
+if (notice) {
+  const back = document.getElementById(''session-back'');
+  const fresh = document.getElementById(''session-new'');
+  if (back) {
+    back.addEventListener(''click'', () => client.reconnectHere());
+  }
+  if (fresh) {
+    fresh.addEventListener(''click'', () => client.newSession());
+  }
 }
 
 const initialToken = tokenFromQuery() || rememberedToken();
@@ -644,37 +881,110 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 8536 bytes."
+	"web/mt-workspace.js, 13808 bytes."
 	^ '// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
 // (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do; "Inspect it"
 // (Ctrl/Cmd-I; ADR-021 D.3, D.4) opens the result in the Inspector view.
-// Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "...",
-// "object": n }, object the handle of a result with state among the session''s inspected objects
-// (none for a SmallInteger, a Character, nil, true or false). Inspect it dispatches an `mt-inspect`
-// event on the document with { ref, printString, className }, which <mt-inspector> opens, and
-// selects the Inspector view. Both the result and an evaluationFailed error may carry "warnings":
-// the compiler''s boundary-capture warnings (a block sent to future, fork:, parallelCollect: ...
-// that captures a var cell without a snapshot or a process-owned self), shown below the status line.
+// Request: eval.evaluate { "source": "...", "purpose": "do" | "print" | "inspect" } →
+// { "printString": "...", "className": "...", "object": n }, object the handle of a result with
+// state among the session''s inspected objects (none for a SmallInteger, a Character, nil, true or
+// false); the purpose is the page''s own, which the server hands back with an outcome that arrives
+// after a reload. Inspect it dispatches an `mt-inspect` event on the document with { ref,
+// printString, className }, which <mt-inspector> opens, and selects the Inspector view. Both the
+// result and an evaluationFailed error may carry "warnings": the compiler''s boundary-capture
+// warnings (a block sent to future, fork:, parallelCollect: ... that captures a var cell without a
+// snapshot or a process-owned self), shown below the status line.
 // The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
 // "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
 // listed under the status line as ClassName>>selector, a block''s frame as [] in ClassName>>selector;
-// class and selector only, no values. An evaluation whose connection closes — its task cancelled
-// from another tab''s Processes view (server.cancelConnection), or the server stopped — ends with
-// the closing, and the page reconnects.
+// class and selector only, no values.
+// Durable sessions (the owner''s decision D42, slice WS-E9.0): while an evaluation of the tab''s
+// session runs (client.evaluating) the workspace does not react — its buttons are disabled, the
+// editor is read-only, the pointer over it is the busy cursor (data-busy, style.css) — and every
+// other tool answers; it is cancelled from the Processes view (Cancel… on the evaluation''s row,
+// server.cancelEvaluation), after which the status line says so (evaluationCancelled). The text
+// and its selection are kept in the tab''s sessionStorage (`manytalk.workspace`) and restored on
+// load; after a reload during an evaluation the workspace stays busy and shows the outcome when
+// it arrives (the client''s eval.completed event), opening an Inspect it''s result in the Inspector.
 
 import { client, selectView } from ''./app.js'';
+
+const TEXT_KEY = ''manytalk.workspace'';
+
+/** The workspace''s text and selection kept for this tab, or null. */
+function rememberedText() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(TEXT_KEY) || ''null'');
+    return saved && typeof saved.text === ''string'' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The status line''s sentence for an evaluation''s MtError. */
+export function evaluationProblem(error) {
+  const tag = error && error.tag;
+  if (tag === ''evaluationCancelled'') {
+    return ''The evaluation was cancelled (Cancel… in a Processes view). The session and its other objects go on.'';
+  }
+  if (tag === ''sessionEnded'') {
+    return ''The evaluation ended with its session: this tab is connected to a new session now.'';
+  }
+  if (tag === ''takenOver'') {
+    return ''This session continues in another tab, which shows the evaluation\''s outcome.'';
+  }
+  if (tag === ''evaluating'') {
+    return ''An evaluation of this session runs: wait for its answer, or cancel it in the Processes view.'';
+  }
+  if (tag === ''disconnected'' || tag === ''unauthorized'') {
+    return `The evaluation''s answer did not reach this page: ${error.message || ''the connection to the image closed''}.`;
+  }
+  return error ? error.message || String(error) : ''the evaluation failed'';
+}
 
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
   #warnings = null;
   #stack = null;
+  #buttons = [];
+  #unsubscribe = [];
 
   connectedCallback() {
     if (this.#textarea === null) {
       this.#build();
     }
+    this.#unsubscribe.push(
+      client.events.on(''client.evaluating'', (on) => this.#setBusy(on)),
+      client.events.on(''eval.completed'', (data) => this.#showResumed(data ?? {})),
+      client.events.on(''session.attached'', (session) => this.#onAttached(session)),
+    );
+    this.#setBusy(client.evaluating);
+    // The modules load beside the WebSocket: the session may have attached before this element.
+    if (client.session !== null) {
+      this.#onAttached(client.session);
+    }
+    window.addEventListener(''pagehide'', this.#remember);
+  }
+
+  #onAttached(session) {
+    if (session && session.resumed && session.evaluating) {
+      this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+    window.removeEventListener(''pagehide'', this.#remember);
+  }
+
+  /** Whether the workspace is busy: an evaluation of its session runs. */
+  get busy() {
+    return this.dataset.busy === ''true'';
   }
 
   /** The selected text, or the current line when nothing is selected. */
@@ -691,10 +1001,10 @@ class MtWorkspace extends HTMLElement {
 
   async doIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
+    const result = await this.#evaluate(selection.text, ''do'');
     if (result) {
       this.#setStatus(result.printString, ''result'');
     }
@@ -702,10 +1012,10 @@ class MtWorkspace extends HTMLElement {
 
   async printIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
+    const result = await this.#evaluate(selection.text, ''print'');
     if (!result) {
       return;
     }
@@ -715,6 +1025,7 @@ class MtWorkspace extends HTMLElement {
     textarea.value = value.slice(0, selection.end) + insertion + value.slice(selection.end);
     textarea.setSelectionRange(selection.end, selection.end + insertion.length);
     textarea.focus();
+    this.#remember();
   }
 
   /**
@@ -724,13 +1035,16 @@ class MtWorkspace extends HTMLElement {
    */
   async inspectIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
-    if (!result) {
-      return;
+    const result = await this.#evaluate(selection.text, ''inspect'');
+    if (result) {
+      this.#openInInspector(result);
     }
+  }
+
+  #openInInspector(result) {
     if (!Number.isInteger(result.object)) {
       this.#setStatus(`${result.printString} — no state to inspect`, ''result'');
       return;
@@ -742,23 +1056,56 @@ class MtWorkspace extends HTMLElement {
     selectView(''inspector'');
   }
 
-  async #evaluate(source) {
+  async #evaluate(source, purpose) {
     this.#setStatus(''Evaluating'', ''busy'');
     this.#setWarnings([]);
     this.#setStack([]);
     try {
-      const result = await client.request(''eval.evaluate'', { source });
+      const result = await client.request(''eval.evaluate'', { source, purpose });
       this.#setStatus('''', ''idle'');
       this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === ''string'' ? result : { printString: String(result) };
     } catch (error) {
-      const closed = error && error.tag === ''disconnected'';
-      this.#setStatus(closed
-        ? ''The evaluation ended: its connection closed — cancelled from another tab\''s Processes view, or the server stopped. Reconnecting.''
-        : error.message || String(error), ''error'');
-      this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
-      this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+      this.#showProblem(error);
       return null;
+    }
+  }
+
+  #showProblem(error) {
+    this.#setStatus(evaluationProblem(error), ''error'');
+    this.#setWarnings(Array.isArray(error && error.warnings) ? error.warnings : []);
+    this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+  }
+
+  /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
+  #showResumed(data) {
+    if (data.error) {
+      const error = data.error;
+      this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
+      return;
+    }
+    const result = data.result && typeof data.result.printString === ''string'' ? data.result : { printString: String(data.result) };
+    this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+    this.#setStack([]);
+    if (data.purpose === ''inspect'') {
+      this.#openInInspector(result);
+      return;
+    }
+    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
+  }
+
+  #setBusy(on) {
+    if (this.#textarea === null) {
+      return;
+    }
+    this.dataset.busy = String(on === true);
+    this.setAttribute(''aria-busy'', String(on === true));
+    this.#textarea.readOnly = on === true;
+    for (const button of this.#buttons) {
+      button.disabled = on === true;
+    }
+    if (on === true && this.#status.dataset.kind !== ''busy'') {
+      this.#setStatus(''Evaluating'', ''busy'');
     }
   }
 
@@ -792,6 +1139,19 @@ class MtWorkspace extends HTMLElement {
     this.#status.dataset.kind = kind;
   }
 
+  /** Keeps the text and its selection in the tab''s sessionStorage. */
+  #remember = () => {
+    if (this.#textarea === null) {
+      return;
+    }
+    try {
+      const { value, selectionStart, selectionEnd } = this.#textarea;
+      sessionStorage.setItem(TEXT_KEY, JSON.stringify({ text: value, start: selectionStart, end: selectionEnd }));
+    } catch {
+      // Storage unavailable: the text lives for this page only.
+    }
+  };
+
   #onKeyDown(event) {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
       return;
@@ -813,11 +1173,12 @@ class MtWorkspace extends HTMLElement {
     this.classList.add(''mt-tool'');
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
-    bar.append(
+    this.#buttons = [
       this.#button(''Do it'', ''Evaluate the selection or the current line (Ctrl/Cmd-D)'', () => this.doIt()),
       this.#button(''Print it'', ''Evaluate and insert the result (Ctrl/Cmd-P)'', () => this.printIt()),
       this.#button(''Inspect it'', ''Evaluate and open the result in the Inspector (Ctrl/Cmd-I)'', () => this.inspectIt()),
-    );
+    ];
+    bar.append(...this.#buttons);
 
     this.#textarea = document.createElement(''textarea'');
     this.#textarea.className = ''mt-workspace-text'';
@@ -826,6 +1187,14 @@ class MtWorkspace extends HTMLElement {
     this.#textarea.placeholder = ''Smalltalk expressions, for example:  3 + 4'';
     this.#textarea.setAttribute(''aria-label'', ''Workspace text'');
     this.#textarea.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
+    this.#textarea.addEventListener(''input'', this.#remember);
+    const saved = rememberedText();
+    if (saved !== null) {
+      this.#textarea.value = saved.text;
+      const start = Number.isInteger(saved.start) ? Math.min(saved.start, saved.text.length) : saved.text.length;
+      const end = Number.isInteger(saved.end) ? Math.min(Math.max(saved.end, start), saved.text.length) : start;
+      this.#textarea.setSelectionRange(start, end);
+    }
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-workspace-status'';
@@ -863,7 +1232,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 93954 bytes."
+	"web/mt-browser.js, 95544 bytes."
 	^ '// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
 // with an instance/class side switch, selectors) and a source pane.
@@ -919,6 +1288,11 @@ WebAssets class >> mtBrowserJs [
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
 //
+// The selection — package, class (a retired version by its identity hash), side, protocol and
+// method — is kept in the tab''s sessionStorage (`manytalk.browser`) whenever it changes and
+// restored when the page loads, so a reload comes back to the method it showed (the owner''s
+// decision D42, slice WS-E9.0); what no longer exists is left out as the lists reload.
+//
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): the classes live
 // in style.css under .mt-browser-* and .mt-list*. No method of this class carries a DOM method
 // name (append, remove, focus, click, ...): a method named append would shadow Element.append,
@@ -942,6 +1316,46 @@ const PACKAGE_KINDS = [''packageDefined'', ''packageRemoved''];
 const NEW_METHOD_TEMPLATE = ''selector\n\t"comment"\n\t^ self'';
 const NEW_CLASS_NAME = ''MyClass'';
 const NEW_CLASS_COMMENT = ''I am MyClass: say what I am for, what I hold and who uses me.'';
+
+const SELECTION_KEY = ''manytalk.browser'';
+const NO_SELECTION = { package: null, klass: null, side: ''instance'', protocol: null, selector: null, classHash: null };
+
+/**
+ * The selection this tab''s browser kept (slice WS-E9.0), or none: { package, klass, side,
+ * protocol, selector, classHash }, every unknown or mistyped key left at its default.
+ */
+export function rememberedSelection() {
+  let kept = null;
+  try {
+    kept = JSON.parse(sessionStorage.getItem(SELECTION_KEY) || ''null'');
+  } catch {
+    kept = null;
+  }
+  const selection = { ...NO_SELECTION };
+  if (kept && typeof kept === ''object'') {
+    for (const key of [''package'', ''klass'', ''protocol'', ''selector'']) {
+      if (typeof kept[key] === ''string'') {
+        selection[key] = kept[key];
+      }
+    }
+    if (kept.side === ''class'') {
+      selection.side = ''class'';
+    }
+    if (Number.isInteger(kept.classHash)) {
+      selection.classHash = kept.classHash;
+    }
+  }
+  return selection;
+}
+
+/** Keeps the selection in the tab''s sessionStorage, so that a reload restores it. */
+function rememberSelection(selection) {
+  try {
+    sessionStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
+  } catch {
+    // Storage unavailable: the selection lives for this page only.
+  }
+}
 
 /**
  * What a code.changed event asks the browser to refresh, given its selection (ADR-021 C.7): the
@@ -1169,7 +1583,7 @@ class MtBrowser extends HTMLElement {
   #unsubscribe = [];
   #generation = 0;
   #treeGeneration = 0;
-  #selection = { package: null, klass: null, side: ''instance'', protocol: null, selector: null, classHash: null };
+  #selection = rememberedSelection();
   #classInfo = null;
   #editing = null;
   #classEditing = null;
@@ -2357,6 +2771,7 @@ class MtBrowser extends HTMLElement {
 
   /** Enables the tool-bar buttons the selection allows. */
   #updateTools() {
+    rememberSelection(this.#selection);
     const { package: pkg, klass, selector, classHash } = this.#selection;
     const realPackage = pkg !== null && pkg !== UNPACKAGED;
     const boundClass = klass !== null && classHash === null;
@@ -2988,7 +3403,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 53049 bytes."
+	"web/mt-processes.js, 58483 bytes."
 	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
@@ -3050,9 +3465,20 @@ WebAssets class >> mtProcessesJs [
 // a debugger: nothing of that process is shown or read. This connection''s own row has no such
 // button (the image refuses it, ownConnection). The Collections section shows the collector''s
 // counters (diag.collections) under the diagnostics badge.
+// Durable sessions (the owner''s decision D42, slice WS-E9.0): a tab''s session is two processes —
+// its front process, the task named "session <n>" that serves the socket and every tool, and its
+// evaluator actor "session <n> evaluations", whose turns run the evaluations and hold the
+// inspector''s objects. server.evaluations {} → { evaluations: [{ pid, session, evaluator, own }] }
+// names the turns the sessions'' evaluators run now; the row of each, this tab''s own included,
+// gets "Cancel…" in the Server control column: after a confirmation, server.cancelEvaluation
+// { pid } cancels that evaluation alone — the session, its tab, its other tools and its
+// inspector''s other objects go on, and that tab''s workspace says the evaluation was cancelled —,
+// through the session that started it (another tab''s through the listener actor). The rows of
+// another session''s front process keep their "Cancel…" (server.cancelConnection), which ends that
+// session, as a connection task''s row does.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
-// lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
+// lifecycle.self answers) is marked, so two tabs show each other as "session <n>" rows.
 // Processes in the state "terminal" (a host''s settled process stays in its slot for the host to
 // read; a settled child, a connection''s task included, is forgotten, ADR-011 A.2) are hidden
 // unless "Show ended processes" is on; they stay in the table''s DOM, so `processes` reports them.
@@ -3268,6 +3694,7 @@ class MtProcesses extends HTMLElement {
   #timer = 0;
   #unsubscribe = [];
   #selfName = null;
+  #evaluationData = [];
   #generation = 0;
 
   connectedCallback() {
@@ -3331,6 +3758,11 @@ class MtProcesses extends HTMLElement {
     return this.#selfName;
   }
 
+  /** The evaluations the last refresh learnt (server.evaluations): [{ pid, session, evaluator, own }]. */
+  get evaluations() {
+    return this.#evaluationData.map((row) => ({ ...row }));
+  }
+
   /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
   get actors() {
     return this.#actorData.map((row) => ({ ...row, cycle: this.#cycleActors().has(row.name) }));
@@ -3388,6 +3820,8 @@ class MtProcesses extends HTMLElement {
       inTransaction: tr.dataset.transaction === ''true'',
       cycle: tr.dataset.cycle === ''true'',
       self: tr.dataset.self === ''true'',
+      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
+      control: tr.querySelector(''.mt-table-control button'')?.dataset.control ?? null,
     }));
   }
 
@@ -3397,17 +3831,21 @@ class MtProcesses extends HTMLElement {
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains, collections] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections, evaluations] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
         client.request(''diag.attempts'').catch(failed),
         client.request(''diag.actors'').catch(failed),
         client.request(''diag.waitChains'').catch(failed),
         client.request(''diag.collections'').catch(failed),
+        client.request(''server.evaluations'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
       }
+      this.#evaluationData = evaluations && Array.isArray(evaluations.evaluations)
+        ? evaluations.evaluations.filter((row) => row && Number.isInteger(row.pid))
+        : [];
       this.#render(self, diagnostics);
       this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
@@ -3465,7 +3903,10 @@ class MtProcesses extends HTMLElement {
     this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
     const name = this.#selfName ?? ''(unnamed)'';
     const priority = self && self.priority !== undefined && self.priority !== null ? `, priority ${self.priority}` : '''';
-    this.#self.textContent = `This connection runs in the task ${name}${priority}.`;
+    const evaluator = client.session?.evaluator;
+    this.#self.textContent = typeof evaluator === ''string''
+      ? `This connection runs in the task ${name}${priority}; its session''s evaluations run in the turns of the actor ${evaluator}, which holds the inspector''s objects.`
+      : `This connection runs in the task ${name}${priority}.`;
 
     const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
@@ -3480,6 +3921,8 @@ class MtProcesses extends HTMLElement {
       tr.dataset.waitKind = row.waitKind ?? '''';
       tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
+      const evaluation = this.#evaluationOf(row.pid);
+      tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
       if (isSelf) {
         tr.title = ''This connection'';
       }
@@ -3497,6 +3940,8 @@ class MtProcesses extends HTMLElement {
         }
         if (key === ''name'' && isSelf) {
           td.textContent += ''  ← this connection'';
+        } else if (key === ''name'' && evaluation !== null) {
+          td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← session ${evaluation.session}''s evaluation`;
         }
         tr.append(td);
       }
@@ -3522,25 +3967,78 @@ class MtProcesses extends HTMLElement {
     }
   }
 
+  /** The evaluation server.evaluations named for pid, or null. */
+  #evaluationOf(pid) {
+    return this.#evaluationData.find((row) => row.pid === pid) ?? null;
+  }
+
   /**
-   * The server-control cell of a process row: "Cancel…" for another connection''s task (a name
-   * "connection <handle>" that is not this connection''s), nothing otherwise.
+   * The server-control cell of a process row: "Cancel…" for an evaluation of a session — this
+   * tab''s own included (server.cancelEvaluation, slice WS-E9.0) —, and for the front process of
+   * another session or another connection''s task (a name "session <n>" or "connection <handle>"
+   * that is not this connection''s; server.cancelConnection); nothing otherwise.
    */
   #controlCell(row, isSelf) {
     const td = document.createElement(''td'');
     td.className = ''mt-table-cell mt-table-control'';
-    const isConnection = typeof row.name === ''string'' && row.name.startsWith(''connection '');
-    if (isConnection && !isSelf && Number.isInteger(row.pid) && row.state !== ''terminal'') {
+    if (!Number.isInteger(row.pid) || row.state === ''terminal'') {
+      return td;
+    }
+    const evaluation = this.#evaluationOf(row.pid);
+    if (evaluation !== null) {
+      const label = evaluation.own ? ''this tab\''s evaluation'' : `the evaluation of session ${evaluation.session}`;
+      const button = document.createElement(''button'');
+      button.type = ''button'';
+      button.className = ''mt-button mt-button-small mt-cancel-evaluation'';
+      button.textContent = ''Cancel…'';
+      button.title = `Cancel ${label} (server.cancelEvaluation): that evaluation alone ends; its session, its tab, its other tools and its inspector''s other objects go on — a control of the server, not a debugger`;
+      button.dataset.pid = String(row.pid);
+      button.dataset.control = evaluation.own ? ''ownEvaluation'' : ''evaluation'';
+      button.addEventListener(''click'', () => this.cancelEvaluation(row.pid, evaluation));
+      td.append(button);
+      return td;
+    }
+    const isConnection = typeof row.name === ''string''
+      && (row.name.startsWith(''connection '') || /^session \d+$/.test(row.name));
+    if (isConnection && !isSelf) {
       const button = document.createElement(''button'');
       button.type = ''button'';
       button.className = ''mt-button mt-button-small mt-cancel-connection'';
       button.textContent = ''Cancel…'';
-      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its evaluation ends with the cancellation and its tab reconnects — a control of the server over its own connection tasks, not a debugger`;
+      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its session ends, an evaluation it runs with it, and its tab reconnects to a new session — a control of the server over its own connection tasks, not a debugger`;
       button.dataset.pid = String(row.pid);
+      button.dataset.control = ''connection'';
       button.addEventListener(''click'', () => this.cancelConnection(row.pid, row.name));
       td.append(button);
     }
     return td;
+  }
+
+  /**
+   * Cancels the evaluation of pid (server.cancelEvaluation, slice WS-E9.0), after a confirmation
+   * unless confirmed is true; answers whether the image accepted it. The evaluation alone ends:
+   * its session, its tab and the inspector''s other objects go on.
+   */
+  async cancelEvaluation(pid, evaluation = null, confirmed = false) {
+    const known = evaluation ?? this.#evaluationOf(pid);
+    const label = known === null ? `the evaluation in process ${pid}` : known.own ? ''this tab\''s evaluation'' : `the evaluation of session ${known.session}`;
+    if (!confirmed && !window.confirm(`Cancel ${label}? The evaluation alone ends; its session, its tab and its other objects go on, and its workspace says that the evaluation was cancelled.`)) {
+      return false;
+    }
+    this.#setStatus(`Cancelling ${label}`, ''busy'');
+    try {
+      await client.request(''server.cancelEvaluation'', { pid });
+      this.#setStatus(`Cancelled ${label}: its session goes on.`, ''idle'');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Cancelled ${label}: its session goes on.`, ''idle'');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      return false;
+    }
   }
 
   /**
@@ -3549,7 +4047,7 @@ class MtProcesses extends HTMLElement {
    */
   async cancelConnection(pid, name, confirmed = false) {
     const label = typeof name === ''string'' ? name : `process ${pid}`;
-    if (!confirmed && !window.confirm(`Cancel ${label}? Its evaluation ends with the cancellation, and its tab reconnects.`)) {
+    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
       return false;
     }
     this.#setStatus(`Cancelling ${label}`, ''busy'');
@@ -4027,7 +4525,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; Cancel… on another connection\''s row asks the server to cancel that task (server.cancelConnection): its evaluation ends and its tab reconnects. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
@@ -4043,7 +4541,7 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
-    controlHead.title = ''server.cancelConnection: cancel another connection\''s task (ADR-021 D.5) — a control of the server, not a lifecycle or debug operation'';
+    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
@@ -4163,7 +4661,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 34540 bytes."
+	"web/mt-regions.js, 35831 bytes."
 	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
 // docs/web-tools.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
@@ -4209,6 +4707,13 @@ WebAssets class >> mtRegionsJs [
 // names the region it covers by its domain''s kind and its diagnostic id (regionKind, regionId; the
 // id the lifecycle part shows for a kept region, never an address; ADR-021 D.7, slice WS-E8.4). The view refreshes on demand ("Refresh") and, when the
 // checkbox is on, every second while it is shown and the connection is up.
+//
+// Durable sessions (the owner''s decision D42, slice WS-E9.0): the kept regions belong to the
+// session''s evaluator actor, whose turns run the evaluations — they survive a reload, which
+// reattaches to the session —, and lifecycle.regions waits for the evaluation that runs, so while
+// one runs (client.evaluating) the view asks diag.grants alone and keeps the last lifecycle part,
+// saying so. A row held or owned by this tab is one of this session''s front process (lifecycle.self)
+// or of its evaluator''s turns (named as session.attached''s evaluator says).
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-regions-*, .mt-region* and the shared .mt-processes-* and .mt-table* rules.
@@ -4471,6 +4976,12 @@ class MtRegions extends HTMLElement {
     return this.#selfName;
   }
 
+  /** The name of this session''s evaluator actor, whose turns run its evaluations, or null (slice WS-E9.0). */
+  get evaluatorName() {
+    const evaluator = client.session?.evaluator;
+    return typeof evaluator === ''string'' ? evaluator : null;
+  }
+
   /**
    * The regions of the last lifecycle.regions answer (newest first), as plain objects, each with
    * its kind (owned or shared).
@@ -4524,16 +5035,22 @@ class MtRegions extends HTMLElement {
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
+      const evaluating = client.evaluating;
       const [self, lifecycle, diagnostics] = await Promise.all([
         client.request(''lifecycle.self'').catch(failed),
-        client.request(''lifecycle.regions'').catch(failed),
+        evaluating ? Promise.resolve(null) : client.request(''lifecycle.regions'').catch(failed),
         client.request(''diag.grants'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
       }
       this.#selfName = self && !self.error && typeof self.name === ''string'' ? self.name : null;
-      this.#renderLifecycle(lifecycle);
+      if (lifecycle === null) {
+        this.#regionsProblem.textContent = ''An evaluation of this session runs: its kept regions belong to the evaluating process, so this part shows them again once the evaluation has answered.'';
+        this.#regionsProblem.hidden = false;
+      } else {
+        this.#renderLifecycle(lifecycle);
+      }
       this.#renderDiagnostics(diagnostics);
       const failures = [self, lifecycle, diagnostics].filter((answer) => answer && answer.error);
       if (failures.length === 0) {
@@ -4591,7 +5108,8 @@ class MtRegions extends HTMLElement {
   }
 
   #isSelf(name) {
-    return this.#selfName !== null && name === this.#selfName;
+    return (this.#selfName !== null && name === this.#selfName)
+      || (this.evaluatorName !== null && name === this.evaluatorName);
   }
 
   #part(name) {
@@ -4640,7 +5158,7 @@ class MtRegions extends HTMLElement {
       .map(([kind, count]) => `${count} ${kind}`);
     this.#regionsCount.textContent = regions.length === 0
       ? ''No region kept yet. Evaluate an expression whose value is an OwnedRegion or a SharedRegion in the Workspace (for example OwnedRegion create or SharedRegion create) to keep it here.''
-      : `${counted(regions.length, ''region'')} kept${limit === null ? '''' : ` (at most ${limit} of both kinds together; a reload starts a new session with none)`}, the newest first: ${tally.join('', '')}.`;
+      : `${counted(regions.length, ''region'')} kept${limit === null ? '''' : ` (at most ${limit} of both kinds together; a reload keeps them, its session''s evaluator holding them)`}, the newest first: ${tally.join('', '')}.`;
     for (const kind of kinds) {
       this.#regionsList.append(this.#regionGroup(kind, regions.filter((region) => regionKind(region) === kind)));
     }
@@ -4948,7 +5466,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 28189 bytes."
+	"web/mt-inspector.js, 31616 bytes."
 	^ '// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/web-tools.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
 //   eval.evaluate    { source }  → { printString, className, object? }   object: the handle of the
@@ -4963,8 +5481,13 @@ WebAssets class >> mtInspectorJs [
 // authority (§28.1, §28.2), so an object it may not read answers the error notReadable { reason,
 // className } — shown as "not readable from this session" —, a released or unknown handle notFound,
 // inspect.id of a value refused. diag.owner is an implementation observation and has a section of
-// its own under the badge diagnostics. A handle belongs to the connection''s session: a reload or a
-// reconnection is a new session, whose handles start afresh, and the view says so.
+// its own under the badge diagnostics. A handle belongs to the tab''s session (the owner''s decision
+// D42, slice WS-E9.0): the session''s evaluator actor keeps the objects, so a reload or a
+// reconnection that reattaches to the session keeps them — the view reopens the object it showed,
+// whose handle it keeps in the tab''s sessionStorage (`manytalk.inspector`) — while a new session''s
+// handles start afresh, and the view says so. While an evaluation of the session runs, the
+// inspector does not react (its buttons disabled, the busy cursor; data-busy, style.css): its
+// requests would wait for the evaluation, whose process holds the objects.
 //
 // The workspace''s Inspect it (Ctrl/Cmd-I) evaluates and dispatches an `mt-inspect` event on the
 // document with { ref, printString, className }; this element listens to it and opens the object.
@@ -5004,6 +5527,9 @@ const OWNER_KEYS = [''domain'', ''pid'', ''actor'', ''referenceFree''];
 // How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
 // name nothing any more.
 const TRAIL_LIMIT = 64;
+// Where the shown handle and the trail are kept for this tab, so that a reloaded page reattached to
+// its session reopens them (slice WS-E9.0).
+const INSPECTOR_KEY = ''manytalk.inspector'';
 
 /** The page''s name for a kind of inspect.object: identity object, value, class, protocol object. */
 export function kindLabel(kind) {
@@ -5089,25 +5615,94 @@ class MtInspector extends HTMLElement {
   #owner = null;
   #refusal = null;
   #observed = null;
-  #seenConnected = false;
+  #reopen = null;
 
   connectedCallback() {
     if (this.#status === null) {
       this.#build();
     }
     this.#unsubscribe.push(
-      client.events.on(''client.state'', (state) => {
-        if (state === ''connected'') {
-          if (this.#seenConnected && this.#ref !== null) {
-            this.#forget(''The connection was opened anew: a new session, whose handles start afresh. Inspect a value again from the Workspace.'');
-          }
-          this.#seenConnected = true;
-        }
-      }),
+      client.events.on(''session.attached'', (session) => this.#onAttached(session ?? {})),
+      client.events.on(''client.evaluating'', (on) => this.#setBusy(on)),
     );
     document.addEventListener(''mt-inspect'', this.#onInspect);
-    this.#seenConnected = client.isConnected;
+    this.#setBusy(client.evaluating);
     this.#render();
+    // The modules load beside the WebSocket: the session may have attached before this element.
+    if (client.session !== null) {
+      this.#onAttached(client.session);
+    }
+  }
+
+  /** Whether the inspector is busy: an evaluation of its session runs. */
+  get busy() {
+    return this.dataset.busy === ''true'';
+  }
+
+  /**
+   * A connection attached to the tab''s session: a new session''s handles start afresh, so what the
+   * view shows is forgotten; a reattached session keeps them, and a page that shows nothing yet —
+   * a reload — reopens the handle it kept.
+   */
+  #onAttached(session) {
+    if (session.resumed !== true) {
+      this.#reopen = null;
+      if (this.#ref !== null) {
+        this.#forget(''This tab is connected to a new session, whose handles start afresh. Inspect a value again from the Workspace.'');
+      }
+      forgetInspection();
+      return;
+    }
+    if (this.#ref !== null) {
+      return;
+    }
+    this.#reopen = keptInspection();
+    this.#reopenWhenIdle();
+  }
+
+  /** Reopens the handle a reloaded page kept, once no evaluation of the session runs. */
+  #reopenWhenIdle() {
+    const kept = this.#reopen;
+    if (kept === null || client.evaluating || !client.isConnected) {
+      return;
+    }
+    this.#reopen = null;
+    if (this.#ref === null) {
+      this.#trail = kept.trail;
+      this.#load(kept.ref);
+    }
+  }
+
+  #setBusy(on) {
+    if (this.#status === null) {
+      return;
+    }
+    this.dataset.busy = String(on === true);
+    this.setAttribute(''aria-busy'', String(on === true));
+    this.#render();
+    if (on !== true) {
+      this.#reopenWhenIdle();
+    }
+  }
+
+  /**
+   * Keeps the shown handle and the trail in the tab''s sessionStorage, or forgets them once the
+   * handle is released or names nothing; a view that shows nothing yet — a page still connecting —
+   * leaves what was kept alone.
+   */
+  #keep() {
+    if (this.#ref === null) {
+      return;
+    }
+    if (this.#state === ''released'' || this.#state === ''notFound'') {
+      forgetInspection();
+      return;
+    }
+    try {
+      sessionStorage.setItem(INSPECTOR_KEY, JSON.stringify({ ref: this.#ref, trail: this.#trail }));
+    } catch {
+      // Storage unavailable: the view''s handles live for this page only.
+    }
   }
 
   disconnectedCallback() {
@@ -5308,12 +5903,14 @@ class MtInspector extends HTMLElement {
       return;
     }
     const state = this.#state;
+    const busy = this.busy;
     this.dataset.state = state;
     this.dataset.ref = this.#ref === null ? '''' : String(this.#ref);
-    this.#backButton.disabled = this.#previous() === null;
-    this.#refreshButton.disabled = this.#ref === null || state === ''released'';
-    this.#idButton.disabled = state !== ''shown'';
-    this.#releaseButton.disabled = this.#ref === null || state === ''released'' || state === ''notFound'' || state === ''loading'';
+    this.#backButton.disabled = busy || this.#previous() === null;
+    this.#refreshButton.disabled = busy || this.#ref === null || state === ''released'';
+    this.#idButton.disabled = busy || state !== ''shown'';
+    this.#releaseButton.disabled = busy || this.#ref === null || state === ''released'' || state === ''notFound'' || state === ''loading'';
+    this.#keep();
     this.#summary.replaceChildren();
     this.#fieldsHost.replaceChildren();
     this.#idLine.textContent = '''';
@@ -5354,7 +5951,7 @@ class MtInspector extends HTMLElement {
       const refusal = this.#refusal ?? {};
       this.#heading.textContent = `Handle ${this.#ref}`;
       this.#lead.textContent = refusal.tag === ''notFound''
-        ? ''This session keeps no object under this handle: it was released, or dropped as the least recently handed out of 64, or it belongs to an earlier connection.''
+        ? ''This session keeps no object under this handle: it was released, or dropped as the least recently handed out of 64, or it belongs to an earlier session.''
         : `The image answered ${refusal.tag ?? ''an error''}: ${refusal.text ?? ''''}`;
       this.#lead.dataset.kind = ''error'';
       this.#fieldsNote.textContent = '''';
@@ -5606,6 +6203,28 @@ class MtInspector extends HTMLElement {
   }
 }
 
+/** The handle and the trail this tab''s inspector kept, or null (slice WS-E9.0). */
+function keptInspection() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(INSPECTOR_KEY) || ''null'');
+    if (kept && Number.isInteger(kept.ref)) {
+      return { ref: kept.ref, trail: Array.isArray(kept.trail) ? kept.trail.filter((each) => Number.isInteger(each)) : [kept.ref] };
+    }
+  } catch {
+    // Unreadable: nothing kept.
+  }
+  return null;
+}
+
+/** Forgets the handle and the trail this tab''s inspector kept. */
+function forgetInspection() {
+  try {
+    sessionStorage.removeItem(INSPECTOR_KEY);
+  } catch {
+    // Storage unavailable: nothing kept.
+  }
+}
+
 /** "a" or "an" before a class name. */
 function article(name) {
   return /^[AEIOU]/.test(String(name)) ? ''an'' : ''a'';
@@ -5617,7 +6236,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 25289 bytes."
+	"web/style.css, 26231 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -5710,6 +6329,28 @@ body {
 .mt-status[data-state="unauthorized"] {
   color: var(--mt-error);
   border-color: var(--mt-error);
+}
+
+.mt-status[data-state="takenOver"] {
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+}
+
+/* A tab whose session a newer tab took over (slice WS-E9.0): the notice with its two choices; the
+   tab does not reconnect by itself. */
+.mt-session-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.mt-session-notice[hidden] {
+  display: none;
 }
 
 .mt-token {
@@ -5872,6 +6513,19 @@ body {
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
   tab-size: 4;
+}
+
+/* While an evaluation of the tab''s session runs (slice WS-E9.0, the owner''s decision D42) the
+   workspace and the inspector do not react: their buttons are disabled, the editor is read-only,
+   nothing inside them takes the pointer, and the pointer over them is the busy cursor. */
+mt-workspace[data-busy="true"],
+mt-inspector[data-busy="true"] {
+  cursor: wait;
+}
+
+mt-workspace[data-busy="true"] *,
+mt-inspector[data-busy="true"] * {
+  pointer-events: none;
 }
 
 .mt-workspace-status {

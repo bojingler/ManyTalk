@@ -31,6 +31,22 @@ The baseline protections, as implemented in milestones M1 to M7:
   you share. `manytalk serve --open` passes the URL, token included, to `/usr/bin/open`, whose
   argument is visible to local `ps` for a moment: that is the terminal's own trust domain (ADR-021
   G.4), and `--open` is off by default.
+- **A session id per tab** (M8, slice WS-E9.0; the owner's decision D42). Every tab's session of
+  the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits, made as
+  the token is and compared in constant time (`SessionToken`) — so that a reload reattaches to the
+  session instead of starting a new one. The server sends it once per connection, in the first
+  frame of the authenticated WebSocket (`session.attached`); the page keeps it in the tab's
+  `sessionStorage` (`manytalk.session`), never in the page's text, and presents it as the `session`
+  query parameter beside the token when it connects. It grants reattaching to that one session —
+  its socket, its evaluation and the objects its evaluations answered —, which the token already
+  grants, and nothing more: it is valid only together with the server token (an upgrade without the
+  right token is `403` whatever id it presents), and an unknown id starts a new session. It lives as
+  long as its session: a session whose tab is gone ends a minute after its connection closed, or
+  after its running evaluation and another minute, or when the server stops or another tab ends it
+  (`server.cancelConnection`); restarting the server makes every id unknown. A second tab presenting
+  the id — Chrome's Duplicate tab copies `sessionStorage` — takes the session over, and the first is
+  told so. The server never prints, logs or shows an id: `printString` hides it, no diagnostic
+  answers it, and the browser checks never read it.
 - **No credentials, tokens or image contents in logs.** The server writes no log; transcript
   output goes to the subscribed browser sessions only, never to the terminal.
 - **Browser hardening.** Every response carries `Content-Security-Policy: default-src 'self';
@@ -66,10 +82,15 @@ The baseline protections, as implemented in milestones M1 to M7:
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.
-- **One task per connection** (M2, ADR-011 H.5), **a listener actor** (M3, ADR-017 J). Each
-  connection is served by its own task, which imports nothing but values, shared references, a
-  class and the listener actor's reference; an evaluation that never returns holds up its own tab
-  only, and the processes tool shows every task. The diagnostics it exposes (`diag.processes`:
+- **One task per connection** (M2, ADR-011 H.5), **a listener actor** (M3, ADR-017 J), **two
+  processes per session** (M8, slice WS-E9.0). Each connection is served by its own task, which
+  imports nothing but values, shared references, a class and the listener actor's reference, and
+  which becomes its tab's session's front process or hands its socket to the session whose id it
+  presented; the session's evaluations run in the turns of an evaluator actor of its own, so an
+  evaluation that never returns holds up its own workspace and inspector only, is cancelled from
+  the Processes view (`server.cancelEvaluation`, which reads nothing of the evaluation and cancels
+  it through the session that started it), and the processes tool shows every task. The
+  diagnostics it exposes (`diag.processes`:
   pids, bands, states, wait kinds, step counts, ledger counts; `diag.actors` and
   `diag.waitChains`: actor names, lifecycle states, queue and turn counts, the pids of turns and
   of the processes they wait on — never actor contents, §31.1; since M4 `diag.grants`: the kinds,
@@ -84,11 +105,12 @@ The baseline protections, as implemented in milestones M1 to M7:
   and a value the session does not know is answered as its class name, never printed. The region
   and lease inspector's logical part (`lifecycle.regions`, M4) describes only the regions the
   session's own evaluations created and answered — at most 16 per session, kept until the
-  connection ends — through the owner-only protocol. Since M7 the inspector
+  session ends — through the owner-only protocol. Since M7 the inspector
   (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`; ADR-021 D.3) reads only
-  what the connection's task may read of the objects its own evaluations answered — the class,
+  what the session may read of the objects its own evaluations answered (since M8 in its
+  evaluator actor's turns, whose authority is the actor's) — the class,
   the print string, the hashes, the descriptor and the named fields, the numeric object ID only
-  on request (§2.5) — under the task's own authority, so another principal's object answers
+  on request (§2.5) — under the session's own authority, so another principal's object answers
   `notReadable` and never its contents (§28.2); `diag.owner` names an object's owning domain,
   with a pid or an actor's reference hash, never a worker, a tag or an address (§31).
 - **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation

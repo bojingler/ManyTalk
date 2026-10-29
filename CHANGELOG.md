@@ -37,6 +37,18 @@ from 0.1.0 on.
 - `docs/history.md`, the owner's background and technical overview of the project, which the
   README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
   allow-list loses its one entry.
+- Durable tool sessions in the browser (the owner's decision D42, slice WS-E9.0): every tab's
+  session has an id, kept in the tab's session storage, so that a reload reattaches to its session
+  — an evaluation running across the reload answers afterwards, and the workspace's text, the
+  browser's selection, the inspector's objects and the kept regions come back —, while a missing or
+  unknown id starts a new session and a duplicated tab takes the session over, the older tab saying
+  so; a session is two processes, a front process that serves the socket and every tool and keeps
+  answering during an evaluation, and an evaluator actor whose turns run the evaluations and hold
+  the inspector's objects; a session whose tab is gone lives a minute, and while its evaluation
+  runs; during an evaluation the workspace and the inspector do not react and show a busy cursor,
+  and the evaluation — this tab's or another's — is cancelled from the Processes view
+  (`server.cancelEvaluation`), its session going on ([docs/web-tools.md](docs/web-tools.md),
+  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
 
 ### Changed
 

@@ -6,10 +6,11 @@ methods, classes and packages since M7), the **workspace**, the **transcript**, 
 tool with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region
 and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one
 main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
-protocol of `ToolSession`, the security headers, the process model (a listener actor, one task per
-connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how
-`--sources-dir` writes the browser's edits back to the Tonel files (since M7), and how to add a
-tool. `SECURITY.md` has the threat model.
+protocol of `ToolSession`, the security headers, the process model (a listener actor, one durable
+session of two processes per tab — since M8, the owner's decision D42 —, the `Transcript`
+service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes the
+browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the
+threat model.
 
 ## Starting the tools
 
@@ -45,8 +46,14 @@ progress and the actors; the Regions view shows the regions this connection's ev
 and kept — owned regions and, since M5, shared regions of ordinary objects —, and the leases and
 structured operations of the whole image; the Inspector shows one object an evaluation answered —
 its class, kind, hashes, descriptor and fields, each field with state one click away, the numeric
-object ID only on request — and, apart, its owner as a diagnostic. Every browser tab is served by
-its own task, so an evaluation that takes long holds up its own tab only.
+object ID only on request — and, apart, its owner as a diagnostic. Every browser tab has a session
+of its own (since slice WS-E9.0, the owner's decision D42): its front process serves the tab's
+connection and every tool, and its evaluator actor runs the evaluations and holds what they
+answered, so an evaluation that takes long holds up its own workspace and inspector only — they
+show the busy cursor and do not react, while the browser, the processes and regions views and the
+transcript keep answering —, it is cancelled from the Processes view, and a reload reattaches to
+the session: the evaluation runs on and its answer shows afterwards, and the workspace's text, the
+browser's selection and the inspector's objects come back ("Durable sessions", below).
 
 ### Stopping the server (ADR-008, decided in M3)
 
@@ -81,7 +88,11 @@ and the connections, and the image file is untouched either way.
 `<nav class="mt-menu" role="tablist">` in `index.html` selects one view at a time; `app.js`
 implements it (`selectView`, `selectedView`). The selected item is remembered per browser tab in
 `sessionStorage` (`manytalk.view`), so a reload comes back to the same view and a new tab opens
-on the Browser. Keyboard: Tab reaches the selected item, Left/Right (or Up/Down), Home and End
+on the Browser; since slice WS-E9.0 the same storage keeps the session's id (`manytalk.session`,
+never shown), the workspace's text with its selection (`manytalk.workspace`), the browser's
+selection — package, class, side, protocol, method (`manytalk.browser`) — and the handle the
+Inspector shows with its trail (`manytalk.inspector`), so that a reload comes back to all of them.
+Keyboard: Tab reaches the selected item, Left/Right (or Up/Down), Home and End
 move the selection and activate it, as a tablist does; the items are ordinary buttons, so Enter
 and Space work too. There is exactly one `<mt-transcript>` element: the menu moves it into the
 pane of the view that shows it (the Workspace view next to the workspace, the Transcript view
@@ -109,8 +120,20 @@ errors go to standard error. The token appears nowhere else (SECURITY.md).
    lifetime. If the token is refused, the page shows a token field instead of connecting.
 4. `SessionToken>>matches:` compares every character, so the time taken does not depend on
    where a wrong guess diverges; `printString` never shows the token.
+5. Since slice WS-E9.0 (the owner's decision D42) every tab's session has an **id**: 16 bytes of
+   operating-system entropy as a `SessionToken`, as the server token, compared in constant time,
+   never printed, logged or shown. The first frame on every connection is the push
+   `session.attached`, which carries it; `app.js` keeps it in the tab's `sessionStorage`
+   (`manytalk.session`) and presents it beside the token when it connects again —
+   `ws://127.0.0.1:<port>/ws?token=<token>&session=<id>` —, so that a reload or a reconnection
+   reattaches to the same session. The token is still checked first: without it the answer is
+   `403`, whatever id is presented, so the id grants nothing the token does not. A missing,
+   unknown or retired id starts a new session, whose id the page stores. Chrome's **Duplicate
+   tab** copies `sessionStorage`, so the duplicate presents the same id and takes the session over
+   ("Durable sessions", below).
 
-Restarting `serve` rotates the token; an old URL then answers `403`.
+Restarting `serve` rotates the token; an old URL then answers `403`, and the ids of the old
+server's sessions are unknown to the new one.
 
 ## The tools
 
@@ -118,11 +141,11 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 |---|---|---|---|---|
 | Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the session's own process — is listed under the status line (ADR-021 D.5; since WS-E8.4) |
-| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the connection's task reads of an object it holds, under its own authority, through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` and `server.cancelConnection` are control operations of the server over its own listener and connection tasks (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
+| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
-| Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
+| Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
 
 ### The browser
 
@@ -231,9 +254,11 @@ another class or none.
 ### The processes tool
 
 Six sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving this tab
-— `connection <handle>`, the socket handle `mt-net` handed out — and its base priority, from
-`lifecycle.self`: the only lifecycle facts the session holds authority for (§8.11.7); nothing about
-another process is answered there, and no attempt. **Processes of the scheduler** (badge
+— since slice WS-E9.0 its session's front process, `session <number>`; before it the connection
+task, `connection <handle>` — and its base priority, from `lifecycle.self`: the only lifecycle
+facts the session holds authority for (§8.11.7); nothing about another process is answered there,
+and no attempt; the line also names the session's evaluator actor, in whose turns its evaluations
+run (from `session.attached`). **Processes of the scheduler** (badge
 *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics processes` (§31;
 ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a task created with `Task
 execute:on: #secondary` when the image runs with `--secondary-pool N`; §6.6), state (`runnable`,
@@ -242,19 +267,31 @@ accept, `future`, `checkpoint`, `sleep`, `access` for a waiting shared-storage a
 interpreter steps so far and, in the **Transaction** column, the mark `attempt` on a process that
 runs a transaction (inside an attempt or at its retry point; ADR-019 N) — one row per process the
 scheduler knows: the listener actor's current turn `web server` (each serving slice is a fresh
-process named after the actor, so its pid changes from slice to slice), one `connection <n>` per
-connection (served asset requests included), the turns of the actors that are running, and whatever
-the evaluations spawned. The row of this connection's own task is marked. Since slice WS-E8.4
-(ADR-021 D.5) the row of **another** connection's task has a **Cancel…** button in its **Server
+process named after the actor, so its pid changes from slice to slice), one `session <n>` per tab's
+session — its front process, the same across a reload — and, while one of its evaluations runs, the
+turn of its evaluator actor, `session <n> evaluations` (both since slice WS-E9.0), a `connection
+<handle>` for a request being served (an asset, or an upgrade not yet handed to its session), the
+turns of the other actors that are running, and whatever the evaluations spawned. The row of this
+connection's own task is marked. Since slice WS-E8.4 (ADR-021 D.5) the row of **another** session's
+front process — or of another connection's task — has a **Cancel…** button in its **Server
 control** column: after a confirmation, `server.cancelConnection { pid }` asks the listener actor to
-cancel that task through the cancellation capability its connection table holds — the task unwinds
-at its next send, backward jump or park, the evaluation it was running ends with the cancellation,
-its socket closes, and that tab shows "The evaluation ended: its connection closed …" under its
-workspace and reconnects with a new task. The status line says "Cancelled connection 11: its tab
-reconnects." It is a control of the server over its own connection tasks, the `server.*` kind of
-`server.stop`, not a debugger: nothing of the cancelled process — its stack, its objects — is read
-or shown (§28.2), and the image refuses a cancel of the asking tab's own task (`ownConnection`;
-close the tab instead), so that row has no button. **Provisional attempts** (badge *diagnostics*,
+cancel that task through the cancellation capability its connection table holds — the listener
+forgets the session's id first, the task unwinds at its next send, backward jump or park, its
+`ensure:` closes the evaluator actor, whose evaluation ends with the cancellation, and the socket,
+and that tab reconnects to a new session and says so under its workspace. The status line says
+"Cancelled session 2: its tab reconnects." It is a control of the server over its own connection
+tasks, the `server.*` kind of `server.stop`, not a debugger: nothing of the cancelled process — its
+stack, its objects — is read or shown (§28.2), and the image refuses a cancel of the asking tab's
+own task (`ownConnection`; close the tab instead), so that row has no button. Since slice WS-E9.0
+(the owner's decision D42) the row of every **session's evaluation** — this tab's own included — has
+a **Cancel…** of its own, marked "← this tab's evaluation" or "← session 2's evaluation" in its name
+cell: the page learns which rows they are from `server.evaluations`, and after a confirmation
+`server.cancelEvaluation { pid }` cancels that evaluation alone — this tab's through the request its
+session made, another tab's through the listener actor, which hands that session the cancel, so
+that every evaluation is cancelled by the session that started it and no session holds another's
+capability. The turn unwinds at its next send, backward jump or park, the session, its socket, its
+other tools and the inspector's other objects go on, and that tab's workspace says "The evaluation
+was cancelled (Cancel… in a Processes view)". **Provisional attempts** (badge *diagnostics*,
 ADR-019 N; §31, §4.16.7) lists `RuntimeDiagnostics attempts`: the transactions in progress, whose
 reads and writes stay provisional until they commit, oldest first — pid, process name, state
 (`running`; `parked` on a wait, with its kind; `committing`, held before its commit; `retrying`, at
@@ -320,8 +357,11 @@ toolbar (**Refresh**, **Auto-refresh every second**) and a status line like the 
 **This connection's regions** (badge *lifecycle*, `lifecycle.regions`): the session keeps every
 `OwnedRegion` and every `SharedRegion` an evaluation answers — evaluate `OwnedRegion create` or
 `SharedRegion create`, or a doit whose last statement is a region, and it is kept; any other value
-is not — at most 16 of both kinds together, the oldest dropped; a reload is a new connection and
-starts with none. Region 0, the boot shared region of `#globals` instances and class-side cells,
+is not — at most 16 of both kinds together, the oldest dropped; since slice WS-E9.0 the session's
+evaluator actor keeps them, whose turns created them, so a reload, which reattaches to the session,
+keeps them, and only a new session starts with none; while an evaluation of the session runs the
+view asks `diag.grants` alone and keeps this part as it was, saying so. Region 0, the boot shared
+region of `#globals` instances and class-side cells,
 has no `SharedRegion` and is never listed (ADR-019 J.8). The kept regions are shown in two groups,
 each with a sentence saying what such a region is and who may use it, one card per region, newest
 first:
@@ -354,10 +394,11 @@ This is §4.16.7's second treatment — the ordinary authority state, reported w
 an access is available now: no transaction in progress is shown here — a transaction's tentative
 allocations and writes in a shared region included — and no transaction-local grant (M6). A grant
 lives while the structured operation that lends it runs, and that operation is the lending tab's
-own evaluation — for a shared region its manager's — so the tab is busy until the lease has
-returned and its session answers nothing meanwhile: a lease is watched from another tab, under
-diagnostics. A connection task is an independent child, which no plan with requests reaches
-(ADR-013), so the session holds no lease of its own.
+own evaluation — for a shared region its manager's — so the tab's evaluator is busy until the lease
+has returned and answers `lifecycle.regions` only then (since slice WS-E9.0 the tab's other tools
+answer meanwhile): a lease is watched under diagnostics, from that tab or another. A session's
+front process is an independent child, and its evaluator an actor, which no plan with requests
+reaches (ADR-013), so the session holds no lease of its own.
 
 **Leases**, **Structured operations** and **Counts** (badge *diagnostics*, `diag.grants`):
 `RuntimeDiagnostics leases` across the whole image — every live lease with its kind (`exclusive`,
@@ -417,8 +458,10 @@ the workspace's status line. The tool bar has **Back** (along the trail of objec
   reference-free: an implementation observation (§31), never a worker, a tag or an address, shown
   for an object the session may not read as well, since it reads none of its contents.
 
-**Not readable from this session.** Every read runs under the connection's task's own authority
-(§28.2: reflection never bypasses an authority rule). An object another principal owns — an
+**Not readable from this session.** Every read runs under the session's own authority — since slice
+WS-E9.0 a turn of its evaluator actor's, the actor that owns what the evaluations allocated, before
+it the connection's task's — (§28.2: reflection never bypasses an authority rule). An object another
+principal owns — an
 actor's storage reached through a retained alias, say — or one a live grant suspends — the task
 lent it exclusively to a child, which holds it — answers `notReadable`, and the page shows its
 class, *not readable from this session* with the reason (`OwnershipError`, `AccessSuspended`) and
@@ -438,10 +481,14 @@ object it keeps for the inspector: the values with state `eval.evaluate` answere
 with state `inspect.fields` answered. The session keeps at most 64; beyond that the least recently
 handed out is released, and an object handed out again keeps its handle and becomes the most
 recently handed out. Handles count up from 1 and are never handed out again in a session, so a
-released handle never names another object. The table is part of the session, of the connection's
-task, so a kept object stays alive until it is released (**Release**, `inspect.release`), dropped,
-or the connection ends; a reload or a reconnection is a new session, whose handles start afresh,
-and the view says so.
+released handle never names another object. The table is part of the session — since slice
+WS-E9.0 the state of its evaluator actor, before it of the connection's task —, so a kept object
+stays alive until it is released (**Release**, `inspect.release`), dropped, or the session ends; a
+reload or a reconnection reattaches to the session and keeps its handles, the view reopening the
+handle it showed (kept in the tab's `sessionStorage`) once no evaluation runs, while a new session's
+handles start afresh, and the view says so. While an evaluation of the session runs, the Inspector
+does not react — its buttons disabled, the busy cursor —, since its requests would wait for the
+evaluation, whose actor holds the objects.
 
 **What it never shows**: provisional transactional state — the inspector's reads are ordinary
 reads outside any transaction, to which a transaction's tentative writes are invisible (TL2) —,
@@ -529,10 +576,58 @@ standard error as before, so none is lost. The report itself is unchanged.
 ← { "id": 4, "error": { "tag": "evaluationFailed", "text": "InvalidCapture: the block cannot be spawned: it captures the var cell n without a snapshot; …", "warnings": [ "line 1:19: the block of #future captures the var cell n without a snapshot (InvalidCapture at run time): …" ] } }
 ```
 
-The reply comes from the connection's task at once; the transcript event follows a little
-later, because the text travels as a message to the `Transcript` service actor, whose turn puts
-it on the session's queue (the process model below), so a client must not expect the event
-before the reply.
+The reply comes from the session as soon as the evaluation has ended; the transcript event follows
+a little later, because the text travels as a message to the `Transcript` service actor, whose
+turn puts it on the session's queue (the process model below), so a client must not expect the
+event before the reply.
+
+**Durable sessions** (since slice WS-E9.0, the owner's decision D42; ADR-008 as amended). The first
+frame on every connection is the push `session.attached`; a session that a newer connection takes
+over gets `session.takenOver` before its connection closes; an evaluation answered while no
+connection of the session that asked for it is attached reaches the next connection as
+`eval.completed`; `server.evaluations` lists the sessions' running evaluations and
+`server.cancelEvaluation` cancels one; an evaluation so cancelled answers the error
+`evaluationCancelled`:
+
+```text
+→ GET /ws?token=<token>&session=<the id the tab keeps, if any>   (the upgrade)
+← { "event": "session.attached", "data": { "session": "<the id>", "number": 3, "resumed": true, "evaluating": true,
+                                           "evaluator": "session 3 evaluations", "graceMillis": 60000 } }
+← { "event": "eval.completed", "data": { "purpose": "print", "result": { "printString": "'answered after the reload'", "className": "String", "object": 4 } } }
+
+{ "id": 5, "op": "server.evaluations", "args": {} }
+{ "id": 5, "result": { "evaluations": [ { "pid": 72, "session": 1, "evaluator": "session 1 evaluations", "own": false } ] } }
+
+{ "id": 6, "op": "server.cancelEvaluation", "args": { "pid": 72 } }
+{ "id": 6, "result": true }
+← (in session 1's tab) { "id": 9, "error": { "tag": "evaluationCancelled", "text": "the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on" } }
+
+← (in the older tab) { "event": "session.takenOver", "data": { "number": 3 } }
+```
+
+`session.attached { session, number, resumed, evaluating, evaluator, graceMillis }`: the session's
+id — 32 hex digits, which the page keeps in the tab's `sessionStorage` and presents as the
+`session` query parameter beside the token when it connects, never shown —, its number (counted by
+the listener from 1, what the page and the processes view show), whether this connection
+reattached to a session that existed (`resumed`: a reload, a reconnection, a takeover) or is a new
+session's, whether an evaluation of the session runs (a reloaded page shows its workspace busy until
+`eval.completed`), the name of its evaluator actor and the grace period of a detached session in
+milliseconds. `eval.completed { result | error, purpose }`: the reply an evaluation started by an
+earlier connection of the session would have had — its `result` or its `error`, with the
+`purpose` the page gave `eval.evaluate` (`do`, `print`, `inspect`, an optional argument the session
+hands back and otherwise ignores) —, so that a reloaded page shows the outcome and an Inspect it's
+result opens in the Inspector. `session.takenOver { number }`: the last frame of a connection whose
+session a newer connection presenting its id took over; the page shows that its session continues
+in another tab and does not reconnect by itself. `server.evaluations {}` answers `{ evaluations: [{
+pid, session, evaluator, own }] }`: the turn each session's evaluator actor runs now — read from
+`RuntimeDiagnostics actors`, an evaluator being named after its session; for a moment it may be an
+inspector request's turn, which a cancel then answers `notFound` —, `own` true for the asking
+session's. `server.cancelEvaluation { pid }` answers `true` once it cancelled — this session's own
+evaluation through the request the session made, or another session's through the listener actor
+(`HttpServer >> cancelEvaluation:`), which hands that session the cancel — and refuses with
+`notFound` (no evaluation of a session runs in `pid`), `unavailable` (no listener actor, or none
+answering) or `badRequest` (no Integer `pid`). The session, its socket, its other tools and the
+inspector's other objects go on; the cancelled evaluation's reply is `evaluationCancelled`.
 
 The processes tool (one logical operation and, since M3, three diagnostic ones and the server's stop):
 
@@ -1149,25 +1244,29 @@ mistyped argument — the `id` is echoed when there was one, `null` otherwise), 
 `notFound` (an unknown package, class or selector in a `code.*` request, a ref the inspector keeps
 nothing under, a pid no connection has in `server.cancelConnection`), `unavailable` (`server.stop`
 and `server.cancelConnection` without a listener actor, the cut `inspect.elements`),
-`ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4), the
+`ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4),
+`evaluationCancelled` (an evaluation cancelled from a Processes view; since WS-E9.0), the
 editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and packages; a
 refused header change carries its `classification`; `refused` also for `inspect.id` of a value),
 and the inspector's `notReadable`. Compile errors are
 `evaluationFailed` too: `Compiler evaluate:` signals `CompilationError`, whose description names
 position and problem. Binary frames
-are ignored; pings are answered; a close frame is answered and ends the session, which then
-withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields — `fin`,
+are ignored; pings are answered; a close frame is answered and ends the connection — since slice
+WS-E9.0 a served session then detaches and waits for a reattach (below), and only a session that
+ends withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields — `fin`,
 `opcode`, the unmasked `payload` and the `maskingKey` or nil, all of them values, so a frame is
 reference-free and crosses boundaries as data — built by one factory
 (`fin:opcode:payload:maskingKey:` over `basicNew` and `complete`) that `readFrom:timeout:`, the
 convenience constructors and `maskedWith:` (a new frame, not a mutation) go through (ADR-021 F.7,
 slice C8.0).
 
-`ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher; `ToolSessionTest`
-exercises every operation over a `RecordingConnection` without a network (the transcript
-fan-out driven step by step, the test playing the server), and
-`crates/manytalk/tests/serve.rs` exercises the same protocol over real sockets against the
-built binary, two tabs at once.
+`ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher — since slice WS-E9.0 a
+served session's front process, which forwards the operations that read the session's objects to
+its evaluator actor, a `ToolEvaluator` —; `ToolSessionTest` exercises every operation over a
+`RecordingConnection` without a network (the transcript fan-out driven step by step, the test
+playing the server; a session the tests build over a connection of their own evaluates in its own
+process, as before), and `crates/manytalk/tests/serve.rs` exercises the same protocol over real
+sockets against the built binary, two tabs at once.
 
 ## The server
 
@@ -1178,7 +1277,8 @@ built binary, two tabs at once.
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
 | `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/mt-inspector.js`, `/web/style.css` | `200`, the asset with its media type |
-| `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
+| `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames, the first `session.attached` |
+| `GET /ws?token=…&session=<id>` with the RFC 6455 headers | `101`, the socket handed to the live session the id names (a reload, a takeover), else a new session (since WS-E9.0) |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
 | `GET /favicon.ico` | `204`, no icon yet (keeps the browser console quiet) |
@@ -1202,7 +1302,7 @@ the custom elements build light DOM styled by `style.css` instead of shadow DOM 
 sheets; the explicit `connect-src` exists because some browsers do not count `ws:` under
 `'self'`. No external resource, no build step, no Node toolchain.
 
-## Process model: a listener actor, one task per connection (M3, ADR-017 J)
+## Process model: a listener actor, a durable session of two processes per tab (ADR-017 J; D42)
 
 The server is an **actor** whose behaviour is the `HttpServer` (the M2 acceptor process became
 it in M3). `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:sourcesDir:` in a
@@ -1234,9 +1334,76 @@ in a turn receives no actor-exclusive authority).
 
 `ToolSession run` is the task's loop: push the transcript text queued for the session, handle one
 message if one is waiting within the poll slice (`hasInput:`, a short read that parks the task),
-repeat. An evaluation runs inside the task, so one that does not return holds up its own tab
-only; the other tabs, the listener and new connections keep going (the exit criterion of ADR-011
-I, checked by `tools/browser_check.py --two-tabs` and `crates/manytalk/tests/serve.rs`).
+repeat. Until slice WS-E9.0 an evaluation ran inside the task, so one that did not return held up
+its own tab — every tool of it — only; the other tabs, the listener and new connections kept going
+(the exit criterion of ADR-011 I, checked by `tools/browser_check.py --two-tabs` and
+`crates/manytalk/tests/serve.rs`).
+
+**Durable sessions: two processes per session** (since slice WS-E9.0, the owner's decision D42;
+ADR-008 as amended). A connection task that completed a WebSocket upgrade no longer just runs a
+session: it asks the listener actor to attach it (`HttpServer >> attach:handle:queue:token:`, a
+request served between two slices) with the id the page presented — the upgrade's `session` query
+parameter, `HttpRequestHandler >> presentedSession`, or none —, its socket handle, the reference of
+a fresh request queue and a fresh `SessionToken`. The listener compares the id with every live
+session's, each in constant time (`ServerConnection >> presents:`):
+
+- a live session presents it: the listener hands that session the socket — a `SessionRequest`
+  `#attach` with the handle on the session's queue — and answers `#attached`; the asking task
+  leaves the socket open and ends;
+- no id, an unknown one, a retired one: the asking task's record becomes a new session under the
+  next number with the fresh id (`ServerConnection >> beSession:number:queue:`), the number is the
+  answer, and the task becomes the session's **front process**: it names itself `session <n>`,
+  records its pid, and runs the `ToolSession` (`serveAs:token:queue:control:`, then `run`), which
+  spawns the session's **evaluator actor**, `session <n> evaluations`, a `ToolEvaluator`.
+
+The split's line is `ToolSession class >> evaluatorOperations`: `eval.evaluate`, `inspect.object`,
+`inspect.fields`, `inspect.id`, `inspect.release`, `inspect.elements`, `diag.owner` and
+`lifecycle.regions` — the evaluation and every operation that reads what it answered — are
+forwarded to the evaluator, the request's text as it arrived, one actor request each; the evaluator
+handles each in a turn of its own, in their order (its mailbox), and answers the reply's JSON text,
+a String, which crosses back as a value: nothing of the session's objects crosses. Every other
+operation — the browser's `code.*`, the processes and regions views' `diag.*` and `lifecycle.self`,
+the transcript, `session.ping`, `server.*` — is answered by the front process at once, an evaluation
+running or not. So a request for the evaluator waits for the evaluation before it, while everything
+else answers. A turn's allocations are the evaluator actor's (ADR-017 A.3): what an evaluation
+answered stays inspectable after its turn, the regions it creates are the actor's —
+`lifecycle.regions` describes them as their owner, `SharedRegion create` makes the actor their
+manager —, and a later evaluation reaches them as before, while a cancelled turn ends alone
+(ADR-017 D.2).
+
+The front process's loop (`serveSlice`): push the transcript text and code changes queued for the
+session, deliver the evaluator's answers that are ready in the order of the requests, take what the
+listener handed over — a newer connection, a cancel —, and handle one message when one is waiting
+within the poll slice. When its connection ends — the tab reloads or closes, the network drops — the
+session **detaches**: it keeps its subscriptions (the transcript's queue fills meanwhile, up to its
+capacity, and is pushed on the next connection), and waits for a reattach for the **grace period**,
+`ToolSession class >> detachedGraceMillis` (60 000 ms, a minute: a reload takes well under a
+second), and for as long as an evaluation of it runs, then for the grace period again. An evaluation
+that ends while no connection that asked for it is attached is kept and pushed as `eval.completed`
+on the next connection. A reattach — the listener's `#attach` while detached — adopts the new
+socket and pushes `session.attached` (resumed) and then `eval.completed` when one waits. A
+**takeover** — an `#attach` while attached: a second tab presenting the id, as Chrome's Duplicate
+tab does, copying `sessionStorage` — pushes `session.takenOver` on the older socket, closes it and
+adopts the newer one; the older page shows that its session continues in another tab and does not
+reconnect by itself, its notice offering **Take it back** (connect again presenting the id: a
+takeover the other way) and **New session**. Once the grace period has passed with no connection
+and no evaluation, the session **retires**: it asks the listener to forget its id
+(`HttpServer >> retireSession:`), so that a page presenting it later starts a new session, closes
+what was handed over meanwhile — its page reconnects to a new session —, closes its evaluator actor
+and ends. `server.stop` and `server.cancelConnection` cancel a session's front process as before —
+the latter forgets the session's id first —; its `ensure:` closes the evaluator actor, whose running
+evaluation is cancelled with it (ADR-017 E.2), and its socket.
+
+**Cancelling an evaluation** (`server.cancelEvaluation`). An evaluator's turn records its pid in the
+third cell of the session's control cell while an evaluation runs. The front process holds the
+request it made, a `Task` owner-bound to it (ADR-011 C.5), and cancels its own evaluation through
+it; another session's it asks of the listener actor (`HttpServer >> cancelEvaluation:`), which
+finds the session by that cell and hands it a `SessionRequest` `#cancelEvaluation` on its queue,
+so that every evaluation is cancelled by the session that started it, the authority staying where
+slice WS-E8.4 put it — the listener holds the connection tasks' capabilities, a session holds its
+requests', and no session holds another's. The turn unwinds at its next send, backward jump or park;
+the evaluator actor, its other objects and the session go on, and the evaluation's reply is
+`evaluationCancelled`.
 
 **Transcript fan-out** (ADR-014 §5, ADR-017 J). `Transcript show:` from any process is a one-way
 message to the `Transcript` service actor; its turn writes the text to the host device (which
@@ -1274,8 +1441,10 @@ device.
 
 What follows from this:
 
-- Several tabs evaluate concurrently; a reload while a tab is connected works; an evaluation
-  that never returns costs its own tab (close the tab: the task ends when the socket does).
+- Several tabs evaluate concurrently; a reload reattaches to its session (since slice WS-E9.0); an
+  evaluation that never returns costs its own workspace and inspector only — cancel it from the
+  Processes view, or let the session end with its tab: closed, it retires after the grace period,
+  but not while its evaluation runs, so cancel that evaluation or the session's row.
 - Every wait of the server is a short-timeout service operation (an accept of 250 ms per slice,
   a read poll of 20 ms per connection task), and an operation holds a thread of the
   blocking-service pool for its wait, so with 4 pool threads more than three idle connections
@@ -1285,7 +1454,9 @@ What follows from this:
 - A served request leaves no process behind: its connection task is a child, and the scheduler
   forgets a settled child (ADR-011 A.2); a slice leaves none either, since a turn's process is a
   child of its actor's message. The listener actor's record lives for the session (ADR-017 open
-  question 4), one record, however many slices and connections it served.
+  question 4), one record, however many slices and connections it served. A tab's session leaves
+  its front process and its evaluator actor until it retires or is cancelled; the evaluator's
+  record is reclaimed once it is closed and nothing refers to it (ADR-017, M4 slice 0).
 - `SystemClock sleepMillis:` lasts its duration, in an evaluation or in a child it forks: `serve`
   runs the reference executor on the monotonic clock (ADR-011 notes "WS-K3"). Before WS-K3 it
   measured sleeps on the virtual clock of `manytalk test`, which advances only while no service
@@ -1401,8 +1572,10 @@ control.
    `pushEvent:data:`. Results must be what `Json render:` can write: `Dictionary` with string
    keys, `Array`/`OrderedCollection`, `String`, `Symbol`, `Integer`, `Float`, booleans, `nil`.
    Add a test to `ToolSessionTest` over a `RecordingConnection`. The operation runs in the
-   connection's task: it may evaluate, park and allocate freely, and it must not reach for
-   another connection's objects (there is no path to them).
+   session's front process — or, when it reads what the session's evaluations answered, add it to
+   `ToolSession class >> evaluatorOperations` and it runs in a turn of the session's evaluator
+   actor (since slice WS-E9.0) —: it may evaluate, park and allocate freely, and it must not reach
+   for another session's objects (there is no path to them).
 2. **Element.** Write `web/mt-<name>.js`: `import { client } from './app.js'`, a class extending
    `HTMLElement` that builds light DOM in `connectedCallback`, calls `client.request(op, args)`
    (a promise) and subscribes with `client.events.on(eventName, handler)` and
@@ -1496,9 +1669,11 @@ instance of a value class whose name was bound to a new version, and `diag.owner
 
 Since slice WS-E8.4 `serve.rs` also checks, over real sockets, the cancel of another tab
 (`a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects`: the second WebSocket finds
-the first one's task in `diag.processes` while it evaluates a long loop, is refused
-`ownConnection` for its own task and `notFound` for a pid no connection has, cancels the first,
-whose socket closes without an answer, and a new WebSocket — the reconnect — evaluates at once);
+the first one's session in `diag.processes` — since slice WS-E9.0 its front process `session <n>`
+while its evaluator's turn runs a long loop —, is refused `ownConnection` for its own task and
+`notFound` for a pid no connection has, cancels the first, whose socket closes without an answer
+and whose evaluation leaves no turn behind, and a new WebSocket — the reconnect — evaluates at
+once);
 a callback's unhandled error on the Transcript
 (`an_unhandled_callback_error_reaches_the_transcript_not_standard_error`: the report arrives as a
 `transcript.output` event and not on standard error); and the development loop
@@ -1539,6 +1714,25 @@ defined, refused while it has a class and removed, the sources writer's files af
 package change, `code.save`'s boundary-capture warnings, the generated method answered derived and
 refused, and the class and package kinds of `code.changed` in order.
 
+Since slice WS-E9.0 (the owner's decision D42) every connection's first frame is `session.attached`,
+which `serve.rs` reads with the upgrade, and `serve.rs` checks durable sessions over real sockets
+(`a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over`: a new session's id, number and
+evaluator; a request answered at once while the session's evaluation runs; the socket closed and a
+new one presenting the id reattached — resumed, the evaluation running —, the evaluation's outcome
+pushed as `eval.completed` with its purpose, the inspector's handle still answered; a third socket
+presenting the id taking the session over, the second receiving `session.takenOver` and closed;
+the next evaluation cancelled through `server.cancelEvaluation` and answering `evaluationCancelled`
+while the session goes on; an unknown id starting a new session with an id of its own; neither the
+token nor the id on standard error). In the image `ToolSessionTest` checks a durable session
+driven by the test, which plays the listener (`testADurableSessionAnswersWhileItsEvaluationRuns`,
+`testAReloadReattachesWhileAnEvaluationRuns`,
+`testADetachedSessionLivesForItsGracePeriodAndWhileItEvaluates`,
+`testANewerConnectionTakesTheSessionOver`, `testACancelOfTheEvaluationLeavesTheSessionAndItsObjects`
+and `testCancelsAnotherSessionsEvaluationThroughTheListener`), and `HttpServerTest` the listener's
+side (`testAttachesAPresentedSessionAndStartsANewOneOtherwise`,
+`testHandsACancelOfAnEvaluationToItsSession`, `testAnUpgradePresentsItsSessionOnlyWithTheToken` —
+a wrong token is still `403`, whatever id is presented — and `testASessionRequestIsAValue`).
+
 ### In a real browser
 
 `tools/browser_check.py` drives the page in headless Google Chrome through the DevTools protocol
@@ -1553,6 +1747,10 @@ python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' buil
 python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=…' build/attempts.png
 python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=…' build/edit.png
 python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=…' build/inspect.png
+python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=…' build/reload.png
+python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=…' build/busy.png
+python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=…' build/cancel-evaluation.png
+python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' build/takeover.png
 kill %1
 ```
 
@@ -1574,8 +1772,10 @@ class definition and then the method source, collects console errors, exceptions
 and saves a screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a
 few seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
 second while the first is still busy, opens the Processes view in the second with real clicks on the
-menu item and on **Refresh**, and checks that both connection tasks (one marked as this connection)
-and the listener's `web server` turn are listed before the first evaluation finishes; its summary's
+menu item and on **Refresh**, and checks that both sessions' front processes (`session <n>`, one
+marked as this connection; since slice WS-E9.0), the first tab's evaluation — the turn of its
+evaluator actor, with a **Cancel…** of another session's evaluation — and the listener's `web
+server` turn are listed before the first evaluation finishes; its summary's
 `two_tabs.ok` says whether every check held (observed 2026-10-17: the second tab answered after 16
 ms while the first took 3.4 s; observed again with the listener actor on 2026-10-18: 57 ms against
 3.6 s). The actor-cycle check (`--actor-cycle`) evaluates in the workspace a doit that spawns two
@@ -1709,3 +1909,30 @@ a served image could last until the server stopped, it works on either clock, an
 cannot see a page that connects but renders nothing: the transcript component once shadowed the
 DOM's `append` with its own text method, so its output element was never attached, and only this
 check caught it.
+
+Durable sessions (since slice WS-E9.0, the owner's decision D42) have four legs, each with a
+throw-away server of its own in the release gate; none of them reads or prints a session id
+(`session_state` says whether the tab keeps one). The reload check (`--reload`) selects Integer >> +
+in the browser, opens an OrderedCollection in the Inspector, types two lines into the workspace and
+starts the second, an evaluation that holds six seconds, and reloads the page while it runs: the
+session attaches again — resumed, the same number and evaluator —, the workspace is busy with its
+text restored, the browser shows Integer >> + again, the evaluation's answer appears in the
+workspace's status line afterwards and the workspace reacts again, and the Inspector reopens the
+object under its handle (`reload.ok`). The busy check (`--busy`) starts an evaluation that holds
+eight seconds and finds the workspace busy — marked busy, its editor read-only, its buttons
+disabled, the element under the pointer the workspace itself with the cursor `wait` —, a real click
+on Do it and typed text changing nothing, the browser answering (a class shown), the processes view
+answering with the tab's own evaluation listed and its Cancel…, the Inspector busy too, and the
+workspace reacting again with the answer (`busy.ok`). The cancel check (`--cancel-evaluation`) uses
+two tabs: the first keeps an object in its Inspector and starts an evaluation that would hold two
+minutes, cancels it with a real click on Cancel… in its own Processes view (the confirmation
+accepted: "this tab's evaluation") — its workspace says the evaluation was cancelled and reacts,
+its session goes on, the object still inspectable, `3 + 4` answering 7 —, starts another, which the
+second tab's Processes view lists as session 1's evaluation and cancels — the first tab's workspace
+says so, its session goes on, `6 * 7` answering 42 — and finds no evaluation left listed
+(`cancel_evaluation.ok`). The takeover check (`--takeover`) opens the page again from a tab with a
+user gesture (`window.open`, which copies the tab's `sessionStorage` as Chrome's Duplicate tab
+does): the new tab reattaches to the session with the workspace's text, the first shows its notice
+and stays taken over, not reconnecting by itself, while the new tab answers; **Take it back** in the
+first tab takes the session back, the new tab then taken over, and **New session** there gives it a
+session of its own while the first keeps its (`takeover.ok`).

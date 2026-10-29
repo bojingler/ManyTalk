@@ -23,7 +23,12 @@ after every method save and removal through SystemFile's fileWrite, and since sl
 (ADR-021 D.1, C.3-C.7) the class and package editing: code.classify (a header edit's dry run),
 code.defineClass (a class defined with its methods, a header changed in place, a new version),
 code.removeClass, code.definePackage and code.removePackage, each one PackageManager apply:,
-their files written under --sources-dir; RecordingConnection is its
+their files written under --sources-dir, and since slice WS-E9.0 (the owner's decision D42) durable
+sessions: a tab's session has an id that reattaches a reload to it, a front process (ToolSession)
+serving the socket and every tool, and an evaluator actor (ToolEvaluator) whose turns run the
+evaluations and hold the inspector's objects and the kept regions, the front process forwarding
+those requests (EvaluatorRequest) and cancelling an evaluation from a Processes view
+(server.cancelEvaluation); RecordingConnection is its
 test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks."

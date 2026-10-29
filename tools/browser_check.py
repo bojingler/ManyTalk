@@ -10,6 +10,10 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
     python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=...' build/edit.png
     python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=...' build/inspect.png
+    python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=...' build/reload.png
+    python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=...' build/busy.png
+    python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=...' build/cancel-evaluation.png
+    python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=...' build/takeover.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -36,8 +40,10 @@ Two tabs (--two-tabs; the exit criterion of ADR-011 I for WS-E): opens two tabs 
 server, starts a long evaluation in the first through the workspace (a busy loop of several
 seconds, not awaited), evaluates `6 * 7` in the second while the first is still busy, opens the
 Processes view in the second with real clicks on the menu item and on "Refresh", reads the table
-and checks that both connection tasks (`connection <handle>` rows, one of them marked as this
-connection) and the listener actor's turn (`web server`) are listed, every row in the `default` pool, then
+and checks that both sessions' front processes (`session <n>` rows, one of them marked as this
+connection; slice WS-E9.0) and the listener actor's turn (`web server`) are listed, every row in
+the `default` pool, and the first tab's evaluation — the turn of its evaluator actor, `session <n>
+evaluations` — with a Cancel… of another session's evaluation, then
 waits for the long evaluation to finish. The summary's `two_tabs.ok` is true when every one of those checks held; the screenshot
 shows the Processes view of the second tab.
 
@@ -222,6 +228,38 @@ for the inspector's operations (SYNTHETIC_INSPECT: a retired value with a nomina
 the page does not know by name in the object and in the owner, a field not readable, Observe ID),
 then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. `inspect.ok`
 summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
+
+Durable sessions (the owner's decision D42, slice WS-E9.0): a tab's session has an id the page keeps
+in the tab's sessionStorage, which reattaches a reload to it; it is two processes, the front
+process that serves the socket and every tool and the evaluator actor whose turns run the
+evaluations and hold the inspector's objects. Four legs check it; none of them reads or prints the
+session id (session_state reports whether the tab keeps one). Reload (--reload): one tab selects
+Integer >> + in the browser, opens an OrderedCollection in the Inspector, types two lines into the
+workspace (an input event, as typing) and starts the second, an evaluation that holds
+RELOAD_HOLD_MS; the page is reloaded while it runs (Page.reload): the session attaches again,
+resumed, under the same number and evaluator, the workspace is busy with the text restored, the
+browser shows Integer >> + again, the evaluation's answer appears in the workspace's status line
+afterwards, the workspace reacts again, and the Inspector reopens the object under its handle
+(`reload.ok`). Busy (--busy): one tab starts an evaluation that holds BUSY_HOLD_MS; the workspace is
+busy — marked, its editor read-only, its buttons disabled, the element under the pointer the
+workspace itself with the busy cursor —, a real click on Do it and typed text change nothing, the
+browser answers (Kernel-Numbers and Integer selected, the class shown), the processes view answers
+and lists the tab's own evaluation with its Cancel… (<name>.png), the inspector is busy too, and once
+the answer is shown the workspace reacts again (`busy.ok`). Cancel (--cancel-evaluation): two tabs;
+the first keeps an OrderedCollection in its Inspector and starts an evaluation that holds
+CANCELLED_HOLD_MS; Cancel… on its own evaluation's row in its Processes view (the confirmation
+accepted and read) ends it: the workspace says it was cancelled and reacts, the session goes on —
+the same number, the object still inspectable, `3 + 4` answering 7 —; then the first starts another
+such evaluation and the second tab's Processes view lists it as session <n>'s evaluation
+(<name>-other.png) and cancels it: the first tab's workspace says so, its session goes on (`6 * 7`
+answering 42), the second's too, and no evaluation is left listed (`cancel_evaluation.ok`). Takeover
+(--takeover): the first tab types text; the page is opened again from it with a user gesture
+(window.open, which copies the tab's sessionStorage as Chrome's Duplicate tab does): the new tab
+reattaches to the session — resumed, the same number, the text copied —, the first shows the
+notice that its session continues in another tab and stays so, not reconnecting by itself
+(<name>.png), while the new tab answers; Take it back in the first tab attaches it again and the
+new tab is taken over (<name>-back.png); New session in the new tab gives it a session of its own,
+the first keeping its (`takeover.ok`).
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -666,9 +704,13 @@ def two_tabs(page_url, shot_path):
         result["self_name"] = second.evaluate("document.querySelector('mt-processes').selfName")
         result["self_line"] = second.evaluate("document.querySelector('mt-processes .mt-processes-self').textContent")
         result["rows"] = rows
-        connection_rows = [row for row in rows if (row["name"] or "").startswith("connection ")]
+        # Each tab's session runs in a front process named session <n> (slice WS-E9.0); the first
+        # tab's evaluation runs in a turn of its evaluator actor, a row with Cancel….
+        connection_rows = [row for row in rows if re.fullmatch(r"session \d+", row["name"] or "")]
         result["connection_rows"] = len(connection_rows)
         result["self_row_marked"] = any(row["self"] for row in connection_rows)
+        result["evaluation_rows"] = [row for row in rows if row.get("evaluation") == "other"]
+        result["evaluation_listed"] = any(row.get("control") == "evaluation" for row in result["evaluation_rows"])
         result["acceptor_listed"] = any(row["name"] == "web server" for row in rows)
         # every process of a server started without --secondary-pool is in the default pool (§6.6)
         result["pools"] = sorted({row.get("pool") for row in rows}, key=str)
@@ -682,6 +724,7 @@ def two_tabs(page_url, shot_path):
         result["first_answered_after_s"] = round(time.time() - started, 3) if finished else None
         result["ok"] = (result["second_doIt"]["kind"] == "result" and result["second_doIt"]["result"] == "42"
                         and result["first_still_busy"] and result["connection_rows"] >= 2 and result["self_row_marked"]
+                        and result["evaluation_listed"]
                         and result["acceptor_listed"] and result["pools"] == ["default"]
                         and result["first_doIt"]["kind"] == "result"
                         and result["first_doIt"]["result"] == "'long done'")
@@ -872,7 +915,7 @@ def regions_view(cdp, refresh=False):
       (async () => { const r = document.querySelector('mt-regions');
                      if (%s) { await r.refresh(); }
                      const text = (selector) => (r.querySelector(selector) || {}).textContent ?? null;
-                     return JSON.stringify({ selfName: r.selfName, regions: r.regions, leases: r.leases, scopes: r.scopes,
+                     return JSON.stringify({ selfName: r.selfName, evaluatorName: r.evaluatorName, regions: r.regions, leases: r.leases, scopes: r.scopes,
                                              groups: r.regionGroups,
                                              leaseTotals: r.leaseTotals, scopeTotals: r.scopeTotals, ledger: r.ledger,
                                              status: text('.mt-processes-status'),
@@ -1173,7 +1216,9 @@ def regions(page_url, shot_path):
         region_id = int(match.group(1)) if match else None
         open_regions(owner)
         view = regions_view(owner)
-        owner_name = view["selfName"]
+        # The owner's evaluations run in the turns of its session's evaluator actor (slice
+        # WS-E9.0), which own the scopes its doits open.
+        owner_name = view["evaluatorName"] or view["selfName"]
         region = next((r for r in view["regions"] if r.get("id") == region_id), None)
         registrations = (region or {}).get("registrations") or []
         subregion = next((r for r in registrations if r.get("kind") == "subregion"), None)
@@ -2856,6 +2901,17 @@ def inspector_descriptor_text(descriptor):
     return (f"version {descriptor.get('version')} · fields {names('fields')} · equality key {names('equalityKey')}"
             f" · {domain_text}")
 
+def evaluator_hash(cdp):
+    """The reference hash of this tab's session's evaluator actor (diag.actors' referenceHash of
+    the actor session.attached names; slice WS-E9.0), or None."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     const name = client.session ? client.session.evaluator : null;
+                     const actors = await client.request('diag.actors', { limit: 1000 });
+                     const row = (actors.actors || []).find((a) => a.name === name);
+                     return JSON.stringify(row ? row.referenceHash : null); })()
+    """, await_promise=True))
+
 def inspector_owner_sentence(owner):
     """diag.owner's record as the page's sentence (mt-inspector.js's ownerSentence)."""
     if not isinstance(owner, dict):
@@ -2966,11 +3022,12 @@ def assess_value_view(view):
     }
     return all(checks.values()), checks
 
-def assess_identity_view(view):
+def assess_identity_view(view, evaluator_hash=None):
     """The identity leg's checks over one Inspector view (an OrderedCollection of 3 and 4): kind
     identity, not a value, no descriptor, both hashes, its three fields in slot order with the
-    internal Array's handle and an Inspect button on it only, owned by a process (this connection's
-    task), no object ID unasked. Answers (ok, checks)."""
+    internal Array's handle and an Inspect button on it only, owned by an actor — the session's
+    evaluator, whose turns run the evaluations (slice WS-E9.0), the actor whose reference hash is
+    evaluator_hash when it is given —, no object ID unasked. Answers (ok, checks)."""
     obj = view.get("object") or {}
     owner = view.get("owner") or {}
     array = field_row(view, "array")
@@ -2983,7 +3040,8 @@ def assess_identity_view(view):
         "fields": ([row.get("name") for row in view.get("fieldRows", [])] == ["array", "firstIndex", "lastIndex"]
                    and array.get("button") is True and array.get("ref", "") != ""
                    and not field_row(view, "firstIndex").get("button")),
-        "owner": owner.get("domain") == "process" and isinstance(owner.get("pid"), int)
+        "owner": owner.get("domain") == "actor" and isinstance(owner.get("actor"), int)
+                 and (evaluator_hash is None or owner.get("actor") == evaluator_hash)
                  and view.get("ownerText") == inspector_owner_sentence(owner),
         "no_id_unasked": "not observed" in (view.get("idLine") or ""),
     }
@@ -3126,7 +3184,7 @@ def inspect(page_url, shot_path):
 
         # 2. an identity object, through Ctrl-I; its fields navigated; Observe ID on request
         status, view = inspect_it(cdp, INSPECT_IDENTITY, "key")
-        ok, checks = assess_identity_view(view)
+        ok, checks = assess_identity_view(view, evaluator_hash(cdp))
         identity = {"workspace": status, "object": view["object"], "fields": view["fieldRows"], "owner": view["owner"],
                     "checks": checks}
         collection_ref = view["ref"]
@@ -3239,6 +3297,474 @@ def inspect(page_url, shot_path):
         pass
     return summary
 
+# Durable sessions (the owner's decision D42, slice WS-E9.0) -----------------------------------
+
+# How long the evaluations of the session legs hold, on the monotonic clock: long enough for a reload,
+# a look at the other tools and a takeover, short enough for the legs.
+RELOAD_HOLD_MS = 6000
+BUSY_HOLD_MS = 8000
+# An evaluation that is cancelled before it answers by itself.
+CANCELLED_HOLD_MS = 120000
+# What a page whose session attached shows in its status element (app.js).
+ATTACHED_STATUS = "document.getElementById('status').textContent.startsWith('Connected, session')"
+
+def hold_doit(millis, answer):
+    """An evaluation that holds `millis` on the monotonic clock, yielding, then answers the String
+    `answer` (a hold that ends on time under any clock; see hold)."""
+    return (f"| until | {hold('until', millis)}. '{answer}'")
+
+def session_state(cdp):
+    """This tab's client as the session legs read it: its state, its session as session.attached
+    described it (number, resumed, evaluating, evaluator — never the id, which the client keeps
+    out of its session), whether an evaluation runs, and whether the tab keeps an id (true or
+    false; the id itself is never read)."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     return JSON.stringify({ state: client.state, session: client.session, evaluating: client.evaluating,
+                                             keepsId: !!sessionStorage.getItem('manytalk.session'),
+                                             status: document.getElementById('status').textContent,
+                                             notice: !document.getElementById('session-notice').hidden }); })()
+    """, await_promise=True))
+
+def attach_wait(cdp, seconds=15.0):
+    """Waits until the page is connected and its session attached; answers its session state."""
+    wait_connected(cdp, seconds)
+    wait_until(cdp, ATTACHED_STATUS, seconds)
+    return session_state(cdp)
+
+def set_workspace_text(cdp, text, start, end):
+    """Puts text into the workspace's editor as typing does — the input event, which keeps it in
+    the tab's sessionStorage — and selects start..end."""
+    cdp.evaluate("""
+      (() => { const ta = document.querySelector('mt-workspace textarea');
+               ta.focus(); ta.value = %s; ta.dispatchEvent(new Event('input', { bubbles: true }));
+               ta.setSelectionRange(%d, %d); return 'typed'; })()
+    """ % (json.dumps(text), start, end))
+
+def start_selected_doit(cdp):
+    """Starts Do it on the workspace's selection without waiting for its answer; waits until the
+    workspace is busy."""
+    cdp.evaluate("document.querySelector('mt-workspace').doIt(); 'started'")
+    wait_until(cdp, "document.querySelector('mt-workspace').dataset.busy === 'true'", 5.0)
+
+def workspace_busy(cdp):
+    """The workspace's busy state as the owner sees it: its marks (data-busy, aria-busy), the editor
+    read-only, the buttons disabled, and the element the pointer hits at the editor's centre with
+    its cursor (the workspace itself, every element inside it taking no pointer, and the busy
+    cursor), the status line."""
+    return json.loads(cdp.evaluate("""
+      (() => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+               const r = ta.getBoundingClientRect();
+               const hit = r.width > 0 ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+               const st = ws.querySelector('.mt-workspace-status');
+               return JSON.stringify({ busy: ws.dataset.busy, ariaBusy: ws.getAttribute('aria-busy'), readOnly: ta.readOnly,
+                                       buttonsDisabled: [...ws.querySelectorAll('button')].map((b) => b.disabled),
+                                       hit: hit ? hit.tagName.toLowerCase() : null, cursor: hit ? getComputedStyle(hit).cursor : null,
+                                       text: ta.value, status: st.textContent, kind: st.dataset.kind }); })()
+    """))
+
+def assess_busy(state):
+    """Whether a workspace_busy reading shows the busy workspace (D42 point 6)."""
+    return bool(state["busy"] == "true" and state["ariaBusy"] == "true" and state["readOnly"] is True
+                and state["buttonsDisabled"] and all(state["buttonsDisabled"])
+                and state["hit"] == "mt-workspace" and state["cursor"] == "wait" and state["kind"] == "busy")
+
+def assess_idle(state):
+    """Whether a workspace_busy reading shows the workspace reacting again."""
+    return bool(state["busy"] == "false" and state["readOnly"] is False
+                and state["buttonsDisabled"] and not any(state["buttonsDisabled"]))
+
+def accept_confirmations(cdp):
+    """Accepts every confirmation the page asks for, keeping the last question for the summary."""
+    cdp.evaluate("window.confirm = (text) => { window.mtLastConfirm = String(text); return true; }; 'confirmations accepted'")
+
+def evaluation_rows(view):
+    """The rows of a Processes view that carry an evaluation (server.evaluations): [{ pid, name,
+    evaluation, control }]."""
+    return [row for row in view["processes"] if row.get("evaluation")]
+
+def click_cancel(cdp, pid):
+    """Clicks the Cancel… button of the process row pid in the Processes view (a real click)."""
+    click_element(cdp, f"document.querySelector('mt-processes .mt-table-rows tr[data-pid=\"{pid}\"] .mt-table-control button')")
+
+def open_browser_method(cdp):
+    """The Browser view through a real click on its menu item, then Kernel-Numbers, Integer,
+    arithmetic and + selected through clicks on the list items; answers the pane."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
+    wait_until(cdp, "!document.getElementById('view-browser').hidden")
+    select_in_browser(cdp, "packages", "Kernel-Numbers")
+    select_in_browser(cdp, "classes", "Integer")
+    select_in_browser(cdp, "protocols", "arithmetic")
+    select_in_browser(cdp, "selectors", "+")
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-text').dataset.kind === 'method'", 10.0)
+    return browser_pane(cdp)
+
+def browser_selection(cdp):
+    """The browser's selection and whether its editor shows Integer >> +."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser'); const editor = b.querySelector('.mt-browser-editor');
+               return JSON.stringify({ selection: b.selection,
+                                       source: editor && !editor.hidden ? editor.value.slice(0, 40) : null }); })()
+    """))
+
+def inspect_in_workspace(cdp, source):
+    """Inspect it on source through the workspace component; waits until the Inspector shows it;
+    answers the handle."""
+    show_workspace(cdp)
+    cdp.evaluate("""
+      (async () => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                     ta.value = %s; ta.setSelectionRange(0, ta.value.length); await ws.inspectIt(); return 'inspected'; })()
+    """ % json.dumps(source), await_promise=True)
+    wait_until(cdp, "document.querySelector('mt-inspector').state === 'shown'", 10.0)
+    return cdp.evaluate("document.querySelector('mt-inspector').ref")
+
+def reload_leg(page_url, shot_path):
+    """--reload (D42 points 1, 2 and 5): a reload reattaches to its session while an evaluation
+    runs, the evaluation's answer is shown afterwards, and the workspace's text, the browser's
+    selection and the inspector's object come back."""
+    summary = {"reload": {}}
+    result = summary["reload"]
+    cdp = open_tab(page_url)
+    try:
+        before = attach_wait(cdp)
+        result["before"] = before
+        pane = open_browser_method(cdp)
+        result["browser_before"] = {"heading": pane["heading"], "source": pane["text"][:40]}
+        handle = inspect_in_workspace(cdp, "OrderedCollection new add: 3; add: 4; yourself")
+        result["inspected"] = handle
+        show_workspace(cdp)
+        first_line = "3 + 4\n"
+        text = first_line + hold_doit(RELOAD_HOLD_MS, "answered after the reload")
+        set_workspace_text(cdp, text, len(first_line), len(text))
+        start_selected_doit(cdp)
+        started = time.time()
+        result["busy_before"] = workspace_busy(cdp)
+        cdp.call("Page.reload")
+        after = attach_wait(cdp)
+        result["reattached_after_s"] = round(time.time() - started, 3)
+        result["after"] = after
+        show_workspace(cdp)
+        result["busy_after"] = workspace_busy(cdp)
+        wait_until(cdp, "(() => { const b = document.querySelector('mt-browser'); const e = b && b.querySelector('.mt-browser-editor');"
+                        " return b && b.selection.selector === '+' && e && !e.hidden && e.value.startsWith('+ aNumber'); })()", 15.0)
+        result["browser_after"] = browser_selection(cdp)
+        answered = wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind === 'result'", 30.0)
+        result["answered_after_s"] = round(time.time() - started, 3) if answered else None
+        result["answer"] = workspace_busy(cdp)
+        wait_until(cdp, "document.querySelector('mt-inspector').state === 'shown'", 10.0)
+        result["inspector_after"] = json.loads(cdp.evaluate(
+            "JSON.stringify({ state: document.querySelector('mt-inspector').state, ref: document.querySelector('mt-inspector').ref,"
+            " className: (document.querySelector('mt-inspector').object || {}).className ?? null })"))
+        screenshot(cdp, shot_path)
+        session_before, session_after = before["session"] or {}, after["session"] or {}
+        selection = result["browser_after"]["selection"]
+        checks = {
+            "new_session_first": session_before.get("resumed") is False and before["keepsId"],
+            "reattached": (session_after.get("resumed") is True and session_after.get("number") == session_before.get("number")
+                           and session_after.get("evaluator") == session_before.get("evaluator")),
+            "evaluation_across_the_reload": session_after.get("evaluating") is True and assess_busy(result["busy_after"]),
+            "text_restored": result["busy_after"]["text"] == text,
+            "browser_restored": (selection.get("package") == "Kernel-Numbers" and selection.get("klass") == "Integer"
+                                 and selection.get("protocol") == "arithmetic" and selection.get("selector") == "+"
+                                 and (result["browser_after"]["source"] or "").startswith("+ aNumber")),
+            "answer_shown": (result["answer"]["kind"] == "result" and "'answered after the reload'" in result["answer"]["status"]
+                             and assess_idle(result["answer"])),
+            "inspector_restored": (result["inspector_after"]["state"] == "shown" and result["inspector_after"]["ref"] == handle
+                                   and result["inspector_after"]["className"] == "OrderedCollection"),
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    cdp.drain(0.5)
+    try:
+        screenshot(cdp, shot_path)
+    except Exception:
+        pass
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+def busy_leg(page_url, shot_path):
+    """--busy (D42 points 4 and 6): while an evaluation runs, the workspace does not react and shows
+    the busy cursor, the inspector likewise, and the browser and the processes view answer."""
+    summary = {"busy": {}}
+    result = summary["busy"]
+    cdp = open_tab(page_url)
+    try:
+        result["state"] = attach_wait(cdp)
+        show_workspace(cdp)
+        text = hold_doit(BUSY_HOLD_MS, "busy done")
+        set_workspace_text(cdp, text, 0, len(text))
+        start_selected_doit(cdp)
+        started = time.time()
+        result["busy"] = workspace_busy(cdp)
+        # a real click on Do it and typing do nothing
+        click_element(cdp, "[...document.querySelectorAll('mt-workspace button')].find((b) => b.textContent === 'Do it')")
+        cdp.evaluate("document.querySelector('mt-workspace textarea').focus(); 'focused'")
+        cdp.call("Input.insertText", text="typed while busy")
+        time.sleep(0.3)
+        result["after_click_and_typing"] = workspace_busy(cdp)
+        result["evaluating"] = session_state(cdp)["evaluating"]
+        # the browser answers
+        t0 = time.time()
+        click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
+        wait_until(cdp, "!document.getElementById('view-browser').hidden")
+        select_in_browser(cdp, "packages", "Kernel-Numbers")
+        select_in_browser(cdp, "classes", "Integer")
+        shown = wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #Integer')", 10.0)
+        result["browser_answered_s"] = round(time.time() - t0, 3) if shown else None
+        # the processes view answers and lists this tab's evaluation with its Cancel…
+        t0 = time.time()
+        refresh_processes(cdp)
+        view = processes_view(cdp)
+        result["processes_answered_s"] = round(time.time() - t0, 3)
+        result["evaluation_rows"] = evaluation_rows(view)
+        result["self_name"] = view["selfName"]
+        screenshot(cdp, shot_path)
+        # the inspector does not react either
+        click_element(cdp, "document.querySelector('.mt-menu [data-view=\"inspector\"]')")
+        wait_until(cdp, "!document.getElementById('view-inspector').hidden")
+        result["inspector"] = json.loads(cdp.evaluate("""
+          (() => { const i = document.querySelector('mt-inspector'); const b = i.querySelector('.mt-toolbar');
+                   const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                   return JSON.stringify({ busy: i.dataset.busy, hit: hit ? hit.tagName.toLowerCase() : null,
+                                           cursor: hit ? getComputedStyle(hit).cursor : null,
+                                           buttonsDisabled: [...i.querySelectorAll('.mt-toolbar button')].map((x) => x.disabled) }); })()
+        """))
+        result["still_busy_while_looking"] = session_state(cdp)["evaluating"]
+        show_workspace(cdp)
+        answered = wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind === 'result'", 30.0)
+        result["answered_after_s"] = round(time.time() - started, 3) if answered else None
+        result["answer"] = workspace_busy(cdp)
+        inspector = result["inspector"]
+        checks = {
+            "busy_workspace": assess_busy(result["busy"]),
+            "click_and_typing_ignored": (assess_busy(result["after_click_and_typing"])
+                                         and result["after_click_and_typing"]["text"] == text and result["evaluating"] is True),
+            "browser_answered": result["browser_answered_s"] is not None,
+            "processes_answered": any(row.get("control") == "ownEvaluation" for row in result["evaluation_rows"]),
+            "inspector_busy": (inspector["busy"] == "true" and inspector["hit"] == "mt-inspector" and inspector["cursor"] == "wait"
+                               and all(inspector["buttonsDisabled"])),
+            "looked_while_evaluating": result["still_busy_while_looking"] is True,
+            "answered_then_idle": (result["answer"]["kind"] == "result" and "'busy done'" in result["answer"]["status"]
+                                   and assess_idle(result["answer"])),
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    cdp.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+def cancelled_in(cdp, seconds=15.0):
+    """Waits until the workspace says its evaluation was cancelled; answers its reading."""
+    wait_until(cdp, "(() => { const st = document.querySelector('mt-workspace .mt-workspace-status');"
+                    " return st.dataset.kind === 'error' && st.textContent.includes('cancelled'); })()", seconds)
+    return workspace_busy(cdp)
+
+def cancel_evaluation_leg(page_url, shot_path):
+    """--cancel-evaluation (D42 point 7): an evaluation is cancelled from the Processes view — this
+    tab's own, then another tab's —; the evaluation alone ends, the session, its other tools and the
+    inspector's other objects going on."""
+    summary = {"cancel_evaluation": {}}
+    result = summary["cancel_evaluation"]
+    stem, ext = os.path.splitext(shot_path)
+    other_shot = f"{stem}-other{ext or '.png'}"
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        result["first"] = attach_wait(first)
+        result["second"] = attach_wait(second)
+        for tab in (first, second):
+            accept_confirmations(tab)
+        number = (result["first"]["session"] or {}).get("number")
+        handle = inspect_in_workspace(first, "OrderedCollection new add: 5; yourself")
+        result["inspected"] = handle
+        # 1. this tab's own evaluation, cancelled from its own Processes view
+        show_workspace(first)
+        text = hold_doit(CANCELLED_HOLD_MS, "never answered")
+        set_workspace_text(first, text, 0, len(text))
+        start_selected_doit(first)
+        refresh_processes(first)
+        view, seen = poll_processes(first, lambda v: any(r.get("control") == "ownEvaluation" for r in evaluation_rows(v)), 10.0)
+        own_row = next((r for r in evaluation_rows(view) if r.get("control") == "ownEvaluation"), None)
+        result["own_row"] = own_row
+        if own_row is None:
+            raise RuntimeError("the Processes view lists no evaluation of this tab")
+        click_cancel(first, own_row["pid"])
+        result["own_confirm"] = first.evaluate("window.mtLastConfirm ?? null")
+        result["own_status"] = first.evaluate("document.querySelector('mt-processes .mt-processes-status').textContent")
+        show_workspace(first)
+        result["own_cancelled"] = cancelled_in(first)
+        result["own_after"] = session_state(first)
+        result["own_object"] = json.loads(first.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         try { const o = await client.request('inspect.object', { ref: %d }); return JSON.stringify({ className: o.className }); }
+                         catch (error) { return JSON.stringify({ tag: error.tag }); } })()
+        """ % handle, await_promise=True))
+        result["own_next"] = run_doit(first, "3 + 4")
+        # 2. another tab's evaluation, cancelled from this tab's Processes view
+        text = hold_doit(CANCELLED_HOLD_MS, "never answered either")
+        set_workspace_text(first, text, 0, len(text))
+        start_selected_doit(first)
+        refresh_processes(second)
+        view, seen = poll_processes(second, lambda v: any(r.get("control") == "evaluation" for r in evaluation_rows(v)), 10.0)
+        other_row = next((r for r in evaluation_rows(view) if r.get("control") == "evaluation"), None)
+        result["other_row"] = other_row
+        if other_row is None:
+            raise RuntimeError("the second tab's Processes view lists no evaluation of the first tab")
+        screenshot(second, other_shot)
+        result["other_screenshot"] = other_shot
+        click_cancel(second, other_row["pid"])
+        result["other_confirm"] = second.evaluate("window.mtLastConfirm ?? null")
+        result["other_cancelled"] = cancelled_in(first)
+        result["other_after"] = session_state(first)
+        result["other_next"] = run_doit(first, "6 * 7")
+        result["second_after"] = session_state(second)
+        refresh_processes(first)
+        result["rows_after"] = evaluation_rows(processes_view(first))
+        screenshot(first, shot_path)
+        own_confirm = result["own_confirm"] or ""
+        other_confirm = result["other_confirm"] or ""
+        checks = {
+            "own_cancel_offered": own_row is not None and "this tab's evaluation" in own_confirm,
+            "own_cancelled": "cancelled" in result["own_cancelled"]["status"] and assess_idle(result["own_cancelled"]),
+            "own_session_goes_on": ((result["own_after"]["session"] or {}).get("number") == number
+                                    and result["own_after"]["state"] == "connected"
+                                    and result["own_object"].get("className") == "OrderedCollection"
+                                    and result["own_next"]["kind"] == "result" and result["own_next"]["result"] == "7"),
+            "other_cancel_offered": other_row is not None and f"session {number}" in other_confirm,
+            "other_cancelled": "cancelled" in result["other_cancelled"]["status"] and assess_idle(result["other_cancelled"]),
+            "other_session_goes_on": ((result["other_after"]["session"] or {}).get("number") == number
+                                      and result["other_next"]["kind"] == "result" and result["other_next"]["result"] == "42"
+                                      and result["second_after"]["state"] == "connected"),
+            "nothing_left_running": not result["rows_after"],
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+def page_targets():
+    """The ids of the browser's page targets (DevTools /json/list)."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list", timeout=5) as r:
+        return {t["id"]: t for t in json.load(r) if t.get("type") == "page"}
+
+def duplicate_tab(cdp):
+    """Opens the page again from the tab, as Chrome's Duplicate tab does: window.open with a user
+    gesture, so that the new tab's sessionStorage is a copy of this tab's — the token and the
+    session id, which this check never reads —; answers a Cdp session on the new tab."""
+    before = page_targets()
+    cdp.call("Runtime.evaluate", expression="window.open(location.href, '_blank'); 'opened'", userGesture=True, returnByValue=True)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        new = [t for tid, t in page_targets().items() if tid not in before]
+        if new:
+            tab = Cdp(new[0]["webSocketDebuggerUrl"])
+            tab.call("Runtime.enable"); tab.call("Log.enable"); tab.call("Page.enable")
+            return tab
+        time.sleep(0.2)
+    raise RuntimeError("the duplicated tab did not open")
+
+def takeover_leg(page_url, shot_path):
+    """--takeover (D42 point 3): a duplicated tab presents the session's id and takes the session
+    over; the older tab says its session continues in another tab and does not reconnect by itself;
+    a click on Take it back there takes it back, and New session in the other tab gives that tab a
+    session of its own."""
+    summary = {"takeover": {}}
+    result = summary["takeover"]
+    stem, ext = os.path.splitext(shot_path)
+    back_shot = f"{stem}-back{ext or '.png'}"
+    first = open_tab(page_url)
+    second = None
+    try:
+        result["first"] = attach_wait(first)
+        number = (result["first"]["session"] or {}).get("number")
+        show_workspace(first)
+        text = "'the duplicated tab copies this text'"
+        set_workspace_text(first, text, 0, len(text))
+        second = duplicate_tab(first)
+        result["second"] = attach_wait(second)
+        result["second_text"] = second.evaluate("document.querySelector('mt-workspace textarea').value")
+        taken = wait_until(first, "document.getElementById('status').dataset.state === 'takenOver'", 10.0)
+        result["first_taken_over"] = session_state(first)
+        time.sleep(3.0)
+        result["first_after_3s"] = session_state(first)
+        result["notice"] = first.evaluate("document.querySelector('#session-notice .mt-session-notice-text').textContent")
+        screenshot(first, shot_path)
+        result["second_ping"] = json.loads(second.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         return JSON.stringify(await client.request('session.ping')); })()
+        """, await_promise=True))
+        # Take it back in the older tab: it attaches again, the newer one is taken over
+        click_element(first, "document.getElementById('session-back')")
+        result["first_back"] = attach_wait(first)
+        wait_until(second, "document.getElementById('status').dataset.state === 'takenOver'", 10.0)
+        result["second_taken_over"] = session_state(second)
+        screenshot(second, back_shot)
+        result["back_screenshot"] = back_shot
+        # New session in the newer tab: a session of its own
+        click_element(second, "document.getElementById('session-new')")
+        result["second_new"] = attach_wait(second)
+        time.sleep(1.0)
+        result["first_kept"] = session_state(first)
+        s1, s2 = result["first"]["session"] or {}, result["second"]["session"] or {}
+        checks = {
+            "duplicate_reattached": s2.get("resumed") is True and s2.get("number") == number,
+            "storage_copied": result["second_text"] == text,
+            "older_taken_over": (bool(taken) and result["first_taken_over"]["state"] == "takenOver"
+                                 and result["first_taken_over"]["notice"]
+                                 and "continues in another tab" in result["first_taken_over"]["status"]),
+            "no_ping_pong": (result["first_after_3s"]["state"] == "takenOver"
+                             and result["second_ping"] == "pong"),
+            "taken_back": ((result["first_back"]["session"] or {}).get("number") == number
+                           and (result["first_back"]["session"] or {}).get("resumed") is True
+                           and result["second_taken_over"]["state"] == "takenOver"),
+            "new_session": ((result["second_new"]["session"] or {}).get("resumed") is False
+                            and (result["second_new"]["session"] or {}).get("number") not in (None, number)
+                            and result["second_new"]["state"] == "connected"),
+            "older_kept": (result["first_kept"]["state"] == "connected"
+                           and (result["first_kept"]["session"] or {}).get("number") == number),
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    if second is not None:
+        second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + (problems_of(second) if second is not None else [])
+    try:
+        first.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -3248,10 +3774,19 @@ def devtools_port_in_use():
         return False
 
 def main():
-    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect"}
+    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
+             "--reload", "--busy", "--cancel-evaluation", "--takeover"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
+    elif "--reload" in sys.argv[1:]:
+        mode = reload_leg
+    elif "--busy" in sys.argv[1:]:
+        mode = busy_leg
+    elif "--cancel-evaluation" in sys.argv[1:]:
+        mode = cancel_evaluation_leg
+    elif "--takeover" in sys.argv[1:]:
+        mode = takeover_leg
     elif "--actor-cycle" in sys.argv[1:]:
         mode = actor_cycle
     elif "--regions" in sys.argv[1:]:
