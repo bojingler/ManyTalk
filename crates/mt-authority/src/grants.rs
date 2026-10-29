@@ -27,6 +27,23 @@
 //! A delegated request must lie inside the lease it is delegated from (§4.15.2: delegation cannot
 //! enlarge a footprint).
 //!
+//! **The range index** (ADR-022 J row 4, slice WS-A12.2; ADR-002's grant tree as amended): range
+//! grants are kept apart from a region's subtree grants. A region's list — ADR-002's "grant tree",
+//! a short list per region — holds the grants with a part that is not a range (a subtree, fresh
+//! storage, a whole region); every range part of every live grant is in the range index (the
+//! module `range_index`), one tree per identity hash of its target ordered by first slot, each
+//! part confirmed against the target its grant holds. The barrier's slow path for an object with
+//! lent ranges and the classification of its refusals ([`AuthorityTables::verdict_at`]: `decide`,
+//! `local_exclusion`), a structural operation's lenders ([`AuthorityTables::storage_lent_by`]) and
+//! an establishment's compatibility with the live grants find the grants over their own slots in
+//! O(log n) instead of walking every grant of the object; an admission's pairwise check sorts its
+//! ranges by object and slot instead of comparing every pair of its requests
+//! ([`AuthorityTables::validate_grants`]). The verdicts are what the walks gave: every query
+//! answers the grants the walk's rule (`range_overlaps`, [`AuthorityTables::coverages_overlap`])
+//! admitted. While M4's walks were as long as the family — one grant a member over one Array —,
+//! `family_costs`' `parks` rows cost 80–101 µs a member at 10 000 members against 15–18 at 2 000
+//! (ADR-021's notes of slices P1.1 and P1.2).
+//!
 //! **Suspended or missing authority** (ADR-019 I.1, slice WS-A9.1; §4.11.4, §4.15.6): a refusal
 //! is [`Suspended`](crate::AccessFault::Suspended) — the interpreter signals `AccessSuspended`,
 //! the refinement of `OwnershipError` that every handler of `OwnershipError` receives
@@ -88,9 +105,12 @@
 //! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
 
 mod access_queues;
+pub(crate) mod range_index;
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::hash::BuildHasherDefault;
+use std::ops::ControlFlow;
 
 use mt_core::{AccessWaitIdx, AttemptId, ErrorCategory, LeaseIdx, Oop, Pid, ScopeIdx};
 use mt_ledger::{GrantClass, LeaseKind};
@@ -99,10 +119,12 @@ pub use access_queues::{
     AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingRegrant,
     PendingWaiter, Released, RetryWaiters, mark_pending_external,
 };
+use range_index::{RangeIndex, RangeNode};
 
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
-    AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
+    AuthorityTables, Domain, FootprintId, FootprintKind, IdHasher, Principal, RegionId,
+    SubdivisionId,
 };
 use crate::tm::{Decided, Decider};
 
@@ -183,6 +205,18 @@ impl Coverage {
         match self {
             Coverage::Range { .. } => true,
             Coverage::Union(parts) => parts.iter().any(Coverage::has_ranges),
+            _ => false,
+        }
+    }
+
+    /// Whether every part of the coverage is a range — a range, or a non-empty union of ranges
+    /// only (ADR-022 J row 4): a grant of such a coverage is in no region's list and is found
+    /// through the range index alone; any other part (a subtree, fresh storage, a storage's cells)
+    /// keeps the grant in its region's list, its range parts indexed besides.
+    pub(crate) fn only_ranges(&self) -> bool {
+        match self {
+            Coverage::Range { .. } => true,
+            Coverage::Union(parts) => !parts.is_empty() && parts.iter().all(Coverage::only_ranges),
             _ => false,
         }
     }
@@ -412,6 +446,90 @@ struct Met {
     pending: Option<(usize, PendingKey)>,
 }
 
+/// Plans of at most this many requests are checked pair by pair, as every plan was before
+/// ADR-022 J row 4; above it the sweep of [`AuthorityTables::validate_grants`] sorts their ranges.
+const PAIRWISE_DIRECT: usize = 16;
+
+/// Whether two requests of a plan clash where they overlap (§4.16.3): one of them lends
+/// exclusively.
+fn clash(a: &GrantRequest, b: &GrantRequest) -> bool {
+    a.kind != LeaseKind::ReadOnly || b.kind != LeaseKind::ReadOnly
+}
+
+/// One range of positive length of a plan's request, as the pairwise check sweeps it.
+#[derive(Clone, Copy, Debug)]
+struct PlanRange {
+    /// The object.
+    target: Oop,
+    /// The first slot.
+    first: u32,
+    /// One past the last slot.
+    end: u64,
+    /// The request's position in the plan.
+    request: u32,
+    /// Whether the request lends exclusively.
+    exclusive: bool,
+}
+
+/// The room of a large plan's pairwise check (ADR-022 J row 4): its ranges, and per object swept
+/// the ranges entered that may still meet a later one, every one and the exclusive ones, each a
+/// min-heap of `(request, end)` by request; and the plan's holders, sorted to count each one's
+/// grants ([`GrantTable::reserve_holders`]). [`AuthorityTables::reserve_grants`] secures it in
+/// the table for [`AuthorityTables::install_grants`], whose check then allocates nothing (B.3
+/// step 4); [`AuthorityTables::validate_grants`] fills a fresh one under the read lock.
+#[derive(Debug, Default)]
+pub(crate) struct PlanScratch {
+    ranges: Vec<PlanRange>,
+    entered: BinaryHeap<Reverse<(u32, u64)>>,
+    exclusive: BinaryHeap<Reverse<(u32, u64)>>,
+    /// A request's own entered ranges, set aside while the earliest other one is found.
+    held: Vec<Reverse<(u32, u64)>>,
+    /// The pids of the grants a plan installs, one per grant, sorted to count them.
+    holders: Vec<u64>,
+}
+
+impl PlanScratch {
+    /// Room for a plan of `ranges` range parts, at most `widest` of them in one request.
+    fn reserve(&mut self, ranges: usize, widest: usize) {
+        self.ranges.clear();
+        self.entered.clear();
+        self.exclusive.clear();
+        self.held.clear();
+        self.ranges.reserve(ranges);
+        self.entered.reserve(ranges);
+        self.exclusive.reserve(ranges);
+        self.held.reserve(widest);
+    }
+}
+
+/// The earliest request, other than `request`, of the ranges in `heap` that end past slot
+/// `first` — those that meet a range starting there, every range in `heap` having started at or
+/// before it. The tops that end at or before `first` leave for good: an object's sweep only moves
+/// to later slots. A request's own ranges are set aside in `held` and pushed back, within the room
+/// they took: allocation-free.
+fn earliest_entered(
+    heap: &mut BinaryHeap<Reverse<(u32, u64)>>,
+    first: u32,
+    request: u32,
+    held: &mut Vec<Reverse<(u32, u64)>>,
+) -> Option<u32> {
+    let mut earliest = None;
+    while let Some(&Reverse((other, end))) = heap.peek() {
+        if end <= u64::from(first) {
+            heap.pop();
+        } else if other == request {
+            held.extend(heap.pop());
+        } else {
+            earliest = Some(other);
+            break;
+        }
+    }
+    for own in held.drain(..) {
+        heap.push(own);
+    }
+    earliest
+}
+
 /// The slow path's admission (ADR-018 B.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -477,19 +595,46 @@ impl Lent {
     /// ADR-020 D.3's order: an ordinary grant first, then another transaction's, then the
     /// family's.
     fn of<'a>(grants: impl Iterator<Item = &'a Grant>, ctx: Option<&AuthorityContext>) -> Lent {
-        let (mut external, mut family) = (None, None);
+        let mut lent = LentBy::default();
         for g in grants {
-            match ctx.map(|ctx| g.locality(ctx.pid, ctx.family)) {
-                Some(Locality::External) => {
-                    external.get_or_insert(g.lease);
-                }
-                Some(Locality::Family) => {
-                    family.get_or_insert(g.lease);
-                }
-                Some(Locality::Ordinary) | None => return Lent::Ordinary,
+            if lent.add(g, ctx).is_break() {
+                return Lent::Ordinary;
             }
         }
-        match (external, family) {
+        lent.lent()
+    }
+}
+
+/// [`Lent`]'s classification accumulated grant by grant, so that a region's list and the range
+/// index (ADR-022 J row 4) feed one verdict without collecting the grants.
+#[derive(Default)]
+struct LentBy {
+    /// The first transaction-local grant of another transaction met.
+    external: Option<LeaseIdx>,
+    /// The first transaction-local grant of the context's own transaction met.
+    family: Option<LeaseIdx>,
+}
+
+impl LentBy {
+    /// Adds a grant that lends the storage: breaks at an ordinary one — or any one for a check
+    /// without a context —, which decides [`Lent::Ordinary`] whatever else lends it.
+    fn add(&mut self, g: &Grant, ctx: Option<&AuthorityContext>) -> ControlFlow<()> {
+        match ctx.map(|ctx| g.locality(ctx.pid, ctx.family)) {
+            Some(Locality::External) => {
+                self.external.get_or_insert(g.lease);
+            }
+            Some(Locality::Family) => {
+                self.family.get_or_insert(g.lease);
+            }
+            Some(Locality::Ordinary) | None => return ControlFlow::Break(()),
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// The verdict once every lender was added and none was ordinary: another transaction's
+    /// first, then the family's.
+    fn lent(self) -> Lent {
+        match (self.external, self.family) {
             (Some(lease), _) => Lent::Local(lease),
             (None, Some(lease)) => Lent::Family(lease),
             (None, None) => Lent::No,
@@ -578,16 +723,29 @@ impl<F: FnOnce() -> Option<SlotProbe>> LazyProbe<F> {
 
 type GrantMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
-/// The grants of the authority tables: by lease, the active ones per region (the "grant tree"
-/// of ADR-002, a short list per region), the range grants per target identity hash (confirmed by
-/// the target the grant holds: a hash alone is not unique) and the grants per holder. Grant
-/// entries hold oops (range targets, shared storages): roots of the tables.
+/// The grants of the authority tables (ADR-018 B.2; ADR-002's "grant tree", as ADR-022 J row 4
+/// amends it): by lease; per region the live grants with a part that is not a range — a short
+/// list per region —; the range part of every live grant in the range index, one tree per target
+/// identity hash ordered by first slot (each part confirmed by the target its grant holds: a
+/// hash alone is not unique); the grants per holder. Grant entries hold oops (range targets,
+/// shared storages): roots of the tables; the index holds none.
 #[derive(Debug, Default)]
 pub(crate) struct GrantTable {
     by_lease: GrantMap<LeaseIdx, Grant>,
+    /// The live grants over each region's storage with a part that is not a range — a subtree,
+    /// fresh storage, a whole region, a union with such a part — by region id: what the slow
+    /// path walks for a subdivision (B.4 steps 2–3). A grant of ranges only is in no list
+    /// ([`Coverage::only_ranges`]; ADR-022 J row 4): a family of range grants over one object
+    /// leaves the list as short as the region's subtree grants.
     by_region: GrantMap<u32, Vec<LeaseIdx>>,
-    /// One entry per range part of a live grant, by the target's identity hash (B.2).
-    ranges: GrantMap<u32, Vec<LeaseIdx>>,
+    /// Every range part of every live grant, a listed grant's included, by its target's identity
+    /// hash and ordered by first slot (B.2, B.4 step 4; ADR-022 J row 4).
+    ranges: RangeIndex,
+    /// How many live grants of ranges only each region has (in no list of `by_region`): whether
+    /// [`AuthorityTables::region_has_grants`] holds, and whether the rare paths that need every
+    /// grant of the region — a subtree request beside lent ranges, the diagnostics, an
+    /// unregistration — walk the grants by lease for them.
+    ranged: GrantMap<u32, u32>,
     /// The live grants of each holder, by pid (`validate_result`'s borrow coverage, B.4).
     by_holder: GrantMap<u64, Vec<LeaseIdx>>,
     /// The live grants over shared storages (B.5): they have no region.
@@ -599,6 +757,10 @@ pub(crate) struct GrantTable {
     /// for a transaction-local exclusion, and an establishment for a transaction-local
     /// conflict, only while one lives, so ordinary execution pays one load per refusal.
     local: usize,
+    /// The room of a large plan's pairwise check at its acceptance
+    /// ([`AuthorityTables::install_grants`]), which [`AuthorityTables::reserve_grants`] secures so
+    /// that the check allocates nothing (B.3 step 4; ADR-022 J row 4).
+    scratch: PlanScratch,
 }
 
 impl GrantTable {
@@ -617,14 +779,116 @@ impl GrantTable {
         self.by_lease.get_mut(&lease)
     }
 
-    /// The live grants over `region`'s storage.
-    pub(crate) fn of_region(&self, region: RegionId) -> &[LeaseIdx] {
+    /// The live grants over `region`'s storage with a part that is not a range (ADR-022 J row 4):
+    /// every grant that covers a subdivision — a whole region's included —, a union's with ranges
+    /// too; a grant of ranges only is found through [`visit_ranges_over`](Self::visit_ranges_over).
+    pub(crate) fn subtrees_of(&self, region: RegionId) -> &[LeaseIdx] {
         self.by_region.get(&region.0).map_or(&[], Vec::as_slice)
     }
 
-    /// The live grants with a range over an object of identity hash `hash`.
-    pub(crate) fn ranges_of(&self, hash: u32) -> &[LeaseIdx] {
-        self.ranges.get(&hash).map_or(&[], Vec::as_slice)
+    /// How many live grants of ranges only `region` has (ADR-022 J row 4).
+    pub(crate) fn ranged_in(&self, region: RegionId) -> u32 {
+        self.ranged.get(&region.0).copied().unwrap_or(0)
+    }
+
+    /// The live grants of ranges only over `region`'s storage, in no order: a walk over every
+    /// grant, for the rare paths that need them all (ADR-022 J row 4).
+    fn ranged_of(&self, region: RegionId) -> impl Iterator<Item = &Grant> {
+        self.by_lease
+            .values()
+            .filter(move |g| g.region == Some(region) && g.coverage.only_ranges())
+    }
+
+    /// Visits the live grants with a range part over `probe`'s object that shares a slot with
+    /// the access — `range_overlaps`' rule: a part of positive length meeting the slots
+    /// `first..first + len`, or for an access that touches the named slots any part over them
+    /// (from `NAMED_SLOTS` on, ADR-018 C.7) —, once per such part, until `f` breaks (ADR-022 J
+    /// row 4; B.4 step 4). The range index finds the parts of the object's identity hash over
+    /// those slots in O(log n + m); each is confirmed against the target its grant holds, since
+    /// two live objects may share a hash.
+    pub(crate) fn visit_ranges_over<'a, B>(
+        &'a self,
+        probe: &SlotProbe,
+        f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        let by_lease: &'a GrantMap<LeaseIdx, Grant> = &self.by_lease;
+        let target = probe.target;
+        let mut each = |node: &RangeNode| match by_lease.get(&node.lease) {
+            Some(g) if part_targets(&g.coverage, node.part, target) => f(g),
+            _ => ControlFlow::Continue(()),
+        };
+        if probe.len > 0 {
+            let first = u64::from(probe.first);
+            self.ranges.visit_overlapping(
+                probe.hash,
+                first,
+                first + u64::from(probe.len),
+                &mut each,
+            )?;
+        }
+        if probe.named {
+            self.ranges
+                .visit_from(probe.hash, crate::fresh::NAMED_SLOTS, &mut each)?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Whether a live grant with a range part over `probe`'s slots ([`visit_ranges_over`]'s)
+    /// satisfies `pred`.
+    ///
+    /// [`visit_ranges_over`]: Self::visit_ranges_over
+    pub(crate) fn any_range_over(
+        &self,
+        probe: &SlotProbe,
+        mut pred: impl FnMut(&Grant) -> bool,
+    ) -> bool {
+        self.visit_ranges_over(probe, &mut |g| {
+            if pred(g) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    }
+
+    /// The first live grant, in the range index's order, with a range part over `probe`'s slots
+    /// ([`visit_ranges_over`]'s) that satisfies `pred`.
+    ///
+    /// [`visit_ranges_over`]: Self::visit_ranges_over
+    pub(crate) fn find_range_over<'a>(
+        &'a self,
+        probe: &SlotProbe,
+        mut pred: impl FnMut(&Grant) -> bool,
+    ) -> Option<&'a Grant> {
+        match self.visit_ranges_over(probe, &mut |g: &'a Grant| {
+            if pred(g) {
+                ControlFlow::Break(g)
+            } else {
+                ControlFlow::Continue(())
+            }
+        }) {
+            ControlFlow::Break(g) => Some(g),
+            ControlFlow::Continue(()) => None,
+        }
+    }
+
+    /// Whether a live grant has a range part of positive length over `target` (identity hash
+    /// `hash`), wherever its slots lie: fresh storage's completion check (ADR-018 C.8; §4.23.7).
+    pub(crate) fn names_object(&self, hash: u32, target: Oop) -> bool {
+        self.ranges
+            .visit_overlapping(
+                hash,
+                0,
+                u64::MAX,
+                &mut |node| match self.by_lease.get(&node.lease) {
+                    Some(g) if part_targets(&g.coverage, node.part, target) => {
+                        ControlFlow::Break(())
+                    }
+                    _ => ControlFlow::Continue(()),
+                },
+            )
+            .is_break()
     }
 
     /// The live grants over shared storages.
@@ -639,17 +903,38 @@ impl GrantTable {
 
     /// Whether no grant lives.
     pub(crate) fn is_empty(&self) -> bool {
-        self.by_lease.is_empty()
+        let empty = self.by_lease.is_empty();
+        debug_assert!(
+            !empty || self.ranges.len() == 0,
+            "every range part the index holds belongs to a live grant"
+        );
+        empty
     }
 
-    /// Secures room for `n` more grants of `holder` over `region` (an allocation lease's grant,
-    /// ADR-018 C.1; WS-A8), so that [`insert`](Self::insert) allocates nothing.
-    pub(crate) fn reserve_entries(&mut self, n: usize, region: Option<RegionId>, holder: Pid) {
+    /// Secures room for `n` more grants over `region` (allocation leases' grants, ADR-018 C.1;
+    /// WS-A8), so that [`insert`](Self::insert) allocates nothing; their holders' lists are
+    /// [`reserve_holders`](Self::reserve_holders)'.
+    pub(crate) fn reserve_entries(&mut self, n: usize, region: Option<RegionId>) {
         self.by_lease.reserve(n);
         if let Some(region) = region {
             self.by_region.entry(region.0).or_default().reserve(n);
         }
-        self.by_holder.entry(holder.0).or_default().reserve(n);
+    }
+
+    /// Secures each holder's list room for the grants about to be installed, `holders` naming
+    /// one pid per grant (a holder as often as it holds): each list by its own count (ADR-022 J
+    /// row 4) — M4 reserved the plan's length in every holder's list, the square of a family's
+    /// size when each member holds one grant. Counts by sorting the pids in the scratch's room,
+    /// so that a second call for the same grants — the acceptance's top-up — allocates nothing.
+    pub(crate) fn reserve_holders(&mut self, holders: impl Iterator<Item = u64>) {
+        let mut pids = std::mem::take(&mut self.scratch.holders);
+        pids.clear();
+        pids.extend(holders);
+        pids.sort_unstable();
+        for run in pids.chunk_by(|a, b| a == b) {
+            self.by_holder.entry(run[0]).or_default().reserve(run.len());
+        }
+        self.scratch.holders = pids;
     }
 
     /// Installs a grant that covers no range (an allocation lease's fresh storage, ADR-018 C.1;
@@ -681,13 +966,46 @@ impl GrantTable {
     }
 }
 
-/// Calls `f` for every range part of `coverage`.
+/// Calls `f` for every range part of `coverage`, in the order the range index numbers a grant's
+/// parts ([`nth_range`]).
 fn for_each_range(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
     match coverage {
         Coverage::Range { .. } => f(coverage),
         Coverage::Union(parts) => parts.iter().for_each(|p| for_each_range(p, f)),
         _ => {}
     }
+}
+
+/// Calls `f` for every part of `coverage` that is not a union.
+fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
+    match coverage {
+        Coverage::Union(parts) => parts.iter().for_each(|p| for_each_part(p, f)),
+        _ => f(coverage),
+    }
+}
+
+/// The range part `n` of `coverage`, counted in [`for_each_range`]'s order: what a node of the
+/// range index names (ADR-022 J row 4).
+fn nth_range(coverage: &Coverage, n: u32) -> Option<&Coverage> {
+    fn walk<'c>(coverage: &'c Coverage, n: &mut u32) -> Option<&'c Coverage> {
+        match coverage {
+            Coverage::Range { .. } if *n == 0 => Some(coverage),
+            Coverage::Range { .. } => {
+                *n -= 1;
+                None
+            }
+            Coverage::Union(parts) => parts.iter().find_map(|p| walk(p, n)),
+            _ => None,
+        }
+    }
+    let mut remaining = n;
+    walk(coverage, &mut remaining)
+}
+
+/// Whether the range part `n` of `coverage` is over `target` (identity-confirmed, B.2): the check
+/// that a node of the range index, found by its target's identity hash, names this object.
+fn part_targets(coverage: &Coverage, n: u32, target: Oop) -> bool {
+    matches!(nth_range(coverage, n), Some(Coverage::Range { target: t, .. }) if *t == target)
 }
 
 /// Whether a range part of `coverage` contains every slot `probe` touches (none of them named).
@@ -919,20 +1237,32 @@ impl AuthorityTables {
         self.grants.has_local() || self.has_local_defaults()
     }
 
-    /// The live grants over `region`'s storage, in installation order up to removals.
+    /// The live grants over `region`'s storage: those of its list — a subtree, fresh storage, a
+    /// union with such a part — in installation order up to removals, then the grants of ranges
+    /// only, which the range index holds (ADR-022 J row 4), by lease. Diagnostics
+    /// (`regionGrants`): with grants of ranges only it walks every grant.
     pub fn grants_of_region(&self, region: RegionId) -> Vec<Grant> {
-        self.grants
-            .of_region(region)
+        let mut grants: Vec<Grant> = self
+            .grants
+            .subtrees_of(region)
             .iter()
             .filter_map(|&l| self.grants.get(l).cloned())
-            .collect()
+            .collect();
+        if self.grants.ranged_in(region) > 0 {
+            let listed = grants.len();
+            grants.extend(self.grants.ranged_of(region).cloned());
+            grants[listed..].sort_unstable_by_key(|g| g.lease);
+        }
+        grants
     }
 
-    /// Whether a live grant names `region`, or a structured child's default allocation lease
-    /// lives with it as its destination (ADR-018 G.3, A9.1: such a region never retires, nor
-    /// becomes a transfer unit).
+    /// Whether a live grant names `region` — one of its list or one of ranges only (ADR-022 J
+    /// row 4) —, or a structured child's default allocation lease lives with it as its
+    /// destination (ADR-018 G.3, A9.1: such a region never retires, nor becomes a transfer unit).
     pub fn region_has_grants(&self, region: RegionId) -> bool {
-        !self.grants.of_region(region).is_empty() || self.default_lease_count(region) > 0
+        !self.grants.subtrees_of(region).is_empty()
+            || self.grants.ranged_in(region) > 0
+            || self.default_lease_count(region) > 0
     }
 
     /// Whether a live grant's footprint is `footprint` or a union containing it (§4.13.5:
@@ -941,15 +1271,31 @@ impl AuthorityTables {
         let Some(record) = self.footprint(footprint) else {
             return false;
         };
-        self.grants.of_region(record.region).iter().any(|&l| {
-            self.grants.get(l).is_some_and(|g| {
-                g.footprint == footprint
-                    || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
-                        crate::tables::FootprintKind::Union(parts) => parts.contains(&footprint),
-                        _ => false,
-                    })
-            })
-        })
+        self.lenders_of(footprint, record.region).next().is_some()
+    }
+
+    /// The live grants of `region` whose footprint is `footprint` or a union containing it: the
+    /// region's list, and while the region has grants of ranges only a walk over every grant for
+    /// them (ADR-022 J row 4; an unregistration and a release are structural operations, not the
+    /// access path).
+    fn lenders_of(&self, footprint: FootprintId, region: RegionId) -> impl Iterator<Item = &Grant> {
+        let names = move |g: &&Grant| {
+            g.footprint == footprint
+                || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
+                    FootprintKind::Union(parts) => parts.contains(&footprint),
+                    _ => false,
+                })
+        };
+        let listed = self
+            .grants
+            .subtrees_of(region)
+            .iter()
+            .filter_map(|&l| self.grants.get(l));
+        let ranged = (self.grants.ranged_in(region) > 0)
+            .then(|| self.grants.ranged_of(region))
+            .into_iter()
+            .flatten();
+        listed.chain(ranged).filter(names)
     }
 
     /// Whether `lease` is `start` or one of its ancestors in the lease tree.
@@ -997,32 +1343,45 @@ impl AuthorityTables {
     /// authority or the plan's own form, `External` for a registration's validity, a live
     /// ordinary grant or another transaction's, a pending count and a default lease's growth,
     /// and a family grant's ([`Grant::family_decider`]: its position, or the parent's).
+    ///
+    /// **The index** (ADR-022 J row 4; slice WS-A12.2): the pairwise check is decided for the
+    /// whole plan at once — the first request that overlaps an earlier one, one of them exclusive
+    /// —, a plan of more than a few requests by sorting its ranges by object and first slot
+    /// instead of comparing every pair of requests; the live grants a request may meet are its
+    /// region's list and those the range index holds over its ranges. The answers are the
+    /// pairwise loop's and the walk's, refusal for refusal.
     pub fn validate_grants(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
     ) -> Decided<Result<(), GrantRefusal>> {
-        match self.validate_plan(issuer, requests) {
+        match self.validate_plan(issuer, requests, &mut PlanScratch::default()) {
             Ok(()) => Decided::new(Ok(()), Decider::Own),
             Err((refusal, decider)) => Decided::new(Err(refusal), decider),
         }
     }
 
-    /// The verdict of [`validate_grants`](Self::validate_grants) with the decider of a refusal.
+    /// The verdict of [`validate_grants`](Self::validate_grants) with the decider of a refusal;
+    /// `scratch` is the room of a large plan's pairwise check (a fresh one, or the table's that
+    /// [`reserve_grants`](Self::reserve_grants) secured for the acceptance).
     fn validate_plan(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
+        scratch: &mut PlanScratch,
     ) -> Result<(), (GrantRefusal, Decider)> {
         let principal = Principal::of(issuer);
         let mut met = Met::default();
-        for i in 0..requests.len() {
+        // §4.16.3's pairwise restrictions for the whole plan: the first request that overlaps an
+        // earlier one, one of the two exclusive — where the loop below would meet it.
+        let overlapping = self.first_plan_overlap(requests, scratch);
+        for (i, request) in requests.iter_mut().enumerate() {
             // A dead temporary descriptor is `InvalidFootprint` before the issuer's authority
             // (§4.23.6–4.23.7; WS-A8, slice A8.5): its death is fixed at its lease's return.
-            self.temporary_alive_for(&requests[i], i)
+            self.temporary_alive_for(request, i)
                 .map_err(|refusal| (refusal, Decider::External))?;
             let parent = self
-                .issuer_authority(issuer, principal, &requests[i], i)
+                .issuer_authority(issuer, principal, request, i)
                 .map_err(|refusal| {
                     let decider = match refusal.category {
                         ErrorCategory::BorrowConflict => Decider::External,
@@ -1030,23 +1389,19 @@ impl AuthorityTables {
                     };
                     (refusal, decider)
                 })?;
-            requests[i].parent = parent;
-            let request = &requests[i];
+            request.parent = parent;
+            let request = &*request;
             self.footprint_valid_for(request, i)
                 .map_err(|refusal| (refusal, Decider::External))?;
-            for earlier in &requests[..i] {
-                if self.coverages_overlap(&earlier.coverage, &request.coverage)
-                    && (earlier.kind != LeaseKind::ReadOnly || request.kind != LeaseKind::ReadOnly)
-                {
-                    return Err((
-                        GrantRefusal::new(
-                            ErrorCategory::InvalidFootprint,
-                            i,
-                            "the plan's footprints overlap and one of them is lent exclusively",
-                        ),
-                        Decider::Own,
-                    ));
-                }
+            if overlapping == Some(i) {
+                return Err((
+                    GrantRefusal::new(
+                        ErrorCategory::InvalidFootprint,
+                        i,
+                        "the plan's footprints overlap and one of them is lent exclusively",
+                    ),
+                    Decider::Own,
+                ));
             }
             self.compatible_with_live(issuer, request, i, &mut met)?;
         }
@@ -1067,6 +1422,129 @@ impl AuthorityTables {
             ));
         }
         Ok(())
+    }
+
+    /// The first request of `requests` whose coverage overlaps an earlier request's, one of the
+    /// two lent exclusively (§4.16.3, §4.13.4: `InvalidFootprint` there): the request at which
+    /// M4's loop over every earlier request refuses. A plan of at most [`PAIRWISE_DIRECT`]
+    /// requests is checked so, pair by pair; a larger one by [`first_overlap_swept`]
+    /// (ADR-022 J row 4), which answers the same request.
+    ///
+    /// [`first_overlap_swept`]: Self::first_overlap_swept
+    fn first_plan_overlap(
+        &self,
+        requests: &[GrantRequest],
+        scratch: &mut PlanScratch,
+    ) -> Option<usize> {
+        if requests.len() <= PAIRWISE_DIRECT {
+            return (0..requests.len()).find(|&i| {
+                requests[..i].iter().any(|earlier| {
+                    clash(earlier, &requests[i])
+                        && self.coverages_overlap(&earlier.coverage, &requests[i].coverage)
+                })
+            });
+        }
+        self.first_overlap_swept(requests, scratch)
+    }
+
+    /// [`first_plan_overlap`](Self::first_plan_overlap) for a plan of any size (ADR-022 J row 4):
+    /// the least `i` over every pair of requests `j < i` that overlap and clash. Two ranges overlap
+    /// only over one object, so the plan's ranges of positive length are sorted by object and first
+    /// slot and swept per object: a range meets exactly the ranges entered before it that end past
+    /// its first slot, and the earliest of them by request — of every one entered for an exclusive
+    /// range, of the exclusive ones for a read-only range — gives its pair's later request; the
+    /// entered ranges are kept in min-heaps by request whose passed tops leave for good, the first
+    /// slot growing along an object's sweep. Every pair with a part that is not a range — a
+    /// subtree, fresh storage, a storage's cells — is then compared by
+    /// [`coverages_overlap`](Self::coverages_overlap) as before, for the pairs that could still
+    /// answer an earlier request. O(r log r) for r ranges; allocation-free in `scratch` once
+    /// [`reserve_grants`](Self::reserve_grants) secured it for the plan.
+    fn first_overlap_swept(
+        &self,
+        requests: &[GrantRequest],
+        scratch: &mut PlanScratch,
+    ) -> Option<usize> {
+        let mut first: Option<usize> = None;
+        let PlanScratch {
+            ranges,
+            entered,
+            exclusive,
+            held,
+            ..
+        } = scratch;
+        ranges.clear();
+        for (i, request) in requests.iter().enumerate() {
+            let lent_exclusively = request.kind != LeaseKind::ReadOnly;
+            for_each_range(&request.coverage, &mut |part| {
+                if let Coverage::Range {
+                    target, first, len, ..
+                } = *part
+                    && len > 0
+                {
+                    ranges.push(PlanRange {
+                        target,
+                        first,
+                        end: u64::from(first) + u64::from(len),
+                        request: i as u32,
+                        exclusive: lent_exclusively,
+                    });
+                }
+            });
+        }
+        ranges.sort_unstable_by_key(|r| (r.target, r.first));
+        let mut start = 0;
+        while start < ranges.len() {
+            let object = ranges[start].target;
+            let end = start
+                + ranges[start..]
+                    .iter()
+                    .take_while(|r| r.target == object)
+                    .count();
+            entered.clear();
+            exclusive.clear();
+            for r in &ranges[start..end] {
+                let clashing = if r.exclusive {
+                    &mut *entered
+                } else {
+                    &mut *exclusive
+                };
+                if let Some(earliest) = earliest_entered(clashing, r.first, r.request, held) {
+                    let later = r.request.max(earliest) as usize;
+                    if first.is_none_or(|f| later < f) {
+                        first = Some(later);
+                    }
+                }
+                entered.push(Reverse((r.request, r.end)));
+                if r.exclusive {
+                    exclusive.push(Reverse((r.request, r.end)));
+                }
+            }
+            start = end;
+        }
+        // The pairs with a part that is not a range, those that could still answer an earlier
+        // request than the ranges' did.
+        for (i, request) in requests.iter().enumerate() {
+            if first.is_some_and(|f| i >= f) {
+                break;
+            }
+            for_each_part(&request.coverage, &mut |part| {
+                if matches!(part, Coverage::Range { .. }) {
+                    return;
+                }
+                for (j, other) in requests.iter().enumerate() {
+                    if first.is_some_and(|f| i.max(j) >= f) {
+                        break;
+                    }
+                    if j != i
+                        && clash(request, other)
+                        && self.coverages_overlap(part, &other.coverage)
+                    {
+                        first = Some(i.max(j));
+                    }
+                }
+            });
+        }
+        first
     }
 
     /// The issuer's authority over request `i` (B.3 step 1): `Ok(None)` for the owner, the
@@ -1217,34 +1695,28 @@ impl AuthorityTables {
                 Decider::External,
             ));
         }
-        let live = match request.region {
-            Some(region) => self.grants.of_region(region),
-            None => self.grants.of_shared(),
-        };
         // The establishing transaction (ADR-020 I.1): the request's for a transaction-local
         // request, the issuer's otherwise.
         let family = request.class.age().or(issuer.family);
-        for &lease in live {
-            let Some(g) = self.grants.get(lease) else {
-                continue;
-            };
-            if !self.coverages_overlap(&g.coverage, &request.coverage)
-                || self.is_lease_ancestor(lease, request.parent)
+        // Every live grant that overlaps the request, at least once (ADR-022 J row 4: a grant met
+        // twice changes nothing, the first conflict of each kind kept).
+        let met_live = self.visit_overlapping_live(request.region, &request.coverage, &mut |g| {
+            if self.is_lease_ancestor(g.lease, request.parent)
                 || (g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly)
             {
-                continue;
+                return ControlFlow::Continue(());
             }
             match g.locality(request.holder.0, family) {
                 // §4.16.6: another transaction's exclusion is coordinated with, never a conflict.
                 Locality::External => {
-                    met.external.get_or_insert((i, lease));
+                    met.external.get_or_insert((i, g.lease));
                 }
                 // ADR-020 I.1: within the transaction the accepted plan rules.
                 Locality::Family => {
                     met.family.get_or_insert((i, g.family_decider()));
                 }
                 Locality::Ordinary => {
-                    return Err((
+                    return ControlFlow::Break((
                         GrantRefusal::new(
                             ErrorCategory::BorrowConflict,
                             i,
@@ -1254,6 +1726,10 @@ impl AuthorityTables {
                     ));
                 }
             }
+            ControlFlow::Continue(())
+        });
+        if let ControlFlow::Break(refusal) = met_live {
+            return Err(refusal);
         }
         // Fairness (ADR-020 I.5): a count outlives the grant its waiters waited for, so a
         // transaction-local request meets it whether or not a grant still covers the footprint.
@@ -1264,6 +1740,67 @@ impl AuthorityTables {
             met.pending = Some((i, key));
         }
         Ok(())
+    }
+
+    /// Visits every live grant whose coverage overlaps `coverage` (§4.13.4) — `region`'s, or the
+    /// shared storages' for `None` —, at least once each, until `f` breaks (ADR-022 J row 4): the
+    /// region's list by the overlap rule; the grants over the coverage's ranges through the range
+    /// index, the parts of positive length meeting them; and for a coverage with a part that is
+    /// not a range, while the region has grants of ranges only, those by the rule too — a walk
+    /// over every grant, for a subtree lent beside lent ranges, which the access path never takes.
+    fn visit_overlapping_live<'a, B>(
+        &'a self,
+        region: Option<RegionId>,
+        coverage: &Coverage,
+        f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        let Some(region) = region else {
+            for &lease in self.grants.of_shared() {
+                if let Some(g) = self.grants.get(lease)
+                    && self.coverages_overlap(&g.coverage, coverage)
+                {
+                    f(g)?;
+                }
+            }
+            return ControlFlow::Continue(());
+        };
+        for &lease in self.grants.subtrees_of(region) {
+            if let Some(g) = self.grants.get(lease)
+                && self.coverages_overlap(&g.coverage, coverage)
+            {
+                f(g)?;
+            }
+        }
+        let mut ranges = ControlFlow::Continue(());
+        for_each_range(coverage, &mut |part| {
+            if ranges.is_continue()
+                && let Coverage::Range {
+                    target,
+                    hash,
+                    first,
+                    len,
+                    ..
+                } = *part
+            {
+                let probe = SlotProbe {
+                    target,
+                    hash,
+                    first,
+                    len,
+                    named: false,
+                };
+                ranges = self.grants.visit_ranges_over(&probe, &mut *f);
+            }
+        });
+        ranges?;
+        if !coverage.only_ranges() && self.grants.ranged_in(region) > 0 {
+            for g in self.grants.ranged_of(region) {
+                if self.coverages_overlap(&g.coverage, coverage) {
+                    f(g)?;
+                }
+            }
+        }
+        ControlFlow::Continue(())
     }
 
     /// Records the position `position` of the operation `scope` as what the transaction-local
@@ -1283,32 +1820,42 @@ impl AuthorityTables {
     }
 
     /// Step 2 of B.3 for the table: secures the capacity `requests` will take, so that
-    /// [`install_grants`](Self::install_grants) allocates nothing.
+    /// [`install_grants`](Self::install_grants) allocates nothing — the region's list or count,
+    /// each holder's list by the grants it takes, a tree of the range index per target hash and a
+    /// node per range part (ADR-022 J row 4), and the room of the plan's pairwise check.
     pub fn reserve_grants(&mut self, requests: &[GrantRequest]) {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
         self.grants.shared.reserve(n);
-        // The per-region, per-holder and per-target lists are created here, so acceptance only
-        // pushes onto lists whose capacity this secured.
+        let (mut parts, mut widest) = (0, 0);
+        // The per-region lists, the per-region counts and the range index's trees are created
+        // here, so acceptance only pushes onto lists whose capacity this secured.
         for request in requests {
             if let Some(region) = request.region {
-                self.grants
-                    .by_region
-                    .entry(region.0)
-                    .or_default()
-                    .reserve(n);
+                if request.coverage.only_ranges() {
+                    self.grants.ranged.entry(region.0).or_insert(0);
+                } else {
+                    self.grants
+                        .by_region
+                        .entry(region.0)
+                        .or_default()
+                        .reserve(n);
+                }
             }
-            self.grants
-                .by_holder
-                .entry(request.holder.0)
-                .or_default()
-                .reserve(n);
+            let mut own = 0;
             for_each_range(&request.coverage, &mut |part| {
                 if let Coverage::Range { hash, .. } = part {
-                    self.grants.ranges.entry(*hash).or_default().reserve(n * 4);
+                    self.grants.ranges.reserve_tree(*hash);
+                    own += 1;
                 }
             });
+            parts += own;
+            widest = widest.max(own);
         }
+        self.grants
+            .reserve_holders(requests.iter().map(|r| r.holder.0));
+        self.grants.ranges.reserve(parts);
+        self.grants.scratch.reserve(parts, widest);
     }
 
     /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
@@ -1328,7 +1875,11 @@ impl AuthorityTables {
             leases.len(),
             "one pre-assigned lease index per request"
         );
-        self.validate_grants(issuer, requests).verdict?;
+        // The validation once more, a large plan's pairwise check in the room step 2 reserved.
+        let mut scratch = std::mem::take(&mut self.grants.scratch);
+        let validated = self.validate_plan(issuer, requests, &mut scratch);
+        self.grants.scratch = scratch;
+        validated.map_err(|(refusal, _)| refusal)?;
         // Nothing grows when step 2 reserved for these requests; an acceptance over the same
         // region that ran in between may have taken that capacity, which this tops up.
         self.reserve_grants(requests);
@@ -1350,7 +1901,11 @@ impl AuthorityTables {
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
                 self.grants.local += 1;
             }
+            // A grant of ranges only is in no region's list (ADR-022 J row 4): counted.
             match request.region {
+                Some(region) if request.coverage.only_ranges() => {
+                    *self.grants.ranged.entry(region.0).or_insert(0) += 1;
+                }
                 Some(region) => self
                     .grants
                     .by_region
@@ -1364,11 +1919,21 @@ impl AuthorityTables {
                 .entry(request.holder.0)
                 .or_default()
                 .push(lease);
-            // A range takes its object's subdivision off the cached path (B.4 step 4).
+            // A range takes its object's subdivision off the cached path (B.4 step 4), and every
+            // range part enters the range index, numbered in `for_each_range`'s order.
+            let mut part_no = 0;
             for_each_range(&request.coverage, &mut |part| {
-                if let Coverage::Range { hash, sub, .. } = part {
-                    self.grants.ranges.entry(*hash).or_default().push(lease);
-                    if let Some(s) = self.subdivision_entry(*sub) {
+                if let Coverage::Range {
+                    hash,
+                    first,
+                    len,
+                    sub,
+                    ..
+                } = *part
+                {
+                    self.grants.ranges.insert(hash, first, len, lease, part_no);
+                    part_no += 1;
+                    if let Some(s) = self.subdivision_entry(sub) {
                         s.range_grants += 1;
                     }
                 }
@@ -1382,13 +1947,20 @@ impl AuthorityTables {
     /// became `Returning`) and answers it. Allocates nothing; it restores authority only, so no
     /// verdict anyone cached becomes wrong and no quiescence is needed — a returning holder
     /// flushes its own caches. A subdivision whose last range grant goes returns to the cached
-    /// path.
+    /// path. A grant of ranges only leaves the range index alone, in O(log n) a part (ADR-022 J
+    /// row 4), where M4 searched the object's list of range grants and its region's list.
     pub fn remove_grant(&mut self, lease: LeaseIdx) -> Option<Grant> {
         let grant = self.grants.by_lease.remove(&lease)?;
         if matches!(grant.class, GrantClass::TransactionLocal(_)) {
             self.grants.local = self.grants.local.saturating_sub(1);
         }
         if let Some(region) = grant.region
+            && grant.coverage.only_ranges()
+        {
+            if let Some(count) = self.grants.ranged.get_mut(&region.0) {
+                *count = count.saturating_sub(1);
+            }
+        } else if let Some(region) = grant.region
             && let Some(list) = self.grants.by_region.get_mut(&region.0)
             && let Some(at) = list.iter().position(|&l| l == lease)
         {
@@ -1403,20 +1975,27 @@ impl AuthorityTables {
             && let Some(at) = list.iter().position(|&l| l == lease)
         {
             list.swap_remove(at);
+            // A holder without grants leaves the map (ADR-022 J row 4): a member's pid is used
+            // once, and M4 kept every holder's list — a family's worth of room each — for the
+            // session. Freeing allocates nothing.
+            if list.is_empty() {
+                self.grants.by_holder.remove(&grant.holder.0);
+            }
         }
         if grant.span > 1
             && let Some(at) = self.grants.blocks.iter().position(|&l| l == lease)
         {
             self.grants.blocks.swap_remove(at);
         }
+        let mut part_no = 0;
         for_each_range(&grant.coverage, &mut |part| {
-            if let Coverage::Range { hash, sub, .. } = part {
-                if let Some(list) = self.grants.ranges.get_mut(hash)
-                    && let Some(at) = list.iter().position(|&l| l == lease)
-                {
-                    list.swap_remove(at);
-                }
-                if let Some(s) = self.subdivision_entry(*sub) {
+            if let Coverage::Range {
+                hash, first, sub, ..
+            } = *part
+            {
+                self.grants.ranges.remove(hash, first, lease, part_no);
+                part_no += 1;
+                if let Some(s) = self.subdivision_entry(sub) {
                     s.range_grants = s.range_grants.saturating_sub(1);
                 }
             }
@@ -1769,6 +2348,10 @@ impl AuthorityTables {
     /// is another transaction's, which the operation waits for; [`Lent::Family`] when only grants
     /// of the execution's own transaction do (`OwnershipError`); [`Lent::No`] otherwise. With
     /// `ctx` `None` every grant counts as ordinary.
+    ///
+    /// The lenders are the region's listed grants that cover the subdivision and the grants with
+    /// a range part over the object, which the range index finds by its identity hash (ADR-022 J
+    /// row 4), confirmed against the target.
     pub fn storage_lent_by(
         &self,
         tag: mt_core::Tag,
@@ -1790,21 +2373,23 @@ impl AuthorityTables {
             len: u32::MAX,
             named: false,
         };
-        let covering = self
+        let mut lent = LentBy::default();
+        for &lease in self.grants.subtrees_of(region) {
+            if let Some(g) = self.grants.get(lease)
+                && self.covers_sub(&g.coverage, sub)
+                && lent.add(g, ctx).is_break()
+            {
+                return Lent::Ordinary;
+            }
+        }
+        if self
             .grants
-            .of_region(region)
-            .iter()
-            .filter(|&&l| {
-                self.grants
-                    .get(l)
-                    .is_some_and(|g| self.covers_sub(&g.coverage, sub))
-            })
-            .chain(self.grants.ranges_of(hash).iter().filter(|&&l| {
-                self.grants
-                    .get(l)
-                    .is_some_and(|g| range_overlaps(&g.coverage, &probe))
-            }));
-        Lent::of(covering.filter_map(|&l| self.grants.get(l)), ctx)
+            .visit_ranges_over(&probe, &mut |g| lent.add(g, ctx))
+            .is_break()
+        {
+            return Lent::Ordinary;
+        }
+        lent.lent()
     }
 
     /// Who lends footprint `footprint` (ADR-018 C.8, §4.13.5; ADR-019 F.3): the grants whose
@@ -1818,22 +2403,7 @@ impl AuthorityTables {
         let Some(record) = self.footprint(footprint) else {
             return Lent::No;
         };
-        let lending = self
-            .grants
-            .of_region(record.region)
-            .iter()
-            .filter_map(|&l| {
-                self.grants.get(l).filter(|g| {
-                    g.footprint == footprint
-                        || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
-                            crate::tables::FootprintKind::Union(parts) => {
-                                parts.contains(&footprint)
-                            }
-                            _ => false,
-                        })
-                })
-            });
-        Lent::of(lending, ctx)
+        Lent::of(self.lenders_of(footprint, record.region), ctx)
     }
 
     /// The slow path of the barrier with grants (ADR-018 B.4 steps 1 and 3; ADR-002 (a)–(c)):
@@ -2005,7 +2575,8 @@ impl AuthorityTables {
     /// ([`Locality::External`]) or the context's own transaction's ([`Locality::Family`]) — over
     /// the accessed storage that excludes the access (ADR-019 F.3; ADR-020 I.1): the grant the
     /// access coordinates with, or whose exclusion decides its `OwnershipError`. Called for
-    /// refusals only, so it may walk.
+    /// refusals only: the region's listed grants over the subdivision, then the grants over the
+    /// slots touched through the range index (ADR-022 J row 4), never a walk over the family's.
     fn local_exclusion<F: FnOnce() -> Option<SlotProbe>>(
         &self,
         ctx: &AuthorityContext,
@@ -2017,21 +2588,25 @@ impl AuthorityTables {
         let region = self.subdivision(tag)?.region;
         let sub = SubdivisionId(tag.0);
         let probed = probe.get();
-        let excluding = |g: &&Grant| {
-            g.locality(ctx.pid, ctx.family) == locality
-                && suspends(g, ctx.pid, op)
-                && (self.covers_sub(&g.coverage, sub)
-                    || probed.is_some_and(|p| range_overlaps(&g.coverage, &p)))
-        };
+        let excluding =
+            |g: &Grant| g.locality(ctx.pid, ctx.family) == locality && suspends(g, ctx.pid, op);
         self.grants
-            .of_region(region)
+            .subtrees_of(region)
             .iter()
             .filter_map(|&l| self.grants.get(l))
-            .find(excluding)
+            .find(|g| {
+                excluding(g)
+                    && (self.covers_sub(&g.coverage, sub)
+                        || probed.is_some_and(|p| range_overlaps(&g.coverage, &p)))
+            })
+            .or_else(|| probed.and_then(|p| self.grants.find_range_over(&p, excluding)))
     }
 
     /// The decision of [`verdict_at`](Self::verdict_at) before a refusal is classified, over the
-    /// live grants `consulted` names (ADR-019 F.3).
+    /// live grants `consulted` names (ADR-019 F.3). For a subdivision with live range grants the
+    /// grants over the slots touched — sub-leases of the context's range lease, suspending ranges
+    /// — come from the range index (ADR-022 J row 4): O(log n) in the object's range grants where
+    /// M4 walked them all, twice.
     fn decide<F: FnOnce() -> Option<SlotProbe>>(
         &self,
         ctx: &AuthorityContext,
@@ -2066,12 +2641,8 @@ impl AuthorityTables {
             {
                 continue;
             }
-            let lent_on = self.grants.ranges_of(probe.hash).iter().any(|&l| {
-                self.grants.get(l).is_some_and(|h| {
-                    h.parent == Some(lease)
-                        && range_overlaps(&h.coverage, &probe)
-                        && consulted.suspends(h, ctx, op)
-                })
+            let lent_on = self.grants.any_range_over(&probe, |h| {
+                h.parent == Some(lease) && consulted.suspends(h, ctx, op)
             });
             if !lent_on && let Some(domain) = domain {
                 return Ok(if shared {
@@ -2083,11 +2654,9 @@ impl AuthorityTables {
         }
         // The subdivision's verdict, unless a range over a slot touched suspends the context.
         let verdict = self.subtree_verdict(ctx, tag, op, consulted)?;
-        let suspended = self.grants.ranges_of(probe.hash).iter().any(|&l| {
-            self.grants.get(l).is_some_and(|g| {
-                range_overlaps(&g.coverage, &probe) && consulted.suspends(g, ctx, op)
-            })
-        });
+        let suspended = self
+            .grants
+            .any_range_over(&probe, |g| consulted.suspends(g, ctx, op));
         if suspended {
             return Err(Ownership);
         }
@@ -2133,10 +2702,12 @@ impl AuthorityTables {
         if let Some(verdict) = self.fresh_verdict(ctx, sub_id, region.domain, consulted) {
             return verdict;
         }
+        // The region's listed grants: a grant of ranges only covers no subdivision, so it can
+        // neither suspend the owner nor a lease here (ADR-022 J row 4).
         let grants: &[LeaseIdx] = if self.grants.is_empty() {
             &[]
         } else {
-            self.grants.of_region(region_id)
+            self.grants.subtrees_of(region_id)
         };
         // Ownership (§4.2; turn authority §14.1, ADR-017 A.3), suspended by a covering grant.
         if Principal::of(ctx).holds(region.domain) {
@@ -2201,10 +2772,11 @@ impl AuthorityTables {
         op: Access,
         consulted: Consulted,
     ) -> Result<Verdict, crate::AccessFault> {
+        // The region's listed grants, the only ones that cover a subdivision (ADR-022 J row 4).
         let grants: &[LeaseIdx] = if self.grants.is_empty() {
             &[]
         } else {
-            self.grants.of_region(region)
+            self.grants.subtrees_of(region)
         };
         let covering = || {
             grants
@@ -4404,5 +4976,479 @@ mod tests {
             w.t.verdict(&stranger, tag(w.b.0), Access::Read),
             Err(crate::AccessFault::Coordinate(local_lease[0]))
         );
+    }
+
+    /// A deterministic generator for the plan tests (xorshift64*; std only, ADR-007).
+    struct Draws(u64);
+
+    impl Draws {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n
+        }
+    }
+
+    /// M4's pairwise check: the first request that overlaps an earlier one, one of them lent
+    /// exclusively.
+    fn pairwise_loop(t: &AuthorityTables, plan: &[GrantRequest]) -> Option<usize> {
+        (0..plan.len()).find(|&i| {
+            plan[..i]
+                .iter()
+                .any(|e| clash(e, &plan[i]) && t.coverages_overlap(&e.coverage, &plan[i].coverage))
+        })
+    }
+
+    #[test]
+    fn the_sweep_finds_the_request_the_pairwise_loop_refuses() {
+        // ADR-022 J row 4 (§4.16.3, §4.13.4): over random plans of 17 to 64 requests — ranges of
+        // two objects that share an identity hash and of a third, zero-length ranges, unions of
+        // ranges, subtrees and unions of a range and a subtree, read-only and exclusive — the
+        // sweep answers the request M4's loop over every earlier request refuses, or none.
+        let w = world();
+        let objects = [
+            (Oop::small_integer(11).unwrap(), 5),
+            (Oop::small_integer(12).unwrap(), 5),
+            (Oop::small_integer(13).unwrap(), 6),
+        ];
+        let subs = [w.root, w.a.0, w.a1.0, w.b.0];
+        let range = |d: &mut Draws, at: u64, jitter: u64| {
+            let (target, hash) = objects[d.below(3) as usize];
+            Coverage::Range {
+                target,
+                hash,
+                first: (at + d.below(jitter)) as u32,
+                len: d.below(3) as u32,
+                layout: 0,
+                sub: subs[d.below(4) as usize],
+            }
+        };
+        let mut draws = Draws(0x0DDB_A115_EED5);
+        let (mut refused, mut accepted) = (0, 0);
+        for plan_no in 0..600 {
+            let n = 17 + draws.below(48) as usize;
+            // How far apart and how scattered the ranges are, whether subtrees are drawn at all,
+            // and how many requests are read-only: plans refused anywhere, and accepted ones.
+            let spread = 1 + draws.below(6);
+            let jitter = 1 + draws.below(3);
+            let subtrees = draws.below(3) == 0;
+            let read_only = draws.below(11);
+            let plan: Vec<GrantRequest> = (0..n)
+                .map(|i| {
+                    let at = i as u64 * spread;
+                    let coverage = match draws.below(if subtrees { 50 } else { 47 }) {
+                        0..40 => range(&mut draws, at, jitter),
+                        40..44 => Coverage::Union(vec![
+                            range(&mut draws, at, jitter),
+                            range(&mut draws, at, jitter),
+                        ]),
+                        44..47 => Coverage::Union(vec![]),
+                        47 | 48 => Coverage::Subtree(subs[draws.below(4) as usize]),
+                        _ => Coverage::Union(vec![
+                            range(&mut draws, at, jitter),
+                            Coverage::Subtree(subs[draws.below(4) as usize]),
+                        ]),
+                    };
+                    let kind = if draws.below(10) < read_only {
+                        LeaseKind::ReadOnly
+                    } else {
+                        LeaseKind::Exclusive
+                    };
+                    GrantRequest {
+                        coverage,
+                        ..request(&w, kind, w.a, 100 + i as u64)
+                    }
+                })
+                .collect();
+            let expected = pairwise_loop(&w.t, &plan);
+            assert_eq!(
+                w.t.first_overlap_swept(&plan, &mut PlanScratch::default()),
+                expected,
+                "plan {plan_no}: {plan:?}"
+            );
+            assert_eq!(
+                w.t.first_plan_overlap(&plan, &mut PlanScratch::default()),
+                expected
+            );
+            if expected.is_some() {
+                refused += 1;
+            } else {
+                accepted += 1;
+            }
+        }
+        assert!(
+            refused > 60 && accepted > 60,
+            "both answers drawn: {refused} refused, {accepted} accepted"
+        );
+    }
+
+    #[test]
+    fn a_large_plan_is_refused_where_the_pairwise_loop_refuses_it() {
+        // §4.16.3 through `validate_grants` (B.3 step 1) for plans above the direct check's
+        // length (ADR-022 J row 4): 40 disjoint ranges of one object pass; a range that meets an
+        // earlier one is refused at its own position; a subtree over the ranges' subdivision is
+        // refused at its position, once an earlier range lies inside it; read-only overlaps pass.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let footprints: Vec<FootprintId> = (0..40)
+            .map(|j| w.t.register_range(1, w.region, hash, 80, 2 * j, 1).unwrap())
+            .collect();
+        let ranges = |kind| -> Vec<GrantRequest> {
+            footprints
+                .iter()
+                .enumerate()
+                .map(|(j, &f)| {
+                    range_request(
+                        &w,
+                        kind,
+                        f,
+                        (array, hash, 2 * j as u32, 1),
+                        w.a1.0,
+                        100 + j as u64,
+                    )
+                })
+                .collect()
+        };
+        let refusal = |w: &World, mut plan: Vec<GrantRequest>| {
+            w.t.validate_grants(&owner, &mut plan)
+                .verdict
+                .map_err(|r| (r.category, r.request))
+        };
+        assert_eq!(refusal(&w, ranges(LeaseKind::Exclusive)), Ok(()));
+        let mut meeting = ranges(LeaseKind::Exclusive);
+        meeting[33].coverage = Coverage::Range {
+            target: array,
+            hash,
+            first: 10,
+            len: 1,
+            layout: 0,
+            sub: w.a1.0,
+        };
+        assert_eq!(
+            refusal(&w, meeting),
+            Err((ErrorCategory::InvalidFootprint, 33)),
+            "slot 10 is request 5's"
+        );
+        let mut beside = ranges(LeaseKind::Exclusive);
+        beside[20] = request(&w, LeaseKind::ReadOnly, w.a, 99);
+        assert_eq!(
+            refusal(&w, beside),
+            Err((ErrorCategory::InvalidFootprint, 20)),
+            "the subregion contains the earlier ranges' subdivision"
+        );
+        let mut readers = ranges(LeaseKind::ReadOnly);
+        readers[20] = request(&w, LeaseKind::ReadOnly, w.a, 99);
+        assert_eq!(refusal(&w, readers), Ok(()), "read-only footprints coexist");
+    }
+
+    #[test]
+    fn a_family_of_range_grants_is_decided_over_its_own_slots() {
+        // ADR-022 J row 4 (`family_costs`' `parks` shape; ADR-020 I.1, D.3; §20.13, §4.16.6): a
+        // shared region's Array whose slots 1..=k are lent one to each member of one
+        // transaction's operation, transaction-local exclusive grants held for the positions.
+        // The plan is validated and accepted allocation-free (above the direct check's length),
+        // no range enters the region's list, and every verdict is the walk's: a member's own slot
+        // admitted by its lease, its neighbours' slots `OwnershipError` decided by their
+        // positions, an external execution coordinating with the slot's grant, an unlent slot
+        // open to everyone. The returns, allocation-free, leave nothing behind.
+        let mut w = shared_world();
+        let manager = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(4_242).unwrap(), 0x77);
+        let k = 2_000u32;
+        let age = 30;
+        let footprints: Vec<FootprintId> = (0..k)
+            .map(|j| {
+                w.t.register_range(1, w.region, hash, k + 1, j + 1, 1)
+                    .unwrap()
+            })
+            .collect();
+        let pid = |j: u32| 1_000 + u64::from(j);
+        let plan: Vec<GrantRequest> = (0..k)
+            .map(|j| GrantRequest {
+                class: GrantClass::TransactionLocal(mt_core::AttemptId(age)),
+                ..range_request(
+                    &w,
+                    LeaseKind::Exclusive,
+                    footprints[j as usize],
+                    (array, hash, j + 1, 1),
+                    w.root,
+                    pid(j),
+                )
+            })
+            .collect();
+        let mut parent = manager.clone();
+        parent.enter_transaction(mt_core::AttemptId(age));
+        assert_eq!(
+            w.t.validate_grants(&parent, &mut plan.clone()).verdict,
+            Ok(())
+        );
+        let leases = w.install(&parent, plan, 0).unwrap();
+        let scope = mt_core::ScopeIdx::new(7, 1);
+        for (j, &l) in leases.iter().enumerate() {
+            assert!(w.t.set_grant_position(l, scope, j as u32));
+        }
+        assert!(w.t.grants.subtrees_of(w.region).is_empty());
+        assert_eq!(w.t.grants.ranged_in(w.region), k);
+        assert!(w.t.region_has_grants(w.region));
+        assert_eq!(w.t.grants_of_region(w.region).len(), k as usize);
+        let tag = w.root.tag();
+        let at = |ctx: &AuthorityContext, slot: u32, op| {
+            w.t.verdict_at(ctx, tag, op, || Some(probe(array, hash, slot, 1)))
+        };
+        use crate::AccessFault::{Coordinate, Ownership};
+        for j in [0, 1, k / 2, k - 2, k - 1] {
+            let me = member(pid(j), &w, &[leases[j as usize]], age);
+            for op in [Access::Read, Access::Write] {
+                assert_eq!(
+                    at(&me, j + 1, op),
+                    Decided::new(Ok(Verdict::Shared { cached: false }), Decider::Own),
+                    "member {j}'s own slot"
+                );
+                if j > 0 {
+                    assert_eq!(
+                        at(&me, j, op),
+                        Decided::new(
+                            Err(Ownership),
+                            Decider::Position {
+                                scope,
+                                position: j - 1
+                            }
+                        ),
+                        "member {j}'s predecessor's slot"
+                    );
+                }
+                if j + 1 < k {
+                    assert_eq!(
+                        at(&me, j + 2, op),
+                        Decided::new(
+                            Err(Ownership),
+                            Decider::Position {
+                                scope,
+                                position: j + 1
+                            }
+                        ),
+                        "member {j}'s successor's slot"
+                    );
+                }
+            }
+        }
+        let external = holder(9, &w, &[]);
+        for slot in [1, k / 3, k] {
+            assert_eq!(
+                at(&external, slot, Access::Write),
+                Decided::new(
+                    Err(Coordinate(leases[slot as usize - 1])),
+                    Decider::External
+                ),
+                "an external execution waits for the slot's grant"
+            );
+            assert_eq!(
+                at(&parent, slot, Access::Read).verdict,
+                Err(Ownership),
+                "the parent inside the transaction"
+            );
+        }
+        assert_eq!(
+            at(&external, 0, Access::Write),
+            Decided::new(Ok(Verdict::Shared { cached: false }), Decider::External),
+            "an unlent slot: open, decided per access while ranges are lent"
+        );
+        let whole = w.t.verdict_at(&external, tag, Access::Read, || {
+            Some(probe(array, hash, 0, k + 1))
+        });
+        assert_eq!(
+            whole.verdict,
+            Err(Coordinate(leases[0])),
+            "the first slot's grant"
+        );
+        assert_eq!(
+            w.t.storage_lent_by(tag, array, hash, Some(&external)),
+            Lent::Local(leases[0])
+        );
+        assert_eq!(
+            w.t.storage_lent_by(tag, array, hash, Some(&parent)),
+            Lent::Family(leases[0])
+        );
+        assert_eq!(w.t.storage_lent_by(tag, array, hash, None), Lent::Ordinary);
+        assert!(w.t.footprint_is_lent(footprints[7]));
+        // Each member's list holds its one grant, not the plan's length (ADR-022 J row 4).
+        assert!(
+            (0..k).all(|j| w.t.grants.by_holder[&pid(j)].capacity() < 16),
+            "every holder's list reserved by its own grants"
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            for &l in &leases {
+                assert!(w.t.remove_grant(l).is_some());
+            }
+        }
+        assert!(!w.t.region_has_grants(w.region));
+        assert!(
+            w.t.grants.by_holder.is_empty(),
+            "no holder's list outlives its grants"
+        );
+        assert!(!w.t.footprint_is_lent(footprints[7]));
+        assert_eq!(w.t.storage_lent_by(tag, array, hash, None), Lent::No);
+        assert_eq!(w.t.subdivision(tag).unwrap().range_grants, 0);
+        assert_eq!(
+            w.t.verdict(&external, tag, Access::Write),
+            Ok(Verdict::Shared { cached: true }),
+            "back on the cached path"
+        );
+    }
+
+    #[test]
+    fn a_union_of_a_subtree_and_a_range_is_listed_and_indexed() {
+        // ADR-022 J row 4: a grant whose coverage mixes a subtree and a range stays in its
+        // region's list, its range part in the index too; every verdict over either part is the
+        // walk's, and the return removes it from both.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(55).unwrap(), 0xE1);
+        let range = w.t.register_range(1, w.region, hash, 6, 2, 2).unwrap();
+        let union = w.t.create_union(w.region, &[w.b.1, range]).unwrap();
+        let r = GrantRequest {
+            footprint: union,
+            coverage: Coverage::Union(vec![
+                Coverage::Subtree(w.b.0),
+                Coverage::Range {
+                    target: array,
+                    hash,
+                    first: 2,
+                    len: 2,
+                    layout: 0,
+                    sub: w.root,
+                },
+            ]),
+            ..request(&w, LeaseKind::Exclusive, w.b, 7)
+        };
+        // Not under the allocation guard: the acceptance clones a union's coverage into its
+        // grant (WS-A6's install, unchanged here).
+        let leases = vec![lease(0)];
+        let mut requests = vec![r];
+        w.t.reserve_grants(&requests);
+        w.t.install_grants(&owner, &mut requests, &leases).unwrap();
+        let child = holder(7, &w, &leases);
+        assert_eq!(w.t.grants.subtrees_of(w.region), leases.as_slice());
+        assert_eq!(w.t.grants.ranged_in(w.region), 0);
+        let tag = w.root.tag();
+        let at = |ctx: &AuthorityContext, p: SlotProbe| {
+            w.t.verdict_at(ctx, tag, Access::Write, || Some(p)).verdict
+        };
+        assert_eq!(
+            at(&w.owner, probe(array, hash, 3, 1)),
+            Err(crate::AccessFault::Suspended)
+        );
+        assert_eq!(
+            at(&w.owner, probe(array, hash, 0, 2)),
+            Ok(Verdict::RangeChecked(None))
+        );
+        assert_eq!(
+            at(&child, probe(array, hash, 2, 2)),
+            Ok(Verdict::RangeChecked(Some(Domain::Process(1))))
+        );
+        assert_eq!(
+            w.t.verdict(&w.owner, w.b.0.tag(), Access::Read),
+            Err(crate::AccessFault::Suspended)
+        );
+        assert_eq!(
+            w.t.verdict(&child, w.b.0.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1)))
+        );
+        assert_eq!(w.t.storage_lent_by(tag, array, hash, None), Lent::Ordinary);
+        assert!(w.t.footprint_is_lent(range) && w.t.footprint_is_lent(w.b.1));
+        assert_eq!(w.t.grants_of_region(w.region).len(), 1);
+        let mut over_slot = [range_request(
+            &w,
+            LeaseKind::ReadOnly,
+            range,
+            (array, hash, 3, 1),
+            w.root,
+            8,
+        )];
+        assert_eq!(
+            w.t.validate_grants(&owner, &mut over_slot)
+                .verdict
+                .map_err(|r| r.category),
+            Err(ErrorCategory::BorrowConflict)
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert!(w.t.remove_grant(leases[0]).is_some());
+        }
+        assert!(!w.t.region_has_grants(w.region));
+        assert_eq!(w.t.storage_lent_by(tag, array, hash, None), Lent::No);
+        assert_eq!(
+            w.t.verdict(&w.owner, tag, Access::Write),
+            Ok(Verdict::Owner)
+        );
+    }
+
+    #[test]
+    fn objects_sharing_an_identity_hash_keep_their_own_range_grants() {
+        // B.2's identity confirmation through the index (ADR-022 J row 4): the same slots of two
+        // objects of one identity hash lent to two holders — each holder reaches its own object's
+        // slots only, the owner neither object's lent slots, and an establishment over a third
+        // object of that hash meets neither grant.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let hash = 0x3C;
+        let (a, b, c) = (
+            Oop::small_integer(301).unwrap(),
+            Oop::small_integer(302).unwrap(),
+            Oop::small_integer(303).unwrap(),
+        );
+        let fa = w.t.register_range(1, w.region, hash, 4, 0, 2).unwrap();
+        let fb = w.t.register_range(1, w.region, hash, 4, 0, 2).unwrap();
+        let fc = w.t.register_range(1, w.region, hash, 4, 0, 2).unwrap();
+        let leases = w
+            .install(
+                &owner,
+                vec![
+                    range_request(&w, LeaseKind::Exclusive, fa, (a, hash, 0, 2), w.root, 7),
+                    range_request(&w, LeaseKind::Exclusive, fb, (b, hash, 0, 2), w.root, 8),
+                ],
+                0,
+            )
+            .unwrap();
+        let (seven, eight) = (holder(7, &w, &leases[..1]), holder(8, &w, &leases[1..]));
+        let tag = w.root.tag();
+        let at = |ctx: &AuthorityContext, target: Oop, slot: u32| {
+            w.t.verdict_at(ctx, tag, Access::Write, || {
+                Some(probe(target, hash, slot, 1))
+            })
+            .verdict
+        };
+        let mine = Ok(Verdict::RangeChecked(Some(Domain::Process(1))));
+        assert_eq!(at(&seven, a, 1), mine);
+        assert_eq!(at(&eight, b, 1), mine);
+        assert_eq!(at(&seven, b, 1), Err(crate::AccessFault::Ownership));
+        assert_eq!(at(&eight, a, 0), Err(crate::AccessFault::Ownership));
+        for target in [a, b] {
+            assert_eq!(at(&w.owner, target, 1), Err(crate::AccessFault::Suspended));
+            assert_eq!(at(&w.owner, target, 2), Ok(Verdict::RangeChecked(None)));
+            assert!(w.t.storage_is_lent(tag, target, hash));
+        }
+        assert_eq!(at(&w.owner, c, 1), Ok(Verdict::RangeChecked(None)));
+        assert!(!w.t.storage_is_lent(tag, c, hash));
+        assert_eq!(
+            w.t.validate_grants(
+                &owner,
+                &mut [range_request(
+                    &w,
+                    LeaseKind::Exclusive,
+                    fc,
+                    (c, hash, 0, 2),
+                    w.root,
+                    9
+                )]
+            )
+            .verdict,
+            Ok(())
+        );
+        assert!(!w.t.grants.names_object(hash, c));
+        assert!(w.t.grants.names_object(hash, a) && w.t.grants.names_object(hash, b));
     }
 }
