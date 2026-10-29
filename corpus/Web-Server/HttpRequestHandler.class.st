@@ -1,10 +1,12 @@
 "The request side of the HttpServer of ADR-008, shared by the acceptor's tests and by every ConnectionTask (ADR-011 H.5). I read one HTTP/1.1 request from a socket (a NetSocket, or a MemorySocket in tests) and route it: the tool page (GET / and /index.html) is served only with the session token as the token query parameter (no token, no page), the static assets under /web/ are public (the page references them without a token), GET /ws is upgraded to a WebSocket when the request carries the token and the RFC 6455 headers — the token is checked before anything else about /ws (403 before 400) —, the browser's automatic request for /favicon.ico gets 204 (there is no icon yet), and every other request is answered with an error. Ordinary responses carry the tool-page security headers and Connection: close (one request per connection); an upgrade answers the session the session class builds for the WebSocketConnection (sessionClass on: aConnection), or declines it when there is no session class. Assets come from WebAssets, embedded in the image, or, when assetsDir: names a directory (manytalk serve --assets-dir), from the files of that directory on every request, for developing the files under web/ without rebuilding the image. Bounds: a head of at most maxHeadBytes, a body of at most maxBodyBytes, headTimeoutMillis for a body or the rest of a head to arrive once its first bytes have.
 
-I hold the token, the assets directory and the session class only — a value, a String or nil, and a class, each admissible at a task boundary — so a ConnectionTask builds its own handler from what crossed into its task, and the acceptor never shares an object with a connection."
+I hold the token, the assets directory and the session class only — a value, a String or nil, and a class, each admissible at a task boundary — so a ConnectionTask builds its own handler from what crossed into its task, and the acceptor never shares an object with a connection.
+
+Since slice WS-E9.0 (the owner's decision D42; ADR-008 as amended) an upgrade request may also carry the id of the tool session its page belongs to, as the session query parameter beside the token (/ws?token=…&session=…): presentedSession answers it after the upgrade — a String or nil, never printed —, and the ConnectionTask asks the listener whether a live session presents it (HttpServer >> attach:handle:queue:token:). The id is checked only after the token: without the right token the answer stays 403, whatever id is presented, so the id grants nothing the token does not."
 Class {
 	#name : #HttpRequestHandler,
 	#superclass : #IdentityObject,
-	#instVars : [ 'token', 'assetsDir', 'sessionClass' ],
+	#instVars : [ 'token', 'assetsDir', 'sessionClass', 'presentedSession' ],
 	#category : 'Web-Server'
 }
 
@@ -62,6 +64,12 @@ HttpRequestHandler >> sessionClass [
 HttpRequestHandler >> sessionClass: aClassOrNil [
 	"The session class: its class-side on: receives each authenticated WebSocketConnection and answers the session, an object answering run (serve until the connection ends), step (handle one message, false once done), listener: (the listener actor's reference, for the server.stop operation; an echo session ignores it) and close. A class is a protocol object that crosses into every connection task; nil declines every upgrade."
 	sessionClass := aClassOrNil
+]
+
+{ #category : #accessing }
+HttpRequestHandler >> presentedSession [
+	"The session query parameter of the request this handler upgraded — the id of the tool session the page belongs to (slice WS-E9.0) — or nil: no upgrade yet, or no id presented. Never printed or logged."
+	^ presentedSession
 ]
 
 { #category : #serving }
@@ -155,6 +163,7 @@ HttpRequestHandler >> upgradeRefusal: aRequest [
 HttpRequestHandler >> upgrade: aRequest on: aSocket [
 	"Complete the handshake and answer the session the session class creates for the connection; without a session class (or when it answers nil) the connection is closed."
 	| connection session |
+	presentedSession := aRequest queryAt: 'session'.
 	connection := WebSocketConnection upgrade: aSocket request: aRequest.
 	session := sessionClass isNil ifTrue: [ nil ] ifFalse: [ sessionClass on: connection ].
 	session isNil ifTrue: [ connection close ].

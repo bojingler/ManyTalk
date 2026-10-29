@@ -2,7 +2,10 @@
 //! the statement (ADR-021 A.2, J.2; slice WS-D7.1): the rows `R-21.1-01`, `R-21.1-02` and
 //! `R-21.1-04` of `docs/conformance.md` name these tests beside the corpus tests of
 //! `Conformance-Statement`. `manytalk pack`'s refusal (`R-21.1-07`) and a build's refusal to save
-//! an image while a shared region is live (`R-21.1-06`) are in `cli.rs`.
+//! an image while a shared region is live (`R-21.1-06`) are in `cli.rs`. Since slices M8.0 and
+//! WS-D8.1 (ADR-022 A.1, A.3) `R-21.1-01` is "Level 0 off by default, behind `--level0`": the
+//! flag's forms and refusals, the session's mode under both executors and the primitives of
+//! Level 0 all diagnostics.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -113,6 +116,40 @@ fn level0_is_one_session_flag_off_by_default() {
         );
     }
     assert!(!stdout(&manytalk(&["help", "build"])).contains("--level0"));
+}
+
+// conforms: R-21.1-01
+#[test]
+fn level0_primitives_are_diagnostics() {
+    // ADR-022 A.3, N.1, N.3 (slice WS-D8.1): restricted Level 0 has no application primitive.
+    // Every primitive of the binary's three tables whose name begins with `level0` is a
+    // diagnostic — an application that reads it, or turns candidacy off with the third, is outside
+    // the whole-execution refinement guarantee (§21.6) —, and they are N.1's three: the session's
+    // mode (`RuntimeDiagnostics levelZeroMode`), its counts (`levelZero`) and
+    // `withoutLevelZeroDo:`'s, which slice M8.0 registered as a placeholder for WS-L1.2.
+    // `StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint` checks the image's
+    // side: the methods that declare them are `RuntimeDiagnostics`' readers.
+    let tables = [
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ];
+    let level0: Vec<_> = tables
+        .iter()
+        .flat_map(|table| table.iter())
+        .filter(|entry| entry.name.starts_with("level0"))
+        .collect();
+    let mut names: Vec<&str> = level0.iter().map(|entry| entry.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["level0Mode", "level0Stats", "level0WithoutDo"]);
+    for entry in level0 {
+        assert_eq!(
+            entry.effect,
+            mt_bytecode::EffectCategory::Diagnostics,
+            "{} is a primitive of Level 0 an application could reach",
+            entry.name
+        );
+    }
 }
 
 // conforms: R-21.1-02

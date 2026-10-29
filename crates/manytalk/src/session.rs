@@ -103,6 +103,11 @@ pub const DEFAULT_SEED: u64 = 1;
 /// The wall-clock limit of one test in parallel mode without `--timeout` (ADR-011 A.1).
 pub const PARALLEL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The per-test budget of a soak without `--test-budget` (ADR-022 J row 8, slice WS-D8.1): a
+/// test's seeds may use 20 times the per-test limit together — 200 s under the parallel
+/// executor's default of 10 s — before its remaining seeds are stopped and the test fails.
+pub const DEFAULT_TEST_BUDGET: u32 = 20;
+
 /// Which executor runs the processes (ADR-011 A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutorMode {
@@ -137,6 +142,11 @@ pub struct RuntimeOptions {
     /// the step budget; the parallel executor defaults to 10 s ([`PARALLEL_TIMEOUT`], ADR-011
     /// A.1–A.2).
     pub timeout: Option<Duration>,
+    /// `--test-budget K` (`manytalk test`; ADR-022 J row 8, slice WS-D8.1): in a soak, the
+    /// multiple of the per-test limit one test's seeds may use together before its remaining
+    /// seeds are stopped and the test fails ([`RuntimeOptions::test_budget_limit`]); 0 sets no
+    /// budget. [`DEFAULT_TEST_BUDGET`] by default.
+    pub test_budget: u32,
     /// `--band-weights a,b,c`: weighted round-robin weights of the three bands.
     pub band_weights: [u32; 3],
     /// `--ledger-children N`, `--ledger-endpoints N`, `--ledger-actors N`, `--ledger-leases N`,
@@ -178,6 +188,7 @@ impl Default for RuntimeOptions {
             seed: DEFAULT_SEED,
             seeds: None,
             timeout: None,
+            test_budget: DEFAULT_TEST_BUDGET,
             band_weights: DEFAULT_WEIGHTS,
             capacities: Capacities::default(),
             quantum: DEFAULT_QUANTUM,
@@ -228,6 +239,20 @@ impl RuntimeOptions {
     pub fn effective_timeout(&self) -> Option<Duration> {
         self.timeout
             .or_else(|| self.is_parallel().then_some(PARALLEL_TIMEOUT))
+    }
+
+    /// The per-test budget of a soak (ADR-022 J row 8, the runner WS-K8 recommended): the wall
+    /// time one test's seeds may use together, `--test-budget` times the per-test limit
+    /// ([`effective_timeout`](Self::effective_timeout)); once it is spent the test's remaining
+    /// seeds are not run and the test fails. `None` outside a soak (`--seeds`), with
+    /// `--test-budget 0`, and without a per-test limit — the reference executor without
+    /// `--timeout`, whose seeds have no limit to multiply.
+    pub fn test_budget_limit(&self) -> Option<Duration> {
+        if self.seeds.is_none() || self.test_budget == 0 {
+            return None;
+        }
+        self.effective_timeout()
+            .map(|limit| limit.saturating_mul(self.test_budget))
     }
 }
 
@@ -917,5 +942,48 @@ mod tests {
             Outcome::Step(Step::Error(VmError::NotRunnable))
         );
         assert!(primitive_effects().contains_key("childCreate"));
+    }
+
+    #[test]
+    fn a_soaks_budget_is_its_factor_times_the_per_test_limit() {
+        // ADR-022 J row 8: 20 times the per-test limit by default, in a soak only, and none
+        // without a limit (the reference executor without --timeout) or with --test-budget 0.
+        let parallel = ExecutorMode::Parallel { workers: 4 };
+        let soak = RuntimeOptions {
+            seeds: Some((1, 1000)),
+            executor: parallel,
+            ..RuntimeOptions::default()
+        };
+        assert_eq!(RuntimeOptions::default().test_budget, DEFAULT_TEST_BUDGET);
+        assert_eq!(soak.test_budget_limit(), Some(Duration::from_secs(200)));
+        let timed = RuntimeOptions {
+            timeout: Some(Duration::from_millis(500)),
+            test_budget: 3,
+            ..soak.clone()
+        };
+        assert_eq!(timed.test_budget_limit(), Some(Duration::from_millis(1500)));
+        let reference = RuntimeOptions {
+            seeds: Some((1, 300)),
+            ..RuntimeOptions::default()
+        };
+        assert_eq!(reference.test_budget_limit(), None);
+        let reference_timed = RuntimeOptions {
+            timeout: Some(Duration::from_secs(2)),
+            ..reference
+        };
+        assert_eq!(
+            reference_timed.test_budget_limit(),
+            Some(Duration::from_secs(40))
+        );
+        let none = RuntimeOptions {
+            test_budget: 0,
+            ..soak.clone()
+        };
+        assert_eq!(none.test_budget_limit(), None);
+        let single = RuntimeOptions {
+            seeds: None,
+            ..soak
+        };
+        assert_eq!(single.test_budget_limit(), None);
     }
 }

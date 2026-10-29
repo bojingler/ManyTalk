@@ -25,6 +25,14 @@
 //! place, a new version created and a second class removed over a real socket under
 //! `--sources-dir`, the change events in order, the package's and the class's files read back by
 //! the Rust Tonel reader, and `manytalk build` and `manytalk verify` from the copy passing.
+//! Since slice WS-E9.0 (the owner's decision D42): every connection's first frame is
+//! `session.attached`, a tab's session runs in a front process named `session <n>` and its
+//! evaluations in the turns of its evaluator actor `session <n> evaluations`, and durable
+//! sessions over real sockets — a reload presenting the session's id reattaching while an
+//! evaluation runs, its outcome as `eval.completed` afterwards, the inspector's handles kept, a
+//! request answered while the evaluation runs, the evaluation cancelled through
+//! `server.cancelEvaluation` with the session going on, a newer connection presenting the id
+//! taking the session over, an unknown id starting a new session, and the id never printed.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -241,12 +249,23 @@ fn read_head(stream: &mut TcpStream) -> String {
 }
 
 /// Opens a WebSocket on `/ws` with the token (RFC 6455 opening handshake with the key of
-/// section 1.3).
+/// section 1.3) and reads its first frame, the push `session.attached` of a new session (slice
+/// WS-E9.0).
 fn upgrade(port: u16, token: &str) -> TcpStream {
+    let (stream, attached) = upgrade_presenting(port, token, None);
+    assert!(attached.contains("\"resumed\":false"), "{attached}");
+    stream
+}
+
+/// Opens a WebSocket on `/ws` with the token and, when given, a session id as the `session`
+/// query parameter (slice WS-E9.0); answers the stream and its first frame, the push
+/// `session.attached`.
+fn upgrade_presenting(port: u16, token: &str, session: Option<&str>) -> (TcpStream, String) {
     let mut stream = connect(port);
+    let presented = session.map_or(String::new(), |id| format!("&session={id}"));
     write!(
         stream,
-        "GET /ws?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        "GET /ws?token={token}{presented} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     )
     .unwrap();
     stream.flush().unwrap();
@@ -259,7 +278,27 @@ fn upgrade(port: u16, token: &str) -> TcpStream {
         head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
         "{head}"
     );
-    stream
+    let attached = read_text(&mut stream);
+    assert!(
+        attached.contains("\"event\":\"session.attached\""),
+        "the first frame is not session.attached"
+    );
+    (stream, attached)
+}
+
+/// How many rows of a `diag.processes` reply are sessions' front processes: named `session <n>`,
+/// a number and nothing after it (an evaluator's turn is `session <n> evaluations`).
+fn session_rows(reply: &str) -> usize {
+    process_rows(reply)
+        .iter()
+        .filter(|(_, name, _, _)| {
+            name.as_deref().is_some_and(|n| {
+                n.strip_prefix("session ").is_some_and(|rest| {
+                    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+                })
+            })
+        })
+        .count()
 }
 
 /// Sends one masked client frame (clients must mask, section 5.1).
@@ -320,6 +359,35 @@ fn read_text(stream: &mut TcpStream) -> String {
     let (opcode, payload) = read_frame(stream);
     assert_eq!(opcode, 1, "expected a text frame, got {payload:?}");
     String::from_utf8(payload).unwrap()
+}
+
+/// Whether the server ended the WebSocket without another reply: an orderly close frame (status
+/// 1000) and then the end of the stream, or the end at once. Since slice WS-E9.0 a session that
+/// ends — the server stopped, the session's task cancelled — closes its connection with a close
+/// frame (`ToolSession >> finish`). A text or binary frame is a reply: `false`.
+fn ends_without_a_reply(stream: &mut TcpStream) -> bool {
+    let mut first = [0u8; 1];
+    match stream.read(&mut first) {
+        Ok(0) | Err(_) => return true,
+        Ok(_) => {}
+    }
+    if first[0] & 0x0f != 8 {
+        return false;
+    }
+    let mut length = [0u8; 1];
+    if stream.read_exact(&mut length).is_err() {
+        return true;
+    }
+    let mut payload = vec![0u8; usize::from(length[0] & 0x7f)];
+    if stream.read_exact(&mut payload).is_err() {
+        return true;
+    }
+    assert!(
+        payload.len() < 2 || payload[..2] == 1000u16.to_be_bytes(),
+        "a close frame with another status: {payload:?}"
+    );
+    let mut byte = [0u8; 1];
+    matches!(stream.read(&mut byte), Ok(0) | Err(_))
 }
 
 /// Reads text frames until `done` holds for the frames read so far, or `most` frames arrived
@@ -537,7 +605,7 @@ fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
     let short_answered = started.elapsed();
 
     // The processes tool, asked from the second tab while the first computes, lists both
-    // connection tasks (named by their connection tasks), the listener actor's turn (`web
+    // sessions' front processes (`session <n>`, slice WS-E9.0), the listener actor's turn (`web
     // server`, ADR-017 J) and the ledger counts.
     send_text(
         &mut short,
@@ -547,10 +615,9 @@ fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
     assert!(reply.contains("\"id\":2"), "{reply}");
     assert!(reply.contains("\"processes\":["), "{reply}");
     assert!(reply.contains("\"name\":\"web server\""), "{reply}");
-    let connections = reply.matches("\"name\":\"connection ").count();
     assert!(
-        connections >= 2,
-        "expected both connection tasks in {reply}"
+        session_rows(&reply) >= 2,
+        "expected both sessions' front processes in {reply}"
     );
     assert!(reply.contains("\"state\":\"running\""), "{reply}");
     assert!(reply.contains("\"ledger\":{"), "{reply}");
@@ -561,7 +628,7 @@ fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
         r#"{"id": 3, "op": "lifecycle.self", "args": {}}"#,
     );
     let reply = read_text(&mut short);
-    assert!(reply.contains("\"name\":\"connection "), "{reply}");
+    assert!(reply.contains("\"name\":\"session "), "{reply}");
     assert!(reply.contains("\"priority\":"), "{reply}");
 
     // The long evaluation finishes afterwards, on its own connection.
@@ -701,9 +768,9 @@ fn a_stop_line_on_standard_input_stops_the_server_cleanly() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    // The session's task was cancelled with the others: its socket is closed.
-    let mut byte = [0u8; 1];
-    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    // The session's task was cancelled with the others: its socket is closed, with a close
+    // frame since slice WS-E9.0.
+    assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
     drop(stdin);
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
@@ -760,8 +827,7 @@ fn the_server_stop_operation_stops_the_server_cleanly() {
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_eq!(rest, "");
     assert!(err.contains("manytalk serve: stopped"), "{err}");
-    let mut byte = [0u8; 1];
-    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
@@ -895,8 +961,8 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
 /// evaluation answered — its kind, its registrations, nothing lent —, and since M5 a shared region
 /// (ADR-019 J.9) as its manager sees it in that tab and as any holder sees it in a second tab;
 /// `diag.grants`, asked from the second tab while the first tab's evaluation holds a task scope
-/// open, lists that scope with its owner, the first tab's connection task; once the evaluation
-/// has answered, it is gone.
+/// open, lists that scope with its owner, the turn of the first tab's evaluator actor (slice
+/// WS-E9.0); once the evaluation has answered, it is gone.
 #[test]
 fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     let Some(image) = kernel("regions") else {
@@ -904,7 +970,8 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     };
     let server = Server::start(&image, &[]);
     let (port, token) = (server.port, server.token.clone());
-    let mut owner = upgrade(port, &token);
+    let (mut owner, attached) = upgrade_presenting(port, &token, None);
+    let evaluator = json_string(&attached, "evaluator").expect("the owner's evaluator");
     let mut observer = upgrade(port, &token);
 
     send_text(
@@ -969,17 +1036,18 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
         .and_then(|rest| rest.split('"').next())
         .unwrap_or_else(|| panic!("no name in {reply}"))
         .to_string();
-    assert!(name.starts_with("connection "), "{reply}");
+    assert!(name.starts_with("session "), "{reply}");
+    assert_eq!(evaluator, format!("{name} evaluations"));
 
     // The owner's evaluation holds a task scope open while its child waits three seconds on the
     // monotonic clock (a loop written while a sleep in a served image ended only on the virtual
     // clock; since WS-K3 `SystemClock sleepMillis:` would do, see the last test); the observer
-    // finds the scope under diagnostics, owned by the owner's connection task.
+    // finds the scope under diagnostics, owned by the turn of the owner's evaluator actor.
     send_text(
         &mut owner,
         r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "TaskScope run: [ :scope | scope fork: [ | until | until := SystemClock monotonicMillis + 3000. [ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ] ]. scope join ]. 'scope held'"}}"#,
     );
-    let owned = format!("\"ownerName\":\"{name}\"");
+    let owned = format!("\"ownerName\":\"{evaluator}\"");
     let mut seen = None;
     for attempt in 0..50 {
         send_text(
@@ -1476,11 +1544,14 @@ fn process_rows(reply: &str) -> Vec<(u64, Option<String>, String, Option<String>
 }
 
 /// `server.cancelConnection` over real sockets (ADR-021 D.5; slice WS-E8.4): one tab's long
-/// evaluation is cancelled from a second tab, which finds the first tab's connection task under
-/// `diag.processes` — busy evaluating, not waiting for input —, names its pid, and gets `true`;
-/// the first tab's evaluation never answers, its connection closes (the task's `ensure:` closes
-/// the socket), and the tab connects again and evaluates. The second tab's own pid is refused
-/// (`ownConnection`) and a pid no connection has is `notFound`; the server goes on serving.
+/// evaluation is ended from a second tab, which finds the first tab's session under
+/// `diag.processes` — its front process `session <n>` while its evaluator's turn is busy
+/// evaluating (slice WS-E9.0) —, names the front process's pid, and gets `true`; the session
+/// ends, its evaluation never answers, its connection closes (the session's `finish`, in the
+/// task's `ensure:`, closes its evaluator and its connection, with a close frame), and the tab
+/// connects again and evaluates. The second tab's own pid
+/// is refused (`ownConnection`) and a pid no connection has is `notFound`; the server goes on
+/// serving.
 #[test]
 fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
     let Some(image) = kernel("cancel") else {
@@ -1499,8 +1570,8 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
         &mut long,
         r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. [ SystemClock monotonicMillis - t < 60000 ] whileTrue. 'not cancelled'"}}"#,
     );
-    // The long tab's task, found by its name, busy with the evaluation (no wait, not the read
-    // poll of an idle session), and this tab's own pid.
+    // The long tab's session, found by its front process's name while its evaluator's turn is
+    // busy with the evaluation (no wait), and this tab's own pid.
     let deadline = Instant::now() + PATIENCE;
     let (target, own) = loop {
         send_text(
@@ -1512,14 +1583,23 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
             .iter()
             .find(|(_, name, _, _)| name.as_deref() == Some(me.as_str()))
             .map(|row| row.0);
-        let busy = rows.iter().find(|(_, name, state, wait)| {
-            name.as_deref()
-                .is_some_and(|n| n.starts_with("connection ") && n != me)
-                && (state == "runnable" || state == "running")
-                && wait.is_none()
+        let front = rows.iter().find(|(_, name, _, _)| {
+            name.as_deref().is_some_and(|n| {
+                n.strip_prefix("session ")
+                    .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+                    && n != me
+            })
         });
-        if let (Some(busy), Some(own)) = (busy, own) {
-            break (busy.0, own);
+        let busy = front.and_then(|(_, front_name, _, _)| {
+            let evaluator = format!("{} evaluations", front_name.as_deref().unwrap_or(""));
+            rows.iter().find(|(_, name, state, wait)| {
+                name.as_deref() == Some(evaluator.as_str())
+                    && (state == "runnable" || state == "running")
+                    && wait.is_none()
+            })
+        });
+        if let (Some(front), Some(_), Some(own)) = (front, busy, own) {
+            break (front.0, own);
         }
         assert!(
             Instant::now() < deadline,
@@ -1548,16 +1628,32 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
     assert!(reply.contains("\"result\":true"), "{reply}");
     // The cancelled tab: no reply, the end of the connection.
     long.set_read_timeout(Some(PATIENCE)).unwrap();
-    let mut byte = [0u8; 1];
-    match long.read(&mut byte) {
-        Ok(0) | Err(_) => {}
-        Ok(_) => panic!("the cancelled evaluation answered"),
-    }
+    assert!(
+        ends_without_a_reply(&mut long),
+        "the cancelled evaluation answered"
+    );
     assert!(
         cancelled_at.elapsed() < Duration::from_secs(30),
         "the cancellation took {:?}",
         cancelled_at.elapsed()
     );
+    // The cancelled session's evaluator is closed with it: its evaluation leaves no turn behind.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        send_text(
+            &mut other,
+            r#"{"id": 7, "op": "server.evaluations", "args": {}}"#,
+        );
+        let reply = read_text(&mut other);
+        if reply.contains("\"evaluations\":[]") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the cancelled session's evaluation still runs: {reply}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // The tab reconnects, as the page does, and is served.
     let mut again = upgrade(port, &token);
     send_text(
@@ -1572,6 +1668,170 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
     assert!(
         !err.contains(&token),
         "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Durable sessions over real sockets (the owner's decision D42, slice WS-E9.0): a new
+/// connection's first frame is `session.attached` with the session's id, number and evaluator; a
+/// request is answered while the session's evaluation runs; the socket closing — a reload — leaves
+/// the session alive, and a new socket presenting the id reattaches to it (`resumed`, the
+/// evaluation still running), receives the evaluation's outcome as `eval.completed` with the
+/// purpose its page gave it, and finds the inspector's handle the session handed out before; a
+/// third socket presenting the id takes the session over — the second gets `session.takenOver`
+/// and is closed —; `server.cancelEvaluation` ends the session's next evaluation alone, which
+/// answers `evaluationCancelled` while the session goes on; an unknown id starts a new session;
+/// and neither the token nor the id reaches standard output or error.
+#[test]
+fn a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over() {
+    let Some(image) = kernel("sessions") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let (mut first, attached) = upgrade_presenting(port, &token, None);
+    assert!(attached.contains("\"resumed\":false"), "a new session");
+    let id = json_string(&attached, "session").expect("the session's id");
+    assert_eq!(id.len(), 32, "16 bytes of entropy as hex");
+    assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    let number = json_number(&attached, "number").expect("the session's number");
+    assert_eq!(
+        json_string(&attached, "evaluator").as_deref(),
+        Some(format!("session {number} evaluations").as_str())
+    );
+
+    // The inspector's handle of an evaluation's value, then a long evaluation and a request
+    // answered while it runs.
+    send_text(
+        &mut first,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "OrderedCollection new add: 3; yourself"}}"#,
+    );
+    let reply = read_text(&mut first);
+    let handle = json_number(&reply, "object").expect("a handle for a value with state");
+    send_text(
+        &mut first,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. [ SystemClock monotonicMillis - t < 3000 ] whileTrue: [ Processor yield ]. 'answered after the reload'", "purpose": "print"}}"#,
+    );
+    let asked = Instant::now();
+    send_text(&mut first, r#"{"id": 3, "op": "session.ping", "args": {}}"#);
+    let reply = read_text(&mut first);
+    assert!(reply.contains("\"id\":3"), "{reply}");
+    assert!(reply.contains("\"result\":\"pong\""), "{reply}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "the ping waited for the evaluation: {:?}",
+        asked.elapsed()
+    );
+
+    // A reload: the socket closes while the evaluation runs; a new one presenting the id
+    // reattaches, the evaluation still running, and receives its outcome.
+    drop(first);
+    let (mut second, attached) = upgrade_presenting(port, &token, Some(&id));
+    assert!(attached.contains("\"resumed\":true"), "{attached}");
+    assert!(attached.contains("\"evaluating\":true"), "{attached}");
+    assert_eq!(json_number(&attached, "number"), Some(number));
+    let frames = read_texts_until(&mut second, 8, |frames| {
+        frames
+            .iter()
+            .any(|f| f.contains("\"event\":\"eval.completed\""))
+    });
+    let completed = frames
+        .iter()
+        .find(|f| f.contains("\"event\":\"eval.completed\""))
+        .unwrap();
+    assert!(
+        completed.contains("'answered after the reload'"),
+        "{completed}"
+    );
+    assert!(completed.contains("\"purpose\":\"print\""), "{completed}");
+    send_text(
+        &mut second,
+        &format!(r#"{{"id": 1, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    let reply = read_text(&mut second);
+    assert!(
+        reply.contains("\"className\":\"OrderedCollection\""),
+        "{reply}"
+    );
+
+    // A newer connection presenting the id takes the session over.
+    let (mut third, attached) = upgrade_presenting(port, &token, Some(&id));
+    assert!(attached.contains("\"resumed\":true"), "{attached}");
+    assert_eq!(json_number(&attached, "number"), Some(number));
+    let taken = read_text(&mut second);
+    assert!(taken.contains("\"event\":\"session.takenOver\""), "{taken}");
+    let mut byte = [0u8; 1];
+    loop {
+        match second.read(&mut byte) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => continue,
+        }
+    }
+
+    // The session's evaluation cancelled through server.cancelEvaluation: the evaluation alone.
+    send_text(
+        &mut third,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. [ SystemClock monotonicMillis - t < 60000 ] whileTrue: [ Processor yield ]. 'not cancelled'"}}"#,
+    );
+    let deadline = Instant::now() + PATIENCE;
+    let pid = loop {
+        send_text(
+            &mut third,
+            r#"{"id": 2, "op": "server.evaluations", "args": {}}"#,
+        );
+        let reply = read_text(&mut third);
+        if reply.contains("\"own\":true") {
+            break json_number(&reply, "pid").expect("the evaluation's pid");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the evaluation was never listed: {reply}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    send_text(
+        &mut third,
+        &format!(r#"{{"id": 3, "op": "server.cancelEvaluation", "args": {{"pid": {pid}}}}}"#),
+    );
+    let frames = read_texts_until(&mut third, 4, |frames| {
+        frames.iter().any(|f| f.contains("\"id\":1"))
+            && frames.iter().any(|f| f.contains("\"id\":3"))
+    });
+    let cancelled = frames.iter().find(|f| f.contains("\"id\":1")).unwrap();
+    assert!(
+        cancelled.contains("\"tag\":\"evaluationCancelled\""),
+        "{cancelled}"
+    );
+    let answered = frames.iter().find(|f| f.contains("\"id\":3")).unwrap();
+    assert!(answered.contains("\"result\":true"), "{answered}");
+    send_text(
+        &mut third,
+        r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "6 * 7"}}"#,
+    );
+    assert!(read_text(&mut third).contains("\"printString\":\"42\""));
+    send_text(
+        &mut third,
+        &format!(r#"{{"id": 5, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    assert!(read_text(&mut third).contains("\"className\":\"OrderedCollection\""));
+
+    // An unknown id starts a new session, with an id of its own.
+    let (_fourth, attached) =
+        upgrade_presenting(port, &token, Some("0123456789abcdef0123456789abcdef"));
+    assert!(attached.contains("\"resumed\":false"), "{attached}");
+    assert_ne!(json_number(&attached, "number"), Some(number));
+    assert_ne!(
+        json_string(&attached, "session").as_deref(),
+        Some(id.as_str())
+    );
+    drop(third);
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(!err.contains(&token), "the token leaked to standard error");
+    assert!(
+        !err.contains(&id),
+        "the session id leaked to standard error"
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

@@ -8413,3 +8413,21 @@ and 9 under their own heading, none passing); the statement's Level 0 row names 
 under both executors; `StagedConformance current` reads the session's mode (`#restricted` under
 `--level0`), and `StagedConformanceTest` accepts the namespace's two readers; the version stays
 `0.1.0` (M.1: round 3's).
+
+*Applied in slice WS-D8.1 (2026-10-29; ADR-022 "Implementation notes of slice D8.1"):* A.2's table's
+Level 0 row became ADR-022 A.3's — "off by default; one entry point, the session flag; no class, no
+application primitive" —, its test cell naming `StagedConformanceTest` and `statement.rs`;
+`R-21.1-01`'s text "Level 0 disabled: ManyTalk 0.1 is the reference language … with no Level 0
+entry point (no CLI option, no primitive, no class); StagedConformance current levelZero answers
+#disabled" became "Level 0 off by default, behind --level0: every execution without the session
+flag manytalk --level0 is one of the reference language …; StagedConformance current levelZero
+answers #disabled without the flag and #restricted with it", the identifier keeping its meaning, and
+its notes say so; `StagedConformanceTest >> testLevelZeroHasNoEntryPoint` became
+`testLevelZeroIsOffByDefaultAndHasOneEntryPoint`, and it and `testTheImageCarriesTheStatement` hold
+with and without the flag (the record's `levelZero` the session's mode, `printOn:` saying which, no
+primitive of Level 0 in the classes an application reaches, every count 0 without the flag);
+`statement.rs` gains `level0_primitives_are_diagnostics`. The statement's heading and text stay
+0.1's, its M8 sentences written as what the flag runs, until WS-H2.2 writes 0.2's. E.6 and J.1's
+step 5 gain the machine rule in code (D39): `tools/baseline_check.py`'s contract item 5, the
+baseline section's `**Machine:**` paragraph, a rerun of the regression rows on another machine
+reported as data, the step passing with the note "not the release machine (D39)".

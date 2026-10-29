@@ -1,0 +1,45 @@
+"Conformance tests of restricted Level 0, specification stage 7 (spec §21–26, §2.2–2.5, §4.15.6,
+§4.16.1, §34.3; ADR-022 F, K.2, K.3; docs/conformance.md 'Stage 7 plan'): the two stage-7 rows of
+§34.3 and the stage-7 gate's checks beside the matrix, every test run only under the session flag
+manytalk --level0 — without it each skips, saying so, as a test the plan flags level0 may in the
+oracle's run (K.4) — and under both executors, the reference executor with the flag being the
+deterministic form (A.2, F.4).
+
+The rows:
+
+- LevelZeroHashTest: F-34.3-191, 'identity hash observed inside a speculative attempt, then
+  validated at acceptance', four legs — the hash an attempt observed is the hash after
+  acceptance, every bucket it chose standing (sunit); the hash surviving a collection while the
+  attempt is held (order hashSurvivesAcceptance); a dropped attempt's keys gone and the inline
+  re-execution's standing (droppedHashIsGone); a code change dropping the result at acceptance,
+  the validation acceptance makes (codeChangeDropsAtAcceptance).
+- LevelZeroRevocationTest: F-34.3-192, 'borrow revocation racing an in-flight speculative
+  access', three legs at the boundaries the restricted form draws, borrowed storage out (K.2's
+  stance) — a borrower's in-flight attempt dropped by its cancellation before its lease returns
+  (revocationDuringAttempt); a send with a lent operand never accepted, the datum read inline
+  under the grant (sunit); an owner's in-flight attempt resolved before its fork's exclusive
+  grant is accepted (grantAfterInFlightAttempt).
+
+The rows that are not rows (F.6, K.3), each a class: Level0OperandTest (§25.2's operand kinds, one
+test each: the operation resolves a deferred operand before its effect), Level0BarrierTest (one
+test per row of E.1's barrier table: the operation resolves the live attempts first),
+Level0ProgressTest (§26: a thrashing workload, the helping path, one worker),
+Level0WorkloadTest (the differential form, F.2: a seeded Level0Workload's digest under the flag
+equal to its digest inside RuntimeDiagnostics withoutLevelZeroDo:, the flagged run having
+attempted) and Level0DiagnosticsTest (§21.6, §31; N.1, N.3: the levelZero record, a Level 0
+attempt listed by attempts, withoutLevelZeroDo:). Level0Workload is the seeded value of F.3's
+pure workloads; Level0Case the shared harness (the flag's guard, the predictor forgotten, the
+record's fields, the trace, the issuing process isolated in a task named for its role);
+Level0Fixture the pure methods the tests send and the identity object whose field an attempt
+may not read.
+
+WS-D8.1 wrote every test in M8's round 1 as a skeleton (ADR-022 K.2; ADR-020 S's practice): each
+assertion written, and as its first statement a skip naming the slices it waits for — 'needs
+WS-L1.1 (ADR-022 L)' for the mechanism of WS-L1.1 (candidacy, the attempt, acceptance, the drop
+and the rewind, the barriers, the counters), WS-L1.2 beside it where a test holds a helper's
+checkpoint, reads Level 0 attempts from attempts, needs withoutLevelZeroDo: or the predictor's
+suppression, WS-D8.2 where it needs the workloads —; the slice that merges the last of them
+removes the line without touching the test, and WS-D8.2 fills the workloads and runs the rows in
+the stage-7 gate. conformance_sync.py links the rows' tests, their pragmas <conforms:
+'F-34.3-191'> and <conforms: 'F-34.3-192'>; the other classes carry none, being no rows."
+Package { #name : #'Conformance-LevelZero', #requires : [ #SUnit, #System, #'Kernel-Collections', #'Kernel-Concurrency', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Exceptions', #'Web-Server' ] }

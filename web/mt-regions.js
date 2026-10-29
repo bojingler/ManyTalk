@@ -44,6 +44,13 @@
 // id the lifecycle part shows for a kept region, never an address; ADR-021 D.7, slice WS-E8.4). The view refreshes on demand ("Refresh") and, when the
 // checkbox is on, every second while it is shown and the connection is up.
 //
+// Durable sessions (the owner's decision D42, slice WS-E9.0): the kept regions belong to the
+// session's evaluator actor, whose turns run the evaluations — they survive a reload, which
+// reattaches to the session —, and lifecycle.regions waits for the evaluation that runs, so while
+// one runs (client.evaluating) the view asks diag.grants alone and keeps the last lifecycle part,
+// saying so. A row held or owned by this tab is one of this session's front process (lifecycle.self)
+// or of its evaluator's turns (named as session.attached's evaluator says).
+//
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-regions-*, .mt-region* and the shared .mt-processes-* and .mt-table* rules.
 // No method of this class carries a DOM method name (append, remove, ...): see mt-transcript.js
@@ -305,6 +312,12 @@ class MtRegions extends HTMLElement {
     return this.#selfName;
   }
 
+  /** The name of this session's evaluator actor, whose turns run its evaluations, or null (slice WS-E9.0). */
+  get evaluatorName() {
+    const evaluator = client.session?.evaluator;
+    return typeof evaluator === 'string' ? evaluator : null;
+  }
+
   /**
    * The regions of the last lifecycle.regions answer (newest first), as plain objects, each with
    * its kind (owned or shared).
@@ -358,16 +371,22 @@ class MtRegions extends HTMLElement {
     this.#setStatus('Refreshing', 'busy');
     try {
       const failed = (error) => ({ error });
+      const evaluating = client.evaluating;
       const [self, lifecycle, diagnostics] = await Promise.all([
         client.request('lifecycle.self').catch(failed),
-        client.request('lifecycle.regions').catch(failed),
+        evaluating ? Promise.resolve(null) : client.request('lifecycle.regions').catch(failed),
         client.request('diag.grants').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
       }
       this.#selfName = self && !self.error && typeof self.name === 'string' ? self.name : null;
-      this.#renderLifecycle(lifecycle);
+      if (lifecycle === null) {
+        this.#regionsProblem.textContent = 'An evaluation of this session runs: its kept regions belong to the evaluating process, so this part shows them again once the evaluation has answered.';
+        this.#regionsProblem.hidden = false;
+      } else {
+        this.#renderLifecycle(lifecycle);
+      }
       this.#renderDiagnostics(diagnostics);
       const failures = [self, lifecycle, diagnostics].filter((answer) => answer && answer.error);
       if (failures.length === 0) {
@@ -425,7 +444,8 @@ class MtRegions extends HTMLElement {
   }
 
   #isSelf(name) {
-    return this.#selfName !== null && name === this.#selfName;
+    return (this.#selfName !== null && name === this.#selfName)
+      || (this.evaluatorName !== null && name === this.evaluatorName);
   }
 
   #part(name) {
@@ -474,7 +494,7 @@ class MtRegions extends HTMLElement {
       .map(([kind, count]) => `${count} ${kind}`);
     this.#regionsCount.textContent = regions.length === 0
       ? 'No region kept yet. Evaluate an expression whose value is an OwnedRegion or a SharedRegion in the Workspace (for example OwnedRegion create or SharedRegion create) to keep it here.'
-      : `${counted(regions.length, 'region')} kept${limit === null ? '' : ` (at most ${limit} of both kinds together; a reload starts a new session with none)`}, the newest first: ${tally.join(', ')}.`;
+      : `${counted(regions.length, 'region')} kept${limit === null ? '' : ` (at most ${limit} of both kinds together; a reload keeps them, its session's evaluator holding them)`}, the newest first: ${tally.join(', ')}.`;
     for (const kind of kinds) {
       this.#regionsList.append(this.#regionGroup(kind, regions.filter((region) => regionKind(region) === kind)));
     }
