@@ -39,8 +39,9 @@ slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill in M5's round 1; the stage-6 pl
 (ADR-020 A.7, R.5), and WS-D6 planned its 51 rows in M6's round 1, with every row's test written
 to skip until the slices of ADR-020 S it names had merged — all of them run since WS-F4.2, and
 WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open". The stage-7 plan was
-committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3), for WS-D8.1 to fill in M8's round 1 with
-the two rows' skeletons.
+committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3); WS-D8.1 planned its two rows in M8's round
+1, with the skeletons of Conformance-LevelZero, each test skipping until the slices it names have
+merged.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -201,8 +202,11 @@ STAGES: dict[int, Vocabulary] = {
     # interleavings bind (a child's acceptance, a lease's grant and return, a transaction's entry,
     # a join's park, an outcome's await, a shared write's acceptance), the flags `level0` (the
     # row runs only under the session flag) and `deterministic` (an interleaving leg that needs
-    # `--reference --level0`), and the form `differential` beside three of the four (F.2). The plan
-    # is committed empty; WS-D8.1 plans the two rows with their skeletons in M8's round 1.
+    # `--reference --level0`), and the form `differential` beside three of the four (F.2). Slice
+    # M8.0 committed the plan empty; WS-D8.1 planned the two rows with their skeletons in M8's round
+    # 1 and added `scopeForkBeforeAcceptance` (ADR-018 I: the forking owner's arrival just before a
+    # fork's acceptance, where a fork's grant takes effect — F-34.3-192's grant leg; `leaseGranted`
+    # is a sequential-lending grant's).
     7: Vocabulary(
         stage=7,
         facilities=(
@@ -215,7 +219,7 @@ STAGES: dict[int, Vocabulary] = {
             "level0Issued", "level0Started", "level0Completed", "level0Resolving",
             "level0Accepted", "level0Dropped", "level0Rewound", "childAccepted", "leaseGranted",
             "leaseReturned", "atomicEntered", "scopeJoinParked", "awaitOutcomeParked",
-            "sharedWriteBeforeAcceptance",
+            "sharedWriteBeforeAcceptance", "scopeForkBeforeAcceptance",
         ),
         flags=("level0", "deterministic"),
         forms=("sunit", "interleaving", "rust-harness", "differential"),

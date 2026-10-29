@@ -34,6 +34,13 @@
               title="Inspector: an object a workspace evaluation answered (Inspect it, Ctrl/Cmd-I) — its class, kind, hashes, descriptor and fields, read under this connection's authority (lifecycle), the object ID on request only, and its owner (diagnostics)">Inspector</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
+    <div id="session-notice" class="mt-session-notice" role="alert" hidden>
+      <span class="mt-session-notice-text">This tab's session continues in another tab (a newer tab presented its id). This tab does not reconnect by itself.</span>
+      <button type="button" id="session-back" class="mt-button"
+              title="Connect again with this tab's session id: the session comes back to this tab, and the other tab's connection closes">Take it back</button>
+      <button type="button" id="session-new" class="mt-button"
+              title="Forget this tab's session id and connect anew: a new session of its own for this tab">New session</button>
+    </div>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
       <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"

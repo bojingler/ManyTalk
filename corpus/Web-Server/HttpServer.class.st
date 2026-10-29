@@ -1,12 +1,14 @@
 "The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1, and since milestone M3 the behaviour of the listener actor (ADR-017 J). The process that configures a server binds it (start) and hands the bound listener to a new actor (spawnListener, which answers the actor's reference): the actor's init turn rebuilds the server from an HttpListenerSpec — the listener's handle, the port, the token text, the assets directory and the session class, all values — and every later turn is one serving slice, serveNext: accept the next connection if one arrives within acceptWaitMillis (netAccept parks the turn, ADR-011 B.3) and spawn one Task for it — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, forget the connections whose task has ended, and end the turn by sending serveNext to the actor itself: a later-message continuation (§15.9.4), so a message accepted meanwhile is served between two slices. That is how #stop arrives — from manytalk serve (a stop line or the end of its standard input, Executor::send_to_actor) or from the page (the server.stop operation): stop cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener (shutDown), and the slice queued behind it closes the actor (Actor currentControl close; ADR-017 open question 7: a service stops itself), so nothing queued is discarded. A slice that fails is reported on the Transcript and serving goes on. cancelConnection: is a request served the same way (ADR-021 D.5; slice WS-E8.4): it cancels the one connection task whose process has the pid a session names — the task recorded its pid in its control cell when its session started — through the cancellation capability the table keeps, and answers #cancelled or #notFound; the cancelled task unwinds at its next send, backward jump or park, its ensure: blocks close the socket, and the page reconnects. It is a control of the server over its own capabilities, the server.* operations' kind (ADR-008), not a debug authority: nothing of the cancelled process is read, its objects stay its own (section 28.2).
 
-Only values, shared references, actor references and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReference of the connection's control cell (two cells: the state, then the task's pid), the session class, the listener actor's reference (server.stop sends it #stop, server.cancelConnection asks it cancelConnection:) and the sources writer's reference (manytalk serve --sources-dir's SourcesWriter actor, ADR-021 D.6; nil without the flag) — never the server, a block or a socket object. Each turn is a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so the connection table keeps what every later turn may use: the task's observation (a Future, isPending and awaitOutcome) and its CancellationCapability (ServerConnection); the table itself is actor-owned. Transcript output reaches the browser sessions without me: each ToolSession subscribes its own SharedQueue with the Transcript service (ADR-017 J). Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
+Only values, shared references, actor references and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReference of the connection's control cell (three cells: the state, the task's pid and, since slice WS-E9.0, the pid of the session's running evaluation), the session class, the listener actor's reference (server.stop sends it #stop, server.cancelConnection asks it cancelConnection:) and the sources writer's reference (manytalk serve --sources-dir's SourcesWriter actor, ADR-021 D.6; nil without the flag) — never the server, a block or a socket object. Each turn is a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so the connection table keeps what every later turn may use: the task's observation (a Future, isPending and awaitOutcome) and its CancellationCapability (ServerConnection); the table itself is actor-owned. Transcript output reaches the browser sessions without me: each ToolSession subscribes its own SharedQueue with the Transcript service (ADR-017 J). Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
 
-What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount."
+What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount.
+
+Durable tool sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession' ],
 	#category : 'Web-Server'
 }
 
@@ -202,8 +204,62 @@ HttpServer >> cancelConnection: aPid [
 	| record |
 	record := connections detect: [ :each | each pid = aPid ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
+	record retireSession.
 	record cancel.
 	^ #cancelled
+]
+
+{ #category : #sessions }
+HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference token: aSessionToken [
+	"A connection task's request after its WebSocket upgrade (the owner's decision D42, slice WS-E9.0): attach the socket aHandle to the live session whose id aPresentedIdOrNil is — handed to its front process as a SessionRequest #attach on its queue, answering #attached (the asking task leaves the socket open and ends), or #busy when that queue is full — or else make the asking task's record a new session with the id aSessionToken, its queue aQueueReference and the next session number, which is the answer. #unknown when no record holds aHandle (a test's request, or a task forgotten meanwhile)."
+	| record requester |
+	record := self sessionPresenting: aPresentedIdOrNil.
+	(record notNil and: [ record isFinished not ]) ifTrue: [
+		^ (record hand: (SessionRequest attach: aHandle))
+			ifTrue: [ #attached ]
+			ifFalse: [ #busy ] ].
+	requester := connections detect: [ :each | each handle = aHandle ] ifNone: [ nil ].
+	requester isNil ifTrue: [ ^ #unknown ].
+	lastSession := (lastSession ifNil: [ 0 ]) + 1.
+	requester beSession: aSessionToken number: lastSession queue: aQueueReference.
+	^ lastSession
+]
+
+{ #category : #sessions }
+HttpServer >> sessionPresenting: aStringOrNil [
+	"The record of the live session whose id is aStringOrNil, or nil: every record is compared, each in constant time (ServerConnection >> presents:), so that the time taken tells nothing of the presented text."
+	| var found |
+	(aStringOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	found := nil.
+	connections do: [ :each | (each presents: aStringOrNil) ifTrue: [ found := each ] ].
+	^ found
+]
+
+{ #category : #sessions }
+HttpServer >> retireSession: aPid [
+	"A session's front process, the pid it recorded, asks to be forgotten once its grace period has ended with no connection and no evaluation (ToolSession): its id attaches nothing any more, so a later connection presenting it starts a new session. Answers #retired, or #notFound."
+	| record |
+	record := connections detect: [ :each | each pid = aPid and: [ each isSession ] ] ifNone: [ nil ].
+	record isNil ifTrue: [ ^ #notFound ].
+	record retireSession.
+	^ #retired
+]
+
+{ #category : #sessions }
+HttpServer >> cancelEvaluation: aPid [
+	"server.cancelEvaluation of another tab's evaluation (the owner's decision D42, slice WS-E9.0): hand a #cancelEvaluation to the session whose evaluation runs in the process aPid — its evaluator recorded the pid in the control cell's third cell —, whose front process cancels its own evaluation through the request it made; the session, its socket, its other tools and its inspector's objects go on. Answers #cancelled, #notFound when no session's evaluation runs in aPid, #busy when that session's queue is full. A control of the server, the server.* kind (ADR-008), not a debug authority: nothing of the evaluation is read (section 28.2)."
+	| record |
+	record := connections detect: [ :each | each queue notNil and: [ each evaluationPid = aPid ] ] ifNone: [ nil ].
+	record isNil ifTrue: [ ^ #notFound ].
+	^ (record hand: (SessionRequest cancelEvaluation: aPid))
+		ifTrue: [ #cancelled ]
+		ifFalse: [ #busy ]
+]
+
+{ #category : #sessions }
+HttpServer >> sessionNumbers [
+	"The numbers of the live sessions in the table, for the tests."
+	^ (connections select: [ :each | each isSession ]) collect: [ :each | each number ]
 ]
 
 { #category : #lifecycle }
@@ -245,9 +301,9 @@ HttpServer >> acceptOne [
 
 { #category : #accepting }
 HttpServer >> accepted: aHandle [
-	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its control cell (two cells: the state, #request until the task upgrades it to #session, and the task's pid, which the task records then), spawn the task, and record its observation and its cancellation capability — what every later turn may use (ServerConnection). Public for the tests, which pass a handle no socket answers to."
+	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its control cell (three cells: the state, #request until the task upgrades it to #session; the task's pid, which the task records then; and, since slice WS-E9.0, the pid of the session's running evaluation, which its evaluator records), spawn the task, and record its observation and its cancellation capability — what every later turn may use (ServerConnection). Public for the tests, which pass a handle no socket answers to."
 	| control record |
-	control := SharedStorage size: 2 initial: nil.
+	control := SharedStorage size: 3 initial: nil.
 	control at: 1 put: #request.
 	record := ServerConnection onHandle: aHandle control: control.
 	record task: (self

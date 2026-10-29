@@ -190,7 +190,7 @@ Options:
 /// Help of `manytalk test`.
 pub const TEST_USAGE: &str = "\
 Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]
-                     [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>]
+                     [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>] [--test-budget <k>]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -199,9 +199,11 @@ when none exists, ADR-021 G.1),
 enumerates every TestCase subclass of the image and runs each of its test* methods as
 `(Class selector: #sel) runCase` in a fresh process under the reference executor, once per
 seed. Prints one line per test (`Package.Class>>selector ... ok | FAIL: message | ERROR:
-message`) and a summary; exit status 1 when any test failed or errored. A deadlock is an
-error with the `deadlock: parked at #x waiting for #y` report; every failure message names
-its seed.
+message`; in a soak it ends with the seeds run and the test's wall time, `[1000 seeds,
+12.345 s]`) and a summary, then the actor turns that outlived the seed of their test, if any
+— a report, never a failure (ADR-022 J row 8); exit status 1 when any test failed or errored.
+A deadlock is an error with the `deadlock: parked at #x waiting for #y` report; every failure
+message names its seed.
 
 Options:
   --image <image>            the image to load
@@ -216,6 +218,9 @@ Options:
   --timeout <seconds>        wall-clock limit of one test (none by default in reference mode: a
                              parked test is a structural deadlock, a runaway one exhausts the
                              step budget; 10 s in parallel mode)
+  --test-budget <k>          in a soak, stop a test's remaining seeds and fail it once its seeds
+                             have used k times the per-test limit (--timeout, 10 s in parallel
+                             mode): 20 by default, 0 for none; no limit, no budget
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
@@ -657,6 +662,14 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
             "--filter" => test.filters.push(value(args, &mut i, "--filter")?),
             "--coverage" => test.coverage = true,
             "-o" | "--output" => test.output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
+            "--test-budget" => {
+                // ADR-022 J row 8 (slice WS-D8.1): a soak's per-test budget, a multiple of the
+                // per-test limit (`RuntimeOptions::test_budget_limit`); 0 sets none.
+                let text = value(args, &mut i, "--test-budget")?;
+                test.runtime.test_budget = u32::try_from(parse_u64(&text)?).map_err(|_| {
+                    format!("`{text}` is not a test budget: a multiple of the per-test limit")
+                })?;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("test".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut test.runtime)? {
@@ -1538,6 +1551,41 @@ mod tests {
             assert!(text.contains("--level0"), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--level0"));
+    }
+
+    #[test]
+    fn the_test_budget_is_a_test_option() {
+        // ADR-022 J row 8 (slice WS-D8.1): `--test-budget K`, a soak's per-test budget as a
+        // multiple of the per-test limit — 20 by default, 0 for none — is `test`'s alone.
+        let budget = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Test(test) => test.runtime.test_budget,
+            other => panic!("not a test command: {other:?}"),
+        };
+        assert_eq!(budget(&["test"]), crate::session::DEFAULT_TEST_BUDGET);
+        assert_eq!(
+            budget(&["test", "--seeds", "1..1000", "--test-budget", "5"]),
+            5
+        );
+        assert_eq!(budget(&["test", "--test-budget", "0", "--parallel"]), 0);
+        assert_eq!(
+            parse(&args(&["test", "--test-budget"])).unwrap_err(),
+            "--test-budget needs a value"
+        );
+        assert!(
+            parse(&args(&["test", "--test-budget", "x"]))
+                .unwrap_err()
+                .contains("not an unsigned 64-bit number")
+        );
+        assert!(
+            parse(&args(&["test", "--test-budget", "4294967296"]))
+                .unwrap_err()
+                .contains("is not a test budget")
+        );
+        assert_eq!(
+            parse(&args(&["run", "--test-budget", "5"])).unwrap_err(),
+            "unknown run option `--test-budget`"
+        );
+        assert!(TEST_USAGE.contains("--test-budget <k>"));
     }
 
     #[test]

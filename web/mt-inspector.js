@@ -12,8 +12,13 @@
 // authority (§28.1, §28.2), so an object it may not read answers the error notReadable { reason,
 // className } — shown as "not readable from this session" —, a released or unknown handle notFound,
 // inspect.id of a value refused. diag.owner is an implementation observation and has a section of
-// its own under the badge diagnostics. A handle belongs to the connection's session: a reload or a
-// reconnection is a new session, whose handles start afresh, and the view says so.
+// its own under the badge diagnostics. A handle belongs to the tab's session (the owner's decision
+// D42, slice WS-E9.0): the session's evaluator actor keeps the objects, so a reload or a
+// reconnection that reattaches to the session keeps them — the view reopens the object it showed,
+// whose handle it keeps in the tab's sessionStorage (`manytalk.inspector`) — while a new session's
+// handles start afresh, and the view says so. While an evaluation of the session runs, the
+// inspector does not react (its buttons disabled, the busy cursor; data-busy, style.css): its
+// requests would wait for the evaluation, whose process holds the objects.
 //
 // The workspace's Inspect it (Ctrl/Cmd-I) evaluates and dispatches an `mt-inspect` event on the
 // document with { ref, printString, className }; this element listens to it and opens the object.
@@ -53,6 +58,9 @@ const OWNER_KEYS = ['domain', 'pid', 'actor', 'referenceFree'];
 // How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
 // name nothing any more.
 const TRAIL_LIMIT = 64;
+// Where the shown handle and the trail are kept for this tab, so that a reloaded page reattached to
+// its session reopens them (slice WS-E9.0).
+const INSPECTOR_KEY = 'manytalk.inspector';
 
 /** The page's name for a kind of inspect.object: identity object, value, class, protocol object. */
 export function kindLabel(kind) {
@@ -138,25 +146,94 @@ class MtInspector extends HTMLElement {
   #owner = null;
   #refusal = null;
   #observed = null;
-  #seenConnected = false;
+  #reopen = null;
 
   connectedCallback() {
     if (this.#status === null) {
       this.#build();
     }
     this.#unsubscribe.push(
-      client.events.on('client.state', (state) => {
-        if (state === 'connected') {
-          if (this.#seenConnected && this.#ref !== null) {
-            this.#forget('The connection was opened anew: a new session, whose handles start afresh. Inspect a value again from the Workspace.');
-          }
-          this.#seenConnected = true;
-        }
-      }),
+      client.events.on('session.attached', (session) => this.#onAttached(session ?? {})),
+      client.events.on('client.evaluating', (on) => this.#setBusy(on)),
     );
     document.addEventListener('mt-inspect', this.#onInspect);
-    this.#seenConnected = client.isConnected;
+    this.#setBusy(client.evaluating);
     this.#render();
+    // The modules load beside the WebSocket: the session may have attached before this element.
+    if (client.session !== null) {
+      this.#onAttached(client.session);
+    }
+  }
+
+  /** Whether the inspector is busy: an evaluation of its session runs. */
+  get busy() {
+    return this.dataset.busy === 'true';
+  }
+
+  /**
+   * A connection attached to the tab's session: a new session's handles start afresh, so what the
+   * view shows is forgotten; a reattached session keeps them, and a page that shows nothing yet —
+   * a reload — reopens the handle it kept.
+   */
+  #onAttached(session) {
+    if (session.resumed !== true) {
+      this.#reopen = null;
+      if (this.#ref !== null) {
+        this.#forget('This tab is connected to a new session, whose handles start afresh. Inspect a value again from the Workspace.');
+      }
+      forgetInspection();
+      return;
+    }
+    if (this.#ref !== null) {
+      return;
+    }
+    this.#reopen = keptInspection();
+    this.#reopenWhenIdle();
+  }
+
+  /** Reopens the handle a reloaded page kept, once no evaluation of the session runs. */
+  #reopenWhenIdle() {
+    const kept = this.#reopen;
+    if (kept === null || client.evaluating || !client.isConnected) {
+      return;
+    }
+    this.#reopen = null;
+    if (this.#ref === null) {
+      this.#trail = kept.trail;
+      this.#load(kept.ref);
+    }
+  }
+
+  #setBusy(on) {
+    if (this.#status === null) {
+      return;
+    }
+    this.dataset.busy = String(on === true);
+    this.setAttribute('aria-busy', String(on === true));
+    this.#render();
+    if (on !== true) {
+      this.#reopenWhenIdle();
+    }
+  }
+
+  /**
+   * Keeps the shown handle and the trail in the tab's sessionStorage, or forgets them once the
+   * handle is released or names nothing; a view that shows nothing yet — a page still connecting —
+   * leaves what was kept alone.
+   */
+  #keep() {
+    if (this.#ref === null) {
+      return;
+    }
+    if (this.#state === 'released' || this.#state === 'notFound') {
+      forgetInspection();
+      return;
+    }
+    try {
+      sessionStorage.setItem(INSPECTOR_KEY, JSON.stringify({ ref: this.#ref, trail: this.#trail }));
+    } catch {
+      // Storage unavailable: the view's handles live for this page only.
+    }
   }
 
   disconnectedCallback() {
@@ -357,12 +434,14 @@ class MtInspector extends HTMLElement {
       return;
     }
     const state = this.#state;
+    const busy = this.busy;
     this.dataset.state = state;
     this.dataset.ref = this.#ref === null ? '' : String(this.#ref);
-    this.#backButton.disabled = this.#previous() === null;
-    this.#refreshButton.disabled = this.#ref === null || state === 'released';
-    this.#idButton.disabled = state !== 'shown';
-    this.#releaseButton.disabled = this.#ref === null || state === 'released' || state === 'notFound' || state === 'loading';
+    this.#backButton.disabled = busy || this.#previous() === null;
+    this.#refreshButton.disabled = busy || this.#ref === null || state === 'released';
+    this.#idButton.disabled = busy || state !== 'shown';
+    this.#releaseButton.disabled = busy || this.#ref === null || state === 'released' || state === 'notFound' || state === 'loading';
+    this.#keep();
     this.#summary.replaceChildren();
     this.#fieldsHost.replaceChildren();
     this.#idLine.textContent = '';
@@ -403,7 +482,7 @@ class MtInspector extends HTMLElement {
       const refusal = this.#refusal ?? {};
       this.#heading.textContent = `Handle ${this.#ref}`;
       this.#lead.textContent = refusal.tag === 'notFound'
-        ? 'This session keeps no object under this handle: it was released, or dropped as the least recently handed out of 64, or it belongs to an earlier connection.'
+        ? 'This session keeps no object under this handle: it was released, or dropped as the least recently handed out of 64, or it belongs to an earlier session.'
         : `The image answered ${refusal.tag ?? 'an error'}: ${refusal.text ?? ''}`;
       this.#lead.dataset.kind = 'error';
       this.#fieldsNote.textContent = '';
@@ -652,6 +731,28 @@ class MtInspector extends HTMLElement {
     this.#status.dataset.kind = 'idle';
 
     this.append(bar, body, this.#status);
+  }
+}
+
+/** The handle and the trail this tab's inspector kept, or null (slice WS-E9.0). */
+function keptInspection() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(INSPECTOR_KEY) || 'null');
+    if (kept && Number.isInteger(kept.ref)) {
+      return { ref: kept.ref, trail: Array.isArray(kept.trail) ? kept.trail.filter((each) => Number.isInteger(each)) : [kept.ref] };
+    }
+  } catch {
+    // Unreadable: nothing kept.
+  }
+  return null;
+}
+
+/** Forgets the handle and the trail this tab's inspector kept. */
+function forgetInspection() {
+  try {
+    sessionStorage.removeItem(INSPECTOR_KEY);
+  } catch {
+    // Storage unavailable: nothing kept.
   }
 }
 
