@@ -1845,6 +1845,10 @@ read (`RuntimeDiagnostics levelZeroMode` answers `#restricted` under it), the sk
 `run_for`'s dispatch, the attempt table and the helper entry's functions called by nothing, the
 deferred oop's encoding, the candidacy summary, the stage-7 vocabulary with an empty plan and the
 statement's split lists (ADR-022 "Implementation notes (M8.0)"). Next: round 1.
+Slice WS-H2.1 (2026-10-29) wrote M8's documents ahead of the code — the development guide's stream
+table, the architecture's section 7, the glossary's Level 0 terms, the reference mode's
+deterministic form, each part marked in progress until its slice merges — and the documents' plan
+for round 2 and the release (ADR-022 "Implementation notes of slice H2.1").
 
 ### After the first outcome
 
