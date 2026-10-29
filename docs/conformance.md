@@ -297,9 +297,11 @@ outlived the seed of their test, S of them of actors the test spawned, after M t
 test, the seeds and the actors, an image service's marked as an actor the test did not spawn —
 the turns of actors a test spawned are the ones that look like a leak), the results entry carries
 `leftover_turns`, and the runner neither waits for them nor cancels them (actor messages are the
-actors' business, §8.1). Under the parallel executor a turn the test's last operation started may
-still be running when the runner looks — the `SystemChangeNotifier`'s publication of a method a
-test installed and removed, say —, so the report reads what is live at that moment, by design.
+actors' business, §8.1). Under either executor a turn the test's last operation started may still
+be running when the runner looks — the `SystemChangeNotifier`'s publication of a method a test
+installed and removed, say —, so the report reads what is live at that moment, by design, and the
+tests it names vary from run to run with the same seed (six to eight in the reference runs of the
+suite in WS-D8.1's, two to five in the parallel ones).
 
 ### Schedule scripts
 

@@ -2485,16 +2485,14 @@ rather than the mechanism if the mechanism is built otherwise):
   admitting them, so that the frame a test exercises is the one that issued the attempt.
 - `statement.rs`'s `the_image_carries_the_statement_the_binary_prints` asserts every count 0 under
   the flag "before WS-L1.1" (M8.0's leg, kept): L1.1 relaxes it when its counters count.
-- The runner's report already names, under the reference executor, the `SystemChangeNotifier`'s
-  turn after six tests that install or remove methods (the service's publication still running
-  when the test ends), and under the parallel executor after
-  `StagedConformanceTest >> testAnUnknownPrimitiveFallsIntoItsBody` in about half the seeds; the
-  turns of actors a test spawned: none in the suite. Under `--level0`, with nothing speculating
-  yet, the reference executor's report adds a seventh test (`ClassDefinitionTest >>
-  testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast`), every outcome equal: the flag's
-  skeleton dispatch does not leave seed 1's interleaving exactly as without the flag. F.6 asks that
-  of the flag-off path only, so this is legal; WS-L1.1, which owns `run_for`'s dispatch, may want
-  to know.
+- The runner's report already names the `SystemChangeNotifier`'s turn, an image service's, after
+  some of the tests that install or remove methods (the service's publication still running when
+  the test ends): six to eight tests in the reference runs of the suite and two to five in the
+  parallel ones, and `StagedConformanceTest >> testAnUnknownPrimitiveFallsIntoItsBody` after 36
+  and 54 of 100 parallel seeds in two runs; the turns of actors a test spawned: none in the suite.
+  The set varies from run to run with the same seed, with the flag and without it, so a difference
+  between two reports is no difference of interleaving: the interleaving packages' results
+  entries, their seeds and orders, are the check that the flag-off path is main's (F.6).
 - The stage-7 gate's soak (WS-D8.2's) will meet `PackageManagerTest`'s two walks too if its
   selection is the stage-6 soak's: departure 12's budget applies to it as well.
 
@@ -2519,3 +2517,15 @@ on the tree reads `Mac16,6` with 12 and 4 cores, so the checks bind here; its on
 2's re-measure (code changed since `9b2c121`, M8.0's and this slice's), is main's too since M8.0
 (WS-P2.1 measures the M8.0 base); its tests run the other machine's fixture, which passes with the
 note.
+
+**The final verification** (the tree merged with main 3bb5648, documents only since 366a70a, with
+the harness's last change: `Level0Case class >> begin:` making its notes' names before the region,
+F-34.3-192 (a)'s borrower computing its operand before it names itself). `scripts/check.sh` green.
+The suite under each executor, with and without `--level0`: 1649 tests, 1562 passed and 87
+skipped, test by test main's statuses but the two flag legs (and
+`CorpusParseTest >> testParsesClassGroup16`, which timed out under load in main's parallel run and
+passes); the fault-injection build 1606 passed and 43 skipped under each executor; the interleaving
+packages' entries main's under both executors, and the reference run's under `--level0`; the two
+packages over parallel seeds 1..100 with and without the flag, and under `MANYTALK_GC_STRESS=7` in
+the debug build under both executors with and without it: 10 passed, 43 skipped;
+`baseline_check.py` as above.
