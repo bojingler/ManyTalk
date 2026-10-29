@@ -4213,6 +4213,129 @@ check's own shape.
   `pthread_cpu_number_np` of about 1 ns and three or four counter updates, per idle wait up to five
   clock readings.
 
+## ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base (9e0b819)
+
+*In progress (slice WS-P2.1): the rows measured so far, kept here from the pass's first session
+(2026-10-29), each with its conditions; the pass continues and this section is completed by it.*
+
+ADR-022 G.1–G.4, J row 2 and L.4, slice WS-P2.1 (M8's measuring stream in round 1): every §34.4
+category of ADR-021 E.1 measured with the flag off on main 9e0b819, the merge of slice M8.0, as
+slice P1.3 ran them, so that every later slice of M8 is compared with a base that carries M8.0's
+dispatch and the barrier's `GUARDED` test; and the release gate's three checks measured warm beside
+the cold ones (J row 2).
+
+**Commit:** `9e0b819` (the merge of slice M8.0)
+
+**The binaries of the first session** (each a release build of a `git archive` of its commit in a
+target directory of its own, over the image it built from its own corpus): M8.0 (`m80`, 9e0b819:
+`manytalk` SHA-256 `dadfd643…`, 5 654 320 bytes, its image `8e5dfab0…`; e773b04's, the slice's
+benches over 9e0b819's runtime, byte-identical), the release tree (`rel`, 9b2c121: `d859a574…`, 5
+618 640 bytes, P1.4's, its image `2368d4f9…`, P1.5's) and e4b4bfb (C.1's base); the benches
+e773b04's, run directly.
+
+### Measured so far: the first session (2026-10-29, 17:10–18:35)
+
+Every row below comes from a section whose CPU readings before and after it were below 5 %.
+
+**C.1's `Plain` loop, each binary over each image** (`P11_PAD=<size> tx_costs --runs 5 --only plain
+--build m80=… --build m80-over-rel-image=<m80>,<rel image> --build rel=… --build
+rel-over-m80-image=<rel>,<m80 image> --base-manytalk <e4b4bfb's> --base-image <its image>`, the five
+alternating run by run), ms per million iterations:
+
+| build | 0 bytes (17:16, 3.4 / 4.8 %): runs, median | 2 560 bytes (17:27, 4.5 / 4.7 %): runs, median |
+|---|---|---|
+| M8.0 over its image | 3 004, 3 046, 3 040, 3 045, 3 017: 3 040 | 3 055, 3 080, 3 047, 3 037, 3 056: 3 055 |
+| M8.0 over the release tree's image | 3 043, 3 034, 2 991, 3 031, 3 033: 3 033 | 3 045, 3 048, 3 038, 3 068, 3 073: 3 048 |
+| the release tree over its image | 3 005, 3 045, 3 011, 3 021, 3 013: 3 013 | 3 286, 3 069, 3 267, 3 013, 3 030: 3 069 |
+| the release tree over M8.0's image | 2 975, 2 969, 2 940, 2 969, 3 082: 2 969 | 3 238, 3 371, 3 307, 3 032, 3 399: 3 307 |
+| e4b4bfb over its image | 3 427, 3 413, 3 417, 3 414, 3 392: 3 414 | 3 484, 3 443, 3 435, 3 439, 3 428: 3 439 |
+
+At 1 280 bytes three runs were each marked at one reading (5.3 / 13.2, 5.6 / 4.9, 4.1 / 12.2 %),
+to be repeated; their medians agree with the two sizes above: M8.0 3 052–3 066 ms, the release tree
+3 022–3 052, the release tree over M8.0's image 3 006–3 031, e4b4bfb 3 442–3 454.
+
+**Rollback coverage, conflict detection and failure publication** (`tx_costs --runs 5 --only
+rollback,detection,failures --build m80=… --build rel=… --fi-manytalk <m80's fault-injection
+build> --fi-image <m80 image>`, the twins on both builds round by round; 18:31–18:34, `rollback` 3.9
+/ 3.1 %, `detection` 3.6 / 3.6 %, `failures` 3.5 / 3.8 %): the loops outside and inside an attempt in
+ms, and what the attempt adds per operation, less the empty transaction's share.
+
+| operation | M8.0: outside / inside, ms | added | the release tree: outside / inside, ms | added |
+|---|---:|---:|---:|---:|
+| an empty transaction (400 000; ns per attempt) | 51 / 391 | 850.0 | 53 / 394 | 852.5 |
+| an owned write, first in the attempt (3 000 × 1 000) | 926 / 974 | 15.15 | 936 / 995 | 18.81 |
+| an owned write, repeated | 929 / 951 | 6.48 | 926 / 957 | 9.48 |
+| an owned read | 801 / 845 | 13.82 | 809 / 863 | 17.15 |
+| a `SharedStorage` read (2 000 × 1 000) | 402 / 441 | 18.65 | 409 / 448 | 18.65 |
+| a `SharedStorage` write, its share of a commit of 1 000 | 624 / 661 | 17.65 | 633 / 673 | 19.15 |
+| a `var` class variable read | 592 / 621 | 13.65 | 596 / 629 | 15.65 |
+| a `var` class variable write | 638 / 652 | 6.15 | 639 / 663 | 11.15 |
+| a class-side `var` slot read | 607 / 634 | 12.65 | 606 / 639 | 15.65 |
+| a class-side `var` slot write | 742 / 758 | 7.15 | 742 / 765 | 10.65 |
+| `Error signal: 'boundary'` (20 000; µs: outside / inside, added) | 1.60 / 16.70 | 14.25 | 1.55 / 16.50 | 14.10 |
+| `ConformancePayloadFailure`, 0 / 64 / 1 024 elements, µs added | | 14.75 / 16.85 / 29.05 | | 14.70 / 16.75 / 29.05 |
+
+The reserved failure (L.7), M8.0's fault-injection build: 15.20 µs against 17.15 µs for the same
+abort under a governor that never fires, −1.95 µs.
+
+**G.5's bodies on both builds** (`tx_costs --runs 5 --only g5 --build m80=… --build rel=…`, 18:35,
+4.7 / 4.1 %; 10 µs bodies, K = 100 000, medians of 5): on one worker M8.0's inline loop 955 ms and
+its operation 993 (0.38 µs an invocation), the release tree's 967 and 1 027 (0.60); on 15 workers
+M8.0 945 / 95 ms, **9.95×**, the release tree 975 / 95 ms, **10.26×** — the same operation, M8.0's
+inline loop 3 % faster.
+
+**The checks** (the scaling section's doits through `manytalk run --workers 15`, M8.0 and the
+release tree alternating run by run, one warm-up each, medians of 5): one row of the first session
+was quiet (17:01, 4.5 / 4.5 %), G.5's 10 µs bodies outside a transaction, **M8.0 10.01×** (951 / 95
+ms), the release tree 10.14× (984 / 97 ms); every other row and every `family_costs --only scaling
+--warm` run of that session was marked at one reading or two (4.8 to 25 %), to be repeated. The
+marked runs agree with one another: 10 µs bodies outside a transaction 9.88–10.02× on M8.0 (the
+release tree 10.06–10.20×), 100 µs bodies inside one transaction 7.93–8.53× (8.58–8.72×), 10 µs
+bodies inside one transaction 5.19–5.58× (5.18–5.78×); warm, operations 2 and 3 of three in one
+process, 9.59–10.38×, 8.00–8.41× and 5.31–5.54× on M8.0.
+
+**An internal retry** (`tx_costs --only retry`, in-process): three runs, each marked at one reading,
+read the same every time, µs: rollback 0.12 with 1 undo entry, 0.38 with 101, 2.42 with 1 001, 22.96
+with 10 001, 0.12 whatever was allocated (8 KiB to 1 MiB), 0.25 with 1 000 cells read and written;
+re-entry 0.79–0.96, 64 backoff yields — to be repeated.
+
+## ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on 9e0b819)
+
+*In progress (slice WS-P2.1): the `idle` row measured; the section is completed by the pass.*
+
+ADR-022 G.1's sibling section: restricted Level 0's numbers, the flag on against the flag off, from
+`level0_costs`. Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps
+reading the section above. On M8.0's base nothing speculates, so the `idle` row is the one row this
+pass can measure: the flag on with no candidate taken, which on this base is `run_for`'s `Level0`
+arm against its `Plain` arm (D.6).
+
+### The `idle` row (G.1, D.6; G.5's rule ii)
+
+`level0_costs --runs 5 --only idle` with M8.0's `manytalk` over its image (17:10–17:16, the section
+4.7 % before, 3.7 % after; its first run, 17:03–17:10, marked at its opening reading, 6.1 %, agrees
+within half a point a row): C.1's dispatch-bound loop under the reference executor — `tx_costs`'
+loop — verbatim, and with one more send an iteration (`a at: i \\ 100 + 1 put: (probe … i)`) of a
+method of `Level0Bench` on an instance of it: `rejected:` (`last := n. ^ n`), which the summary
+rejects (a managed store), and `pure:` (`^ n`), `MAY_SPECULATE` and admitted (`NO_RECEIVER_READ`)
+but under the predictor's floor (H.2: no loop, no send); the flag on and off alternating run by run,
+over three sizes of the process's environment (`MT_PAD`), medians of 5.
+
+| row | environment, bytes | flag off, ms | flag on, ms | on − off |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | 0 | 3 042 | 3 062 | +0.66 % |
+| | 1 280 | 3 043 | 3 064 | +0.69 % |
+| | 2 560 | 3 050 | 3 076 | +0.85 % |
+| the same loop over a method the summary rejects (`rejected:`) | 0 | 3 233 | 3 222 | −0.34 % |
+| | 1 280 | 3 218 | 3 230 | +0.37 % |
+| | 2 560 | 3 227 | 3 236 | +0.28 % |
+| the same loop over a `MAY_SPECULATE` method under the floor (`pure:`) | 0 | 3 173 | 3 218 | +1.42 % |
+| | 1 280 | 3 202 | 3 192 | −0.31 % |
+| | 2 560 | 3 215 | 3 171 | −1.37 % |
+
+The medians of the three sizes: **+0.69 %** (0.66 to 0.85 %) on the verbatim loop, **+0.28 %**
+(−0.34 to +0.37 %) over the rejected method, **−0.31 %** (−1.37 to +1.42 %) over the pure one; every
+candidate and attempt count 0. The marked first run read +0.20, +0.53 and +0.73 %.
+
 ## Commands
 
 ```
