@@ -29,6 +29,13 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   trip. The processes tool exposes `diag.processes` (labelled diagnostics) and `lifecycle.self`
   (the session task's own `Future state` and name), never worker identity, record indices or
   another process's priority.*
+  *Amended 2026-10-18 (M3, ADR-017 J, WS-E4):* the listener is an actor whose behaviour is the
+  `HttpServer`: one turn is one serving slice (accept within 250 ms and spawn, forget finished
+  tasks) ending with `serveNext` sent to the actor itself, so `#stop` is served between two
+  slices; connection tasks stay `Task`s. The transcript fan-out is the `Transcript` service
+  actor's: each session subscribes its own `SharedQueue`; `transcriptTake` and the device round
+  trip are retired. A clean stop and the actor inspector join the protocol (implementation notes,
+  M3, below).
   *Amendment (D42, slice WS-E9.0, 2026-10-29):* one logical process per connection becomes **two
   processes per tool session**, and a session outlives its connection. The connection task that
   upgrades a tab's first connection becomes the session's **front process** (`session <n>`): it
@@ -42,13 +49,6 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   for the evaluation before it. A later connection presenting the session's id is handed to the
   front process by the listener actor; a detached session lives for a grace period (a minute) and
   while an evaluation of it runs. The notes "M8, durable tool sessions" below.
-  *Amended 2026-10-18 (M3, ADR-017 J, WS-E4):* the listener is an actor whose behaviour is the
-  `HttpServer`: one turn is one serving slice (accept within 250 ms and spawn, forget finished
-  tasks) ending with `serveNext` sent to the actor itself, so `#stop` is served between two
-  slices; connection tasks stay `Task`s. The transcript fan-out is the `Transcript` service
-  actor's: each session subscribes its own `SharedQueue`; `transcriptTake` and the device round
-  trip are retired. A clean stop and the actor inspector join the protocol (implementation notes,
-  M3, below).
 - **Binding and authentication.** Bind `127.0.0.1` on a configurable port (default 8765). A
   per-launch random session token (16 bytes of entropy, hex) is printed to the console once, as
   the URL `http://127.0.0.1:PORT/?token=…`; the tool page itself is served only with that query
