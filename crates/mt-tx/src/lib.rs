@@ -335,7 +335,7 @@ mod tests {
             entries
                 .iter()
                 .all(|e| mt_interp::L0Class::of_entry(e) == mt_interp::L0Class::Guard),
-            "no row has a speculative instantiation before WS-L1.1"
+            "a transaction's row is a guard inside a speculative attempt (WS-L1.1: no column)"
         );
         let with_second: Vec<&str> = entries
             .iter()

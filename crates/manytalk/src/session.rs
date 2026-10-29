@@ -160,8 +160,9 @@ pub struct RuntimeOptions {
     /// `--level0` (`--level0=restricted`): the session runs restricted Level 0 (ADR-022 A.1;
     /// spec stage 7), off by default — handed to the session's `World` before anything runs
     /// (`World::set_level0`). `manytalk build` takes no runtime option, so the boot phase never
-    /// speculates. Slice M8.0: the switch is read (`RuntimeDiagnostics levelZeroMode` answers
-    /// `#restricted`, `run_for` dispatches to the `Level0` mode) and nothing speculates under it.
+    /// speculates. Under it `RuntimeDiagnostics levelZeroMode` answers `#restricted` and
+    /// `run_for` dispatches to the `Level0` mode, whose candidate sends run as speculative
+    /// attempts on helper workers (slices M8.0, WS-L1.1).
     pub level0: bool,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase

@@ -281,8 +281,9 @@ impl Interpreter {
     }
 
     /// Whether the capture manifest `manifest`, at nesting depth `depth` below the activated
-    /// block, or one nested in it, names a mutable cell outside the activated block.
-    fn manifest_reaches_out(
+    /// block, or one nested in it, names a mutable cell outside the activated block (also B.2's
+    /// manifest rule of a block argument of a candidate send, ADR-022 C.1).
+    pub(crate) fn manifest_reaches_out(
         &self,
         heap: &Heap,
         manifest: Oop,

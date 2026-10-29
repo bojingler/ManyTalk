@@ -47,6 +47,7 @@ use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
 use crate::blocks::HomeStatus;
+use crate::level0::{Resolution, SendSite};
 use crate::runtime::{
     declares_var, require, rt_bytes, rt_int, rt_set_owned_slot, rt_slot, special,
 };
@@ -88,6 +89,11 @@ enum Exec {
     /// the handshake before stepping the same process on (it tells this yield from a quantum's
     /// end by the attention word).
     Attention,
+    /// An observation or a barrier of the `Level0` mode found the attempt in slot `u8` without
+    /// an outcome (ADR-022 C.5; slice WS-L1.1): the instruction is not executed, its `pc` goes
+    /// back to it, and the process waits on `WaitReason::Level0` under a `ReExecute` frame — the
+    /// executor helping an unclaimed attempt — and executes the instruction again afterwards.
+    Level0Wait(u8),
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -118,7 +124,7 @@ pub(crate) fn step<M: Mode>(
             Err(e) => return Step::Error(e),
         };
     process.frames[fi].pc = next as u32;
-    match exec::<M>(interp, heap, process, fi, instruction) {
+    match exec::<M>(interp, heap, process, fi, pc, instruction) {
         Exec::Next => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
         Exec::Wait(lease) => {
@@ -133,6 +139,10 @@ pub(crate) fn step<M: Mode>(
             process.frames[fi].pc = pc as u32;
             process.steps -= 1;
             return Step::Yield;
+        }
+        Exec::Level0Wait(slot) => {
+            process.frames[fi].pc = pc as u32;
+            return interp.level0_park(process, slot);
         }
         Exec::Control(step) => return step,
     }
@@ -165,6 +175,90 @@ pub(crate) fn safepoint(
     None
 }
 
+/// Whether an attempt of restricted Level 0 lives in `process`'s table (ADR-022 D.6: the one
+/// load every barrier and observation of the `Level0` mode pays while none does).
+#[inline(always)]
+fn level0_live(process: &Process) -> bool {
+    process
+        .level0
+        .as_ref()
+        .is_some_and(|table| table.live() != 0)
+}
+
+/// The `Level0` mode's resolution before an observing or barrier instruction (ADR-022 C.5, C.6,
+/// E.1): `None` when every live slot in scope — the frames from index `from` up — is accepted
+/// and its result substituted, so that the instruction proceeds and reads values; otherwise how
+/// the instruction ends: abandoned by a rewind (the frame executes an earlier send inline), or
+/// waiting for an outcome.
+#[cold]
+#[inline(never)]
+fn level0_resolution(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    from: u32,
+) -> Option<Exec> {
+    match interp.level0_resolve(heap, process, from) {
+        Resolution::Proceed => None,
+        Resolution::Rewound => Some(Exec::Control(Step::Continue)),
+        Resolution::Wait(slot) => Some(Exec::Level0Wait(slot)),
+    }
+}
+
+/// A barrier of the `Level0` mode (ADR-022 E.1 rows 8, 10, 11): every live slot resolved before
+/// the instruction's first effect. Compiled away in every other mode.
+#[inline(always)]
+fn level0_barrier<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Option<Exec> {
+    if M::LEVEL0 && level0_live(process) {
+        level0_resolution(interp, heap, process, 0)
+    } else {
+        None
+    }
+}
+
+/// An observation of the `Level0` mode (ADR-022 D.3): when one of the top `count` operands is a
+/// deferred reference, every live slot is resolved first (C.6). Compiled away in every other mode.
+#[inline(always)]
+fn level0_operands<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    count: usize,
+) -> Option<Exec> {
+    if !(M::LEVEL0 && level0_live(process)) {
+        return None;
+    }
+    let n = process.stack.len();
+    if process.stack[n.saturating_sub(count)..]
+        .iter()
+        .any(|o| o.is_deferred())
+    {
+        level0_resolution(interp, heap, process, 0)
+    } else {
+        None
+    }
+}
+
+/// The `Speculative` mode's poll at its safepoints (ADR-022 C.4, I; H10 step 6): a moved code
+/// epoch or the owner's drop request ends the attempt. Compiled away in every other mode.
+#[inline(always)]
+fn level0_poll<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Option<Exec> {
+    if M::SPECULATIVE
+        && let Some(cause) = interp.level0_poll(process)
+    {
+        return Some(Exec::Control(interp.level0_drop(heap, process, cause)));
+    }
+    None
+}
+
 fn pop(process: &mut Process) -> Result<Oop, VmError> {
     process.stack.pop().ok_or(VmError::StackUnderflow)
 }
@@ -178,6 +272,7 @@ fn exec<M: Mode>(
     heap: &mut Heap,
     process: &mut Process,
     fi: usize,
+    pc: usize,
     instruction: Instruction,
 ) -> Exec {
     use Instruction as I;
@@ -201,6 +296,33 @@ fn exec<M: Mode>(
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
                 Err(Denied::Fault(f)) => {
+                    // ADR-022 B.2 (slice WS-L1.1): inside a speculative attempt a sealed class-side
+                    // slot — code metadata a modification rebinds, with the epoch compared first —
+                    // is read plainly; a `var` one is shared storage, a guard; every other refusal
+                    // of the guarded dispatch ends the attempt.
+                    if M::SPECULATIVE {
+                        if f == AccessFault::Guard
+                            && interp.is_class_side_slot(heap, frame.receiver, n as usize)
+                            && interp.is_sealed_class_side_slot(heap, frame.receiver, n as usize)
+                        {
+                            if interp.code_changed(process) {
+                                return Ok(Exec::Control(interp.level0_drop(
+                                    heap,
+                                    process,
+                                    mt_process::DropCause::Epoch,
+                                )));
+                            }
+                            let v = rt_slot(heap, frame.receiver, n as usize)?;
+                            process.stack.push(v);
+                            return Ok(Exec::Next);
+                        }
+                        return Ok(Exec::Control(interp.raise_fault(
+                            heap,
+                            process,
+                            f,
+                            FaultCompletion::PushValue,
+                        )));
+                    }
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
                     {
@@ -259,6 +381,19 @@ fn exec<M: Mode>(
         }
         I::PushOuterTemporary { level, index } => {
             let ctx = interp.outer_context(heap, &frame, level)?;
+            // ADR-022 B.2 (slice WS-L1.1): inside a speculative attempt an outer temporary is
+            // read only from a context the attempt materialised, or as an immutable binding the
+            // block's manifest names (a block argument admitted by its manifest, C.1); a mutable
+            // cell of the continuation's is a guard.
+            if M::SPECULATIVE
+                && !interp.level0_outer_readable(heap, process, &frame, ctx, level, index)
+            {
+                return Ok(Exec::Control(interp.level0_drop(
+                    heap,
+                    process,
+                    mt_process::DropCause::Guard,
+                )));
+            }
             let v = rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)?;
             process.stack.push(v);
             Ok(Exec::Next)
@@ -278,6 +413,14 @@ fn exec<M: Mode>(
                 && heap.tag(binding) == mt_core::Tag::IMMUTABLE
                 && interp.code_changed(process)
             {
+                // ADR-022 I: a speculative attempt is dropped, never retried.
+                if M::SPECULATIVE {
+                    return Ok(Exec::Control(interp.level0_drop(
+                        heap,
+                        process,
+                        mt_process::DropCause::Epoch,
+                    )));
+                }
                 return Ok(Exec::Control(interp.retry_attempt(
                     heap,
                     process,
@@ -326,11 +469,26 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::PushThisContext => {
+            // ADR-022 E.1 row 8: a barrier of the continuation, a guard inside an attempt (B.2).
+            if M::SPECULATIVE {
+                return Ok(Exec::Control(interp.level0_drop(
+                    heap,
+                    process,
+                    mt_process::DropCause::Guard,
+                )));
+            }
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             let ctx = interp.materialise(heap, process, fi)?;
             process.stack.push(ctx);
             Ok(Exec::Next)
         }
         I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
+            // ADR-022 E.1 row 10: a managed store of the continuation resolves first.
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
             let value = peek(process)?;
             let accessed = write_slot(
@@ -426,6 +584,15 @@ fn exec<M: Mode>(
             }
         }
         I::StoreTemporary(n) | I::PopStoreTemporary(n) => {
+            // ADR-022 D.2: a deferred reference never enters a materialised frame's `Context` (a
+            // heap slot); none can, since a materialised frame issues nothing and every
+            // materialisation is a barrier — resolved here should one reach it.
+            if M::LEVEL0
+                && frame.is_materialised()
+                && let Some(e) = level0_operands::<M>(interp, heap, process, 1)
+            {
+                return Ok(e);
+            }
             let value = peek(process)?;
             interp.write_temp(heap, process, fi, n as usize, value)?;
             if matches!(instruction, I::PopStoreTemporary(_)) {
@@ -434,6 +601,10 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::StoreOuterTemporary { level, index } | I::PopStoreOuterTemporary { level, index } => {
+            // ADR-022 E.1 row 10.
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             let pops = matches!(instruction, I::PopStoreOuterTemporary { .. });
             let value = peek(process)?;
             let ctx = interp.outer_context(heap, &frame, level)?;
@@ -473,6 +644,10 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::StoreGlobal(n) | I::PopStoreGlobal(n) => {
+            // ADR-022 E.1 row 10.
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             let pops = matches!(instruction, I::PopStoreGlobal(_));
             let value = peek(process)?;
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
@@ -510,6 +685,12 @@ fn exec<M: Mode>(
             }
         }
         I::PopBindTemporary(n) => {
+            if M::LEVEL0
+                && frame.is_materialised()
+                && let Some(e) = level0_operands::<M>(interp, heap, process, 1)
+            {
+                return Ok(e);
+            }
             let value = pop(process)?;
             interp.write_temp(heap, process, fi, n as usize, value)?;
             Ok(Exec::Next)
@@ -518,10 +699,32 @@ fn exec<M: Mode>(
             if attention(heap) {
                 return Ok(Exec::Attention);
             }
+            if let Some(e) = level0_poll::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }
+            // ADR-022 D.3: the receiver and every argument resolve before the lookup.
+            if let Some(e) = level0_operands::<M>(interp, heap, process, arity as usize + 1) {
+                return Ok(e);
+            }
             let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
+            if M::LEVEL0 {
+                // ADR-022 C.1: a candidate send at its site.
+                let site = SendSite {
+                    frame: fi,
+                    pc: pc as u32,
+                };
+                return Ok(Exec::Control(interp.send_at::<M>(
+                    heap,
+                    process,
+                    selector,
+                    arity as usize,
+                    None,
+                    Some(site),
+                )));
+            }
             Ok(Exec::Control(interp.send_in::<M>(
                 heap,
                 process,
@@ -534,8 +737,14 @@ fn exec<M: Mode>(
             if attention(heap) {
                 return Ok(Exec::Attention);
             }
+            if let Some(e) = level0_poll::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
+            }
+            if let Some(e) = level0_operands::<M>(interp, heap, process, arity as usize + 1) {
+                return Ok(e);
             }
             let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
             let home_method = match frame.kind {
@@ -546,6 +755,20 @@ fn exec<M: Mode>(
             let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
             if superclass.is_null() || superclass == interp.nil {
                 return Err(VmError::Layout("super send from a root class"));
+            }
+            if M::LEVEL0 {
+                let site = SendSite {
+                    frame: fi,
+                    pc: pc as u32,
+                };
+                return Ok(Exec::Control(interp.send_at::<M>(
+                    heap,
+                    process,
+                    selector,
+                    arity as usize,
+                    Some(superclass),
+                    Some(site),
+                )));
             }
             Ok(Exec::Control(interp.send_in::<M>(
                 heap,
@@ -558,6 +781,9 @@ fn exec<M: Mode>(
         I::SendSpecial(s) => {
             if attention(heap) {
                 return Ok(Exec::Attention);
+            }
+            if let Some(e) = level0_poll::<M>(interp, heap, process) {
+                return Ok(e);
             }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
@@ -572,6 +798,12 @@ fn exec<M: Mode>(
                 process.stack.push(v);
                 return Ok(Exec::Next);
             }
+            // ADR-022 D.3: the fast path takes no deferred operand (it is neither a SmallInteger
+            // nor an immediate; two equal words are identical whatever they resolve to), so the
+            // slow path resolves.
+            if let Some(e) = level0_operands::<M>(interp, heap, process, 2) {
+                return Ok(e);
+            }
             let selectors = special(heap, interp, special_objects::SPECIAL_SELECTORS)?;
             let selector = rt_slot(heap, selectors, s.index() as usize)?;
             Ok(Exec::Control(
@@ -583,6 +815,10 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::JumpIfTrue(d) | I::JumpIfFalse(d) => {
+            // ADR-022 D.3: a deferred operand of a conditional jump is observed.
+            if let Some(e) = level0_operands::<M>(interp, heap, process, 1) {
+                return Ok(e);
+            }
             let v = pop(process)?;
             let want = matches!(instruction, I::JumpIfTrue(_));
             if v == interp.true_object {
@@ -605,12 +841,16 @@ fn exec<M: Mode>(
             if attention(heap) {
                 return Ok(Exec::Attention);
             }
+            if let Some(e) = level0_poll::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }
             // B.10 (WS-T1.3): a loop of inlined special selectors never sends, so inside an
-            // attempt its backward jump compares the code epoch; a change retries the attempt.
-            if M::IN_ATTEMPT && interp.code_changed(process) {
+            // attempt its backward jump compares the code epoch; a change retries the attempt
+            // (a speculative attempt's poll above dropped it already, ADR-022 I).
+            if M::IN_ATTEMPT && !M::SPECULATIVE && interp.code_changed(process) {
                 return Ok(Exec::Control(interp.retry_attempt(
                     heap,
                     process,
@@ -621,10 +861,26 @@ fn exec<M: Mode>(
             Ok(Exec::Next)
         }
         I::ReturnMethod | I::ReturnBlock => {
+            // ADR-022 D.5, E.1 rows 9 and 14: the issuing frame's return resolves its live slots
+            // first (a turn's entry's return ends the turn's attempts).
+            if M::LEVEL0
+                && level0_live(process)
+                && process
+                    .level0
+                    .as_ref()
+                    .is_some_and(|table| table.has_live_issuer_from(fi as u32))
+                && let Some(e) = level0_resolution(interp, heap, process, fi as u32)
+            {
+                return Ok(e);
+            }
             let v = pop(process)?;
             Ok(Exec::Control(interp.return_from_top(heap, process, v)))
         }
         I::ReturnNonLocal => {
+            // ADR-022 E.1 row 9: a non-local return resolves every live slot first.
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
+            }
             let value = pop(process)?;
             match interp.home_status(heap, process, frame.home)? {
                 HomeStatus::Live(home) => Ok(Exec::Control(interp.unwind(
@@ -632,6 +888,10 @@ fn exec<M: Mode>(
                     process,
                     Pending::Return { home, value },
                 ))),
+                // ADR-022 B.2: a non-local return whose home lies outside the attempt is a guard.
+                HomeStatus::Dead | HomeStatus::Foreign if M::SPECULATIVE => Ok(Exec::Control(
+                    interp.level0_drop(heap, process, mt_process::DropCause::Guard),
+                )),
                 HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(interp.cannot_return(
                     heap,
                     process,
@@ -642,6 +902,11 @@ fn exec<M: Mode>(
         I::CreateBlock { block, copied } => {
             if copied != 0 {
                 return Err(VmError::CopiedValuesUnsupported);
+            }
+            // ADR-022 E.1 row 11, D.2: creating a block materialises the frame — its temporaries
+            // move into a heap `Context` — so every live slot resolves first.
+            if let Some(e) = level0_barrier::<M>(interp, heap, process) {
+                return Ok(e);
             }
             let closure = interp.create_block(heap, process, fi, block as usize)?;
             process.stack.push(closure);
@@ -671,6 +936,11 @@ fn must_be_boolean<M: Mode>(
     process: &mut Process,
     value: Oop,
 ) -> Step {
+    // ADR-022 B.2: a non-boolean jump inside a speculative attempt signals: the attempt drops.
+    if M::SPECULATIVE {
+        let _ = value;
+        return interp.level0_drop(heap, process, mt_process::DropCause::Exception);
+    }
     let selector = match require(interp.selectors.must_be_boolean, "mustBeBoolean") {
         Ok(s) => s,
         Err(e) => return Step::Error(e),

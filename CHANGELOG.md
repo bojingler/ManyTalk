@@ -34,6 +34,19 @@ from 0.1.0 on.
   called by nothing; the deferred reference's encoding and the static candidacy summary; the stage-7
   vocabulary with an empty plan, and the staged-conformance statement's stage-7 rows listed apart
   from the later ones. With the flag off nothing changes.
+- Slice WS-L1.1, restricted Level 0's mechanism behind `--level0` (ADR-022 B–E, H.1–H.2, I): a
+  send of a method that may speculate, its operands admissible, runs as a speculative attempt on
+  a helper worker, its result a deferred reference on the continuation's stack — accepted at the
+  first observation or barrier after the code epoch's check, or dropped (a guard, a signal, a
+  moved epoch, a cancellation, a resource refusal) and the issuing frame rewound to the send,
+  which executes inline —; the `Speculative` mode's guarded barrier (completed values and the
+  attempt's own allocations, everything else a guard) and the third column of 70 primitive rows;
+  the predictor; the counts of `RuntimeDiagnostics levelZero`; a model check of the slot
+  protocol, which made the owner store a drop request before its compare-and-swap; the corpus
+  package `Conformance-LevelZero` with F-34.3-191's `sunit` leg, which `scripts/check.sh` runs
+  under the flag on both executors. Every answer is the flag-off answer; without the flag nothing
+  of it runs. Fixed on the way: a re-armed process — `manytalk test`'s `runCase` — kept the
+  cancellation mask of its last settlement.
 - `docs/history.md`, the owner's background and technical overview of the project, which the
   README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
   allow-list loses its one entry.

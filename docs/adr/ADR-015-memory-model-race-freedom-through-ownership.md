@@ -330,6 +330,24 @@ the drop request and the park's `waiting` word sequentially consistent, the park
 tested between two threads. The `Level0` and `Speculative` modes are declared as skeletons with
 `Plain`'s access. The model check is WS-L1.1's (`level0_model.rs`).
 
+*As built in slice WS-L1.1 (2026-10-29; ADR-022 "Implementation notes of slice L1.1"):* §1's Level 0
+row is the `Speculative` mode's guarded access: a tag-1 read and the attempt's own chunks plainly,
+every other access a guard, no read set and no tracking (§4's restricted form). H10 runs as §2
+describes it, and its model check is `mt-conformance/tests/level0_model.rs` (§6): a `stateright`
+model of one owner, its two-slot table, two helpers and the token queue, checking that no wake is
+lost, that a stale wake completes no other wait, that no stale token claims, that only a released
+hold's token claims from `Held`, that every shell is rooted by exactly one party, that every
+attempt's chunks are decided exactly once and never while open, and that nothing leaks at the end —
+2 347 460 states in the bounded configuration that `cargo test` runs, 7 577 753 at the full bound —,
+with nine seeded defects each found. Written before the code's last step, the model found one: the
+owner's abandonment must store the drop request **before** its compare-and-swap (C.8's "first marks
+every live slot dropped"); in M8.0's order — the compare-and-swap first, the request when it found
+the attempt running — a helper could publish `Done` and make its second look between the owner's
+read and its store, and an owner that ended left the attempt's chunks undecided for ever. With the
+request first, the owner's store and compare-and-swap and the helper's compare-and-swap and second
+look form a Dekker pair, all four sequentially consistent, and one of the two drops the attempt;
+`Interpreter::level0_abandon` is built so.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

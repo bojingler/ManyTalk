@@ -2069,3 +2069,203 @@ the flag-off record and fail under `--level0` until slice WS-D8.1 makes them hol
 L1.1's suite under the flag counts those two apart until D8.1 merges. `statement.rs`'s former Level
 0 and replay test is now two tests, `level0_is_one_session_flag_off_by_default` and
 `replay_and_record_have_no_option`, which D8.1's statement rows name.
+
+## Implementation notes of slice L1.1 (WS-L, round 1)
+
+Slice WS-L1.1 (L.4's round 1, the critical path) on main 9e0b819 (366a70a when it began; the
+commits between were documents only). What landed, crate by crate, with the exact names:
+
+- **The guarded barrier (`mt-authority`; C.4, B.2).** `AccessMode::guarded_owns(&mut self, heap,
+  oop) -> bool`, a default method answering `false`, overridden by the one guarded mode;
+  `dispatch_guarded` admits a tag-1 read (a tag-1 write stays `Immutable`), then an object whose
+  tag is not `Tag::RUNTIME` and that `guarded_owns` finds in the attempt's chunks — read and written
+  in place —, and answers `Guard` for everything else, the caches untouched; the runtime tag is
+  tested before the range so that no runtime object is ever the attempt's.
+- **The process (`mt-process`; C.2, C.5, C.7, D.7).** `ProcessKind::Shell { owner, slot }` (the
+  slot added to M8.0's variant) and `ProcessKind::shell_slot`; `NativeKind::Level0Boundary { slot,
+  phase }` with `Level0Phase { Start, Body, Dropped(DropCause) }`, the shell's bottom frame, whose
+  phase records `#level0Started` and a drop's cause; `ReExecuteWait::Level0(slot)`, the
+  observation's wait. `Level0Issue` gains the send's `operands` (the rewind pushes them back), the
+  attempt's id and `code_epoch`, `predictor_index`, and the owner's facts `abandoned` and `helped`;
+  `Level0Table` gains `reference`, `take_kept_shell`, `keep_shell` and `empty_shell` (a shell is
+  reused across issues of its slot), `issuer` and `has_live_issuer_from` (a frame's live slots),
+  `has_resolved`, and `mark_inline` and `take_inline` (H.3: the send a rewind left its frame at
+  executes inline once).
+- **The scheduler (`mt-sched`; H.1, H.2, N.2).** `Scheduler::level0_nanos` (the predictor's floor
+  under the parallel executor; the reference executor reads no clock for Level 0) and
+  `level0_watched(name)` (whether an installed script declares a checkpoint name or a process awaits
+  it); the helper entry of M8.0 called.
+- **The summary (`mt-bytecode`; B.1, B.3).** `summary::candidacy_of(codes, primitive)`, the
+  summary over a method's bytecodes and its blocks', which the interpreter collects from the
+  method's literals at any depth.
+- **The modes (`mt-interp::transactions`; C.4).** `Mode::LEVEL0` and `Mode::SPECULATIVE`,
+  constants false by default; `Level0` (`LEVEL0` true, `Plain`'s access) and `Speculative`
+  (`SPECULATIVE` and `IN_ATTEMPT` true) whose access is `SpeculativeAccess` over the shell's
+  attempt record, `GUARDED` true, every hook answering `Guard`; the dispatch of C.4 also chooses the
+  mode of `Interpreter::send` and of the public `Interpreter::step`.
+- **Candidacy (C.1, B.1, H.2; `mt-interp::send`, `level0`).** `MethodCache` keeps B.1's summary
+  byte in a parallel `Vec<u8>`, allocated at the worker's first `Level0` consideration and reset
+  with its entry (`SUMMARY_UNKNOWN`, `SUMMARY_KNOWN`, `SUMMARY_CANDIDATE`,
+  `SUMMARY_NO_RECEIVER_READ`); `lookup_cached_at` answers the entry's index beside the method. In
+  the `Level0` mode a `Send` or `SuperSend` resolved to a method without a primitive tests the
+  byte's candidate bit — one test for a method that may never speculate —; an unknown byte is
+  computed by `Interpreter::level0_classify` from the worker's `Predictor` record of the method,
+  or from its bytecodes when it has none. `Interpreter::level0_consider` then asks the predictor,
+  the process (unmasked, outside a transaction, not a shell, its home bound, no allocation
+  domain, no default lease), the frame (a method or block frame not materialised), the operands
+  (C.1 item 2: the receiver an immediate, `nil`, `true`, `false`, a tag-1 object, a class, or an
+  object of the process's home tag under `NO_RECEIVER_READ`; an argument an immediate, a tag-1
+  object, a class, a block whose manifest captures no mutable cell and has no non-local return, or
+  an object of the home tag — a borrowed, region-0, shared or runtime object refused), the
+  owner's authority over its home subdivision (whole: no live grant suspends it), H.3's inline
+  mark and a free slot.
+- **The issue (C.3).** `Interpreter::level0_issue`: an attempt id (`World::next_attempt_id`), the
+  shell prepared — the owner's pid and its `Process` object, `AuthorityContext::new(SHELL_PRINCIPAL,
+  home region, home subdivision)` with `SHELL_PRINCIPAL` = `Pid::LIMIT`, a `Level0` attempt record
+  with the code epoch, the `Level0Boundary` frame, the method activated above it over the moved
+  operands —, the rewind point recorded, `Oop::deferred(slot, generation)` pushed, the helper entry
+  offered (`offer_level0` in the process's band and pool), `#level0Issued`.
+- **The helper's run (C.4, H10; `mt-interp::executor`).** `Executor::run_helper` claims the shell
+  (`claim_level0`; the arm tests `is_helper` before `is_driver`), and `run_level0_attempt` attaches
+  its label (`Heap::begin_level0_attempt`), arrives at `#level0Started`, runs `RUN_ON_QUANTA` (64)
+  quanta in the `Speculative` mode with the shell lent as the worker's running process, detaches
+  the label (`end_attempt`) and hands the shell back preempted, completed (`#level0Completed`, the
+  first look at a drop request, `complete`, the second look) or dropped (the shell emptied, the
+  chunks discarded, `drop_attempt`), waking a waiting owner.
+- **The speculative attempt's guards (B.2, C.4).** The gate of the `Speculative` mode's send runs
+  a primitive only when `L0Class::of_entry` admits its row, through `fun_speculative`; any other row
+  ends the attempt (`level0_guard_cause`: `Exception` for the signal rows, `Guard` otherwise), as do
+  `doesNotUnderstand:` and a non-Boolean jump (`Exception`), a guarded access (`Guard`), a moved
+  epoch at a safepoint (`Epoch`), a drop request (`Interpreter::level0_poll`), `PushThisContext`
+  and a non-local return out of the attempt (`Guard`), and an allocation refusal (`Pressure`):
+  `Interpreter::level0_drop` drops the frames above the boundary without their cleanups and
+  records the cause in its phase.
+- **The third column (C.4; `mt-interp::primitives`).** 70 rows of the kernel table: 33 shared (the
+  row's own function: storage-free, or reading only immediates, completed values, headers and
+  runtime metadata only code modification changes; the string rows through
+  `text::app_bytes_in`, shell-aware), 37 built — the `Speculative` instantiation of a mode-generic
+  row (`basic_at::<M>` and its kind) or a function of the new module `primitives::speculative`
+  that checks its receiver first (`Tag::RUNTIME` and its kind) —; no row of the facilities' or the
+  transactions' tables. `corpus/PRIMITIVES.md` lists each row's column, and a test compares the
+  lists with the registry.
+- **Resolution, acceptance, the rewind (C.5–C.8, D.3–D.5, E.1).** `Interpreter::level0_resolve`
+  resolves every live slot in issue order at every resolution point of D.3 — a send's operands, a
+  special send's slow path, a conditional jump, a return, a block's capture, `thisContext` — and at
+  every barrier of E.1 (a primitive of the barrier rows, `level0_barrier`; a managed store): `Done`
+  is validated against the code epoch and accepted (`level0_accept`: `commit_attempt(id, None)`,
+  `#level0Accepted`, the result substituted in the issuing frame's stack region and temporaries and
+  in the later slots' snapshots, the slot `Resolved` until its frame returns); `Dropped` (and a
+  stale `Done`) rewinds (`level0_rewind`, `level0_restore`: later slots abandoned, the frames above
+  dropped without their cleanups, the stack cut to the recorded height and the operands pushed back,
+  the temporaries restored, `pc` at the send, marked inline); an unfinished one parks the observing
+  instruction (`level0_park` under a `ReExecute` frame, `level0_park_send` under a `Resend` frame
+  for a barrier primitive) and the executor helps or parks the owner on `#level0`. C.8:
+  `level0_cancel` before a cancellation's delivery (the `unwind` hook), `level0_end` when a process
+  settles; `level0_abandon` stores the drop request before its compare-and-swap (below);
+  `level0_sweep` frees what may go at the next candidacy.
+- **The predictor (H.2).** `Predictor`, per worker, `PREDICTOR_ENTRIES` (1024) records in two-way
+  sets (`PREDICTOR_WAYS`), keyed by the class index, the selector's and the method's identity hashes
+  and the code epoch — so that it survives the method cache's emptying at every collection —; a
+  record with a history (a suppression, a back-off exponent, a zero-overlap run) never gives its
+  way, and a method without a record is no candidate on that worker. The policy is H.2's:
+  `LEVEL0_ELIGIBLE_SENDS` (4), the first drop of any cause or `LEVEL0_ZERO_OVERLAP` (4) zero-overlap
+  observations suppressing for 2^k candidacies, k from 1 to `LEVEL0_BACKOFF_MAX` (10), then until
+  the epoch moves; zero overlap is an attempt the owner helped or waited for, or, under the
+  parallel executor, one shorter than `LEVEL0_FLOOR_NS` (30 µs).
+- **The counters and the checkpoints (N.1–N.3).** `SessionCounters`: one `Level0Counters` per
+  worker on its own 128-byte line (`COUNTER_WORKERS` = 64, beyond which workers share modulo),
+  relaxed, the live gauge's parts wrapping and their sum exact; `RuntimeDiagnostics levelZero`
+  sums them. `Interpreter::level0_arrive` arrives at N.2's names only while
+  `Scheduler::level0_watched` says one is watched, the helper's in the owner's name; a hold there is
+  passed (L1.2's).
+- **Tests.** `mt-interp`'s unit tests (the counters, the predictor's back-off and ways, the barrier
+  rows and the guard causes, the third column against the categories); `mt-interp/tests/level0.rs`
+  (nine tests over the kernel image booted as `manytalk build` boots it, each doit run with the
+  flag and without, the answers equal: issue, help and acceptance, a guard's drop and rewind, a
+  signal's, every resolution point, a full table, the flag off, a seed's replay, collections at
+  every allocation with attempts live, the contract's third column);
+  `manytalk/tests/level0.rs` (a doit under `--level0` under both executors, its answer the
+  flag-off one; without the flag every count 0); `mt-conformance/tests/level0_rows.rs` (K.3's
+  harness: the deferred oop through a collection, the shells traced by their owner and a running
+  one by its worker, a running shell lent at a world stop, the hand-back cycle under the heap's
+  stress mode, a helper stopped by its owner's drop request); `mt-conformance/tests/level0_model.rs`
+  (below); and in the corpus `Conformance-LevelZero`'s `LevelZeroHashTest`, F-34.3-191's `sunit`
+  leg (a), written before WS-D8.1's skeletons merged (its comment and the package's say so): a
+  class-side candidate builds an `IdentitySet` and an `IdentityDictionary` keyed by 64 fresh keys
+  inside an attempt, which is accepted, and every key is found again with the hash observed
+  inside — under both executors and over 100 seeds; it skips without the flag. `scripts/check.sh`
+  runs the package under `--level0` on both executors over a freshly built image.
+- **A fix outside the mechanism.** `Interpreter::start_send` gives up the cancellation mask of the
+  process's last settlement (`Executor::settle` masks a settling process, §8.4): `manytalk test`
+  re-arms the process that ran `selector:` for `runCase`, which therefore ran masked — never a
+  Level 0 candidate (C.1 item 3) and with its cancellation deferred — in every session, the flag
+  off included. The suite's counts are unchanged by it.
+
+**The model check** (K.3; `level0_model.rs`, a `stateright` model of one owner, a two-slot table,
+two helpers and the token queue). Its properties hold in the bounded configuration that `cargo test`
+runs (2 347 460 states) and at the full bound (`--include-ignored`, 7 577 753 states): (W) no wake
+is lost, (A) a stale wake completes no other wait, (G) no stale token claims, (H) only a released
+hold's token claims from `Held`, (R) every shell is rooted by exactly one party, (C) every attempt's
+chunks are decided exactly once and never while open, (T) nothing leaks at the end; the state graph
+is acyclic, so (T) at the terminal states is the protocol's liveness. Nine seeded defects are each
+found: `ParkWithoutReread` and `HelperReadsWaitingFirst` (W), `TokenWithoutGeneration` (G),
+`OwnerFreesRunning` (R), `NoSecondRecheck` and `RequestAfterRead` (T), `HeldClaimableByAnyToken`
+(H), and the model's own `WakeTakenAsOutcome` (A) and `WakeForgotten` (W). Written before the
+code's last step, it found the one change of the protocol: **the owner's abandonment stores the
+drop request before its compare-and-swap** (C.8's "first marks every live slot dropped"). In M8.0's
+order — `abandon`, then `request_drop` when the slot was running — a helper could publish `Done`
+and make its second look between the owner's read and its store, and an owner that ended left the
+attempt's chunks undecided for ever (the defect `RequestAfterRead`, a ten-step trace). The model
+also records three facts for L1.2: a property "every slot `Free` or `Resolved` at the end" cannot
+hold, since C.8 lets an owner end while an abandoned attempt is out (its slot ends `Dropped`); an
+older generation's helper may wake the owner of a newer one, harmless because a wake only makes the
+owner look again; and (H) needs a second token of a held attempt — M8.0's pick arm keeps a `Held`
+slot's token, so a hold requeues it and the release offers another; L1.2 chooses F.4's reading or
+this one, the compare-and-swap making either safe.
+
+**Departures**, each decided conservatively:
+
+1. A shell's object slot is the owner's `Process` object, not C.2's `Oop::NULL`: the contexts the
+   attempt materialises (a block's home, `thisContext` is a guard) name their process.
+2. A shell's authority context names `SHELL_PRINCIPAL`, beyond the pid space, with the owner's home
+   region and subdivision: its allocations take the owner's home tag, and an access that reaches
+   `Plain`'s slow path from a primitive finds no authority and faults, so the attempt drops.
+3. An issue from a materialised frame is refused (C.1 item 3 extended): a deferred reference lives
+   on the stack only (D.2), and a `Context` would expose the frame's slots.
+4. B.1's summary byte packs the decision, not the nine bits (the integrator's note at M8.0's merge):
+   `KNOWN`, `CANDIDATE` (`MAY_SPECULATE` and the cost hint) and `NO_RECEIVER_READ` in a parallel
+   array of the method cache, the nine bits in the worker's predictor record; H.2's history lives
+   in that record, keyed and set-associative, rather than in a `score` byte of the entry — the
+   method cache is emptied at every collection, which would forget every suppression, and
+   `CacheEntry` keeps its 32 bytes.
+5. The block rows of category *(that of the block)* — `blockValue`, `blockValueWithArguments`,
+   `performWithArguments` — are admitted with the third column (C.4 admits three categories): the
+   block or the send runs in the attempt's own mode, under its guards, as B.2 has blocks evaluated
+   inside an attempt.
+6. A bound `WriteOnce` is read through `sharedAt`, which has no third column: its read is a guard,
+   not B.2's acquire load, until K.1's `writeOnceValue` primitive exists (the corpus defers it as an
+   optimisation). A guard is sound.
+7. The abandonment's order (above): C.8's text, which M8.0's code had reversed.
+8. Candidacy checks the owner's authority over its own home subdivision (one read of the tables
+   per issue): a live grant that suspends it would make the guarded range test admit what the
+   inline send could not access.
+9. `candidates` counts a send whose byte says it is worth trying, before the predictor's say, and
+   `suppressed` counts the predictor's refusals, a missing record included; `helped` and `waited`
+   count an attempt once at most.
+10. N.2's checkpoints are arrived at only while watched (`level0_watched`), so that an unscripted
+    run's trace and seeded draws do not move by them (F.2); holds at them pass until L1.2.
+
+**What the next slices need.** WS-L1.2: `withoutLevelZeroDo:` turns candidacy off at
+`Interpreter::level0_consider`'s head (a counter on the process); a hold at a Level 0 checkpoint is
+`Level0Table::hand_back(reference, shell, Held)` from `run_level0_attempt` at the helper's
+`level0_arrive` and a released hold's claim `claim(reference, true)` (`Scheduler::claim_level0`
+passes `false` today); `RuntimeDiagnostics attempts` lists Level 0 slots from `Process.level0`
+(`Level0Table::state`, `reference`, `with_issue`), and the processes' snapshot names the `#level0`
+wait. WS-D8.2: `--reference --level0` replays by seed (one helper entry in the one queue, the owner
+helping; no clock read); the counts are relaxed sums, exact once the run is quiescent; the model's
+full bound is `cargo test --release -p mt-conformance --test level0_model -- --include-ignored`.
+WS-E9.2: a process's live attempts are `Process.level0`'s `Level0Table::live()`, its shells running
+on helpers are the claimed helper entries, and a shell runs under its owner's pid. WS-P2.2: the
+stream defaults are `LEVEL0_SLOTS` (8), `LEVEL0_CHUNK_WORDS` (256), `LEVEL0_FLOOR_NS` (30 µs),
+`LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
+`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2), all in `mt_interp::level0` but the first two.

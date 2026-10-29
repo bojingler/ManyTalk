@@ -1847,7 +1847,9 @@ attempt table and the helper entry's functions called by nothing, the deferred o
 candidacy summary, the stage-7 vocabulary with an empty plan and the statement's split lists
 (ADR-022 "Implementation notes (M8.0)"). Merged on 2026-10-29 (9e0b819); round 1 launched the same
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
-sessions in the browser.
+sessions in the browser. In round 1, slice WS-L1.1 built the mechanism behind the flag — candidacy,
+the attempt on a helper worker, acceptance and the rewind, the barriers, the guards, the predictor,
+the counts — every answer the flag-off one (ADR-022 "Implementation notes of slice L1.1").
 
 ### After the first outcome
 

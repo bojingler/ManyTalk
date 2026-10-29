@@ -62,8 +62,8 @@
 //! - [`disassemble_method`] output is deterministic and used verbatim in golden tests.
 //! - [`summary::candidacy`] (ADR-022 B.3; slice M8.0) is a pure function over a method's bytecode
 //!   and its blocks' — restricted Level 0's static candidacy summary, advisory only (the runtime
-//!   guards decide soundness) and stored nowhere in the image —, called by nothing before WS-L1.1
-//!   computes it at the method cache.
+//!   guards decide soundness) and stored nowhere in the image —, which the interpreter's `Level0`
+//!   mode computes at the method cache (slice WS-L1.1).
 
 pub mod disassembler;
 pub mod layout;

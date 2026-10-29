@@ -34,10 +34,10 @@
 //! (ADR-011 B.2). The shell is always rooted by exactly one party: a worker while it runs it, the
 //! owner's table otherwise ([`Level0Table::trace`], D.7).
 //!
-//! Slice M8.0 declares the table and its protocol as real code **called by nothing**: no process
-//! has a table (`Process.level0` is `None` everywhere), nothing issues. WS-L1.1 issues attempts at
-//! candidate sends, claims them on helper workers and resolves them in the continuation; the
-//! `stateright` model of the protocol (K.3, `level0_model.rs`) is that slice's too.
+//! Slice M8.0 declared the table and its protocol; since slice WS-L1.1 the interpreter's `Level0`
+//! mode issues attempts at candidate sends, helper workers claim them and the continuation
+//! resolves them — a process without the flag never has a table (`Process.level0` stays `None`)
+//! —, and `mt-conformance`'s `level0_model.rs` model-checks the protocol (K.3).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -186,6 +186,15 @@ impl Level0Ref {
 /// nanosecond stamp. The temporaries' vector keeps its capacity across the slot's reuse
 /// (`Vec`, not C.2's `SmallVec`: ADR-007 keeps the workspace on the standard library; a push past
 /// the capacity is the spill C.2 names).
+///
+/// Slice WS-L1.1 adds what the owner needs beside C.2's fields: the send's receiver and
+/// arguments ([`operands`](Self::operands)), which the rewind pushes back so that the send
+/// executes inline from its beginning (C.7: the operand stack is cut to the height below the
+/// receiver, and the operands moved into the shell are gone from it); the attempt's id and code
+/// epoch (the relabel or the discard, the validation at acceptance, C.5); the index of the
+/// method's record in the issuing worker's predictor (H.2); and the owner's own facts
+/// about the attempt — whether it abandoned it (a later slot of a rewind, a cancellation, C.7,
+/// C.8), helped it or waited for it (the predictor's zero-overlap observations, H.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Level0Issue {
     /// The issuing frame.
@@ -194,12 +203,33 @@ pub struct Level0Issue {
     pub pc: u32,
     /// The operand stack's height below the send's receiver.
     pub operand_height: u32,
-    /// The issuing frame's temporaries at the send.
+    /// The issuing frame's slots below the send at its issue (slice WS-L1.1): its temporaries
+    /// and the operands pending under the send's receiver (a cascade's receiver, an outer send's
+    /// receiver and earlier arguments), from the frame's base to
+    /// [`operand_height`](Self::operand_height). The rewind restores them all (C.7): after the
+    /// issue the continuation may consume a pending operand — a cascade's last part takes the
+    /// receiver its earlier parts duplicated — without observing a deferred reference.
     pub temps: Vec<Oop>,
     /// The method the candidate send resolved to (the predictor's key).
     pub method: Oop,
-    /// When the attempt was issued, in nanoseconds of the scheduler's clock.
+    /// When the attempt was issued, in nanoseconds of the scheduler's clock (0 under the
+    /// reference executor, which reads no clock for Level 0: F.4's replay).
     pub issued_ns: u64,
+    /// The send's receiver and arguments, receiver first (C.7's rewind pushes them back).
+    pub operands: Vec<Oop>,
+    /// The attempt's id (`Attempt.id.0` of the shell's record; 0 before the first issue).
+    pub attempt: u64,
+    /// The code-modification epoch at the issue (hook 8; C.5's validation).
+    pub code_epoch: u64,
+    /// The index of the method's record in the issuing worker's predictor (H.2).
+    pub predictor_index: u16,
+    /// The owner abandoned the attempt (C.7's later slots, C.8): it frees the slot, without a
+    /// rewind, once the shell is back.
+    pub abandoned: bool,
+    /// The owner ran the attempt itself (helping, C.5): a zero-overlap observation (H.2).
+    pub helped: bool,
+    /// The owner parked for the attempt (C.5): a zero-overlap observation (H.2).
+    pub waited: bool,
 }
 
 /// One slot of the table (ADR-022 C.2): the protocol's words as atomics — the state and the
@@ -222,6 +252,10 @@ pub struct Level0Slot {
     cause: AtomicU8,
     /// The rewind point and the predictor's record.
     issue: Mutex<Level0Issue>,
+    /// The index of the issuing frame (owner-written at the issue, slice WS-L1.1): what a return
+    /// of the `Level0` mode asks without the issue record's lock — whether the returning frame
+    /// issued a live attempt (D.5).
+    frame: AtomicU32,
 }
 
 const fn pack(generation: u64, state: Level0State) -> u64 {
@@ -246,6 +280,7 @@ impl Level0Slot {
             result: AtomicU64::new(0),
             cause: AtomicU8::new(DropCause::None as u8),
             issue: Mutex::new(Level0Issue::default()),
+            frame: AtomicU32::new(0),
         };
         // A std mutex initialises its lock lazily; the first lock is here, never on a settlement
         // or a claim (§27.6.8).
@@ -282,10 +317,11 @@ impl Level0Slot {
     }
 }
 
-/// A process's attempt table (ADR-022 C.2): allocated at the process's first candidate send by
-/// WS-L1.1 (natively; a failed allocation makes the send inline), shared between the owner and
-/// the helpers through `Process.level0`'s `Arc` and freed when the last of them lets go (C.8:
-/// "after the last helper's hand-back"; C.2's `Box` became an `Arc` for that, slice M8.0).
+/// A process's attempt table (ADR-022 C.2): allocated at the process's first candidate send
+/// (natively, slice WS-L1.1; a failed allocation makes the send inline), shared between the
+/// owner and the helpers through `Process.level0`'s `Arc` and freed when the last of them lets
+/// go (C.8: "after the last helper's hand-back"; C.2's `Box` became an `Arc` for that, slice
+/// M8.0).
 #[derive(Debug)]
 pub struct Level0Table {
     /// The owner's pid (the token's, [`Level0Ref::pid`]).
@@ -297,6 +333,10 @@ pub struct Level0Table {
     live: AtomicU8,
     /// The next issue order (C.6). The owner's alone.
     next_order: AtomicU32,
+    /// The send a rewind left its frame at (C.7; slice WS-L1.1), which then executes inline once
+    /// and is never issued again (H.3: no attempt is re-issued after a drop): the frame and the
+    /// send's `pc`. The owner's alone.
+    inline_next: Mutex<Option<(FrameRef, u32)>>,
 }
 
 impl Level0Table {
@@ -308,6 +348,7 @@ impl Level0Table {
             generation: AtomicU64::new(0),
             live: AtomicU8::new(0),
             next_order: AtomicU32::new(0),
+            inline_next: Mutex::new(None),
         }
     }
 
@@ -408,7 +449,12 @@ impl Level0Table {
         {
             let mut issue = lock(&s.issue);
             issue.temps.clear();
+            issue.operands.clear();
+            issue.abandoned = false;
+            issue.helped = false;
+            issue.waited = false;
             fill(&mut issue);
+            s.frame.store(issue.frame.index, Ordering::Relaxed);
         }
         *lock(&s.shell) = Some(shell);
         self.live.fetch_add(1, Ordering::Relaxed);
@@ -519,9 +565,10 @@ impl Level0Table {
     /// The owner drops an attempt no worker runs (C.7's rewind of the later slots, C.8's
     /// cancellation): `Issued`, `Preempted` or `Done` → `Dropped` with `cause`, the shell still in
     /// the slot; a token still queued fails its claim. `false` when the slot is in another state
-    /// — `Running` or `Held`, where the owner requests the drop instead
-    /// ([`request_drop`](Self::request_drop)) and the generation protects the shell until its
-    /// hand-back.
+    /// — `Running` or `Held`, where the helper honours the drop request, which the owner stores
+    /// **before** this call ([`request_drop`](Self::request_drop); C.8's order, the Dekker pair
+    /// of the helper's `Running → Done` and its second look), and the generation protects the
+    /// shell until its hand-back.
     pub fn abandon(&self, slot: u8, cause: DropCause) -> bool {
         debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         let s = self.slot(slot);
@@ -532,6 +579,9 @@ impl Level0Table {
         ] {
             if s.transition_current(from, Level0State::Dropped) {
                 s.cause.store(cause as u8, Ordering::SeqCst);
+                // A done attempt's result lies in the chunks its dropper discards next: no root
+                // may keep it (the collector would clear it, ADR-019 B.7's check).
+                s.result.store(Oop::NULL.raw(), Ordering::Release);
                 return true;
             }
         }
@@ -613,7 +663,9 @@ impl Level0Table {
         }
         let mut issue = lock(&s.issue);
         issue.temps.clear();
+        issue.operands.clear();
         issue.method = Oop::NULL;
+        issue.abandoned = false;
         true
     }
 
@@ -642,6 +694,87 @@ impl Level0Table {
         lock(&self.slot(slot).shell).is_some()
     }
 
+    /// The reference of `slot`'s current (or last) attempt: the slot and its generation now (the
+    /// owner's own claim when it helps, H10 step 5).
+    pub fn reference(&self, slot: u8) -> Level0Ref {
+        Level0Ref {
+            pid: self.pid,
+            slot,
+            generation: self.generation(slot),
+        }
+    }
+
+    /// The shell a free slot keeps for reuse (C.2: frames and stack reused across attempts),
+    /// taken out for the next issue to prepare; `None` for a slot that never ran an attempt or
+    /// is not free. The owner's.
+    pub fn take_kept_shell(&self, slot: u8) -> Option<Box<Process>> {
+        let s = self.slot(slot);
+        if s.state() != Level0State::Free {
+            return None;
+        }
+        lock(&s.shell).take()
+    }
+
+    /// Puts `shell` back into the free `slot` for reuse (an issue that did not go ahead). The
+    /// owner's.
+    pub fn keep_shell(&self, slot: u8, shell: Box<Process>) {
+        let s = self.slot(slot);
+        debug_assert_eq!(
+            s.state(),
+            Level0State::Free,
+            "a kept shell goes into a free slot"
+        );
+        *lock(&s.shell) = Some(shell);
+    }
+
+    /// Empties the frames and the stack of the shell in `slot` (capacity kept), so that it holds
+    /// no oop: before its attempt's chunks are discarded — a collection must find no reference
+    /// into them (ADR-019 B.7's check) — and when the slot is freed.
+    pub fn empty_shell(&self, slot: u8) {
+        if let Some(shell) = lock(&self.slot(slot).shell).as_mut() {
+            shell.frames.clear();
+            shell.stack.clear();
+        }
+    }
+
+    /// The index of the frame that issued `slot`'s attempt.
+    pub fn issuer(&self, slot: u8) -> u32 {
+        self.slot(slot).frame.load(Ordering::Relaxed)
+    }
+
+    /// Whether a live slot was issued by a frame at `index` or above (D.5: what a return of the
+    /// `Level0` mode resolves first; one load per slot, without the issue records' locks).
+    pub fn has_live_issuer_from(&self, index: u32) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.state().is_live() && s.frame.load(Ordering::Relaxed) >= index)
+    }
+
+    /// Whether any slot is `Resolved` (the accepted results its frames keep until they return,
+    /// D.5): one load per slot.
+    pub fn has_resolved(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.state() == Level0State::Resolved)
+    }
+
+    /// Records that the send at `pc` of `frame` was rewound to (C.7): its next execution is
+    /// inline (H.3).
+    pub fn mark_inline(&self, frame: FrameRef, pc: u32) {
+        *lock(&self.inline_next) = Some((frame, pc));
+    }
+
+    /// Whether the send at `pc` of `frame` is the one a rewind left its frame at, clearing the
+    /// mark when it is (the send then executes inline, once).
+    pub fn take_inline(&self, frame: FrameRef, pc: u32) -> bool {
+        let mut mark = lock(&self.inline_next);
+        if *mark == Some((frame, pc)) {
+            *mark = None;
+            return true;
+        }
+        false
+    }
+
     /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, a slot's result
     /// while it holds one (`Done`, `Resolved`), and the shells in their slots — `Issued`,
     /// `Preempted`, `Held`, `Done`, `Dropped`, and a free slot's kept shell, which holds no oop —;
@@ -654,6 +787,7 @@ impl Level0Table {
             {
                 let mut issue = lock(&s.issue);
                 issue.temps.iter_mut().for_each(&mut *visitor);
+                issue.operands.iter_mut().for_each(&mut *visitor);
                 if !issue.method.is_null() {
                     visitor(&mut issue.method);
                 }
@@ -681,7 +815,7 @@ mod tests {
             Oop::NULL,
             AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
         );
-        p.kind = crate::ProcessKind::Shell { owner };
+        p.kind = crate::ProcessKind::Shell { owner, slot: 0 };
         p.stack.push(held);
         Box::new(p)
     }
@@ -735,7 +869,10 @@ mod tests {
         // A claim takes the shell out; a second claim fails (the token is dropped on the floor).
         let shell = table.claim(r, false).expect("the first claim");
         assert_eq!(shell.stack, vec![int(5)]);
-        assert!(matches!(shell.kind, crate::ProcessKind::Shell { owner: 7 }));
+        assert!(matches!(
+            shell.kind,
+            crate::ProcessKind::Shell { owner: 7, .. }
+        ));
         assert_eq!(table.state(0), Level0State::Running);
         assert!(!table.holds_shell(0) && !table.claimable(r));
         assert!(

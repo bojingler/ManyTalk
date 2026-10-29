@@ -628,8 +628,8 @@ impl Heap {
     /// here before it runs the shell in the `Speculative` mode, detaches it (`end_attempt`) at a
     /// quantum's end, a hold and the attempt's end, and the continuation relabels its chunks into
     /// committed state at acceptance (`commit_attempt(id, None)`) or discards them at a drop
-    /// (`discard_attempt`), never while the label is open on a worker (ADR-020 A.5). Called by
-    /// nothing in slice M8.0; WS-L1.1 calls it.
+    /// (`discard_attempt`), never while the label is open on a worker (ADR-020 A.5). Declared by
+    /// slice M8.0; called by the executor's helper run since WS-L1.1.
     pub fn begin_level0_attempt(&mut self, worker: WorkerId, id: AttemptId) {
         self.open_label(worker, id, LEVEL0_CHUNK_WORDS);
     }

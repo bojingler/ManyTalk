@@ -735,8 +735,8 @@ pub struct Census {
 /// Level 0, whose record a slot's shell carries so that the heap's label functions
 /// (`begin_level0_attempt`, `end_attempt`, `commit_attempt`, `discard_attempt`) and the chunk
 /// ranges serve it unchanged, every log of the record left empty (§22.1: an attempt belongs to
-/// one process and to no transaction). Every constructor makes a `Transaction` record; nothing
-/// makes a `Level0` one before WS-L1.1.
+/// one process and to no transaction). Every constructor makes a `Transaction` record; the
+/// interpreter's issue of a speculative attempt makes the `Level0` one (slice WS-L1.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AttemptKind {
     /// A transaction's attempt (ADR-019 B).
