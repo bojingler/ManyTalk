@@ -1808,3 +1808,227 @@ briefs.
 
 *Consequence*: slice M8.0 (L.3), then round 1 — WS-L1.1, WS-A12.1, WS-A12.2, WS-B8.1, WS-D8.1,
 WS-P2.1 and WS-H2.1 — as L.4 tables it. The design round's worktree was removed after the merge.
+
+## Implementation notes (M8.0, integrator, 2026-10-29)
+
+Slice M8.0 (L.3, "Slice M8.0, the vocabulary") on main 48131c4 (D40), the commit every round-1
+stream branches from — nothing of it speculates. A first agent began it and paused it for the
+owner's restart (58b44e5, the lower crates and the attempt table); a second completed it on the same
+branch after reviewing that commit (the fixes below). What landed, with the exact names as
+registered:
+
+- **The flag (A.1–A.2).** `--level0` and `--level0=restricted`, parsed by `cli.rs`'s
+  `parse_runtime_flag` for the global position, `verify`, `run`, `test` and `serve`; any other value
+  is a usage error, exit status 2 ("`--level0=broad` is not built: restricted Level 0 is the only
+  form …"), `--level-0` stays unknown, `build --level0` is refused by `parse_build` and the global
+  `--level0 build` by `parse` ("`--level0` is not a build option: the boot phase never speculates").
+  The help of the global options, `run`, `test`, `serve` and `verify` names it.
+  `RuntimeOptions.level0: bool`, default `false`; `World::level0()` and `World::set_level0(bool)`
+  over `World.level0: AtomicBool`, set by `Session::over_with` before the workers start (the boot
+  phase's `Session::over` keeps the default).
+- **The dispatch (C.4).** `Interpreter::run_for` tests in C.4's order — `process.kind.is_shell()` →
+  `transactions::Speculative`, `process.txn.is_some()` → `InAttempt`, `self.world.level0()` →
+  `transactions::Level0`, else `Plain` —, the two new arms out of line (`run_speculative`,
+  `run_level0`, `#[inline(never)]`) so that the loop's `Plain` and `InAttempt` arms keep their code.
+  `Interpreter::step` and `Interpreter::send` keep their two-way dispatch, since C.4 names
+  `run_for`: whether `perform:`'s re-dispatch and the one-step API need the new modes is L1.1's.
+- **The modes (C.4).** `transactions::Level0` (`IN_ATTEMPT` false) and `transactions::Speculative`
+  (`IN_ATTEMPT` true), `Mode` impls whose `Access<'a>` is `mt_authority::Plain`, so `GUARDED` is
+  false on both: skeletons, under which every send runs inline exactly as without the flag.
+- **The barrier (C.4; ADR-002, ADR-015 as amended).** `AccessMode::GUARDED`, a required const, false
+  on `Plain`, `AttemptAccess` and the barrier's test modes; `ModeFault::Guard`; `AccessFault::Guard`
+  (departure 1); `barrier::dispatch` tests `M::GUARDED` first and takes `dispatch_guarded` (cold,
+  never inlined): a tag-1 read admitted, a tag-1 write `Immutable`, every other tag `Guard`, the
+  owner's home tag included, the caches untouched — a test mode with `GUARDED` true shows it.
+  `denied` maps `ModeFault::Guard`; `exec::mode_fault`, `unwind.rs`'s two sites and `raise_fault`
+  handle it (a guard reaching `raise_fault` is a defect, `Step::Error`), and so do `mt-facilities`'
+  `failure::refused` (a broken layout: no export runs in a guarded mode) and `shared::mode_failed`
+  (`Step::Error`: no shared primitive has a speculative instantiation). The admission of the
+  attempt's own chunks is L1.1's, with the `Speculative` mode's access, which must carry the ranges.
+- **The primitive table (C.4).** `PrimitiveEntry.fun_speculative: Option<PrimFn>`, `None` on every
+  row of the three tables (set by `PrimitiveEntry::classified`; the builder `.speculative(fun)` is
+  used by no row); `L0Class { Admitted, Guard }` beside `TxClass`, exported as `mt_interp::L0Class`:
+  `L0Class::of(effect)` admits `Pure`, `ImmutableRead` and `ManagedReadWrite`,
+  `L0Class::of_entry(&entry)` answers `Guard` for `objectId` and for a row without the column — so
+  every row is a guard in M8.0 —, `L0Class::symbol` names them `admitted` and `guard`.
+- **The summary (B.3).** `mt_bytecode::summary::candidacy(&CompiledMethod) -> Candidacy`, a `u16` of
+  bits: `NO_MANAGED_STORE` (bit 0), `NO_THIS_CONTEXT` (1), `NO_RECEIVER_READ` (2), `PRIMITIVE_OK`
+  (3), `HAS_LOOP` (4) and the send count in bits 8–11 (`sends()`, saturating at `SENDS_MAX`, 15);
+  `may_speculate()`, `has(flag)`, `from_bits` and `bits`, and `Candidacy::NONE` for code that does
+  not decode; seven unit tests. The summary is nine bits, so B.1's `CacheEntry.summary: u8` must
+  pack it and keep a pattern for `UNKNOWN`: L1.1's, with the entry's measured growth.
+- **The deferred oop (D.1).** `Oop::deferred(slot: u8, generation: u64) -> Oop`, the word
+  `(generation << 11) | (slot << 3) | TAG_DEFERRED`, the generation's low
+  `Oop::DEFERRED_GENERATION_BITS` (53) bits; `deferred_slot() -> Option<u8>` and
+  `deferred_generation() -> Option<u64>`; `mt-core`'s invariant updated; the heap's assertions, the
+  loader's and completion's refusals unchanged.
+- **The heap (C.4, L.7).** `mt_heap::LEVEL0_CHUNK_WORDS` (2⁸) and
+  `Heap::begin_level0_attempt(worker, id)`, a label whose first chunk takes 256 words, doubling at
+  every refill; called by nothing, tested beside the nested and member labels.
+- **The process (C.2, C.5, D.7).** `ProcessKind { Logical, Shell { owner: u64 } }` (default
+  `Logical`; `is_shell()`) and `Process.kind`, `Logical` from every constructor and from `rearm`;
+  `Process.level0: Option<Arc<Level0Table>>` (departure 2), `None` everywhere, dropped by `empty`
+  and `rearm`, traced by `Process`'s `Roots`; `WaitReason::Level0(u8)`, kind `level0`, which
+  `waitChains` shows as a known edge ending its chain (`actor_diagnostics::wait_edge`); `AttemptKind
+  { Transaction, Level0 }` (default `Transaction`) and `Attempt.kind`, `Transaction` from
+  `Attempt::new`; `FrameRef` derives `Default` (index 0, generation 0: no frame).
+- **The attempt table (C.2, C.3, C.5; `mt_process::level0`).** `LEVEL0_SLOTS` (8); `Level0State {
+  Free, Issued, Running, Preempted, Held, Done, Dropped, Resolved }` with `is_live` and `name`
+  (`free`, `issued` for a preempted or held attempt too, `running`, `done` for a resolved one too,
+  `dropped`); `DropCause { None, Guard, Exception, Epoch, Cancelled, Pressure }` with `name`
+  (`none`, `guard`, `exception`, `epoch`, `cancellation`, `pressure`); `Level0Ref { pid: u64, slot:
+  u8, generation: u64 }` with `deferred()`; `Level0Issue { frame, pc: u32, operand_height: u32,
+  temps: Vec<Oop>, method: Oop, issued_ns: u64 }` (departure 3); `Level0Slot`, its fields private;
+  `Level0Table::new(pid)` with `pid`, `live`, `state`, `generation`, `order`, `cause`, `is_current`,
+  `reference_of(oop)`, `free_slot`, `issue(slot, shell, fill)`, `claimable`, `claim(reference,
+  from_hold)`, `hand_back(reference, shell, state)`, `complete(reference, shell, result) -> bool`,
+  `drop_attempt(reference, shell, cause) -> bool`, `abandon(slot, cause)`, `request_drop`,
+  `drop_requested`, `begin_wait`, `end_wait`, `waiting`, `resolve`, `free`, `with_issue`,
+  `live_slots_in_order`, `holds_shell` and `trace`. A slot's state and generation are one word,
+  `generation << 8 | state`, so that every transition is one compare-and-swap of both (departure 4);
+  `free` empties the kept shell's frames and stack, so a free slot holds no oop. Seven unit tests,
+  the park's Dekker pair among them between two threads over 2000 rounds.
+- **The helper entry (C.3, C.5, H10; `mt_sched`).** `SlotKind::Helper(Level0Ref)`, its slot carrying
+  the owner's `Arc<Level0Table>` (`ProcessSlot.level0`); helper ids counted from
+  `mt_sched::HELPER_IDS` (2⁶²) up (departure 5); `Scheduler::offer_level0(&table, reference, band,
+  pool) -> bool` (departure 6), `helper_of(id) -> Option<Level0Ref>`, `helper_count()`,
+  `claim_level0(id) -> Option<Level0Claim>` (`Level0Claim { table, reference, shell }`; a failed
+  claim retires the entry), `requeue_level0(id)`, `retire_level0(id)` (idempotent), `is_helper(id)`,
+  the `Helper` arm of `pick` (`pick` is the former pick, `pick_entry`, with a stale token retired
+  and the pick repeated: one comparison with a constant per pick for everything else),
+  `park_level0(pid, process, slot) -> Parked` (C.5's two halves: `begin_wait`, the park only while
+  the slot is `Running` or `Held`, else `end_wait`, `last_wait` set, the process requeued and
+  `WokenMeanwhile` answered) and `wake_level0(&table, slot) -> bool`; `driver_scope` answers `None`
+  for a helper; the deadlock report treats a live helper entry as progress. The released hold's
+  re-offer, which claims `Held → Running` (F.4), is L1.2's: `claim_level0` claims with `from_hold`
+  false, and the pick's arm keeps a token of a `Held` slot. Four unit tests.
+- **The interpreter's Level 0 module (N.1, N.2; `mt_interp::level0`).** The checkpoint names
+  `ISSUED` to `REWOUND` and `CHECKPOINTS` (`level0Issued`, `level0Started`, `level0Completed`,
+  `level0Resolving`, `level0Accepted`, `level0Dropped`, `level0Rewound`), arrived at by nothing;
+  `Level0Counters` (fourteen `AtomicU64`s, `FIELDS`, `snapshot()`), the world's
+  (`World::level0_counters()`); `mode_name`; `prim_level0_mode` and `prim_level0_stats`.
+- **The primitives (N.1).** In the kernel table after the concurrency rows: `level0Mode`, built
+  (departure 7), `level0Stats`, built over the zero counters (departure 8), its record `{ mode.
+  candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch.
+  droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }`
+  exactly N.1's, and `level0WithoutDo`, the always-failing `not_implemented`, a **Placeholder**
+  without its façade (departure 9); all three `Diagnostics`, `TxClass::Diagnostic` and
+  `L0Class::Guard`. The kernel table has 181 rows (133 + 20 + 13 + 12 + 3); `corpus/PRIMITIVES.md`
+  gains the section "Restricted Level 0" and a convention bullet on `L0Class`.
+- **The corpus (A.3, N.3).** `RuntimeDiagnostics class >> levelZeroMode` and `levelZero` (category
+  `#levelZero`), the class comment's M8 paragraph with §21.6's sentence; `StagedConformance class >>
+  current` answers the boot-time record when its `levelZero` equals `RuntimeDiagnostics
+  levelZeroMode`, and otherwise `Current withLevelZero: mode`, a completed copy (a new instance
+  method); `printOn:` says "Level 0 disabled" or "restricted Level 0 (--level0)", the class comment
+  and `levelZero`'s comment state the session's field. `StagedConformanceTest >>
+  testLevelZeroHasNoEntryPoint`'s selector check admits exactly `levelZero` and `levelZeroMode`, the
+  minimal change that keeps it passing; D8.1 renames and rewrites it (A.3). Under `--level0` it and
+  `testTheImageCarriesTheStatement` still assert the flag-off record, which D8.1's legs complete.
+  The image gains three methods: 6325.
+- **The command line's statement (A.3).** `crates/manytalk/tests/statement.rs`:
+  `level0_is_one_session_flag_off_by_default` (R-21.1-01: the refusals and the help) and
+  `replay_and_record_have_no_option` (R-21.1-02), split from the former
+  `level0_replay_and_record_have_no_option` — the matrix's notes follow —;
+  `the_image_carries_the_statement_the_binary_prints` gains the flag's legs under both executors
+  (`run --level0` and `--level0=restricted` answering `7`, `#restricted` from `levelZeroMode` and
+  the record, the record's printString, `levelZero`'s fifteen fields with every count 0, `test
+  --level0`, `serve --level0` started and stopped at the end of its input, `verify --level0`).
+- **The tools and the plan (K.1, K.2, A.3).** `tools/spec_matrix.py`: `STATEMENT_STAGE` 8,
+  `FLAG_STAGE` 7, `FLAG_ROWS_HEADING` "The rows of stage 7, passing behind the flag" (each row
+  `missing`, `planned` or `passing`, `FLAG_ROW_STATUSES`) and `LATER_ROWS_HEADING` "The rows of
+  stages 8 and 9" (none `passing`) — A.3's headings; the brief's "under the existing one" read as
+  the existing list renamed —, `docs/conformance.md`'s statement split, its Level 0 row naming the
+  flag; `tools/stage_plan.py`'s `STAGES[7]` with K.1's vocabulary and a per-stage `forms` field
+  (stage 7: `sunit`, `interleaving`, `rust-harness`, `differential`; every other stage the four of
+  `FORMS`), `conformance/stage7-plan.toml` committed empty; the pins in `test_stage_plan.py` (stages
+  2 to 7, a stage-7 class), `test_spec_matrix.py` (the three lists) and `test_stage6_gate.py` (the
+  stage-6 gate's loop stays 6 to 2). The checkpoint names of N.2 are registered in `STAGES[7]` and
+  in `mt_interp::level0::CHECKPOINTS`.
+- **Amendments and pointers.** Dated notes "Amendment (ADR-022: …, 2026-10-29)" in ADR-001, -002,
+  -003, -005, -006, -008, -009, -011, -013, -014, -015, -016, -017, -018, -019, -020 and -021, as
+  this record's list has them, each with what slice M8.0 declared; `docs/development.md` (the stream
+  row `L`, `--level0` in the `manytalk` rows, the tools' rows, the crates), `docs/glossary.md` (the
+  two vocabularies), `docs/architecture.md`, `docs/roadmap.md`, `CHANGELOG.md`, `corpus/README.md`.
+  `README.md` is untouched.
+
+**Departures from L.3 and the sections it names**, each decided conservatively:
+
+1. `AccessFault::Guard` beside `ModeFault::Guard`: the barrier's `dispatch` answers `Denied`, whose
+   faults are `AccessFault`s, so the const test needs a fault kind of its own to be real code; the
+   barrier's callers map it, and nothing signals it.
+2. `Process.level0` is an `Option<Arc<Level0Table>>`, not C.2's `Box`: helpers reach the slots'
+   words while the owner runs, and C.8's "freed after the last hand-back" is the `Arc`'s semantics.
+3. `Level0Issue.temps` is a `Vec<Oop>`, not C.2's `SmallVec<[Oop; 8]>`: ADR-007 keeps the workspace
+   on the standard library; the vector keeps its capacity across the slot's reuse, and a push past
+   it is the spill C.2 names.
+4. A slot's state and generation are one word, not C.2's two fields: with two, a token's generation
+   check and its state's compare-and-swap were separate, and between them the owner could help,
+   complete, resolve, free and re-issue the slot, after which the stale token's compare-and-swap
+   `Issued → Running` would have claimed the new attempt — a stale token claiming, which H10 step 2
+   and K.3's model forbid.
+5. Helper ids are counted from `HELPER_IDS` (2⁶²), beside the drivers' but in a range of their own,
+   so that `is_helper` is one comparison with a constant, which `pick`'s arm pays per pick;
+   `is_driver` keeps its meaning (beyond the pid space), true for helper ids as well, so WS-L1.1's
+   executor arm tests `is_helper` first.
+6. `offer_level0` takes the owner's table beside C.3's `Level0Ref`, band and pool: the token's taker
+   must reach the owner's slots without the owner's process, which may be running on another worker;
+   the entry's slot keeps the `Arc`.
+7. `level0Mode` is built, not a placeholder (the integrator's decision for L.3's *Verifies* line):
+   `RuntimeDiagnostics levelZeroMode` answers `#restricted` under the flag and `#disabled` without,
+   and `StagedConformance current` reads it.
+8. `level0Stats` is built over a record of zero counters (accepted by the integrator for M8.0): the
+   record's fields are N.1's, and L1.1 makes the counters count.
+9. `level0WithoutDo` is a registered placeholder without the corpus façade `withoutLevelZeroDo:`,
+   against L.3's "façades": a façade declaring an unimplemented primitive makes the image use it,
+   which `statement.rs`'s R-21.1-04 test refuses (every primitive the image uses is implemented).
+   WS-L1.2 adds the primitive and the façade together; `corpus/PRIMITIVES.md` and `corpus/README.md`
+   say so.
+
+**The paused commit reviewed** (58b44e5, against C.2–C.5, D.1 and B.3; its encoding, chunk size,
+summary bits, barrier branch and table layout agree with them): fixed here — the slot's window
+(departure 4); `level0.rs`'s tracing test, never compiled, whose visitor would have panicked on a
+shell's `Oop::NULL` object slot; two exhaustive matches of `ModeFault` in `mt-facilities` the new
+variant broke, which only `mt-interp`'s check had missed; `dispatch_guarded`'s comment, a line of
+which Markdown read as a list item (clippy's `doc_lazy_continuation`), and `AccessFault::Guard`'s
+link to the private `dispatch_guarded` (rustdoc); `summary.rs`'s formatting (rustfmt);
+`live_slots_in_order` sorting with `sort_unstable_by_key`, which never allocates.
+
+**Verification** (on the slice's binaries in release, built from 57a9ecf — main was merged twice
+afterwards, a4ad282 and 29a3156, documents and tools only, so the binaries stand for the merged tree
+—, against an export of 48131c4 built and run the same way): `scripts/check.sh` green on the merged
+tree. The SUnit suite under each executor: 1606 tests, 1562 passing and 44 skipped, the base's
+counts, identical per test in the results files — the slice adds no SUnit test; its cargo tests are
+named above —; the fault-injection build passes all 1606 under each executor. Under `--level0` the
+suite answers the same but for the two tests of `StagedConformanceTest` that assert the flag-off
+record (`testTheImageCarriesTheStatement`, `testLevelZeroHasNoEntryPoint`), under both executors:
+nothing speculates. The interleaving packages (the stage-6 gate's selection) over reference seeds
+1..100 under both executors: 152 of 152, identical per test against the base. `manytalk inspect` on
+the rebuilt image: runtime layout version 9, 547 classes, 6325 methods (the base's 6322 and the
+three added), 550 globals, 251 primitives used (249: `level0Mode` and `level0Stats`), every one
+implemented but the two exception markers, as on the base; `manytalk verify` green, and `verify
+--fixpoint --parallel` over the whole corpus 6325 methods, 7094 blocks, 0 differences. `manytalk
+--version` unchanged: `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`. `run --level0
+--eval '3 + 4'` answers 7 under both executors, `RuntimeDiagnostics levelZeroMode` `#restricted`
+with the flag and `#disabled` without; `--level0=broad`, `--level-0`, `build --level0` and `--level0
+build` exit with status 2.
+
+**Costs** (step 5; one hold of the measuring lock, 11:31–11:45, on the machine the benches report as
+an Apple M4 Max with 16 hardware threads, quiet by the owner's rule — readings of 3.4 to 4.8 %,
+every run bracketed by two and a run read at 5 % or more repeated —; release builds of the base, an
+export of 48131c4, and of the slice, 57a9ecf, each image built by its own binary). The `Plain` loop
+of `plans/m5/bench` (the whole command: start, image load and 10⁶ iterations), alternating, 5 runs
+each, medians: 2799 ms for the base against 2851 ms for the slice on their own images (+1.9 %), 2825
+against 2846 ms with both binaries over the base's image (+0.7 %) and 2791 against 2825 ms over the
+slice's (+1.2 %). `tx_costs --only plain,rollback --runs 5`: its `plain` loop, timed inside the
+doit, 2978 against 3053 ms (+2.5 %); crossed over 7 runs alternating, 3021 ms base on its image,
+3043 ms slice on the base's image (+0.7 %), 3038 ms base on the slice's image (+0.6 %) and 3077 ms
+slice on its own (+1.9 %); the `rollback` section's owned rows outside an attempt within noise
+(writes 941 and 928 against 927 and 918 ms, reads 818 against 822 ms), the empty transaction 822.5
+against 842.5 ns per attempt. So the code costs the dispatch-bound loop about 0.7 to 1.3 % over a
+fixed image and the image's placement about 0.6 % — within the runs' spread, 2 to 6 % within one
+build, as M7.0's +2.0 % was, but of one sign in both benches. The dispatch's `GUARDED` test is a
+constant `false` in both unguarded instantiations, which the optimiser removes, and `run_for`'s two
+added tests run once per quantum; the candidates P2.1 and L1.1 should measure are the larger
+`Process` (760 bytes from 736: `kind` and `level0` move the hot fields in Rust's layout) and
+`PrimitiveEntry` (48 bytes from 40), and the code placement of the two new mode instantiations
+beside `Plain`'s.
