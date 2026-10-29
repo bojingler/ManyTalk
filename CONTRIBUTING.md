@@ -43,9 +43,9 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   `ValueClass` and `SystemDictionary`)
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
   staged-conformance statement's rows as the matrix has them, ADR-021 A.2)
-- `tools/docs_check.py` (every relative link in a `*.md` file resolves, the owner's
-  `docs/history.md` link allowed until it does, and no line outside a fenced code block begins
-  with `>>`)
+- `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the owner's links
+  that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
+  begins with `>>`)
 - `web/embed.py --check` (the image's embedded copy of `web/` is current)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 

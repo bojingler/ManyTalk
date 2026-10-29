@@ -24,6 +24,9 @@ from 0.1.0 on.
   as tabled; the stream letter `WS-L`; the leftover-turn check a report; runtime guards with a
   static candidacy summary, stack-only deferred references, borrowed storage out, no speculation
   inside transactions.
+- `docs/history.md`, the owner's background and technical overview of the project, which the
+  README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
+  allow-list loses its one entry.
 
 ### Changed
 
