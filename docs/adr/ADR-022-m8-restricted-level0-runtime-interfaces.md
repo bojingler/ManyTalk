@@ -1418,6 +1418,27 @@ soak line and budget, `baseline_check.py`'s machine line, the tool tests); **WS-
 baseline rows re-measured on the M8.0 base as M8's pass 1); **WS-H2.1** (the documents' plan,
 `development.md`'s rows, the glossary).
 
+*Added 2026-10-29 (D42):* **WS-E9.0** joins round 1 beside the seven: durable tool sessions, size M.
+The owner reported that a long evaluation in the workspace leaves the tab's tools unresponsive while
+its menu still switches views, that a reload starts a new session and leaves the old one
+unreachable, and that the `web server` row's pid keeps changing; they decided, in their words: "I
+follow your proposals regarding the Browser changes with one change: the workspace should not get
+the cancel button, but stay unreactive with a cursor icon indicating this. The cancel button should
+appear in the process tab, similar to ending another connection." The slice gives a session an id
+the tab keeps in its session storage, so that a reload reattaches to its session and only a missing
+or unknown id starts a new one, a detached session living for a grace period and while an evaluation
+runs, and a newer tab presenting the same id taking the session over while the older one says so; it
+splits a session into two processes, one serving the socket and the tools, the other the evaluations
+and the inspector's objects; it keeps the workspace text and the browser's selection across a
+reload; during an evaluation the workspace and the inspector stay unresponsive with a busy cursor,
+and the evaluation is cancelled from the Processes tab, as another connection is ended. It amends
+ADR-008's "A reconnection is a new session" and "during which its session answers nothing", owns
+`corpus/Web-Server`'s connection table and upgrade, `corpus/Web-Tools`' `ToolSession`, `web/`,
+`docs/web-tools.md`'s protocol and process model and `SECURITY.md`'s paragraph on the session id,
+and touches no file of the other round-1 slices. Slice WS-E9.2 builds on its rows: the listener
+shown as one actor row with its current turn's pid, part of `lifecycle.actors`, and the `--cancel`
+leg for another connection's task.
+
 **L.5 Round 2**: **WS-L1.2** (the predictor's policy and suppression, `withoutLevelZeroDo:`, Level 0
 attempts in `attempts`, the deterministic form's holds on helper checkpoints, the operand and
 barrier mechanisms the tests still need, the work P2.1's `attempt` and `handoff` rows ask for; size
@@ -1431,6 +1452,24 @@ attempts in the provisional-attempts view with the badge *Level 0* and `browser_
 the predictor's defaults set by the numbers, the go/no-go table for the owner; M); **WS-H2.2** (the
 documents for the release: `README.md`, the CHANGELOG's section, `docs/getting-started.md`'s Level 0
 paragraph, `docs/web-tools.md`, the statement's final text; M).
+
+*Added 2026-10-29 (D43):* WS-E9.2 also builds the processes tool's **Workers** column, at the
+owner's request that "Processes of the scheduler" show the number of workers active for each
+process, decided as the integrator recommended: for each process, the workers running it, its
+speculative attempts and the members of its structured operations, so that a workspace evaluation
+running a `parallelCollect:` over 15 workers shows 15; a line above the table with the busy workers
+of the total; and a running process listed with its name and steps under the parallel executor,
+where today its worker holds the record and the row shows neither. It needs a small scheduler
+change, each worker publishing the process it runs, and WS-L1.1's attempts; §31 allows diagnostics
+to expose physical workers, and `ProcessInfo` keeps no worker identity, only the count.
+
+*Added 2026-10-29 (D44):* **weak references** join M8, in the owner's words "still for M8 (not
+necessarily in round 2 - I'll leave that to you)", possibly "in two steps (full corpus concept, but
+still not weak in the first step)", with the corpus using the concept "where necessary or useful
+right now to avoid major revisions of the corpus". ADR-023 designs them in a design round during
+round 1: W1, the full corpus concept with its contracts final, and W2, the runtime that makes every
+part of it weak — ephemerons, the symbol table, the reclamation of unreachable idle actors that
+ADR-017's D17 amendment left waiting —, with the slices' rounds proposed there.
 
 **L.6 Round 3** (integrator): the merges; **the owner's go/no-go on P2.2's table** (G.5); if the
 flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
@@ -1478,8 +1517,9 @@ A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrowe
 | L1.2 | `Level0ProgressTest`, `Level0DiagnosticsTest`, the deterministic holds (`#level0Completed` held from a watcher); `--attempts`' Level 0 leg with E9.2 |
 | D8.1 | `StagedConformanceTest` and `statement.rs` under both executors with and without the flag; `spec_matrix.py --check`'s two lists; `stage_plan.py --stage 7 --check` on the skeletons; the runner's soak line and budget in `test_test_runner.py`; `baseline_check.py`'s machine line |
 | D8.2 | the stage-7 gate complete over 100 seeds as a rehearsal; `level0_diff.py` on a seeded disagreement it must catch (a fixture); `test_stage7_gate.py`, `test_release_gate.py` |
+| E9.0 | a reload reattaching to its session while an evaluation runs, the result arriving after it; the browser and the processes view answering during an evaluation; the workspace unresponsive with its busy cursor; the evaluation cancelled from the Processes tab, the session going on; a duplicated tab taking the session over; `ToolSessionTest`'s legs and `browser_check.py`'s new legs |
 | E9.1 | `inspect` within 10 ms per primitive name in debug; `code.implementors` and `code.senders` in `ToolSessionTest`; the browser menu in `--edit` |
-| E9.2 | `--cancel`; `diag.workers` with counts only; `lifecycle.closeActor`; `inspect.elements` paging; `attempts.level0` |
+| E9.2 | `--cancel`; `diag.workers` with counts only; `lifecycle.closeActor`; `inspect.elements` paging; `attempts.level0`; the processes tool's Workers column and the busy-of-total line, under `serve --parallel` (D43) |
 | P2.1 | `--warm`'s numbers beside the cold checks; the `idle` row on M8.0; every flag-off category re-measured on the M8.0 base |
 | P2.2 | every row of G.1 with the flag on; the go/no-go table; the predictor's defaults |
 | P2.3 | the flag-off baseline on the candidate; `baseline_check.py` green with and without `--with-benches` |
