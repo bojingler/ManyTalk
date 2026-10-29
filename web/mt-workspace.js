@@ -2,32 +2,105 @@
 // "Do it" (Ctrl/Cmd-D) shows the result's printString in the status line; "Print it"
 // (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do; "Inspect it"
 // (Ctrl/Cmd-I; ADR-021 D.3, D.4) opens the result in the Inspector view.
-// Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "...",
-// "object": n }, object the handle of a result with state among the session's inspected objects
-// (none for a SmallInteger, a Character, nil, true or false). Inspect it dispatches an `mt-inspect`
-// event on the document with { ref, printString, className }, which <mt-inspector> opens, and
-// selects the Inspector view. Both the result and an evaluationFailed error may carry "warnings":
-// the compiler's boundary-capture warnings (a block sent to future, fork:, parallelCollect: ...
-// that captures a var cell without a snapshot or a process-owned self), shown below the status line.
+// Request: eval.evaluate { "source": "...", "purpose": "do" | "print" | "inspect" } →
+// { "printString": "...", "className": "...", "object": n }, object the handle of a result with
+// state among the session's inspected objects (none for a SmallInteger, a Character, nil, true or
+// false); the purpose is the page's own, which the server hands back with an outcome that arrives
+// after a reload. Inspect it dispatches an `mt-inspect` event on the document with { ref,
+// printString, className }, which <mt-inspector> opens, and selects the Inspector view. Both the
+// result and an evaluationFailed error may carry "warnings": the compiler's boundary-capture
+// warnings (a block sent to future, fork:, parallelCollect: ... that captures a var cell without a
+// snapshot or a process-owned self), shown below the status line.
 // The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
 // "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
 // listed under the status line as ClassName>>selector, a block's frame as [] in ClassName>>selector;
-// class and selector only, no values. An evaluation whose connection closes — its task cancelled
-// from another tab's Processes view (server.cancelConnection), or the server stopped — ends with
-// the closing, and the page reconnects.
+// class and selector only, no values.
+// Durable sessions (the owner's decision D42, slice WS-E9.0): while an evaluation of the tab's
+// session runs (client.evaluating) the workspace does not react — its buttons are disabled, the
+// editor is read-only, the pointer over it is the busy cursor (data-busy, style.css) — and every
+// other tool answers; it is cancelled from the Processes view (Cancel… on the evaluation's row,
+// server.cancelEvaluation), after which the status line says so (evaluationCancelled). The text
+// and its selection are kept in the tab's sessionStorage (`manytalk.workspace`) and restored on
+// load; after a reload during an evaluation the workspace stays busy and shows the outcome when
+// it arrives (the client's eval.completed event), opening an Inspect it's result in the Inspector.
 
 import { client, selectView } from './app.js';
+
+const TEXT_KEY = 'manytalk.workspace';
+
+/** The workspace's text and selection kept for this tab, or null. */
+function rememberedText() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(TEXT_KEY) || 'null');
+    return saved && typeof saved.text === 'string' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The status line's sentence for an evaluation's MtError. */
+export function evaluationProblem(error) {
+  const tag = error && error.tag;
+  if (tag === 'evaluationCancelled') {
+    return 'The evaluation was cancelled (Cancel… in a Processes view). The session and its other objects go on.';
+  }
+  if (tag === 'sessionEnded') {
+    return 'The evaluation ended with its session: this tab is connected to a new session now.';
+  }
+  if (tag === 'takenOver') {
+    return 'This session continues in another tab, which shows the evaluation\'s outcome.';
+  }
+  if (tag === 'evaluating') {
+    return 'An evaluation of this session runs: wait for its answer, or cancel it in the Processes view.';
+  }
+  if (tag === 'disconnected' || tag === 'unauthorized') {
+    return `The evaluation's answer did not reach this page: ${error.message || 'the connection to the image closed'}.`;
+  }
+  return error ? error.message || String(error) : 'the evaluation failed';
+}
 
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
   #warnings = null;
   #stack = null;
+  #buttons = [];
+  #unsubscribe = [];
 
   connectedCallback() {
     if (this.#textarea === null) {
       this.#build();
     }
+    this.#unsubscribe.push(
+      client.events.on('client.evaluating', (on) => this.#setBusy(on)),
+      client.events.on('eval.completed', (data) => this.#showResumed(data ?? {})),
+      client.events.on('session.attached', (session) => this.#onAttached(session)),
+    );
+    this.#setBusy(client.evaluating);
+    // The modules load beside the WebSocket: the session may have attached before this element.
+    if (client.session !== null) {
+      this.#onAttached(client.session);
+    }
+    window.addEventListener('pagehide', this.#remember);
+  }
+
+  #onAttached(session) {
+    if (session && session.resumed && session.evaluating) {
+      this.#setStatus('Evaluating: the evaluation started before this page connected runs on; its answer shows here.', 'busy');
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+    window.removeEventListener('pagehide', this.#remember);
+  }
+
+  /** Whether the workspace is busy: an evaluation of its session runs. */
+  get busy() {
+    return this.dataset.busy === 'true';
   }
 
   /** The selected text, or the current line when nothing is selected. */
@@ -44,10 +117,10 @@ class MtWorkspace extends HTMLElement {
 
   async doIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
+    const result = await this.#evaluate(selection.text, 'do');
     if (result) {
       this.#setStatus(result.printString, 'result');
     }
@@ -55,10 +128,10 @@ class MtWorkspace extends HTMLElement {
 
   async printIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
+    const result = await this.#evaluate(selection.text, 'print');
     if (!result) {
       return;
     }
@@ -68,6 +141,7 @@ class MtWorkspace extends HTMLElement {
     textarea.value = value.slice(0, selection.end) + insertion + value.slice(selection.end);
     textarea.setSelectionRange(selection.end, selection.end + insertion.length);
     textarea.focus();
+    this.#remember();
   }
 
   /**
@@ -77,13 +151,16 @@ class MtWorkspace extends HTMLElement {
    */
   async inspectIt() {
     const selection = this.selection();
-    if (!selection.text.trim()) {
+    if (!selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text);
-    if (!result) {
-      return;
+    const result = await this.#evaluate(selection.text, 'inspect');
+    if (result) {
+      this.#openInInspector(result);
     }
+  }
+
+  #openInInspector(result) {
     if (!Number.isInteger(result.object)) {
       this.#setStatus(`${result.printString} — no state to inspect`, 'result');
       return;
@@ -95,23 +172,56 @@ class MtWorkspace extends HTMLElement {
     selectView('inspector');
   }
 
-  async #evaluate(source) {
+  async #evaluate(source, purpose) {
     this.#setStatus('Evaluating', 'busy');
     this.#setWarnings([]);
     this.#setStack([]);
     try {
-      const result = await client.request('eval.evaluate', { source });
+      const result = await client.request('eval.evaluate', { source, purpose });
       this.#setStatus('', 'idle');
       this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === 'string' ? result : { printString: String(result) };
     } catch (error) {
-      const closed = error && error.tag === 'disconnected';
-      this.#setStatus(closed
-        ? 'The evaluation ended: its connection closed — cancelled from another tab\'s Processes view, or the server stopped. Reconnecting.'
-        : error.message || String(error), 'error');
-      this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
-      this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+      this.#showProblem(error);
       return null;
+    }
+  }
+
+  #showProblem(error) {
+    this.#setStatus(evaluationProblem(error), 'error');
+    this.#setWarnings(Array.isArray(error && error.warnings) ? error.warnings : []);
+    this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+  }
+
+  /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
+  #showResumed(data) {
+    if (data.error) {
+      const error = data.error;
+      this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
+      return;
+    }
+    const result = data.result && typeof data.result.printString === 'string' ? data.result : { printString: String(data.result) };
+    this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+    this.#setStack([]);
+    if (data.purpose === 'inspect') {
+      this.#openInInspector(result);
+      return;
+    }
+    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, 'result');
+  }
+
+  #setBusy(on) {
+    if (this.#textarea === null) {
+      return;
+    }
+    this.dataset.busy = String(on === true);
+    this.setAttribute('aria-busy', String(on === true));
+    this.#textarea.readOnly = on === true;
+    for (const button of this.#buttons) {
+      button.disabled = on === true;
+    }
+    if (on === true && this.#status.dataset.kind !== 'busy') {
+      this.#setStatus('Evaluating', 'busy');
     }
   }
 
@@ -145,6 +255,19 @@ class MtWorkspace extends HTMLElement {
     this.#status.dataset.kind = kind;
   }
 
+  /** Keeps the text and its selection in the tab's sessionStorage. */
+  #remember = () => {
+    if (this.#textarea === null) {
+      return;
+    }
+    try {
+      const { value, selectionStart, selectionEnd } = this.#textarea;
+      sessionStorage.setItem(TEXT_KEY, JSON.stringify({ text: value, start: selectionStart, end: selectionEnd }));
+    } catch {
+      // Storage unavailable: the text lives for this page only.
+    }
+  };
+
   #onKeyDown(event) {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
       return;
@@ -166,11 +289,12 @@ class MtWorkspace extends HTMLElement {
     this.classList.add('mt-tool');
     const bar = document.createElement('div');
     bar.className = 'mt-toolbar';
-    bar.append(
+    this.#buttons = [
       this.#button('Do it', 'Evaluate the selection or the current line (Ctrl/Cmd-D)', () => this.doIt()),
       this.#button('Print it', 'Evaluate and insert the result (Ctrl/Cmd-P)', () => this.printIt()),
       this.#button('Inspect it', 'Evaluate and open the result in the Inspector (Ctrl/Cmd-I)', () => this.inspectIt()),
-    );
+    ];
+    bar.append(...this.#buttons);
 
     this.#textarea = document.createElement('textarea');
     this.#textarea.className = 'mt-workspace-text';
@@ -179,6 +303,14 @@ class MtWorkspace extends HTMLElement {
     this.#textarea.placeholder = 'Smalltalk expressions, for example:  3 + 4';
     this.#textarea.setAttribute('aria-label', 'Workspace text');
     this.#textarea.addEventListener('keydown', (event) => this.#onKeyDown(event));
+    this.#textarea.addEventListener('input', this.#remember);
+    const saved = rememberedText();
+    if (saved !== null) {
+      this.#textarea.value = saved.text;
+      const start = Number.isInteger(saved.start) ? Math.min(saved.start, saved.text.length) : saved.text.length;
+      const end = Number.isInteger(saved.end) ? Math.min(Math.max(saved.end, start), saved.text.length) : start;
+      this.#textarea.setSelectionRange(start, end);
+    }
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-workspace-status';

@@ -1859,7 +1859,13 @@ Slice WS-D8.1 (2026-10-29) changed the statement's Level 0 row (off by default, 
 the session flag) with `R-21.1-01`'s text and tests, planned both stage-7 rows with 43 skeleton
 tests in `Conformance-LevelZero`, gave the soak's lines each test's wall time, a per-test budget
 and a report of leftover turns, and put D39's machine rule in `baseline_check.py` (ADR-022
-"Implementation notes of slice D8.1").
+"Implementation notes of slice D8.1"). Slice WS-E9.0
+(2026-10-29) built the durable sessions: a session id the tab keeps reattaches a reload to its
+session, two processes per session — a front process serving the socket and every tool, an
+evaluator actor running the evaluations and holding the inspector's objects —, a detached session
+living a minute and while its evaluation runs, a newer tab taking the session over, the workspace
+busy with a busy cursor during an evaluation, which the Processes view cancels, and the workspace's
+text and the browser's selection kept (ADR-022 "Implementation notes of slice E9.0").
 
 ### After the first outcome
 

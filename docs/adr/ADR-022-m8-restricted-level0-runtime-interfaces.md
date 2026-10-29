@@ -2534,3 +2534,102 @@ packages' entries main's under both executors, and the reference run's under `--
 packages over parallel seeds 1..100 with and without the flag, and under `MANYTALK_GC_STRESS=7` in
 the debug build under both executors with and without it: 10 passed, 43 skipped;
 `baseline_check.py` as above.
+## Implementation notes of slice E9.0 (WS-E9, round 1)
+
+Slice WS-E9.0 (2026-10-29) builds the owner's decision D42 — durable tool sessions in the browser
+(L.4 as amended, L.9's row) — in `corpus/Web-Server`, `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py` with `tools/tests/test_browser_check.py`, `crates/manytalk/tests/serve.rs`
+and the documents. It touches no runtime crate, no file of the other round-1 slices and no option
+of `serve`. ADR-008's "Implementation notes (M8, durable tool sessions, WS-E9.0)" record the design
+in the protocol's terms; this is the slice's account.
+
+- **The session id** is a `SessionToken` the connection task generates for every upgrade and the
+  listener records when the task's connection becomes a new session: 16 bytes of operating-system
+  entropy, compared in constant time over every live session (`HttpServer >> sessionPresenting:`),
+  never printed, logged or shown, checked only after the server token. The page keeps it in the
+  tab's `sessionStorage` (`manytalk.session`) and presents it as the upgrade's `session` query
+  parameter; the first frame of every connection, `session.attached`, carries it. A known id
+  reattaches, a missing, unknown or retired one starts a new session.
+- **The split's line** is `ToolSession class >> evaluatorOperations`: `eval.evaluate`,
+  `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `inspect.elements`,
+  `diag.owner` and `lifecycle.regions` run in the session's **evaluator actor** (`session <n>
+  evaluations`, a `ToolEvaluator`), forwarded as the request's text, one actor request each, and
+  answered as JSON text; everything else — `code.*`, `diag.*` but `diag.owner`, `lifecycle.self`,
+  `transcript.*`, `session.ping`, `server.*`, the reattach and the takeover — runs in the session's
+  **front process** (`session <n>`, the connection task that started the session), which keeps
+  answering while an evaluation runs.
+- **The cancel's design.** Each evaluation is a turn of the evaluator actor, and an evaluator's
+  turn records its pid in the third cell of the session's control cell for the evaluation's extent.
+  `server.cancelEvaluation { pid }` cancels the session's own evaluation through the actor request
+  the front process made (its `Task`, owner-bound to the front process, ADR-011 C.5), and another
+  session's through the listener actor (`HttpServer >> cancelEvaluation:`), which finds the session
+  by the cell and hands it a `SessionRequest` `#cancelEvaluation`, so that the session cancels its
+  own request: the authority stays where WS-E8.4 put it, and no session holds another's capability.
+  The turn alone ends (ADR-017 D.2): the evaluator actor and its domain — the inspector's other
+  objects, the kept regions — and the session go on; the evaluation's reply is the new error tag
+  `evaluationCancelled`. `server.evaluations` lists the evaluators' active turns for the Processes
+  view's **Cancel…** (from `RuntimeDiagnostics actors`, an evaluator named after its session).
+- **The grace period** is `ToolSession class >> detachedGraceMillis`, 60 000 ms. A detached session
+  waits for a reattach for that long and for as long as an evaluation of it runs, then for the grace
+  period again; an evaluation answered while detached is pushed as `eval.completed` on the
+  reattach. Then the session retires: it asks the listener to forget its id
+  (`HttpServer >> retireSession:`), closes a connection handed over meanwhile and its evaluator, and
+  ends.
+- **The takeover.** The listener hands a session every connection presenting its id; a session that
+  has a connection pushes `session.takenOver` on it, closes it and adopts the newer one. The older
+  page enters the state `takenOver`, does not reconnect by itself, and offers **Take it back** and
+  **New session**.
+- **The operations' names**: the pushes `session.attached { session, number, resumed, evaluating,
+  evaluator, graceMillis }`, `session.takenOver { number }` and `eval.completed { result | error,
+  purpose }`; the requests `server.evaluations` and `server.cancelEvaluation { pid }`; the error tag
+  `evaluationCancelled`; `eval.evaluate`'s optional `purpose`. In the image: `SessionRequest` (the
+  listener's requests to a session, a value), `ToolEvaluator`, `EvaluatorRequest`,
+  `ServerConnection >> beSession:number:queue:`, `presents:`, `retireSession`, `hand:`,
+  `evaluationPid`, `HttpServer >> attach:handle:queue:token:`, `retireSession:`,
+  `cancelEvaluation:`, `ToolSession >> serveAs:token:queue:control:` and `serveSlice`, and
+  `HttpRequestHandler >> presentedSession`.
+- **The page** keeps the workspace's text and selection (`manytalk.workspace`), the browser's
+  selection (`manytalk.browser`) and the inspector's handle with its trail (`manytalk.inspector`) in
+  `sessionStorage`; during an evaluation the workspace and the inspector do not react and show the
+  busy cursor.
+
+**Departures.** (1) D42 suggested each evaluation as a structured child of the evaluating process;
+the evaluator is an **actor** instead, its turns the evaluations: a structured child's regions are
+its own (`OwnedRegion create` in a child belongs to the child, a `SharedRegion` it creates is
+managed by it) and retire with it, so the kept regions of the Regions view and a shared region's
+management would end with each evaluation, while a turn's regions and allocations are its actor's
+(ADR-017 A.3) and a cancelled turn ends alone. A consequence the tools show: an evaluated object's
+owner is the evaluator actor (`diag.owner` `actor`, where it was `process`), and a scope an
+evaluation opens is owned by the evaluator's turn; `browser_check.py --inspect` and `--regions` and
+`serve.rs` follow. (2) A session's front process is named `session <n>`, no longer `connection
+<handle>` (which names a connection task only until its session takes the socket over): the name
+stays across reloads, as the pid does. (3) `lifecycle.regions` reads the kept regions, the
+evaluator's, so it waits for a running evaluation; the Regions view then asks `diag.grants` alone
+and keeps its lifecycle part. (4) The page runs one evaluation at a time per session, as the
+workspace is busy anyway; the protocol queues a second in the evaluator's mailbox. (5) A reattach
+waits for the listener's slice in progress (at most 250 ms): the reload leg measured about a second
+from the reload to the reattached page. (6) The inspector reopens the object it showed after a
+reload — beyond D42's point 5, since the objects now survive one. (7) `server.evaluations` finds the
+evaluators by their names; for a moment it may list an inspector request's turn, whose cancel
+answers `notFound`. (8) The brief's "add your legs to `tools/browser_legs.py`'s list": the flags
+are in `browser_check.py`'s `main`, which `browser_legs.py --offered` reads; the release gate's own
+list (`scripts/release-gate.sh`, step 4) is D8.2's to extend with `--reload`, `--busy`,
+`--cancel-evaluation` and `--takeover`. (9) `web/embed.py` cuts a file of more than 8192 bytes
+into literals of at most 8192 bytes, which `WebAssets class >> join:` puts back together (the
+served bytes unchanged; `web/EMBED.md`): with the slice's assets in one literal each,
+`CorpusParseTest >> testParsesClassGroup16` (WS-B8's) passed the parallel executor's 10 s per test,
+10.25 s where main's took 9.1 s. The in-image parser's time is quadratic in the length of a literal
+that holds a non-ASCII character — `Parser >> unquote:` copies and enumerates the token's text by
+character, and a non-ASCII `String` indexes its characters in linear time —, so `WebAssets` alone
+parsed in 9.8 s (8.7 s on main); cut, it parses in about 2 s and the group in 2.3 s. Unquoting the
+scanner's bytes would make that parse linear for every literal, a matter for WS-B.
+
+**For WS-E9.2.** The rows it builds on: every tab's session is a front process `session <n>` (a
+`Task`, the connection table's record, its pid stable across reloads) and an evaluator actor
+`session <n> evaluations`, whose turns appear in `diag.processes` only while they run, each a fresh
+pid — the same pattern as the listener's `web server` turns, so one actor row with its current
+turn's pid, on `lifecycle.actors`, would serve both; `server.evaluations` already answers the
+evaluators' current turns. `server.cancelConnection` of another session's front process ends that
+session — its evaluator closed with it — and the `--cancel` leg for another connection's task
+should name a `session <n>` row; `browser_check.py`'s `processes_view` answers each row's
+`evaluation` (`own`, `other`) and its control (`ownEvaluation`, `evaluation`, `connection`).

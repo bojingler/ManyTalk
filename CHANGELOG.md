@@ -60,6 +60,20 @@ from 0.1.0 on.
   actor turns that outlive their test; and `tools/baseline_check.py` reading the release machine
   from the baseline's `**Machine:**` paragraph, a rerun of the regression rows elsewhere reported
   as data with the note "not the release machine (D39)".
+- Durable tool sessions in the browser (the owner's decision D42, slice WS-E9.0): every tab's
+  session has an id, kept in the tab's session storage, so that a reload reattaches to its session
+  — an evaluation running across the reload answers afterwards, and the workspace's text, the
+  browser's selection, the inspector's objects and the kept regions come back —, while a missing or
+  unknown id starts a new session and a duplicated tab takes the session over, the older tab saying
+  so; a session is two processes, a front process that serves the socket and every tool and keeps
+  answering during an evaluation, and an evaluator actor whose turns run the evaluations and hold
+  the inspector's objects; a session whose tab is gone lives a minute, and while its evaluation
+  runs; during an evaluation the workspace and the inspector do not react and show a busy cursor,
+  and the evaluation — this tab's or another's — is cancelled from the Processes view
+  (`server.cancelEvaluation`), its session going on ([docs/web-tools.md](docs/web-tools.md),
+  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)); `web/embed.py` cuts an asset into
+  literals of at most 8 KB, which the image's parser reads in a fifth of the time
+  ([web/EMBED.md](web/EMBED.md)).
 
 ### Changed
 

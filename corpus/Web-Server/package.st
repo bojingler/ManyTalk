@@ -11,7 +11,11 @@ itself, so #stop — from manytalk serve or the server.stop operation — is ser
 slices (HttpListenerSpec carries what the actor is built from); since M7 (slice WS-E8.4,
 ADR-021 D.5) its #cancelConnection: cancels one connection task through the capability its table
 holds, the server.cancelConnection control. The sessions receive the Transcript from the
-Transcript service, with which each subscribes its own SharedQueue."
+Transcript service, with which each subscribes its own SharedQueue. Since slice WS-E9.0 (the
+owner's decision D42) the connection table is also the table of durable tool sessions: an upgraded
+connection presenting a live session's id is handed to that session (SessionRequest, a value on the
+session's queue), any other becomes a new session; a session retires through the listener, and
+#cancelEvaluation: hands a session the cancel of its evaluation."
 Package {
 	#name : #'Web-Server',
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Numbers', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Concurrency', #'Kernel-Shared', #'System', #'SUnit', #'Web-Assets' ]
