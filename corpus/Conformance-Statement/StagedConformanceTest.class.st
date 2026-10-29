@@ -2,12 +2,15 @@
 §34.1, §34.2) as tests, one or two per row, each proving the rejection before effect the statement
 names and reading the image's own copy, StagedConformance current:
 
-- R-21.1-01, Level 0 disabled without the session's flag: the record (a read-only value:
-  version, stages 1 to 6, levelZero #disabled), none of Level 0's classes a global, and the
-  diagnostics namespace's only selectors for it the two readers of the session's mode and counts
-  (ADR-022 N.3, slice M8.0); the command line's --level0, the one entry point, off by default,
-  and the refusal of its other forms are crates/manytalk/tests/statement.rs (WS-D8.1 rewrites
-  this row's tests for the statement of 0.2, ADR-022 A.3);
+- R-21.1-01, Level 0 off by default, behind manytalk --level0 (ADR-022 A.3; slice WS-D8.1): the
+  record (a read-only value: version, stages 1 to 6, and levelZero the session's mode — #disabled
+  without the flag, #restricted with it, printOn: saying which), none of Level 0's classes a
+  global, no application primitive — the diagnostics namespace's only selectors for it its
+  readers (ADR-022 N.3), each declaring a primitive of Level 0, and none in the classes an
+  application reaches the runtime through —, and without the flag every count of
+  RuntimeDiagnostics levelZero 0 (F.6: a session without the flag considers no candidate send);
+  the command line's --level0, the one entry point, and the refusal of its other forms are
+  crates/manytalk/tests/statement.rs;
 - R-21.1-02, replay absent: no replay class or selector; --replay and --record are usage errors
   (statement.rs);
 - R-21.1-03, public become: refused: Object >> become: is defined, signals shouldNotImplement's
@@ -31,7 +34,8 @@ names and reading the image's own copy, StagedConformance current:
   and server.cancelConnection answer unavailable, the latter until WS-E8.4, reaching no other
   process's context.
 
-Every test runs under both executors and in the stage-6 gate's soak."
+Every test runs under both executors, with and without manytalk --level0, and in the stage-6
+gate's soak."
 Class {
 	#name : #StagedConformanceTest,
 	#superclass : #TestCase,
@@ -51,15 +55,22 @@ StagedConformanceTest >> replyTo: aRequestString [
 { #category : #tests }
 StagedConformanceTest >> testTheImageCarriesTheStatement [
 	"R-21.1-01: the image's copy of the statement is a read-only value with the fields ADR-021
-	A.2 lists; the version is the one manytalk --version prints (statement.rs checks the two)."
+	A.2 lists; the version is the one manytalk --version prints (statement.rs checks the two).
+	Its one fact of the session, levelZero, is the session's Level 0 mode (ADR-022 A.3; slice
+	WS-D8.1): #disabled without manytalk --level0 and #restricted with it — read here from
+	RuntimeDiagnostics levelZeroMode, which statement.rs holds to the flag under both executors —,
+	and printOn: says which; every other field is the boot-time record's with or without the flag,
+	stages 1 to 6 among them (stage 7 runs behind the flag, not in every execution)."
 	<conforms: 'R-21.1-01'>
-	| statement |
+	| statement mode |
+	mode := RuntimeDiagnostics levelZeroMode.
+	self assert: (#(#disabled #restricted) includes: mode).
 	statement := StagedConformance current.
 	self assert: statement isValue.
 	self assert: statement == StagedConformance current.
 	self assert: '0.1.0' equals: statement version.
 	self assert: #(1 2 3 4 5 6) equals: statement stages.
-	self assert: #disabled equals: statement levelZero.
+	self assert: mode equals: statement levelZero.
 	self assert: #absent equals: statement replay.
 	self assert: #refused equals: statement become.
 	self assert: #primitiveTable equals: statement nativeIntegration.
@@ -71,26 +82,58 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
 	self assert: '0.1.0' equals: StagedConformance current version.
 	self assert: (statement printString includesSubstring: '0.1.0').
-	self assert: (statement printString includesSubstring: 'Level 0 disabled')
+	mode == #restricted
+		ifTrue: [
+			self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').
+			self deny: (statement printString includesSubstring: 'Level 0 disabled') ]
+		ifFalse: [
+			self assert: (statement printString includesSubstring: 'Level 0 disabled').
+			self deny: (statement printString includesSubstring: 'restricted Level 0') ]
 ]
 
 { #category : #tests }
-StagedConformanceTest >> testLevelZeroHasNoEntryPoint [
-	"R-21.1-01 (§21.1, §21–26): no class of Level 0 — deferred references, segments, conditional
-	views, the irrevocable prefix, fallback — is a global, and the diagnostics namespace's only
-	selectors for it are the two readers of the session's mode and counts (ADR-022 N.3, slice
-	M8.0); the speculation 0.1 performs without the flag is a closed-child family's (ADR-020 J),
-	inside transactions. The command line's --level0 is the one entry point, off by default
-	(ADR-022 A.1; statement.rs). WS-D8.1 rewrites this test for the statement of 0.2 (A.3)."
+StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint [
+	"R-21.1-01 (§21.1, §21–26; ADR-022 A.1, A.3, N.3; slice WS-D8.1): restricted Level 0 is off
+	by default and has one entry point, the session flag manytalk --level0, whose forms and
+	refusals statement.rs checks. No class of Level 0 — deferred references, segments,
+	conditional views, the irrevocable prefix, fallback — is a global: a deferred reference is
+	never an object. No application primitive reaches it: Processor and Transaction understand no
+	Level 0 selector, the diagnostics namespace's only selectors for it are its readers —
+	levelZeroMode, levelZero and, once WS-L1.2 adds it, withoutLevelZeroDo: —, each declaring a
+	primitive of Level 0, and the classes an application reaches the runtime through declare none
+	(a bounded set of classes: a soaked test reads the smallest population its check needs,
+	ADR-021's notes of slice K8). RuntimeDiagnostics levelZero answers the session's mode first,
+	and the record agrees with it. Without the flag the session never considers a candidate send:
+	every count of RuntimeDiagnostics levelZero is 0 (ADR-022 F.6, the flag-off invariance; under
+	the flag the counts are not asserted). The speculation the reference language performs
+	without the flag is a closed-child family's (ADR-020 J), inside transactions."
 	<conforms: 'R-21.1-01'>
+	| mode record readers |
 	#(#DeferredReference #Segment #ConditionalView #IrrevocablePrefix #LevelZero #Speculation #Fallback) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
-	self assert: ((RuntimeDiagnostics class selectors select: [ :each | each includesSubstring: 'levelZero' ])
-		allSatisfy: [ :each | #(#levelZero #levelZeroMode) includes: each ]).
+	readers := RuntimeDiagnostics class selectors select: [ :each |
+		(each includesSubstring: 'levelZero') or: [ each includesSubstring: 'LevelZero' ] ].
+	self assert: (readers allSatisfy: [ :each | #(#levelZero #levelZeroMode #withoutLevelZeroDo:) includes: each ]).
+	self assert: (readers includes: #levelZero).
+	self assert: (readers includes: #levelZeroMode).
+	readers do: [ :each |
+		self assert: (((RuntimeDiagnostics class >> each) primitiveName ifNil: [ '' ]) beginsWith: 'level0') ].
 	self deny: (RuntimeDiagnostics class selectors anySatisfy: [ :each | each includesSubstring: 'deferred' ]).
 	self deny: (Processor respondsTo: #levelZero).
+	self deny: (Processor respondsTo: #levelZeroMode).
 	self deny: (Transaction respondsTo: #speculate:).
-	self assert: #disabled equals: StagedConformance current levelZero
+	{ Object. Behavior. Process. Processor class. BlockClosure. CompiledMethod. SystemDictionary. Transaction. Transaction class. RuntimeDiagnostics } do: [ :behavior |
+		behavior selectors do: [ :selector |
+			self deny: (((behavior >> selector) primitiveName ifNil: [ '' ]) beginsWith: 'level0') ] ].
+	mode := RuntimeDiagnostics levelZeroMode.
+	record := RuntimeDiagnostics levelZero.
+	self assert: (#(#disabled #restricted) includes: mode).
+	self assert: 15 equals: record size.
+	self assert: mode equals: record first.
+	self assert: mode equals: StagedConformance current levelZero.
+	self assert: (record allButFirst allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]).
+	mode == #disabled ifTrue: [
+		self assert: (record allButFirst allSatisfy: [ :each | each = 0 ]) ]
 ]
 
 { #category : #tests }

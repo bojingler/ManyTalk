@@ -1855,6 +1855,11 @@ Slice WS-H2.1 (2026-10-29) wrote M8's documents ahead of the code — the develo
 table, the architecture's section 7, the glossary's Level 0 terms, the reference mode's
 deterministic form, each part marked in progress until its slice merges — and the documents' plan
 for round 2 and the release (ADR-022 "Implementation notes of slice H2.1").
+Slice WS-D8.1 (2026-10-29) changed the statement's Level 0 row (off by default, one entry point,
+the session flag) with `R-21.1-01`'s text and tests, planned both stage-7 rows with 43 skeleton
+tests in `Conformance-LevelZero`, gave the soak's lines each test's wall time, a per-test budget
+and a report of leftover turns, and put D39's machine rule in `baseline_check.py` (ADR-022
+"Implementation notes of slice D8.1").
 
 ### After the first outcome
 

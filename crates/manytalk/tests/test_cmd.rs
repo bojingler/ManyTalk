@@ -1,6 +1,7 @@
 //! `manytalk test` on the built binary: a filtered run of the image's SUnit tests and the
-//! results file it writes, validated with `tools/conformance_results.py --dry-run`; and the cost
-//! of a seed staying the same however many seeds ran before it (WS-K2).
+//! results file it writes, validated with `tools/conformance_results.py --dry-run`; a soak's lines
+//! with each test's wall time and the entries' `duration_ms` (ADR-022 J row 8, slice WS-D8.1);
+//! and the cost of a seed staying the same however many seeds ran before it (WS-K2).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -183,8 +184,24 @@ fn seeds_replay_and_soak_runs_aggregate() {
         ],
     );
     assert!(soak.status.success(), "{out}\n{}", stderr(&soak));
-    assert!(out.contains("[3 seeds]"), "{out}");
     assert!(out.contains("seeds 1..3)"), "{out}");
+    // ADR-022 J row 8 (slice WS-D8.1): every soak line ends with the seeds run and the test's
+    // wall time over them, `[3 seeds, 0.012 s]`, and every results entry carries `duration_ms`.
+    let soak_lines: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("Kernel-Tests.SchedulerTest>>"))
+        .collect();
+    assert!(!soak_lines.is_empty(), "{out}");
+    for line in &soak_lines {
+        let (_, note) = line
+            .rsplit_once(" [3 seeds, ")
+            .unwrap_or_else(|| panic!("no seeds and wall time on {line}"));
+        let seconds: f64 = note
+            .strip_suffix(" s]")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| panic!("no wall time on {line}"));
+        assert!(seconds >= 0.0, "{line}");
+    }
     let json = std::fs::read_to_string(&results).unwrap();
     assert!(json.contains("\"mode\": \"reference\""), "{json}");
     assert!(json.contains("\"seeds\": \"1..3\""), "{json}");
@@ -192,6 +209,11 @@ fn seeds_replay_and_soak_runs_aggregate() {
     assert!(
         json.contains("\"seeds_run\": 3, \"failed_seeds\": []"),
         "{json}"
+    );
+    assert_eq!(
+        json.matches("\"duration_ms\": ").count(),
+        soak_lines.len() + 1,
+        "the run's duration and one per test: {json}"
     );
     assert!(
         json.contains("\"orders\": [\"leftFirst\"]"),
@@ -231,6 +253,67 @@ fn seeds_replay_and_soak_runs_aggregate() {
     let json = std::fs::read_to_string(&single).unwrap();
     assert!(json.contains("\"seed\": 4,\n"), "{json}");
     assert!(json.contains("\"seed\": 4, \"orders\""), "{json}");
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn a_soaks_budget_stops_a_tests_remaining_seeds() {
+    // ADR-022 J row 8 (slice WS-D8.1; WS-K8's recommendation (b)): under the parallel executor
+    // `SchedulerTest >> testSleepReturnsOnTheVirtualClock` sleeps 5 ms a seed in real time, so 1000
+    // seeds would take 5 s; with a per-test limit of 1 s and `--test-budget 1` the runner stops the
+    // test's remaining seeds once 1 s is spent and fails the test, naming its budget. With
+    // `--test-budget 0` a budget that would have stopped it sets none.
+    let Some(image) = kernel("budget") else {
+        return;
+    };
+    let soak = |seeds: &str, timeout: &str, budget: &str| {
+        manytalk(&[
+            "test",
+            "--image",
+            image.to_str().unwrap(),
+            "--parallel",
+            "--workers",
+            "2",
+            "--seeds",
+            seeds,
+            "--timeout",
+            timeout,
+            "--test-budget",
+            budget,
+            "--filter",
+            "SchedulerTest>>testSleepReturnsOnTheVirtualClock",
+        ])
+    };
+    let stopped = soak("1..1000", "1", "1");
+    let out = stdout(&stopped);
+    assert_eq!(
+        stopped.status.code(),
+        Some(1),
+        "{out}\n{}",
+        stderr(&stopped)
+    );
+    let line = out
+        .lines()
+        .find(|l| l.contains("testSleepReturnsOnTheVirtualClock ... ERROR: "))
+        .unwrap_or_else(|| panic!("the test was not stopped by its budget:\n{out}"));
+    assert!(line.contains("the test's budget is spent"), "{line}");
+    assert!(
+        line.contains("past 1 times the per-test limit of 1 s (--test-budget 1)"),
+        "{line}"
+    );
+    let seeds_run: usize = line
+        .rsplit_once(" [")
+        .and_then(|(_, note)| note.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no seeds on {line}"));
+    assert!((1..1000).contains(&seeds_run), "{line}");
+    assert!(out.contains("0 failed, 1 errors"), "{out}");
+    // The same budget factor of 0 sets none: 100 seeds of 5 ms against a limit of 0.2 s, which a
+    // budget of one limit would have stopped, all run.
+    let unbounded = soak("1..100", "0.2", "0");
+    let out = stdout(&unbounded);
+    assert!(unbounded.status.success(), "{out}\n{}", stderr(&unbounded));
+    assert!(out.contains(" ... ok [100 seeds, "), "{out}");
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

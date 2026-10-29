@@ -169,6 +169,26 @@ class SeededRowsTests(unittest.TestCase):
             self.assertEqual(existing[rid]["stage"], 1, rid)
         self.assertEqual(existing["R-1-01"]["stage"], 1)
 
+    def test_r_21_1_01_reads_off_by_default_behind_the_flag(self):
+        # ADR-022 A.3 (slice WS-D8.1): the identifier keeps its meaning — every execution without
+        # the flag is the reference language's —, its text "Level 0 disabled" becoming "Level 0 off
+        # by default, behind --level0" in the seeded row and the matrix, its notes saying what
+        # changed and when; the stage-7 rows are planned behind the flag, their tests linked.
+        seeded = next(text for id_, _, text, _ in spec_matrix.SEEDED if id_ == "R-21.1-01")
+        self.assertTrue(seeded.startswith("Level 0 off by default, behind --level0:"), seeded)
+        self.assertNotIn("Level 0 disabled", seeded)
+        self.assertIn("#disabled without the flag and #restricted with it", seeded)
+        existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
+        row = existing["R-21.1-01"]
+        self.assertEqual(row["text"], seeded)
+        self.assertIn("WS-D8.1", row["notes"])
+        self.assertIn("2026-10-29", row["notes"])
+        self.assertIn("Conformance-Statement.StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint",
+                      row["tests"])
+        for rid in ("F-34.3-191", "F-34.3-192"):
+            self.assertEqual(existing[rid]["status"], "planned", rid)
+            self.assertTrue(existing[rid]["tests"], rid)
+
 
 if __name__ == "__main__":
     unittest.main()

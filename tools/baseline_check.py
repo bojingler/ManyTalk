@@ -32,6 +32,16 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    reached, and by D38 the value measured after slice A11.4, 6.04×, is 0.1's check, less the
    margin the ratified checks keep) —, the number being the first ``N.NN×`` of its ``measured``
    cell. Each is reported as a check; a missing row or a number under its criterion fails.
+5. **The machine** the checks bind (D39, the owner's decision of 2026-10-28; ADR-022 J row 10,
+   slice WS-D8.1): one paragraph before the section's first ``###`` heading that starts with
+   ``**Machine:**`` and names the release machine as the bench reads it from ``sysctl`` —
+   ``hw.model`` ``Mac16,6``, ``hw.perflevel0.physicalcpu`` ``12`` and
+   ``hw.perflevel1.physicalcpu`` ``4``, each key and value in backticks —; a section without one
+   fails. The tool reads the same three keys on the machine it runs on (``--this-machine
+   MODEL:P:E`` stands in for them): there the checks bind as items 1 to 4 say; on another machine
+   — or one whose keys cannot be read — the recorded checks still bind, being the release
+   machine's numbers, while the regression rows ``--with-benches`` reruns are reported as data,
+   not verdicts, and the step passes with the note "not the release machine (D39)".
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
@@ -40,16 +50,17 @@ medians of 3), on a quiet machine — total CPU usage (user + sys of the second 
 measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
 pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT_MEASURING_LOCK``;
 without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
-16 for the two inside a transaction), each reported as a check against its criterion; a run the
-bench marked (CPU usage of 5 % or more before or after it) is reported as marked.
-``--bench-output FILE`` reads a saved bench output instead of running it.
+16 for the two inside a transaction), each reported as a check against its criterion on the
+release machine and as data elsewhere (item 5); a run the bench marked (CPU usage of 5 % or more
+before or after it) is reported as marked. ``--bench-output FILE`` reads a saved bench output
+instead of running it.
 
 Usage:
     tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE]
-                            [--lock FILE] [--quiet-wait S]
+                            [--lock FILE] [--quiet-wait S] [--this-machine MODEL:P:E]
 
-Exit codes: 0 the baseline is present, measured on this tree and every check holds; 1 otherwise;
-2 a bad argument. Standard library only.
+Exit codes: 0 the baseline is present, measured on this tree and every check that binds here
+holds; 1 otherwise; 2 a bad argument. Standard library only.
 """
 
 from __future__ import annotations
@@ -93,6 +104,31 @@ BENCH = ("cargo", "bench", "-p", "mt-conformance", "--bench", "family_costs", "-
          "--runs", "3", "--only", "scaling")
 BUILD = ("cargo", "build", "--release", "-p", "manytalk")
 QUIET_CPU = 5.0
+# Contract item 5 (D39; ADR-022 J row 10): the machine, as the bench reads it from sysctl.
+MACHINE_LINE = re.compile(r"^\*\*Machine:?\*\*:?")
+MACHINE_KEYS = ("hw.model", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu")
+NOT_THE_RELEASE_MACHINE = "not the release machine (D39)"
+
+
+@dataclass(frozen=True)
+class Machine:
+    """A machine as the benches read it from ``sysctl`` (``MACHINE_KEYS``): its model and the
+    core counts of its two performance levels. D39: the regression checks bind the release
+    machine, the one the baseline section names."""
+    model: str
+    performance: int
+    efficiency: int
+
+    def describe(self) -> str:
+        return f"{self.model}, {self.performance} performance and {self.efficiency} efficiency cores"
+
+    @staticmethod
+    def parse(text: str) -> "Machine":
+        """``MODEL:P:E`` (``--this-machine``); ``ValueError`` otherwise."""
+        model, performance, efficiency = text.rsplit(":", 2)
+        if not model:
+            raise ValueError("no model")
+        return Machine(model, int(performance), int(efficiency))
 
 
 @dataclass(frozen=True)
@@ -132,6 +168,8 @@ CHECKS = (
 class Report:
     lines: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    # Whether the checks bind where the tool runs: the release machine's (contract item 5, D39).
+    binding: bool = True
 
     def ok(self, text: str) -> None:
         self.lines.append(text)
@@ -241,6 +279,80 @@ def section_commit(section: Section) -> tuple[str | None, str]:
     return None, "the section names no commit (a **Commit:** line before its first ###, or a hash in the heading's parentheses)"
 
 
+def section_machine(section: Section) -> tuple[Machine | None, str]:
+    """The machine the section names (contract item 5) — the paragraph before its first ``###``
+    heading that starts with ``**Machine:**``, holding each of ``MACHINE_KEYS`` in backticks with
+    its value in backticks after it —, or ``None`` and the reason."""
+    preamble = []
+    for line in section.body:
+        if line.startswith("###"):
+            break
+        preamble.append(line)
+    starts = [i for i, line in enumerate(preamble) if MACHINE_LINE.match(line.strip())]
+    if not starts:
+        return None, ("the section names no machine (a **Machine:** paragraph before its first ###, "
+                      "D39; ADR-022 J row 10)")
+    if len(starts) > 1:
+        return None, f"the section names {len(starts)} machines in **Machine:** paragraphs; one is the contract"
+    paragraph = []
+    for line in preamble[starts[0]:]:
+        if not line.strip():
+            break
+        paragraph.append(line.strip())
+    text = " ".join(paragraph)
+    values = {}
+    for key in MACHINE_KEYS:
+        found = re.search(r"`" + re.escape(key) + r"`\s*`([^`]+)`", text)
+        if found is None:
+            return None, f"the **Machine:** paragraph names no `{key}` with its value in backticks"
+        values[key] = found.group(1).strip()
+    try:
+        return Machine(values["hw.model"], int(values["hw.perflevel0.physicalcpu"]),
+                       int(values["hw.perflevel1.physicalcpu"])), "its **Machine:** paragraph"
+    except ValueError:
+        return None, "the **Machine:** paragraph's core counts are not integers"
+
+
+def sysctl(key: str) -> str | None:
+    """``sysctl -n key``, or ``None`` where it answers nothing (another system, an older Mac)."""
+    try:
+        out = subprocess.run(["sysctl", "-n", key], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    value = out.stdout.strip()
+    return value if out.returncode == 0 and value else None
+
+
+def this_machine() -> Machine | None:
+    """The machine the tool runs on, read as the benches read it (``MACHINE_KEYS``); ``None`` when
+    a key cannot be read."""
+    values = [sysctl(key) for key in MACHINE_KEYS]
+    if any(value is None for value in values):
+        return None
+    try:
+        return Machine(values[0], int(values[1]), int(values[2]))
+    except ValueError:
+        return None
+
+
+def check_machine(section: Section, machine: Machine | None, report: Report) -> bool:
+    """Contract item 5 (D39): the section names the release machine, compared with ``machine``,
+    the one the tool runs on (``None``: unreadable). Answers whether the checks bind here — on the
+    release machine, or when the section names none (its failure is reported) —; elsewhere the
+    regression rows' rerun is data and the report says "not the release machine (D39)"."""
+    recorded, where = section_machine(section)
+    if recorded is None:
+        report.fail(f"machine: {where}")
+        return True
+    if machine == recorded:
+        report.ok(f"machine: {machine.describe()} (from {where}): the release machine, whose checks bind (D39)")
+        return True
+    here = "cannot be read (sysctl)" if machine is None else f"is {machine.describe()}"
+    report.ok(f"machine: {NOT_THE_RELEASE_MACHINE}: the release machine is {recorded.describe()} (from {where}), "
+              f"this machine {here}; a rerun's numbers are data here, not the gate's verdict")
+    return False
+
+
 def check_categories(section: Section, report: Report) -> None:
     """Contract item 3: every category of E.1 has a row that is not empty."""
     table = next((rows for header, rows in tables(section.body)
@@ -343,8 +455,10 @@ def check_commit(section: Section, repo: Path, report: Report) -> None:
 
 # --- the bench ---------------------------------------------------------------------------------
 
-def parse_bench(text: str, report: Report) -> None:
-    """The three checks from ``family_costs --only scaling``'s rows on 15 workers."""
+def parse_bench(text: str, report: Report, binding: bool = True) -> None:
+    """The three checks from ``family_costs --only scaling``'s rows on 15 workers: verdicts on
+    the release machine (``binding``); elsewhere data, each number reported beside the release
+    machine's criterion and nothing failing (contract item 5; D39)."""
     rows = []
     for line in text.splitlines():
         if line.startswith("|") and not re.match(r"^\|[-:| ]+\|$", line):
@@ -354,14 +468,20 @@ def parse_bench(text: str, report: Report) -> None:
     for check in CHECKS:
         row = next((r for r in rows if r[0] == check.body and r[1] == "15"
                     and r[2].startswith(check.operation)), None)
+        what = f"bench check {check.label()}" if binding else f"bench data {check.label()}"
         if row is None:
-            report.fail(f"bench check {check.label()}: the bench printed no row for {check.body} on 15 workers, {check.operation}")
+            missing = f"{what}: the bench printed no row for {check.body} on 15 workers, {check.operation}"
+            report.fail(missing) if binding else report.ok(missing)
             continue
         match = SPEED_UP.search(row[5])
         if match is None:
-            report.fail(f"bench check {check.label()}: no speed-up in \"{row[5]}\"")
+            unparsed = f"{what}: no speed-up in \"{row[5]}\""
+            report.fail(unparsed) if binding else report.ok(unparsed)
             continue
-        verdict(report, f"bench check {check.label()}", float(match.group(1)), check)
+        if binding:
+            verdict(report, what, float(match.group(1)), check)
+        else:
+            report.ok(f"{what}: {float(match.group(1)):.2f}× — data on this machine, {NOT_THE_RELEASE_MACHINE}")
     for line in text.splitlines():
         if "marked: CPU usage" in line:
             report.ok(f"bench: the bench marked the run (CPU usage of 5 % or more before or after it): {shorten(line.strip('_ '), 160)}")
@@ -452,8 +572,11 @@ def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) 
 
 # --- main --------------------------------------------------------------------------------------
 
-def check(results: Path, repo: Path, *, bench_text: str | None = None) -> Report:
-    """Contract items 1 to 4 over ``results`` (and the bench's output when given)."""
+def check(results: Path, repo: Path, *, bench_text: str | None = None,
+          read_machine=this_machine) -> Report:
+    """Contract items 1 to 5 over ``results`` (and the bench's output when given), the machine
+    the tool runs on read by ``read_machine`` (``sysctl`` by default; a test's stand-in). The
+    report's ``binding`` says whether the checks bind here (item 5)."""
     report = Report()
     try:
         text = results.read_text(encoding="utf-8")
@@ -461,15 +584,18 @@ def check(results: Path, repo: Path, *, bench_text: str | None = None) -> Report
         report.fail(f"cannot read {results}: {error.strerror}")
         return report
     section = find_section(text)
+    binding = True
     if section is None:
         report.fail(f"{results.name} has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)")
     else:
         report.ok(f"section: {section.heading} (line {section.line})")
         check_commit(section, repo, report)
+        binding = check_machine(section, read_machine(), report)
         check_categories(section, report)
         check_recorded(section, report)
+    report.binding = binding
     if bench_text is not None:
-        parse_bench(bench_text, report)
+        parse_bench(bench_text, report, binding)
     return report
 
 
@@ -486,8 +612,20 @@ def main(argv: list[str] | None = None) -> int:
                         help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")
     parser.add_argument("--quiet-wait", metavar="S", type=float, default=1800.0,
                         help="how long to wait for the lock and a quiet machine (default 1800 s)")
+    parser.add_argument("--this-machine", metavar="MODEL:P:E",
+                        help="the machine to compare with the section's **Machine:** paragraph instead of "
+                             "the one sysctl reads (hw.model, hw.perflevel0.physicalcpu, "
+                             "hw.perflevel1.physicalcpu; tests)")
     args = parser.parse_args(argv)
     repo = Path(args.repo)
+    read_machine = this_machine
+    if args.this_machine is not None:
+        try:
+            given = Machine.parse(args.this_machine)
+        except ValueError:
+            print(f"baseline_check: --this-machine needs MODEL:P:E, not {args.this_machine!r}", file=sys.stderr)
+            return 2
+        read_machine = lambda: given  # noqa: E731
     bench_text = None
     pre = Report()
     if args.bench_output:
@@ -500,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
         # A TERM (the gate's limit) ends the run through its finally clauses: the lock is released.
         signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
         bench_text = run_bench(repo, Path(args.lock) if args.lock else None, args.quiet_wait, pre)
-    report = check(Path(args.results), repo, bench_text=bench_text)
+    report = check(Path(args.results), repo, bench_text=bench_text, read_machine=read_machine)
     for line in pre.lines + report.lines:
         print(f"baseline_check: {line}")
     failures = pre.failures + report.failures
@@ -508,6 +646,10 @@ def main(argv: list[str] | None = None) -> int:
         remeasure = any("re-measure" in f for f in failures)
         print(f"baseline_check: FAILED: {len(failures)} problem(s)" + ("; re-measure the baseline on this tree" if remeasure else ""))
         return 1
+    if not report.binding:
+        print(f"baseline_check: the §34.4 baseline is present, measured on this tree, every recorded check holds; "
+              f"{NOT_THE_RELEASE_MACHINE}: a rerun's numbers are data, not the gate's verdict")
+        return 0
     print("baseline_check: the §34.4 baseline is present, measured on this tree, every check holds")
     return 0
 

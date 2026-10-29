@@ -1,12 +1,16 @@
 # Stage-7 conformance plan: one [[row]] per stage-7 requirement of conformance/matrix.toml.
-# Committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3); hand-maintained by work stream D (WS-D8,
-# ADR-022 L), which adds both rows with their test skeletons in M8's round 1 — every test written
-# with its assertions and `self skip: 'needs WS-L1.1 (ADR-022 L)'` as its first line, the rows
-# planned and linked by conformance_sync.py --sync —, the ambiguity entries recording F.5's
-# stances. The rows, their forms, packages, streams and assertions are ADR-022 F.5 and K.2; the
-# narrative becomes docs/conformance.md "Stage 7 plan". tools/stage_plan.py --stage 7 --check keeps
-# this file and the matrix in step; until WS-D8.1 fills it, it reports the two stage-7 rows
-# (F-34.3-191, F-34.3-192) as unplanned.
+# Hand-maintained by work stream D (WS-D8, ADR-022 K, L); the narrative is docs/conformance.md
+# "Stage 7 plan". Slice M8.0 committed it empty (ADR-022 K.1, K.2, L.3); WS-D8.1 planned both rows
+# in M8's round 1 — F-34.3-191 and F-34.3-192, restricted Level 0's, each running only under the
+# session flag --level0 (level0) with interleaving legs in the deterministic form (deterministic) —
+# and wrote their tests in the new package Conformance-LevelZero as skeletons: every assertion
+# written, and as the first statement a skip naming the slices it waits for ('needs WS-L1.1
+# (ADR-022 L)', with WS-L1.2 where a leg holds a helper's checkpoint); the slice that merges the
+# last of them removes the line without touching the test, and WS-D8.2 runs the rows in the
+# stage-7 gate. conformance_sync.py --sync linked the tests: both rows are planned. The rows,
+# their forms, packages, streams and assertions follow ADR-022 F.5 and K.2, the stances K.2's;
+# departures are in the rows' ambiguity fields. tools/stage_plan.py --stage 7 --check keeps this
+# file and the matrix in step (gate through tools/tests).
 #
 # Fields (as in stage6-plan.toml; the stage-7 vocabulary is tools/stage_plan.py STAGES[7])
 #   id            matrix row (stage = 7)
@@ -18,20 +22,52 @@
 #                 differential     a test that runs its workload with and without Level 0 and
 #                                  compares the digests (ADR-022 F.2)
 #   package       Conformance-LevelZero | Conformance-Statement | mt-conformance
-#   blocked_by    the slices the tests need (WS-L1.1, WS-L1.2, WS-D8.2)
+#   blocked_by    the slices the tests need, each with what it builds for them (WS-L1.1, WS-L1.2,
+#                 WS-D8.2)
 #   streams       the stream whose code makes the row pass first (WS-L), then WS-D8 (the tests);
 #                 WS-P2 where it contributes
 #   assertion     one-line sketch of what the tests assert (ADR-022 F.5)
 #   orders        interleaving rows only: the scripted orders (ScheduleScript names), one method each
-#   checkpoints   interleaving rows only: the runtime-internal checkpoints of ADR-022 N.2 the
-#                 scripts bind (level0Issued, level0Started, level0Completed, level0Resolving,
-#                 level0Accepted, level0Dropped, level0Rewound), and childAccepted, leaseGranted,
-#                 leaseReturned, atomicEntered, scopeJoinParked, awaitOutcomeParked and
-#                 sharedWriteBeforeAcceptance
+#   checkpoints   interleaving rows only: the runtime-internal checkpoints the scripts bind — ADR-022
+#                 N.2's (level0Issued, level0Started, level0Completed, level0Resolving,
+#                 level0Accepted, level0Dropped, level0Rewound) and the earlier ones reused
+#                 (childAccepted, leaseGranted, leaseReturned, atomicEntered, scopeJoinParked,
+#                 awaitOutcomeParked, sharedWriteBeforeAcceptance and, since WS-D8.1,
+#                 scopeForkBeforeAcceptance: a fork's grant takes effect at its acceptance)
 #   level0        true when the row runs only under the session flag --level0 (both rows)
-#   deterministic true when an interleaving leg needs --reference --level0 (ADR-022 A.2, F.4)
+#   deterministic true when an interleaving leg holds a helper's checkpoint, the deterministic
+#                 form's hold (ADR-022 A.2, F.4: validated under --reference --level0, honoured by
+#                 the parallel executor too)
 #   companions    rows other than rust-harness: the mt-conformance::<module>::<test> companions the
-#                 matrix links by hand beside the corpus tests, each listed there
+#                 matrix links by hand beside the corpus tests, each listed there (none at stage 7)
 #   ambiguity     rows ambiguous or only partly testable as written, and the stance taken
-#                 (F-34.3-191: "validated at acceptance" is the code epoch; F-34.3-192: tested at the
-#                 boundaries the restricted form draws, borrowed storage out)
+
+# --- §34.3 restricted Level 0: Conformance-LevelZero -----------------------------------------------
+
+[[row]]
+id = "F-34.3-191"
+facility = "level0-hashes"
+form = "interleaving"
+package = "Conformance-LevelZero"
+blocked_by = ["WS-L1.1: the Level0 mode's candidate send and its resolution at observation, the attempt table and the helper's Speculative mode with its guards, acceptance with the code-epoch check, the drop and the rewind to the send, the counters of RuntimeDiagnostics levelZero (ADR-022 C.1-C.7, D.3-D.5, N.1)", "WS-L1.2: the deterministic form's holds on a helper's checkpoint — #level0Completed held while the continuation observes, the entry re-offered when released (F.4) — for the orders hashSurvivesAcceptance and codeChangeDropsAtAcceptance", "WS-D8.2: the rows run in the stage-7 gate under both executors with the flag, over seeds and under MANYTALK_GC_STRESS (K.4)"]
+streams = ["WS-L", "WS-D8"]
+orders = ["hashSurvivesAcceptance", "droppedHashIsGone", "codeChangeDropsAtAcceptance"]
+checkpoints = ["level0Completed", "level0Accepted", "level0Dropped", "level0Rewound"]
+level0 = true
+deterministic = true
+assertion = "LevelZeroHashTest (4): (a) a pure send allocates 64 identity keys and an IdentitySet and an IdentityDictionary keyed by them and answers them with the hashes it observed; accepted (the counters' attempts and accepted grow), every key is found in both, each key's identityHash is the hash observed inside and the structures hold exactly the keys (§2.2, §2.4); (b) hashSurvivesAcceptance: the attempt held at #level0Completed while a watcher forces a full collection, then released and accepted: the hashes unchanged; (c) droppedHashIsGone: the computation reads an ordinary object's datum after allocating, a guard: the attempt is dropped and the frame rewound (#level0Dropped then #level0Rewound for the role), the send re-executed inline, whose note follows the rewind once — the keys answered are the re-execution's and no attempt lives afterwards —, the counters counting the guard's drop and the rewind; (d) codeChangeDropsAtAcceptance: a new versionedAnswer installed through PackageManager apply: while the attempt holds at #level0Completed; at acceptance the epoch differs, the result is dropped (cause epoch) and the inline re-execution answers the new code's #new."
+ambiguity = "The stance (ADR-022 K.2): 'validated at acceptance' is the code epoch, the one validation acceptance makes (C.5) — a hash needs none, being definitive at allocation by ADR-001's construction, which legs (a) and (b) show. F.5 (a)'s 'the counters show the attempt accepted in at least one seed' is asserted in every seed: each test forgets the predictor first (Level0Case >> forgetPredictions moves the code epoch, with which H.2 resets the predictor's records), so the send is a candidate in every seed. F.5 (c)'s 'nothing the dropped attempt allocated is reachable' is shown by what the continuation holds: the note the computation passes after its read — which only an inline run reaches — follows the rewind exactly once, so the keys answered are the re-execution's, and no attempt of the test lives afterwards; that the discarded chunks are gone is level0_rows.rs's (K.3). The scripted legs bind the helper's checkpoints by the role of the issuing process, assuming a shell arrives under its owner's name (C.2: its pid is the owner's) — WS-L1.1 and WS-L1.2 confirm or adjust; the test process itself is the issuer, so the structures it observes never cross a boundary (a task's result must be a value or a read-only Array). Counts are the session's, so a leg asserts that a count grew, never a total."
+
+[[row]]
+id = "F-34.3-192"
+facility = "level0-barriers"
+form = "interleaving"
+package = "Conformance-LevelZero"
+blocked_by = ["WS-L1.1: the attempt and its resolution, the cancellation path that drops the live attempts and rewinds to the earliest live send before delivering (ADR-022 C.8), the barriers of authority and independent creation (E.1 rows 1 and 5), the counters (N.1)", "WS-L1.2: the deterministic form's holds on a helper's checkpoint (F.4) for the orders revocationDuringAttempt and grantAfterInFlightAttempt", "WS-D8.2: the rows run in the stage-7 gate under both executors with the flag, over seeds and under MANYTALK_GC_STRESS (K.4)"]
+streams = ["WS-L", "WS-D8"]
+orders = ["revocationDuringAttempt", "grantAfterInFlightAttempt"]
+checkpoints = ["level0Resolving", "level0Completed", "level0Accepted", "level0Dropped", "level0Rewound", "leaseReturned", "scopeForkBeforeAcceptance"]
+level0 = true
+deterministic = true
+assertion = "LevelZeroRevocationTest (3): (a) revocationDuringAttempt: a TaskScope fork holding a read-only borrow of the test's Array has its pure send on values held at #level0Completed while it observes it; a sibling's failure cancels it there (§10.5): the attempt is dropped with the cause cancellation (#level0Dropped) and the frame rewound (#level0Rewound) before the cancellation unwinds the borrower (its ensure: note ordered after the rewind) and before its lease returns at settlement (#leaseReturned); the attempt never publishes, the join answers the sibling's failure, the borrower is cancelled, no lease is left and the test writes its Array again, as the reference execution leaves it; (b) a pure method taking the lent Array as its argument is never accepted — no acceptance between the borrower's two readings of the counts — and reads the datum inline under the grant; (c) grantAfterInFlightAttempt: an owner's pure send in flight (held at #level0Completed until the owner resolves) while it forks a child under an exclusive borrow of its own Array: the owner accepts the attempt (#level0Accepted) before it arrives at #scopeForkBeforeAcceptance (§4.15.6: no speculative work of the owner is live when the grant takes effect); the child's write and the sum are the owner's after the join."
+ambiguity = "The stance (ADR-022 K.2): the race is tested at the boundaries the restricted form draws, borrowed storage out (B.2; ADR-015 §4) — a revocation meets a speculative access only as a send with a lent operand or as an attempt of the holder in flight while its grant is revoked; borrowed read-only storage in, under validation, is M9's. F.5 (a)'s 'the owner cancels the scope' is a sibling's failure, which cancels the unfinished children (§10.5): a TaskScope exposes no cancel (§10.9 as built); the drop's place before #leaseReturned is shown by the borrower's ensure: note, ordered after its #level0Rewound (the same process arrives at both, so an unwind before the rewind would hold for ever) and passed before #leaseReturned, which a mandatory return records without holding (ADR-018 I). F.5 (b) writes 'never a candidate', while C.1 as the review revised it admits an argument of any kind, the guard catching a read of mutable storage: the leg asserts what both give, no attempt accepted and the datum read inline. F.5 (c) names #leaseGranted, which only a sequential-lending grant's invocation passes (ADR-018 I): a fork under an exclusive borrow is granted at its acceptance, before which the owner arrives at #scopeForkBeforeAcceptance — the leg binds it, and the stage-7 vocabulary gains the name (a departure of WS-D8.1). The scripted legs bind the helper's checkpoints by the issuing process's role, assuming a shell arrives under its owner's name (C.2), and name each issuing process just before its candidate send, so that its first resolution is the one the leg orders."
