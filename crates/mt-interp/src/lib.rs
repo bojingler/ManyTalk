@@ -117,6 +117,15 @@
 //!   reservation, export and reconstruction lie in the chunks of the label enclosing it, a
 //!   member's failure is encoded under a report label of its own that its establishment relabels
 //!   into the parent's, and a reservation is armed only when it is delivered ([`Arming`]).
+//! - **Restricted Level 0 is declared** (ADR-022 L.3, C.4, N.1–N.3; §21–26; slice M8.0, nothing
+//!   of which speculates): the session's switch ([`World::level0`], `--level0`), `run_for`'s
+//!   dispatch in C.4's order (`Shell → Speculative`, `txn → InAttempt`, `World.level0 →
+//!   Level0`, else `Plain`) over the skeleton modes [`transactions::Level0`] and
+//!   [`transactions::Speculative`], whose access is `Plain`'s; the third column of the primitive
+//!   table ([`PrimitiveEntry::fun_speculative`], `None` on every row) with [`L0Class`] beside
+//!   [`TxClass`]; and the module [`level0`] — the counters, the checkpoint names of N.2 and the
+//!   primitives `level0Mode` and `level0Stats` (built) beside the placeholder `level0WithoutDo`.
+//!   WS-L1.1 builds the modes, the attempts and the barriers.
 //!
 //! # Hosts
 //!
@@ -142,6 +151,7 @@ pub mod exec;
 pub mod executor;
 pub mod families;
 mod invocations;
+pub mod level0;
 pub mod local_grants;
 pub mod placeholders;
 mod plans;
@@ -155,7 +165,7 @@ pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use mt_authority::SharedTables;
@@ -170,7 +180,7 @@ use mt_values::{KnownClasses, Values};
 pub use allocation::{LeaseHandle, PlanRefusal};
 pub use executor::{Executor, Run};
 pub use primitives::{
-    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
+    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, L0Class, LeaseReturn,
     PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, TxClass,
     primitive_table,
 };
@@ -479,6 +489,16 @@ pub struct World {
     /// How many families live: the lookups of a non-transactional operation's paths ask without
     /// the lock.
     family_count: AtomicUsize,
+    /// The session's restricted Level 0 switch (ADR-022 A.1, C.4; `--level0`, off by default):
+    /// set by the session before anything runs (`manytalk`'s `Session::over_with`), never by the
+    /// boot phase, and read once per quantum by `Interpreter::run_for`'s dispatch, which runs a
+    /// logical process outside a transaction in the [`transactions::Level0`] mode while it is
+    /// set. `RuntimeDiagnostics levelZeroMode` answers it (N.1). Slice M8.0: the mode is a
+    /// skeleton, so under the switch every send runs inline as without it.
+    level0: AtomicBool,
+    /// The session's counters of restricted Level 0 (ADR-022 N.1; [`level0::Level0Counters`]),
+    /// what `RuntimeDiagnostics levelZero` answers; zeros until WS-L1.1 counts.
+    level0_counters: level0::Level0Counters,
 }
 
 impl Default for World {
@@ -657,6 +677,8 @@ impl World {
             speculation_window: AtomicU32::new(DEFAULT_SPECULATION_WINDOW),
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
+            level0: AtomicBool::new(false),
+            level0_counters: level0::Level0Counters::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -689,6 +711,27 @@ impl World {
     /// Sets the speculation window (`--speculation-window N`, ADR-020 J.2), before anything runs.
     pub fn set_speculation_window(&self, window: u32) {
         self.speculation_window.store(window, Ordering::Relaxed);
+    }
+
+    /// Whether the session runs restricted Level 0 (ADR-022 A.1, C.4; `--level0`): one relaxed
+    /// load, which `Interpreter::run_for`'s dispatch makes once per quantum for a logical process
+    /// outside a transaction. The family window's speculation (`speculation_window`, §16.7) is
+    /// another thing (A.5: the two vocabularies).
+    #[inline]
+    pub fn level0(&self) -> bool {
+        self.level0.load(Ordering::Relaxed)
+    }
+
+    /// Sets the restricted Level 0 switch (`--level0`, ADR-022 A.1), before anything runs: the
+    /// session's (`Session::over_with`); `manytalk build` never sets it.
+    pub fn set_level0(&self, on: bool) {
+        self.level0.store(on, Ordering::Relaxed);
+    }
+
+    /// The session's counters of restricted Level 0 (ADR-022 N.1; `RuntimeDiagnostics
+    /// levelZero`).
+    pub fn level0_counters(&self) -> &level0::Level0Counters {
+        &self.level0_counters
     }
 
     /// Records the sequential lending of operation `scope` (ADR-018 B.7), admitted with it.
@@ -1417,6 +1460,15 @@ impl Interpreter {
     /// transaction's attempt — and, when one answers [`Step::ModeSwitch`] (an attempt began or
     /// ended), dispatches again within the same budget, so the next instruction already runs in
     /// the new mode.
+    ///
+    /// Since slice M8.0 the dispatch is ADR-022 C.4's, in this order: a speculative attempt's
+    /// shell (`Process.kind`, `ProcessKind::Shell`) runs in [`transactions::Speculative`], a
+    /// process inside a transaction in [`transactions::InAttempt`], a process of a session
+    /// running restricted Level 0 ([`World::level0`], `--level0`) in [`transactions::Level0`],
+    /// every other in `Plain` — one test each per dispatch, never per instruction. The two new
+    /// modes are skeletons whose access and steps are `Plain`'s, run out of line so that the
+    /// loop's `Plain` and `InAttempt` arms stay as they were; with the flag off no process runs in
+    /// them, and no process is a shell before WS-L1.1.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);
@@ -1432,8 +1484,12 @@ impl Interpreter {
             }
         }
         loop {
-            let step = if process.txn.is_some() {
+            let step = if process.kind.is_shell() {
+                self.run_speculative(heap, process, &mut left)
+            } else if process.txn.is_some() {
                 self.run_mode::<transactions::InAttempt>(heap, process, &mut left)
+            } else if self.world.level0() {
+                self.run_level0(heap, process, &mut left)
             } else {
                 self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
             };
@@ -1442,6 +1498,20 @@ impl Interpreter {
                 other => return other,
             }
         }
+    }
+
+    /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
+    /// out of line: `run_for`'s `Plain` arm keeps its code. Reached by no process before WS-L1.1.
+    #[inline(never)]
+    fn run_speculative(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        self.run_mode::<transactions::Speculative>(heap, process, left)
+    }
+
+    /// The steps of a process of a session running restricted Level 0 (ADR-022 C.1, C.4;
+    /// [`transactions::Level0`]), out of line: `run_for`'s `Plain` arm keeps its code.
+    #[inline(never)]
+    fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        self.run_mode::<transactions::Level0>(heap, process, left)
     }
 
     /// The steps of mode `M` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when

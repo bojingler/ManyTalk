@@ -2,10 +2,12 @@
 §34.1, §34.2) as tests, one or two per row, each proving the rejection before effect the statement
 names and reading the image's own copy, StagedConformance current:
 
-- R-21.1-01, Level 0 disabled: the record (a read-only value: version, stages 1 to 6,
-  levelZero #disabled), and no entry point — none of Level 0's classes is a global and
-  RuntimeDiagnostics has no selector for it; the command line's refusal of --level0 (a usage
-  error, exit status 2) is crates/manytalk/tests/statement.rs;
+- R-21.1-01, Level 0 disabled without the session's flag: the record (a read-only value:
+  version, stages 1 to 6, levelZero #disabled), none of Level 0's classes a global, and the
+  diagnostics namespace's only selectors for it the two readers of the session's mode and counts
+  (ADR-022 N.3, slice M8.0); the command line's --level0, the one entry point, off by default,
+  and the refusal of its other forms are crates/manytalk/tests/statement.rs (WS-D8.1 rewrites
+  this row's tests for the statement of 0.2, ADR-022 A.3);
 - R-21.1-02, replay absent: no replay class or selector; --replay and --record are usage errors
   (statement.rs);
 - R-21.1-03, public become: refused: Object >> become: is defined, signals shouldNotImplement's
@@ -75,13 +77,16 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 { #category : #tests }
 StagedConformanceTest >> testLevelZeroHasNoEntryPoint [
 	"R-21.1-01 (§21.1, §21–26): no class of Level 0 — deferred references, segments, conditional
-	views, the irrevocable prefix, fallback — is a global, and the diagnostics namespace has no
-	selector for it; the speculation 0.1 performs is a closed-child family's (ADR-020 J), inside
-	transactions. The command line has no --level0 option (statement.rs: a usage error, exit 2)."
+	views, the irrevocable prefix, fallback — is a global, and the diagnostics namespace's only
+	selectors for it are the two readers of the session's mode and counts (ADR-022 N.3, slice
+	M8.0); the speculation 0.1 performs without the flag is a closed-child family's (ADR-020 J),
+	inside transactions. The command line's --level0 is the one entry point, off by default
+	(ADR-022 A.1; statement.rs). WS-D8.1 rewrites this test for the statement of 0.2 (A.3)."
 	<conforms: 'R-21.1-01'>
 	#(#DeferredReference #Segment #ConditionalView #IrrevocablePrefix #LevelZero #Speculation #Fallback) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
-	self deny: (RuntimeDiagnostics class selectors anySatisfy: [ :each | each includesSubstring: 'levelZero' ]).
+	self assert: ((RuntimeDiagnostics class selectors select: [ :each | each includesSubstring: 'levelZero' ])
+		allSatisfy: [ :each | #(#levelZero #levelZeroMode) includes: each ]).
 	self deny: (RuntimeDiagnostics class selectors anySatisfy: [ :each | each includesSubstring: 'deferred' ]).
 	self deny: (Processor respondsTo: #levelZero).
 	self deny: (Transaction respondsTo: #speculate:).

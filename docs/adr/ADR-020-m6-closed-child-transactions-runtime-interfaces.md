@@ -4703,3 +4703,16 @@ drivers (K.4 as built): about 11 live drivers for 15 workers while about 8 ready
 some 15 µs to be claimed — K.4's request adds drivers only until the live ones, mostly busy,
 reach the ready count —, and adding drivers or widening the window costs more in members waiting
 for their turn than it gains.
+
+## Amendment (ADR-022: finer recovery to M9, the driver supply, the vocabularies, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: E.3's "leaves M8's finer recovery open" and D35
+question 1's "M8 can still add partial recovery" are **deferred to M9**: the restricted form has no
+transaction attempt to recover, and whole-outer-attempt retry stays the only recovery of an
+established outcome; K.4's driver supply as amended by slice A12.1; the vocabulary rule (A.5) keeps
+"candidate", "window" and "promotion" the family's.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* nothing changed here;
+every name M8.0 adds says `level0` (`--level0`, `World::level0`, `Level0Table`,
+`WaitReason::Level0`, the checkpoints `#level0…`), and `--speculation-window` keeps its name.

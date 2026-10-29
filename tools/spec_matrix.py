@@ -19,10 +19,13 @@ Usage:
                                     fields stage, tests, status, notes) and docs/coverage.md
     tools/spec_matrix.py --check    verify matrix and coverage against the specification, and the
                                     staged-conformance statement of docs/conformance.md against the
-                                    matrix (ADR-021 A.2: its list of the rows of stages 7 to 9 names
-                                    exactly the rows of stage 7 or higher, none of them passing; its
-                                    list of the withdrawn rows exactly the withdrawn rows; its own rows
-                                    R-21.1-01..08 exist and are named); exit 1 on drift
+                                    matrix (ADR-021 A.2 as ADR-022 A.3 amends it: its list of the
+                                    rows of stage 7 names exactly the stage-7 rows, each missing,
+                                    planned or passing behind the flag; its list of the rows of
+                                    stages 8 and 9 exactly the rows of stage 8 or higher, none of
+                                    them passing; its list of the withdrawn rows exactly the
+                                    withdrawn rows; its own rows R-21.1-01..08 exist and are
+                                    named); exit 1 on drift
 
 The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
 statuses by ``tools/conformance_results.py``; all three share the model and renderers in
@@ -146,13 +149,20 @@ SEEDED = [
 ]
 
 # The staged-conformance statement of ManyTalk 0.1 in docs/conformance.md (ADR-021 A.2): its
-# section, the two lists `--check` compares with the matrix, and the rows it carries.
+# section, the three lists `--check` compares with the matrix, and the rows it carries. Since
+# slice M8.0 (ADR-022 A.3) the rows of stage 7 — restricted Level 0, behind the session flag
+# `--level0` — have a list of their own, and the statement leaves out stage 8 and higher.
 CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
 STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.1"
-LATER_ROWS_HEADING = "### The rows of stages 7 to 9"
+FLAG_ROWS_HEADING = "### The rows of stage 7, passing behind the flag"
+LATER_ROWS_HEADING = "### The rows of stages 8 and 9"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
 STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
-STATEMENT_STAGE = 7  # the first stage the statement leaves out
+FLAG_STAGE = 7  # restricted Level 0's stage: listed, passing behind `--level0` once gated
+STATEMENT_STAGE = 8  # the first stage the statement leaves out
+# The statuses a stage-7 row may have in the statement (ADR-022 A.3): `missing` until WS-D8.1's
+# skeletons plan it, `planned` until the stage-7 gate ingests its runs, then `passing`.
+FLAG_ROW_STATUSES = ("missing", "planned", "passing")
 ID_RE = re.compile(r"`([A-Z]+-[0-9][0-9.]*-[0-9]+)`")
 
 
@@ -352,19 +362,24 @@ def listed_ids(section: str, heading: str) -> list[str] | None:
 
 
 def check_statement(existing: dict[str, dict], text: str) -> list[str]:
-    """ADR-021 A.2's check of the staged-conformance statement against the matrix: the section
-    exists; its list of the rows of stages 7 to 9 names exactly the identifiers of every row of
-    stage ``STATEMENT_STAGE`` or higher, and none of them is ``passing``; its list of the
-    withdrawn rows names exactly the ``withdrawn`` rows; and every row the statement carries
-    (``STATEMENT_ROWS``) is in the matrix and named in the section — so a row moving in or out of
-    the statement fails ``scripts/check.sh``."""
+    """ADR-021 A.2's check of the staged-conformance statement against the matrix, as ADR-022
+    A.3 amends it (slice M8.0): the section exists; its list of the rows of stage 7 names exactly
+    the identifiers of every row of stage ``FLAG_STAGE`` — restricted Level 0's, behind the
+    session flag —, each ``missing``, ``planned`` or ``passing`` (``FLAG_ROW_STATUSES``); its list
+    of the rows of stages 8 and 9 names exactly the identifiers of every row of stage
+    ``STATEMENT_STAGE`` or higher, and none of them is ``passing``; its list of the withdrawn rows
+    names exactly the ``withdrawn`` rows; and every row the statement carries (``STATEMENT_ROWS``)
+    is in the matrix and named in the section — so a row moving in or out of the statement fails
+    ``scripts/check.sh``."""
     section = statement_section(text)
     if section is None:
         return [f"docs/conformance.md has no section {STATEMENT_HEADING!r} (ADR-021 A.2)"]
     problems: list[str] = []
+    flag_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) == FLAG_STAGE}
     later_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) >= STATEMENT_STAGE}
     withdrawn_rows = {id_ for id_, e in existing.items() if e.get("status") == "withdrawn"}
-    for heading, expected, what in ((LATER_ROWS_HEADING, later_rows, f"stage {STATEMENT_STAGE} or higher"),
+    for heading, expected, what in ((FLAG_ROWS_HEADING, flag_rows, f"stage {FLAG_STAGE}"),
+                                    (LATER_ROWS_HEADING, later_rows, f"stage {STATEMENT_STAGE} or higher"),
                                     (WITHDRAWN_ROWS_HEADING, withdrawn_rows, "withdrawn")):
         listed = listed_ids(section, heading)
         if listed is None:
@@ -380,6 +395,11 @@ def check_statement(existing: dict[str, dict], text: str) -> list[str]:
             for id_ in listed:
                 if existing.get(id_, {}).get("status") == "passing":
                     problems.append(f"the statement lists {id_} as left out of 0.1 but the row is passing")
+        if heading == FLAG_ROWS_HEADING:
+            for id_ in listed:
+                status = existing.get(id_, {}).get("status")
+                if id_ in existing and status not in FLAG_ROW_STATUSES:
+                    problems.append(f"the statement lists {id_} as passing behind the flag but the row is {status}")
     for id_ in STATEMENT_ROWS:
         if id_ not in existing:
             problems.append(f"the statement's row {id_} is missing from the matrix")

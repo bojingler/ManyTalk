@@ -437,13 +437,18 @@ pub(crate) enum Refused {
 /// - a refusal before effect (`ModeFault::Access`) and the grant states of a cell, which no slot
 ///   has, leave the field unreadable;
 /// - a slot outside its object (`Bounds`) and an orec that is no state word (`Corrupt`) are a
-///   broken layout, as they were before.
+///   broken layout, as they were before;
+/// - a speculative attempt's guard (`ModeFault::Guard`, ADR-022 C.4; slice M8.0) never reaches an
+///   export — a shell runs outside every transaction, and its every signal is a guard before any
+///   handler search (B.2) — and is a defect here, reported as a broken layout.
 pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
     match fault {
         ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
         ModeFault::Conflict(_) => Refused::Retry,
         ModeFault::Cell(CellError::Locked) if in_attempt => Refused::Retry,
-        ModeFault::Cell(CellError::Bounds | CellError::Corrupt) => Refused::Layout,
+        ModeFault::Cell(CellError::Bounds | CellError::Corrupt) | ModeFault::Guard => {
+            Refused::Layout
+        }
         ModeFault::Cell(_) | ModeFault::Access(_) => Refused::Unreadable,
     }
 }

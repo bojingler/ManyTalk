@@ -702,6 +702,29 @@ terms:
   child before acceptance and refuses an admission the budget cannot cover with `ResourceExhausted`
   before effect.
 
+## Amendment (ADR-022: the barrier's `GUARDED` test and `ModeFault::Guard`, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: the barrier changes in two places — `AccessMode`
+gains `const GUARDED: bool`, which `dispatch` tests before the region-0 branch and the cache probe
+(a guarded mode admits tag 1 for reads and the attempt's own chunks for reads and writes and faults
+on everything else; the compiler removes the branch from `Plain` and `InAttempt`, and the `Plain`
+loop is measured), and `ModeFault` gains `Guard` —; a helper's `AuthorityContext` holds the owner's
+home tag only, its caches empty and never consulted, the probe and the slow path never reached; the
+quiescence handshake reaches helpers as workers and finds nothing to flush; the two new modes
+implement the trait in `mt-interp` (C.4).
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* `AccessMode::GUARDED`,
+a required constant, `false` on `Plain`, `AttemptAccess` and the barrier's test modes;
+`ModeFault::Guard` and beside it the barrier's own form `AccessFault::Guard` — a departure of the
+slice: `dispatch` answers `Denied`, whose faults are `AccessFault`s, so its guarded branch needs
+one; never signalled, `raise_fault` treats one that reaches it as a defect —; `dispatch`'s test of
+the constant first, its guarded branch `dispatch_guarded` out of line: a tag-1 read admitted, a
+tag-1 write `Immutable`, every other tag `Guard`, the owner's home tag included, the caches
+untouched (a test mode with `GUARDED` true shows it). The admission of the attempt's own chunks is
+WS-L1.1's, with the `Speculative` mode's access. No mode is guarded in slice M8.0: the `Level0` and
+`Speculative` modes are skeletons whose access is `Plain`.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

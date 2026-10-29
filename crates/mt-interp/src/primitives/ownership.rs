@@ -2936,7 +2936,7 @@ pub fn shared_storage_footprint(
 
 /// A read-only Array (tag 1) of `values` (immediates and Symbols), allocated in the process's
 /// domain: the records of the diagnostics below.
-pub(super) fn read_only_record(
+pub(crate) fn read_only_record(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

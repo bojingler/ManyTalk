@@ -972,3 +972,16 @@ and no file of `PackageManager`. What landed:
 token holder (RCE by design), every change goes through the one writer and refuses before effect,
 and under `--sources-dir` the writes stay the Tonel files of one directory (a removal deletes
 nothing). No new surface, no new asset, the CSP and the token flow as they were.
+
+## Amendment (ADR-022: `diag.levelZero`, Level 0 attempts in the tools, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: the diagnostics namespace gains `diag.levelZero`,
+the provisional-attempts view (`diag.attempts`) lists Level 0 attempts with the badge *Level 0*, and
+`tools/browser_check.py --attempts` gains the leg `attempts.level0` (N.3; slice E9.2); no operation
+grants anything new, and `lifecycle.*` is unchanged.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the readers
+`diag.levelZero` will answer — `RuntimeDiagnostics levelZero` (the record of the session's mode and
+counts, every count 0 before WS-L1.1) and `levelZeroMode` —; `manytalk serve --level0` accepted, a
+served image inheriting the session's flag (A.1). No tool operation changed.

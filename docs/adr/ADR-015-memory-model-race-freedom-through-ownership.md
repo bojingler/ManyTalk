@@ -307,6 +307,29 @@ writes it afterwards — `String >> at:` and `size` only read it, and a value's 
 (debug builds check every byte write into the heap) —, so §5's first forbidden pattern, a
 reader-side write, has no instance here.
 
+## Amendment (ADR-022: §1's Level 0 row, H10, two more modes, the model check, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: §1's table gains a row — a Level 0 attempt's shell
+reads completed values, read-only identity objects and sealed bindings plainly and its own chunks
+plainly and writes only the latter, every other tag a guard; the barrier's `dispatch` tests the
+mode's `GUARDED` constant before the probe —; §2's table gains **H10**, the Level 0 hand-off (C.3:
+the token through the deque's mutex, the shell under the slot's compare-and-swap at claim,
+preemption, hold and completion, the result by release and acquire, the drop request as a
+sequentially consistent pair, the chunks under the chunk table's lock, each once per movement and
+never per access); §4 gains the `Level0` and `Speculative` modes beside `Plain` and `InAttempt`, the
+restricted form reading only §1's plain-load row and tracking nothing, as §4 wrote; §6 gains the
+slot protocol's model check (K.3).
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* H10's primitives as
+code called by nothing, `mt_process::level0`: a slot's state and generation are one word, so that
+every transition — claim, preemption, hold, completion, drop, abandonment, acceptance, freeing — is
+one compare-and-swap of both and a stale token fails its claim whatever the slot did meanwhile; the
+shell moves in and out of the slot under that compare-and-swap; the result is released and acquired,
+the drop request and the park's `waiting` word sequentially consistent, the park's Dekker pair
+tested between two threads. The `Level0` and `Speculative` modes are declared as skeletons with
+`Plain`'s access. The model check is WS-L1.1's (`level0_model.rs`).
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

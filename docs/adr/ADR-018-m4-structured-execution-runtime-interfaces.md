@@ -4588,3 +4588,17 @@ never escaped, keeping its region's kind bits, and an escaped one stays a subdiv
 destination, moved into the tables' map; the budget counts a batch's unused tags as reserved. A9.6's
 measurement, G.5's allocating callbacks against compute-only ones on 15 workers, is in ADR-021's
 notes.
+
+## Amendment (ADR-022: helpers beside the drivers, A12's levers and census, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: G.1's drivers and Level 0's helpers share the idle
+workers (H.4); slice A12.1 amends K.4's driver supply for families (J row 1); G.3's census and
+reissue are built by slice A12.3 (J row 5).
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the helper entries
+beside the drivers in the slot table (`SlotKind::Helper`, ids from `mt_sched::HELPER_IDS` up, beyond
+the drivers'); no driver function changed — `request_drivers`, `requeue_driver`, `retire_driver` and
+the drivers' arms stay WS-A12's (L.7) —; `Scheduler::is_driver` is true for a helper's id too, since
+both lie beyond the pid space, so an executor that dispatches on the id tests `is_helper` first
+(WS-L1.1); the deadlock report treats a live helper entry as progress, as it treats a live driver.

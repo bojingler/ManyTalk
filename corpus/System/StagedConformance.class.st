@@ -15,8 +15,13 @@ tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
   no primitive answers the binary's version in the image, so the record states it and
   crates/manytalk/tests/statement.rs checks the two agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
-- levelZero: #disabled (R-21.1-01) — no entry point exists: no CLI option, no primitive, no class;
-  the stage-7 and stage-8 rows of the matrix stay missing (M8, M9);
+- levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — #disabled without manytalk
+  --level0, the session switch that is restricted Level 0's one entry point, off by default, and
+  #restricted with it (slice M8.0: nothing speculates under it yet); no class and no application
+  primitive exist. The boot-time record says #disabled, and current answers it with this field
+  replaced by RuntimeDiagnostics levelZeroMode's answer, the one fact of the statement that is the
+  session's rather than the image's. The stage-7 rows of the matrix are restricted Level 0's (M8),
+  the stage-8 rows stay missing (M9);
 - replay: #absent (R-21.1-02; §32) — no manifest, no recording; manytalk run --replay and
   --record are usage errors (M10);
 - become: #refused (R-21.1-03; §28.5) — Object >> become: is defined and refuses before effect
@@ -81,8 +86,14 @@ StagedConformance class >> initialize [
 
 { #category : #accessing }
 StagedConformance class >> current [
-	"The staged-conformance statement of this image (ADR-021 A.2), a read-only value."
-	^ Current
+	"The staged-conformance statement of this image (ADR-021 A.2), a read-only value, its
+	levelZero field the session's mode as RuntimeDiagnostics levelZeroMode answers it (ADR-022
+	A.3): the boot-time record itself without manytalk --level0, a copy of it with levelZero
+	#restricted under the flag — the one fact of the statement that is the session's."
+	| mode |
+	mode := RuntimeDiagnostics levelZeroMode.
+	mode == Current levelZero ifTrue: [ ^ Current ].
+	^ Current withLevelZero: mode
 ]
 
 { #category : #initialization }
@@ -100,6 +111,25 @@ StagedConformance >> setVersion: aString stages: anArray levelZero: levelZeroSym
 	platforms := platformArray
 ]
 
+{ #category : #copying }
+StagedConformance >> withLevelZero: aSymbol [
+	"A completed copy of this record whose levelZero is aSymbol, every other field the same: how
+	current states the session's Level 0 mode (ADR-022 A.3)."
+	^ self class basicNew
+		setVersion: version
+		stages: stages
+		levelZero: aSymbol
+		replay: replay
+		become: become
+		nativeIntegration: nativeIntegration
+		describers: describers
+		persistedImages: persistedImages
+		parcels: parcels
+		debugger: debugger
+		platforms: platforms;
+		complete
+]
+
 { #category : #accessing }
 StagedConformance >> version [
 	"The release version, the one manytalk --version prints (ADR-021 G.2)."
@@ -114,7 +144,9 @@ StagedConformance >> stages [
 
 { #category : #accessing }
 StagedConformance >> levelZero [
-	"#disabled: no Level 0 entry point exists (§21.1; R-21.1-01)."
+	"The session's Level 0 mode in the record current answers (§21.1; R-21.1-01; ADR-022 A.3):
+	#disabled without manytalk --level0, #restricted with it; the boot-time record's is
+	#disabled."
 	^ levelZero
 ]
 
@@ -168,14 +200,20 @@ StagedConformance >> platforms [
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
+	"'ManyTalk 0.1.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3)."
 	aStream
 		nextPutAll: 'ManyTalk ';
 		nextPutAll: version;
 		nextPutAll: ' (the reference language, stages ';
 		print: stages first;
 		nextPutAll: ' to ';
-		print: stages last;
-		nextPutAll: ', Level 0 ';
-		nextPutAll: levelZero;
-		nextPut: $)
+		print: stages last.
+	levelZero == #restricted
+		ifTrue: [ aStream nextPutAll: ', restricted Level 0 (--level0)' ]
+		ifFalse: [
+			aStream
+				nextPutAll: ', Level 0 ';
+				nextPutAll: levelZero ].
+	aStream nextPut: $)
 ]

@@ -85,10 +85,20 @@
 //!   charges coalescing above the innermost layer's mark, B.2); [`Process::epoch`] is the
 //!   innermost layer's label inside one. Slice WS-F4.1 pushes the members' frame, parks them on
 //!   `#turn` and fills the members' fields (`mt_interp::families`).
+//! - **Restricted Level 0** (ADR-022 C.2–C.5, D.7; §22.1, §25, §29.1; slice M8.0 declares,
+//!   WS-L1.1 builds): a process that issues speculative attempts holds its attempt table
+//!   ([`Process::level0`], the module [`level0`]: the slots, their shells, the rewind snapshots
+//!   and the slot protocol H10), traced with it; a slot's shell is a `Process` of kind
+//!   [`ProcessKind::Shell`], without logical identity, whose attempt record is of kind
+//!   [`attempt::AttemptKind::Level0`]; the owner waits for a running attempt on
+//!   [`WaitReason::Level0`] (kind `#level0`). In slice M8.0 every process is
+//!   [`ProcessKind::Logical`], every attempt [`attempt::AttemptKind::Transaction`] and no process
+//!   has a table.
 
 pub mod attempt;
 pub mod family;
 mod frame;
+pub mod level0;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,13 +110,42 @@ use mt_core::{
 };
 use mt_heap::Roots;
 
-pub use attempt::{Attempt, Labels, Layer, MemberLink, MemberMode, RetryWait};
+pub use attempt::{Attempt, AttemptKind, Labels, Layer, MemberLink, MemberMode, RetryWait};
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker,
     NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation, Termination,
 };
+pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
 pub use mt_ledger::{MessageKind, WaitList};
+
+/// What a [`Process`] is (ADR-022 C.2; slice M8.0): a logical process — every process §5.2
+/// names, with its identity, its `Process` object and its place in the scheduler — or the
+/// execution **shell** of a speculative attempt, a `Process` without logical identity that only
+/// a slot of its owner's attempt table ([`level0::Level0Table`]) and the worker running it hold:
+/// `pid` its owner's, `object` `Oop::NULL`, never in a scheduler slot, never listed by
+/// reflection or diagnostics as a process. `Interpreter::run_for` reads the kind first and runs a
+/// shell in the `Speculative` mode (C.4). Slice M8.0 declares the kind; nothing makes a shell
+/// before WS-L1.1, so every process is [`ProcessKind::Logical`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProcessKind {
+    /// A logical process (§5.2): the kind of every process of slice M8.0.
+    #[default]
+    Logical,
+    /// The shell of a speculative attempt of the process `owner` (ADR-022 C.2).
+    Shell {
+        /// The owning process's pid (the shell's `pid` too).
+        owner: u64,
+    },
+}
+
+impl ProcessKind {
+    /// Whether this is a speculative attempt's shell: `run_for`'s first test (C.4).
+    #[inline]
+    pub const fn is_shell(self) -> bool {
+        matches!(self, ProcessKind::Shell { .. })
+    }
+}
 
 /// What makes a process a turn of an actor (§13.2; ADR-017 C.1): the actor and the kind of the
 /// message the turn runs. Set when the turn's process is materialised (`Interpreter::start_turn`)
@@ -168,12 +207,21 @@ pub enum WaitReason {
     /// (K.5) and `Scheduler::helper_hint` does not (K.3). Declared by slice M6.0; members park on
     /// it since WS-F4.1, which runs no candidate (M6a).
     Turn(ScopeIdx),
+    /// The owner of a speculative attempt waiting at an observation or a barrier for the attempt
+    /// in slot `u8` of its table, which a helper runs or a checkpoint holds (ADR-022 C.5, H.1;
+    /// §22.4: "a wait suspends the logical continuation rather than retaining an executing
+    /// speculative attempt"): a managed wait and a cancellation point, kind `#level0`, parked
+    /// under the slot's protocol — `waiting` set and the state re-read before the park
+    /// (`mt_sched::Scheduler::park_level0`), the helper waking the owner after it published its
+    /// outcome (`wake_level0`). `waitChains` shows it as a known edge to the owner's own attempt,
+    /// never a cycle. Declared by slice M8.0; nothing parks on it before WS-L1.1.
+    Level0(u8),
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
-    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`, `access`
-    /// or `turn`.
+    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
+    /// `access`, `turn` or `level0`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -186,6 +234,7 @@ impl WaitReason {
             WaitReason::Sleep(_) => "sleep",
             WaitReason::Access(_) => "access",
             WaitReason::Turn(_) => "turn",
+            WaitReason::Level0(_) => "level0",
         }
     }
 }
@@ -403,10 +452,13 @@ pub struct HandlerActivation {
 /// §5.2.
 #[derive(Debug)]
 pub struct Process {
-    /// The logical process id (48 bits, `mt_core::Pid`; ADR-018 A.1).
+    /// The logical process id (48 bits, `mt_core::Pid`; ADR-018 A.1); a shell's is its owner's.
     pub pid: u64,
+    /// A logical process or a speculative attempt's shell (ADR-022 C.2; [`ProcessKind`]):
+    /// [`ProcessKind::Logical`] for every process of slice M8.0.
+    pub kind: ProcessKind,
     /// The application-visible `Process` object (layout `mt_core::layout::process_object`), or
-    /// `Oop::NULL` before one exists.
+    /// `Oop::NULL` before one exists (and for a shell).
     pub object: Oop,
     /// Lifecycle state.
     pub state: ProcessState,
@@ -504,6 +556,12 @@ pub struct Process {
     /// the process's); a local ticket of a storage's FIFO registers with its ticket instead. A root
     /// while it names a storage.
     pub pending: Option<PendingKey>,
+    /// The process's attempt table of restricted Level 0 (ADR-022 C.2; [`level0::Level0Table`]):
+    /// allocated at its first candidate send by WS-L1.1, `None` before and in every process of
+    /// slice M8.0. An `Arc`, not C.2's `Box`: the helpers running its slots' shells reach the
+    /// slots' words while the owner runs, and the table is freed after the last hand-back (C.8).
+    /// Its snapshots, results and the shells in its slots are traced with the process (D.7).
+    pub level0: Option<Arc<level0::Level0Table>>,
     generation: u64,
 }
 
@@ -512,6 +570,7 @@ impl Process {
     pub fn new(pid: u64, object: Oop, authority: AuthorityContext) -> Process {
         Process {
             pid,
+            kind: ProcessKind::Logical,
             object,
             state: ProcessState::Runnable,
             frames: Vec::new(),
@@ -540,6 +599,7 @@ impl Process {
             tag_credit: false,
             access_exit: None,
             pending: None,
+            level0: None,
             generation: 0,
         }
     }
@@ -556,6 +616,7 @@ impl Process {
         // Exhaustive, so that a field added to `Process` must be re-armed here too.
         let Process {
             pid: own_pid,
+            kind,
             object: own_object,
             state,
             frames: _,
@@ -584,9 +645,11 @@ impl Process {
             tag_credit,
             access_exit,
             pending,
+            level0,
             generation: _,
         } = self;
         *own_pid = pid;
+        *kind = ProcessKind::Logical;
         *own_object = object;
         *state = ProcessState::Runnable;
         *own_authority = authority;
@@ -608,11 +671,13 @@ impl Process {
         *tag_credit = false;
         *access_exit = None;
         *pending = None;
+        *level0 = None;
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
-    /// handlers — keeping their capacity, and drops the `Process` object reference: a settled
-    /// process kept for re-arming holds no oop a collection would have to know of.
+    /// handlers — keeping their capacity, and drops the `Process` object reference and the
+    /// attempt table: a settled process kept for re-arming holds no oop a collection would have
+    /// to know of.
     pub fn empty(&mut self) {
         self.frames.clear();
         self.stack.clear();
@@ -625,6 +690,9 @@ impl Process {
         // No attempt outlives its process (ADR-019 B.7); the reservation goes with it.
         self.attempt = None;
         self.reserved_failure = Oop::NULL;
+        // Nor a speculative one (ADR-022 C.8): the table goes with its owner, a helper's hand-back
+        // the last to let it go.
+        self.level0 = None;
         self.state = ProcessState::Runnable;
     }
 
@@ -1044,6 +1112,11 @@ impl Roots for Process {
         // ADR-020 I.5: a storage's pending count registration names its storage.
         if let Some(pending) = &mut self.pending {
             pending.trace(visitor);
+        }
+        // ADR-022 D.7: the attempt table's snapshots, results and the shells in its slots; a
+        // shell a helper runs is that worker's root.
+        if let Some(table) = &self.level0 {
+            table.trace(visitor);
         }
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
@@ -1978,5 +2051,61 @@ mod tests {
             AuthorityContext::new(6, RegionId(1), SubdivisionId(3)),
         );
         assert_eq!(p.pending, None);
+    }
+
+    #[test]
+    fn a_level0_table_is_traced_with_its_owner_and_goes_with_it() {
+        // ADR-022 C.2, D.7 (slice M8.0): every process is logical and holds no table; a table,
+        // when present, is traced with its owner — its snapshots, results and the shells in its
+        // slots — and an emptied or re-armed process lets it go.
+        let mut p = process();
+        assert_eq!(p.kind, ProcessKind::Logical);
+        assert!(!p.kind.is_shell() && p.level0.is_none());
+        assert_eq!(ProcessKind::default(), ProcessKind::Logical);
+        assert!(ProcessKind::Shell { owner: 1 }.is_shell());
+        assert_eq!(WaitReason::Level0(3).kind(), "level0");
+        let mut before = 0;
+        p.trace(&mut |_| before += 1);
+        let table = Arc::new(Level0Table::new(p.pid));
+        let mut shell = Process::new(
+            p.pid,
+            Oop::NULL,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        shell.kind = ProcessKind::Shell { owner: p.pid };
+        shell.stack.push(int(31));
+        let r = table.issue(0, Box::new(shell), |issue| issue.temps.push(int(32)));
+        p.level0 = Some(Arc::clone(&table));
+        let mut seen = Vec::new();
+        p.trace(&mut |o| seen.push(*o));
+        assert!(seen.contains(&int(31)) && seen.contains(&int(32)));
+        // The rooted shell's own object slot (`Oop::NULL`) is visited too.
+        assert_eq!(seen.len(), before + 3);
+        let held = table.claim(r, false).expect("claimed");
+        assert!(!table.complete(r, held, int(33)), "nobody waits");
+        p.empty();
+        assert!(p.level0.is_none(), "an emptied process lets its table go");
+        assert_eq!(
+            Arc::strong_count(&table),
+            1,
+            "the test's own reference alone"
+        );
+        p.level0 = Some(Arc::clone(&table));
+        p.rearm(
+            8,
+            Oop::NULL,
+            AuthorityContext::new(8, RegionId(1), SubdivisionId(3)),
+        );
+        assert!(p.level0.is_none() && p.kind == ProcessKind::Logical);
+        let attempt = attempt::Attempt::new(
+            AttemptId(5),
+            FrameRef::default(),
+            5,
+            0,
+            0,
+            attempt::EntryCheckpoint::default(),
+        );
+        assert_eq!(attempt.kind, AttemptKind::Transaction, "every constructor");
+        assert_eq!(AttemptKind::default(), AttemptKind::Transaction);
     }
 }

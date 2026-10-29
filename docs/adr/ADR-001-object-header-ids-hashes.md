@@ -314,3 +314,23 @@ rule having adopted it (slice WS-P1.2: the prefix check 18.3 % of the ASCII loop
   compares the header's versions only, would answer "ok" — the misreading ADR-005's version
   exists to report. A layout-9 binary reads an image of layout 8 correctly (its values carry the
   plain kind); `verify` refuses it and `manytalk build` rebuilds it, as for every layout change.
+
+## Amendment (ADR-022: the deferred payload, a helper's hashes, `objectId`, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: the deferred reference's payload (D.1) — the word
+`(generation << 11) | (slot << 3) | TAG_DEFERRED`, the slot and the generation of the issuing
+process's attempt table, never an address, never in a heap slot or an image —; the hashes a helper
+worker's stream draws inside a speculative attempt are definitive (§2.2; B.2: the per-worker streams
+are address-independent, so an accepted identity result keeps the hash it was observed with);
+`objectId` is a guard inside an attempt and a barrier in the continuation (§2.5: observing an ID
+reserves it, which an attempt must not; E row 15). No header change: H0's bits 6–7 stay reserved and
+unused.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
+`mt_core::Oop::deferred(slot, generation)`, `deferred_slot` and `deferred_generation` with their
+tests, the generation's low 53 bits (`Oop::DEFERRED_GENERATION_BITS`); `mt-core`'s invariant now
+reads that only `mt-interp`'s `Level0` mode produces one, through that constructor — nothing does
+before WS-L1.1 —, and the heap's debug assertions, the image loader's `ImageError::Corrupt` and
+completion's `CompletionError::DeferredReference` are unchanged. `objectId`'s deny is
+`mt_interp::L0Class::of_entry`'s, not a recategorisation (N.1).

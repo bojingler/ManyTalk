@@ -541,3 +541,14 @@ re-initialisation — a class variable whose value the `initialize` computes, a 
 variable, a changed rule — is a new version, and a class variable a `ClassUpdate` adds is bound to
 `nil` (or the value the update gives it) and sealed. A run-time class keeps only shareable data in
 its hand-written class-side bindings (C.8 a′): the manager's refusal says so when ADR-011 E.3 fires.
+
+## Amendment (ADR-022: constant reads pure for Level 0, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: its "constant reads are pure for Level 0" (D9) is
+B.2's rule: sealed bindings are tag 1 and read plainly inside an attempt; a bound `once` binding
+likewise, an unbound one a guard (its rule is an application callback).
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the guarded dispatch
+admits a tag-1 read (`mt_authority`'s `dispatch_guarded`); no mode is guarded before WS-L1.1, and
+nothing changed here.

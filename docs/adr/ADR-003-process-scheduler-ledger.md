@@ -400,6 +400,30 @@ size is unchanged: `NativeKind` stays 48 bytes, asserted at compile time. The re
 layers (WS-T3.1), families, members and the turn (WS-F4.1, WS-F4.2), the pending registration
 (WS-A10.1).
 
+## Amendment (ADR-022: helper entries, the slot protocol, `#level0`, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
+(`SlotKind::Helper(Level0Ref)`, a token with ids beside the drivers'), offered to the issuing
+worker's deque and taken by a thief or by the continuation itself (helping as a `prefer`-like claim,
+H.1); its slot protocol — `Issued`, `Running`, `Preempted`, `Held`, `Done`, `Dropped` with
+generations, the shell always rooted by one party — is a new hand-over primitive with a model check
+(H10, K.3); `WaitReason::Level0(slot)`, kind `#level0`, is a managed wait and a cancellation point
+whose park re-checks the slot; `run_for`'s dispatch gains the shell's and the flag's branches; the
+reference executor's seeded decisions interleave the entry (F.4); `Process` gains `level0` and
+`kind`.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
+`SlotKind::Helper(Level0Ref)`, with ids from `mt_sched::HELPER_IDS` (2⁶²) up, beyond the drivers';
+`Scheduler::offer_level0`, `claim_level0` (answering a `Level0Claim`), `requeue_level0`,
+`retire_level0`, `helper_of`, `is_helper`, the `Helper` arm of `pick` — a stale token retired before
+the executor sees it —, `park_level0` and `wake_level0`; `mt_process::level0` (`Level0Table`,
+`Level0Slot`, `Level0State`, `Level0Ref`, `Level0Issue`, `DropCause`, `LEVEL0_SLOTS`), a slot's
+state and generation one word, so that every transition is one compare-and-swap of both;
+`WaitReason::Level0` (kind `level0`); `Process.kind` (`ProcessKind::Logical` for every process) and
+`Process.level0` (`None` for every process; an `Arc`, traced with the process); `run_for`'s dispatch
+in C.4's order. Everything is called by nothing and tested in isolation.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

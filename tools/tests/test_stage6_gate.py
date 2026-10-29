@@ -152,7 +152,10 @@ class Stage6GateScriptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         match = re.search(r"^for stage in ([0-9 ]+); do$", text, re.MULTILINE)
         self.assertIsNotNone(match)
-        self.assertEqual([int(s) for s in match.group(1).split()], sorted(stage_plan.STAGES, reverse=True))
+        # ADR-022 K.1 (slice M8.0): the stage-6 gate checks the plans of stages 6 to 2; stage 7's
+        # is the stage-7 gate's (WS-D8.2), which loops 7..2.
+        self.assertEqual([int(s) for s in match.group(1).split()],
+                         sorted((s for s in stage_plan.STAGES if s <= 6), reverse=True))
         dry, gate = text.index("--stage 5"), text.index("--stage 6")
         self.assertLess(dry, gate)
         self.assertIn("--dry-run", text[dry:gate])

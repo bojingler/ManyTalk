@@ -8,8 +8,10 @@ use crate::attempt::RetryWait;
 
 /// One incarnation of one frame slot of one process: the `ContextRef` of ADR-003 without the
 /// pid (a reference never leaves its process except inside a heap `Context`, which records the
-/// process object). A stale `generation` means the frame has returned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// process object). A stale `generation` means the frame has returned. The default, index 0 at
+/// generation 0, denotes no frame (every push stamps a generation of at least 1): what a free
+/// slot of a Level 0 attempt table records (`level0::Level0Issue`, ADR-022 C.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FrameRef {
     /// Index into the process's frame stack.
     pub index: u32,

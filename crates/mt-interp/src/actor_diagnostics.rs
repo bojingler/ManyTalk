@@ -169,6 +169,11 @@ fn wait_edge(
                 edge.known = true;
             }
         }
+        // ADR-022 H.1, N.1 (slice M8.0 declares the wait; nothing parks on it before WS-L1.1): the
+        // owner of a speculative attempt waits for its own attempt, which a helper runs or a
+        // checkpoint holds — a known edge that ends the chain, never a cycle: the attempt is a
+        // scheduler entry, not a process, and depends on nothing a chain could follow.
+        WaitReason::Level0(_) => edge.known = true,
         // A lease return is followed from WS-A6 on (ADR-018 J).
         WaitReason::Lease(_)
         | WaitReason::Checkpoint(_)

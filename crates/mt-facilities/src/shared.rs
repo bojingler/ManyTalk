@@ -342,6 +342,12 @@ fn mode_failed(
             Some(conflict),
         ))),
         ModeFault::Cell(_) | ModeFault::Access(_) => fail(),
+        // ADR-022 C.4 (slice M8.0): a speculative attempt's guard. No shared primitive has a
+        // `Speculative` instantiation, so the effect gate of that mode drops the attempt before
+        // one runs; reaching here is a defect, never a failure into the method body.
+        ModeFault::Guard => Err(mt_interp::VmError::Layout(
+            "a speculative attempt's guard reached a shared primitive (ADR-022 C.4: the attempt is dropped before the primitive runs)",
+        )),
     }
 }
 

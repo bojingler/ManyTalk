@@ -8,22 +8,31 @@
 //! generation it had, which only the owning process resolves.
 //!
 //! **The slot protocol (hand-over H10, ADR-015 §2 as amended)**: every movement of the shell
-//! between threads is one release–acquire pair and never per access. The states are
-//! [`Level0State`]: `Free → Issued` at the owner's issue ([`Level0Table::issue`]); `Issued →
-//! Running` or `Preempted → Running` at a claim ([`Level0Table::claim`]: the token's taker, or
-//! the owner helping, C.5), `Held → Running` only for the token a released hold re-offers (F.4;
-//! the owner parks on `Held` and never claims it); `Running → Preempted` or `Running → Held` when
-//! the helper hands the shell back at a quantum's end or a held checkpoint
+//! between threads is one release–acquire pair and never per access. A slot's state and its
+//! generation are **one word** (`generation << 8 | state`), so that every transition is a single
+//! compare-and-swap of both: a token whose generation the slot no longer has fails its claim
+//! whatever happened to the slot meanwhile — H10 step 2's "a token whose CAS fails — the owner
+//! claimed first, a stale generation — is dropped on the floor" holds without a window between a
+//! generation check and the state's CAS (the owner may run a whole help-claim, completion,
+//! resolution, free and re-issue of the slot inside such a window). The states are
+//! [`Level0State`]: `Free → Issued` at the owner's issue ([`Level0Table::issue`], under a fresh
+//! generation); `Issued → Running` or `Preempted → Running` at a claim ([`Level0Table::claim`]:
+//! the token's taker, or the owner helping, C.5), `Held → Running` only for the token a released
+//! hold re-offers (F.4; the owner parks on `Held` and never claims it); `Running → Preempted` or
+//! `Running → Held` when the helper hands the shell back at a quantum's end or a held checkpoint
 //! ([`Level0Table::hand_back`]); `Running → Done` or `Running → Dropped` at completion
-//! ([`Level0Table::complete`], [`Level0Table::drop_attempt`]: the result release-stored first, the
-//! shell back, the state last, then the owner woken when it waits); `Done → Resolved` at the
-//! owner's observation ([`Level0Table::resolve`]) and `Resolved → Free` or `Dropped → Free` when
-//! the issuing frame returns or the send is rewound ([`Level0Table::free`]). The drop request is
-//! a sequentially consistent pair ([`Level0Table::request_drop`], [`Level0Table::drop_requested`]),
-//! and the owner's wait is the Dekker pair of C.5 ([`Level0Table::begin_wait`] sets `waiting` and
-//! re-reads the state; the helper publishes its outcome and then reads `waiting`), so no wake is
-//! lost and a stale wake completes no other wait. The shell is always rooted by exactly one
-//! party: a worker while it runs it, the owner's table otherwise ([`Level0Table::trace`], D.7).
+//! ([`Level0Table::complete`], [`Level0Table::drop_attempt`]: the result or the cause stored
+//! first, the shell back, the state last, then the owner woken when it waits); `Issued`,
+//! `Preempted` or `Done → Dropped` when the owner abandons an attempt no worker runs
+//! ([`Level0Table::abandon`]); `Done → Resolved` at the owner's acceptance
+//! ([`Level0Table::resolve`]); and `Resolved → Free` or `Dropped → Free` when the issuing frame
+//! returns or the send is rewound ([`Level0Table::free`]). The drop request is a sequentially
+//! consistent pair ([`Level0Table::request_drop`], [`Level0Table::drop_requested`]), and the
+//! owner's wait is the Dekker pair of C.5 ([`Level0Table::begin_wait`] sets `waiting` and re-reads
+//! the state; the helper publishes its outcome and then reads `waiting`), so no wake is lost and
+//! a wake the helper sends after the owner proceeded completes no other wait but a spurious one
+//! (ADR-011 B.2). The shell is always rooted by exactly one party: a worker while it runs it, the
+//! owner's table otherwise ([`Level0Table::trace`], D.7).
 //!
 //! Slice M8.0 declares the table and its protocol as real code **called by nothing**: no process
 //! has a table (`Process.level0` is `None` everywhere), nothing issues. WS-L1.1 issues attempts at
@@ -35,7 +44,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use mt_core::Oop;
 use mt_core::sync::lock;
-use mt_heap::Roots;
 
 use crate::{FrameRef, Process};
 
@@ -43,6 +51,11 @@ use crate::{FrameRef, Process};
 /// numbers (open question 13); at most eight attempts of one process live at once (C.6), so the
 /// roots a table adds are proportional to live attempts (§29.1).
 pub const LEVEL0_SLOTS: usize = 8;
+
+/// The generations a slot word and a deferred reference carry: the low 53 bits
+/// ([`Oop::DEFERRED_GENERATION_BITS`], D.1), so that the generation of every slot word equals the
+/// one its deferred oop answers.
+const GENERATION_MASK: u64 = (1 << Oop::DEFERRED_GENERATION_BITS) - 1;
 
 /// The state of one slot (ADR-022 C.2; the protocol in the module documentation).
 #[repr(u8)]
@@ -155,7 +168,7 @@ pub struct Level0Ref {
     pub pid: u64,
     /// The slot's index in the owner's table.
     pub slot: u8,
-    /// The slot's generation at the issue.
+    /// The slot's generation at the issue (its low 53 bits, D.1).
     pub generation: u64,
 }
 
@@ -170,7 +183,9 @@ impl Level0Ref {
 /// written by the owner at the issue and read by it at a drop's rewind: the frame, its `pc` at
 /// the send, the operand height below the send's receiver, the frame's temporaries at the send
 /// (a binding the prefix assigned is unassigned again), the method sent and the issue's
-/// nanosecond stamp. The temporaries' vector keeps its capacity across the slot's reuse.
+/// nanosecond stamp. The temporaries' vector keeps its capacity across the slot's reuse
+/// (`Vec`, not C.2's `SmallVec`: ADR-007 keeps the workspace on the standard library; a push past
+/// the capacity is the spill C.2 names).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Level0Issue {
     /// The issuing frame.
@@ -187,26 +202,17 @@ pub struct Level0Issue {
     pub issued_ns: u64,
 }
 
-impl Default for FrameRef {
-    fn default() -> FrameRef {
-        FrameRef {
-            index: 0,
-            generation: 0,
-        }
-    }
-}
-
-/// One slot of the table (ADR-022 C.2): the protocol's words as atomics, the shell and the
-/// issue record under uncontended locks (the shell moves at a claim and a hand-back, the issue
-/// record is the owner's).
+/// One slot of the table (ADR-022 C.2): the protocol's words as atomics — the state and the
+/// generation in one word —, the shell and the issue record under uncontended locks (the shell
+/// moves at a claim and a hand-back, the issue record is the owner's).
 #[derive(Debug)]
 pub struct Level0Slot {
-    state: AtomicU8,
-    /// The slot's generation: the deferred oop's payload (D.1), a fresh one per issue.
-    generation: AtomicU64,
-    /// The issue order: resolution runs in it (C.6).
+    /// `generation << 8 | state`: the slot's [`Level0State`] and the generation of its current
+    /// (or last) attempt — the deferred oop's payload (D.1) —, compared and swapped together.
+    word: AtomicU64,
+    /// The issue order: resolution runs in it (C.6). The owner's alone.
     order: AtomicU32,
-    /// The execution shell; `None` only while a worker runs it.
+    /// The execution shell; `None` only while a worker runs it (and before the first issue).
     shell: Mutex<Option<Box<Process>>>,
     /// The owner parks on this slot (C.5's protocol).
     waiting: AtomicBool,
@@ -218,11 +224,22 @@ pub struct Level0Slot {
     issue: Mutex<Level0Issue>,
 }
 
+const fn pack(generation: u64, state: Level0State) -> u64 {
+    (generation << 8) | state as u64
+}
+
+const fn generation_of(word: u64) -> u64 {
+    word >> 8
+}
+
+fn state_of(word: u64) -> Level0State {
+    Level0State::from_u8((word & 0xFF) as u8)
+}
+
 impl Level0Slot {
     fn new() -> Level0Slot {
         let slot = Level0Slot {
-            state: AtomicU8::new(Level0State::Free as u8),
-            generation: AtomicU64::new(0),
+            word: AtomicU64::new(pack(0, Level0State::Free)),
             order: AtomicU32::new(0),
             shell: Mutex::new(None),
             waiting: AtomicBool::new(false),
@@ -237,21 +254,38 @@ impl Level0Slot {
         slot
     }
 
-    fn state(&self) -> Level0State {
-        Level0State::from_u8(self.state.load(Ordering::SeqCst))
+    fn word(&self) -> u64 {
+        self.word.load(Ordering::SeqCst)
     }
 
-    fn transition(&self, from: Level0State, to: Level0State) -> bool {
-        self.state
-            .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
+    fn state(&self) -> Level0State {
+        state_of(self.word())
+    }
+
+    /// The CAS of one transition at `generation`: fails when the slot is in another state or
+    /// has another generation.
+    fn transition(&self, generation: u64, from: Level0State, to: Level0State) -> bool {
+        self.word
+            .compare_exchange(
+                pack(generation, from),
+                pack(generation, to),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
             .is_ok()
+    }
+
+    /// The owner's transition of the slot's current attempt (the owner alone moves the
+    /// generation, so it reads it first).
+    fn transition_current(&self, from: Level0State, to: Level0State) -> bool {
+        self.transition(generation_of(self.word()), from, to)
     }
 }
 
 /// A process's attempt table (ADR-022 C.2): allocated at the process's first candidate send by
 /// WS-L1.1 (natively; a failed allocation makes the send inline), shared between the owner and
 /// the helpers through `Process.level0`'s `Arc` and freed when the last of them lets go (C.8:
-/// "after the last helper's hand-back").
+/// "after the last helper's hand-back"; C.2's `Box` became an `Arc` for that, slice M8.0).
 #[derive(Debug)]
 pub struct Level0Table {
     /// The owner's pid (the token's, [`Level0Ref::pid`]).
@@ -259,9 +293,9 @@ pub struct Level0Table {
     slots: [Level0Slot; LEVEL0_SLOTS],
     /// The last generation issued; the next issue takes the next one.
     generation: AtomicU64,
-    /// The slots neither `Free` nor `Resolved` (D.6's one load).
+    /// The slots neither `Free` nor `Resolved` (D.6's one load). The owner's alone.
     live: AtomicU8,
-    /// The next issue order (C.6).
+    /// The next issue order (C.6). The owner's alone.
     next_order: AtomicU32,
 }
 
@@ -299,7 +333,7 @@ impl Level0Table {
 
     /// The generation `slot` has (the one a deferred oop must carry to resolve to it).
     pub fn generation(&self, slot: u8) -> u64 {
-        self.slot(slot).generation.load(Ordering::Acquire)
+        generation_of(self.slot(slot).word())
     }
 
     /// The issue order of `slot` (C.6).
@@ -313,12 +347,27 @@ impl Level0Table {
     }
 
     /// Whether `reference` still names a live attempt of this table: its generation current and
-    /// its slot not yet `Free` again. A stale reference resolves to nothing (D.1).
+    /// its slot not yet `Free` again — one load of the slot's word. A stale reference resolves to
+    /// nothing (D.1).
     pub fn is_current(&self, reference: Level0Ref) -> bool {
-        reference.pid == self.pid
-            && usize::from(reference.slot) < LEVEL0_SLOTS
-            && self.generation(reference.slot) == reference.generation
-            && self.state(reference.slot) != Level0State::Free
+        if reference.pid != self.pid || usize::from(reference.slot) >= LEVEL0_SLOTS {
+            return false;
+        }
+        let word = self.slot(reference.slot).word();
+        generation_of(word) == reference.generation && state_of(word) != Level0State::Free
+    }
+
+    /// The attempt the deferred oop `deferred` names in this table (D.1, D.3: what an
+    /// observation resolves), when it is a deferred reference of a slot this table has and its
+    /// generation is current; `None` otherwise — a stale reference, which the debug build of the
+    /// resolving mode reports as a defect.
+    pub fn reference_of(&self, deferred: Oop) -> Option<Level0Ref> {
+        let reference = Level0Ref {
+            pid: self.pid,
+            slot: deferred.deferred_slot()?,
+            generation: deferred.deferred_generation()?,
+        };
+        self.is_current(reference).then_some(reference)
     }
 
     /// A free slot, lowest first, or `None` when every slot is taken — then the send runs inline,
@@ -330,9 +379,9 @@ impl Level0Table {
     /// C.3 step (a): takes the free `slot` for an attempt — a fresh generation, the next issue
     /// order, the live count up —, lets `fill` write the rewind point into the slot's issue
     /// record (its `temps` cleared first, capacity kept), puts the prepared `shell` into the slot
-    /// and publishes the slot `Issued`. Answers the token's [`Level0Ref`], whose deferred oop the
-    /// continuation pushes as the send's result. The owner alone issues (`free_slot` and `issue`
-    /// are its own check and act).
+    /// and publishes the slot `Issued` under the new generation in one store of its word. Answers
+    /// the token's [`Level0Ref`], whose deferred oop the continuation pushes as the send's
+    /// result. The owner alone issues (`free_slot` and `issue` are its own check and act).
     ///
     /// # Panics
     ///
@@ -344,10 +393,14 @@ impl Level0Table {
         fill: impl FnOnce(&mut Level0Issue),
     ) -> Level0Ref {
         let s = self.slot(slot);
-        debug_assert_eq!(s.state(), Level0State::Free, "an issue takes a free slot");
-        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let before = s.word();
+        debug_assert_eq!(
+            state_of(before),
+            Level0State::Free,
+            "an issue takes a free slot"
+        );
+        let generation = (self.generation.fetch_add(1, Ordering::Relaxed) + 1) & GENERATION_MASK;
         let order = self.next_order.fetch_add(1, Ordering::Relaxed);
-        s.generation.store(generation, Ordering::Release);
         s.order.store(order, Ordering::Relaxed);
         s.result.store(Oop::NULL.raw(), Ordering::Release);
         s.cause.store(DropCause::None as u8, Ordering::SeqCst);
@@ -359,7 +412,15 @@ impl Level0Table {
         }
         *lock(&s.shell) = Some(shell);
         self.live.fetch_add(1, Ordering::Relaxed);
-        let published = s.transition(Level0State::Free, Level0State::Issued);
+        let published = s
+            .word
+            .compare_exchange(
+                before,
+                pack(generation, Level0State::Issued),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok();
         debug_assert!(published, "a free slot becomes Issued");
         Level0Ref {
             pid: self.pid,
@@ -381,17 +442,18 @@ impl Level0Table {
 
     /// H10 step 2 (and step 5, the owner's claim without a token): CAS `Issued → Running` or
     /// `Preempted → Running` — or `Held → Running` when `from_hold`, the released hold's token
-    /// (F.4) — on the slot `reference` names, and the shell out of the slot under that CAS. `None`
-    /// when the token is stale or the CAS fails (the owner claimed first, another worker did): the
-    /// caller drops the token on the floor.
+    /// (F.4) — on the slot `reference` names, at `reference`'s generation, and the shell out of
+    /// the slot under that CAS. `None` when the CAS fails — the token stale, the owner or another
+    /// worker first —: the caller drops the token on the floor.
     pub fn claim(&self, reference: Level0Ref, from_hold: bool) -> Option<Box<Process>> {
-        if !self.is_current(reference) {
+        if reference.pid != self.pid || usize::from(reference.slot) >= LEVEL0_SLOTS {
             return None;
         }
         let s = self.slot(reference.slot);
-        let claimed = s.transition(Level0State::Issued, Level0State::Running)
-            || s.transition(Level0State::Preempted, Level0State::Running)
-            || (from_hold && s.transition(Level0State::Held, Level0State::Running));
+        let g = reference.generation;
+        let claimed = s.transition(g, Level0State::Issued, Level0State::Running)
+            || s.transition(g, Level0State::Preempted, Level0State::Running)
+            || (from_hold && s.transition(g, Level0State::Held, Level0State::Running));
         if !claimed {
             return None;
         }
@@ -409,56 +471,66 @@ impl Level0Table {
     /// Debug builds panic when `state` is neither `Preempted` nor `Held`, or the slot is not
     /// `Running` under `reference`'s generation.
     pub fn hand_back(&self, reference: Level0Ref, shell: Box<Process>, state: Level0State) {
-        debug_assert!(matches!(
-            state,
-            Level0State::Preempted | Level0State::Held
-        ));
-        debug_assert!(self.is_current(reference), "the generation protects the shell");
+        debug_assert!(matches!(state, Level0State::Preempted | Level0State::Held));
         let s = self.slot(reference.slot);
         *lock(&s.shell) = Some(shell);
-        let moved = s.transition(Level0State::Running, state);
+        let moved = s.transition(reference.generation, Level0State::Running, state);
         debug_assert!(moved, "only a running attempt is handed back");
     }
 
     /// H10 step 4, a normal return: the result release-stored, the shell back, CAS `Running →
     /// Done`; answers whether the owner waits on the slot (C.5), in which case the caller wakes it
-    /// (`Scheduler::wake_level0`). The result is read before `waiting` — the Dekker pair of the
-    /// owner's `begin_wait`, both sequentially consistent.
+    /// (`mt_sched::Scheduler::wake_level0`). `waiting` is read after the state's CAS — the Dekker
+    /// pair of the owner's [`begin_wait`](Self::begin_wait), both sequentially consistent.
     pub fn complete(&self, reference: Level0Ref, shell: Box<Process>, result: Oop) -> bool {
-        debug_assert!(self.is_current(reference));
         let s = self.slot(reference.slot);
         s.result.store(result.raw(), Ordering::Release);
         *lock(&s.shell) = Some(shell);
-        let done = s.transition(Level0State::Running, Level0State::Done);
+        let done = s.transition(
+            reference.generation,
+            Level0State::Running,
+            Level0State::Done,
+        );
         debug_assert!(done, "only a running attempt completes");
         s.waiting.load(Ordering::SeqCst)
     }
 
     /// H10 step 4, a drop: `cause` recorded, the shell back, CAS `Running → Dropped`; answers
     /// whether the owner waits (as [`complete`](Self::complete) does).
-    pub fn drop_attempt(&self, reference: Level0Ref, shell: Box<Process>, cause: DropCause) -> bool {
-        debug_assert!(self.is_current(reference));
+    pub fn drop_attempt(
+        &self,
+        reference: Level0Ref,
+        shell: Box<Process>,
+        cause: DropCause,
+    ) -> bool {
         debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         let s = self.slot(reference.slot);
         s.cause.store(cause as u8, Ordering::SeqCst);
         *lock(&s.shell) = Some(shell);
-        let dropped = s.transition(Level0State::Running, Level0State::Dropped);
+        let dropped = s.transition(
+            reference.generation,
+            Level0State::Running,
+            Level0State::Dropped,
+        );
         debug_assert!(dropped, "only a running attempt is dropped by its helper");
         s.waiting.load(Ordering::SeqCst)
     }
 
     /// The owner drops an attempt no worker runs (C.7's rewind of the later slots, C.8's
     /// cancellation): `Issued`, `Preempted` or `Done` → `Dropped` with `cause`, the shell still in
-    /// the slot. `false` when the slot is in another state — `Running` or `Held`, where the owner
-    /// requests the drop instead ([`request_drop`](Self::request_drop)) and waits for the hand-back.
+    /// the slot; a token still queued fails its claim. `false` when the slot is in another state
+    /// — `Running` or `Held`, where the owner requests the drop instead
+    /// ([`request_drop`](Self::request_drop)) and the generation protects the shell until its
+    /// hand-back.
     pub fn abandon(&self, slot: u8, cause: DropCause) -> bool {
+        debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         let s = self.slot(slot);
         for from in [
             Level0State::Issued,
             Level0State::Preempted,
             Level0State::Done,
         ] {
-            if s.transition(from, Level0State::Dropped) {
+            if s.transition_current(from, Level0State::Dropped) {
                 s.cause.store(cause as u8, Ordering::SeqCst);
                 return true;
             }
@@ -485,7 +557,8 @@ impl Level0Table {
     /// C.5's park protocol, the owner's first half: sets `waiting` and re-reads the state (both
     /// sequentially consistent, the Dekker pair of the helper's publication). The caller parks
     /// only when the state answered is still `Running` or `Held`; a slot that moved on meanwhile
-    /// is handled as `Done` or `Dropped` after [`end_wait`](Self::end_wait), without parking.
+    /// is handled as `Done` or `Dropped` after [`end_wait`](Self::end_wait), without parking
+    /// (`mt_sched::Scheduler::park_level0` is both halves).
     pub fn begin_wait(&self, slot: u8) -> Level0State {
         let s = self.slot(slot);
         s.waiting.store(true, Ordering::SeqCst);
@@ -493,7 +566,8 @@ impl Level0Table {
     }
 
     /// Clears `waiting`: the owner proceeds without parking (C.5), so a wake the helper still
-    /// sends is stale and completes no other wait.
+    /// sends is stale — a spurious wake at worst, which the re-executed primitive of whatever the
+    /// owner waits on next tolerates (ADR-011 B.2).
     pub fn end_wait(&self, slot: u8) {
         self.slot(slot).waiting.store(false, Ordering::SeqCst);
     }
@@ -509,7 +583,7 @@ impl Level0Table {
     /// before this step).
     pub fn resolve(&self, slot: u8) -> Option<Oop> {
         let s = self.slot(slot);
-        if !s.transition(Level0State::Done, Level0State::Resolved) {
+        if !s.transition_current(Level0State::Done, Level0State::Resolved) {
             return None;
         }
         self.live.fetch_sub(1, Ordering::Relaxed);
@@ -518,12 +592,13 @@ impl Level0Table {
 
     /// Frees a `Resolved` or `Dropped` slot (the issuing frame's return, D.5; a rewind, C.7): the
     /// result, the cause and `waiting` reset, the temporaries cleared (capacity kept), the shell
-    /// kept for reuse, the live count down for a dropped slot (a resolved one left it at its
+    /// kept for reuse with its frames and stack emptied (capacity kept), so that a free slot's
+    /// shell holds no oop, the live count down for a dropped slot (a resolved one left it at its
     /// resolution). `false` for a slot in another state.
     pub fn free(&self, slot: u8) -> bool {
         let s = self.slot(slot);
-        let was_dropped = s.transition(Level0State::Dropped, Level0State::Free);
-        if !was_dropped && !s.transition(Level0State::Resolved, Level0State::Free) {
+        let was_dropped = s.transition_current(Level0State::Dropped, Level0State::Free);
+        if !was_dropped && !s.transition_current(Level0State::Resolved, Level0State::Free) {
             return false;
         }
         if was_dropped {
@@ -532,6 +607,10 @@ impl Level0Table {
         s.result.store(Oop::NULL.raw(), Ordering::Release);
         s.cause.store(DropCause::None as u8, Ordering::SeqCst);
         s.waiting.store(false, Ordering::SeqCst);
+        if let Some(shell) = lock(&s.shell).as_mut() {
+            shell.frames.clear();
+            shell.stack.clear();
+        }
         let mut issue = lock(&s.issue);
         issue.temps.clear();
         issue.method = Oop::NULL;
@@ -554,7 +633,7 @@ impl Level0Table {
                 n += 1;
             }
         }
-        out[..n].sort_by_key(|&slot| self.order(slot));
+        out[..n].sort_unstable_by_key(|&slot| self.order(slot));
         n
     }
 
@@ -563,10 +642,13 @@ impl Level0Table {
         lock(&self.slot(slot).shell).is_some()
     }
 
-    /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, the result of a
-    /// `Done` or `Resolved` slot, and the shells in their slots — `Issued`, `Preempted`, `Held`,
-    /// `Done`, `Dropped`, and a free slot's kept shell, which holds no oop —; a shell a worker
-    /// runs is that worker's running process, lent to the handshake with its frames and stack.
+    /// The owner's roots (D.7, I; §29.1): every slot's temporaries and method, a slot's result
+    /// while it holds one (`Done`, `Resolved`), and the shells in their slots — `Issued`,
+    /// `Preempted`, `Held`, `Done`, `Dropped`, and a free slot's kept shell, which holds no oop —;
+    /// a shell a worker runs is that worker's running process, lent to the handshake with its
+    /// frames and stack. Traced with the owner (`Process`'s `Roots`); once the owner has ended no
+    /// slot of its table is claimable (C.8: it drops them), so a running helper's shell is the
+    /// only root left, its worker's.
     pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
         for s in &self.slots {
             {
@@ -582,7 +664,7 @@ impl Level0Table {
                 s.result.store(result.raw(), Ordering::Release);
             }
             if let Some(shell) = lock(&s.shell).as_mut() {
-                shell.trace(visitor);
+                mt_heap::Roots::trace(&mut **shell, visitor);
             }
         }
     }
@@ -629,10 +711,7 @@ mod tests {
         assert_eq!((table.pid(), table.live()), (7, 0));
         assert_eq!(table.free_slot(), Some(0));
         let r = issued(&table, 0, int(5));
-        assert_eq!(
-            (r.pid, r.slot, r.generation, table.live()),
-            (7, 0, 1, 1)
-        );
+        assert_eq!((r.pid, r.slot, r.generation, table.live()), (7, 0, 1, 1));
         assert_eq!(table.state(0), Level0State::Issued);
         assert_eq!((table.generation(0), table.order(0)), (1, 0));
         assert!(table.is_current(r) && table.claimable(r));
@@ -641,6 +720,13 @@ mod tests {
             r.deferred(),
             Oop::deferred(0, 1),
             "the token's deferred oop (D.1)"
+        );
+        assert_eq!(table.reference_of(r.deferred()), Some(r));
+        assert_eq!(table.reference_of(int(1)), None, "not a deferred word");
+        assert_eq!(
+            table.reference_of(Oop::deferred(0, 2)),
+            None,
+            "another generation"
         );
         table.with_issue(0, |issue| {
             assert_eq!((issue.pc, issue.operand_height), (17, 3));
@@ -652,7 +738,10 @@ mod tests {
         assert!(matches!(shell.kind, crate::ProcessKind::Shell { owner: 7 }));
         assert_eq!(table.state(0), Level0State::Running);
         assert!(!table.holds_shell(0) && !table.claimable(r));
-        assert!(table.claim(r, false).is_none(), "a running attempt is claimed once");
+        assert!(
+            table.claim(r, false).is_none(),
+            "a running attempt is claimed once"
+        );
         // Completion publishes the result and hands the shell back; nobody waits.
         assert!(!table.complete(r, shell, int(42)));
         assert_eq!(table.state(0), Level0State::Done);
@@ -662,10 +751,18 @@ mod tests {
         assert_eq!(table.resolve(0), Some(int(42)));
         assert_eq!((table.state(0), table.live()), (Level0State::Resolved, 0));
         assert_eq!(table.resolve(0), None, "resolved once");
-        assert!(table.is_current(r), "the slot keeps its generation until it is freed");
+        assert!(
+            table.is_current(r),
+            "the slot keeps its generation until it is freed"
+        );
         assert!(table.free(0));
         assert_eq!(table.state(0), Level0State::Free);
         assert!(!table.is_current(r) && !table.free(0));
+        assert_eq!(
+            table.reference_of(r.deferred()),
+            None,
+            "a freed slot resolves nothing"
+        );
         assert!(table.holds_shell(0), "the shell is kept for reuse");
         table.with_issue(0, |issue| {
             assert!(issue.temps.is_empty() && issue.method.is_null());
@@ -676,21 +773,32 @@ mod tests {
 
     #[test]
     fn a_stale_token_never_claims_and_held_claims_only_from_the_hold() {
-        // H10 step 2 with N2's rule: a reissued slot has a new generation; `Held → Running` is
-        // the released hold's token's alone (F.4).
+        // H10 step 2 with N2's rule: a reissued slot has a new generation, which the claim's one
+        // CAS compares with the state; `Held → Running` is the released hold's token's alone (F.4).
         let table = Level0Table::new(3);
         let first = issued(&table, 2, int(1));
         let shell = table.claim(first, false).unwrap();
-        assert!(table.drop_attempt(first, shell, DropCause::Guard) == false);
-        assert_eq!((table.state(2), table.cause(2)), (Level0State::Dropped, DropCause::Guard));
+        assert!(!table.drop_attempt(first, shell, DropCause::Guard));
+        assert_eq!(
+            (table.state(2), table.cause(2)),
+            (Level0State::Dropped, DropCause::Guard)
+        );
         assert_eq!(table.state(2).name(), "dropped");
         assert!(table.free(2));
         assert_eq!(table.live(), 0);
         let second = issued(&table, 2, int(2));
         assert_eq!(second.generation, 2);
         assert!(!table.is_current(first) && !table.claimable(first));
+        // The slot is Issued again, the very state the stale token's claim expects: only the
+        // generation in the compared word refuses it.
+        assert_eq!(table.state(2), Level0State::Issued);
         assert!(table.claim(first, false).is_none(), "the stale token");
         assert!(table.claim(first, true).is_none());
+        assert_eq!(
+            table.state(2),
+            Level0State::Issued,
+            "untouched by the stale claim"
+        );
         // Preemption: back into the slot, claimable again; a hold: only from the hold.
         let shell = table.claim(second, false).unwrap();
         table.hand_back(second, shell, Level0State::Preempted);
@@ -699,21 +807,38 @@ mod tests {
         let shell = table.claim(second, false).unwrap();
         table.hand_back(second, shell, Level0State::Held);
         assert_eq!(table.state(2), Level0State::Held);
-        assert!(!table.claimable(second), "the owner parks on Held and never claims it");
-        assert!(table.claim(second, false).is_none(), "an ordinary token never claims Held");
-        let shell = table.claim(second, true).expect("the released hold's token");
+        assert!(
+            !table.claimable(second),
+            "the owner parks on Held and never claims it"
+        );
+        assert!(
+            table.claim(second, false).is_none(),
+            "an ordinary token never claims Held"
+        );
+        let shell = table
+            .claim(second, true)
+            .expect("the released hold's token");
         assert_eq!(table.state(2), Level0State::Running);
         assert!(!table.complete(second, shell, int(8)));
         assert_eq!(table.resolve(2), Some(int(8)));
         // A reference of another process's pid or past the slots is never current.
-        assert!(!table.is_current(Level0Ref {
-            pid: 4,
-            ..second
-        }));
+        assert!(!table.is_current(Level0Ref { pid: 4, ..second }));
+        assert!(table.claim(Level0Ref { pid: 4, ..second }, false).is_none());
         assert!(!table.is_current(Level0Ref {
             slot: LEVEL0_SLOTS as u8,
             ..second
         }));
+        assert!(
+            table
+                .claim(
+                    Level0Ref {
+                        slot: LEVEL0_SLOTS as u8,
+                        ..second
+                    },
+                    false
+                )
+                .is_none()
+        );
     }
 
     #[test]
@@ -727,9 +852,12 @@ mod tests {
         // `waiting` and wakes it.
         assert_eq!(table.begin_wait(0), Level0State::Running);
         assert!(table.waiting(0));
-        assert!(table.complete(r, shell, int(1)), "the helper wakes the owner");
-        // The helper published first: the owner's re-read answers Done, it clears `waiting` and
-        // proceeds without parking.
+        assert!(
+            table.complete(r, shell, int(1)),
+            "the helper wakes the owner"
+        );
+        // The helper published first: the owner's re-read answers Dropped, it clears `waiting`
+        // and proceeds without parking.
         let r2 = issued(&table, 1, int(0));
         let shell = table.claim(r2, false).unwrap();
         assert!(!table.drop_attempt(r2, shell, DropCause::Epoch));
@@ -745,6 +873,32 @@ mod tests {
     }
 
     #[test]
+    fn the_park_protocol_holds_between_threads() {
+        // C.5 under real concurrency: an owner thread that sets `waiting` and re-reads the state
+        // against a helper thread that completes and then reads `waiting` — in every round either
+        // the owner sees the outcome or the helper sees the waiter (never neither: a lost wake).
+        let table = std::sync::Arc::new(Level0Table::new(1));
+        for round in 0..2_000u64 {
+            let r = issued(&table, 0, int(0));
+            let shell = table.claim(r, false).unwrap();
+            let helper = {
+                let table = std::sync::Arc::clone(&table);
+                std::thread::spawn(move || table.complete(r, shell, int(round as i64)))
+            };
+            let seen = table.begin_wait(0);
+            let woken = helper.join().unwrap();
+            assert!(
+                seen == Level0State::Done || woken,
+                "round {round}: the owner saw {seen:?} and the helper no waiter"
+            );
+            table.end_wait(0);
+            assert_eq!(table.resolve(0), Some(int(round as i64)));
+            assert!(table.free(0));
+        }
+        assert_eq!(table.generation(0), 2_000);
+    }
+
+    #[test]
     fn drop_requests_reach_the_helper_and_the_owner_abandons_unstarted_attempts() {
         // H10 step 6 and C.7's rewind of the later slots.
         let table = Level0Table::new(2);
@@ -754,9 +908,18 @@ mod tests {
         assert_eq!(table.drop_requested(0), None);
         table.request_drop(0, DropCause::Cancelled);
         assert_eq!(table.drop_requested(0), Some(DropCause::Cancelled));
-        assert!(!table.abandon(0, DropCause::Cancelled), "a running attempt is requested, not abandoned");
-        assert!(table.abandon(1, DropCause::Cancelled), "an unstarted one is dropped at once");
-        assert_eq!((table.state(1), table.cause(1)), (Level0State::Dropped, DropCause::Cancelled));
+        assert!(
+            !table.abandon(0, DropCause::Cancelled),
+            "a running attempt is requested, not abandoned"
+        );
+        assert!(
+            table.abandon(1, DropCause::Cancelled),
+            "an unstarted one is dropped at once"
+        );
+        assert_eq!(
+            (table.state(1), table.cause(1)),
+            (Level0State::Dropped, DropCause::Cancelled)
+        );
         assert!(!table.claimable(unstarted) && table.claim(unstarted, false).is_none());
         assert!(!table.drop_attempt(running, shell, DropCause::Cancelled));
         assert_eq!(table.live(), 2);
@@ -764,6 +927,13 @@ mod tests {
         assert_eq!(table.live(), 0);
         assert_eq!(DropCause::Cancelled.name(), "cancellation");
         assert_eq!(DropCause::Pressure.name(), "pressure");
+        // A completed attempt the owner no longer wants (a later slot behind a rewound one).
+        let done = issued(&table, 3, int(0));
+        let shell = table.claim(done, false).unwrap();
+        table.complete(done, shell, int(1));
+        assert!(table.abandon(3, DropCause::Cancelled));
+        assert_eq!(table.resolve(3), None, "a dropped slot is never accepted");
+        assert!(table.free(3));
     }
 
     #[test]
@@ -800,8 +970,13 @@ mod tests {
         table.complete(done, shell, int(12));
         let running = issued(&table, 2, int(13));
         let out_shell = table.claim(running, false).unwrap();
+        // A shell's `Process` roots visit its `object` slot whatever it holds (`Oop::NULL` for a
+        // shell, C.2); the collector passes a null word through, and so do these visitors.
         let mut visited = Vec::new();
         table.trace(&mut |oop: &mut Oop| {
+            if oop.is_null() {
+                return;
+            }
             visited.push(*oop);
             // The collector forwards: every root is rewritten.
             *oop = Oop::small_integer(oop.small_integer_value().unwrap() + 100).unwrap();
@@ -817,10 +992,29 @@ mod tests {
             assert_eq!(issue.temps, vec![int(101), int(102)]);
             assert_eq!(issue.method, int(199));
         });
-        assert_eq!(out_shell.stack, vec![int(13)], "untouched: a worker roots it");
+        assert_eq!(
+            out_shell.stack,
+            vec![int(13)],
+            "untouched: a worker roots it"
+        );
         table.hand_back(running, out_shell, Level0State::Preempted);
-        let mut again = 0;
-        table.trace(&mut |_| again += 1);
-        assert_eq!(again, 5 + 4 + 4, "the handed-back shell is the table's root now");
+        let count = |table: &Level0Table| {
+            let mut n = 0;
+            table.trace(&mut |oop: &mut Oop| {
+                if !oop.is_null() {
+                    n += 1;
+                }
+            });
+            n
+        };
+        assert_eq!(
+            count(&table),
+            5 + 4 + 4,
+            "slot 0's snapshot, result and shell, slot 1's and the handed-back slot 2's snapshot \
+             and shell"
+        );
+        // A freed slot's kept shell holds no oop, and neither does its record.
+        assert!(table.free(0));
+        assert_eq!(count(&table), 4 + 4, "slot 0 traces nothing once free");
     }
 }

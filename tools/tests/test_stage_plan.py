@@ -1,4 +1,4 @@
-"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 6 here; stage
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 7 here; stage
 2 through tools/stage2_plan.py in test_stage2_plan.py)."""
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
-        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5, 6])
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5, 6, 7])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
         # ADR-018 I: #actorClosed after the closing transition, C-6-009's release point since M4.
@@ -201,6 +201,70 @@ class CommittedStage6PlanTests(unittest.TestCase):
                     checkpoints=["atomicBeforeCommit", "nestedMerged"])
         self.assertEqual(stage_plan.check_row(row, stage6), [])
         self.assertTrue(stage_plan.check_row(row, stage_plan.vocabulary(5)))
+
+
+class CommittedStage7PlanTests(unittest.TestCase):
+    """ADR-022 K.1, K.2, L.3: slice M8.0 adds the stage-7 vocabulary and commits an empty plan,
+    which WS-D8.1 fills in M8's round 1 with the two rows' skeletons; until then both stage-7
+    rows of the matrix are reported as unplanned."""
+
+    def test_the_committed_plan_is_empty_and_both_stage7_rows_unplanned(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage7-plan.toml")
+        self.assertEqual(rows, [])
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 7]
+        self.assertEqual(stage_ids, ["F-34.3-191", "F-34.3-192"])
+        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(7))
+        self.assertEqual(problems, [f"{rid}: stage-7 row without a plan entry" for rid in stage_ids])
+        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "7", "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("stage_plan: 2 problem(s)", err)
+
+    def test_the_stage7_vocabulary(self):
+        # K.1: seven facilities, the new package beside the statement's and the Rust package, the
+        # streams of L.2, N.2's seven checkpoints with the seven earlier ones the interleavings
+        # bind, the flags level0 and deterministic, and the form differential beside three of the
+        # four (no fault-injection row at stage 7).
+        stage7 = stage_plan.vocabulary(7)
+        self.assertEqual(len(stage7.facilities), 7)
+        self.assertIn("deferred-references", stage7.facilities)
+        self.assertIn("level0-hashes", stage7.facilities)
+        self.assertEqual(stage7.packages, ("Conformance-LevelZero", "Conformance-Statement",
+                                           stage_plan.RUST_PACKAGE))
+        self.assertEqual(stage7.streams, ("WS-L", "WS-D8", "WS-P2"))
+        self.assertEqual(len(stage7.checkpoints), 14)
+        self.assertEqual(stage7.checkpoints[:7], (
+            "level0Issued", "level0Started", "level0Completed", "level0Resolving",
+            "level0Accepted", "level0Dropped", "level0Rewound"))
+        self.assertIn("awaitOutcomeParked", stage7.checkpoints)
+        self.assertEqual(stage7.flags, ("level0", "deterministic"))
+        self.assertEqual(stage7.forms, ("sunit", "interleaving", "rust-harness", "differential"))
+        self.assertEqual(stage_plan.vocabulary(6).forms, stage_plan.FORMS)
+        row = entry("F-34.3-191", form="interleaving", package="Conformance-LevelZero",
+                    facility="level0-hashes", streams=["WS-L", "WS-D8"],
+                    checkpoints=["level0Completed", "level0Accepted"], level0=True, deterministic=True)
+        self.assertEqual(stage_plan.check_row(row, stage7), [])
+        self.assertTrue(stage_plan.check_row(row, stage_plan.vocabulary(6)))
+        differential = entry("F-34.3-191", form="differential", package="Conformance-LevelZero",
+                             facility="level0-oracle", streams=["WS-L", "WS-D8"], level0=True)
+        self.assertEqual(stage_plan.check_row(differential, stage7), [])
+        stage6_differential = entry("F-34.3-221", form="differential",
+                                    package="Conformance-ClosedChildren",
+                                    facility="closed-children", streams=["WS-T3"])
+        self.assertIn("F-34.3-221: form 'differential' is not one of " + ", ".join(stage_plan.FORMS),
+                      stage_plan.check_row(stage6_differential, stage_plan.vocabulary(6)))
+        self.assertIn("F-34.3-191: unknown field 'level0'",
+                      stage_plan.check_row(differential, stage_plan.vocabulary(6)))
+        injection = entry("F-34.3-192", form="fault-injection", package="Conformance-LevelZero",
+                          facility="level0-barriers", streams=["WS-L"],
+                          injection={"point": "afterLevel0EffectPublished", "class": "application"})
+        self.assertIn("F-34.3-192: form 'fault-injection' is not one of " + ", ".join(stage7.forms),
+                      stage_plan.check_row(injection, stage7))
+        self.assertIn("F-34.3-191: level0, when present, is true",
+                      stage_plan.check_row(dict(row, level0="yes"), stage7))
+        report = stage_plan.render_report([row], stage7)
+        self.assertIn("Flagged level0: 1", report)
+        self.assertIn("Flagged deterministic: 1", report)
 
 
 class CommittedStage5PlanTests(unittest.TestCase):

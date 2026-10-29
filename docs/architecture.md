@@ -1529,7 +1529,12 @@ order, accepting after an epoch check or rewinding to the send and re-executing 
 reference executor without the flag as the differential oracle; the flag kept only with a measured
 §34.4 win (ADR-022 G.5). The `Plain` and `InAttempt` paths of sections 4 and 5 are untouched by it
 but for one `const` test in the barrier's dispatch that the compiler removes from them (revised
-2026-10-29 after the review).
+2026-10-29 after the review). Slice M8.0 (2026-10-29) built its vocabulary, nothing of which
+speculates: `--level0` parsed into `World::level0`, `run_for`'s dispatch over the skeleton `Level0`
+and `Speculative` modes, `AccessMode::GUARDED` false on both access modes, the attempt table with
+its one-word slot protocol, the shell's `ProcessKind` and the helper entry's scheduler functions
+called by nothing, `Oop::deferred`, the candidacy summary, and `RuntimeDiagnostics levelZeroMode`
+and `levelZero` (ADR-022 "Implementation notes (M8.0)").
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 

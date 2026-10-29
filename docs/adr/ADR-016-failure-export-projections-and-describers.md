@@ -440,6 +440,16 @@ Tonel reader keeps it. Nothing of §2–3 changes.
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
 
+## Amendment (ADR-022: the summary census, the first tool for describers' purity, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: its note that describers would profit from purity
+checks gains its first tool, the summary census (`manytalk inspect`'s `speculable methods` line,
+slice B8.1); no change to describers.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
+`mt_bytecode::summary::candidacy`, the census's function, called by nothing.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

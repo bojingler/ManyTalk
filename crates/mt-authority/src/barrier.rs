@@ -174,8 +174,9 @@ pub enum AccessFault {
     /// completed value's or read-only identity object's read and the attempt's own allocations.
     /// Never signalled and never cached: the helper that meets it ends the attempt as dropped,
     /// discarding its chunks, and the continuation re-executes the send inline (C.7). Only a
-    /// guarded mode's dispatch answers it ([`dispatch_guarded`]), which no mode of slice M8.0 is;
-    /// WS-L1.1 builds the `Speculative` mode and its drop.
+    /// guarded mode's dispatch answers it (the barrier's `dispatch_guarded`) and the hooks of
+    /// such a mode, which no mode of slice M8.0 is; WS-L1.1 builds the `Speculative` mode and its
+    /// drop.
     Guard,
 }
 
@@ -334,8 +335,8 @@ fn dispatch<M: AccessMode>(
 }
 
 /// The dispatch of a guarded mode (ADR-022 C.4, B.2; ADR-015 §1's plain-load row as amended;
-/// slice M8.0): a speculative attempt reads completed values and read-only identity objects (tag
-/// 1) plainly — a write of one is the `Immutable` fault it is everywhere — and answers
+/// slice M8.0): a speculative attempt reads completed values and read-only identity objects
+/// (`Tag::VALUE`) plainly — a write of one is the `Immutable` fault it is everywhere — and answers
 /// [`AccessFault::Guard`] for every other tag: `Tag::RUNTIME`, region 0, every subdivision tag,
 /// the owner's own included. The one admission still to come is the attempt's own allocations,
 /// read and written in place by the range test over `Attempt.chunks`, which needs the mode to
@@ -2439,6 +2440,130 @@ mod tests {
             read_slot_trusted(&heap, Oop::NULL, 0, t),
             Err(AccessFault::NoSuchSlot)
         );
+    }
+
+    /// A guarded mode (ADR-022 C.4), as the `Speculative` mode WS-L1.1 builds will be: every hook
+    /// answers the guard itself, since `read_binding` and `write_binding` reach the mode without
+    /// the dispatch.
+    struct Guarded;
+
+    impl AccessMode for Guarded {
+        const GUARDED: bool = true;
+
+        fn write_owned(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<(), ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn read_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<Oop, ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn write_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: Oop,
+        ) -> Result<(), ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<u64, ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: u64,
+            _: u64,
+        ) -> Result<(), ModeFault> {
+            Err(ModeFault::Guard)
+        }
+    }
+
+    #[test]
+    fn a_guarded_mode_reads_values_and_answers_the_guard_for_every_other_tag() {
+        // ADR-022 C.4, B.2 (slice M8.0): the dispatch tests `GUARDED` first. A guarded mode reads
+        // a completed value's slots (tag 1) plainly and writes none (`Immutable`, as everywhere);
+        // every other tag — runtime-protected, region 0, the process's own home tag — answers
+        // `AccessFault::Guard` without reaching the region-0 branch, the cache probe or the slow
+        // path, so the context's caches stay empty. The attempt's own chunks are admitted by
+        // WS-L1.1's range test. `Plain` keeps the release's dispatch.
+        let (tables, mut ca, _) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let one = Oop::small_integer(1).unwrap();
+        let value = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 2);
+        heap.set_slot(value, 1, one);
+        let runtime = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
+        let shared = object(
+            &mut heap,
+            &mut roots,
+            Tag(IMAGE_SHARED_TAG),
+            Format::Pointers,
+            1,
+        );
+        let owned = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 1);
+        let bytes = object(&mut heap, &mut roots, ca.home_tag(), Format::Bytes, 4);
+        assert_eq!(
+            read_slot(&mut Guarded, &tables, &mut ca, &heap, value, 1),
+            Ok(one)
+        );
+        assert_eq!(
+            write_slot(&mut Guarded, &tables, &mut ca, &heap, value, 0, one),
+            Err(Denied::Fault(AccessFault::Immutable))
+        );
+        for target in [runtime, shared, owned] {
+            assert_eq!(
+                read_slot(&mut Guarded, &tables, &mut ca, &heap, target, 0),
+                Err(Denied::Fault(AccessFault::Guard)),
+                "{:?}",
+                heap.tag(target)
+            );
+            assert_eq!(
+                write_slot(&mut Guarded, &tables, &mut ca, &heap, target, 0, one),
+                Err(Denied::Fault(AccessFault::Guard))
+            );
+        }
+        assert_eq!(
+            read_byte(&mut Guarded, &tables, &mut ca, &heap, bytes, 0),
+            Err(Denied::Fault(AccessFault::Guard))
+        );
+        assert_eq!(
+            write_byte(&mut Guarded, &tables, &mut ca, &mut heap, bytes, 0, 1),
+            Err(Denied::Fault(AccessFault::Guard))
+        );
+        assert!(
+            !ca.permits(ca.home_tag(), Access::Read) && !ca.permits(ca.home_tag(), Access::Write),
+            "no verdict was cached"
+        );
+        assert_eq!(denied(ModeFault::Guard), Denied::Fault(AccessFault::Guard));
+        // The release's dispatch for `Plain`: an owned object's first read misses and fills.
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0),
+            Err(Denied::Retry)
+        );
+        assert!(ca.permits(ca.home_tag(), Access::Read));
+        assert!(read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0).is_ok());
+        const { assert!(!<Plain as AccessMode>::GUARDED && <Guarded as AccessMode>::GUARDED) };
     }
 
     #[test]

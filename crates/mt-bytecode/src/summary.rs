@@ -294,10 +294,22 @@ mod tests {
             assert!(c.has(Candidacy::NO_THIS_CONTEXT) && c.has(Candidacy::PRIMITIVE_OK));
             // Inside a block the store counts the same.
             let b = method(
-                &[I::CreateBlock { block: 0, copied: 0 }, I::ReturnMethod],
-                vec![block(&[I::PushNil, store, I::ReturnBlock], vec![Literal::Nil])],
+                &[
+                    I::CreateBlock {
+                        block: 0,
+                        copied: 0,
+                    },
+                    I::ReturnMethod,
+                ],
+                vec![block(
+                    &[I::PushNil, store, I::ReturnBlock],
+                    vec![Literal::Nil],
+                )],
             );
-            assert!(!candidacy(&b).has(Candidacy::NO_MANAGED_STORE), "{store:?} in a block");
+            assert!(
+                !candidacy(&b).has(Candidacy::NO_MANAGED_STORE),
+                "{store:?} in a block"
+            );
         }
         // A receiver-variable store clears NO_RECEIVER_READ too; a binding store does not.
         let rv = candidacy(&method(
@@ -319,14 +331,29 @@ mod tests {
         assert!(!tc.may_speculate());
         // A read of an instance variable keeps the method a candidate for tag-1 and class
         // receivers (C.1) but withdraws the ordinary-receiver admission.
-        let rr = candidacy(&method(&[I::PushReceiverVariable(2), I::ReturnMethod], vec![]));
+        let rr = candidacy(&method(
+            &[I::PushReceiverVariable(2), I::ReturnMethod],
+            vec![],
+        ));
         assert_eq!(rr.bits(), ALL_CLEAN & !Candidacy::NO_RECEIVER_READ);
         assert!(rr.may_speculate());
         // Through a nested block of a block, depth first.
         let nested = method(
-            &[I::CreateBlock { block: 0, copied: 0 }, I::ReturnMethod],
+            &[
+                I::CreateBlock {
+                    block: 0,
+                    copied: 0,
+                },
+                I::ReturnMethod,
+            ],
             vec![block(
-                &[I::CreateBlock { block: 0, copied: 0 }, I::ReturnBlock],
+                &[
+                    I::CreateBlock {
+                        block: 0,
+                        copied: 0,
+                    },
+                    I::ReturnBlock,
+                ],
                 vec![block(&[I::PushThisContext, I::ReturnBlock], vec![])],
             )],
         );
@@ -336,7 +363,10 @@ mod tests {
     #[test]
     fn the_methods_own_primitive_decides_primitive_ok() {
         let base = method(&[I::PushSelf, I::ReturnMethod], vec![]);
-        assert!(candidacy(&base).has(Candidacy::PRIMITIVE_OK), "no primitive");
+        assert!(
+            candidacy(&base).has(Candidacy::PRIMITIVE_OK),
+            "no primitive"
+        );
         for ok in [
             EffectCategory::Pure,
             EffectCategory::ImmutableRead,
@@ -357,7 +387,10 @@ mod tests {
         ] {
             let m = with_primitive(base.clone(), "processYield", guard);
             let c = candidacy(&m);
-            assert!(!c.has(Candidacy::PRIMITIVE_OK) && !c.may_speculate(), "{guard:?}");
+            assert!(
+                !c.has(Candidacy::PRIMITIVE_OK) && !c.may_speculate(),
+                "{guard:?}"
+            );
         }
         // `objectId` is an explicit deny whatever its category (§2.5; E.1's row 15).
         let id = with_primitive(base, "objectId", EffectCategory::ImmutableRead);
@@ -381,12 +414,18 @@ mod tests {
                     selector: 0,
                     arity: 0,
                 },
-                I::CreateBlock { block: 1, copied: 0 },
+                I::CreateBlock {
+                    block: 1,
+                    copied: 0,
+                },
                 I::ReturnMethod,
             ],
             vec![
                 Literal::Symbol("foo".into()),
-                block(&[send, send, I::ReturnBlock], vec![Literal::Symbol("bar".into())]),
+                block(
+                    &[send, send, I::ReturnBlock],
+                    vec![Literal::Symbol("bar".into())],
+                ),
             ],
         );
         assert_eq!(candidacy(&m).sends(), 3);

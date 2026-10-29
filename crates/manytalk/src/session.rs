@@ -157,6 +157,12 @@ pub struct RuntimeOptions {
     /// `World`; default `mt_interp::DEFAULT_SPECULATION_WINDOW` (16, the drivers' claim chunk;
     /// slice WS-F4.2), 0 runs every member after its predecessors (M6a's serial readiness).
     pub speculation_window: u32,
+    /// `--level0` (`--level0=restricted`): the session runs restricted Level 0 (ADR-022 A.1;
+    /// spec stage 7), off by default — handed to the session's `World` before anything runs
+    /// (`World::set_level0`). `manytalk build` takes no runtime option, so the boot phase never
+    /// speculates. Slice M8.0: the switch is read (`RuntimeDiagnostics levelZeroMode` answers
+    /// `#restricted`, `run_for` dispatches to the `Level0` mode) and nothing speculates under it.
+    pub level0: bool,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -178,6 +184,7 @@ impl Default for RuntimeOptions {
             secondary_pool: None,
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
             speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
+            level0: false,
             clock: Clock::Virtual,
         }
     }
@@ -468,6 +475,9 @@ impl Session {
         interp
             .world
             .set_speculation_window(options.speculation_window);
+        // ADR-022 A.1, C.4 (slice M8.0): the restricted Level 0 switch, read by `run_for`'s
+        // dispatch and `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world.
+        interp.world.set_level0(options.level0);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));

@@ -94,6 +94,11 @@ Runtime options (before or after the command; ADR-011 A):
   --speculation-window <n>  how many positions past a closed-child family's frontier may run
                             ahead inside a transaction as candidates (ADR-020 J.2; `run`, `test`,
                             `serve`; default 16); 0 runs every member after its predecessors
+  --level0                  run restricted Level 0, off by default (ADR-022; spec stage 7): a
+                            send of a pure method may run as a speculative attempt on a helper
+                            worker (`run`, `test`, `serve`, `verify --fixpoint`; not `build`);
+                            also `--level0=restricted`, no other form. In this build the switch
+                            is read and nothing speculates yet
 ";
 
 /// Help of `manytalk build`.
@@ -155,6 +160,8 @@ executor's workers; the comparison stays serial. The release gate runs
 Options:
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
   --package <name>           recompile this package only (requires --fixpoint)
+  --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
+                             off by default; nothing speculates yet in this build
 ";
 
 /// Help of `manytalk run`.
@@ -176,6 +183,8 @@ Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
   --seed <n>                 the seed of every scheduling decision (default 1)
+  --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
+                             by default; nothing speculates yet in this build
 ";
 
 /// Help of `manytalk test`.
@@ -209,6 +218,8 @@ Options:
                              step budget; 10 s in parallel mode)
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
+  --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
+                             by default; nothing speculates yet in this build
 ";
 
 /// Help of `manytalk serve`.
@@ -248,6 +259,9 @@ Options:
   --open                     launch the default browser on the printed URL (/usr/bin/open),
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
+  --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
+                             also --level0=restricted), off by default; nothing speculates yet
+                             in this build
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
@@ -436,6 +450,16 @@ fn parse_runtime_flag(
                 u32::try_from(parse_u64(&value(args, i, "--speculation-window")?)?)
                     .map_err(|_| "--speculation-window is too large".to_string())?;
         }
+        // ADR-022 A.1 (slice M8.0): restricted Level 0, off by default, `--level0=restricted` its
+        // explicit form; any other value (`broad`, M9's) is not built, and `--level-0` stays an
+        // unknown option. Handed to the session's `World` (`Session::over_with`).
+        "--level0" | "--level0=restricted" => runtime.level0 = true,
+        flag if flag.starts_with("--level0=") => {
+            return Err(format!(
+                "`{flag}` is not built: restricted Level 0 is the only form (`--level0`, \
+                 `--level0=restricted`; ADR-022 A.1)"
+            ));
+        }
         _ => return Ok(false),
     }
     Ok(true)
@@ -477,6 +501,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     match command.as_str() {
         "help" => Ok(Command::Help(rest.first().map(|s| s.to_string()))),
         "version" => Ok(Command::Version),
+        // ADR-022 A.1, I (slice M8.0): `build` takes no `--level0` — the boot phase never
+        // speculates —, given before the command as after it (`parse_build` refuses it there).
+        "build" if runtime.level0 => Err(
+            "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
+                .to_string(),
+        ),
         "build" => parse_build(&rest),
         "run" => parse_run(&rest, runtime),
         "test" => parse_test(&rest, runtime),
@@ -1451,6 +1481,64 @@ mod tests {
             "--speculation-window needs a value"
         );
         assert!(USAGE.contains("--speculation-window"));
+    }
+
+    #[test]
+    fn the_level0_switch_is_parsed_for_run_test_serve_and_verify_and_refused_by_build() {
+        // ADR-022 A.1 (slice M8.0): `--level0` and `--level0=restricted`, off by default, for the
+        // global position and every command that runs Smalltalk; any other value is not built,
+        // `--level-0` stays unknown, and `build` refuses it before the command as after it.
+        assert!(!RuntimeOptions::default().level0);
+        for flag in ["--level0", "--level0=restricted"] {
+            for command in ["run", "test", "serve"] {
+                let runtime = match parse(&args(&[command, flag])).unwrap() {
+                    Command::Run(r) => r.runtime,
+                    Command::Test(t) => t.runtime,
+                    Command::Serve(s) => s.runtime,
+                    other => panic!("{other:?}"),
+                };
+                assert!(runtime.level0, "{command} {flag}");
+            }
+            let before = parse(&args(&[flag, "run", "--eval", "3"])).unwrap();
+            assert!(
+                matches!(before, Command::Run(r) if r.runtime.level0),
+                "{flag} global"
+            );
+            let verify = parse(&args(&[
+                "verify",
+                "corpus",
+                "k.mtimage",
+                "--fixpoint",
+                flag,
+            ]));
+            assert!(
+                matches!(&verify, Ok(Command::Verify { fixpoint: Some(f), .. }) if f.runtime.level0),
+                "{verify:?}"
+            );
+            assert_eq!(
+                parse(&args(&[flag, "build", "corpus", "-o", "k.mtimage"])).unwrap_err(),
+                "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
+            );
+        }
+        assert!(!matches!(parse(&args(&["run"])), Ok(Command::Run(r)) if r.runtime.level0));
+        for bad in ["broad", "", "restricted,broad", "Restricted"] {
+            let flag = format!("--level0={bad}");
+            let message = parse(&args(&["run", &flag])).unwrap_err();
+            assert!(message.contains("is not built"), "{message}");
+            assert!(message.contains(&format!("`{flag}`")), "{message}");
+        }
+        assert_eq!(
+            parse(&args(&["run", "--level-0"])).unwrap_err(),
+            "unknown run option `--level-0`"
+        );
+        assert_eq!(
+            parse(&args(&["build", "corpus", "-o", "k.mtimage", "--level0"])).unwrap_err(),
+            "unknown build option `--level0`"
+        );
+        for text in [USAGE, RUN_USAGE, TEST_USAGE, SERVE_USAGE, VERIFY_USAGE] {
+            assert!(text.contains("--level0"), "{text}");
+        }
+        assert!(!BUILD_USAGE.contains("--level0"));
     }
 
     #[test]

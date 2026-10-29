@@ -54,7 +54,7 @@ layout. Every tool answers `--help`.
 | Command | Purpose |
 |---|---|
 | `python3 tools/spec_matrix.py` | Extract the bullets from `spec/` and merge them into the matrix, preserving `stage`, `tests`, `status`, `notes`; regenerate `docs/coverage.md` |
-| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent, the coverage page is stale, or the staged-conformance statement below disagrees with the matrix (ADR-021 A.2: its list of the rows of stages 7 to 9 names exactly the rows of stage 7 or higher, none of them `passing`; its list of the withdrawn rows exactly the `withdrawn` rows; its own rows `R-21.1-01..08` exist and are named) (gate in `scripts/check.sh`) |
+| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent, the coverage page is stale, or the staged-conformance statement below disagrees with the matrix (ADR-021 A.2, as ADR-022 A.3 amends it in slice M8.0: its list of the rows of stage 7 names exactly the stage-7 rows, each `missing`, `planned` or `passing` behind the flag; its list of the rows of stages 8 and 9 exactly the rows of stage 8 or higher, none of them `passing`; its list of the withdrawn rows exactly the `withdrawn` rows; its own rows `R-21.1-01..08` exist and are named) (gate in `scripts/check.sh`) |
 | `python3 tools/conformance_sync.py` | Print the mapping requirement ID → test selectors found in `corpus/` |
 | `python3 tools/conformance_sync.py --sync` | Write those selectors into the `tests` fields, flip `missing → planned` (and `planned → missing` when a row's tests all disappeared), regenerate `docs/coverage.md` |
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
@@ -2614,7 +2614,7 @@ requires them; the rows name their cargo tests in their notes.
 
 | Left out of 0.1 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
-| Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14 | no entry point exists: no CLI option (`manytalk run --level0` is a usage error, exit status 2, as is `--level0` on `test`, `serve` or as a global option), no primitive, no class (none of Level 0's classes is a global, `RuntimeDiagnostics` has no selector for it); `StagedConformance current levelZero` answers `#disabled`; the stage-7 and stage-8 rows stay `missing` in the matrix | `R-21.1-01`: `StagedConformanceTest` (the record, no entry point) and `statement.rs` (the usage errors, the record's version against `manytalk --version`) | M8 (stage 7), M9 (stage 8) |
+| Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14 | off by default; one entry point, the session flag `--level0` (`--level0=restricted`; ADR-022 A.1, declared by slice M8.0 for M8's restricted form, under which nothing speculates yet), accepted by `run`, `test`, `serve` and `verify`, while any other value of it (`broad`) and `build --level0` are usage errors (exit status 2); no class, no application primitive (none of Level 0's classes is a global; `RuntimeDiagnostics` reads the session's mode and counts, `levelZeroMode` and `levelZero`, diagnostics); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with it; the stage-7 rows are restricted Level 0's (listed below), the stage-8 rows stay `missing` in the matrix. WS-D8.1 rewrites this row for the statement of 0.2 (ADR-022 A.3) | `R-21.1-01`: `StagedConformanceTest` (the record, the namespace's readers) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`) | M8 (stage 7), M9 (stage 8) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility 0.1 does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
 | Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
@@ -2653,20 +2653,30 @@ persistedImages. parcels. debugger. platforms }` — `'0.1.0'`, `#(1 2 3 4 5 6)`
 `#(#'macos-arm64')` —, bound in the class-side `initialize` at boot and sealed with it), so that a
 program — and `StagedConformanceTest` — can ask the image what it is. Its facts are stated, not
 computed: no primitive answers the binary's version in the image, so `statement.rs` checks the
-record against `manytalk --version`. `tools/spec_matrix.py --check` (in `scripts/check.sh`)
-compares the two lists below with the matrix: the first names exactly the identifiers of every row
-of stage 7 or higher and none of them is `passing`, the second exactly the `withdrawn` rows, and
-every row `R-21.1-01` to `R-21.1-08` is in the matrix and named here — so a row moving in or out of
-the statement fails `scripts/check.sh` (`tools/tests/test_spec_matrix.py`).
+record against `manytalk --version`; its one fact of the session, the Level 0 mode, is read at
+`StagedConformance current` from `RuntimeDiagnostics levelZeroMode` (ADR-022 A.3, slice M8.0).
+`tools/spec_matrix.py --check` (in `scripts/check.sh`) compares the three lists below with the
+matrix: the first names exactly the identifiers of every row of stage 7, each `missing`, `planned`
+or `passing`, the second exactly those of every row of stage 8 or higher and none of them is
+`passing`, the third exactly the `withdrawn` rows, and every row `R-21.1-01` to `R-21.1-08` is in
+the matrix and named here — so a row moving in or out of the statement fails `scripts/check.sh`
+(`tools/tests/test_spec_matrix.py`).
 
-### The rows of stages 7 to 9
+### The rows of stage 7, passing behind the flag
 
-Eleven rows keep their stage and the status `missing` (ADR-021 A.3): nothing is re-staged,
-withdrawn or marked by hand, and `conformance_results.py --stage 6` is the gate.
+The two rows of restricted Level 0 (stage 7), which run behind the session flag `--level0` (ADR-022
+A.3, K.2; slice M8.0 splits them from the later rows): `missing` until WS-D8.1's test skeletons make
+them `planned`, `passing` once the stage-7 gate ingests their runs under the flag, both executors.
 
 - `F-34.3-191` (stage 7) — identity hash observed inside a speculative attempt, then validated at
   acceptance
 - `F-34.3-192` (stage 7) — borrow revocation racing an in-flight speculative access
+
+### The rows of stages 8 and 9
+
+Nine rows keep their stage and the status `missing` (ADR-021 A.3): nothing is re-staged, withdrawn
+or marked by hand, and `conformance_results.py --stage 6` is the gate.
+
 - `F-34.3-127` (stage 8) — whole-candidate validation followed by interference before suffix
   publication
 - `F-34.3-128` (stage 8) — recovery preserving an already published ordinary prefix

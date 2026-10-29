@@ -5,7 +5,7 @@
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
 (docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
-ADR-019 Q, stage 6's from ADR-020 R). This tool
+ADR-019 Q, stage 6's from ADR-020 R, stage 7's from ADR-022 K). This tool
 checks that the two files agree and that every entry is well formed against the stage's
 vocabulary (``STAGES``)::
 
@@ -23,16 +23,24 @@ linked by hand beside its corpus tests: X-27.6.10-05's proof that a nested retur
 nothing, ADR-018 M.1) — every declared companion listed in the matrix, every listed one
 declared. A stage that names runtime-internal checkpoints (stage 3: the actor
 checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I; stage 5:
-those of ADR-019 P; stage 6: those of ADR-020 P with the earlier ones its interleavings bind)
-accepts only those in ``checkpoints``. A stage's vocabulary may also name boolean flags an entry
-carries when true (``flags``; stage 6: ``m6b``, ADR-020 J.5's nine rows that need a member executed
-before its predecessor's establishment, which round 2 makes pass); any other value is malformed.
+those of ADR-019 P; stage 6: those of ADR-020 P with the earlier ones its interleavings bind;
+stage 7: those of ADR-022 N.2 with the earlier ones its interleavings bind) accepts only those in
+``checkpoints``. A stage's vocabulary may also name boolean flags an entry carries when true
+(``flags``; stage 6: ``m6b``, ADR-020 J.5's nine rows that need a member executed before its
+predecessor's establishment, which round 2 makes pass; stage 7: ``level0``, a row that runs only
+under the session flag, and ``deterministic``, an interleaving leg that needs ``--reference
+--level0``, ADR-022 K.1); any other value is malformed. A stage's ``forms`` are the four of
+``FORMS`` unless its vocabulary says otherwise (stage 7: ``sunit``, ``interleaving``,
+``rust-harness`` and ``differential``, a test that runs its workload with and without Level 0 and
+compares, ADR-022 F.2).
 The stage-4 plan was committed empty by slice M4.0 (ADR-018 N); WS-D4 planned every row in round
 1, with the test skeletons of the conformance packages. The stage-5 plan was committed empty by
 slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill in M5's round 1; the stage-6 plan by slice M6.0
 (ADR-020 A.7, R.5), and WS-D6 planned its 51 rows in M6's round 1, with every row's test written
 to skip until the slices of ADR-020 S it names had merged — all of them run since WS-F4.2, and
-WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open".
+WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open". The stage-7 plan was
+committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3), for WS-D8.1 to fill in M8's round 1 with
+the two rows' skeletons.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -67,7 +75,8 @@ OPTIONAL = ("orders", "checkpoints", "injection", "companions", "ambiguity")
 @dataclass(frozen=True)
 class Vocabulary:
     """What a stage's plan entries may name: ``flags`` are the stage's boolean fields, present
-    only when true (stage 6's ``m6b``)."""
+    only when true (stage 6's ``m6b``, stage 7's ``level0`` and ``deterministic``); ``forms`` the
+    test forms its rows may take (``FORMS`` unless the stage says otherwise)."""
 
     stage: int
     facilities: tuple[str, ...]
@@ -75,6 +84,7 @@ class Vocabulary:
     streams: tuple[str, ...]
     checkpoints: tuple[str, ...] = ()
     flags: tuple[str, ...] = ()
+    forms: tuple[str, ...] = FORMS
 
 
 STAGES: dict[int, Vocabulary] = {
@@ -186,6 +196,30 @@ STAGES: dict[int, Vocabulary] = {
         ),
         flags=("m6b",),
     ),
+    # ADR-022 K.1, K.2 (slice M8.0): the restricted Level 0 rows of M8 (stage 7), the work streams
+    # of its rounds (L.2), the runtime-internal checkpoints of N.2 with the earlier ones its
+    # interleavings bind (a child's acceptance, a lease's grant and return, a transaction's entry,
+    # a join's park, an outcome's await, a shared write's acceptance), the flags `level0` (the
+    # row runs only under the session flag) and `deterministic` (an interleaving leg that needs
+    # `--reference --level0`), and the form `differential` beside three of the four (F.2). The plan
+    # is committed empty; WS-D8.1 plans the two rows with their skeletons in M8's round 1.
+    7: Vocabulary(
+        stage=7,
+        facilities=(
+            "speculative-attempts", "deferred-references", "level0-barriers", "level0-oracle",
+            "level0-progress", "level0-hashes", "level0-statement",
+        ),
+        packages=("Conformance-LevelZero", "Conformance-Statement", RUST_PACKAGE),
+        streams=("WS-L", "WS-D8", "WS-P2"),
+        checkpoints=(
+            "level0Issued", "level0Started", "level0Completed", "level0Resolving",
+            "level0Accepted", "level0Dropped", "level0Rewound", "childAccepted", "leaseGranted",
+            "leaseReturned", "atomicEntered", "scopeJoinParked", "awaitOutcomeParked",
+            "sharedWriteBeforeAcceptance",
+        ),
+        flags=("level0", "deterministic"),
+        forms=("sunit", "interleaving", "rust-harness", "differential"),
+    ),
 }
 
 
@@ -227,8 +261,8 @@ def check_row(row: dict, vocab: Vocabulary) -> list[str]:
     if row["facility"] not in vocab.facilities:
         problems.append(f"{rid}: facility {row['facility']!r} is not one of {', '.join(vocab.facilities)}")
     form, package = row["form"], row["package"]
-    if form not in FORMS:
-        problems.append(f"{rid}: form {form!r} is not one of {', '.join(FORMS)}")
+    if form not in vocab.forms:
+        problems.append(f"{rid}: form {form!r} is not one of {', '.join(vocab.forms)}")
     if package not in vocab.packages:
         problems.append(f"{rid}: package {package!r} is not one of {', '.join(vocab.packages)}")
     if form == "rust-harness" and package != RUST_PACKAGE:

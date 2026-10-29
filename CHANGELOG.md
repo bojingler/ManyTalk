@@ -24,6 +24,16 @@ from 0.1.0 on.
   as tabled; the stream letter `WS-L`; the leftover-turn check a report; runtime guards with a
   static candidacy summary, stack-only deferred references, borrowed storage out, no speculation
   inside transactions.
+- Slice M8.0, the vocabulary of M8, nothing of which speculates: the session flag `--level0`
+  (`--level0=restricted`; any other value, and `--level0` given to `build`, a usage error) for
+  `run`, `test`, `serve` and `verify`, read into the session — `RuntimeDiagnostics levelZeroMode`
+  answers `#restricted` under it and `#disabled` without, `RuntimeDiagnostics levelZero` the record
+  of the session's counts (all 0 until restricted Level 0 is built), `StagedConformance current`
+  the session's mode —; the interpreter's skeleton `Level0` and `Speculative` modes and `run_for`'s
+  dispatch over them; the attempt table, the shell's process kind and the scheduler's helper entry,
+  called by nothing; the deferred reference's encoding and the static candidacy summary; the stage-7
+  vocabulary with an empty plan, and the staged-conformance statement's stage-7 rows listed apart
+  from the later ones. With the flag off nothing changes.
 
 ## [0.1.0] - 2026-10-28
 

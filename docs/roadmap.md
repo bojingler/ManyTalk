@@ -1839,7 +1839,11 @@ WS-B8, WS-D8, WS-E9, WS-P2 and WS-H2 in two rounds, and an integrator's round 3 
 go/no-go), the release as 0.2.0 if the flag is kept and 0.1.1 otherwise (M); size L. Merged
 Proposed on 2026-10-29 (f5e4d39) after an independent review (eight findings, all accepted) and
 its re-check; the owner decided its twelve questions the same day, every one as proposed (D40).
-Next: slice M8.0, then round 1.
+Slice M8.0 (2026-10-29) built the vocabulary, nothing of which speculates: `--level0` parsed and
+read (`RuntimeDiagnostics levelZeroMode` answers `#restricted` under it), the skeleton modes and
+`run_for`'s dispatch, the attempt table and the helper entry's functions called by nothing, the
+deferred oop's encoding, the candidacy summary, the stage-7 vocabulary with an empty plan and the
+statement's split lists (ADR-022 "Implementation notes (M8.0)"). Next: round 1.
 
 ### After the first outcome
 

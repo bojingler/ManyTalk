@@ -2671,7 +2671,7 @@ source = "spec/foundation_specification.md:6797"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testLevelZeroHasNoEntryPoint", "Conformance-Statement.StagedConformanceTest>>testTheImageCarriesTheStatement"]
 status = "passing"
-notes = "ADR-021 A.2 (slice D7.1): the staged-conformance statement's row. The command line's leg — manytalk run --level0 is a usage error, exit status 2, as are --level0 on test and serve and as a global option — is crates/manytalk/tests/statement.rs::level0_replay_and_record_have_no_option; the record's version is checked against manytalk --version by statement.rs::the_image_carries_the_statement_the_binary_prints (no primitive answers the version in the image, so the record states it)."
+notes = "ADR-021 A.2 (slice D7.1): the staged-conformance statement's row. Since slice M8.0 (ADR-022 A.1, A.3) the command line's leg is crates/manytalk/tests/statement.rs::level0_is_one_session_flag_off_by_default — --level0 the one entry point, off by default; --level0=broad, --level-0 and build --level0 usage errors, exit status 2; help run, test and serve naming it — and statement.rs::the_image_carries_the_statement_the_binary_prints checks the record's version against manytalk --version (no primitive answers the version in the image, so the record states it) and the session's mode under both executors (#disabled without the flag, #restricted with it); WS-D8.1 rewrites the row's tests for the statement of 0.2."
 
 [[requirement]]
 id = "R-21.1-02"
@@ -2681,7 +2681,7 @@ source = "spec/foundation_specification.md:8022"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testReplayIsAbsent"]
 status = "passing"
-notes = "ADR-021 A.2 (slice D7.1): the statement's row. The command line's leg — manytalk run --replay and --record are usage errors, exit status 2 — is crates/manytalk/tests/statement.rs::level0_replay_and_record_have_no_option."
+notes = "ADR-021 A.2 (slice D7.1): the statement's row. The command line's leg — manytalk run --replay and --record are usage errors, exit status 2 — is crates/manytalk/tests/statement.rs::replay_and_record_have_no_option (split from the Level 0 leg by slice M8.0)."
 
 [[requirement]]
 id = "R-21.1-03"

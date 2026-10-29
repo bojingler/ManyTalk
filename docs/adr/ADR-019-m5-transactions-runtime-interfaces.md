@@ -4212,3 +4212,17 @@ inlining question by E.4 (c)'s rule — `#[inline]` on the heap accessors a shar
 crates for recovers 109 % of a thin-LTO build's gain on `tm_costs`' shared-read rows, so it is
 built (`mt-heap`'s `SharedHeap` field reads and `Space::shape_at`, `mt-core`'s header helpers) and
 the release profile, written out in `Cargo.toml`, keeps `lto = false` (Evidence, "Inlining").
+
+## Amendment (ADR-022: `AttemptKind`, two more modes, `L0Class`, N.2's checkpoints, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: `Attempt` gains `kind: AttemptKind { Transaction,
+Level0 }`; the `Mode` trait gains two implementations; `TxClass` is unchanged, with `L0Class::of`
+beside it; no Level 0 attempt exists inside a transaction (C.9); the checkpoints of P gain N.2's
+seven.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* `AttemptKind` (every
+constructor `Transaction`); `transactions::Level0` and `transactions::Speculative`, skeletons with
+`Plain`'s access, `IN_ATTEMPT` false and true; `L0Class` with `PrimitiveEntry::fun_speculative`
+(`None` on every row); N.2's seven names in `mt_interp::level0::CHECKPOINTS` and in
+`tools/stage_plan.py`'s stage-7 vocabulary, arrived at by nothing.
