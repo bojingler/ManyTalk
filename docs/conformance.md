@@ -245,14 +245,25 @@ scripts/check.sh                                    # all gates, including spec_
 
 ## Reference mode
 
-`manytalk --reference` runs the same binary with: Level 0 off, no check elision, and a single-worker
-deterministic seedable scheduler with named checkpoints (`Checkpoint reach: #beforeClaim`). Race
-requirements are written as scripted interleavings against those checkpoints. The parallel scheduler
-then runs the suite as an N-seed soak; both modes must agree. Both run the same transactional memory
-(ADR-019 E.1, decided 2026-10-20 as roadmap D32): the reference executor runs it deterministically,
-its conflicts arising from seeded preemption inside attempts and from scripts, instead of the global
-mutex the first plan named. From stage 7 reference mode is the differential oracle for Level 0
-(§21.4).
+`manytalk --reference` runs the same binary with: Level 0 off (unless `--level0` is given, below),
+no check elision, and a single-worker deterministic seedable scheduler with named checkpoints
+(`Checkpoint reach: #beforeClaim`). Race requirements are written as scripted interleavings against
+those checkpoints. The parallel scheduler then runs the suite as an N-seed soak; both modes must
+agree. Both run the same transactional memory (ADR-019 E.1, decided 2026-10-20 as roadmap D32): the
+reference executor runs it deterministically, its conflicts arising from seeded preemption inside
+attempts and from scripts, instead of the global mutex the first plan named. From stage 7 reference
+mode without `--level0` is the differential oracle for Level 0 (§21.4), §34.2's reference executor
+with Level 0 disabled.
+
+`--reference --level0` is restricted Level 0's **deterministic form** (ADR-022 A.2, F.4; the owner's
+decision D40, question 2): a test form, never the oracle. Its one worker runs each speculative
+attempt as one more scheduler entry, which the seed interleaves with the continuation and a script
+orders through the runtime-internal checkpoints `#level0Issued` to `#level0Rewound` (ADR-022 N.2),
+so that a stage-7 row replays from its seed and runs under both executors, as a `passing` row must
+(`--require-mode reference,parallel`); its outcomes are compared with the oracle's, never taken for
+them (F.2). `--reference` without the flag stays the
+oracle. In progress: the attempts arrive with slice WS-L1.1, the holds on a helper's checkpoints
+with WS-L1.2 and the differential check with WS-D8.2 (ADR-022 L).
 
 Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
 fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and

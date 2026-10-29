@@ -37,6 +37,16 @@ from 0.1.0 on.
 - `docs/history.md`, the owner's background and technical overview of the project, which the
   README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
   allow-list loses its one entry.
+- Slice WS-H2.1, M8's documents in round 1 (ADR-022 L.2, L.4), written as ADR-022 fixes M8 with
+  every part not yet built marked in progress: the development guide's work-stream table with M8's
+  streams and their files, `--level0` in the `test`, `serve` and `verify --fixpoint` rows and a
+  debugging note on telling a flagged run (`RuntimeDiagnostics levelZeroMode` and `levelZero`,
+  §21.6); the architecture's section 7 rewritten for restricted Level 0 behind the flag, beside a
+  paragraph on the four attempt modes; the glossary's Level 0 terms — guard, candidacy summary,
+  resolution, rewind, shell, slot and token, the deterministic form, the differential oracle, the
+  committed projection — beside the closed children's; `docs/conformance.md`'s reference mode
+  naming `--reference --level0` the deterministic test form, never the oracle (D40, question 2);
+  and the documents' plan for round 2 and the release in ADR-022's notes.
 - Slice WS-D8.1, the conformance side of M8's round 1: the staged-conformance statement's Level 0
   row for restricted Level 0 — off by default; one entry point, the session flag `--level0`; no
   class, no application primitive —, its row `R-21.1-01` reading "Level 0 off by default, behind
