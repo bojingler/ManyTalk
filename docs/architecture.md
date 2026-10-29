@@ -1551,8 +1551,9 @@ process inside a transaction in `InAttempt`, any other process of a flagged sess
 the rest in `Plain`, whose code is the release's but for the barrier's `GUARDED` test, a constant
 false. Under the reference executor the flag gives the **deterministic form**, each attempt one
 more entry the seed interleaves: a test form, never the oracle, which stays `--reference` without
-the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"). M8.0's two new modes
-are skeletons with `Plain`'s access; WS-L1.1 fills them (*in progress*).
+the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1 and WS-L1.2,
+*in progress*). M8.0's two new modes are skeletons with `Plain`'s access; WS-L1.1 fills them
+(*in progress*).
 
 **The candidate send** (B, C.1; slice WS-L1.1, *in progress*). Soundness rests on guards, never on
 an analysis: the static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored
@@ -1613,7 +1614,8 @@ deferred reference, diagnostics, a turn's end, `objectId` — resolves first, th
 only the `Level0` mode instantiates. Reads are not barriers: every drop rewinds the prefix that made
 them before anything incorporated their values (§23.7.4).
 
-**Scheduling, progress, collection** (H, C.9, D.7, I). A helper entry is ordinary runnable work on
+**Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1, *in progress*). A helper
+entry is ordinary runnable work on
 the idle workers the closed children's drivers draw on too (whose supply WS-A12.1 changes, *in
 progress*). The **predictor** suppresses a method after its first drop or four observations
 without overlap (§26.3; slice WS-L1.2, *in progress*): fallback is inline execution, never
