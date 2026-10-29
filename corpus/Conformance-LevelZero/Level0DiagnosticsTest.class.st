@@ -31,7 +31,6 @@ Level0DiagnosticsTest >> testTheRecordCountsAnAcceptedAttempt [
 	each a non-negative Integer; the drops by cause sum to the drops, accepted and dropped attempts
 	are attempts, attempts are candidates — and a pure send accepted: candidates, attempts and
 	accepted grew."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.

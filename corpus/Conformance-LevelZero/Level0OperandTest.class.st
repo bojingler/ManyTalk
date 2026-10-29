@@ -192,7 +192,6 @@ Level0OperandTest >> resolvedAnswerOf: aSelector as: aRole [
 Level0OperandTest >> testAReceiverIsResolvedBeforeTheSend [
 	"§25.2 'receivers' (ADR-022 D.3): a send to a deferred reference observes it — a send to one is
 	never a dispatch — so sum negated answers -5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: -5050 equals: (self resolvedAnswerOf: #receiverAs: as: 'operand01')
 ]
 
@@ -200,7 +199,6 @@ Level0OperandTest >> testAReceiverIsResolvedBeforeTheSend [
 Level0OperandTest >> testAnArgumentIsResolvedBeforeTheSend [
 	"§25.2 'arguments' (ADR-022 D.3, C.1 item 2: a deferred operand is observed first): 1 max: sum
 	answers 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5050 equals: (self resolvedAnswerOf: #argumentAs: as: 'operand02')
 ]
 
@@ -208,7 +206,6 @@ Level0OperandTest >> testAnArgumentIsResolvedBeforeTheSend [
 Level0OperandTest >> testAPrimitiveOperandIsResolvedBeforeThePrimitive [
 	"§25.2 'primitive operands' (ADR-022 D.3: a special selector's fast path refuses a deferred
 	operand, its slow path resolves): 1 + sum answers 5051."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5051 equals: (self resolvedAnswerOf: #primitiveOperandAs: as: 'operand03')
 ]
 
@@ -216,7 +213,6 @@ Level0OperandTest >> testAPrimitiveOperandIsResolvedBeforeThePrimitive [
 Level0OperandTest >> testAnIdentityComparisonIsResolvedFirst [
 	"§25.2 'identity comparisons' (ADR-022 D.3): sum == 5050 compares the value, not the deferred
 	word, and answers true."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: (self resolvedAnswerOf: #identityAs: as: 'operand04')
 ]
 
@@ -225,7 +221,6 @@ Level0OperandTest >> testAnIdentityHashIsTheResultsOwn [
 	"§25.2, §2.2 (ADR-022 D.3, D.4): the identityHash of a deferred identity result is its object's
 	— the hash observed before the region's end equals the object's afterwards, and the object is
 	the attempt's result, forwarded, never a replacement."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: (self resolvedAnswerOf: #identityHashAs: as: 'operand05')
 ]
 
@@ -233,7 +228,6 @@ Level0OperandTest >> testAnIdentityHashIsTheResultsOwn [
 Level0OperandTest >> testAStoreIntoAnInstanceVariableIsResolvedFirst [
 	"ADR-022 D.2, D.3, E.1 row 10: no deferred reference reaches a heap slot; the store resolves
 	the value first, and the field holds 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: (self resolvedAnswerOf: #storeAs: as: 'operand06')
 ]
 
@@ -241,7 +235,6 @@ Level0OperandTest >> testAStoreIntoAnInstanceVariableIsResolvedFirst [
 Level0OperandTest >> testAnOuterTemporaryStoreIsResolvedFirst [
 	"ADR-022 D.2, D.3, E.1 row 10: a block frame's store of a deferred result into an outer var
 	cell resolves first; the cell holds 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5050 equals: (self resolvedAnswerOf: #outerTemporaryStoreAs: as: 'operand07')
 ]
 
@@ -249,7 +242,6 @@ Level0OperandTest >> testAnOuterTemporaryStoreIsResolvedFirst [
 Level0OperandTest >> testABlockCaptureIsResolvedBeforeTheBlockExists [
 	"§25.2, ADR-022 D.3, E.1 row 11: a block whose copied values include a deferred reference
 	resolves them before it exists (a block may be stored or escape); the block answers 5051."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5051 equals: (self resolvedAnswerOf: #blockCaptureAs: as: 'operand08')
 ]
 
@@ -257,7 +249,6 @@ Level0OperandTest >> testABlockCaptureIsResolvedBeforeTheBlockExists [
 Level0OperandTest >> testAReturnIsResolvedFirst [
 	"ADR-022 D.5: the issuing frame's return resolves its live attempts first, so a deferred
 	reference never outlives its frame; the caller receives 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5050 equals: (self resolvedAnswerOf: #returnAs: as: 'operand09')
 ]
 
@@ -265,7 +256,6 @@ Level0OperandTest >> testAReturnIsResolvedFirst [
 Level0OperandTest >> testANonLocalReturnIsResolvedFirst [
 	"ADR-022 D.3, D.5: a non-local return out of the issuing frame resolves first; the method
 	answers 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5050 equals: (self resolvedAnswerOf: #nonLocalReturnAs: as: 'operand10')
 ]
 
@@ -273,14 +263,12 @@ Level0OperandTest >> testANonLocalReturnIsResolvedFirst [
 Level0OperandTest >> testThisContextHoldsNoDeferredReference [
 	"§25.2 'reflection', §28.1 (ADR-022 D.3, E.1 row 8): thisContext is a barrier; the
 	materialised context's temporary holds 5050."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: 5050 equals: (self resolvedAnswerOf: #thisContextAs: as: 'operand11')
 ]
 
 { #category : #tests }
 Level0OperandTest >> testPrintOnPrintsTheResolvedValue [
 	"§25.2 'reflection' (ADR-022 D.3): printOn: of a deferred result prints the value, '5050'."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: '5050' equals: (self resolvedAnswerOf: #printOnAs: as: 'operand12')
 ]
 
@@ -288,6 +276,5 @@ Level0OperandTest >> testPrintOnPrintsTheResolvedValue [
 Level0OperandTest >> testAConditionalJumpIsResolvedFirst [
 	"ADR-022 D.3: a conditional jump on a deferred Boolean observes it — the exec arm tests the
 	tag beside its true and false tests — and takes the branch the value chooses, #even."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self assert: #even equals: (self resolvedAnswerOf: #conditionalJumpAs: as: 'operand13')
 ]
