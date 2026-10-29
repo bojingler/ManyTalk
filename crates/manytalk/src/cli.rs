@@ -132,8 +132,9 @@ With a corpus directory: the packages in load order with their temporaries polic
 
 Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the
 segments, the counts of classes, methods, symbols, globals, objects and descriptors, the
-value-domain state, which well-known classes the image has, and how many of the primitives its
-methods declare this binary implements.
+value-domain state, which well-known classes the image has, how many of the primitives its
+methods declare this binary implements, and how many of its methods restricted Level 0's static
+candidacy summary lets speculate by their bytecode (`speculable methods: N of M`, ADR-022 B.4).
 ";
 
 /// Help of `manytalk verify`.
@@ -890,6 +891,12 @@ fn inspect(image: &Path) -> ExitCode {
                 let names: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
                 outln!("  not implemented: {}", names.join(" "));
             }
+            // ADR-022 B.4 (slice WS-B8.1): the static candidacy summary over every method.
+            outln!(
+                "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+                report.speculable_methods,
+                report.census_methods
+            );
             if !meta_is_compatible(&report.header.meta) {
                 outln!(
                     "note: this build expects bytecode version {} and layout version {}",
