@@ -689,8 +689,9 @@ def value_view() -> dict:
 
 
 def identity_view() -> dict:
-    """An Inspector view for the OrderedCollection of 3 and 4."""
-    owner = {"domain": "process", "pid": 9, "actor": None, "referenceFree": False}
+    """An Inspector view for the OrderedCollection of 3 and 4, which the session's evaluator actor
+    owns (its turns run the evaluations; slice WS-E9.0)."""
+    owner = {"domain": "actor", "pid": None, "actor": 77, "referenceFree": False}
     return {
         "state": "shown", "kindBadge": "identity object",
         "object": {"ref": 2, "className": "OrderedCollection", "printString": "an OrderedCollection(3 4)",
@@ -735,7 +736,7 @@ class InspectAssessmentTest(unittest.TestCase):
             (bc.assess_value_view, value_view, "no_id_unasked", lambda v: v.update(idLine="Object ID: 12")),
             (bc.assess_identity_view, identity_view, "class", lambda v: v["object"].update(descriptor={})),
             (bc.assess_identity_view, identity_view, "fields", lambda v: v["fieldRows"][0].update(button=False)),
-            (bc.assess_identity_view, identity_view, "owner", lambda v: v["owner"].update(domain="actor")),
+            (bc.assess_identity_view, identity_view, "owner", lambda v: v["owner"].update(domain="process", pid=9, actor=None)),
             (bc.assess_not_readable_view, not_readable_view, "refusal", lambda v: v["refusal"].update(reason="AccessSuspended")),
             (bc.assess_not_readable_view, not_readable_view, "nothing_shown", lambda v: v.update(summary={"className": "Array"})),
             (bc.assess_not_readable_view, not_readable_view, "nothing_shown", lambda v: v["buttons"].update({"Observe ID": True})),

@@ -1854,13 +1854,25 @@ sessions in the browser.
 Slice WS-H2.1 (2026-10-29) wrote M8's documents ahead of the code — the development guide's stream
 table, the architecture's section 7, the glossary's Level 0 terms, the reference mode's
 deterministic form, each part marked in progress until its slice merges — and the documents' plan
-for round 2 and the release (ADR-022 "Implementation notes of slice H2.1"). ADR-023 (Proposed,
-2026-10-29), written in a design round during round 1 by the owner's decision D44, designs weak
-references in two steps: W1, the corpus concept — `WeakArray`, `WeakIdentitySet`, `Ephemeron` and
-`WeakIdentityKeyDictionary`, their contracts final while every entry is still held strongly —,
-opening round 2 as slice WS-W1.1; and W2, the runtime that makes it weak — the collector's weak
-policy, ephemerons at runtime layout version 10, the weak symbol table and the reclamation of
-unreachable idle actors —, as slices WS-W2.1 and WS-W2.2 in round 2, before the release gate.
+for round 2 and the release (ADR-022 "Implementation notes of slice H2.1").
+Slice WS-D8.1 (2026-10-29) changed the statement's Level 0 row (off by default, one entry point,
+the session flag) with `R-21.1-01`'s text and tests, planned both stage-7 rows with 43 skeleton
+tests in `Conformance-LevelZero`, gave the soak's lines each test's wall time, a per-test budget
+and a report of leftover turns, and put D39's machine rule in `baseline_check.py` (ADR-022
+"Implementation notes of slice D8.1"). Slice WS-E9.0
+(2026-10-29) built the durable sessions: a session id the tab keeps reattaches a reload to its
+session, two processes per session — a front process serving the socket and every tool, an
+evaluator actor running the evaluations and holding the inspector's objects —, a detached session
+living a minute and while its evaluation runs, a newer tab taking the session over, the workspace
+busy with a busy cursor during an evaluation, which the Processes view cancels, and the workspace's
+text and the browser's selection kept (ADR-022 "Implementation notes of slice E9.0").
+ADR-023 (Proposed, 2026-10-29), written in a design round during round 1 by the owner's decision
+D44, designs weak references in two steps: W1, the corpus concept — `WeakArray`, `WeakIdentitySet`,
+`Ephemeron` and `WeakIdentityKeyDictionary`, their contracts final while every entry is still held
+strongly —, opening round 2 as slice WS-W1.1; and W2, the runtime that makes it weak — the
+collector's weak policy, ephemerons at runtime layout version 10, the weak symbol table and the
+reclamation of unreachable idle actors —, as slices WS-W2.1 and WS-W2.2 in round 2, before the
+release gate.
 
 ### After the first outcome
 

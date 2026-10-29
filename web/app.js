@@ -11,6 +11,24 @@
 // from this tab's sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
 //
+// Durable sessions (the owner's decision D42, slice WS-E9.0). The server gives every new session
+// an id (16 bytes of operating-system entropy, as the token): the first push on a connection,
+// `session.attached { session, number, resumed, evaluating, evaluator, graceMillis }`, carries it,
+// and this client keeps it in the tab's sessionStorage (`manytalk.session`) — never in the DOM,
+// never shown or logged — and presents it as the `session` query parameter beside the token when
+// it connects, so that a reload or a reconnection reattaches to the same session: its inspector's
+// objects, its kept regions, its transcript queue and an evaluation that is still running. A
+// missing or unknown id starts a new session (resumed false), whose id the client then stores.
+// One evaluation at a time per session: while one runs (`client.evaluating`, the event
+// 'client.evaluating') the workspace and the inspector are busy; an evaluation outlives a closed
+// socket (its request stays pending), and its outcome arrives after the reattach as the push
+// `eval.completed { result | error, purpose }`, which resolves the pending request or, after a
+// reload, reaches the workspace through the event of the same name. When a newer tab presents
+// the same id — Chrome's Duplicate tab copies sessionStorage — the server takes the session over:
+// this tab gets `session.takenOver`, enters the state 'takenOver' and does not reconnect by
+// itself; the notice offers to take the session back (reconnectHere) or to start a new one
+// (newSession).
+//
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
 // `mt-regions.js`, `mt-inspector.js`) import `client` from this module (`mt-workspace.js` also
 // `selectView`, to open the Inspector from Inspect it); this module imports none of them, so there
@@ -29,7 +47,14 @@
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
+// How long a connection may stay without session.attached before the client closes it and
+// reconnects (a socket the server could not hand to its session).
+const ATTACH_TIMEOUT_MS = 5_000;
+// How long a reattached client waits for eval.completed when the session says its evaluation has
+// ended: the push follows session.attached at once, unless the answer went to the closed socket.
+const COMPLETION_WAIT_MS = 1_500;
 const TOKEN_KEY = 'manytalk.sessionToken';
+const SESSION_KEY = 'manytalk.session';
 
 /**
  * An error reported by the server or by the connection itself: the tag and text of the protocol's
@@ -45,6 +70,13 @@ export class MtError extends Error {
     this.warnings = warnings;
     this.details = details;
   }
+}
+
+/** The MtError of a protocol error object. */
+function errorOf(error) {
+  const object = typeof error === 'object' && error !== null ? error : {};
+  const warnings = Array.isArray(object.warnings) ? object.warnings.map(String) : [];
+  return new MtError(String(object.tag ?? 'error'), String(object.text ?? ''), warnings, object);
 }
 
 /** A minimal event bus: `on` returns the matching unsubscribe function. */
@@ -84,11 +116,34 @@ export class EventBus {
   }
 }
 
+function rememberedSession() {
+  try {
+    return sessionStorage.getItem(SESSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberSession(id) {
+  try {
+    if (id) {
+      sessionStorage.setItem(SESSION_KEY, id);
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // Storage unavailable: the id lives in memory for this page only.
+  }
+}
+
 /**
  * The connection to the image. States: 'disconnected' (will reconnect), 'connecting',
- * 'connected', 'unauthorized' (no token, or the token was refused: waits for a new one).
- * Local events on `events`: 'client.state' with the new state. Server push events are emitted
- * under their own names ('transcript.output', ...).
+ * 'connected', 'unauthorized' (no token, or the token was refused: waits for a new one),
+ * 'takenOver' (a newer tab took this tab's session over: waits for reconnectHere or newSession).
+ * Local events on `events`: 'client.state' with the new state, 'client.evaluating' with whether
+ * an evaluation of the session runs, 'session.attached' with the session (its id left out).
+ * Server push events are emitted under their own names ('transcript.output', ...);
+ * 'eval.completed' only when no request of this page waits for it (a reloaded page).
  */
 export class MtClient {
   events = new EventBus();
@@ -101,9 +156,16 @@ export class MtClient {
   #pending = new Map();
   #retryMs = RECONNECT_MIN_MS;
   #retryTimer = 0;
+  #attachTimer = 0;
+  #completionTimer = 0;
+  #sessionId = '';
+  #session = null;
+  #evaluation = null;
+  #resumed = false;
 
   constructor(url) {
     this.#url = url;
+    this.#sessionId = rememberedSession();
   }
 
   get state() {
@@ -112,6 +174,19 @@ export class MtClient {
 
   get isConnected() {
     return this.#state === 'connected';
+  }
+
+  /**
+   * The session this tab is attached to, as the last session.attached described it — { number,
+   * resumed, evaluating, evaluator, graceMillis }, never its id —, or null before the first.
+   */
+  get session() {
+    return this.#session === null ? null : { ...this.#session };
+  }
+
+  /** Whether an evaluation of this tab's session runs: one this page asked for, or after a reload one an earlier page did. */
+  get evaluating() {
+    return this.#evaluation !== null || this.#resumed;
   }
 
   /** Connects with `token` (or, without an argument, with the token used before). */
@@ -123,10 +198,12 @@ export class MtClient {
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
     if (!this.#token) {
+      this.#giveUpEvaluation('unauthorized', 'not connected to the image');
       this.#setState('unauthorized');
       return;
     }
-    const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}`);
+    const session = this.#sessionId ? `&session=${encodeURIComponent(this.#sessionId)}` : '';
+    const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}${session}`);
     this.#socket = socket;
     this.#setState('connecting');
     socket.addEventListener('open', () => {
@@ -135,6 +212,12 @@ export class MtClient {
       }
       this.#authorized = true;
       this.#retryMs = RECONNECT_MIN_MS;
+      clearTimeout(this.#attachTimer);
+      this.#attachTimer = setTimeout(() => {
+        if (socket === this.#socket && this.#session === null) {
+          socket.close();
+        }
+      }, ATTACH_TIMEOUT_MS);
       this.#setState('connected');
     });
     socket.addEventListener('message', (event) => {
@@ -147,12 +230,22 @@ export class MtClient {
         return;
       }
       this.#socket = null;
+      clearTimeout(this.#attachTimer);
+      this.#session = null;
       this.#failPending('disconnected', 'the connection to the image closed');
+      if (this.#evaluation !== null) {
+        // The session lives on: the evaluation's outcome comes after the reattach (eval.completed).
+        this.#evaluation.detached = true;
+      }
+      if (this.#state === 'takenOver') {
+        return;
+      }
       if (this.#authorized) {
         this.#setState('disconnected');
         this.#retryTimer = setTimeout(() => this.connect(), this.#retryMs);
         this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
       } else {
+        this.#giveUpEvaluation('unauthorized', 'the image refused the session token');
         this.#setState('unauthorized');
       }
     });
@@ -163,7 +256,22 @@ export class MtClient {
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
     this.#failPending('disconnected', 'disconnected');
+    this.#giveUpEvaluation('disconnected', 'disconnected');
     this.#setState('disconnected');
+  }
+
+  /** In a tab whose session a newer tab took over: connect again presenting the id, which takes the session back. */
+  reconnectHere() {
+    this.#retryMs = RECONNECT_MIN_MS;
+    this.connect();
+  }
+
+  /** Forget this tab's session and connect anew: a new session, with its own id. */
+  newSession() {
+    this.#sessionId = '';
+    rememberSession('');
+    this.#retryMs = RECONNECT_MIN_MS;
+    this.connect();
   }
 
   /** Sends a request; resolves with the result or rejects with an MtError. */
@@ -173,9 +281,18 @@ export class MtClient {
         reject(new MtError('disconnected', 'not connected to the image'));
         return;
       }
+      if (op === 'eval.evaluate' && this.evaluating) {
+        reject(new MtError('evaluating', 'an evaluation of this session runs: wait for its answer, or cancel it in the Processes view'));
+        return;
+      }
       const id = this.#nextId;
       this.#nextId += 1;
-      this.#pending.set(id, { resolve, reject });
+      if (op === 'eval.evaluate') {
+        this.#evaluation = { id, resolve, reject, detached: false };
+        this.events.emit('client.evaluating', true);
+      } else {
+        this.#pending.set(id, { resolve, reject });
+      }
       this.#socket.send(JSON.stringify({ id, op, args }));
     });
   }
@@ -184,6 +301,7 @@ export class MtClient {
     const socket = this.#socket;
     if (socket !== null) {
       this.#socket = null;
+      clearTimeout(this.#attachTimer);
       socket.close();
     }
   }
@@ -200,7 +318,19 @@ export class MtClient {
       return;
     }
     if (typeof message.event === 'string') {
-      this.events.emit(message.event, message.data);
+      if (message.event === 'session.attached') {
+        this.#attached(message.data ?? {});
+      } else if (message.event === 'session.takenOver') {
+        this.#takenOver();
+      } else if (message.event === 'eval.completed') {
+        this.#completed(message.data ?? {});
+      } else {
+        this.events.emit(message.event, message.data);
+      }
+      return;
+    }
+    if (this.#evaluation !== null && message.id === this.#evaluation.id) {
+      this.#settleEvaluation(message.error ? errorOf(message.error) : null, message.result);
       return;
     }
     const pending = this.#pending.get(message.id);
@@ -209,11 +339,83 @@ export class MtClient {
     }
     this.#pending.delete(message.id);
     if (message.error) {
-      const warnings = Array.isArray(message.error.warnings) ? message.error.warnings.map(String) : [];
-      const details = typeof message.error === 'object' && message.error !== null ? message.error : {};
-      pending.reject(new MtError(String(message.error.tag ?? 'error'), String(message.error.text ?? ''), warnings, details));
+      pending.reject(errorOf(message.error));
     } else {
       pending.resolve(message.result);
+    }
+  }
+
+  /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
+  #attached(data) {
+    clearTimeout(this.#attachTimer);
+    if (typeof data.session === 'string' && data.session !== '') {
+      this.#sessionId = data.session;
+      rememberSession(data.session);
+    }
+    const { session: _id, ...visible } = data;
+    this.#session = visible;
+    if (visible.resumed !== true) {
+      // A new session: an evaluation an earlier connection started ended with its session.
+      this.#resumed = false;
+      this.#giveUpEvaluation('sessionEnded', 'the session this tab belonged to has ended: this is a new session (an evaluation it ran, the inspector\'s objects and the kept regions went with it)');
+    } else if (visible.evaluating === true) {
+      if (this.#evaluation === null) {
+        this.#resumed = true;
+      }
+    } else if (this.#evaluation !== null && this.#evaluation.detached) {
+      clearTimeout(this.#completionTimer);
+      this.#completionTimer = setTimeout(() => {
+        if (this.#evaluation !== null && this.#evaluation.detached) {
+          this.#settleEvaluation(new MtError('disconnected', 'the evaluation ended while the connection was closed, and its answer did not reach this page'));
+        }
+      }, COMPLETION_WAIT_MS);
+    }
+    this.events.emit('client.evaluating', this.evaluating);
+    this.events.emit('session.attached', { ...visible });
+  }
+
+  /** session.takenOver: a newer tab took the session over; this tab does not reconnect by itself. */
+  #takenOver() {
+    this.#resumed = false;
+    this.#failPending('takenOver', 'this session continues in another tab');
+    this.#giveUpEvaluation('takenOver', 'this session continues in another tab, which shows the evaluation\'s outcome');
+    this.#setState('takenOver');
+  }
+
+  /** eval.completed: the outcome of an evaluation an earlier connection of the session started. */
+  #completed(data) {
+    clearTimeout(this.#completionTimer);
+    const error = data.error ? errorOf(data.error) : null;
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(error, data.result);
+      return;
+    }
+    this.#resumed = false;
+    this.events.emit('client.evaluating', false);
+    this.events.emit('eval.completed', data);
+  }
+
+  #settleEvaluation(error, result) {
+    const evaluation = this.#evaluation;
+    this.#evaluation = null;
+    this.#resumed = false;
+    this.events.emit('client.evaluating', false);
+    if (evaluation === null) {
+      return;
+    }
+    if (error) {
+      evaluation.reject(error);
+    } else {
+      evaluation.resolve(result);
+    }
+  }
+
+  #giveUpEvaluation(tag, text) {
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(new MtError(tag, text));
+    } else if (this.#resumed) {
+      this.#resumed = false;
+      this.events.emit('client.evaluating', false);
     }
   }
 
@@ -266,11 +468,13 @@ const STATE_LABELS = {
   connecting: 'Connecting',
   connected: 'Connected',
   unauthorized: 'Not connected: enter the session token printed at startup',
+  takenOver: 'This session continues in another tab',
 };
 
 const form = document.getElementById('token-form');
 const input = document.getElementById('token');
 const status = document.getElementById('status');
+const notice = document.getElementById('session-notice');
 
 if (form && input && status) {
   form.addEventListener('submit', (event) => {
@@ -285,13 +489,39 @@ if (form && input && status) {
   });
 
   client.events.on('client.state', (state) => {
-    status.textContent = STATE_LABELS[state] ?? state;
+    const number = client.session?.number;
+    status.textContent = state === 'connected' && Number.isInteger(number)
+      ? `Connected, session ${number}`
+      : STATE_LABELS[state] ?? state;
     status.dataset.state = state;
     form.hidden = state !== 'unauthorized';
+    if (notice) {
+      notice.hidden = state !== 'takenOver';
+    }
     if (state === 'unauthorized') {
       input.focus();
     }
   });
+
+  client.events.on('session.attached', (session) => {
+    if (client.isConnected && Number.isInteger(session.number)) {
+      status.textContent = `Connected, session ${session.number}`;
+      status.title = session.resumed
+        ? `This tab reattached to its session ${session.number}: its inspector's objects, its kept regions and a running evaluation went on`
+        : `This tab's session ${session.number} is new`;
+    }
+  });
+}
+
+if (notice) {
+  const back = document.getElementById('session-back');
+  const fresh = document.getElementById('session-new');
+  if (back) {
+    back.addEventListener('click', () => client.reconnectHere());
+  }
+  if (fresh) {
+    fresh.addEventListener('click', () => client.newSession());
+  }
 }
 
 const initialToken = tokenFromQuery() || rememberedToken();

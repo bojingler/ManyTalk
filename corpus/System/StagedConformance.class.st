@@ -15,13 +15,14 @@ tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
   no primitive answers the binary's version in the image, so the record states it and
   crates/manytalk/tests/statement.rs checks the two agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
-- levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — #disabled without manytalk
-  --level0, the session switch that is restricted Level 0's one entry point, off by default, and
-  #restricted with it (slice M8.0: nothing speculates under it yet); no class and no application
-  primitive exist. The boot-time record says #disabled, and current answers it with this field
-  replaced by RuntimeDiagnostics levelZeroMode's answer, the one fact of the statement that is the
-  session's rather than the image's. The stage-7 rows of the matrix are restricted Level 0's (M8),
-  the stage-8 rows stay missing (M9);
+- levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — off by default; one entry
+  point, the session flag manytalk --level0, under which the session runs restricted Level 0
+  (built by WS-L1.1; nothing speculates before it) and this field answers #restricted, #disabled
+  without it; no class, no application primitive. The boot-time record says #disabled, and
+  current answers it with this field replaced by RuntimeDiagnostics levelZeroMode's answer, the
+  one fact of the statement that is the session's rather than the image's. The stage-7 rows of
+  the matrix are restricted Level 0's (M8), passing behind the flag once the stage-7 gate runs
+  them, the stage-8 rows stay missing (M9);
 - replay: #absent (R-21.1-02; §32) — no manifest, no recording; manytalk run --replay and
   --record are usage errors (M10);
 - become: #refused (R-21.1-03; §28.5) — Object >> become: is defined and refuses before effect

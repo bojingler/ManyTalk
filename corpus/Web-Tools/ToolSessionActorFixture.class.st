@@ -1,4 +1,4 @@
-"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection asked, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
+"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named, cell 4 (when the log has one) the pid the last cancelEvaluation: named (slice WS-E9.0) —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection and server.cancelEvaluation asked, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
 Class {
 	#name : #ToolSessionActorFixture,
 	#superclass : #IdentityObject,
@@ -26,6 +26,13 @@ ToolSessionActorFixture >> stop [
 ToolSessionActorFixture >> cancelConnection: aPid [
 	"What server.cancelConnection asks the listener (HttpServer >> cancelConnection:): the pid recorded in the log's third cell, the answer #notFound for 0 and #cancelled for any other pid."
 	log size >= 3 ifTrue: [ log at: 3 put: aPid ].
+	^ aPid = 0 ifTrue: [ #notFound ] ifFalse: [ #cancelled ]
+]
+
+{ #category : #stopping }
+ToolSessionActorFixture >> cancelEvaluation: aPid [
+	"What server.cancelEvaluation asks the listener for another session's evaluation (HttpServer >> cancelEvaluation:; slice WS-E9.0): the pid recorded in the log's fourth cell, the answer #notFound for 0 and #cancelled for any other pid."
+	log size >= 4 ifTrue: [ log at: 4 put: aPid ].
 	^ aPid = 0 ifTrue: [ #notFound ] ifFalse: [ #cancelled ]
 ]
 

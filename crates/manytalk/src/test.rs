@@ -43,12 +43,32 @@
 //! remaining seeds are not run and its message says so. Otherwise the leftovers keep the
 //! workers busy while the next seeds run, and a test whose operations stop the world (claims,
 //! managed discards) then times out seed after seed while the leftovers pile up.
+//!
+//! Since slice WS-D8.1 (ADR-022 J row 8, the runner WS-K8 recommended; D40 question 8) the
+//! runner also says where a soak's time goes and what a test leaves running:
+//!
+//! - **A test's wall time**: a soak's line (`--seeds A..B`) ends with the seeds run and the
+//!   test's wall time over them, `Package.Class>>selector ... ok [1000 seeds, 12.345 s]`, and
+//!   every entry of the results file carries `duration_ms`, so a slow test shows in the log
+//!   instead of as silence.
+//! - **A per-test budget in a soak**: once a test's seeds have used `--test-budget K` times the
+//!   per-test limit (`--timeout`, else the parallel executor's 10 s; `K` 20 by default, 0 for
+//!   none), its remaining seeds are not run and the test is an error naming its budget
+//!   ([`RuntimeOptions::test_budget_limit`]); a soak without a per-test limit — the reference
+//!   executor without `--timeout` — has no budget, as its seeds have no limit.
+//! - **Leftover turns, a report**: after every seed, an actor turn begun after the test's own
+//!   process (a larger pid) that is still active — once the runner has drained the `Transcript`
+//!   service and closed the idle actors — outlived its test. It is counted and named in the
+//!   summary (`leftover turns: …`, the test, the seeds, the actors) and in the results entry
+//!   (`leftover_turns`), and never fails a test: what a turn outliving a passing test means is
+//!   the owner's to decide (D40, question 8). The runner neither waits for it nor cancels it
+//!   (actor messages are the actors' business, §8.1).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mt_boot::{ImageView, class_index_of};
 use mt_core::layout::class_object;
@@ -125,6 +145,33 @@ struct SeedResult {
     /// Processes of the run still live after the runner cancelled them: the test's remaining
     /// seeds are not run.
     leftovers: usize,
+    /// Actor turns still active after the seed (reported, never a failure; ADR-022 J row 8).
+    turns: Vec<LeftoverTurn>,
+}
+
+/// An actor's turn that outlived the seed of a test (ADR-022 J row 8; D40, question 8): begun
+/// after the test's own process and still active once the runner drained the `Transcript`
+/// service and closed the idle actors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LeftoverTurn {
+    /// The turn's process.
+    pid: u64,
+    /// The actor as the report names it: `'name'`, or `an unnamed actor`.
+    actor: String,
+    /// Whether the test spawned the actor (its spawner's pid at least the test's); otherwise
+    /// the turn is an image service's or an earlier test's actor's, run on the test's behalf.
+    spawned_by_test: bool,
+}
+
+impl LeftoverTurn {
+    /// The actor as the summary names it.
+    fn label(&self) -> String {
+        if self.spawned_by_test {
+            self.actor.clone()
+        } else {
+            format!("{} (an actor the test did not spawn)", self.actor)
+        }
+    }
 }
 
 /// The aggregate of one test over every seed (worst outcome; ADR-011 "Seeds").
@@ -137,7 +184,21 @@ struct TestResult {
     failed_seeds: Vec<u64>,
     orders: Vec<String>,
     checkpoints: Vec<String>,
+    /// The test's wall time over its seeds (the soak's line, `duration_ms`).
+    duration: Duration,
+    /// Leftover turns over its seeds, how many of them were of actors the test spawned, the seeds
+    /// that left them and the actors they were turns of (at most five, each once): the report of
+    /// ADR-022 J row 8.
+    turns: usize,
+    spawned_turns: usize,
+    turn_seeds: Vec<u64>,
+    turn_actors: Vec<String>,
 }
+
+/// How many seeds the leftover-turn report names per test (the rest are counted).
+const REPORTED_TURN_SEEDS: usize = 10;
+/// How many actors the leftover-turn report names per test.
+const REPORTED_TURN_ACTORS: usize = 5;
 
 /// Every test method of the image, sorted by name.
 fn test_methods(session: &Session) -> Vec<TestMethod> {
@@ -201,7 +262,7 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     let watched = std::env::var_os("MANYTALK_LEDGER_WATCH")
         .is_some()
         .then(|| session.interp.ledger.counts().endpoints);
-    let (status, message, leftovers) = run_test_once(session, test);
+    let (status, message, leftovers, pid) = run_test_once(session, test);
     // A test that left a script installed (it ended inside `runSchedule:during:` without the
     // ensure block running) must not constrain the next one; neither must a fault governor whose
     // `during:` block ended with the test's process.
@@ -238,6 +299,8 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     // actors. An idle actor's closing drains, wakes, reports and cancels nothing (§15.7); a busy
     // one is left as it is.
     session.interp.ledger.close_idle_actors_since(actors);
+    // ADR-022 J row 8 (D40, question 8): the turns that outlived the seed, a report.
+    let turns = pid.map_or_else(Vec::new, |pid| leftover_turns(session, pid));
     if let Some(before) = watched {
         let after = session.interp.ledger.counts();
         if after.endpoints > before {
@@ -258,15 +321,65 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
         orders,
         checkpoints,
         leftovers,
+        turns,
     }
 }
 
-fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, usize) {
+/// The actor turns that outlived the seed of a test whose process was `test` (ADR-022 J row 8;
+/// D40, question 8): an active turn begun after the test's process — its pid the larger, as
+/// every process the test caused to run is — once the runner drained the `Transcript` service and
+/// closed the idle actors. Read from the ledger's actor records (`ActorRecord::active`) and
+/// named by the actor's name; counted, never a failure, and neither waited for nor cancelled.
+fn leftover_turns(session: &Session, test: Pid) -> Vec<LeftoverTurn> {
+    let ledger = &session.interp.ledger;
+    let nil = session.interp.nil();
+    let view = ImageView::new(&session.heap).ok();
+    ledger
+        .actor_ids()
+        .into_iter()
+        .filter_map(|aid| {
+            ledger
+                .with_actor(aid, |record| {
+                    record
+                        .active
+                        .map(|turn| (turn.pid, record.name, record.spawner))
+                })
+                .flatten()
+        })
+        .filter(|(turn, _, _)| turn.0 > test.0)
+        .map(|(turn, name, spawner)| LeftoverTurn {
+            pid: turn.0,
+            actor: view
+                .as_ref()
+                .filter(|_| name != nil)
+                .and_then(|view| view.text(name))
+                .map_or_else(
+                    || "an unnamed actor".to_string(),
+                    |name| format!("'{name}'"),
+                ),
+            spawned_by_test: spawner.0 >= test.0,
+        })
+        .collect()
+}
+
+/// Runs `test` once: its status, its message, how many of its processes outlived the runner's
+/// cancellation, and the pid its process had (none when it could not start).
+fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, usize, Option<Pid>) {
     let Some(selector_selector) = session.symbol("selector:") else {
-        return (Status::Error, "the image has no #selector:".to_string(), 0);
+        return (
+            Status::Error,
+            "the image has no #selector:".to_string(),
+            0,
+            None,
+        );
     };
     let Some(selector) = session.symbol(&test.selector) else {
-        return (Status::Error, "the selector is not interned".to_string(), 0);
+        return (
+            Status::Error,
+            "the selector is not interned".to_string(),
+            0,
+            None,
+        );
     };
     let Some(class) = session
         .heap
@@ -279,6 +392,7 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, u
             Status::Error,
             "the test class has no class object".to_string(),
             0,
+            None,
         );
     };
     session.reports.quiet.set(true);
@@ -294,12 +408,14 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, u
             .spawn_send(&mut session.heap, class, selector_selector, &[selector])
         {
             Ok(process) => process,
-            Err(error) => return (Status::Error, format!("cannot start: {error}"), 0),
+            Err(error) => {
+                return (Status::Error, format!("cannot start: {error}"), 0, None);
+            }
         };
     let cancel = process.cancel.handle();
     let pid = match session.admit(process) {
         Ok(pid) => pid,
-        Err(error) => return (Status::Error, format!("cannot start: {error}"), 0),
+        Err(error) => return (Status::Error, format!("cannot start: {error}"), 0, None),
     };
     let (status, message) = run_spawned(session, pid, deadline);
     let leftovers = if is_live(session, pid) {
@@ -311,7 +427,7 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, u
     // keeps nothing per finished test (ADR-011 A.2). A process that did not settle even when
     // cancelled stays where it is.
     session.forget(pid);
-    (status, message, leftovers)
+    (status, message, leftovers, Some(pid))
 }
 
 /// Whether `pid` exists and has not settled.
@@ -477,6 +593,13 @@ fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
             last.seed, last.leftovers
         ));
     }
+    let mut turn_actors: Vec<String> = Vec::new();
+    for turn in runs.iter().flat_map(|r| &r.turns) {
+        let label = turn.label();
+        if turn_actors.len() < REPORTED_TURN_ACTORS && !turn_actors.contains(&label) {
+            turn_actors.push(label);
+        }
+    }
     TestResult {
         name: name.to_owned(),
         status: worst,
@@ -485,7 +608,130 @@ fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
         failed_seeds,
         orders,
         checkpoints: first_bad.map(|r| r.checkpoints.clone()).unwrap_or_default(),
+        duration: Duration::ZERO,
+        turns: runs.iter().map(|r| r.turns.len()).sum(),
+        spawned_turns: runs
+            .iter()
+            .flat_map(|r| &r.turns)
+            .filter(|turn| turn.spawned_by_test)
+            .count(),
+        turn_seeds: runs
+            .iter()
+            .filter(|r| !r.turns.is_empty())
+            .map(|r| r.seed)
+            .collect(),
+        turn_actors,
     }
+}
+
+/// Runs `seeds` of one test with `run`, stopping early (ADR-022 J row 8) when a seed left
+/// processes the runner's cancellation did not settle, or when — a seed having run — the
+/// test's seeds have used up `budget` by `elapsed`, the wall time since the test's first seed
+/// began. Answers the seeds' results and whether the budget stopped them; a test whose last seed
+/// ran past the budget completed its seeds and is not stopped.
+fn run_seeds(
+    seeds: &[u64],
+    budget: Option<Duration>,
+    elapsed: impl Fn() -> Duration,
+    mut run: impl FnMut(u64) -> SeedResult,
+) -> (Vec<SeedResult>, bool) {
+    let mut runs: Vec<SeedResult> = Vec::with_capacity(seeds.len());
+    for &seed in seeds {
+        if let Some(budget) = budget
+            && !runs.is_empty()
+            && elapsed() >= budget
+        {
+            return (runs, true);
+        }
+        let result = run(seed);
+        let stop = result.leftovers > 0;
+        runs.push(result);
+        if stop {
+            break;
+        }
+    }
+    (runs, false)
+}
+
+/// Fails `result` for its spent budget (ADR-022 J row 8): its seeds used `factor` times the
+/// per-test limit `limit` before its last seed, `last_seed`, so its remaining seeds were not run.
+/// The test is an error, as a timeout is; a failure it already had keeps its message, the budget's
+/// note appended.
+fn spend_budget(result: &mut TestResult, last_seed: u64, factor: u32, limit: Duration) {
+    let note = format!(
+        "the test's budget is spent: its {} seed(s) took {:.1} s, past {factor} times the \
+         per-test limit of {} s (--test-budget {factor}); the remaining seeds were not run",
+        result.seeds_run,
+        result.duration.as_secs_f64(),
+        limit.as_secs_f64()
+    );
+    result.message = if result.status.is_failing() {
+        format!("{}; {note}", result.message)
+    } else {
+        format!("[seed {last_seed}] {note}")
+    };
+    result.status = Status::Error;
+}
+
+/// The line `manytalk test` prints for `result`: `Package.Class>>selector ... ok`, `skipped:
+/// reason`, `FAIL: message` or `ERROR: message` (the message's first line), and in a soak the seeds
+/// run and the test's wall time over them, `[1000 seeds, 12.345 s]` (ADR-022 J row 8).
+fn result_line(result: &TestResult, soak: bool) -> String {
+    let first = || result.message.lines().next().unwrap_or("").to_owned();
+    let outcome = match result.status {
+        Status::Passed => "ok".to_string(),
+        Status::Skipped => format!("skipped: {}", first()),
+        Status::Failed => format!("FAIL: {}", first()),
+        Status::Error => format!("ERROR: {}", first()),
+    };
+    if soak {
+        format!(
+            "{} ... {outcome} [{} seeds, {:.3} s]",
+            result.name,
+            result.seeds_run,
+            result.duration.as_secs_f64()
+        )
+    } else {
+        format!("{} ... {outcome}", result.name)
+    }
+}
+
+/// The summary's report of the turns that outlived their tests (ADR-022 J row 8; D40, question
+/// 8: a report, never a failure): nothing when no test left one, else a line with the totals —
+/// how many of the turns were of actors the tests spawned, the rest an image service's or an
+/// earlier test's actor's serving them — and one line per test naming its turns' seeds and actors.
+fn leftover_report(results: &[TestResult]) -> Vec<String> {
+    let reported: Vec<&TestResult> = results.iter().filter(|r| r.turns > 0).collect();
+    if reported.is_empty() {
+        return Vec::new();
+    }
+    let total: usize = reported.iter().map(|r| r.turns).sum();
+    let spawned: usize = reported.iter().map(|r| r.spawned_turns).sum();
+    let mut lines = vec![format!(
+        "leftover turns: {total} actor turn(s) outlived the seed of their test, {spawned} of them \
+         of actors the test spawned, after {} test(s) — a report, not a failure (ADR-022 J row 8):",
+        reported.len()
+    )];
+    for result in reported {
+        let seeds: Vec<String> = result
+            .turn_seeds
+            .iter()
+            .take(REPORTED_TURN_SEEDS)
+            .map(u64::to_string)
+            .collect();
+        let more = match result.turn_seeds.len().saturating_sub(REPORTED_TURN_SEEDS) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        lines.push(format!(
+            "  {}: {} turn(s) after seed(s) {}{more} ({})",
+            result.name,
+            result.turns,
+            seeds.join(", "),
+            result.turn_actors.join("; ")
+        ));
+    }
+    lines
 }
 
 /// `seconds` since the Unix epoch as `YYYY-MM-DDThh:mm:ssZ`.
@@ -592,6 +838,14 @@ fn results_json(
             out.push_str(", \"checkpoints\": ");
             out.push_str(&json_strings(&result.checkpoints));
         }
+        // ADR-022 J row 8: the test's wall time over its seeds, and the turns that outlived them.
+        out.push_str(&format!(
+            ", \"duration_ms\": {}",
+            result.duration.as_millis()
+        ));
+        if result.turns > 0 {
+            out.push_str(&format!(", \"leftover_turns\": {}", result.turns));
+        }
         out.push('}');
         out.push_str(if i + 1 < results.len() { ",\n" } else { "\n" });
     }
@@ -636,55 +890,34 @@ pub fn run(args: &TestArgs) -> ExitCode {
     }
     let seeds: Vec<u64> = args.runtime.seed_range().collect();
     let soak = args.runtime.seeds.is_some();
+    // ADR-022 J row 8: a soak's per-test budget, `--test-budget` times the per-test limit.
+    let budget = args.runtime.test_budget_limit();
     let mut results: Vec<TestResult> = Vec::with_capacity(tests.len());
     let (mut passed, mut failed, mut errors, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     for test in &tests {
-        let mut runs = Vec::with_capacity(seeds.len());
-        for &seed in &seeds {
-            session.reseed(seed);
-            let run = run_test(&mut session, test, seed);
-            let stop = run.leftovers > 0;
-            runs.push(run);
-            if stop {
-                break;
-            }
+        let began = Instant::now();
+        let (runs, spent) = run_seeds(
+            &seeds,
+            budget,
+            || began.elapsed(),
+            |seed| {
+                session.reseed(seed);
+                run_test(&mut session, test, seed)
+            },
+        );
+        let mut result = aggregate(&test.name, &runs);
+        result.duration = began.elapsed();
+        if spent && let (Some(last), Some(limit)) = (runs.last(), args.runtime.effective_timeout())
+        {
+            spend_budget(&mut result, last.seed, args.runtime.test_budget, limit);
         }
-        let result = aggregate(&test.name, &runs);
-        let seeds_note = if soak {
-            format!(" [{} seeds]", result.seeds_run)
-        } else {
-            String::new()
-        };
         match result.status {
-            Status::Passed => {
-                passed += 1;
-                outln!("{} ... ok{seeds_note}", test.name);
-            }
-            Status::Skipped => {
-                skipped += 1;
-                outln!(
-                    "{} ... skipped: {}",
-                    test.name,
-                    result.message.lines().next().unwrap_or("")
-                );
-            }
-            Status::Failed => {
-                failed += 1;
-                outln!(
-                    "{} ... FAIL: {}",
-                    test.name,
-                    result.message.lines().next().unwrap_or("")
-                );
-            }
-            Status::Error => {
-                errors += 1;
-                outln!(
-                    "{} ... ERROR: {}",
-                    test.name,
-                    result.message.lines().next().unwrap_or("")
-                );
-            }
+            Status::Passed => passed += 1,
+            Status::Skipped => skipped += 1,
+            Status::Failed => failed += 1,
+            Status::Error => errors += 1,
         }
+        outln!("{}", result_line(&result, soak));
         results.push(result);
     }
     session.drain_transcript(
@@ -719,6 +952,9 @@ pub fn run(args: &TestArgs) -> ExitCode {
         tests.len(),
         clock.elapsed().as_secs_f64()
     );
+    for line in leftover_report(&results) {
+        outln!("{line}");
+    }
     session.stop_workers();
     if let Some(output) = &args.output
         && args.coverage
@@ -774,6 +1010,32 @@ mod tests {
             },
             orders: vec![],
             checkpoints: vec![],
+            duration: Duration::ZERO,
+            turns: 0,
+            spawned_turns: 0,
+            turn_seeds: vec![],
+            turn_actors: vec![],
+        }
+    }
+
+    /// A seed's result with no orders, checkpoints, leftovers or turns.
+    fn seed_result(seed: u64, status: Status, message: &str) -> SeedResult {
+        SeedResult {
+            seed,
+            status,
+            message: message.into(),
+            orders: vec![],
+            checkpoints: vec![],
+            leftovers: 0,
+            turns: vec![],
+        }
+    }
+
+    fn turn(pid: u64, actor: &str, spawned_by_test: bool) -> LeftoverTurn {
+        LeftoverTurn {
+            pid,
+            actor: actor.into(),
+            spawned_by_test,
         }
     }
 
@@ -785,6 +1047,7 @@ mod tests {
         let mut failing = result("P.C>>testB", Status::Failed, "[seed 1] boom");
         failing.orders = vec!["aThenB".into()];
         failing.checkpoints = vec!["a".into(), "b".into()];
+        failing.duration = Duration::from_micros(2_750);
         let doc = results_json(
             "k.mtimage",
             "2026-10-17T09:30:00Z",
@@ -798,48 +1061,35 @@ mod tests {
         assert!(doc.contains("\"schedules\": true"));
         assert!(
             doc.contains(
-                "{\"test\": \"P.C>>testA\", \"status\": \"passed\", \"seed\": 1, \"orders\": []}"
+                "{\"test\": \"P.C>>testA\", \"status\": \"passed\", \"seed\": 1, \"orders\": [], \"duration_ms\": 0}"
             ),
             "{doc}"
         );
-        assert!(doc.contains("\"status\": \"failed\", \"message\": \"[seed 1] boom\", \"seed\": 1, \"orders\": [\"aThenB\"], \"checkpoints\": [\"a\", \"b\"]}"), "{doc}");
+        assert!(doc.contains("\"status\": \"failed\", \"message\": \"[seed 1] boom\", \"seed\": 1, \"orders\": [\"aThenB\"], \"checkpoints\": [\"a\", \"b\"], \"duration_ms\": 2}"), "{doc}");
+        assert!(!doc.contains("leftover_turns"), "{doc}");
     }
 
     #[test]
     fn soak_results_aggregate_the_worst_outcome_over_seeds() {
-        let runs = vec![
-            SeedResult {
-                seed: 3,
-                status: Status::Passed,
-                message: String::new(),
-                orders: vec!["x".into()],
-                checkpoints: vec![],
-                leftovers: 0,
-            },
-            SeedResult {
-                seed: 4,
-                status: Status::Error,
-                message: "[seed 4] deadlock: parked at #a waiting for #b".into(),
-                orders: vec!["x".into(), "y".into()],
-                checkpoints: vec!["a".into()],
-                leftovers: 0,
-            },
-            SeedResult {
-                seed: 5,
-                status: Status::Failed,
-                message: "[seed 5] Assertion failed".into(),
-                orders: vec![],
-                checkpoints: vec!["a".into(), "b".into()],
-                leftovers: 0,
-            },
-        ];
-        let aggregated = aggregate("P.C>>testX", &runs);
+        let mut first = seed_result(3, Status::Passed, "");
+        first.orders = vec!["x".into()];
+        let mut second = seed_result(
+            4,
+            Status::Error,
+            "[seed 4] deadlock: parked at #a waiting for #b",
+        );
+        second.orders = vec!["x".into(), "y".into()];
+        second.checkpoints = vec!["a".into()];
+        let mut third = seed_result(5, Status::Failed, "[seed 5] Assertion failed");
+        third.checkpoints = vec!["a".into(), "b".into()];
+        let aggregated = aggregate("P.C>>testX", &[first, second, third]);
         assert_eq!(aggregated.status, Status::Error);
         assert_eq!(aggregated.seeds_run, 3);
         assert_eq!(aggregated.failed_seeds, vec![4, 5]);
         assert_eq!(aggregated.orders, vec!["x", "y"]);
         assert_eq!(aggregated.checkpoints, vec!["a"]);
         assert!(aggregated.message.starts_with("[seed 4] deadlock"));
+        assert_eq!((aggregated.turns, aggregated.turn_seeds.len()), (0, 0));
         let options = RuntimeOptions {
             seeds: Some((3, 5)),
             ..RuntimeOptions::default()
@@ -851,17 +1101,7 @@ mod tests {
             "{doc}"
         );
         assert!(!doc.contains("\"seed\": "), "{doc}");
-        let all_passed = aggregate(
-            "P.C>>testY",
-            &[SeedResult {
-                seed: 1,
-                status: Status::Passed,
-                message: String::new(),
-                orders: vec![],
-                checkpoints: vec![],
-                leftovers: 0,
-            }],
-        );
+        let all_passed = aggregate("P.C>>testY", &[seed_result(1, Status::Passed, "")]);
         assert_eq!(all_passed.status, Status::Passed);
         assert!(all_passed.failed_seeds.is_empty() && all_passed.message.is_empty());
         assert_eq!(aggregate("P.C>>testZ", &[]).status, Status::Error);
@@ -870,12 +1110,12 @@ mod tests {
     #[test]
     fn a_run_stopped_by_live_leftovers_says_so() {
         let timed_out = |seed, leftovers| SeedResult {
-            seed,
-            status: Status::Error,
-            message: format!("[seed {seed}] timeout after 10 s (process 9 running)"),
-            orders: vec![],
-            checkpoints: vec![],
             leftovers,
+            ..seed_result(
+                seed,
+                Status::Error,
+                &format!("[seed {seed}] timeout after 10 s (process 9 running)"),
+            )
         };
         let stopped = aggregate("P.C>>testSlow", &[timed_out(1, 0), timed_out(2, 3)]);
         assert_eq!(
@@ -900,18 +1140,19 @@ mod tests {
                 .message
                 .contains("cancelled")
         );
+        // The seeds stop at the first one that left live processes.
+        let (runs, spent) = run_seeds(
+            &[1, 2, 3, 4],
+            None,
+            || Duration::ZERO,
+            |seed| timed_out(seed, usize::from(seed == 2)),
+        );
+        assert_eq!((runs.len(), spent), (2, false));
     }
 
     #[test]
     fn skipped_tests_keep_their_reason_and_never_count_as_failed() {
-        let skip = |seed| SeedResult {
-            seed,
-            status: Status::Skipped,
-            message: "needs feature fault-injection".into(),
-            orders: vec![],
-            checkpoints: vec![],
-            leftovers: 0,
-        };
+        let skip = |seed| seed_result(seed, Status::Skipped, "needs feature fault-injection");
         // Every seed skipped: the entry is skipped with its plain reason, no failed seeds.
         let skipped = aggregate("P.C>>testFi", &[skip(1), skip(2)]);
         assert_eq!(skipped.status, Status::Skipped);
@@ -919,16 +1160,12 @@ mod tests {
         assert!(skipped.failed_seeds.is_empty());
         assert_eq!(skipped.seeds_run, 2);
         // A pass outranks a skip, a failure outranks both (error > failed > passed > skipped).
-        let passed = SeedResult {
-            seed: 3,
-            status: Status::Passed,
-            message: String::new(),
-            orders: vec![],
-            checkpoints: vec![],
-            leftovers: 0,
-        };
         assert_eq!(
-            aggregate("P.C>>testMixed", &[skip(1), passed]).status,
+            aggregate(
+                "P.C>>testMixed",
+                &[skip(1), seed_result(3, Status::Passed, "")]
+            )
+            .status,
             Status::Passed
         );
         assert!(Status::Skipped < Status::Passed && Status::Passed < Status::Failed);
@@ -936,9 +1173,184 @@ mod tests {
         let doc = results_json("k", "t", 1, &RuntimeOptions::default(), &[skipped]);
         assert!(
             doc.contains(
-                "{\"test\": \"P.C>>testFi\", \"status\": \"skipped\", \"message\": \"needs feature fault-injection\", \"seed\": 1, \"orders\": []}"
+                "{\"test\": \"P.C>>testFi\", \"status\": \"skipped\", \"message\": \"needs feature fault-injection\", \"seed\": 1, \"orders\": [], \"duration_ms\": 0}"
             ),
             "{doc}"
+        );
+    }
+
+    #[test]
+    fn a_soaks_line_carries_the_seeds_and_the_tests_wall_time() {
+        // ADR-022 J row 8 (WS-K8's recommendation (a)): a soak's line ends with the seeds run and
+        // the test's wall time over them, so a slow test shows in the log; a single seed's line
+        // is as before.
+        let mut passed = result("P.C>>testA", Status::Passed, "");
+        passed.seeds_run = 1000;
+        passed.duration = Duration::from_millis(12_345);
+        assert_eq!(
+            result_line(&passed, true),
+            "P.C>>testA ... ok [1000 seeds, 12.345 s]"
+        );
+        assert_eq!(result_line(&passed, false), "P.C>>testA ... ok");
+        let mut failed = result("P.C>>testB", Status::Failed, "[seed 7] boom\nmore");
+        failed.seeds_run = 7;
+        failed.duration = Duration::from_millis(1_500);
+        assert_eq!(
+            result_line(&failed, true),
+            "P.C>>testB ... FAIL: [seed 7] boom [7 seeds, 1.500 s]"
+        );
+        assert_eq!(
+            result_line(&result("P.C>>testC", Status::Error, "x"), false),
+            "P.C>>testC ... ERROR: x"
+        );
+        assert_eq!(
+            result_line(
+                &result("P.C>>testD", Status::Skipped, "needs WS-L1.1 (ADR-022 L)"),
+                true
+            ),
+            "P.C>>testD ... skipped: needs WS-L1.1 (ADR-022 L) [1 seeds, 0.000 s]"
+        );
+        let mut slow = result("P.C>>testE", Status::Passed, "");
+        slow.duration = Duration::from_millis(207_400);
+        let doc = results_json("k", "t", 1, &RuntimeOptions::default(), &[slow]);
+        assert!(doc.contains("\"duration_ms\": 207400}"), "{doc}");
+    }
+
+    #[test]
+    fn a_soaks_budget_stops_the_remaining_seeds_and_fails_the_test() {
+        // ADR-022 J row 8 (WS-K8's recommendation (b)): once the seeds have used the budget the
+        // remaining ones are not run and the test is an error naming the budget; a test whose
+        // last seed ends past the budget has run its seeds and is not stopped.
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let three_seconds_each = |seed| {
+            clock.set(clock.get() + Duration::from_secs(3));
+            seed_result(seed, Status::Passed, "")
+        };
+        let seeds: Vec<u64> = (1..=100).collect();
+        let budget = Some(Duration::from_secs(20));
+        let (runs, spent) = run_seeds(&seeds, budget, || clock.get(), three_seconds_each);
+        assert!(spent);
+        assert_eq!(
+            runs.len(),
+            7,
+            "21 s for seven seeds of 3 s: the eighth is not run"
+        );
+        let mut stopped = aggregate("P.C>>testSlow", &runs);
+        stopped.duration = clock.get();
+        spend_budget(
+            &mut stopped,
+            runs.last().unwrap().seed,
+            2,
+            Duration::from_secs(10),
+        );
+        assert_eq!(stopped.status, Status::Error);
+        assert_eq!(stopped.seeds_run, 7);
+        assert!(stopped.failed_seeds.is_empty());
+        assert_eq!(
+            stopped.message,
+            "[seed 7] the test's budget is spent: its 7 seed(s) took 21.0 s, past 2 times the \
+             per-test limit of 10 s (--test-budget 2); the remaining seeds were not run"
+        );
+        let options = RuntimeOptions {
+            seeds: Some((1, 100)),
+            ..RuntimeOptions::default()
+        };
+        let doc = results_json("k", "t", 1, &options, &[stopped]);
+        assert!(doc.contains("\"status\": \"error\""), "{doc}");
+        assert!(
+            doc.contains("\"seeds_run\": 7, \"failed_seeds\": []"),
+            "{doc}"
+        );
+        // A failure it already had keeps its message, the budget's note appended.
+        let mut failing = aggregate(
+            "P.C>>testF",
+            &[seed_result(1, Status::Failed, "[seed 1] boom")],
+        );
+        spend_budget(&mut failing, 1, 20, Duration::from_secs(10));
+        assert_eq!(failing.status, Status::Error);
+        assert!(
+            failing
+                .message
+                .starts_with("[seed 1] boom; the test's budget is spent"),
+            "{}",
+            failing.message
+        );
+        // Seven seeds that end exactly at the budget, and no more of them: nothing is stopped.
+        clock.set(Duration::ZERO);
+        let (runs, spent) = run_seeds(&seeds[..7], budget, || clock.get(), three_seconds_each);
+        assert_eq!((runs.len(), spent), (7, false));
+        // No budget (a single seed, the reference executor without --timeout, --test-budget 0).
+        clock.set(Duration::ZERO);
+        let (runs, spent) = run_seeds(&seeds, None, || clock.get(), three_seconds_each);
+        assert_eq!((runs.len(), spent), (100, false));
+        // A first seed past the budget still runs: the budget stops seeds, it never prevents one.
+        clock.set(Duration::from_secs(1_000));
+        let (runs, spent) = run_seeds(&seeds, budget, || clock.get(), three_seconds_each);
+        assert_eq!((runs.len(), spent), (1, true));
+    }
+
+    #[test]
+    fn leftover_turns_are_counted_and_named_never_failures() {
+        // ADR-022 J row 8, D40 question 8: a turn outliving the seed of a passing test is counted
+        // and named in the summary, and the test still passes.
+        let mut first = seed_result(1, Status::Passed, "");
+        first.turns = vec![turn(41, "'keeper'", true)];
+        let second = seed_result(2, Status::Passed, "");
+        let mut third = seed_result(3, Status::Passed, "");
+        third.turns = vec![
+            turn(57, "'keeper'", true),
+            turn(58, "'TranscriptService'", false),
+        ];
+        let aggregated = aggregate("P.C>>testKeeps", &[first, second, third]);
+        assert_eq!(aggregated.status, Status::Passed);
+        assert_eq!(aggregated.turns, 3);
+        assert_eq!(aggregated.spawned_turns, 2);
+        assert_eq!(aggregated.turn_seeds, vec![1, 3]);
+        assert_eq!(
+            aggregated.turn_actors,
+            vec![
+                "'keeper'".to_string(),
+                "'TranscriptService' (an actor the test did not spawn)".to_string()
+            ]
+        );
+        let doc = results_json(
+            "k",
+            "t",
+            1,
+            &RuntimeOptions::default(),
+            std::slice::from_ref(&aggregated),
+        );
+        assert!(
+            doc.contains("\"duration_ms\": 0, \"leftover_turns\": 3}"),
+            "{doc}"
+        );
+        let quiet = result("P.C>>testQuiet", Status::Passed, "");
+        assert!(leftover_report(std::slice::from_ref(&quiet)).is_empty());
+        let report = leftover_report(&[quiet, aggregated]);
+        assert_eq!(
+            report,
+            vec![
+                "leftover turns: 3 actor turn(s) outlived the seed of their test, 2 of them of \
+                 actors the test spawned, after 1 test(s) — a report, not a failure (ADR-022 J \
+                 row 8):"
+                    .to_string(),
+                "  P.C>>testKeeps: 3 turn(s) after seed(s) 1, 3 ('keeper'; 'TranscriptService' \
+                 (an actor the test did not spawn))"
+                    .to_string(),
+            ]
+        );
+        // Many seeds: the first ten are named, the rest counted.
+        let runs: Vec<SeedResult> = (1..=13)
+            .map(|seed| SeedResult {
+                turns: vec![turn(100 + seed, "an unnamed actor", true)],
+                ..seed_result(seed, Status::Passed, "")
+            })
+            .collect();
+        let many = aggregate("P.C>>testMany", &runs);
+        assert_eq!(
+            leftover_report(&[many])[1],
+            "  P.C>>testMany: 13 turn(s) after seed(s) 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 3 more \
+             (an unnamed actor)"
         );
     }
 }
