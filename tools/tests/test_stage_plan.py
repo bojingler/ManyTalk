@@ -204,21 +204,74 @@ class CommittedStage6PlanTests(unittest.TestCase):
 
 
 class CommittedStage7PlanTests(unittest.TestCase):
-    """ADR-022 K.1, K.2, L.3: slice M8.0 adds the stage-7 vocabulary and commits an empty plan,
-    which WS-D8.1 fills in M8's round 1 with the two rows' skeletons; until then both stage-7
-    rows of the matrix are reported as unplanned."""
+    """ADR-022 K.1, K.2, L.3: slice M8.0 added the stage-7 vocabulary and committed an empty plan;
+    WS-D8.1 planned both rows in M8's round 1 — F-34.3-191 (four legs, LevelZeroHashTest) and
+    F-34.3-192 (three, LevelZeroRevocationTest), each an interleaving row that runs only under the
+    flag (level0) with legs in the deterministic form (deterministic), its tests the skeletons of
+    Conformance-LevelZero linked by conformance_sync.py, so both rows are planned."""
 
-    def test_the_committed_plan_is_empty_and_both_stage7_rows_unplanned(self):
+    ORDERS = {
+        "F-34.3-191": ["hashSurvivesAcceptance", "droppedHashIsGone", "codeChangeDropsAtAcceptance"],
+        "F-34.3-192": ["revocationDuringAttempt", "grantAfterInFlightAttempt"],
+    }
+
+    def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage7-plan.toml")
-        self.assertEqual(rows, [])
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage7 = stage_plan.vocabulary(7)
         stage_ids = [r.id for r in reqs if r.stage == 7]
         self.assertEqual(stage_ids, ["F-34.3-191", "F-34.3-192"])
-        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(7))
-        self.assertEqual(problems, [f"{rid}: stage-7 row without a plan entry" for rid in stage_ids])
-        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "7", "--check"])
-        self.assertEqual(code, 1)
-        self.assertIn("stage_plan: 2 problem(s)", err)
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 7}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage7, tests), [])
+        plan = {r["id"]: r for r in rows}
+        self.assertEqual(sorted(plan), stage_ids)
+        for rid, orders in self.ORDERS.items():
+            with self.subTest(row=rid):
+                row = plan[rid]
+                self.assertEqual(row["form"], "interleaving")
+                self.assertEqual(row["package"], "Conformance-LevelZero")
+                self.assertEqual(row["streams"], ["WS-L", "WS-D8"])
+                self.assertEqual(row["orders"], orders)
+                self.assertIs(row.get("level0"), True)
+                self.assertIs(row.get("deterministic"), True)
+                self.assertTrue(row.get("ambiguity", "").strip())
+                # K.2: blocked_by names the slices.
+                self.assertEqual([b.split(":")[0] for b in row["blocked_by"]], ["WS-L1.1", "WS-L1.2", "WS-D8.2"])
+                self.assertGreater(len(tests[rid]), len(orders), "one test per order and the sunit leg")
+        self.assertEqual(plan["F-34.3-191"]["facility"], "level0-hashes")
+        self.assertEqual(plan["F-34.3-192"]["facility"], "level0-barriers")
+        self.assertEqual({r.id: r.status for r in reqs if r.stage == 7},
+                         {"F-34.3-191": "planned", "F-34.3-192": "planned"})
+        self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroHashTest>>") for t in tests["F-34.3-191"]))
+        self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroRevocationTest>>") for t in tests["F-34.3-192"]))
+        report = stage_plan.render_report(rows, stage7)
+        self.assertIn("2 stage-7 rows planned", report)
+        self.assertIn("Flagged level0: 2", report)
+        self.assertIn("Flagged deterministic: 2", report)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "7", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("2 plan entries match the 2 stage-7 rows", out)
+
+    def test_every_stage7_test_skips_until_the_slices_it_names(self):
+        # ADR-022 K.2 (skeletons first, ADR-020 S's practice): every test of the package is written
+        # with its assertions and skips at its start, on one line, naming the slices it waits for —
+        # WS-L1.1 always — with the ADR's section, until the slice that merges the last of them
+        # removes the line.
+        package = REPO / "corpus" / "Conformance-LevelZero"
+        tests = 0
+        for path in sorted(package.glob("*Test.class.st")):
+            text = path.read_text(encoding="utf-8")
+            for method in re.split(r"\n\{ #category : #tests \}\n", text)[1:]:
+                tests += 1
+                header, _, body = method.partition("\n")
+                code = re.sub(r'"[^"]*"', "", body)
+                statements = [line.strip() for line in code.splitlines()
+                              if line.strip() and not line.strip().startswith(("<", "|"))]
+                self.assertTrue(statements, f"{path.name}: {header}")
+                self.assertRegex(statements[0],
+                                 r"^self skip: 'needs WS-L1\.1(, WS-L1\.2)?(, WS-D8\.2)? \(ADR-022 L\)'\.$",
+                                 f"{path.name}: {header}")
+        self.assertEqual(tests, 43)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the
@@ -232,7 +285,11 @@ class CommittedStage7PlanTests(unittest.TestCase):
         self.assertEqual(stage7.packages, ("Conformance-LevelZero", "Conformance-Statement",
                                            stage_plan.RUST_PACKAGE))
         self.assertEqual(stage7.streams, ("WS-L", "WS-D8", "WS-P2"))
-        self.assertEqual(len(stage7.checkpoints), 14)
+        # N.2's seven and the eight earlier ones the interleavings bind — WS-D8.1 added the forking
+        # owner's scopeForkBeforeAcceptance, before which a fork's grant takes effect (F-34.3-192's
+        # grant leg; leaseGranted is a sequential-lending grant's, ADR-018 I).
+        self.assertEqual(len(stage7.checkpoints), 15)
+        self.assertIn("scopeForkBeforeAcceptance", stage7.checkpoints)
         self.assertEqual(stage7.checkpoints[:7], (
             "level0Issued", "level0Started", "level0Completed", "level0Resolving",
             "level0Accepted", "level0Dropped", "level0Rewound"))

@@ -92,6 +92,28 @@ body {
   border-color: var(--mt-error);
 }
 
+.mt-status[data-state="takenOver"] {
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+}
+
+/* A tab whose session a newer tab took over (slice WS-E9.0): the notice with its two choices; the
+   tab does not reconnect by itself. */
+.mt-session-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.mt-session-notice[hidden] {
+  display: none;
+}
+
 .mt-token {
   display: flex;
   flex-wrap: wrap;
@@ -252,6 +274,19 @@ body {
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
   tab-size: 4;
+}
+
+/* While an evaluation of the tab's session runs (slice WS-E9.0, the owner's decision D42) the
+   workspace and the inspector do not react: their buttons are disabled, the editor is read-only,
+   nothing inside them takes the pointer, and the pointer over them is the busy cursor. */
+mt-workspace[data-busy="true"],
+mt-inspector[data-busy="true"] {
+  cursor: wait;
+}
+
+mt-workspace[data-busy="true"] *,
+mt-inspector[data-busy="true"] * {
+  pointer-events: none;
 }
 
 .mt-workspace-status {

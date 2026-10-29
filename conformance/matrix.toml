@@ -687,8 +687,8 @@ group = "general"
 text = "identity hash observed inside a speculative attempt, then validated at acceptance"
 source = "spec/foundation_specification.md:8376"
 stage = 7
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroHashTest>>testACodeChangeDropsTheResultAtAcceptance", "Conformance-LevelZero.LevelZeroHashTest>>testADroppedAttemptsKeysAreGoneAndTheReexecutionsStand", "Conformance-LevelZero.LevelZeroHashTest>>testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance", "Conformance-LevelZero.LevelZeroHashTest>>testTheHashSurvivesACollectionWhileTheAttemptIsHeld"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -697,8 +697,8 @@ group = "general"
 text = "borrow revocation racing an in-flight speculative access"
 source = "spec/foundation_specification.md:8377"
 stage = 7
-tests = []
-status = "missing"
+tests = ["Conformance-LevelZero.LevelZeroRevocationTest>>testAGrantResolvesTheOwnersInFlightAttemptFirst", "Conformance-LevelZero.LevelZeroRevocationTest>>testARevocationDropsTheInFlightAttemptBeforeTheLeaseReturns", "Conformance-LevelZero.LevelZeroRevocationTest>>testASendWithALentOperandIsNeverAccepted"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -2666,12 +2666,12 @@ status = "passing"
 [[requirement]]
 id = "R-21.1-01"
 group = "staged-conformance"
-text = "Level 0 disabled: ManyTalk 0.1 is the reference language — explicit concurrency, transactions, ownership, cancellation, logical reflection and external-effect semantics — with no Level 0 entry point (no CLI option, no primitive, no class); StagedConformance current levelZero answers #disabled"
+text = "Level 0 off by default, behind --level0: every execution without the session flag manytalk --level0 is one of the reference language — explicit concurrency, transactions, ownership, cancellation, logical reflection and external-effect semantics —, the flag the one entry point of restricted Level 0 (no class, no application primitive); StagedConformance current levelZero answers #disabled without the flag and #restricted with it"
 source = "spec/foundation_specification.md:6797"
 stage = 1
-tests = ["Conformance-Statement.StagedConformanceTest>>testLevelZeroHasNoEntryPoint", "Conformance-Statement.StagedConformanceTest>>testTheImageCarriesTheStatement"]
+tests = ["Conformance-Statement.StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint", "Conformance-Statement.StagedConformanceTest>>testTheImageCarriesTheStatement"]
 status = "passing"
-notes = "ADR-021 A.2 (slice D7.1): the staged-conformance statement's row. Since slice M8.0 (ADR-022 A.1, A.3) the command line's leg is crates/manytalk/tests/statement.rs::level0_is_one_session_flag_off_by_default — --level0 the one entry point, off by default; --level0=broad, --level-0 and build --level0 usage errors, exit status 2; help run, test and serve naming it — and statement.rs::the_image_carries_the_statement_the_binary_prints checks the record's version against manytalk --version (no primitive answers the version in the image, so the record states it) and the session's mode under both executors (#disabled without the flag, #restricted with it); WS-D8.1 rewrites the row's tests for the statement of 0.2."
+notes = "ADR-021 A.2 (slice D7.1): the staged-conformance statement's row. Slice WS-D8.1 (ADR-022 A.3, 2026-10-29) rewrote its text and its tests for M8's statement, the identifier keeping its meaning — every execution without the flag is the reference language's: 'Level 0 disabled: ManyTalk 0.1 is the reference language … with no Level 0 entry point (no CLI option, no primitive, no class); StagedConformance current levelZero answers #disabled' became 'Level 0 off by default, behind --level0: …', the flag its one entry point, still no class and no application primitive; StagedConformanceTest>>testLevelZeroHasNoEntryPoint became testLevelZeroIsOffByDefaultAndHasOneEntryPoint, and it and testTheImageCarriesTheStatement read the session's mode (the record's levelZero equal to RuntimeDiagnostics levelZeroMode, printOn: saying which; without the flag every count of RuntimeDiagnostics levelZero 0, ADR-022 F.6), passing with and without the flag under both executors. The command line's leg (slice M8.0, ADR-022 A.1, A.3) is crates/manytalk/tests/statement.rs::level0_is_one_session_flag_off_by_default — --level0 the one entry point, off by default; --level0=broad, --level-0 and build --level0 usage errors, exit status 2; help run, test and serve naming it — and statement.rs::the_image_carries_the_statement_the_binary_prints checks the record's version against manytalk --version (no primitive answers the version in the image, so the record states it) and the session's mode under both executors (#disabled without the flag, #restricted with it); statement.rs::level0_primitives_are_diagnostics (slice WS-D8.1) holds every primitive of Level 0 in the binary's tables to the diagnostics category, no application primitive."
 
 [[requirement]]
 id = "R-21.1-02"

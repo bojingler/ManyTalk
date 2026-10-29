@@ -2287,3 +2287,349 @@ e21c516 merged, and on the final tree with ccc8cf1 merged.
   has not; the README's M8 row as listed above.
 - *The round-1 slices*: the stream table names your files as L.2 and L.7 have them; a slice whose
   files differ (the runner's file, the census line's) corrects its own row's sentence in its merge.
+
+## Implementation notes of slice D8.1 (WS-D8, round 1)
+
+Slice WS-D8.1 (L.4; L.9's row D8.1; A.3, F.5, F.6, K.1–K.3, J rows 8 and 10) on main 9e0b819, the
+merge of slice M8.0, with main 366a70a (the documents of D42) merged before its runs and main
+3bb5648 (D43, D44 and slice H2.1's documents) before the last: the conformance side of round 1.
+What landed, with the exact names:
+
+- **The statement (A.3).** `docs/conformance.md`'s statement keeps its heading and its 0.1 text,
+  as the brief asks until WS-H2.2 writes 0.2's, and gains A.3's sentences as what the flag runs
+  ("What M8 builds behind the flag": restricted Level 0 behind the flag, built by WS-L1.1); its
+  Level 0 row is A.3's — "off by default; one entry point, the session flag; no class, no
+  application primitive" —, its test cell naming `StagedConformanceTest` and `statement.rs`.
+  `R-21.1-01`'s text in `tools/spec_matrix.py`'s `SEEDED` and in the matrix became "Level 0 off by
+  default, behind --level0: every execution without the session flag manytalk --level0 is one of
+  the reference language — … —, the flag the one entry point of restricted Level 0 (no class, no
+  application primitive); StagedConformance current levelZero answers #disabled without the flag
+  and #restricted with it", the identifier keeping its meaning, its notes saying what changed and
+  when. `StagedConformanceTest >> testLevelZeroHasNoEntryPoint` became
+  `testLevelZeroIsOffByDefaultAndHasOneEntryPoint`: the seven globals absent; the diagnostics
+  namespace's selectors naming Level 0 exactly its readers (`levelZero`, `levelZeroMode` and, once
+  WS-L1.2 adds it, `withoutLevelZeroDo:`), each declaring a primitive of Level 0; `Processor`
+  understanding neither `levelZero` nor `levelZeroMode`, `Transaction` not `speculate:`; no method
+  of `Object`, `Behavior`, `Process`, `Processor class`, `BlockClosure`, `CompiledMethod`,
+  `SystemDictionary`, `Transaction`, `Transaction class` or `RuntimeDiagnostics` declaring a
+  primitive of Level 0 (a bounded set: K8's lesson for a soaked test); `RuntimeDiagnostics
+  levelZero` fifteen fields, the mode first and the counts non-negative Integers, the record's mode
+  the session's; and without the flag every count 0 (F.6's flag-off invariance, never asserted
+  under the flag). `testTheImageCarriesTheStatement` reads the mode and asserts the record's
+  `levelZero` equal to it, `printOn:` saying "restricted Level 0 (--level0)" or "Level 0 disabled"
+  and never the other. `crates/manytalk/tests/statement.rs` keeps M8.0's legs and gains
+  `level0_primitives_are_diagnostics`: the primitives of the binary's three tables whose names
+  begin with `level0` are exactly `level0Mode`, `level0Stats` and `level0WithoutDo`, each
+  `Diagnostics`. `StagedConformance`'s class comment and `Conformance-Statement`'s package comment
+  follow; ADR-021's amendment note records the change.
+- **The stage-7 plan (K.1, K.2).** `conformance/stage7-plan.toml` plans both rows, each
+  `interleaving` with an `sunit` leg, `level0 = true`, `deterministic = true`, streams `["WS-L",
+  "WS-D8"]`, `blocked_by` naming `WS-L1.1`, `WS-L1.2` and `WS-D8.2` with what each builds for the
+  row: F-34.3-191 (`level0-hashes`; orders `hashSurvivesAcceptance`, `droppedHashIsGone`,
+  `codeChangeDropsAtAcceptance`; checkpoints `level0Completed`, `level0Accepted`,
+  `level0Dropped`, `level0Rewound`) and F-34.3-192 (`level0-barriers`; orders
+  `revocationDuringAttempt`, `grantAfterInFlightAttempt`; checkpoints `level0Resolving`,
+  `level0Completed`, `level0Accepted`, `level0Dropped`, `level0Rewound`, `leaseReturned`,
+  `scopeForkBeforeAcceptance`), with F.5's sketches and K.2's stances in their `ambiguity` fields.
+  `STAGES[7]` gains the checkpoint `scopeForkBeforeAcceptance` (departure 2). `conformance_sync.py
+  --sync` linked the seven row tests: both rows `planned`, 288 of 307 rows linked.
+- **`Conformance-LevelZero` (K.2, K.3).** Ten classes: the harness `Level0Case`, the fixture
+  `Level0Fixture` (an identity class with one field, `datum`; its pure class-side methods
+  `sumTo:`, `hashedStructuresOf:`, `hashedStructuresOf:readingDatumOf:noting:`, `versionedAnswer`,
+  `firstOf:`, `digitsOf:`, `sumIsEven:`, `sumTo:thenDatumOf:`, its instance-side `sumTo:`,
+  `storeSumOf:` and the actor turn `sum:`), the value class `Level0Workload` (`seed:`, `run`,
+  `digest`, `sizes`; two kernels for WS-D8.2 to replace by F.3's) and seven test classes with 43
+  tests, every one a skeleton (below). The package comment and every class comment name each leg
+  with its row and §.
+- **The runner (J row 8; `crates/manytalk/src/test.rs`, `session.rs`).** A soak's line ends with
+  the seeds run and the test's wall time over them, `… ok [1000 seeds, 12.345 s]` (`result_line`),
+  and every results entry carries `duration_ms`. `RuntimeOptions.test_budget` (default
+  `DEFAULT_TEST_BUDGET`, 20) and `RuntimeOptions::test_budget_limit()`, `K` times the per-test limit
+  (`effective_timeout`) in a soak, `None` with `K` = 0, without `--seeds` or without a limit;
+  `run_seeds` stops a test's seeds once a seed has run and the budget is spent, and `spend_budget`
+  makes the test an error, "the test's budget is spent: its N seed(s) took T s, past K times the
+  per-test limit of L s (--test-budget K); the remaining seeds were not run". After every seed,
+  `leftover_turns` reads the ledger's actor records (`Ledger::actor_ids`, `with_actor`,
+  `ActorRecord::active` and `spawner`): an active turn whose pid exceeds the test's, after the
+  `Transcript`'s drain and the idle actors' closing, outlived its test; `leftover_report` prints
+  `leftover turns: N actor turn(s) outlived the seed of their test, S of them of actors the test
+  spawned, after M test(s) — a report, not a failure (ADR-022 J row 8):` and a line per test with
+  its seeds (ten named, the rest counted) and its actors (an image service's marked "an actor the
+  test did not spawn"), and the entry carries `leftover_turns`; nothing fails.
+  `scripts/stage6-gate.sh` and `scripts/release-gate.sh` repeat the report's line in their
+  summaries. **`cli.rs`'s change, a commit of its own** (L.7): `parse_test` parses
+  `--test-budget <k>` into the field `test_budget` of `RuntimeOptions` (an option of `test` alone),
+  `TEST_USAGE` names it and the soak line, and `the_test_budget_is_a_test_option` checks it;
+  `tests/test_cmd.rs`'s `a_soaks_budget_stops_a_tests_remaining_seeds` runs the budget end to end
+  in the same commit.
+- **The machine line (J row 10; D39).** `RESULTS.md`'s last baseline section, P1.4's, gains a
+  paragraph beginning **Machine:** that names `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu`
+  `12` and `hw.perflevel1.physicalcpu` `4`, the release machine as the benches read it from
+  `sysctl` (read on that machine on 2026-10-29: P1.4's conditions name the chip and its cores, not
+  the model identifier). `tools/baseline_check.py`: contract item 5; `Machine` (`model`,
+  `performance`, `efficiency`; `parse` for `MODEL:P:E`), `MACHINE_KEYS`, `section_machine`,
+  `sysctl`, `this_machine`, `check_machine` (answering whether the checks bind here),
+  `parse_bench(…, binding)` reporting, elsewhere,
+  `bench data …: 4.50× — data on this machine, not the release machine (D39)`, `Report.binding`,
+  `check(…, read_machine=)` and `--this-machine MODEL:P:E`; the closing line on another machine,
+  "… every recorded check holds; not the release machine (D39): a rerun's numbers are data, not
+  the gate's verdict". `scripts/release-gate.sh`'s summary repeats the machine line and the data.
+
+**The skeletons** (K.2; ADR-020 S's practice): every test written with its assertions, its first
+statement a skip on one line naming the slices it waits for, `needs WS-L1.1 (ADR-022 L)` (32 tests),
+`needs WS-L1.1, WS-L1.2 (ADR-022 L)` (8: the legs that hold a helper's checkpoint, the thrash
+workload's predictor, the attempts listing, `withoutLevelZeroDo:`) or `needs WS-L1.1, WS-L1.2,
+WS-D8.2 (ADR-022 L)` (3: the workloads). By class and leg:
+
+- `LevelZeroHashTest` (F-34.3-191): `testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance`
+  (a; L1.1), `testTheHashSurvivesACollectionWhileTheAttemptIsHeld` (b, `hashSurvivesAcceptance`;
+  L1.1, L1.2), `testADroppedAttemptsKeysAreGoneAndTheReexecutionsStand` (c, `droppedHashIsGone`;
+  L1.1), `testACodeChangeDropsTheResultAtAcceptance` (d, `codeChangeDropsAtAcceptance`; L1.1,
+  L1.2).
+- `LevelZeroRevocationTest` (F-34.3-192):
+  `testARevocationDropsTheInFlightAttemptBeforeTheLeaseReturns` (a, `revocationDuringAttempt`;
+  L1.1, L1.2), `testASendWithALentOperandIsNeverAccepted` (b; L1.1),
+  `testAGrantResolvesTheOwnersInFlightAttemptFirst` (c, `grantAfterInFlightAttempt`; L1.1, L1.2).
+- `Level0OperandTest` (§25.2, 13; L1.1): a receiver, an argument, a primitive operand, `==`,
+  `identityHash`, a store, an outer-temporary store, a block capture, a return, a non-local return,
+  `thisContext`, `printOn:`, a conditional jump.
+- `Level0BarrierTest` (E.1's 15 rows; L1.1, row 13 L1.2 too): spawning (before `#childAccepted`),
+  a future's observation, process control, synchronisation (before the body's note), an authority
+  operation, transaction entry (before `#atomicEntered`), an irrevocable effect, reflective
+  modification, a signal, a managed store (before `#sharedWriteBeforeAcceptance`), a block's
+  capture, diagnostics, cancellation delivery (the drop and the rewind), a turn's end (before
+  `#actorTurnEnded`), ID reservation.
+- `Level0ProgressTest` (§26): `testAThrashingWorkloadCompletesWithItsMethodSuppressed` (L1.1,
+  L1.2), `testObservingAtOnceNeverWaitsForAnEntryNobodyRuns` (L1.1),
+  `testOneWorkerAnswersTheOraclesDigest` (L1.1, L1.2, D8.2).
+- `Level0WorkloadTest` (F.2, the `differential` form; L1.1, L1.2, D8.2):
+  `testEverySeedsDigestUnderTheFlagIsTheOraclesDigest`,
+  `testBothReceiverShapesAnswerTheOraclesDigest`.
+- `Level0DiagnosticsTest` (N.1, N.3): `testTheRecordCountsAnAcceptedAttempt` (L1.1),
+  `testAHeldAttemptIsListedByAttempts` (L1.1, L1.2),
+  `testWithoutLevelZeroDoTurnsCandidacyOffForItsExtent` (L1.1, L1.2).
+
+**Departures from the brief, F.5 and K**, each decided conservatively:
+
+1. *The skip lines name the slices each test waits for*, not `needs WS-L1.1 (ADR-022 L)` alone: a
+   leg that holds a helper's checkpoint waits for L1.2's deterministic holds (L.5), the workloads
+   for D8.2 (ADR-020 S's practice: a test names the slices of the table it waits for).
+   `test_stage_plan.py` pins the forms.
+2. *F-34.3-192's grant leg binds `#scopeForkBeforeAcceptance`*, not F.5's `#leaseGranted`, which
+   only a sequential-lending grant's invocation passes (ADR-018 I): a fork under an exclusive borrow
+   is granted at its acceptance, before which the forking owner arrives at
+   `#scopeForkBeforeAcceptance`. `STAGES[7]` gains the name (15 checkpoints).
+3. *F-34.3-192's "the owner cancels the scope" is a sibling's failure*, which cancels the unfinished
+   children (§10.5): a `TaskScope` exposes no cancel (§10.9 as built).
+4. *F-34.3-192's leg (b) asserts "never accepted"*, not F.5's "never a candidate": C.1 as the review
+   revised it admits an argument of any kind, the guard catching the read; no acceptance and the
+   datum read inline hold under both readings.
+5. *F-34.3-191's "accepted in at least one seed" is asserted in every seed*: each test forgets the
+   predictor first (`Level0Case >> forgetPredictions` moves the code epoch, with which H.2 resets
+   the predictor's records).
+6. *F-34.3-191's scripted legs issue their sends in the test process*, not in a task: a task's
+   result must be a value or a read-only Array, and the legs' structures are identity objects; a
+   watcher task forces the collection (b) and installs the new code (d) while the attempt is held,
+   as F.5 (b) describes.
+7. *The budget*: none without a per-test limit (a reference soak without `--timeout` keeps no
+   limit); a seed that has begun ends, and a test whose last seed ends past the budget is not
+   stopped; the spent budget makes the test an `error`, as a timeout is.
+8. *The leftover-turn report counts the turns after every seed*, passing or not, and tells the
+   turns of actors the test spawned from an image service's, which K8 noted would need a rule of
+   its own.
+9. *The machine*: a baseline section without its `**Machine:**` paragraph fails; a machine whose
+   keys cannot be read counts as another machine; the recorded checks bind everywhere, being the
+   release machine's numbers, and only a rerun's are data elsewhere.
+10. *`scripts/check.sh` gains no line*: K.5's `manytalk test --level0 --filter
+    Conformance-LevelZero` under both executors would run 43 skips today, and `check.sh` builds no
+    image; the slice that un-skips the first test adds it, with a fresh image of its own.
+11. *Without the flag every test of the package skips* (`requireLevelZero`), as a test the plan
+    flags `level0` may in the oracle's run (K.4), so the package rides in the stage-6 soak's
+    `Conformance-` selection harmlessly.
+12. *The stage-6 gate's soak runs under `--test-budget 100`* (1000 s a test), not the default 20
+    (200 s): the default would fail the 1000-seed soak, the release gate's step 1, on the two
+    tests of `PackageManagerTest` whose walks over every linked class WS-K8 recorded as passing in
+    about five minutes each. Run with the soak's class-defining tests (`ValueEvolutionTest`,
+    `ValueEqualityTest`, `ConformanceSchemasTest`, `ExportProjectionTest`,
+    `Example07ValueVersions`) over parallel seeds 1..1000 on 4 workers, both spent the default —
+    `testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect` at seed 617 (0.32 s a seed),
+    `testTheClassesOfAPackageAreItsBoundClasses` at seed 731 (0.27 s), some 320 and 270 s
+    projected for the 1000 —, every other test of the run under 52 s. The default stays the
+    brief's policy, 20, for every other soak; whether the walks should read a smaller population
+    (WS-K8's lesson, which K8 declined for them) or the gate keep the larger budget is the
+    integrator's and WS-C's, and the gate's comment says why it carries 100.
+13. *The development guide's rows are written here*, though the brief names
+    `docs/development.md` H2.1's: H2.1's departure 5 left the slices' command rows to them and its
+    note asks a round-1 slice to correct its own row's sentence, so at the merge with main 3bb5648
+    the `test` row gains `--test-budget K`, the soak line, `duration_ms` and the leftover-turn
+    report, the `baseline_check.py` row the machine line and `--this-machine`, the stage-6 gate's
+    row its soak's budget, and the stream table's D row names the runner's files (`test.rs`,
+    `RuntimeOptions.test_budget` in `session.rs`).
+
+**For WS-L1.1, WS-L1.2 and WS-D8.2** (what the skeletons assume, each a place to adjust a test
+rather than the mechanism if the mechanism is built otherwise):
+
+- A shell arrives at its checkpoints under its owner's name (C.2: its pid is the owner's), so a
+  script binds `#level0Started` and `#level0Completed` with `checkpoint:for:occurrence:` by the
+  issuing process's role; an issuing process names itself just before its candidate send, its
+  operands computed first, and `Level0Case class >> begin:` makes both notes' names before the
+  region it opens (answering the end note for `end:`), so that no send of the harness — a
+  concatenation — can be an attempt inside a region `passesOf:` reads.
+- The checkpoint trace records names, not processes: the skeletons read N.2's names from it only
+  between role-named notes of an issuing process the test process waits for (`passesOf:`), or bind
+  them in scripts; `Checkpoint await: #level0Completed` (legs (b) and (d) of F-34.3-191, the
+  attempts listing) takes the first completion since the install, which the test's own process
+  does not make before it.
+- `RuntimeDiagnostics processes` marks a process waiting on its attempt with `waitKind #level0`
+  (N.1); `RuntimeDiagnostics attempts` lists a Level 0 attempt as a record holding `#level0` and
+  the method's selector; `withoutLevelZeroDo:` refuses a block with an argument with
+  `InvalidArgument`; `levelZero`'s fields are N.1's order (`Level0Case class >> fields`).
+- An actor's turn runs under its actor's name (`Level0BarrierTest`'s row 14 binds `barrier14`).
+- The fixture's pure methods have a loop or several sends (H.2's cost hint); the one-send helpers
+  of the operand tests (`sumReturnedBy:`, `sumByNonLocalReturn:`) rely on the predictor not
+  admitting them, so that the frame a test exercises is the one that issued the attempt.
+- `statement.rs`'s `the_image_carries_the_statement_the_binary_prints` asserts every count 0 under
+  the flag "before WS-L1.1" (M8.0's leg, kept): L1.1 relaxes it when its counters count.
+- The runner's report already names the `SystemChangeNotifier`'s turn, an image service's, after
+  some of the tests that install or remove methods (the service's publication still running when
+  the test ends): six to eight tests in the reference runs of the suite and two to five in the
+  parallel ones, and `StagedConformanceTest >> testAnUnknownPrimitiveFallsIntoItsBody` after 36
+  and 54 of 100 parallel seeds in two runs; the turns of actors a test spawned: none in the suite.
+  The set varies from run to run with the same seed, with the flag and without it, so a difference
+  between two reports is no difference of interleaving: the interleaving packages' results
+  entries, their seeds and orders, are the check that the flag-off path is main's (F.6).
+- The stage-7 gate's soak (WS-D8.2's) will meet `PackageManagerTest`'s two walks too if its
+  selection is the stage-6 soak's: departure 12's budget applies to it as well.
+
+**Verification** (the slice's release, fault-injection and debug binaries on its tree at main
+366a70a, beside main 9e0b819's binary and image — 366a70a changed documents only —; the machine
+other slices' runs and a measuring hold kept busy, so no time here is a measurement).
+`scripts/check.sh` green. The suite under each executor, with and without `--level0` (the
+parallel runs under `--timeout 120`): 1649 tests, 1562 passed and 87 skipped, every test of main's
+run keeping its status but `StagedConformanceTest`'s two flag legs, which failed on main under the
+flag (`Expected #disabled but was #restricted`) and pass, and the 43 new tests skipped; the
+fault-injection build 1606 passed and 43 skipped under each executor. The stage-6 gate's
+interleaving packages (152 tests) over seeds 1..100, reference and parallel: every entry of the
+results file — status, seeds, failed seeds, orders — main's, and the reference run's the same
+under `--level0`. `Conformance-Statement` and `Conformance-LevelZero` in the debug build under
+`MANYTALK_GC_STRESS=7` and over parallel seeds 1..100 in release, each with and without the flag:
+10 passed, 43 skipped. `cargo test -p manytalk` (`statement.rs`, `test_cmd.rs`, the runner's and
+the session's unit tests, `cli.rs`'s), the tools' 260 tests, `docs_check.py`,
+`spec_matrix.py --check` and `stage_plan.py --check` for stages 2 to 7. 52 doits over the
+fixture, the harness and the bodies that need no mechanism answered what the tests expect. The
+budget: departure 12's soak and `test_cmd.rs`'s end-to-end test. The machine: `baseline_check.py`
+on the tree reads `Mac16,6` with 12 and 4 cores, so the checks bind here; its one failure, item
+2's re-measure (code changed since `9b2c121`, M8.0's and this slice's), is main's too since M8.0
+(WS-P2.1 measures the M8.0 base); its tests run the other machine's fixture, which passes with the
+note.
+
+**The final verification** (the tree merged with main 3bb5648, documents only since 366a70a, with
+the harness's last change: `Level0Case class >> begin:` making its notes' names before the region,
+F-34.3-192 (a)'s borrower computing its operand before it names itself). `scripts/check.sh` green.
+The suite under each executor, with and without `--level0`: 1649 tests, 1562 passed and 87
+skipped, test by test main's statuses but the two flag legs (and
+`CorpusParseTest >> testParsesClassGroup16`, which timed out under load in main's parallel run and
+passes); the fault-injection build 1606 passed and 43 skipped under each executor; the interleaving
+packages' entries main's under both executors, and the reference run's under `--level0`; the two
+packages over parallel seeds 1..100 with and without the flag, and under `MANYTALK_GC_STRESS=7` in
+the debug build under both executors with and without it: 10 passed, 43 skipped;
+`baseline_check.py` as above.
+## Implementation notes of slice E9.0 (WS-E9, round 1)
+
+Slice WS-E9.0 (2026-10-29) builds the owner's decision D42 — durable tool sessions in the browser
+(L.4 as amended, L.9's row) — in `corpus/Web-Server`, `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py` with `tools/tests/test_browser_check.py`, `crates/manytalk/tests/serve.rs`
+and the documents. It touches no runtime crate, no file of the other round-1 slices and no option
+of `serve`. ADR-008's "Implementation notes (M8, durable tool sessions, WS-E9.0)" record the design
+in the protocol's terms; this is the slice's account.
+
+- **The session id** is a `SessionToken` the connection task generates for every upgrade and the
+  listener records when the task's connection becomes a new session: 16 bytes of operating-system
+  entropy, compared in constant time over every live session (`HttpServer >> sessionPresenting:`),
+  never printed, logged or shown, checked only after the server token. The page keeps it in the
+  tab's `sessionStorage` (`manytalk.session`) and presents it as the upgrade's `session` query
+  parameter; the first frame of every connection, `session.attached`, carries it. A known id
+  reattaches, a missing, unknown or retired one starts a new session.
+- **The split's line** is `ToolSession class >> evaluatorOperations`: `eval.evaluate`,
+  `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `inspect.elements`,
+  `diag.owner` and `lifecycle.regions` run in the session's **evaluator actor** (`session <n>
+  evaluations`, a `ToolEvaluator`), forwarded as the request's text, one actor request each, and
+  answered as JSON text; everything else — `code.*`, `diag.*` but `diag.owner`, `lifecycle.self`,
+  `transcript.*`, `session.ping`, `server.*`, the reattach and the takeover — runs in the session's
+  **front process** (`session <n>`, the connection task that started the session), which keeps
+  answering while an evaluation runs.
+- **The cancel's design.** Each evaluation is a turn of the evaluator actor, and an evaluator's
+  turn records its pid in the third cell of the session's control cell for the evaluation's extent.
+  `server.cancelEvaluation { pid }` cancels the session's own evaluation through the actor request
+  the front process made (its `Task`, owner-bound to the front process, ADR-011 C.5), and another
+  session's through the listener actor (`HttpServer >> cancelEvaluation:`), which finds the session
+  by the cell and hands it a `SessionRequest` `#cancelEvaluation`, so that the session cancels its
+  own request: the authority stays where WS-E8.4 put it, and no session holds another's capability.
+  The turn alone ends (ADR-017 D.2): the evaluator actor and its domain — the inspector's other
+  objects, the kept regions — and the session go on; the evaluation's reply is the new error tag
+  `evaluationCancelled`. `server.evaluations` lists the evaluators' active turns for the Processes
+  view's **Cancel…** (from `RuntimeDiagnostics actors`, an evaluator named after its session).
+- **The grace period** is `ToolSession class >> detachedGraceMillis`, 60 000 ms. A detached session
+  waits for a reattach for that long and for as long as an evaluation of it runs, then for the grace
+  period again; an evaluation answered while detached is pushed as `eval.completed` on the
+  reattach. Then the session retires: it asks the listener to forget its id
+  (`HttpServer >> retireSession:`), closes a connection handed over meanwhile and its evaluator, and
+  ends.
+- **The takeover.** The listener hands a session every connection presenting its id; a session that
+  has a connection pushes `session.takenOver` on it, closes it and adopts the newer one. The older
+  page enters the state `takenOver`, does not reconnect by itself, and offers **Take it back** and
+  **New session**.
+- **The operations' names**: the pushes `session.attached { session, number, resumed, evaluating,
+  evaluator, graceMillis }`, `session.takenOver { number }` and `eval.completed { result | error,
+  purpose }`; the requests `server.evaluations` and `server.cancelEvaluation { pid }`; the error tag
+  `evaluationCancelled`; `eval.evaluate`'s optional `purpose`. In the image: `SessionRequest` (the
+  listener's requests to a session, a value), `ToolEvaluator`, `EvaluatorRequest`,
+  `ServerConnection >> beSession:number:queue:`, `presents:`, `retireSession`, `hand:`,
+  `evaluationPid`, `HttpServer >> attach:handle:queue:token:`, `retireSession:`,
+  `cancelEvaluation:`, `ToolSession >> serveAs:token:queue:control:` and `serveSlice`, and
+  `HttpRequestHandler >> presentedSession`.
+- **The page** keeps the workspace's text and selection (`manytalk.workspace`), the browser's
+  selection (`manytalk.browser`) and the inspector's handle with its trail (`manytalk.inspector`) in
+  `sessionStorage`; during an evaluation the workspace and the inspector do not react and show the
+  busy cursor.
+
+**Departures.** (1) D42 suggested each evaluation as a structured child of the evaluating process;
+the evaluator is an **actor** instead, its turns the evaluations: a structured child's regions are
+its own (`OwnedRegion create` in a child belongs to the child, a `SharedRegion` it creates is
+managed by it) and retire with it, so the kept regions of the Regions view and a shared region's
+management would end with each evaluation, while a turn's regions and allocations are its actor's
+(ADR-017 A.3) and a cancelled turn ends alone. A consequence the tools show: an evaluated object's
+owner is the evaluator actor (`diag.owner` `actor`, where it was `process`), and a scope an
+evaluation opens is owned by the evaluator's turn; `browser_check.py --inspect` and `--regions` and
+`serve.rs` follow. (2) A session's front process is named `session <n>`, no longer `connection
+<handle>` (which names a connection task only until its session takes the socket over): the name
+stays across reloads, as the pid does. (3) `lifecycle.regions` reads the kept regions, the
+evaluator's, so it waits for a running evaluation; the Regions view then asks `diag.grants` alone
+and keeps its lifecycle part. (4) The page runs one evaluation at a time per session, as the
+workspace is busy anyway; the protocol queues a second in the evaluator's mailbox. (5) A reattach
+waits for the listener's slice in progress (at most 250 ms): the reload leg measured about a second
+from the reload to the reattached page. (6) The inspector reopens the object it showed after a
+reload — beyond D42's point 5, since the objects now survive one. (7) `server.evaluations` finds the
+evaluators by their names; for a moment it may list an inspector request's turn, whose cancel
+answers `notFound`. (8) The brief's "add your legs to `tools/browser_legs.py`'s list": the flags
+are in `browser_check.py`'s `main`, which `browser_legs.py --offered` reads; the release gate's own
+list (`scripts/release-gate.sh`, step 4) is D8.2's to extend with `--reload`, `--busy`,
+`--cancel-evaluation` and `--takeover`. (9) `web/embed.py` cuts a file of more than 8192 bytes
+into literals of at most 8192 bytes, which `WebAssets class >> join:` puts back together (the
+served bytes unchanged; `web/EMBED.md`): with the slice's assets in one literal each,
+`CorpusParseTest >> testParsesClassGroup16` (WS-B8's) passed the parallel executor's 10 s per test,
+10.25 s where main's took 9.1 s. The in-image parser's time is quadratic in the length of a literal
+that holds a non-ASCII character — `Parser >> unquote:` copies and enumerates the token's text by
+character, and a non-ASCII `String` indexes its characters in linear time —, so `WebAssets` alone
+parsed in 9.8 s (8.7 s on main); cut, it parses in about 2 s and the group in 2.3 s. Unquoting the
+scanner's bytes would make that parse linear for every literal, a matter for WS-B.
+
+**For WS-E9.2.** The rows it builds on: every tab's session is a front process `session <n>` (a
+`Task`, the connection table's record, its pid stable across reloads) and an evaluator actor
+`session <n> evaluations`, whose turns appear in `diag.processes` only while they run, each a fresh
+pid — the same pattern as the listener's `web server` turns, so one actor row with its current
+turn's pid, on `lifecycle.actors`, would serve both; `server.evaluations` already answers the
+evaluators' current turns. `server.cancelConnection` of another session's front process ends that
+session — its evaluator closed with it — and the `--cancel` leg for another connection's task
+should name a `session <n>` row; `browser_check.py`'s `processes_view` answers each row's
+`evaluation` (`own`, `other`) and its control (`ownEvaluation`, `evaluation`, `connection`).

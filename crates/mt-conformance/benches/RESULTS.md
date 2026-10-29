@@ -2917,6 +2917,14 @@ stand as the candidate's section records them.
 
 **Commit:** `9b2c121` (the release tree of ManyTalk 0.1)
 
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of the
+conditions below (12 performance and 4 efficiency cores), whose three checks bind (ADR-021 E.6;
+D39). `tools/baseline_check.py` compares it with the machine it runs on: elsewhere a rerun of the
+regression rows is data, and the step passes with the note "not the release machine (D39)"
+(ADR-022 J row 10). Written by slice WS-D8.1 on 2026-10-29 from the release machine's own `sysctl`
+— P1.4's conditions name the chip and its cores, not the model identifier.
+
 **The tree, and what changed since 554287f.** Main 9b2c121 is the candidate with slice WS-K8
 (fb78a03) and slice WS-K9 (9b2c121) merged, beside documents (P1.3's section, the CHANGELOG's 0.1.0
 cut). No `*.rs` or `Cargo.*` file changed, so the release binaries are the candidate's code: the
@@ -4225,6 +4233,11 @@ dispatch and the barrier's `GUARDED` test; and the release gate's three checks m
 the cold ones (J row 2).
 
 **Commit:** `9e0b819` (the merge of slice M8.0)
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of P1.3's and
+P1.4's sections (12 performance and 4 efficiency cores, 128 GB; macOS 27.2, build 26B123), whose
+three checks bind (ADR-021 E.6; D39; ADR-022 J row 10).
 
 **The binaries of the first session** (each a release build of a `git archive` of its commit in a
 target directory of its own, over the image it built from its own corpus): M8.0 (`m80`, 9e0b819:

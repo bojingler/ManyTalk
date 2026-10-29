@@ -3,10 +3,13 @@ question 3; slice WS-D7.2), over fixtures: a ``RESULTS.md`` whose §34.4 baselin
 the contract — the last level-2 section naming the baseline, its commit in a ``**Commit:**`` line
 or in the heading's parentheses, the category table with every category of E.1 filled and
 fallback progress "not applicable", the checks table with the two ratified numbers and the
-owner's target — in a temporary git repository, where the commit must be an ancestor of HEAD with
-no change since to ``*.rs``, ``Cargo.*``, ``corpus/`` or ``web/`` (Markdown excluded); every way
-the contract can be broken; the parsing of ``family_costs --only scaling``'s rows for
-``--with-benches``; and the tool's category list against ADR-021 E.1's table."""
+owner's target, and since slice WS-D8.1 the ``**Machine:**`` paragraph naming the release machine
+(D39; ADR-022 J row 10) — in a temporary git repository, where the commit must be an ancestor of
+HEAD with no change since to ``*.rs``, ``Cargo.*``, ``corpus/`` or ``web/`` (Markdown excluded);
+every way the contract can be broken; the parsing of ``family_costs --only scaling``'s rows for
+``--with-benches``, verdicts on the release machine and data on another one, where the step passes
+with the note "not the release machine (D39)"; and the tool's category list against ADR-021 E.1's
+table."""
 
 from __future__ import annotations
 
@@ -42,21 +45,32 @@ CHECK_ROWS = (
      "**6.04×** (window 16; 0.57× under window 0)", "at least 5×"),
 )
 
+# The release machine of the fixtures, and the paragraph naming it (contract item 5; D39), as P1.4's
+# section of the repository's RESULTS.md writes it: the first line holds two keys, the third key's
+# value continues the paragraph.
+RELEASE = baseline_check.Machine("Mac16,6", 12, 4)
+MACHINE_LINE = ("**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`\n"
+                "`4` — the release machine as the benches read it from `sysctl`.")
+OTHER = baseline_check.Machine("Mac15,14", 24, 8)
+
 
 WARM_CELLS = ("10.48× (8 workers: 6.80×)", "8.95×", "5.91×")
 
 
 def section(heading: str, commit_line: str | None = None, rows: dict[str, str] | None = None,
             checks: tuple = CHECK_ROWS, fallback: str | None = None,
-            warm: tuple[str, ...] | None = None) -> str:
-    """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3); with ``warm``, its checks
-    table has a warm column after the criterion (slice WS-P2.1's shape), one cell a check."""
+            machine_line: str | None = MACHINE_LINE, warm: tuple[str, ...] | None = None) -> str:
+    """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3), with P1.4's machine line;
+    with ``warm``, its checks table has a warm column after the criterion (slice WS-P2.1's shape),
+    one cell a check."""
     rows = dict(CATEGORY_ROWS if rows is None else rows)
     if fallback is not None:
         rows["fallback progress"] = fallback
     lines = [heading, "", "The pass's preamble.", ""]
     if commit_line is not None:
         lines += [commit_line, ""]
+    if machine_line is not None:
+        lines += [machine_line, ""]
     lines += ["### The categories at a glance", "", "| §34.4 category | program | this pass | last recorded |",
               "|---|---|---|---|"]
     for name, measured in rows.items():
@@ -117,9 +131,13 @@ class Repository:
     def head(self) -> str:
         return self.git("rev-parse", "HEAD")
 
-    def check(self, text: str) -> baseline_check.Report:
+    def check(self, text: str, machine: baseline_check.Machine | None = RELEASE,
+              bench_text: str | None = None) -> baseline_check.Report:
+        """The contract over ``text`` as RESULTS.md, the tool running on ``machine`` (the release
+        machine by default; ``None``: one whose keys cannot be read)."""
         self.write("RESULTS.md", text)
-        return baseline_check.check(self.root / "RESULTS.md", self.root)
+        return baseline_check.check(self.root / "RESULTS.md", self.root, bench_text=bench_text,
+                                    read_machine=lambda: machine)
 
 
 class BaselineCheckTests(unittest.TestCase):
@@ -284,18 +302,90 @@ class BaselineCheckTests(unittest.TestCase):
 
     def test_the_command_line(self):
         self.repo.write("RESULTS.md", results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
-        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
-                         "--repo", str(self.repo.root)])
+        tool = ["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+                "--repo", str(self.repo.root)]
+        code, out = run(tool + ["--this-machine", "Mac16,6:12:4"])
         self.assertEqual(code, 0, out)
         self.assertIn("every check holds", out)
+        self.assertIn("the release machine, whose checks bind (D39)", out)
         self.repo.write("crates/a/src/lib.rs", "pub fn changed() {}\n")
-        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
-                         "--repo", str(self.repo.root)])
+        code, out = run(tool + ["--this-machine", "Mac16,6:12:4"])
         self.assertEqual(code, 1, out)
         self.assertIn("re-measure the baseline on this tree", out)
         code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), "--help"])
         self.assertEqual(code, 0, out)
         self.assertIn("--with-benches", out)
+        self.assertIn("--this-machine", out)
+        code, out = run(tool + ["--this-machine", "no-cores"])
+        self.assertEqual(code, 2, out)
+
+    def test_the_section_names_the_release_machine_and_the_checks_bind_there(self):
+        # D39 (ADR-022 J row 10): the machine paragraph's three keys, read across its lines, are
+        # the machine the tool runs on: the checks bind.
+        report = self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
+        self.assert_passes(report)
+        self.assertTrue(report.binding)
+        self.assertIn("machine: Mac16,6, 12 performance and 4 efficiency cores (from its **Machine:** paragraph): "
+                      "the release machine, whose checks bind (D39)", report.lines)
+
+    def test_on_another_machine_the_rerun_is_data_and_the_step_passes_with_the_note(self):
+        # D39: the three regression checks are the release machine's; on another machine — a
+        # different model or core count, or keys that cannot be read — a rerun's numbers are data,
+        # reported beside the criterion and failing nothing, while the recorded checks still bind.
+        text = results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`"))
+        for machine in (OTHER, baseline_check.Machine("Mac16,6", 10, 4), None):
+            with self.subTest(machine=machine):
+                report = self.repo.check(text, machine=machine, bench_text=BENCH_OUTPUT)
+                self.assert_passes(report)
+                self.assertFalse(report.binding)
+                joined = "\n".join(report.lines)
+                self.assertIn("machine: not the release machine (D39): the release machine is Mac16,6, 12 performance "
+                              "and 4 efficiency cores", joined)
+                self.assertIn("bench data G.5's 10 µs bodies inside one transaction (at least 5× on 15 workers, D38: "
+                              "6.04× measured after slice A11.4, the owner's 8× not reached): 1.79× — data on this "
+                              "machine, not the release machine (D39)", joined)
+                self.assertEqual(sum(1 for line in report.lines if line.startswith("recorded check ")), 3)
+        self.assertIn("this machine cannot be read (sysctl)",
+                      "\n".join(self.repo.check(text, machine=None).lines))
+        # The same bench output on the release machine is a verdict, and 1.79× fails D38's check.
+        self.assert_fails(self.repo.check(text, bench_text=BENCH_OUTPUT),
+                          "bench check G.5's 10 µs bodies inside one transaction", "1.79× is under 5×")
+        # Recorded numbers under their criteria fail on every machine: they are the release
+        # machine's own.
+        under = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "4.95×", "at least 5×"))
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`", checks=under)),
+                                          machine=OTHER), "4.95× is under 5×")
+
+    def test_a_section_without_its_machine_or_with_a_malformed_one_fails(self):
+        commit = f"**Commit:** `{self.short}`"
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, machine_line=None))),
+                          "the section names no machine")
+        twice = MACHINE_LINE + "\n\n" + MACHINE_LINE
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, machine_line=twice))),
+                          "names 2 machines")
+        no_model = "**Machine:** `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu` `4`"
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, machine_line=no_model))),
+                          "names no `hw.model`")
+        not_counts = "**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `twelve`, `hw.perflevel1.physicalcpu` `4`"
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, machine_line=not_counts))),
+                          "core counts are not integers")
+        # A machine paragraph after the first ### is not the section's.
+        late = section("## The §34.4 baseline", commit, machine_line=None) + "\n" + MACHINE_LINE + "\n"
+        self.assert_fails(self.repo.check(results(late)), "the section names no machine")
+
+    def test_the_command_line_on_another_machine_passes_with_the_note(self):
+        self.repo.write("RESULTS.md", results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
+        saved = self.repo.root / "scaling.out"
+        saved.write_text(BENCH_OUTPUT, encoding="utf-8")
+        tool = ["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+                "--repo", str(self.repo.root), "--bench-output", str(saved)]
+        code, out = run(tool + ["--this-machine", "Mac15,14:24:8"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("baseline_check: the §34.4 baseline is present, measured on this tree, every recorded check "
+                      "holds; not the release machine (D39)", out)
+        code, out = run(tool + ["--this-machine", "Mac16,6:12:4"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("1.79× is under 5×", out)
 
 
 BENCH_OUTPUT = textwrap.dedent("""
@@ -395,6 +485,28 @@ class ContractTests(unittest.TestCase):
 
     def test_the_criteria_are_the_ratified_numbers_and_d38s_check(self):
         self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 5.0])
+
+    def test_the_repositorys_baseline_names_the_release_machine(self):
+        # ADR-022 J row 10 (slice WS-D8.1): the last baseline section of the repository's RESULTS.md
+        # names the release machine of ADR-021 E.6, the Apple M4 Max with 12 performance and 4
+        # efficiency cores, as the benches read it from sysctl.
+        text = (REPO / "crates" / "mt-conformance" / "benches" / "RESULTS.md").read_text(encoding="utf-8")
+        section = baseline_check.find_section(text)
+        self.assertIsNotNone(section)
+        machine, where = baseline_check.section_machine(section)
+        self.assertEqual(machine, RELEASE, where)
+        self.assertEqual(baseline_check.MACHINE_KEYS,
+                         ("hw.model", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu"))
+
+    def test_this_machine_is_read_from_sysctl_or_answers_none(self):
+        machine = baseline_check.this_machine()
+        if machine is not None:
+            self.assertTrue(machine.model)
+            self.assertGreater(machine.performance, 0)
+        self.assertEqual(baseline_check.Machine.parse("Mac16,6:12:4"), RELEASE)
+        for bad in ("Mac16,6:12", ":12:4", "Mac16,6:x:4"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                baseline_check.Machine.parse(bad)
 
 
 def run(argv: list[str]) -> tuple[int, str]:
