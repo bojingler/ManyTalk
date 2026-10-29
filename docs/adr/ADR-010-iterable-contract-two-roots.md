@@ -138,8 +138,9 @@ ADR-018 "Amendment: no parallel sequential fold".)
 
 ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W1.1, a
 row for Decision 2's table: a weak collection — `WeakArray`, `WeakIdentitySet`,
-`WeakIdentityKeyDictionary` — whose `do:` is an immutable read of the receiver, repeatable for the
-entries something else holds, while an entry nothing else holds may be gone at the next
-enumeration. Its `size` and `isEmpty` count the live entries when they are asked, and its derived
-collections (`collect:`, `select:`, `keys`, `asArray`) are strong snapshots of the species
-(ADR-023 A.4, A.5).
+`WeakIdentityKeyDictionary` — whose `do:` is an immutable read of the receiver in this record's
+sense (it reads the receiver without changing it; in §30.1's categories a managed read of owned
+storage), repeatable for the entries something else holds, while an entry nothing else holds may
+be gone at the next enumeration. Its `size` and `isEmpty` count the live entries when they are
+asked, and its derived collections (`collect:`, `select:`, `keys`, `asArray`) are strong snapshots
+of the species (ADR-023 A.4, A.5).
