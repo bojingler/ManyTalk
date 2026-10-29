@@ -31,7 +31,10 @@ once are desugared as mt-compiler desugars them (F.1: ScopeAnalyser reads each n
 declarations record through Class >> classSideDeclarations, CodeGenerator emits the facilities'
 value and value: sends); ClassDefinitionReader reads WS-B7.1's declaration grammar with tonel.rs's
 refusals and positions; and Compiler compile:in:classified:, the browser's save, runs on
-MethodCompiler. The package is kernel code (ADR-009 P8): pure or immutable-read methods, values
-for what crosses a boundary, the one assembly primitive a reflective modification refused inside a
-transaction; its tests are Kernel-Compiler-Tests."
+MethodCompiler. Slice WS-B8.1 (ADR-022 J row 3) adds the capture-plan literal: the plan argument of
+an under: form written as a literal array of Symbols compiles, here as in mt-compiler, to the
+CapturePlan its standard form CapturePlan snapshotting: answers, built once and held in the literal
+frame, which Recompiler compares field by field. The package is kernel code (ADR-009 P8): pure or
+immutable-read methods, values for what crosses a boundary, the one assembly primitive a reflective
+modification refused inside a transaction; its tests are Kernel-Compiler-Tests."
 Package { #name : #'Kernel-Compiler', #requires : [ #'Kernel-Exceptions', #'Kernel-Text' ] }

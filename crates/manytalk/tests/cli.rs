@@ -115,6 +115,17 @@ fn build_inspect_verify_the_corpus() {
         out.contains("'persisted' accepting, mailbox 1024 (reject), 1 region"),
         "{out}"
     );
+    // ADR-022 B.4 (slice WS-B8.1): the census of the static candidacy summary over every method
+    // of the image, as many as the report's methods line counts.
+    let report = mt_boot::inspect_image(&std::fs::read(&image).unwrap()).unwrap();
+    assert!(
+        out.contains(&format!(
+            "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+            report.speculable_methods, report.methods
+        )),
+        "{out}"
+    );
+    assert!(report.speculable_methods > 0 && report.speculable_methods < report.methods);
 
     let verified = manytalk(&["verify", corpus_text, image_text]);
     assert!(verified.status.success(), "{}", stdout(&verified));

@@ -33,6 +33,7 @@
 //! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only, like a literal array: the corpus reads it through `CompiledMethod >> pragmas`) |
 //! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
+//! | capture-plan literal (ADR-022 J row 3) and its two Arrays | `CapturePlan` / `Array` | `Pointers`, 5 slots, value branch, completed / `Pointers`, identity branch | `VALUE` (completed; the Arrays read-only, `freeze`) |
 //! | global binding, class-variable binding | `Array` (3 slots, `global_binding` layout: KEY, VALUE and the inline OREC `Unlocked(0)` since layout version 7, ADR-019 A.2) | `Pointers` | [`IMAGE_SHARED_TAG`] (tag 1 once the boot phase seals it, ADR-014) |
 //! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
@@ -132,6 +133,19 @@
 //! ADR-004); a block its `CompiledBlock` object; `Global` and `ClassVariable` literals the
 //! binding objects.
 //! Scaled decimals are rejected (no corpus class yet).
+//!
+//! A capture-plan literal (`Literal::CapturePlan`, ADR-022 J row 3; slice WS-B8.1) becomes the
+//! completed `CapturePlan` value `CapturePlan snapshotting: names` answers, its slots by the
+//! corpus class's fields ([`CAPTURE_PLAN_SLOTS`]): `snapshotting` a read-only `Array` of the
+//! name Symbols in the literal's order (distinct, first occurrence kept by the compiler);
+//! `borrowing` and `allocating` one empty read-only `Array`, which an empty `snapshotting` is
+//! as well — the plan's empty facets share one Array, as every empty facet of a plan the
+//! corpus builds holds `CapturePlan noEntries`' one —; `snapshotKey` the String value of the
+//! distinct names in ascending byte order separated by spaces (`CapturePlan class >> keyOf:`,
+//! `''` for none); `requestKey` `nil` (no requests). The value completes through the completer
+//! like every boot value (`complete_pointer_value`: its descriptor's equality key, so its hash
+//! is the one a plan built at run time gets). A corpus without the class refuses the literal
+//! ([`LowerError::MissingClass`]).
 //!
 //! # Escape schemas
 //!
@@ -254,6 +268,17 @@ pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
     "hasNonLocalReturn",
 ];
 
+/// The fields of the corpus value class `CapturePlan` (`Kernel-Closures`; ADR-013) a
+/// capture-plan literal fills, by name (ADR-022 J row 3): the class's whole layout, so a plan
+/// literal sets every slot.
+pub const CAPTURE_PLAN_SLOTS: [&str; 5] = [
+    "snapshotting",
+    "borrowing",
+    "allocating",
+    "snapshotKey",
+    "requestKey",
+];
+
 /// The instance variables of the corpus class `ExceptionEscapeSchema` whose slots a lowered
 /// `#escapeSchema` fills.
 pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
@@ -363,6 +388,14 @@ pub enum LowerError<E> {
         /// The instance variable.
         slot: String,
     },
+    /// The corpus class `CapturePlan` has an instance variable a capture-plan literal cannot fill
+    /// (ADR-022 J row 3: the lowering fills [`CAPTURE_PLAN_SLOTS`]).
+    UnexpectedSlot {
+        /// The class.
+        class: String,
+        /// The instance variable.
+        slot: String,
+    },
     /// A method refers to a global the plan does not list.
     UnknownGlobal {
         /// `Class>>selector`, or `#globals` for a package manifest.
@@ -425,6 +458,10 @@ impl<E: fmt::Display> fmt::Display for LowerError<E> {
             LowerError::MissingSlot { class, slot } => {
                 write!(f, "{class} has no instance variable {slot}")
             }
+            LowerError::UnexpectedSlot { class, slot } => write!(
+                f,
+                "{class} has the instance variable {slot}, which a capture-plan literal cannot fill"
+            ),
             LowerError::UnknownGlobal { method, name } => {
                 write!(f, "{method}: the global {name} is not in the plan")
             }
@@ -468,6 +505,10 @@ pub struct LowerStats {
     pub globals: usize,
     /// Literal arrays (nested ones included).
     pub literal_arrays: usize,
+    /// Capture-plan literals (ADR-022 J row 3): the `CapturePlan` values of literal `under:`
+    /// plans, each with its snapshot Array, one empty facet Array and its key String (counted
+    /// among `strings`).
+    pub capture_plans: usize,
     /// `LargeInteger` literals.
     pub large_integers: usize,
     /// Float literals.
@@ -477,11 +518,12 @@ pub struct LowerStats {
 }
 
 impl LowerStats {
-    /// Adds the per-code counts (blocks, literal arrays, large integers, floats, strings) of a
-    /// [`CodeLowerer`].
+    /// Adds the per-code counts (blocks, literal arrays, capture plans, large integers, floats,
+    /// strings) of a [`CodeLowerer`].
     pub fn add_code(&mut self, code: &LowerStats) {
         self.blocks += code.blocks;
         self.literal_arrays += code.literal_arrays;
+        self.capture_plans += code.capture_plans;
         self.large_integers += code.large_integers;
         self.floats += code.floats;
         self.strings += code.strings;
@@ -492,7 +534,7 @@ impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} classes ({} value classes declared, {} escape schemas, {} export projections), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
+            "{} classes ({} value classes declared, {} escape schemas, {} export projections), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} capture plans, {} large integers, {} floats, {} strings",
             self.classes,
             self.value_classes,
             self.escape_schemas,
@@ -502,6 +544,7 @@ impl fmt::Display for LowerStats {
             self.symbols,
             self.globals,
             self.literal_arrays,
+            self.capture_plans,
             self.large_integers,
             self.floats,
             self.strings
@@ -649,6 +692,7 @@ struct Core {
     capture_manifest: Option<ClassIndex>,
     value_descriptor: Option<ClassIndex>,
     manifest_slots: Option<ManifestSlots>,
+    capture_plan: Option<(ClassIndex, CapturePlanSlots)>,
     escape_schema: Option<ClassIndex>,
     escape_schema_slots: Option<EscapeSchemaSlots>,
     /// `ExportProjection`, whose instance layout must be exactly
@@ -676,6 +720,24 @@ impl Core {
                     slot: slot.to_string(),
                 },
             )?),
+            None => None,
+        };
+        let capture_plan = match plan.class("CapturePlan") {
+            Some(class) => Some((
+                required("CapturePlan", "capture-plan literals")?,
+                CapturePlanSlots::from_layout(&class.layout.instance).map_err(|problem| {
+                    match problem {
+                        PlanLayoutError::Missing(slot) => LowerError::MissingSlot {
+                            class: class.name.clone(),
+                            slot,
+                        },
+                        PlanLayoutError::Unexpected(slot) => LowerError::UnexpectedSlot {
+                            class: class.name.clone(),
+                            slot,
+                        },
+                    }
+                })?,
+            )),
             None => None,
         };
         let escape_schema_slots = match plan.class("ExceptionEscapeSchema") {
@@ -722,6 +784,7 @@ impl Core {
             capture_manifest: optional("CaptureManifest"),
             value_descriptor: optional("ValueDescriptor"),
             manifest_slots,
+            capture_plan,
             escape_schema: optional("ExceptionEscapeSchema"),
             escape_schema_slots,
             export_projection: optional("ExportProjection"),
@@ -740,6 +803,7 @@ impl Core {
             compiled_block: self.compiled_block,
             capture_manifest: self.capture_manifest,
             manifest_slots: self.manifest_slots,
+            capture_plan: self.capture_plan,
         }
     }
 
@@ -793,6 +857,60 @@ impl ManifestSlots {
     }
 }
 
+/// Slot indices of a `CapturePlan` instance, by the corpus class's fields
+/// ([`CAPTURE_PLAN_SLOTS`]): where a capture-plan literal puts what (ADR-022 J row 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapturePlanSlots {
+    /// `snapshotting`: the read-only Array of the snapshot names.
+    pub snapshotting: usize,
+    /// `borrowing`: an empty read-only Array.
+    pub borrowing: usize,
+    /// `allocating`: an empty read-only Array.
+    pub allocating: usize,
+    /// `snapshotKey`: the String value of the sorted distinct names.
+    pub snapshot_key: usize,
+    /// `requestKey`: `nil`.
+    pub request_key: usize,
+}
+
+/// Why a `CapturePlan` class's layout cannot hold a capture-plan literal
+/// ([`CapturePlanSlots::from_layout`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanLayoutError {
+    /// The layout lacks this field of [`CAPTURE_PLAN_SLOTS`].
+    Missing(String),
+    /// The layout has this field beyond them, which a plan literal cannot fill.
+    Unexpected(String),
+}
+
+impl CapturePlanSlots {
+    /// The slots of a `CapturePlan` class whose whole instance layout is `layout`, which must be
+    /// exactly the five fields of [`CAPTURE_PLAN_SLOTS`] in some order — a plan literal sets
+    /// every slot of its value; the error names the first field the layout lacks, or the first
+    /// it has beyond them.
+    pub fn from_layout(layout: &[String]) -> Result<CapturePlanSlots, PlanLayoutError> {
+        if let Some(extra) = layout
+            .iter()
+            .find(|name| !CAPTURE_PLAN_SLOTS.contains(&name.as_str()))
+        {
+            return Err(PlanLayoutError::Unexpected(extra.clone()));
+        }
+        let index = |slot: &str| {
+            layout
+                .iter()
+                .position(|name| name == slot)
+                .ok_or_else(|| PlanLayoutError::Missing(slot.to_string()))
+        };
+        Ok(CapturePlanSlots {
+            snapshotting: index(CAPTURE_PLAN_SLOTS[0])?,
+            borrowing: index(CAPTURE_PLAN_SLOTS[1])?,
+            allocating: index(CAPTURE_PLAN_SLOTS[2])?,
+            snapshot_key: index(CAPTURE_PLAN_SLOTS[3])?,
+            request_key: index(CAPTURE_PLAN_SLOTS[4])?,
+        })
+    }
+}
+
 /// The classes and layouts the code lowering ([`CodeLowerer`]) needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeClasses {
@@ -814,6 +932,9 @@ pub struct CodeClasses {
     pub capture_manifest: Option<ClassIndex>,
     /// The manifest slots, when the corpus defines `CaptureManifest`.
     pub manifest_slots: Option<ManifestSlots>,
+    /// `CapturePlan` and its slots, when the corpus defines it: capture-plan literals (ADR-022
+    /// J row 3).
+    pub capture_plan: Option<(ClassIndex, CapturePlanSlots)>,
 }
 
 /// Where the binding objects of `Global` and `ClassVariable` literals come from: the boot's
@@ -1937,6 +2058,47 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         self.array_of(&[name, module, effect, error], Tag::RUNTIME)
     }
 
+    /// A capture-plan literal (ADR-022 J row 3; slice WS-B8.1): the completed `CapturePlan`
+    /// value `CapturePlan snapshotting: names` answers — the read-only Array of the name
+    /// Symbols, one empty read-only Array for the empty facets (the snapshot facet too when
+    /// `names` is empty), the key String of the sorted names, no request key —, built once,
+    /// here (see the module documentation, "Compiled code").
+    fn capture_plan(&mut self, names: &[String]) -> Res<B::Handle, B> {
+        let (class, slots) = self
+            .classes
+            .capture_plan
+            .ok_or_else(|| LowerError::MissingClass {
+                name: "CapturePlan".to_string(),
+                needed_for: "capture-plan literals (a literal under: plan, ADR-022 J row 3)"
+                    .to_string(),
+            })?;
+        let mut symbols = Vec::with_capacity(names.len());
+        for name in names {
+            symbols.push(self.sym(name)?);
+        }
+        let empty = self.frozen_array_of(&[])?;
+        let snapshotting = if symbols.is_empty() {
+            empty
+        } else {
+            self.frozen_array_of(&symbols)?
+        };
+        // `CapturePlan class >> keyOf:`: the distinct names in ascending order (Symbol `<=`
+        // compares code points, which byte order of UTF-8 is) separated by one space.
+        let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
+        let key = self.string(&sorted.join(" "), "capture-plan literals")?;
+        let plan = self.b.allocate_value(class, CAPTURE_PLAN_SLOTS.len())?;
+        self.set(plan, slots.snapshotting, snapshotting)?;
+        self.set(plan, slots.borrowing, empty)?;
+        self.set(plan, slots.allocating, empty)?;
+        self.set(plan, slots.snapshot_key, key)?;
+        let nil = self.nil();
+        self.set(plan, slots.request_key, nil)?;
+        self.b.complete_pointer_value(plan)?;
+        self.stats.capture_plans += 1;
+        Ok(plan)
+    }
+
     fn literal(
         &mut self,
         literal: &Literal,
@@ -1993,6 +2155,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
                 self.b.freeze(array)?;
                 Ok(array)
             }
+            Literal::CapturePlan(names) => self.capture_plan(names),
             Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.classes.byte_array, bytes)?),
             Literal::Nil => Ok(self.nil()),
             Literal::True => Ok(self.boolean(true)),

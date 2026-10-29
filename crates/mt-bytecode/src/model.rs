@@ -174,9 +174,11 @@ impl TempDecl {
 /// A literal of a method or block.
 ///
 /// Literal policy (ADR-004): `String`, `Symbol` and `ByteArray` are values; a literal
-/// `Array` is a read-only identity array (a literal, not a construction); `Block` is the
-/// nested `CompiledBlock` instantiated by `createBlock`; `Global` and `ClassVariable` are
-/// binding references accessed through the global instructions.
+/// `Array` is a read-only identity array (a literal, not a construction); `CapturePlan` is the
+/// completed `CapturePlan` value of a literal plan argument (ADR-022 J row 3, slice WS-B8.1),
+/// pushed like any other plain literal; `Block` is the nested `CompiledBlock` instantiated by
+/// `createBlock`; `Global` and `ClassVariable` are binding references accessed through the
+/// global instructions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Literal {
     /// An integer kept as text with its value when it fits in `i64`.
@@ -208,6 +210,17 @@ pub enum Literal {
     Character(char),
     /// A read-only identity array.
     Array(Vec<Literal>),
+    /// A capture plan of snapshot names, built once (ADR-013 §2; ADR-022 J row 3, slice
+    /// WS-B8.1): the plan argument of an `under:` form written as a literal Symbol array —
+    /// `[ … ] futureUnder: #(total)`, whose standard form is `[ … ] futureUnder: (CapturePlan
+    /// snapshotting: #(total))` — compiles to this literal, which the lowering builds into the
+    /// completed `CapturePlan` value that standard form answers: the names as its read-only
+    /// `snapshotting` Array, empty `borrowing` and `allocating` facets, its `snapshotKey` String
+    /// and no `requestKey`. The names are the plan's distinct snapshot names in first-occurrence
+    /// order (the compiler merges a repeated name, as `CapturePlan` does); the verifier admits
+    /// the literal wherever it admits a plain literal (`pushLiteral`), so bytecode version 2 is
+    /// unchanged.
+    CapturePlan(Vec<String>),
     /// A byte array value.
     ByteArray(Vec<u8>),
     /// `nil`
@@ -276,20 +289,34 @@ fn symbol_is_plain(text: &str) -> bool {
     true
 }
 
+/// A symbol as the disassembler prints it: `#name` when plain, `#'…'` otherwise.
+fn write_symbol(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+    if symbol_is_plain(s) {
+        write!(f, "#{s}")
+    } else {
+        write!(f, "#'{}'", s.replace('\'', "''"))
+    }
+}
+
 impl fmt::Display for Literal {
-    /// Smalltalk-like print form used by the disassembler.
+    /// Smalltalk-like print form used by the disassembler; a capture plan prints as the value's
+    /// `printOn:` does, `CapturePlan(#counter #total)`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Literal::Integer { text, .. }
             | Literal::Float { text, .. }
             | Literal::ScaledDecimal { text, .. } => f.write_str(text),
             Literal::String(s) => write!(f, "'{}'", s.replace('\'', "''")),
-            Literal::Symbol(s) => {
-                if symbol_is_plain(s) {
-                    write!(f, "#{s}")
-                } else {
-                    write!(f, "#'{}'", s.replace('\'', "''"))
+            Literal::Symbol(s) => write_symbol(f, s),
+            Literal::CapturePlan(names) => {
+                f.write_str("CapturePlan(")?;
+                for (i, name) in names.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" ")?;
+                    }
+                    write_symbol(f, name)?;
                 }
+                f.write_str(")")
             }
             Literal::Character(' ') => f.write_str("Character space"),
             Literal::Character('\t') => f.write_str("Character tab"),
@@ -555,6 +582,16 @@ mod tests {
                 "#(1 #x #(nil true false) #[1 2])",
             ),
             (Literal::ByteArray(vec![]), "#[]"),
+            // A capture plan prints as `CapturePlan >> printOn:` prints the value (WS-B8.1).
+            (Literal::CapturePlan(vec![]), "CapturePlan()"),
+            (
+                Literal::CapturePlan(vec!["total".into()]),
+                "CapturePlan(#total)",
+            ),
+            (
+                Literal::CapturePlan(vec!["counter".into(), "a b".into()]),
+                "CapturePlan(#counter #'a b')",
+            ),
             (Literal::Global("Array".into()), "Array (global)"),
             (
                 Literal::ClassVariable {
@@ -569,6 +606,8 @@ mod tests {
         }
         assert!(Literal::Global("X".into()).is_binding());
         assert!(!Literal::Nil.is_binding());
+        assert!(!Literal::CapturePlan(vec![]).is_binding());
+        assert!(Literal::CapturePlan(vec![]).as_block().is_none());
         assert!(Literal::Nil.as_block().is_none());
     }
 

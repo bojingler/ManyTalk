@@ -145,13 +145,16 @@ fix when a temporary breaks the rule (`declare | var x |`); `manytalk convert <d
 adds the markers to classic code.
 
 A capture plan is one value passed with the operation's one `under:` keyword (ADR-013): every
-operation that crosses a process boundary has a plain form and an `under:` form, and a literal
-Array of Symbols is the snapshot shorthand.
+operation that crosses a process boundary has a plain form and an `under:` form, `CapturePlan
+snapshotting: #(total)` is the plan that snapshots `total`, and a literal Array of Symbols is the
+snapshot shorthand. Both compilers build the plan of a literal Array in the `under:` position
+once, when the method is compiled (ADR-022 J row 3), so the shorthand builds no plan when it runs.
 
 ```smalltalk
 | var total |
 total := 100.
-[ total + 1 ] futureUnder: #(total).                    "a Future answering 101"
+[ total + 1 ] futureUnder: (CapturePlan snapshotting: #(total)).   "the standard form"
+[ total + 1 ] futureUnder: #(total).                    "its shorthand: a Future answering 101"
 [ :x | total := total + x. total ] asSafeCallableUnder: #(total).
 Task execute: [ total * 2 ] under: #(total).            "and execute:transferTo:under:"
 (Generator on: [ :yielder | yielder yield: total ] under: #(total)) capacity: 4.

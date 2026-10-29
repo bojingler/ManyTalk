@@ -1393,6 +1393,8 @@ fn collect_symbols(literals: &[Literal], symbols: &mut BTreeSet<String>) {
                 symbols.insert(name.clone());
             }
             Literal::Array(items) => collect_symbols(items, symbols),
+            // A capture-plan literal's names are Symbols of its snapshot Array (ADR-022 J row 3).
+            Literal::CapturePlan(names) => symbols.extend(names.iter().cloned()),
             Literal::Block(block) => collect_symbols(&block.literals, symbols),
             Literal::Global(name) => {
                 symbols.insert(name.clone());

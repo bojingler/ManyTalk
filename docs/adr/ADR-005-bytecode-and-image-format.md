@@ -558,6 +558,19 @@ reader already classifies as `OopKind::Deferred`, is no layout change, and `Atte
 saturating at 15, `may_speculate()` — over the method's bytecode and its blocks', called by nothing;
 `manytalk --version` still prints `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`.
 
+*Built in slice WS-B8.1 (2026-10-29; ADR-022 "Implementation notes of slice B8.1"): the literal
+frame gains a kind of literal, not a version.* A literal `under:` plan (J row 3) compiles to
+`mt_bytecode::Literal::CapturePlan(names)`, pushed by `pushLiteral`, which the verifier admits as
+it admits every plain literal (not a block, not a binding) — no opcode, no verifier change, bytecode
+version 2 —; `mt-boot`'s lowering makes the slot hold a completed `CapturePlan` value (`Pointers`,
+five fields, tag `VALUE`: the read-only Array of the names, one empty read-only Array for the
+`borrowing` and `allocating` facets, the `snapshotKey` String, `requestKey` `nil`), an ordinary
+heap object for the image writer, so image format 1 and runtime layout 9 are unchanged; the
+compiled-code reflection reads it back as the same literal (`methodDisassemble`, the
+`compiledMethodAssemble` of a `MethodModel` holding a `CapturePlan`). `manytalk inspect` prints
+ADR-022 B.4's census, `speculable methods: N of M (by their bytecode, ADR-022 B.3)`, over the
+methods' bytecodes.
+
 ## Note (ADR-023, Proposed, 2026-10-29): `#ephemeron`, layout 10 and the symbol table
 
 ADR-023 (weak references in M8, by the owner's decision D44) proposes to supersede this record's

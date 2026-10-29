@@ -118,7 +118,9 @@ into an image and `manytalk verify` proves the image matches them.
   form whose argument is a `CapturePlan` or anything answering `asCapturePlan` — `[ ... ]
   futureUnder: #(total)`, `Task execute: b transferTo: r under: plan`, `asSafeCallableUnder:`,
   `Generator on: b under: plan` (then `capacity:`). Write the literal shorthand where the names
-  are known (the lint checks it against the block's manifest); compose with `,` or build with
+  are known (the lint checks it against the block's manifest, and both compilers build its plan
+  once, the capture-plan literal of ADR-022 J row 3, the value `CapturePlan snapshotting: #(total)`
+  answers); compose with `,` or build with
   `CapturePlan build: [ :plan | plan snapshot: #total ]`. Never put a plan facet in a selector:
   `manytalk lint corpus` reports a keyword-per-facet selector (`futureSnapshotting:`) and
   `--fix` rewrites it.
