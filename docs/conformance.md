@@ -259,7 +259,7 @@ orders through the runtime-internal checkpoints `#level0Issued` to `#level0Rewou
 so that a stage-7 row replays from its seed and runs under both executors, as a `passing` row must
 (`--require-mode reference,parallel`); its outcomes are compared with the oracle's, never taken for
 them (F.2). `--reference` without the flag stays the
-oracle. In progress: the attempts arrive with slice WS-L1.1, the holds on a helper's checkpoints
+oracle. The attempts arrived with slice WS-L1.1; in progress: the holds on a helper's checkpoints
 with WS-L1.2 and the differential check with WS-D8.2 (ADR-022 L).
 
 Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
