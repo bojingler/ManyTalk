@@ -1463,6 +1463,14 @@ where today its worker holds the record and the row shows neither. It needs a sm
 change, each worker publishing the process it runs, and WS-L1.1's attempts; §31 allows diagnostics
 to expose physical workers, and `ProcessInfo` keeps no worker identity, only the count.
 
+*Added 2026-10-29 (D44):* **weak references** join M8, in the owner's words "still for M8 (not
+necessarily in round 2 - I'll leave that to you)", possibly "in two steps (full corpus concept, but
+still not weak in the first step)", with the corpus using the concept "where necessary or useful
+right now to avoid major revisions of the corpus". ADR-023 designs them in a design round during
+round 1: W1, the full corpus concept with its contracts final, and W2, the runtime that makes every
+part of it weak — ephemerons, the symbol table, the reclamation of unreachable idle actors that
+ADR-017's D17 amendment left waiting —, with the slices' rounds proposed there.
+
 **L.6 Round 3** (integrator): the merges; **the owner's go/no-go on P2.2's table** (G.5); if the
 flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
 --with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
