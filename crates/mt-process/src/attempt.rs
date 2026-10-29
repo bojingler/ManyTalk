@@ -730,11 +730,30 @@ pub struct Census {
     pub retries: u32,
 }
 
+/// What an [`Attempt`] record is the attempt of (ADR-022 C.2; ADR-019 B as amended; slice
+/// M8.0): a transaction's — every record of M5 to M7 — or a speculative attempt's of restricted
+/// Level 0, whose record a slot's shell carries so that the heap's label functions
+/// (`begin_level0_attempt`, `end_attempt`, `commit_attempt`, `discard_attempt`) and the chunk
+/// ranges serve it unchanged, every log of the record left empty (§22.1: an attempt belongs to
+/// one process and to no transaction). Every constructor makes a `Transaction` record; nothing
+/// makes a `Level0` one before WS-L1.1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AttemptKind {
+    /// A transaction's attempt (ADR-019 B).
+    #[default]
+    Transaction,
+    /// A speculative attempt of restricted Level 0 (ADR-022 C).
+    Level0,
+}
+
 /// One attempt of a transaction (ADR-019 B.3); see the module documentation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
     /// This attempt's id, fresh per attempt, retries included (A.1).
     pub id: AttemptId,
+    /// A transaction's attempt, or (ADR-022 C.2) a speculative attempt of restricted Level 0
+    /// carried by a slot's shell: [`AttemptKind::Transaction`] for every record of slice M8.0.
+    pub kind: AttemptKind,
     /// The transaction's age: its first attempt's id, kept across retries — older wins (B.9).
     pub age: AttemptId,
     /// The attempts that came before this one.
@@ -835,6 +854,7 @@ impl Attempt {
     ) -> Attempt {
         Attempt {
             id,
+            kind: AttemptKind::Transaction,
             age: id,
             retries: 0,
             epoch,

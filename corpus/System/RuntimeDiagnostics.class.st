@@ -82,7 +82,22 @@ M7 (ADR-021 D.3, D.7, E.1, E.4 h; slice WS-A11.1): ownerOf: answers an object's 
 diag.owner); collections the collector's counters { count. totalMillis. maxMillis. lastLiveWords.
 lastRootsVisited }; tagBudget the tag budget { issued. retired. credits. remaining }, counting
 only; and each record of leases goes on { ... regionKind. regionId }, the lease's region by its
-domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for shared storage."
+domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for shared storage.
+
+M8 (ADR-022 N.1, N.3, A.3; §21.1, §21.6, §31; slice M8.0): levelZeroMode answers the
+session's Level 0 mode, #restricted when it runs restricted Level 0 (manytalk --level0, the one
+entry point, off by default) and #disabled otherwise — the one fact of the staged-conformance
+statement that is the session's rather than the image's, which StagedConformance current reads
+—, and levelZero the session's record { mode. candidates. attempts. accepted. dropped.
+droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure.
+helped. waited. rewinds. suppressed. liveAttempts }: the mode, then counts only, never a value or
+a location — every count 0 until the speculative attempts are built (WS-L1.1). The third reader,
+withoutLevelZeroDo:, which turns candidacy off for a block's extent in the calling process (F.2),
+arrives with its primitive (WS-L1.2). Like everything here, they are implementation observations
+outside the Level 0 refinement guarantee (§21.6): an application that reads them, or turns
+candidacy off with the third, is outside the whole-execution refinement guarantee and must not
+make decisions meant to have reference semantics from them; turning candidacy off changes no
+reference semantics, since both runs are reference executions."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -146,6 +161,31 @@ RuntimeDiagnostics class >> speculationWindow [
 	positions a sequential lending chains). An implementation observation, for a test that
 	asserts what a window decides; nothing of an application should depend on it."
 	<primitive: #speculationWindow>
+	self primitiveFailed
+]
+
+{ #category : #levelZero }
+RuntimeDiagnostics class >> levelZeroMode [
+	"The session's Level 0 mode (ADR-022 A.3, N.1; §21.1): #restricted when the session runs
+	restricted Level 0 (manytalk --level0), #disabled otherwise — the one fact of the
+	staged-conformance statement that is the session's, which StagedConformance current reads.
+	An implementation observation outside the Level 0 refinement guarantee (§21.6): no application
+	decision meant to have reference semantics may depend on it."
+	<primitive: #level0Mode>
+	self primitiveFailed
+]
+
+{ #category : #levelZero }
+RuntimeDiagnostics class >> levelZero [
+	"The session's restricted Level 0 record (ADR-022 N.1, N.3, B.4; §31): a read-only
+	{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException.
+	droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed.
+	liveAttempts } — the mode as levelZeroMode answers it, then session-wide counts: the sends
+	considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the
+	observations that ran an attempt themselves or waited for one, the rewinds, the predictor's
+	suppressions and the attempts live now. Counts only, never a value or a location; every count
+	is 0 until the attempts are built (WS-L1.1). Outside the Level 0 refinement guarantee (§21.6)."
+	<primitive: #level0Stats>
 	self primitiveFailed
 ]
 

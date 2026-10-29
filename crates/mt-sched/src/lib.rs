@@ -60,6 +60,19 @@
 //!   [`Scheduler::retire_driver`] retires one that found nothing ready unless a position became
 //!   ready meanwhile, and [`Scheduler::helper_hint`] answers a runnable driver to an owner that
 //!   joins its operation; the executor steps them (`mt_interp::executor`).
+//! - **Helper entries** (ADR-022 C.3, C.5, H.1, H10; slice M8.0 lands them, called by nothing):
+//!   a speculative attempt of restricted Level 0 is offered as a token, a slot of kind
+//!   [`SlotKind::Helper`] whose id lies beyond the drivers' ([`HELPER_IDS`],
+//!   [`Scheduler::is_helper`]) and which carries its owner's attempt table:
+//!   [`Scheduler::offer_level0`] pushes it onto the issuing worker's own deque in the owner's
+//!   band and pool and wakes one idle worker; [`Scheduler::claim_level0`] performs the claim's
+//!   compare-and-swap on the owner's slot and hands the taker the shell ([`Level0Claim`]), a
+//!   stale token being dropped on the floor — as [`Scheduler::pick`]'s `Helper` arm drops one
+//!   before the executor sees it —; [`Scheduler::requeue_level0`] and
+//!   [`Scheduler::retire_level0`] end a run; [`Scheduler::park_level0`] and
+//!   [`Scheduler::wake_level0`] are the owner's wait on `WaitReason::Level0` under the slot's
+//!   protocol (set `waiting`, re-read the state, park; publish, read `waiting`, wake). The
+//!   functions are WS-L's in this file, the drivers' WS-A12's (ADR-022 L.7).
 //!
 //! # Invariants maintained
 //!
@@ -95,6 +108,7 @@ pub use schedule::{
     Arrival, Checkpoint, ScheduleError, ScheduleProgress, ScheduleScript, ValidatedScript,
 };
 pub use scheduler::{
-    BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked,
-    ProcessInfo, ProcessSlot, Reach, Scheduler, ScriptStatus, SlotKind, SlotState,
+    BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, HELPER_IDS,
+    Level0Claim, Mode, Parked, ProcessInfo, ProcessSlot, Reach, Scheduler, ScriptStatus, SlotKind,
+    SlotState,
 };

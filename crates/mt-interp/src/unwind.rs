@@ -615,6 +615,8 @@ impl Interpreter {
                             mt_authority::AccessFault::Conflict(c)
                         }
                         mt_authority::ModeFault::Cell(_) => mt_authority::AccessFault::NoSuchSlot,
+                        // ADR-022 C.4 (slice M8.0): answered by no mode yet.
+                        mt_authority::ModeFault::Guard => mt_authority::AccessFault::Guard,
                     })
             } else {
                 rt_set_owned_slot(
@@ -817,6 +819,14 @@ impl Interpreter {
             AccessFault::Turn => {
                 return Step::Error(VmError::Layout(
                     "a candidate's wait for its turn reached raise_fault (ADR-020 J.3: it waits, it is never signalled)",
+                ));
+            }
+            // ADR-022 C.4 (slice M8.0): a speculative attempt's guard is never signalled either —
+            // the helper drops the attempt and the continuation re-executes the send inline (C.7),
+            // which WS-L1.1 builds in the `Speculative` mode; no mode answers it yet.
+            AccessFault::Guard => {
+                return Step::Error(VmError::Layout(
+                    "a speculative attempt's guard reached raise_fault (ADR-022 C.4: the attempt is dropped, nothing is signalled)",
                 ));
             }
         };

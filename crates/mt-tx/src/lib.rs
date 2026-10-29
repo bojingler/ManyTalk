@@ -246,11 +246,14 @@ mod tests {
         // `behaviorInstanceShape`, an immutable read (transactional), and `fileWrite`, an
         // external effect (forbidden: refused inside a transaction before effect, ADR-021 D.6);
         // slice WS-A11.3 added `valueIsAscii`, the ASCII kind's diagnostic (ADR-021 E.4 b).
+        // ADR-022 N.1 (slice M8.0): three diagnostics of restricted Level 0 join the kernel table —
+        // `level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder —, each a guard
+        // inside a speculative attempt (`L0Class`), as no row has a `fun_speculative` yet.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 249);
+        assert_eq!(entries.len(), 252);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -258,7 +261,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 25),
+                ("diagnostic", 28),
                 ("forbidden", 74),
                 ("transactional", 150),
             ])
@@ -325,6 +328,15 @@ mod tests {
         assert_eq!(class("sharedRegionCreate"), F);
         assert_eq!(class("attemptsSnapshot"), D);
         assert_eq!(class("speculationWindow"), D);
+        for name in ["level0Mode", "level0Stats", "level0WithoutDo"] {
+            assert_eq!(class(name), D, "{name}");
+        }
+        assert!(
+            entries
+                .iter()
+                .all(|e| mt_interp::L0Class::of_entry(e) == mt_interp::L0Class::Guard),
+            "no row has a speculative instantiation before WS-L1.1"
+        );
         let with_second: Vec<&str> = entries
             .iter()
             .filter(|e| e.fun_in_attempt.is_some())

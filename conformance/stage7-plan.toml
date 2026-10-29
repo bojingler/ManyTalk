@@ -1,0 +1,37 @@
+# Stage-7 conformance plan: one [[row]] per stage-7 requirement of conformance/matrix.toml.
+# Committed empty by slice M8.0 (ADR-022 K.1, K.2, L.3); hand-maintained by work stream D (WS-D8,
+# ADR-022 L), which adds both rows with their test skeletons in M8's round 1 — every test written
+# with its assertions and `self skip: 'needs WS-L1.1 (ADR-022 L)'` as its first line, the rows
+# planned and linked by conformance_sync.py --sync —, the ambiguity entries recording F.5's
+# stances. The rows, their forms, packages, streams and assertions are ADR-022 F.5 and K.2; the
+# narrative becomes docs/conformance.md "Stage 7 plan". tools/stage_plan.py --stage 7 --check keeps
+# this file and the matrix in step; until WS-D8.1 fills it, it reports the two stage-7 rows
+# (F-34.3-191, F-34.3-192) as unplanned.
+#
+# Fields (as in stage6-plan.toml; the stage-7 vocabulary is tools/stage_plan.py STAGES[7])
+#   id            matrix row (stage = 7)
+#   facility      speculative-attempts | deferred-references | level0-barriers | level0-oracle |
+#                 level0-progress | level0-hashes | level0-statement
+#   form          sunit            in-image SUnit test, several processes, no forced order
+#                 interleaving     SUnit test declaring a ScheduleScript; one test method per order
+#                 rust-harness     mt-conformance test for what the image cannot observe
+#                 differential     a test that runs its workload with and without Level 0 and
+#                                  compares the digests (ADR-022 F.2)
+#   package       Conformance-LevelZero | Conformance-Statement | mt-conformance
+#   blocked_by    the slices the tests need (WS-L1.1, WS-L1.2, WS-D8.2)
+#   streams       the stream whose code makes the row pass first (WS-L), then WS-D8 (the tests);
+#                 WS-P2 where it contributes
+#   assertion     one-line sketch of what the tests assert (ADR-022 F.5)
+#   orders        interleaving rows only: the scripted orders (ScheduleScript names), one method each
+#   checkpoints   interleaving rows only: the runtime-internal checkpoints of ADR-022 N.2 the
+#                 scripts bind (level0Issued, level0Started, level0Completed, level0Resolving,
+#                 level0Accepted, level0Dropped, level0Rewound), and childAccepted, leaseGranted,
+#                 leaseReturned, atomicEntered, scopeJoinParked, awaitOutcomeParked and
+#                 sharedWriteBeforeAcceptance
+#   level0        true when the row runs only under the session flag --level0 (both rows)
+#   deterministic true when an interleaving leg needs --reference --level0 (ADR-022 A.2, F.4)
+#   companions    rows other than rust-harness: the mt-conformance::<module>::<test> companions the
+#                 matrix links by hand beside the corpus tests, each listed there
+#   ambiguity     rows ambiguous or only partly testable as written, and the stance taken
+#                 (F-34.3-191: "validated at acceptance" is the code epoch; F-34.3-192: tested at the
+#                 boundaries the restricted form draws, borrowed storage out)

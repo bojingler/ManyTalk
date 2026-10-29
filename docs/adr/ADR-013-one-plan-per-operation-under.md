@@ -484,6 +484,17 @@ conservative report recorded).
 
 *Declared in slice M7.0 (2026-10-23):* nothing changed here.
 
+## Amendment (ADR-022: a literal `under:` plan built once, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: a literal `under:` argument compiles to a
+`CapturePlan` literal built once (J row 3, slice B8.1): the standard form `under: (CapturePlan
+names: #(…))` unchanged in meaning, the literal array its shortcut (D6); `asCapturePlan` on a
+`CapturePlan` answers itself.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* nothing changed here;
+slice B8.1 builds it in both compilers.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

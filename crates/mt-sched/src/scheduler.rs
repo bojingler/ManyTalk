@@ -52,7 +52,7 @@ impl<T> std::ops::Deref for Padded<T> {
 use mt_authority::{Domain, Quiescer};
 use mt_core::{CheckpointId, ChildIdx, Deadline, Oop, Pid, PoolId, ScopeIdx, ServiceId, WorkerId};
 use mt_ledger::WaitList;
-use mt_process::{Process, WaitReason};
+use mt_process::{Level0Ref, Level0State, Level0Table, Process, WaitReason};
 
 use crate::Xorshift64Star;
 use crate::schedule::{Arrival, ScheduleProgress, ValidatedScript};
@@ -101,6 +101,12 @@ const AT_NONE: u32 = u32::MAX - 1;
 /// Shards of the slot table: a lookup takes one shard's read lock, so workers looking up
 /// different processes do not contend on one lock word.
 const SLOT_SHARDS: usize = 64;
+
+/// The first id of a helper entry (ADR-022 C.3; slice M8.0): helper entries are counted beside
+/// the drivers, beyond the pid space as theirs are, from 2⁶² up — far beyond every driver id
+/// (counted from [`Pid::LIMIT`], 2⁴⁸), so that [`Scheduler::is_helper`] is one comparison with a
+/// constant and the flag-off path of every pick loads nothing for it.
+pub const HELPER_IDS: u64 = 1 << 62;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -184,13 +190,23 @@ impl SlotState {
 /// operation — an entry in the bands that is not a process, which starts the operation's ready
 /// invocations when it is picked ([`Scheduler::request_drivers`]). A driver's id lies beyond the
 /// 48-bit pid space ([`Scheduler::is_driver`]), so it takes no pid and is never reflected:
-/// [`Scheduler::pids`], [`Scheduler::snapshot`] and the wait chains list processes only.
+/// [`Scheduler::pids`], [`Scheduler::snapshot`] and the wait chains list processes only. Since
+/// slice M8.0 (ADR-022 C.3) a third kind, the **helper entry** of restricted Level 0: a token for
+/// a speculative attempt, whose id lies beyond the drivers' ([`Scheduler::is_helper`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKind {
     /// A logical process.
     Process,
     /// A driver of the structured operation `ScopeIdx` (a collection or a reduction).
     Driver(ScopeIdx),
+    /// A helper entry (ADR-022 C.3, H10 step 1): the token for the speculative attempt the
+    /// [`Level0Ref`] names — a slot of its owner's attempt table and the generation the slot had
+    /// at the issue —, offered in the owner's band and pool ([`Scheduler::offer_level0`]); the
+    /// worker that picks it claims the attempt's shell under the slot's compare-and-swap
+    /// ([`Scheduler::claim_level0`]) and runs it, or drops a stale token on the floor. No pid,
+    /// never reflected as a process (`RuntimeDiagnostics attempts` lists Level 0 attempts, N.3).
+    /// Offered by nothing in slice M8.0; WS-L1.1 issues the attempts.
+    Helper(Level0Ref),
 }
 
 /// One process of the scheduler (ADR-011 A.1 `ProcessSlot`), indexed by its `Pid`, or one driver
@@ -219,6 +235,11 @@ pub struct ProcessSlot {
     /// count's cache line; it is counted the moment it yields or parks
     /// ([`Scheduler::count_escaped`]), before anything can queue it.
     counted: AtomicBool,
+    /// A helper entry's owner table (ADR-022 C.3; [`SlotKind::Helper`]): what the taker claims
+    /// the attempt's shell from, reached through the token without the owner's process, which
+    /// may be running on another worker. Set when the entry is offered and never changed; `None`
+    /// for a process and a driver.
+    level0: Option<Arc<Level0Table>>,
 }
 
 impl ProcessSlot {
@@ -241,6 +262,7 @@ impl ProcessSlot {
             s.band.store(band, Ordering::Relaxed);
             s.queue_at.store(AT_NONE, Ordering::Relaxed);
             s.counted.store(true, Ordering::Relaxed);
+            s.level0 = None;
             return slot;
         }
         Arc::new(ProcessSlot::new(band, pool))
@@ -273,6 +295,7 @@ impl ProcessSlot {
             pool,
             queue_at: AtomicU32::new(AT_NONE),
             counted: AtomicBool::new(true),
+            level0: None,
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS); the first lock of this one must not be the wake inside a settlement.
@@ -928,8 +951,31 @@ pub struct Scheduler {
     drivers: Mutex<HashMap<ScopeIdx, Vec<Pid>>>,
     /// The next driver id, counted from [`Pid::LIMIT`] up, beyond every pid.
     next_driver: Padded<AtomicU64>,
+    /// The next helper entry's id, counted from [`HELPER_IDS`] up, beyond every driver id
+    /// (ADR-022 C.3).
+    next_helper: Padded<AtomicU64>,
+    /// The live helper entries — queued, picked or running a shell (ADR-022 C.3): while one
+    /// lives, progress is possible and the deadlock report says nothing. 0 in slice M8.0.
+    helpers: AtomicUsize,
     picks: Padded<AtomicU64>,
     steals: Padded<AtomicU64>,
+}
+
+/// What a successful claim through a helper entry hands its taker (ADR-022 C.3 H10 step 2;
+/// [`Scheduler::claim_level0`]): the owner's table, the attempt's reference and its shell, moved
+/// out of the slot under the slot's compare-and-swap. The taker runs the shell in the
+/// `Speculative` mode and gives it back through the table — [`Level0Table::hand_back`] and
+/// [`Scheduler::requeue_level0`] at a quantum's end, [`Level0Table::complete`] or
+/// [`Level0Table::drop_attempt`] and [`Scheduler::retire_level0`] at the attempt's end, then
+/// [`Scheduler::wake_level0`].
+#[derive(Debug)]
+pub struct Level0Claim {
+    /// The owner's attempt table.
+    pub table: Arc<Level0Table>,
+    /// The attempt: its slot and generation, with the owner's pid.
+    pub reference: Level0Ref,
+    /// The attempt's shell, out of its slot while the taker runs it (D.7: the taker's root).
+    pub shell: Box<Process>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -995,6 +1041,8 @@ impl Scheduler {
             forgotten: Padded(AtomicUsize::new(0)),
             drivers: Mutex::new(HashMap::new()),
             next_driver: Padded(AtomicU64::new(Pid::LIMIT)),
+            next_helper: Padded(AtomicU64::new(HELPER_IDS)),
+            helpers: AtomicUsize::new(0),
             picks: Padded(AtomicU64::new(0)),
             steals: Padded(AtomicU64::new(0)),
         };
@@ -1669,7 +1717,26 @@ impl Scheduler {
 
     /// Picks the next runnable process for `worker` (weighted round-robin over the bands; the
     /// band is drawn from the seed when several have work) and marks it `Running`.
+    ///
+    /// The `Helper` arm (ADR-022 C.3, H10 step 2; slice M8.0, offered by nothing yet): a helper
+    /// entry whose token went stale while it was queued — the owner claimed its attempt first
+    /// (helping, C.5), abandoned it or freed its slot — is dropped on the floor here, its entry
+    /// retired, and the pick goes on, so the executor is handed live tokens only; anything else
+    /// costs one comparison with a constant ([`is_helper`](Self::is_helper)). Both executors'
+    /// picks pass here — `pick_parallel`'s own deque, injection queue and steals included.
     pub fn pick(&self, worker: WorkerId) -> Option<Pid> {
+        loop {
+            let id = self.pick_entry(worker)?;
+            if Self::is_helper(id) && self.drop_stale_token(id) {
+                continue;
+            }
+            return Some(id);
+        }
+    }
+
+    /// [`pick`](Self::pick) of one entry, a process, a driver or a helper entry.
+    #[inline]
+    fn pick_entry(&self, worker: WorkerId) -> Option<Pid> {
         if !self.is_reference() {
             let pid = self.pick_parallel(worker)?;
             self.picks.fetch_add(1, Ordering::Relaxed);
@@ -1954,7 +2021,9 @@ impl Scheduler {
 
     // --- drivers (ADR-018 G.1) ---
 
-    /// Whether `id` names a driver: driver ids lie beyond the 48-bit pid space.
+    /// Whether `id` names a driver: driver ids lie beyond the 48-bit pid space. So do the ids of
+    /// helper entries (ADR-022 C.3; slice M8.0), from [`HELPER_IDS`] up: a caller that dispatches
+    /// on an id tests [`is_helper`](Self::is_helper) first (WS-L1.1's executor arm).
     pub const fn is_driver(id: Pid) -> bool {
         id.0 >= Pid::LIMIT
     }
@@ -2005,12 +2074,12 @@ impl Scheduler {
         live
     }
 
-    /// The structured operation driver `id` serves, `None` for a process or an id without a
-    /// slot.
+    /// The structured operation driver `id` serves, `None` for a process, a helper entry or an id
+    /// without a slot.
     pub fn driver_scope(&self, id: Pid) -> Option<ScopeIdx> {
         match self.slot(id)?.kind() {
             SlotKind::Driver(scope) => Some(scope),
-            SlotKind::Process => None,
+            SlotKind::Process | SlotKind::Helper(_) => None,
         }
     }
 
@@ -2067,6 +2136,211 @@ impl Scheduler {
             .slots
             .remove(&id.0);
         true
+    }
+
+    // --- helper entries of restricted Level 0 (ADR-022 C.3, C.5, H.1, H10; slice M8.0) ---
+    //
+    // WS-L's functions of this file (ADR-022 L.7): the drivers' functions above are WS-A12's.
+    // Slice M8.0 lands them as real code called by nothing — no attempt is ever issued before
+    // WS-L1.1 —, tested in isolation below.
+
+    /// Whether `id` names a helper entry (ADR-022 C.3): helper ids lie beyond the drivers', from
+    /// [`HELPER_IDS`] up — one comparison with a constant, which every pick makes.
+    pub const fn is_helper(id: Pid) -> bool {
+        id.0 >= HELPER_IDS
+    }
+
+    /// Offers the speculative attempt `reference` names in its owner's `table` as a helper entry
+    /// (ADR-022 C.3 (c), H10 step 1): a [`SlotKind::Helper`] entry with a fresh id beyond the
+    /// drivers', runnable in the owner's `band` and `pool` — in parallel mode pushed onto the
+    /// **issuing worker's own deque** (the pool's injection queue from a thread that is not one
+    /// of the pool's workers) with one idle worker woken, none while a worker spins (spinners find
+    /// it by stealing, as they find spawns), so the continuation keeps its worker; in reference
+    /// mode into the one queue, where the seed interleaves it with the continuation (F.4). The
+    /// entry is live (it counts in [`live_count`](Self::live_count)) and never reflected as a
+    /// process. The owner wrote the shell into the slot before it published the slot `Issued`, so
+    /// whichever worker pops the token finds it. `false` — the send then runs inline (C.2) — for
+    /// a pool the scheduler does not have, or a reference of another table. Called by nothing in
+    /// slice M8.0.
+    pub fn offer_level0(
+        &self,
+        table: &Arc<Level0Table>,
+        reference: Level0Ref,
+        band: u8,
+        pool: PoolId,
+    ) -> bool {
+        if !self.has_pool(pool) || reference.pid != table.pid() {
+            return false;
+        }
+        let band = band.min(2);
+        let id = Pid(self.next_helper.fetch_add(1, Ordering::Relaxed));
+        let mut entry = ProcessSlot::of_kind(SlotKind::Helper(reference), band, pool);
+        entry.level0 = Some(Arc::clone(table));
+        let slot = Arc::new(entry);
+        self.slots
+            .shard(id.0)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .insert(id.0, Arc::clone(&slot));
+        self.helpers.fetch_add(1, Ordering::AcqRel);
+        slot.set_state(SlotState::Runnable);
+        let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
+        self.reserve_injection(live);
+        if self.is_reference() {
+            self.push_runnable(id, band);
+        } else {
+            self.push_parallel(id, &slot, true);
+        }
+        true
+    }
+
+    /// The token helper entry `id` carries (ADR-022 C.3): `None` for a process, a driver or an id
+    /// without a slot.
+    pub fn helper_of(&self, id: Pid) -> Option<Level0Ref> {
+        match self.slot(id)?.kind() {
+            SlotKind::Helper(reference) => Some(reference),
+            SlotKind::Process | SlotKind::Driver(_) => None,
+        }
+    }
+
+    /// The live helper entries — queued, picked or running a shell (ADR-022 C.3).
+    pub fn helper_count(&self) -> usize {
+        self.helpers.load(Ordering::Acquire)
+    }
+
+    /// H10 step 2 through the token of the picked helper entry `id` (ADR-022 C.3): the claim's
+    /// compare-and-swap on the owner's slot — `Issued → Running` or `Preempted → Running`, at the
+    /// token's generation — with the shell moved out under it ([`Level0Table::claim`]). On success
+    /// the entry stays, `Running`, until the taker requeues it at a quantum's end
+    /// ([`requeue_level0`](Self::requeue_level0)) or retires it at the attempt's end
+    /// ([`retire_level0`](Self::retire_level0)). A token whose claim fails — the owner claimed
+    /// first, the slot's generation moved, the attempt was abandoned — is dropped on the floor:
+    /// the entry is retired and `None` answered. A released hold's re-offer, the one token that
+    /// claims `Held → Running` (F.4), is WS-L1.2's. Called by nothing in slice M8.0.
+    pub fn claim_level0(&self, id: Pid) -> Option<Level0Claim> {
+        let slot = self.slot(id)?;
+        let (SlotKind::Helper(reference), Some(table)) = (slot.kind(), slot.level0.clone()) else {
+            return None;
+        };
+        drop(slot);
+        match table.claim(reference, false) {
+            Some(shell) => Some(Level0Claim {
+                table,
+                reference,
+                shell,
+            }),
+            None => {
+                self.retire_level0(id);
+                None
+            }
+        }
+    }
+
+    /// H10 step 3's requeue (ADR-022 C.3, C.4): puts helper entry `id` back into its band after
+    /// its taker handed the shell back `Preempted` at a quantum's end — onto this worker's deque
+    /// in parallel mode, an idle worker woken only when the deque holds other work too (as a
+    /// driver's requeue) —, so that the next pick, or the owner helping (C.5), claims it again.
+    pub fn requeue_level0(&self, id: Pid) {
+        let Some(slot) = self.slot(id) else {
+            return;
+        };
+        if !matches!(slot.kind(), SlotKind::Helper(_)) {
+            return;
+        }
+        slot.set_state(SlotState::Runnable);
+        if self.is_reference() {
+            self.push(id, slot.band(), true);
+        } else {
+            let surplus = self.own_deque().is_none_or(|deque| deque.queue.len() > 0);
+            self.push_parallel(id, &slot, surplus);
+        }
+    }
+
+    /// Retires helper entry `id` (ADR-022 C.3): after its attempt completed or was dropped, or
+    /// when its token went stale — the slot goes, the live counts drop. Idempotent.
+    pub fn retire_level0(&self, id: Pid) {
+        if !Self::is_helper(id) {
+            return;
+        }
+        self.settle_slot(id, None, false);
+        let removed = self
+            .slots
+            .shard(id.0)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .remove(&id.0);
+        if removed.is_some() {
+            self.helpers.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The `Helper` arm of [`pick`](Self::pick): `true` when helper entry `id`, just picked,
+    /// carries a token nobody can claim any more — its slot freed or re-issued under another
+    /// generation, or the attempt running, done, dropped or resolved — and has been retired;
+    /// `false` for a token the executor may claim. A token of a `Held` slot stays: a released
+    /// hold's re-offer claims from `Held` (F.4).
+    fn drop_stale_token(&self, id: Pid) -> bool {
+        let Some(slot) = self.slot(id) else {
+            return true;
+        };
+        let claimable = match (slot.kind(), &slot.level0) {
+            (SlotKind::Helper(reference), Some(table)) => {
+                table.is_current(reference)
+                    && matches!(
+                        table.state(reference.slot),
+                        Level0State::Issued | Level0State::Preempted | Level0State::Held
+                    )
+            }
+            _ => false,
+        };
+        drop(slot);
+        if !claimable {
+            self.retire_level0(id);
+        }
+        !claimable
+    }
+
+    /// C.5's park, the owner's side, both halves (ADR-022 C.5, H.1; §22.4): the owner `pid`,
+    /// waiting at an observation or a barrier for the attempt in slot `slot` of its table
+    /// (`Process.level0`), sets the slot's `waiting` and re-reads its state
+    /// ([`Level0Table::begin_wait`]): when the attempt still runs or is held, the owner parks on
+    /// [`WaitReason::Level0`] — a managed wait and a cancellation point, the helper waking it once
+    /// it has published its outcome ([`wake_level0`](Self::wake_level0)), a wake arriving before
+    /// the park is recorded answering [`Parked::WokenMeanwhile`] —; when the slot moved on
+    /// meanwhile (`Done`, `Dropped`, or `Issued`/`Preempted` again, which the owner then helps),
+    /// it clears `waiting` and proceeds without parking: the process is requeued with
+    /// `last_wait` set, as a wake would leave it, so the re-executed operation finds the outcome,
+    /// and `WokenMeanwhile` is answered. A wake the helper sends after the owner proceeded is
+    /// stale and completes no other wait but a spurious one, which the re-executed primitive of
+    /// that wait tolerates (ADR-011 B.2). A process without a table parks as any wait does.
+    /// Called by nothing in slice M8.0.
+    pub fn park_level0(&self, pid: Pid, mut process: Box<Process>, slot: u8) -> Parked {
+        let reason = WaitReason::Level0(slot);
+        let Some(table) = process.level0.clone() else {
+            return self.park(pid, process, reason);
+        };
+        match table.begin_wait(slot) {
+            Level0State::Running | Level0State::Held => self.park(pid, process, reason),
+            _ => {
+                table.end_wait(slot);
+                process.last_wait = Some(reason);
+                self.requeue(pid, process);
+                Parked::WokenMeanwhile
+            }
+        }
+    }
+
+    /// C.5's wake, the helper's side (ADR-022 C.5, H10 step 4): after the helper published the
+    /// attempt's outcome in slot `slot` of `table` ([`Level0Table::complete`],
+    /// [`Level0Table::drop_attempt`], or a held attempt's completion), it wakes the owner when the
+    /// owner waits on the slot — the read of `waiting` after the publication, the Dekker pair of
+    /// [`park_level0`](Self::park_level0)'s. Answers whether the owner was waiting and is now
+    /// runnable ([`wake`](Self::wake)'s answer; a wake that finds the owner still running is
+    /// remembered for its park). Called by nothing in slice M8.0.
+    pub fn wake_level0(&self, table: &Level0Table, slot: u8) -> bool {
+        table.waiting(slot) && self.wake(Pid(table.pid()))
     }
 
     /// Settles the slot: the process (if given back) stays for the host, the state is
@@ -3091,6 +3365,12 @@ impl Scheduler {
         // would see every process parked. It retires once nothing is ready, so while one lives
         // progress is possible (WS-F3.6).
         if !lock(&self.drivers).is_empty() {
+            return None;
+        }
+        // A live helper entry of restricted Level 0 (ADR-022 C.3, H.1) is queued, or a worker
+        // runs its attempt's shell, for which its owner may wait on `#level0`: progress is
+        // possible while one lives (none before WS-L1.1).
+        if self.helpers.load(Ordering::Acquire) > 0 {
             return None;
         }
         // Parallel mode: a worker on its way into or out of a queue is not visible in the
@@ -4512,5 +4792,210 @@ mod tests {
             sched.spawn(process(pid), 1, PoolId::DEFAULT);
             waiter.join().unwrap();
         }
+    }
+
+    /// An attempt issued in slot `slot` of `table`, its shell a fresh process of the owner's.
+    fn issued_attempt(table: &Level0Table, slot: u8) -> Level0Ref {
+        let mut shell = process(table.pid());
+        shell.kind = mt_process::ProcessKind::Shell { owner: table.pid() };
+        table.issue(slot, shell, |_| {})
+    }
+
+    fn small(v: i64) -> Oop {
+        Oop::small_integer(v).unwrap()
+    }
+
+    #[test]
+    fn helper_entries_are_tokens_beyond_the_drivers_that_no_reflection_lists() {
+        // ADR-022 C.3, H10 steps 1–4 (slice M8.0; called by nothing in the runtime): an offered
+        // attempt is a runnable entry in its owner's band, its id beyond the drivers', listed by
+        // no pid listing or snapshot; the taker claims the shell under the slot's compare-and-
+        // swap, hands it back preempted and requeues the token, claims it again, completes and
+        // retires it.
+        let sched = reference(3);
+        let owner = spawn_n(&sched, 1, 1)[0];
+        let table = Arc::new(Level0Table::new(owner.0));
+        let r = issued_attempt(&table, 0);
+        assert!(sched.offer_level0(&table, r, 1, PoolId::DEFAULT));
+        assert_eq!(sched.helper_count(), 1);
+        assert_eq!((sched.live_count(), sched.runnable_count()), (2, 2));
+        assert_eq!(sched.pids(), vec![owner], "an entry is not a process");
+        assert_eq!(sched.snapshot().len(), 1);
+        // FIFO within the band: the owner, then the token.
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner));
+        let owner_box = sched.take(owner).unwrap();
+        sched.requeue(owner, owner_box);
+        let id = sched.pick(WorkerId(0)).expect("the token");
+        assert!(Scheduler::is_helper(id) && Scheduler::is_driver(id) && id.0 >= HELPER_IDS);
+        assert!(!Scheduler::is_helper(owner) && !Scheduler::is_helper(Pid(Pid::LIMIT)));
+        assert_eq!(sched.helper_of(id), Some(r));
+        assert_eq!(sched.helper_of(owner), None);
+        assert_eq!(sched.driver_scope(id), None, "not a driver");
+        assert_eq!(sched.slot(id).unwrap().kind(), SlotKind::Helper(r));
+        assert!(sched.take(id).is_none(), "an entry holds no process");
+        let claim = sched.claim_level0(id).expect("the claim");
+        assert_eq!(claim.reference, r);
+        assert!(Arc::ptr_eq(&claim.table, &table));
+        assert_eq!(table.state(0), Level0State::Running);
+        // A quantum's end: the shell back as Preempted, the token requeued, claimed again.
+        table.hand_back(r, claim.shell, Level0State::Preempted);
+        sched.requeue_level0(id);
+        assert_eq!(sched.slot(id).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner));
+        let owner_box = sched.take(owner).unwrap();
+        sched.requeue(owner, owner_box);
+        assert_eq!(
+            sched.pick(WorkerId(0)),
+            Some(id),
+            "a preempted attempt is claimable"
+        );
+        let claim = sched.claim_level0(id).expect("claimed again");
+        // Completion: nobody waits, so nobody is woken; the entry retires.
+        assert!(!table.complete(r, claim.shell, small(42)));
+        assert!(!sched.wake_level0(&table, 0));
+        sched.retire_level0(id);
+        sched.retire_level0(id);
+        assert!(sched.slot(id).is_none(), "the entry goes");
+        assert_eq!((sched.helper_count(), sched.live_count()), (0, 1));
+        assert_eq!(table.resolve(0), Some(small(42)));
+        assert!(table.free(0));
+        // An offer is refused for a pool the scheduler lacks and for another table's attempt.
+        let r2 = issued_attempt(&table, 1);
+        assert!(!sched.offer_level0(&table, r2, 1, PoolId::SECONDARY));
+        assert!(!sched.offer_level0(&table, Level0Ref { pid: 99, ..r2 }, 1, PoolId::DEFAULT));
+        assert_eq!((sched.helper_count(), sched.runnable_count()), (0, 1));
+    }
+
+    #[test]
+    fn a_stale_token_is_dropped_on_the_floor_by_the_pick_and_by_the_claim() {
+        // H10 step 2: the owner helps — claims its attempt itself (C.5) — while the token is
+        // queued, and the pick retires the token instead of handing it to the executor; a token
+        // whose attempt the owner abandons after the pick fails its claim and is retired by it.
+        let sched = reference(4);
+        let table = Arc::new(Level0Table::new(9));
+        let r = issued_attempt(&table, 0);
+        assert!(sched.offer_level0(&table, r, 1, PoolId::DEFAULT));
+        let helped = table.claim(r, false).expect("the owner helps");
+        assert_eq!(
+            sched.pick(WorkerId(0)),
+            None,
+            "the stale token never reaches the executor"
+        );
+        assert_eq!((sched.helper_count(), sched.live_count()), (0, 0));
+        assert!(!table.complete(r, helped, small(1)));
+        assert_eq!(table.resolve(0), Some(small(1)));
+        assert!(table.free(0));
+        // Re-issued under a fresh generation: the old token would claim nothing either.
+        let again = issued_attempt(&table, 0);
+        assert_ne!(again.generation, r.generation);
+        assert!(sched.offer_level0(&table, again, 1, PoolId::DEFAULT));
+        let id = sched.pick(WorkerId(0)).expect("a live token");
+        assert!(table.abandon(0, mt_process::DropCause::Cancelled));
+        assert!(
+            sched.claim_level0(id).is_none(),
+            "the abandoned attempt claims nothing"
+        );
+        assert!(sched.slot(id).is_none(), "and its token is retired");
+        assert_eq!((sched.helper_count(), sched.live_count()), (0, 0));
+        assert!(table.free(0));
+    }
+
+    #[test]
+    fn the_owner_parks_on_its_running_attempt_and_the_helper_wakes_it() {
+        // ADR-022 C.5, H.1: the owner sets `waiting`, re-reads the state and parks only while the
+        // attempt runs — a managed wait of kind #level0 —; the helper publishes and wakes it. An
+        // attempt that completed before the park leaves the owner runnable without parking. With
+        // no helper entry live, a parked owner is part of a deadlock report.
+        let sched = reference(5);
+        let owner = spawn_n(&sched, 1, 1)[0];
+        let table = Arc::new(Level0Table::new(owner.0));
+        let r = issued_attempt(&table, 0);
+        assert!(sched.offer_level0(&table, r, 1, PoolId::DEFAULT));
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner));
+        let mut owner_box = sched.take(owner).unwrap();
+        owner_box.level0 = Some(Arc::clone(&table));
+        // A helper on another worker claims the attempt (its queued token goes stale).
+        let shell = table.claim(r, false).expect("a helper runs it");
+        assert_eq!(sched.park_level0(owner, owner_box, 0), Parked::Waiting);
+        assert!(table.waiting(0));
+        let info = sched.snapshot();
+        assert_eq!(info[0].wait_kind, Some("level0"));
+        assert_eq!(info[0].state, SlotState::Waiting);
+        assert_eq!(
+            sched.wait_edges(),
+            vec![(owner, WaitReason::Level0(0), None)]
+        );
+        assert_eq!(
+            sched.deadlock_report(),
+            None,
+            "a live helper entry is progress"
+        );
+        // The helper publishes, then reads `waiting` and wakes the owner.
+        assert!(table.complete(r, shell, small(7)));
+        assert!(sched.wake_level0(&table, 0), "the owner was waiting");
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner), "past the stale token");
+        assert_eq!(sched.helper_count(), 0);
+        let mut owner_box = sched.take(owner).unwrap();
+        assert_eq!(owner_box.take_last_wait(), Some(WaitReason::Level0(0)));
+        table.end_wait(0);
+        assert_eq!(table.resolve(0), Some(small(7)));
+        // The attempt completed before the park: no park, the owner requeued as if woken.
+        let r1 = issued_attempt(&table, 1);
+        let shell = table.claim(r1, false).unwrap();
+        assert!(!table.complete(r1, shell, small(8)));
+        assert_eq!(
+            sched.park_level0(owner, owner_box, 1),
+            Parked::WokenMeanwhile
+        );
+        assert!(!table.waiting(1), "cleared: a later wake is stale");
+        assert!(!sched.wake_level0(&table, 1), "and none is sent");
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner));
+        let owner_box = sched.take(owner).unwrap();
+        assert_eq!(owner_box.last_wait, Some(WaitReason::Level0(1)));
+        // A running attempt no entry stands for (its helper vanished): a reported deadlock.
+        let r2 = issued_attempt(&table, 2);
+        let _gone = table.claim(r2, false).unwrap();
+        assert_eq!(sched.park_level0(owner, owner_box, 2), Parked::Waiting);
+        let report = sched.deadlock_report().expect("nothing can wake it");
+        assert!(
+            report.contains(&format!("process {} waiting on a level0", owner.0)),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_parallel_offer_goes_onto_the_issuing_workers_own_deque() {
+        // ADR-022 C.3 (c): the token is pushed onto the issuing worker's own deque in the owner's
+        // band — the continuation keeps its worker, a thief steals the token —, onto the pool's
+        // injection queue from a thread that is no worker of the pool.
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(0));
+        let table = Arc::new(Level0Table::new(7));
+        let r = issued_attempt(&table, 0);
+        assert!(sched.offer_level0(&table, r, 2, PoolId::DEFAULT));
+        assert_eq!(
+            sched.deques[0].queue.len(),
+            1,
+            "the issuing worker's own deque"
+        );
+        assert_eq!(sched.injector(PoolId::DEFAULT).len(), 0);
+        let id = sched.pick(WorkerId(1)).expect("a thief steals the token");
+        assert_eq!(sched.slot(id).unwrap().band(), 2, "the owner's band");
+        let claim = sched.claim_level0(id).expect("claimed by the thief");
+        assert!(!table.complete(r, claim.shell, small(3)));
+        sched.retire_level0(id);
+        assert_eq!(table.resolve(0), Some(small(3)));
+        assert!(table.free(0));
+        let other = std::thread::spawn({
+            let table = Arc::clone(&table);
+            let r = issued_attempt(&table, 1);
+            let sched = Arc::new(sched);
+            move || {
+                assert!(sched.offer_level0(&table, r, 1, PoolId::DEFAULT));
+                assert_eq!(sched.injector(PoolId::DEFAULT).len(), 1, "not a worker");
+                assert_eq!(sched.helper_count(), 1);
+            }
+        });
+        other.join().unwrap();
     }
 }

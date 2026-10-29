@@ -74,23 +74,52 @@ fn refused(args: &[&str], message: &str) {
     );
 }
 
-// conforms: R-21.1-01, R-21.1-02
+// conforms: R-21.1-01
 #[test]
-fn level0_replay_and_record_have_no_option() {
-    // ADR-021 A.2: Level 0 has no entry point — no CLI option —, and replay has no manifest and
-    // no recording. Each spelling is a usage error, exit status 2, before anything runs.
-    refused(&["run", "--level0"], "unknown run option `--level0`");
-    refused(
-        &["run", "--eval", "3 + 4", "--level0"],
-        "unknown run option `--level0`",
-    );
+fn level0_is_one_session_flag_off_by_default() {
+    // ADR-022 A.1, A.3 (slice M8.0; ADR-021 A.2 as amended): restricted Level 0's one entry
+    // point is the session flag `--level0`, off by default, `--level0=restricted` its explicit
+    // form; any other value is not built, `--level-0` stays unknown, and `build` refuses it
+    // before the command as after it — each a usage error, exit status 2, before anything runs.
+    // The help of `run`, `test` and `serve` names it. That the commands accept it, and what the
+    // session's mode answers, is `the_image_carries_the_statement_the_binary_prints`.
+    for command in ["run", "test", "serve", "verify"] {
+        refused(
+            &[command, "--level0=broad"],
+            "`--level0=broad` is not built",
+        );
+    }
+    refused(&["--level0=broad", "run"], "`--level0=broad` is not built");
     refused(&["run", "--level-0"], "unknown run option `--level-0`");
-    refused(&["test", "--level0"], "unknown test option `--level0`");
-    refused(&["serve", "--level0"], "unknown serve option `--level0`");
+    refused(&["test", "--level-0"], "unknown test option `--level-0`");
     refused(
-        &["--level0", "run", "--eval", "3"],
-        "unknown global option `--level0`",
+        &["--level-0", "run", "--eval", "3"],
+        "unknown global option `--level-0`",
     );
+    refused(
+        &["build", "corpus", "-o", "never.mtimage", "--level0"],
+        "unknown build option `--level0`",
+    );
+    refused(
+        &["--level0", "build", "corpus", "-o", "never.mtimage"],
+        "`--level0` is not a build option",
+    );
+    for command in ["run", "test", "serve"] {
+        let help = manytalk(&["help", command]);
+        assert!(help.status.success());
+        assert!(
+            stdout(&help).contains("--level0"),
+            "help {command} names --level0"
+        );
+    }
+    assert!(!stdout(&manytalk(&["help", "build"])).contains("--level0"));
+}
+
+// conforms: R-21.1-02
+#[test]
+fn replay_and_record_have_no_option() {
+    // ADR-021 A.2: replay has no manifest and no recording. Each spelling is a usage error, exit
+    // status 2, before anything runs.
     refused(
         &["run", "--replay", "trace.mtreplay"],
         "unknown run option `--replay`",
@@ -115,12 +144,12 @@ fn level0_replay_and_record_have_no_option() {
         &["--record", "x", "run"],
         "unknown global option `--record`",
     );
-    // The help texts offer none of them.
+    // The help texts offer neither.
     for command in ["run", "test", "serve"] {
         let help = manytalk(&["help", command]);
         assert!(help.status.success());
         let text = stdout(&help);
-        for option in ["--level0", "--replay", "--record"] {
+        for option in ["--replay", "--record"] {
             assert!(
                 !text.contains(option),
                 "help {command} offers {option}: {text}"
@@ -157,7 +186,137 @@ fn the_image_carries_the_statement_the_binary_prints() {
     );
     assert_eq!(eval(&image, "StagedConformance current replay"), "#absent");
     assert_eq!(eval(&image, "StagedConformance current isValue"), "true");
+    // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify` accept `--level0`
+    // under both executors; the session's mode is the record's one fact of the session —
+    // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
+    // answers as without it.
+    for executor in [&[][..], &["--workers", "2"][..]] {
+        let with = |flag: &str, expression: &str| {
+            let mut args = vec!["run", flag, "--eval", expression, "--image"];
+            args.push(image.to_str().unwrap());
+            args.extend_from_slice(executor);
+            let output = manytalk(&args);
+            assert!(
+                output.status.success(),
+                "{executor:?} {flag} {expression}: {}",
+                stderr(&output)
+            );
+            stdout(&output).trim().to_owned()
+        };
+        for flag in ["--level0", "--level0=restricted"] {
+            assert_eq!(with(flag, "3 + 4"), "7", "{executor:?} {flag}");
+            assert_eq!(
+                with(flag, "RuntimeDiagnostics levelZeroMode"),
+                "#restricted"
+            );
+            assert_eq!(
+                with(flag, "StagedConformance current levelZero"),
+                "#restricted"
+            );
+            assert_eq!(
+                with(flag, "StagedConformance current"),
+                "ManyTalk 0.1.0 (the reference language, stages 1 to 6, restricted Level 0 \
+                 (--level0))"
+            );
+            assert_eq!(
+                with(flag, "RuntimeDiagnostics levelZero first"),
+                "#restricted"
+            );
+            assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "15");
+            assert_eq!(
+                with(
+                    flag,
+                    "RuntimeDiagnostics levelZero allButFirst allSatisfy: [ :each | each = 0 ]"
+                ),
+                "true",
+                "every count is 0 before WS-L1.1"
+            );
+        }
+        let mut plain = vec![
+            "run",
+            "--eval",
+            "RuntimeDiagnostics levelZeroMode",
+            "--image",
+        ];
+        plain.push(image.to_str().unwrap());
+        plain.extend_from_slice(executor);
+        assert_eq!(
+            stdout(&manytalk(&plain)).trim(),
+            "#disabled",
+            "{executor:?}"
+        );
+        let mut test = vec![
+            "test",
+            "--level0",
+            "--filter",
+            "StagedConformanceTest>>testBecomeRefusesBeforeEffect",
+            "--image",
+        ];
+        test.push(image.to_str().unwrap());
+        test.extend_from_slice(executor);
+        let tested = manytalk(&test);
+        assert!(tested.status.success(), "{executor:?}: {}", stderr(&tested));
+        assert!(
+            stdout(&tested).contains("1 tests: 1 passed, 0 failed, 0 errors"),
+            "{}",
+            stdout(&tested)
+        );
+        serves_and_stops(&image, executor);
+    }
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let verified = manytalk(&[
+        "verify",
+        corpus.to_str().unwrap(),
+        image.to_str().unwrap(),
+        "--level0",
+    ]);
+    assert!(verified.status.success(), "{}", stderr(&verified));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// `manytalk serve --level0 --port 0` on `image` with `executor`'s flags starts, prints its URL —
+/// read here and never printed: it carries the session token — and stops cleanly at the end of
+/// its standard input, a pipe (ADR-022 A.1: a served image inherits the session's flag).
+fn serves_and_stops(image: &Path, executor: &[&str]) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+        .args(["serve", "--level0", "--port", "0", "--image"])
+        .arg(image)
+        .args(executor)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let stdin = child.stdin.take();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    let serving = line.starts_with("serving http://127.0.0.1:");
+    drop(stdin);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        serving,
+        "{executor:?}: serve --level0 printed no serving line"
+    );
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(0),
+        "{executor:?}: serve --level0 did not stop cleanly at the end of its input"
+    );
 }
 
 // conforms: R-21.1-04

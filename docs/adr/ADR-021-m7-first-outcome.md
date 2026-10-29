@@ -8395,3 +8395,21 @@ Follow-ups recorded in the notes, none needed for 0.1:
   in a soak, a check for leftover actor turns.
 - The cuts to 0.1.x (D37, question 6): `diag.workers`, `lifecycle.actors` with
   `lifecycle.closeActor`, `inspect.elements`' paging, the browser check's `--cancel` leg.
+
+## Amendment (ADR-022: the statement of 0.2, the checks, the gate's step 1b, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: A.2's statement becomes 0.2's (A.3), with
+`R-21.1-01`'s text and tests; E's three checks hold with the flag off (G.4), the warm number
+published beside (J row 2); J.1's gate gains step 1b and the statement's two legs (K.4); K's streams
+become L's; L's inventory is continued by J; the follow-ups of "Verification at M7's close" are J's
+rows 1–10.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the statement's list
+of later rows split (`tools/spec_matrix.py`: `STATEMENT_STAGE = 8`; the two stage-7 rows under "The
+rows of stage 7, passing behind the flag", each missing, planned or passing, the rows of stages 8
+and 9 under their own heading, none passing); the statement's Level 0 row names the flag;
+`crates/manytalk/tests/statement.rs` asserts the flag's forms and refusals and the session's mode
+under both executors; `StagedConformance current` reads the session's mode (`#restricted` under
+`--level0`), and `StagedConformanceTest` accepts the namespace's two readers; the version stays
+`0.1.0` (M.1: round 3's).

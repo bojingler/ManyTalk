@@ -421,6 +421,29 @@ hooks 2 (the deferred tag gains its payload), 3 (the attempt's frames, epochs an
 (per-attempt chunks relabelled at acceptance); hook 10 holds. Broader Level 0 (stage 8) stays M9's.
 The section's status follows ADR-022's.
 
+## Amendment (ADR-022: the completion of "Level 0 staging", 2026-10-29)
+
+The owner decided ADR-022's twelve questions on 2026-10-29 (D40), every one as the record proposed,
+so its proposals for this record, which the note above summarises, stand as amendments, to be built
+by M8's streams. "Level 0 staging" is completed by ADR-022 (A–I): restricted Level 0 (stage 7)
+behind the session flag `--level0`, off by default, kept only with a measured §34.4 win (G.5; D40,
+question 1). The hooks spent: 2 — the deferred tag gains its payload, a slot of the issuing
+process's attempt table and the generation it had (D.1) —; 3 — the attempt's frames carry the epoch
+and its safepoints are the drop points —; 8 — the code epoch recorded at issue, polled by the
+helper, validated at acceptance (I) —; 9 — the effect categories as the helper's gate, `L0Class::of`
+beside `TxClass::of` (C.4) —; 11 — per-attempt chunks under a Level 0 label, relabelled into
+committed state at acceptance and discarded at a drop (C.4, C.5). Hook 10 holds: no primitive
+exposes a worker or an address, a payload being a slot and a generation. H0's bits 6–7 stay reserved
+and unused. The section's status follows ADR-022's.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* hook 2's constructor
+and accessors (`Oop::deferred`, `deferred_slot`, `deferred_generation`; produced by nothing), hook
+9's `L0Class` with the primitive table's third column (`PrimitiveEntry::fun_speculative`, `None` on
+every row, so every row is a guard), hook 11's `LEVEL0_CHUNK_WORDS` (2⁸) and
+`Heap::begin_level0_attempt` (called by nothing) and the attempt record's `kind`
+(`AttemptKind::Transaction` for every record). Nothing of it speculates: under `--level0` every send
+runs inline as without it.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

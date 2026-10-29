@@ -483,7 +483,9 @@ pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
 /// instances: `mt_authority::Plain`, ordinary execution, whose access is the barrier's `Plain`
 /// itself — a unit struct, so passing it costs nothing — and [`InAttempt`], whose access
 /// [`AttemptAccess`] wraps the attempt's record. The mode is chosen per dispatch
-/// (`Interpreter::run_for`), never tested per access.
+/// (`Interpreter::run_for`), never tested per access. Since slice M8.0 (ADR-022 C.4) two more,
+/// restricted Level 0's, as skeletons whose access is `Plain`'s: [`Level0`], a continuation's
+/// under `--level0`, and [`Speculative`], a speculative attempt's shell's.
 pub trait Mode: Copy + 'static {
     /// Whether this is an attempt's mode: a constant, so the arms that only an attempt needs
     /// (the logging of older contexts' stores, the staged refusals, `fun_in_attempt`) compile
@@ -519,6 +521,47 @@ impl Mode for InAttempt {
         AttemptAccess {
             attempt: attempt.as_deref_mut(),
         }
+    }
+}
+
+/// The mode of a continuation that may issue speculative attempts of restricted Level 0
+/// (ADR-022 C.1, C.3, D.3, E; slice M8.0's skeleton): `Interpreter::run_for` runs a logical
+/// process outside a transaction in it while the session runs with `--level0`
+/// (`World::level0`). WS-L1.1 gives it candidacy at a `Send` or `SuperSend`, the deferred
+/// reference's resolution points and the barriers of E.1, each in code this mode instantiates so
+/// that `Plain` carries none of it. In slice M8.0 its access is `Plain`'s and its steps are
+/// `Plain`'s, so under the flag every send runs inline exactly as without it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Level0;
+
+impl Mode for Level0 {
+    const IN_ATTEMPT: bool = false;
+    type Access<'a> = Plain;
+
+    #[inline(always)]
+    fn access(_: &mut Option<Box<Attempt>>) -> Plain {
+        Plain
+    }
+}
+
+/// The mode of a speculative attempt's shell on a helper worker (ADR-022 C.4, B.2; slice
+/// M8.0's skeleton): `Interpreter::run_for` runs a process of kind `ProcessKind::Shell` in it,
+/// first of its tests. `IN_ATTEMPT` is true for the code epoch's poll at its safepoints (I, as
+/// [`InAttempt`] polls it). WS-L1.1 gives it its guarded access — `GUARDED` true, the barrier
+/// admitting tag-1 reads and the attempt's own chunks and answering `ModeFault::Guard` for
+/// everything else, every hook of the mode answering `Guard` itself — and its effect gate, which
+/// runs a primitive only through `PrimitiveEntry::fun_speculative` (`L0Class`). In slice M8.0
+/// its access is `Plain`'s (`GUARDED` false) and nothing runs in it: no process is a shell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Speculative;
+
+impl Mode for Speculative {
+    const IN_ATTEMPT: bool = true;
+    type Access<'a> = Plain;
+
+    #[inline(always)]
+    fn access(_: &mut Option<Box<Attempt>>) -> Plain {
+        Plain
     }
 }
 
@@ -639,6 +682,10 @@ fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
 }
 
 impl AccessMode for AttemptAccess<'_> {
+    /// A transaction's attempt is not guarded (ADR-022 C.4): its accesses are TL2's, and the
+    /// barrier's dispatch is the release's for it.
+    const GUARDED: bool = false;
+
     fn write_owned(
         &mut self,
         tables: &SharedTables,

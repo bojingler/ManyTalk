@@ -3453,6 +3453,28 @@ second finds the name bound and is refused). The F-34.3-186 layout-change leg is
 a run-time class's class-side `initialize` that stores a fresh identity object is refused with
 `BoundaryViolation`, and the manager's refusal adds C.8's sentence.
 
+## Amendment (ADR-022: helper entries, the slot protocol, `run_for`'s dispatch, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: a Level 0 attempt is a schedulable entry
+(`SlotKind::Helper(Level0Ref)`, a token with ids beside the drivers'), offered to the issuing
+worker's deque and taken by a thief or by the continuation itself (helping as a `prefer`-like claim,
+H.1); its slot protocol is a new hand-over primitive with a model check (H10, K.3);
+`WaitReason::Level0(slot)`, kind `#level0`, is a managed wait and a cancellation point whose park
+re-checks the slot; `run_for`'s dispatch gains the shell's and the flag's branches; the reference
+executor's seeded decisions interleave the entry (F.4); `Process` gains `level0` and `kind`;
+`futureState`'s "a Level 0 observation barrier" is E row 2.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the scheduler's helper
+entry (`offer_level0`, `claim_level0`, `requeue_level0`, `retire_level0`, the `Helper` arm of
+`pick`, `park_level0` and `wake_level0`) — in reference mode a token goes into the one queue, where
+the seed picks it like any entry; in parallel mode onto the issuing worker's own deque with one
+`wake_one` —; the park's protocol over the slot's `waiting` word, a wake arriving before the park
+answering `Parked::WokenMeanwhile` as B.2 has it; `run_for`'s dispatch in C.4's order (`Shell →
+Speculative`, `txn → InAttempt`, `World::level0 → Level0`, else `Plain`), the two new modes
+skeletons whose access and steps are `Plain`'s, run out of line. Everything is called by nothing;
+with the flag off the dispatch is the release's.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

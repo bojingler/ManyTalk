@@ -1832,6 +1832,19 @@ every announced writer — which is the manager's staleness check (ADR-021 C.2);
 asks the notifier, a request between two actors that never forms a cycle (the notifier asks
 nothing).
 
+## Amendment (ADR-022: attempts inside turns, the `#level0` wait in `waitChains`, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: an attempt inside an actor turn belongs to the
+turn's process and reads no actor-owned storage; a helper never starts a turn, the turn's end
+resolves the turn's live attempts (H.4, E row 14), and the turn's `#level0` wait is a wait of the
+turn in `waitChains`; turn authority (§14.1) is untouched.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* `WaitReason::Level0`
+in the wait chains (`mt_interp::actor_diagnostics`): a known edge to the owner's own attempt that
+ends its chain, never a cycle — the attempt is a scheduler entry, not a process. Nothing parks on it
+before WS-L1.1.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

@@ -6,7 +6,8 @@ ADR-017, the structured-execution rows of M4, ADR-018 J, the transaction rows of
 ADR-019 O, the closed-child rows of M6, ADR-020 O, and the rows of M7's first outcome,
 ADR-021 — `compilerCompile` built and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h)
 declared by slice M7.0; B.2's six built by slice WS-B6.2 beside `primitiveEffect`;
-`behaviorInstanceShape` added by slice WS-E8.4): every
+`behaviorInstanceShape` added by slice WS-E8.4 —, and the diagnostics of restricted Level 0,
+ADR-022 N.1, declared by slice M8.0): every
 `<primitive: #name>`
 pragma in `corpus/` (outside the `Web-*` packages, which document their own — the file
 primitives `fileRead` and, since slice WS-E8.4, `fileWrite` among them, in
@@ -65,7 +66,11 @@ Conventions:
   and falls through to its body until then. `corpus_syntax.rs` exempts a placeholder row from the
   rule that every row is used, and refuses a corpus method that declares one while the row still
   carries the mark: the stream that builds the primitive removes the mark with the method (slice
-  WS-A11.1 removed the ten system rows' marks; the six compiled-code rows are WS-B6.2's).
+  WS-A11.1 removed the ten system rows' marks; the six compiled-code rows are WS-B6.2's). Slice
+  M8.0 (ADR-022 L.3) marks one more, `level0WithoutDo`, whose façade `RuntimeDiagnostics class >>
+  withoutLevelZeroDo:` arrives with the primitive (WS-L1.2): a façade over an always-failing
+  primitive would make the image use a primitive this binary does not implement, which
+  `crates/manytalk/tests/statement.rs` refuses (R-21.1-04).
 - Every row has a transaction class (slice M5.0; ADR-019 H.1–H.2, `mt_interp::TxClass`), which
   an attempt's send applies before effect since WS-T1.3 (the effect gate) — ordinary execution
   tests nothing:
@@ -91,6 +96,14 @@ Conventions:
   that provides it, for a task scope's row §10.6 (ADR-020 H.7) —; the same send inside an attempt
   first compares the attempt's code epoch and retries the attempt after a code change (ADR-019
   B.10) — a family member's attempt is abandoned instead (ADR-020 E.3).
+- Every row also has a class inside a speculative attempt of restricted Level 0 (slice M8.0;
+  ADR-022 C.4, `mt_interp::L0Class`): *admitted* — the categories *pure*, *immutable read* and
+  *managed read/write*, run only through the row's third function, `fun_speculative`, the
+  storage-free rows as they are and the storage-touching ones through the guarded barrier — or a
+  *guard*, which drops the attempt before the primitive runs: every other category, `objectId`
+  (§2.5: an attempt reserves no ID), and a row of the three categories without the third
+  function. No row has it before slice WS-L1.1, which classifies those rows one by one, so every
+  row is a guard; ordinary execution and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -633,3 +646,21 @@ tag, message text, origin, reason, minimal record — only when it is delivered,
 |---|---|---|---|---|
 | `atomicNestedRun` | `Transaction class >> privateAtomicNested: aBlock` (the façade of `atomicNested:`) | G (§20.14, §18.1): inside an attempt a layer of its record — fresh label, marks, entry checkpoint, its own reservation —, merged into the enclosing attempt on a normal return or a valid transfer out, discarded on an exception's crossing, whose reconstruction is signalled at the send in the enclosing attempt (resuming it signals `TransactionBoundaryError`), or on a cancellation, which goes on outward; outside an attempt `atomicRun`'s entry. **As built (WS-T3.1):** inside an attempt the entry reserves the layer's `TransactionFailure` (`TxHooks::reserve_failure` with `ReservationSite::NestedEntry`, after `(BeforeCompoundAcceptance, Reporting, NestedEntry)`; the spare an enclosing layer — or the attempt, for an outermost layer — keeps is reused while its tag is current, so the steady state allocates nothing), takes a fresh label, captures the layer's entry checkpoint and the marks of the record's logs, clears the undo filter, pushes a `NativeKind::NestedBoundary { Body }` frame marked `Marker::AbortBoundary` with `Process.epoch` the label, opens the label above the enclosing one (`Heap::begin_nested_attempt`), arrives at `#nestedEntered` and activates the block in the attempt's mode; inside the layer an owned write is undo-logged unless the layer itself allocated the object, the attempt's and the enclosing layers' objects are written in place but logged, a shared write shadows the enclosing one in the redo buffer, and quota charges coalesce above the layer's mark only. Every transfer whose target lies below the frame merges the layer (the label relabelled into the enclosing one, the redo layer folded, `#nestedMerged`); an exception that crosses (L.1's rule, `#atomicAbortIntercepted`) is exported in the attempt's view, the layer discarded allocation-free — its undo segment replayed, its redo, `afterCommit:` registrations and quota charges dropped or credited back, its checkpoint restored, its label discarded, its reads kept as its witness —, `#nestedRolledBack`, and the reconstruction signalled at the send in the enclosing attempt; a cancellation discards the layer and goes on outward. An internal retry or a fatal end drops open layers with the attempt. **Since WS-X2.1** (F.2, F.5, G.4) the export's recipient is the layer's own label, the layer's reservation is allocated at its entry in the enclosing label's chunks (a spare in the enclosing layer's), the export runs with the layer's label detached so that its description lies in the enclosing label's chunks too, the reconstruction is built there after the discard, and the reservation is armed only when the reconstruction delivers it under exhaustion. Signals `ResourceExhausted` (the reservation; the session's attempt ids spent), `InvalidArgument` (not a niladic block, in the body). Transactional. | a block that does not take zero arguments; no transaction hooks | process state |
 | `speculationWindow` | `RuntimeDiagnostics class >> speculationWindow` | J.2 (slice WS-F4.2): the session's speculation window as an Integer — how many positions past a closed-child family's frontier may run ahead as candidates inside a transaction, `manytalk --speculation-window`, 16 by default, 0 running every member after its predecessors (M6a) —, which a family's entry in `attempts` repeats (0 for an operation a sequential lending chains). An implementation observation (§31) for tests that assert what a window decides. Diagnostic. | never | diagnostics |
+
+## Restricted Level 0 (M8, ADR-022 N.1; `mt-interp`)
+
+The diagnostics of restricted Level 0 (stage 7, a flagged experiment: `manytalk --level0`, off by
+default; ADR-022 A.1), in the interpreter's kernel table and implemented in `mt_interp::level0`:
+implementation observations outside the Level 0 refinement guarantee (§21.6, §31), transaction
+class *diagnostic*, a *guard* inside a speculative attempt. **Slice M8.0** registers the three
+rows: `level0Mode` built, so that `RuntimeDiagnostics levelZeroMode` answers the session's mode
+and `StagedConformance current` reads it (A.3); `level0Stats` built over the session's counters,
+which nothing moves before slice WS-L1.1, so every count is 0; and `level0WithoutDo` a
+**Placeholder** without its façade until slice WS-L1.2 builds the primitive (see the placeholder
+convention above).
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | A.3, N.1 (slice M8.0): the session's Level 0 mode as a Symbol — `#restricted` when the session runs restricted Level 0 (`--level0`, `--level0=restricted`), `#disabled` otherwise — read from the session's switch (`World::level0`); the one fact of the staged-conformance statement that is the session's, which `StagedConformance current` reads. Diagnostic. | never | diagnostics |
+| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location; every count 0 until slice WS-L1.1 counts. Diagnostic. | never | diagnostics |
+| `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` (WS-L1.2) | **Placeholder** (slice M8.0; WS-L1.2 builds it, F.2, N.1): candidacy off for the block's extent in the calling process — a counter on the process, restored by a runtime cleanup frame —, answering the block's value; both runs of a workload, with and without it, are reference-equivalent, so it changes no reference semantics. Registered as the always-failing entry; no corpus method declares it yet, since a façade over it would make the image use a primitive the binary does not implement (R-21.1-04, `crates/manytalk/tests/statement.rs`). | `InvalidArgument` (not a niladic block) | diagnostics |

@@ -49,6 +49,9 @@ use mt_process::{FaultCompletion, Process, WaitReason};
 use crate::transactions::InAttempt;
 use crate::{Interpreter, Step, VmError};
 
+/// The read-only record of the diagnostics primitives (tag 1, immediates and Symbols), shared
+/// with restricted Level 0's `level0Stats` (`crate::level0`, ADR-022 N.1).
+pub(crate) use ownership::read_only_record;
 /// The marks a grant's acceptance sets on the `SharedStorage` it covers, in its ordinary or its
 /// transaction-local form (ADR-018 B.5; ADR-020 I.3), shared with `plans`' installation.
 pub(crate) use ownership::set_storage_marks;
@@ -197,6 +200,68 @@ impl TxClass {
     }
 }
 
+/// How a primitive is treated inside a speculative attempt of restricted Level 0 (ADR-022 C.4,
+/// B.2, N.1; §30.1–30.2; slice M8.0 declares it beside [`TxClass`]): the gate of the
+/// `Speculative` mode's send (WS-L1.1) runs a primitive only through its
+/// [`fun_speculative`](PrimitiveEntry::fun_speculative), and only when the row's class is
+/// [`L0Class::Admitted`]; ordinary execution, a transaction's attempt and the `Level0`
+/// continuation read no class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum L0Class {
+    /// May run inside a speculative attempt through its `fun_speculative`: the categories of
+    /// pure computation, immutable reads and managed reads and writes (§30.1) — the
+    /// storage-free rows as they are, the storage-touching ones through the guarded barrier,
+    /// which admits tag-1 objects and the attempt's own allocations alone.
+    Admitted,
+    /// A guard (B.2): the attempt is dropped before the primitive runs and the continuation
+    /// re-executes the send inline at its position (C.7) — every other category, `objectId`
+    /// (§2.5: observing an ID reserves it, which an attempt must not), and a row of the three
+    /// categories without a `fun_speculative`.
+    Guard,
+}
+
+impl L0Class {
+    /// Every class.
+    pub const ALL: [L0Class; 2] = [L0Class::Admitted, L0Class::Guard];
+
+    /// C.4's classification by effect category: [`L0Class::Admitted`] for `Pure`,
+    /// `ImmutableRead` and `ManagedReadWrite`, [`L0Class::Guard`] for the eight others.
+    pub const fn of(effect: E) -> L0Class {
+        match effect {
+            E::Pure | E::ImmutableRead | E::ManagedReadWrite => L0Class::Admitted,
+            E::ProcessState
+            | E::Authority
+            | E::Suspension
+            | E::IndependentCreation
+            | E::External
+            | E::ReflectiveModification
+            | E::Diagnostics
+            | E::Unclassified => L0Class::Guard,
+        }
+    }
+
+    /// The class of a row of the table (C.4): its category's ([`of`](Self::of)), but
+    /// [`L0Class::Guard`] for `objectId` — an explicit deny, not a recategorisation (N.1) — and
+    /// for a row without a `fun_speculative`, which is merely never speculated through. Every row
+    /// of slice M8.0 is a guard: no row has the column yet (WS-L1.1 classifies the rows of the
+    /// three categories one by one).
+    pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
+        if entry.name == "objectId" || entry.fun_speculative.is_none() {
+            L0Class::Guard
+        } else {
+            L0Class::of(entry.effect)
+        }
+    }
+
+    /// The class's name in `corpus/PRIMITIVES.md` and the diagnostics.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            L0Class::Admitted => "admitted",
+            L0Class::Guard => "guard",
+        }
+    }
+}
+
 /// One row of the table.
 pub struct PrimitiveEntry {
     /// The symbolic name used in `<primitive: #name>` pragmas.
@@ -213,6 +278,14 @@ pub struct PrimitiveEntry {
     /// mode (ADR-019 C.1): the attempt's send calls it instead of [`fun`](Self::fun). `None`
     /// for every row in slice M5.0; the streams fill the rows they make mode-sensitive.
     pub fun_in_attempt: Option<PrimFn>,
+    /// The implementation inside a speculative attempt of restricted Level 0 (ADR-022 C.4, the
+    /// third column): the `Speculative` mode's send runs a primitive only through it, so a row
+    /// without one is a guard there ([`L0Class::of_entry`]). A storage-free row of `Pure` or
+    /// `ImmutableRead` declares its `fun` as it; a storage-touching row of the three categories
+    /// a mode-generic instantiation whose heap accesses go through the guarded barrier, as
+    /// `fun_in_attempt` does for the attempt's mode. `None` for every row in slice M8.0; WS-L1.1
+    /// classifies the rows of the three categories one by one.
+    pub fun_speculative: Option<PrimFn>,
 }
 
 impl PrimitiveEntry {
@@ -234,6 +307,7 @@ impl PrimitiveEntry {
             tx,
             fun,
             fun_in_attempt: None,
+            fun_speculative: None,
         }
     }
 
@@ -242,6 +316,15 @@ impl PrimitiveEntry {
     /// function whose `Plain` instantiation is the row's [`fun`](Self::fun).
     pub const fn in_attempt(mut self, fun: PrimFn) -> PrimitiveEntry {
         self.fun_in_attempt = Some(fun);
+        self
+    }
+
+    /// The same row with `fun` as its function inside a speculative attempt (ADR-022 C.4; the
+    /// third column, [`fun_speculative`](Self::fun_speculative)): the row's `fun` for a
+    /// storage-free primitive, the `Speculative` instantiation of a mode-generic one otherwise.
+    /// Used by no row in slice M8.0.
+    pub const fn speculative(mut self, fun: PrimFn) -> PrimitiveEntry {
+        self.fun_speculative = Some(fun);
         self
     }
 }
@@ -930,6 +1013,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         concurrency::task_cancel,
     ),
+    // Restricted Level 0 (ADR-022 N.1; slice M8.0), implemented in `crate::level0`: the session's
+    // mode and counters, diagnostics (§21.6), built; `level0WithoutDo` registered as the
+    // always-failing placeholder, without its corpus façade until WS-L1.2 builds it (a façade
+    // over an unimplemented primitive fails R-21.1-04's test, every primitive the image uses being
+    // implemented).
+    entry(
+        "level0Mode",
+        E::Diagnostics,
+        crate::level0::prim_level0_mode,
+    ),
+    entry(
+        "level0Stats",
+        E::Diagnostics,
+        crate::level0::prim_level0_stats,
+    ),
+    entry("level0WithoutDo", E::Diagnostics, not_implemented),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1202,6 +1301,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_row_is_a_guard_inside_a_speculative_attempt_until_ws_l1_1() {
+        // ADR-022 C.4, N.1 (slice M8.0): no row has the third column yet, so `L0Class::of_entry`
+        // answers `Guard` for every one; by category the three of §30.1 are admitted and the
+        // eight others are guards, and `objectId` is denied whatever its column (§2.5).
+        for entry in PRIMITIVES {
+            assert!(entry.fun_speculative.is_none(), "{}", entry.name);
+            assert_eq!(L0Class::of_entry(entry), L0Class::Guard, "{}", entry.name);
+        }
+        let admitted = [E::Pure, E::ImmutableRead, E::ManagedReadWrite];
+        for effect in [
+            E::Pure,
+            E::ImmutableRead,
+            E::ManagedReadWrite,
+            E::ProcessState,
+            E::Authority,
+            E::Suspension,
+            E::IndependentCreation,
+            E::External,
+            E::ReflectiveModification,
+            E::Diagnostics,
+            E::Unclassified,
+        ] {
+            let expected = if admitted.contains(&effect) {
+                L0Class::Admitted
+            } else {
+                L0Class::Guard
+            };
+            assert_eq!(L0Class::of(effect), expected, "{effect:?}");
+        }
+        let with_column = PrimitiveEntry::new("identityEqual", E::Pure, not_implemented)
+            .speculative(not_implemented);
+        assert_eq!(L0Class::of_entry(&with_column), L0Class::Admitted);
+        let object_id = PrimitiveEntry::new("objectId", E::ImmutableRead, not_implemented)
+            .speculative(not_implemented);
+        assert_eq!(
+            L0Class::of_entry(&object_id),
+            L0Class::Guard,
+            "an explicit deny"
+        );
+        let process_state = PrimitiveEntry::new("processYield", E::ProcessState, not_implemented)
+            .speculative(not_implemented);
+        assert_eq!(L0Class::of_entry(&process_state), L0Class::Guard);
+        assert_eq!(L0Class::ALL.map(L0Class::symbol), ["admitted", "guard"]);
+        // N.1's three rows: diagnostics, two built and one placeholder.
+        let registry = PrimitiveRegistry::default();
+        assert!(registry.is_implemented("level0Mode") && registry.is_implemented("level0Stats"));
+        assert!(
+            !registry.is_implemented("level0WithoutDo"),
+            "a placeholder until WS-L1.2"
+        );
+        for name in ["level0Mode", "level0Stats", "level0WithoutDo"] {
+            let row = registry.entry(registry.lookup(name.as_bytes()).expect(name));
+            assert_eq!(
+                (row.effect, row.tx),
+                (E::Diagnostics, TxClass::Diagnostic),
+                "{name}"
+            );
+            assert_eq!(L0Class::of_entry(row), L0Class::Guard, "{name}");
+        }
+    }
+
+    #[test]
     fn table_is_complete_and_unique() {
         let names: Vec<&str> = PRIMITIVES.iter().map(|e| e.name).collect();
         let mut sorted = names.clone();
@@ -1224,8 +1385,10 @@ mod tests {
         // the instances' shape the export and the file writes render as `#type`, ADR-021 D.1,
         // D.6; slice WS-A11.3 added `valueIsAscii`, the diagnostic of the ASCII kind, ADR-021
         // E.4 b), the thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice
-        // WS-E8.4, ADR-021 D.6) and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 133 + 20 + 13 + 12);
+        // WS-E8.4, ADR-021 D.6), the twelve concurrency primitives of M2 slice 1, and ADR-022
+        // N.1's three of slice M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a
+        // placeholder).
+        assert_eq!(PRIMITIVES.len(), 133 + 20 + 13 + 12 + 3);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

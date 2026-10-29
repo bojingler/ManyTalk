@@ -543,6 +543,21 @@ slice WS-A11.3 built it as a format kind (ADR-001's amendment):
 - **Primitives.** The kernel table has 133 + 20 + 13 + 12 entries: `valueIsAscii`, the §31
   diagnostic `RuntimeDiagnostics isAscii:`, joins `valueIsReferenceFree` (`corpus/PRIMITIVES.md`).
 
+## Amendment (ADR-022: no opcode, no image change, the candidacy summary runtime-side, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: no opcode, no verifier change and no image change;
+`mt_bytecode::summary::candidacy` is runtime-side and stored nowhere; bytecode 2, image format 1 and
+runtime layout 9 are unchanged (M.2): a new use of the oop tag reserved since layout 1, which every
+reader already classifies as `OopKind::Deferred`, is no layout change, and `AttemptKind`,
+`Level0Table` and `ProcessKind` are runtime-internal.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the module
+`mt_bytecode::summary` — `candidacy(&CompiledMethod) -> Candidacy`, B.3's bits `NO_MANAGED_STORE`,
+`NO_THIS_CONTEXT`, `NO_RECEIVER_READ`, `PRIMITIVE_OK` and `HAS_LOOP`, a four-bit send count
+saturating at 15, `may_speculate()` — over the method's bytecode and its blocks', called by nothing;
+`manytalk --version` still prints `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

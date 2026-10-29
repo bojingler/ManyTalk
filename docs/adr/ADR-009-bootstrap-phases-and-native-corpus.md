@@ -206,6 +206,18 @@ mechanism, `Compiler compile:in:classified:` — the browser's save — compiles
 slice; `compilerCompile` stays as its Rust twin (`Compiler primCompile:in:classified:`) for the
 tests that compare the two.
 
+## Amendment (ADR-022: P8 measurable, 2026-10-29)
+
+ADR-022 (M8, restricted Level 0 as a flagged experiment, Proposed; its twelve questions decided by
+the owner on 2026-10-29, D40) amends this record: P8 becomes measurable (B.4): `manytalk inspect`'s
+census line (`speculable methods: N of M`, slice B8.1) and `RuntimeDiagnostics levelZero`'s
+counters.
+
+*Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
+`mt_bytecode::summary::candidacy`, the function the census line calls, and `RuntimeDiagnostics
+levelZero`, whose counts are 0 until WS-L1.1; the boot phase never speculates — `build` refuses
+`--level0`, given before the command as after it.
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process

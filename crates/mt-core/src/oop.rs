@@ -180,11 +180,52 @@ impl Oop {
         self.tag() == Self::TAG_SMALL_FLOAT
     }
 
-    /// `true` for the reserved deferred-reference pattern (§25). Nothing produces one before
-    /// stage 7; a baseline that meets one has a bug.
+    /// `true` for the deferred-reference pattern (§25; ADR-022 D.1): the word
+    /// [`Oop::deferred`] encodes, which only the interpreter's `Level0` mode produces (nothing
+    /// produces one before WS-L1.1; slice M8.0 declares the encoding). A deferred word in a heap
+    /// slot, an image or a value is a defect the heap, the loader and completion refuse (D.2).
     #[inline]
     pub const fn is_deferred(self) -> bool {
         self.tag() == Self::TAG_DEFERRED
+    }
+
+    /// Number of payload bits of a deferred reference's generation (ADR-022 D.1): the word's
+    /// low 53 bits of the slot's generation above the 8 slot bits and the 3 tag bits.
+    pub const DEFERRED_GENERATION_BITS: u32 = 53;
+
+    /// The deferred reference naming slot `slot` of the issuing process's attempt table at
+    /// generation `generation` (§25.1; ADR-022 D.1): the word `(generation << 11) | (slot << 3)
+    /// | TAG_DEFERRED` — the generation's low 53 bits, the slot's 8. The payload is never an
+    /// address: it names a slot of the issuing process's `Level0Table` and the generation that
+    /// slot had, which only that process can resolve ([`Oop::deferred_slot`],
+    /// [`Oop::deferred_generation`]); a stale generation resolves to nothing. A deferred oop is
+    /// not an object: no class, no ID, no allocation identity, no protocol. Produced by nothing
+    /// in slice M8.0 (WS-L1.1 produces one at a candidate send's hand-off, C.3); a generation
+    /// past 2⁵³ − 1 is truncated to its low bits, which no session's table reaches.
+    #[inline]
+    pub const fn deferred(slot: u8, generation: u64) -> Oop {
+        let generation = generation & ((1u64 << Self::DEFERRED_GENERATION_BITS) - 1);
+        Oop((generation << 11) | ((slot as u64) << 3) | Self::TAG_DEFERRED)
+    }
+
+    /// The slot of a deferred reference (ADR-022 D.1); `None` for any other word.
+    #[inline]
+    pub const fn deferred_slot(self) -> Option<u8> {
+        if self.is_deferred() {
+            Some(((self.0 >> 3) & 0xFF) as u8)
+        } else {
+            None
+        }
+    }
+
+    /// The generation of a deferred reference (ADR-022 D.1); `None` for any other word.
+    #[inline]
+    pub const fn deferred_generation(self) -> Option<u64> {
+        if self.is_deferred() {
+            Some(self.0 >> 11)
+        } else {
+            None
+        }
     }
 
     /// `true` for any immediate (SmallInteger, Character, SmallFloat); `false` for references,
@@ -265,6 +306,61 @@ mod tests {
         assert_eq!(
             Oop::character(b'x' as u32).unwrap().small_integer_value(),
             None
+        );
+    }
+
+    #[test]
+    fn deferred_references_encode_a_slot_and_a_generation_and_never_an_address() {
+        // ADR-022 D.1 (slice M8.0): `(generation << 11) | (slot << 3) | TAG_DEFERRED`, the
+        // generation's low 53 bits and the slot's 8, produced by nothing before WS-L1.1.
+        for (slot, generation) in [
+            (0u8, 0u64),
+            (7, 1),
+            (255, 2),
+            (3, (1 << 53) - 1),
+            (8, 0x1234_5678_9ABC),
+        ] {
+            let d = Oop::deferred(slot, generation);
+            assert!(d.is_deferred(), "{slot} {generation}");
+            assert_eq!(d.kind(), OopKind::Deferred);
+            assert_eq!(d.deferred_slot(), Some(slot));
+            assert_eq!(d.deferred_generation(), Some(generation));
+            assert!(!d.is_reference() && !d.is_immediate() && !d.is_null());
+            assert_eq!(d.address(), None);
+            assert_eq!(d.small_integer_value(), None);
+            assert_eq!(d.tag(), Oop::TAG_DEFERRED);
+            assert_eq!(
+                d.raw(),
+                (generation << 11) | (u64::from(slot) << 3) | Oop::TAG_DEFERRED
+            );
+        }
+        // Distinct slots and generations are distinct words; the generation is truncated to its
+        // 53 payload bits.
+        assert_ne!(Oop::deferred(1, 5), Oop::deferred(2, 5));
+        assert_ne!(Oop::deferred(1, 5), Oop::deferred(1, 6));
+        assert_eq!(
+            Oop::deferred(1, 1 << 53).deferred_generation(),
+            Some(0),
+            "the generation's low 53 bits"
+        );
+        assert_eq!(
+            Oop::deferred(1, (1 << 53) | 9).deferred_generation(),
+            Some(9)
+        );
+        // Every other kind of word answers `None`.
+        for other in [
+            Oop::NULL,
+            Oop::from_address(0x1000),
+            Oop::small_integer(11).unwrap(),
+            Oop::character(0x41).unwrap(),
+            Oop::from_raw(0x40 | Oop::TAG_SMALL_FLOAT),
+        ] {
+            assert_eq!(other.deferred_slot(), None, "{other:?}");
+            assert_eq!(other.deferred_generation(), None, "{other:?}");
+        }
+        assert_eq!(
+            format!("{:?}", Oop::deferred(2, 1)),
+            format!("Oop(deferred {:#x})", (1u64 << 11) | (2 << 3) | 0b110)
         );
     }
 
