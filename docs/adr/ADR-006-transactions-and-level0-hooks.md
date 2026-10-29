@@ -403,6 +403,24 @@ Level 0 hook — Level 0 (stages 7–8, §21–26) stays deferred past the first
 staged-conformance statement of ADR-021 A.2 names it as disabled, hook 9's effect categories being
 the native surface the statement lists. Slice M7.0 (2026-10-23) changed nothing here.
 
+## Note (2026-10-28): ADR-022 proposes how to complete "Level 0 staging"
+
+M8's design round, ADR-022 (Proposed; its open questions the owner's, defaults applying until
+then), proposes how to complete this record's last Proposed section, "Level 0 staging": restricted
+Level 0 (stage 7) as a flagged experiment — `--level0`, a session switch off by default — built as
+the section sketches it. A send whose checked effect summary is pure or immutable-read, with
+resolved operands, runs on a helper worker as a speculative attempt; its result is a deferred
+reference carried only on the issuing frame's operand stack and temporaries; the continuation
+observes it at the first use or barrier, where an accepted attempt's chunks join the committed
+state and a dropped one is rewound to the send and re-executed inline there; the
+summary is checked by runtime guards in the helper's mode, a static candidacy summary computed from
+the bytecode deciding only what is worth trying; and all of it is kept only with a measured §34.4
+win (ADR-022 G.5), the reference executor without the flag staying the oracle (§34.2). It spends
+hooks 2 (the deferred tag gains its payload), 3 (the attempt's frames, epochs and safepoints), 8
+(the code epoch validated at acceptance), 9 (the effect categories as the helper's gate) and 11
+(per-attempt chunks relabelled at acceptance); hook 10 holds. Broader Level 0 (stage 8) stays M9's.
+The section's status follows ADR-022's.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

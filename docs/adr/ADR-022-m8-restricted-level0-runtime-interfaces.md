@@ -1,0 +1,1778 @@
+# ADR-022: M8 — restricted Level 0 (stage 7) as a flagged experiment: speculative pure prefetch on helper workers, deferred references, the barriers, the differential oracle, the §34.4 go/no-go, and M7's hand-overs
+
+Status: Proposed (defaults apply until the owner decides). Written as the design round of
+milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's, ADR-018 M4's, ADR-017 M3's and
+ADR-011 M2's. M8 is specification stage 7, **restricted Level 0** (§34: "pure or otherwise readily
+validated computations and deferred references"), built **as a flagged experiment** (roadmap "After
+the first outcome", decision D3): a session switch, off by default, under which a send whose checked
+effect summary is pure or immutable-read (§30.1) with resolved operands may run on a helper worker,
+its result a deferred reference (§25) that the continuation observes later (§22.4), a failed
+speculation dropped and its send re-executed inline at its own position (§23.2, §23.7.3). Its gate
+is a **measured §34.4 win,
+or the flag stays off**, and nothing of it changes the reference language's behaviour with the flag
+off (the owner's standing rule). This record fixes the interfaces, layouts, protocols, tests,
+measurements and work streams so that M8's streams can build in parallel worktrees, and it decides
+every hand-over M7 left to M8 (section J), none of which is Level 0. It completes ADR-006's
+"Level 0 staging", the last Proposed section of the accepted records, and leaves M9 (broader Level
+0, stage 8) and M10 (extensions, stage 9) open. Revised on 2026-10-29 after the independent review,
+whose eight findings the integrator accepted, and after its re-check's six minor items ("Review and
+revision" at the end).
+Date: 2026-10-28, revised 2026-10-29
+Spec: Part VI entirely — §21.1 (the reference language), §21.2–21.3 (traces, the committed
+projection), §21.4 (the safety requirement: refinement; values, identity relationships, observed
+IDs and hashes, effects and control outcomes preserved), §21.5 (schedule freedom), §21.6 (the
+diagnostic qualification), §22.1 (an attempt belongs to one process and at most one transaction),
+§22.2 (publication events), §22.3–22.6 (the barriers), §23.6 (recovery), §23.7.3 (the irrevocable
+prefix; pure re-execution permitted), §23.7.7 (the frontier's bookkeeping a mandatory resource), §24
+(conditional views: stage 8's, not used), §25 entirely (deferred references), §26 (progress) —;
+§16.7.14 and §16.7.5–16.7.6 (the witness vocabulary; "a legal reference prefix"); §30 (effect
+categories, uncertainty, specialised interfaces, randomness), §28.1 and §28.3 (reflection settles
+speculation first; code modification and its epoch), §2.2 and §2.5 (hashes definitive at
+allocation; IDs by reservation, which an attempt must not reserve), §3.4.1 (its last paragraph:
+general Level 0 tracks private storage; the restricted form reads none), §5.2–5.4 (processes and
+workers), §6.8.3 (capture manifests), §7 (boundary validation), §8.1–8.4 (cancellation points and
+masking), §9.3 (explicit observation), §13.1 and §14.1 (turn exclusion and turn authority), §27.1,
+§27.3–27.6 (helping, adaptive scheduling, admission resources), §29 and §29.1 (roots; deferred
+references and speculative state among them), §31 (diagnostics), §33.6 item 20 (stage 8's), §34.2
+(the reference executor has Level 0 disabled), §34.3's two stage-7 bullets (`F-34.3-191`,
+`F-34.3-192`), §34.4 ("speculative bookkeeping", "fallback progress"; "No conformance requirement
+promises that Level 0 improves performance"); Companion §2.2 (identity stable through Level 0
+recovery) and §5.6; ADR-001 to ADR-021 with their amendments; roadmap decisions D1–D39.
+
+## Context
+
+**The state of main (3a47400, 2026-10-28), verified in the code.** M7 is closed and ADR-021 is
+accepted as built (D39): ManyTalk 0.1 is the tag `v0.1.0` with its archive. The conformance matrix
+(`conformance/matrix.toml`) has 307 rows: 286 `passing` — every row of stages 1 to 6 under both
+executors, the stage-6 gate over 1000 seeds inside the release gate —, 10 `withdrawn` (the
+Foundation revision of 2026-10-19) and 11 `missing`, every one of a later stage: stage 7
+`F-34.3-191` and `F-34.3-192` (`tests = []`, their sources the two bullets at
+`spec/foundation_specification.md:8376` and `:8377`); stage 8 `F-34.3-127` to `F-34.3-130`,
+`F-34.3-142`, `X-27.6.10-06`, `E-33.6-20` and `R-23.7.5-01`; stage 9 `F-34.3-199`. The suite is 1606
+SUnit tests, 1562 passing and 44 skipped without the cargo feature `fault-injection`, the same
+counts under `manytalk test --parallel`; the image has 547 classes and 6 322 methods; `manytalk
+--version` prints `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`. ADR-001 to
+ADR-021 are accepted with their amendments; one section is still Proposed, ADR-006's "Level 0
+staging", which this record completes. Roadmap decisions D1–D39 are in place; specification
+revisions up to D33 (2026-10-20) are consumed. The release gate's three regression checks read
+10.26×, 8.81× and 5.72× on the release tree (ADR-021 E.3, D38, D39), and they bind the release
+machine (`docs/conformance.md`, "Which machine the checks bind").
+
+**The staged-conformance statement names Level 0 as disabled** (ADR-021 A.2; `docs/conformance.md`
+"The staged-conformance statement of ManyTalk 0.1"): "no entry point exists: no CLI option, no
+primitive, no class"; `R-21.1-01` is tested by `StagedConformanceTest >>
+testLevelZeroHasNoEntryPoint` (`corpus/Conformance-Statement/StagedConformanceTest.class.st:76–88`:
+the globals `DeferredReference`, `Segment`, `ConditionalView`, `IrrevocablePrefix`, `LevelZero`,
+`Speculation` and `Fallback` absent, no selector of `RuntimeDiagnostics class` containing
+`levelZero` or `deferred`, `Processor` not responding to `levelZero`, `Transaction` not to
+`speculate:`, `StagedConformance current levelZero` answering `#disabled`), by
+`testTheImageCarriesTheStatement` (`:50`) and by `crates/manytalk/tests/statement.rs:79–130`
+(`level0_replay_and_record_have_no_option`: `manytalk run --level0`, `test --level0`, `serve
+--level0` and a global `--level0` each a usage error — ``manytalk: unknown run option `--level0` ``,
+the `test`, `serve` and global forms naming their own command, followed by the USAGE text, exit
+status 2 —, and `help run|test|serve` naming no such option) and
+`:132–161` (the record against `manytalk --version`: `levelZero` `#disabled`, `stages` `#(1 2 3 4 5
+6)`). `tools/spec_matrix.py --check` enforces the statement with `STATEMENT_STAGE = 7` (`:150–156`,
+`check_statement` `:354–388`): the section "The rows of stages 7 to 9" must name exactly the rows of
+stage 7 or higher, none of them `passing` — a stage-7 row that turns `passing` fails the check
+whether it stays listed or leaves the list (`tools/tests/test_spec_matrix.py: 85–93` pins it).
+`tools/stage_plan.py` knows `STAGES` 2 to 6 only (`Vocabulary(stage, facilities, packages, streams,
+checkpoints, flags)`; `tools/tests/test_stage_plan.py:51` and `test_stage6_gate.py:151–155` pin the
+list); its `INJECTION_POINTS` already carry `afterLevel0EffectPublished`, mirrored by
+`mt_core::categories::InjectionPoint:: AfterLevel0EffectPublished` (`X-27.6.10-06`, stage 8's).
+`tools/baseline_check.py` reads the last level-2 heading of
+`crates/mt-conformance/benches/RESULTS.md` whose text contains "§34.4 baseline" (today `:2902`,
+`**Commit:** 9b2c121`), demands every category row filled with the `fallback progress` row saying
+`not applicable`, applies `CHECKS` of 8.0, 7.0 and 5.0, and answers "re-measure" when the diff
+against the commit (`git diff`) touches `**/*.rs`, `**/Cargo.*`, `corpus/` or `web/` — so the
+first code change of M8 makes the release gate's step 5 ask for a re-measure, and the step's
+machine rule (D39) lives in documents only.
+
+**Level 0's day-one hooks exist and are unspent** (ADR-006 hooks 2, 3, 8, 9, 11; ADR-015 §4). What
+exists and is reused, verified in the code:
+
+- *The deferred tag.* `mt_core::Oop::TAG_DEFERRED = 0b110` (`crates/mt-core/src/oop.rs:52`,
+  "reserved tag of an internal deferred reference (§25, ADR-006 hook 2)"), `Oop::is_deferred`
+  (`:183–188`: "nothing produces one before stage 7; a baseline that meets one has a bug") and
+  `OopKind::Deferred` (`:208`); there is no payload accessor — `from_raw` is the only way to build
+  one, and the crate's invariant says nothing in it can (`lib.rs:31–33`). A deferred word is refused
+  today by the heap's debug assertions in `SharedHeap::set_slot`, `set_slot_seqcst` and
+  `compare_exchange_slot` (`crates/mt-heap/src/lib.rs:828–831`, `:852`, `:867`), by the image loader
+  (`image.rs:583–591`, `ImageError::Corrupt("deferred reference in image")`) and by value completion
+  (`crates/mt-values/src/complete.rs:79–81`, `CompletionError::DeferredReference`); the collector's
+  `fwd` passes every non-reference word through untouched (`gc.rs:186–189`), so a deferred word is
+  neither traced nor relocated. H0's bits 6–7 stay reserved and unused (`header.rs:231–232`,
+  `RESERVED_MASK`; `reserved_bits`, `with_reserved_bits`, touched by tests only).
+- *Effect categories.* `mt_bytecode::EffectCategory` has the eleven variants `Pure`,
+  `ImmutableRead`, `ManagedReadWrite`, `ProcessState`, `Authority`, `Suspension`,
+  `IndependentCreation`, `External`, `ReflectiveModification`, `Diagnostics` and `Unclassified`
+  (`crates/mt-bytecode/src/model.rs:26–52`); `PrimitiveDecl { name, module, effect, error_variable
+  }` carries one per declaration (hook 9). `CompiledMethod { selector, class_name, num_args,
+  num_temps, max_stack, temps, literals, bytecodes, primitive, pragmas, source_span }` has **no
+  effect-summary field**, nor has `CompiledBlock`; the heap layout of a method has no spare slot
+  (slots 0–10: `NUM_ARGS`, `NUM_TEMPS`, `MAX_STACK`, `SELECTOR`, `CLASS`, `PRIMITIVE`, `BYTECODES`,
+  `TEMPS`, `PRAGMAS`, `SOURCE`, `CATEGORY`; literals from 11; `layout.rs:31–95`), only blocks have
+  `RESERVED = 10`. `BYTECODE_VERSION = 2` (`layout.rs:28`). The opcodes a summary must know: `Send`
+  0x20, `SuperSend` 0x21, `SendSpecial` 0x22 (14 special selectors of arity 1), `JumpBackward` 0x33,
+  the temporary stores `StoreTemporary` 0x11, `PopStoreTemporary` 0x19 and `PopBindTemporary` 0x1C
+  (which initialises binding slots only), the outer-temporary stores 0x12 and 0x1A, the
+  instance-variable stores 0x10 and 0x18, the binding stores `StoreGlobal` 0x13 and `PopStoreGlobal`
+  0x1B (`PushGlobal` 0x04 the read), `PushThisContext` 0x09, `CreateBlock` 0x50 and `ReturnNonLocal`
+  0x42 (`opcode.rs:28–98`); `Instruction::is_safepoint` is `Send | SuperSend | SendSpecial |
+  JumpBackward` (`:536–544`). The verifier (`verify_method`, `verifier.rs:115`, and
+  `verify_method_with` with its one option, the instance-variable count; 17 error kinds) checks
+  headers, operands, jumps, stack depth, immutable-slot stores and manifests and **never inspects
+  effects**; its callers, `mt-compiler/src/codegen.rs:413` and `mt-boot/src/live.rs:1027`, both go
+  through `verify_method_with`, and none is in `mt-interp`. Neither `mt-compiler` nor
+  `Kernel-Compiler` computes any per-method effect information: the only effect logic is the
+  primitive pragma's declared category checked against the registry (`codegen.rs:474–529`;
+  `PrimitiveModel #effect`, `ScopeAnalyser >> primitiveEffectOf:`). Blocks carry `CaptureManifest {
+  entries, home_descriptor }` with `CaptureKind { ImmutableBinding, MutableCell, SelfReference }`
+  and `HomeDescriptor { class_name, selector, depth, has_non_local_return }` (`model.rs:334–425`);
+  methods have none.
+- *The interpreter's modes.* `exec::step<M: Mode>` and `exec::exec<M: Mode>`
+  (`crates/mt-interp/src/exec.rs:94–141`, `:174–180`) are instantiated per mode; `Mode`
+  (`transactions.rs:487–496`) is `{ const IN_ATTEMPT: bool; type Access<'a>: AccessMode; fn
+  access(attempt: &mut Option<Box<Attempt>>) -> Self::Access<'_> }`, implemented by `Plain`
+  (`:498–506`) and `InAttempt` (`:510–523`, whose access wraps `&mut Attempt`);
+  `Interpreter::run_for(heap, process, budget)` (`lib.rs:1420–1445`) reads `process.txn` and loops
+  `run_mode::<InAttempt>` or `run_mode::<Plain>`, re-dispatching on `Step::ModeSwitch`, which only
+  `switched()` (`transactions.rs:787–792`) produces. At a send or a backward jump the loop first
+  reads the worker's attention word (`attention(heap)`, one relaxed load, `exec.rs:145–148`;
+  `ATTN_SAFEPOINT = 1`, `ATTN_STOP = 2`) and then `safepoint` (`:151–164`), which delivers
+  cancellation; `JumpBackward` also compares the code epoch when `M::IN_ATTEMPT` (`:611–617`).
+  `special_fast_path` (`:687–728`) handles SmallInteger arithmetic and immediate identity without an
+  epoch check and falls back to `send_in::<M>`. `Interpreter::send_in<M>(heap, process, selector,
+  arity, lookup_class)` (`send.rs:267–387`) looks the method up in the worker's direct-mapped cache
+  of 1024 entries (`CacheEntry { class, selector, method, resolved, epoch }`; a hit needs class,
+  selector and epoch equal; cleared at every collection, on `set_registry` and by `bump_code_epoch`
+  for the calling worker), applies the effect gate (`:304–309`: `M::IN_ATTEMPT && matches!(entry.tx,
+  Forbidden | Staged) && process.attempt.is_some()` → `refuse_effect`, `TransactionEffectError`
+  before effect) and calls `fun_in_attempt` or `fun`. In `exec.rs` the stores go through the barrier
+  — `write_slot` (`:334`), class-side slots through `M::access(..).write_shared` (`:395`), outer
+  temporaries `rt_set_owned_slot` (`:443`), globals `write_binding` (`:479`) —, a frame's own
+  temporaries through `write_temp`, not through it. `World { code_epoch: AtomicU64, next_attempt,
+  speculation_window: AtomicU32, families, … }` (`lib.rs:415–482`) holds the session's switches;
+  `Interpreter` (`lib.rs:858`; 31 fields, `world`, `registry`, `cache: MethodCache`, `operations`,
+  `worker`, `yield_requested`, `tx_hooks` and `retry_wait` among them) holds no attempt, mode or
+  epoch — the attempt state is the process's (`Process.txn`, `attempt`, `epoch`). `PrimitiveEntry {
+  name,
+  effect, tx: TxClass, fun, fun_in_attempt }` (`primitives/mod.rs:200–216`) with `TxClass {
+  Transactional, Forbidden, Staged, Diagnostic }` and `TxClass::of(effect)` (`:173–187`); 249
+  primitives — 178 kernel, 65 facilities, 6 of `mt-tx` —: by effect `Pure` 22, `ImmutableRead` 45,
+  `ManagedReadWrite` 37, `ProcessState` 46, `Authority` 21, `Suspension` 18, `IndependentCreation`
+  3, `External` 13, `ReflectiveModification` 13, `Diagnostics` 23, `Unclassified` 8; by transaction
+  class 150 transactional, 74 forbidden, 25 diagnostic. `corpus/PRIMITIVES.md` has 236 rows in its
+  `Effect` column (the 13 Web-* host primitives are in `corpus/Web-Server/PRIMITIVES.md`): `pure`
+  22, `immutable read` 45, `managed read` 15, `managed write` 21, `process state` 46, `authority`
+  21, `suspension` 15, `diagnostics` 23, `reflective modification` 12, the rest external, creation
+  and "that of the body" rows. Three `Pure` rows allocate or intern (`floatPrintString`,
+  `stringAsSymbol`, `primitiveEffect`). `session.rs:266–272`'s `primitive_registry()` rebuilds the
+  registry on every call, and `inspect` calls it once per primitive name (`cli.rs:850–853`; WS-K7's
+  hand-over). The executor (`executor.rs`) runs `RUN_ON_QUANTA = 64` quanta per pick, idles for
+  `IDLE_SLICE` 20 ms in reference mode and `PARALLEL_IDLE_SLICE` 2 ms in parallel mode, runs drivers
+  with `DRIVER_CHUNK = 16` (one in reference mode; `run_family_driver` claims one position at a
+  time), and `families.rs` holds the closed children's admission, drivers, acceptor (`run_acceptor`,
+  `establish_member`) and window — §16.7's speculation, whose vocabulary ("candidate", "window",
+  "head", "promotion") this record keeps apart from Level 0's.
+- *Process, attempt and frames.* `mt_process::Process` (`crates/mt-process/src/lib.rs:405–508`):
+  `pid`, `object`, `state`, `frames: Vec<Frame>`, `stack: Vec<Oop>` (a flat stack: temporaries from
+  `Frame.base`, the receiver at `base − 1`, until a frame is materialised into a heap `Context`),
+  `authority: AuthorityContext`, `alloc_authorities`, `cancel: Cancellation { requested:
+  Arc<AtomicBool>, mask_depth, sticky, accepted }`, `dyn_bindings`, `proc_local`, `handlers`, `txn:
+  Option<AttemptId>` (the one-load test), `attempt: Option<Box<Attempt>>`, `reserved_failure`,
+  `epoch`, `steps`, `priority`, `wait_edge`, `last_wait`, `child`, `hosted`, `turn`, `invocation`,
+  `tag_credit`, `access_exit`, `pending`. `Attempt` (`attempt.rs:735–823`): `id`, `age`, `retries`,
+  `epoch`, `boundary`, `rv`, `code_epoch`, `undo`, `reads`, `redo`, `checkpoint: EntryCheckpoint`,
+  `chunks: ChunkRanges`, `quota`, `after_commit`, `local_grants`, `parent`, `marks: LayerMarks`,
+  `layers`, `member`, `operation`, `root`, `witness`, `nested_spare`, `report`, `accepted_request`,
+  `deferred_returns`, `temporaries` — **no `kind`**; `Attempt::new(id, boundary, epoch, rv,
+  code_epoch, checkpoint)` (`:828`); `AttemptId(pub u64)` with `FIRST = 1` and `LIMIT = 1 << 60`
+  (`mt-core/src/ids.rs:87–115`), issued by `World::next_attempt_id`. `Frame { kind, marker, code,
+  bytecodes, pc, base, num_temps, receiver, closure, outer, home, context, generation, epoch }`
+  (`frame.rs:439–470`; `push_frame` stamps `epoch` from `Process.epoch`, hook 3); `Marker { None,
+  Unwind, Handler, RuntimeCleanup, AbortBoundary, ScopeBoundary }`; `NativeKind` (48 bytes,
+  asserted) with `AtomicBoundary`, `NestedBoundary`, `ChildBoundary`, `ReExecute`, `AccessWait` and
+  `Resend`. Cancellation is delivered at `exec::safepoint`, at `unwind.rs:303`, at every park, at
+  the retry point and at joins. There is **no event trace** in `mt-process`: the only trace is the
+  scheduler's checkpoint pass trace (`PassLog`, `TRACE_LIMIT = 4096`; `RuntimeDiagnostics
+  checkpointTrace`).
+- *The scheduler.* `mt_sched::Scheduler` has no `Worker` struct: per-worker `WorkDeque { queue:
+  RunQueue, pool, ticks, forgotten }` (`scheduler.rs:566–578`) over mutex deques, the `IdleWorkers`
+  bitset, `enter_worker`; `pick_parallel` (`:1388`) tries the own deque, the injector every eighth
+  pick, then a batch steal of half a victim's deque; `prefer(pid)` (`:1863–1905`, helping: a
+  runnable pid moved to the front of this worker's deque, in parallel mode only when the worker
+  serves its pool), called by `end_run` on `Step::Parked` with `helper_hint` (a Future's producer, a
+  Scope's runnable driver, nothing for `Turn`); drivers as `SlotKind::Driver(ScopeIdx)` with ids
+  counted up from `Pid::LIMIT`, `request_drivers(scope, want, band, pool)` (`:1975`; the callers
+  compute `want`: `pool_workers` for an ordinary operation in
+  `mt-interp/src/structured.rs:3214–3220`, `min(window + 1, pool_workers)` for a family in
+  `families.rs:1248` and `:1883`), `requeue_driver`, `retire_driver`; `idle_parallel` (`:2283–2333`:
+  at most `SPINNERS_MAX = 4` spinners polling `IDLE_SPINS = 512` rounds, then `park_timeout`;
+  `wake_one` wakes nobody while a worker spins; `spawn_parallel` pushes into a spinning worker's
+  deque); the seeded decisions of reference mode (the band, the quantum when another process is
+  runnable, the order of simultaneous wakes, the yield at an unscripted checkpoint — `rng:
+  Mutex<Xorshift64Star>`); `reach(pid, name, process_name, context) -> Reach { Proceed, Yield, Hold,
+  Error }`, `install_script`, `records_trace`; `Quiescer::quiesce` flushing the parked processes'
+  caches (`:3197–3207`). The branch `a11.6-idle-switches` (09d483f;
+  `crates/mt-sched/src/idle_switches.rs`, 1 183 lines, 245 in `scheduler.rs`) carries
+  `MT_SCHED_STATS` — per worker its idle waits, polls, parks, each push wake's latency and the CPU
+  of each quantum's start —, an unmerged tool M8's measurements may use.
+- *Authority.* `barrier::dispatch<M: AccessMode>(mode, tables, ctx, tag, op, at)`
+  (`crates/mt-authority/src/barrier.rs:283–316`): `Tag::VALUE` (1) → reads admitted as owned, writes
+  an `Immutable` fault; `Tag::RUNTIME` (0) → an ownership fault; `IMAGE_SHARED_TAG` (2) → shared; a
+  hit of `ctx.permits` → owned; else `dispatch_miss` (`#[cold]`, `:322`) → `barrier_miss` (`:476`,
+  `tables.verdict_at`, `mode.awaits_turn`, `mode.record_verdict`). The per-operation cache is **per
+  process**, inside `AuthorityContext` (`context.rs:107–162`: `cache_rd`, `cache_wr`, `cache_sh:
+  [u32; 16]`, direct-mapped by `tag & 15`, an empty entry `u32::MAX`), flushed at `Scheduler::park`,
+  at the executor's safepoint (`executor.rs:644–648`), by `Interpreter::quiesce` and at the grant
+  sites. `AccessMode` (`mode.rs:86–166`): `write_owned`, `read_shared`, `write_shared`,
+  `read_shared_unit`, `write_shared_unit`, `record_verdict` (default a no-op), `awaits_turn`
+  (default false); `Plain` is `mt_authority::mode::Plain`, and the `InAttempt` mode's access type,
+  `AttemptAccess` (`mt-interp/src/transactions.rs:539`, its impl `:641`), implements it in
+  `mt-interp`.
+  `Quiescer { fn quiesce(&self, affected: &[Domain]) }` (`quiesce.rs:14–18`); `Interpreter::quiesce`
+  (`mt-interp/src/lib.rs:1564–1576`) flushes the caller's caches, runs `heap.quiesce` — a `lead
+  (Quiesce)` round that every other worker acknowledges at a send or backward jump, flushing its
+  running process's caches and lending its roots — and then the scheduler's `quiesce`. `tm.rs` (one
+  file) has `Conflict { ReadInvalidated, OlderHolder, ValidationFailed, AuthorityChanged,
+  CodeChanged, Doomed, Exhausted }`.
+- *The heap.* `Chunk { start, end, top, attempt: Option<AttemptId>, discarded }` and `ChunkTable`
+  with a list of positions per label (`crates/mt-heap/src/space.rs:51–63`, `:100–161`; `relabel`,
+  `discard`); chunk sizes `CHUNK_WORDS` 2¹⁶, `ATTEMPT_CHUNK_WORDS` 2¹⁰, `NESTED_` 2⁷, `MEMBER_` 2⁵;
+  `AllocRequest { class, format, branch, tag, len, alloc_class, runtime, outside_attempt }`
+  (`alloc.rs:40–66`; the committed frame 0); the label functions `begin_attempt(worker, attempt)`
+  (`:599`), `begin_nested_attempt` (`:610`), `begin_member_attempt` (`:620`), `end_attempt`
+  (`:645`), `attempt_chunk_ranges` (`:693`), `commit_attempt(attempt, into: Option<AttemptId>)`
+  (`:714`, the relabel) and `discard_attempt` (`:734`); `open_attempts: Mutex<HashMap<AttemptId,
+  WorkerId>>` — a label open on one worker at a time (ADR-020 A.5; `lib.rs:209`). `Roots { fn
+  trace(&mut self, visitor) }` (`gc.rs:20–23`), `Heap::collect(roots)` (`lib.rs:1324`), `GcStats`;
+  **no census over the issued tags exists** (`tagBudget`'s comment: "the census and the reissue are
+  M8's", `mt-interp/src/primitives/system.rs:2753`). The handshake (`handshake.rs`): attention bits,
+  slot states `RUNNING`, `PARKED` (the acknowledgement), `IDLE`, `HELD`, `DETACHED`, lent roots;
+  `Heap` the per-worker handle over the `Arc<SharedHeap>`. `mt-ledger`'s `ScopeRecord.window` is the
+  family's window (§16.7's), set by `make_transactional`.
+- *The CLI and the session.* `parse_runtime_flag` (`crates/manytalk/src/cli.rs:348–442`) parses
+  `--reference`, `--parallel`, `--workers`, `--seed`, `--seeds`, `--timeout`, the ledger capacities,
+  `--mailbox-capacity`, `--secondary-pool`, `--orec-stripes` and `--speculation-window` for the
+  global position and for `verify`, `run`, `test` and `serve` (`build` takes none); an unknown
+  option answers `Ok(false)` and the command reports it with the USAGE text and exit status 2.
+  `RuntimeOptions` (`session.rs:127–166`) carries them to `Session::over_with` (`:418–518`), which
+  builds the scheduler, the ledger, the stripe table, sets `World::set_speculation_window`
+  (`:467–470`) and spawns the workers; the results file records `run.mode` and the seeds, no other
+  flag (`test.rs:540–566`).
+- *The corpus and the tools.* `corpus/System/StagedConformance.class.st`: a value class whose
+  class-side `initialize` states the record (`Current := self basicNew setVersion: '0.1.0' stages:
+  #(1 2 3 4 5 6) levelZero: #disabled …; complete`, `:62–80`), `current ^ Current`, `printOn:`
+  "ManyTalk 0.1.0 (the reference language, stages 1 to 6, Level 0 disabled)".
+  `corpus/System/RuntimeDiagnostics.class.st` answers `processes`, `actors`, `actorCounts`,
+  `waitChains`, `speculationWindow` (the family window), `ledgerCounts`, `classTableIncludes:`,
+  `isReferenceFree:`, `isAscii:`, `collectGarbage`, `codeModificationEpoch`, `isSealed:`,
+  `checkpointTrace`, `leases`, `scopes`, `attempts`, `attempts:`, `ownerOf:`, `collections` and
+  `tagBudget`; its class comment states §21.6 ("outside the Level 0 refinement guarantee … must not
+  be used to make application decisions that are meant to have reference semantics"). The web tools'
+  provisional-attempts view is `diag.attempts { limit }`
+  (`corpus/Web-Tools/ToolSession.class.st:297`,
+  `:1353–1387`) rendered by `web/mt-processes.js` (`#renderAttempts`, `:612–686`) and checked by
+  `tools/browser_check.py --attempts` (`:1833`; the flags `--two-tabs`, `--actor-cycle`,
+  `--regions`,
+  `--attempts`, `--edit`, `--inspect`). The gates: `scripts/stage6-gate.sh` (six numbered steps over
+  sixteen labelled commands, the soak over seeds with its `--filter` selection),
+  `scripts/release-gate.sh` (ten steps; `--with-benches`
+  reruns `family_costs --only scaling --runs 3`), `scripts/check.sh` (eleven gates; no time limit of
+  its own). The benches: `commit_clock`, `tm_costs`, `tx_costs`, `family_costs`, `sched_costs`,
+  `gc_costs` (`harness = false`); `RESULTS.md`'s "Speculative bookkeeping" rows are the closed
+  children's (`:2449`, `:3523`) and "Fallback progress" says `not applicable` (`:2561–2564`). The
+  corpus has 413 `Checkpoint reach:` sends in 71 files, 191 `runSchedule:…during:` sends and 419
+  `<conforms:>` pragmas; none claims `F-34.3-191` or `F-34.3-192`.
+
+**What the specification asks of stage 7, and what this record builds of it.** Stage 7 is "pure or
+otherwise readily validated computations and deferred references" (§34); stage 8 adds "mutable
+continuations, conditional predecessor views, adaptive tracking, and effective fallback". The
+restricted form therefore has no segment state beyond the attempt itself (§23.1), no continuation
+checkpoint beyond the frame that issued the send (C.2, C.7), no tracking of private storage
+(§3.4.1's last paragraph speaks of general Level 0; ADR-015 §4 fixes that the restricted form reads
+only the plain-load row), no conditional views (§24.6: "an implementation may avoid hypothetical
+execution entirely … use immutable inputs only"), no irrevocable prefix to preserve (§23.7.3: a pure
+attempt publishes nothing; re-executing pure computation is permitted) and no fallback beyond
+suppression (§26.3). What it must have: the barriers of §22.3–22.6 and §25.4 enforced in the
+continuation, every observation of §25.2 resolving, resolution that forwards and never exchanges
+identities (§25.3), hashes definitive and IDs never reserved inside an attempt (§2.2, §2.5), one
+process and no transaction per attempt (§22.1), progress (§26), roots proportional to live
+attempts (§29.1), diagnostics declared outside the guarantee (§21.6, §31), the reference executor
+with Level 0 off (§34.2), and the committed projection a permitted reference trace (§21.4), which
+the differential oracle checks (F).
+
+**The hand-overs M7 left to M8** (ADR-021 "Verification at M7's close"; the roadmap's "After the
+first outcome"), none of them Level 0, decided one by one in J: D38's levers for the owner's
+target row (the drivers' supply, the members' wait for their turn, lock-free claims — the family's
+serial establishment that binds the row at about 12 busy workers), the checks measured warm over
+several operations of one process (D39), a literal `under:` plan built once (D39, question 3),
+`parks`' growth with the family (range grants indexed by slot), the tag census and the reissue of
+retired tags (D37, question 10), A11.5's retirement batches, `inspect`'s rebuilt registry and a
+selector→implementors index (K7), the test runner's soak line, per-test budget and leftover-turn
+check (K8), the cuts to 0.1.x (D37, question 6), step 5's machine rule, and three items to record
+only (WS-A10.2's departures 1 and 7, `F-34.3-194`'s reference, the security contact and the public
+repository).
+
+**Two vocabularies, kept apart.** ManyTalk 0.1 already speculates: a closed-child family's later
+members run ahead of their turn as *candidates* within the *speculation window*
+(`--speculation-window`, `RuntimeDiagnostics speculationWindow`, `MemberMode::Candidate`,
+`#childPromoted`; ADR-020 J) — §16.7's and §20's speculation, inside transactions, which the
+statement distinguishes from Level 0 (ADR-021 A.2). This record uses the specification's Level 0
+words and no other: a **speculative attempt** or **Level 0 attempt** (§22.1, §34.3), a **helper**
+(§5.3, §27.3), a **candidate send** (the send considered for an attempt — never "a candidate" alone,
+which is a family member's mode), a **deferred reference** (§25), **observation** and
+**resolution** (§25.2–25.3), a **barrier** (§22.3–22.6), **accepted** and **dropped** (§22.2's
+speculative acceptance; a drop is §23.6's discard), the **predictor** (§26.3's suppression). Every
+flag, selector, field, checkpoint and diagnostic of M8 says `level0`, never `speculation`;
+`--speculation-window` keeps its 0.1 name (renaming a shipped option is not M8's), and
+`docs/glossary.md` carries the distinction.
+
+## Decision
+
+### A. The flag, the executors and the statement (§21.1, §34.2; ADR-021 A.2)
+
+**A.1 The flag is `--level0`**, a session switch of `manytalk run`, `test` and `serve` (and of
+`verify --fixpoint`, which runs Smalltalk; `build` refuses it as it refuses every runtime flag),
+parsed by `parse_runtime_flag` beside `--speculation-window`, carried as `RuntimeOptions.level0:
+bool` and set into `World.level0: AtomicBool` by `Session::over_with`; **off by default**. The name
+is the one 0.1's statement tests refuse (`statement.rs`), so the statement's test changes with the
+flag (A.3), and no other spelling is accepted: `--level0=restricted` is its explicit form, any other
+value (`broad`, M9's) is a usage error ("not built"), and `--level-0` stays a usage error. The flag
+is the only entry point: no class, no selector of `Processor` or `Transaction`, no primitive an
+application can send turns speculation on or off — the `levelZero` diagnostic (N.3) reads it. A
+served image inherits the session's flag; `serve --level0` speculates in every connection's doit.
+
+**A.2 Both executors accept it, and the reference executor without it stays the oracle.** Under the
+parallel executor attempts run on helper workers (C.3–C.4). Under the reference executor — the
+default — `--level0` is the **deterministic form**: the one worker runs attempts as scheduler
+entries whose interleaving with the continuation the seed decides, helping at observation (C.5,
+H.1), so a stage-7 row replays from its seed and a script can hold an attempt in flight (F.4).
+§34.2 is kept as the statement reads it: `--reference` without the flag is "the reference executor
+with Level 0 disabled", the oracle of §21.4 against which F compares; the deterministic form is a
+test form, never the oracle, and `docs/conformance.md` "Reference mode" says so. The two
+alternatives the brief names are rejected: *refusing* `--reference --level0` would leave the two
+stage-7 rows to the parallel executor alone, over seeds, without a forced order — `Checkpoint
+reach:` cannot stand inside pure code (it is a `Suspension` primitive, a guard), so only the
+runtime-internal checkpoints of N.2 can order an attempt against its continuation, and the matrix's
+rule that a `passing` row passes under both executors (`--require-mode reference,parallel`) could
+not be met; *ignoring* it would hide a misconfigured run behind a silent no-op.
+
+**A.3 The statement of 0.2** (`docs/conformance.md`, "The staged-conformance statement"; ADR-021
+A.2's table, its Level 0 row rewritten; `R-21.1-01`'s text and tests): "ManyTalk 0.2 is a
+conforming implementation of the reference language; every execution without `--level0` is a
+reference execution, as 0.1's were. With `--level0` it runs **restricted Level 0** (stage 7):
+speculative pure prefetch with deferred references, off by default, under which the committed
+projection of an execution refines the reference language (§21.4), checked by the differential
+oracle over seeds (F) and by the stage-7 rows. Broader Level 0 (stage 8) is left out: segments,
+conditional views, the irrevocable prefix, fallback — the stage-8 rows stay `missing`." The row's
+"rejected before effect" cell becomes "off by default; one entry point, the session flag; no class,
+no application primitive" and its test cell names `StagedConformanceTest` and `statement.rs`. The
+three places that state the fact change together (slice D8.1):
+
+- `StagedConformance current levelZero` answers `#disabled` without the flag and `#restricted` with
+  it. The record stays a sealed value stated at boot for every other field; `current` answers the
+  boot-time record with its `levelZero` field replaced by the session's mode, read through the
+  `Diagnostic` primitive `level0Mode` (N.3) — the one fact of the statement that is the session's,
+  not the image's —, and `printOn:` says "Level 0 disabled" or "restricted Level 0 (--level0)".
+  `stages` stays `#(1 2 3 4 5 6)`: stage 7 is behind a flag, not part of what every execution is.
+- `testLevelZeroHasNoEntryPoint` becomes `testLevelZeroIsOffByDefaultAndHasOneEntryPoint`: the
+  seven globals stay absent (a deferred reference is never an object and Level 0 has no class),
+  `Processor respondsTo: #levelZero` and `Transaction respondsTo: #speculate:` stay false,
+  `RuntimeDiagnostics levelZero` exists and answers the mode (`#disabled` or `#restricted`), and
+  the record agrees with it; `statement.rs` asserts that `--level0` is accepted by `run`, `test`
+  and `serve` under both executors, refused by `build` and with any value but `restricted`, that
+  `help run|test|serve` names it, and that `--replay` and `--record` stay usage errors.
+- `tools/spec_matrix.py`: `STATEMENT_STAGE = 8`; the statement's list "The rows of stages 7 to 9"
+  splits into "The rows of stage 7, passing behind the flag" (exactly the stage-7 rows, each
+  `passing` or `planned` — `planned` until the stage-7 gate ingests them) and "The rows of stages 8
+  and 9" (exactly the rows of stage 8 or higher, none `passing`); `test_spec_matrix.py` follows.
+
+**A.4 What the gate records when the flag is off.** Nothing changes: every row of stages 1 to 6
+passes with the flag off, as the release gate's step 1 runs them; the §34.4 baseline (step 5) is
+measured with the flag off and must hold (G.4); the stage-7 rows and the Level 0 suite run with the
+flag on in the stage-7 gate (K.4), both executors, and are `passing` in the matrix because they pass
+there — the statement names them as passing behind the flag. Should G.5's rule remove the flag, the
+statement is 0.1's again with one added sentence (the experiment and its numbers), the two rows
+return to `missing` with their tests deleted from the tree (kept on the branch), and
+`STATEMENT_STAGE` returns to 7.
+
+**A.5 Names** are the Context's: `level0` in every flag, field, selector, checkpoint and diagnostic;
+"speculative attempt", "helper", "candidate send", "deferred reference", "barrier", "accepted",
+"dropped", "predictor" in the documents; never "candidate" alone, "window" or "promotion", which
+are the closed children's. **Level 0 adds no syntax** (D6): no selector an application sends, no
+pragma, no annotation — a standard Smalltalk program is unchanged, speculation being an execution
+strategy under a session flag, so there is nothing to show in a standard form and nothing to
+desugar.
+
+### B. The checked effect summary (§30.1–30.2; ADR-009 P8; ADR-015 §1 and §4)
+
+**B.1 Two mechanisms, one meaning: guards for soundness, a static summary for candidacy.** A send's
+effect summary is *checked* in §30.1's third sense, "runtime guards": the helper runs the attempt in
+the `Speculative` mode (C.4), whose every access and every primitive call is one of pure
+computation, an immutable read or a write into the attempt's own fresh allocation — anything else
+is a **guard**, which ends the attempt as dropped, and nothing of a dropped attempt is ever
+observable (C.7). Soundness therefore never depends on an analysis. A **static candidacy summary**,
+computed by the runtime from the method's bytecode, decides only whether a send is worth *trying*
+(C.1); it is advisory, and §30.2's safe choice for what it cannot see — the callees of dynamic
+dispatch, the receiver's mutability — is the guard. The three other routes are rejected: *the
+compilers* would both have to compute one identical summary (two implementations, the fixpoint
+comparing them) and store it in the method object, which has no spare slot (Context: slots 0–10
+taken; a twelfth slot is a layout change and an in-image mirror); *installation* has the same slot
+problem and cannot see callees either; *guards alone* would try every send and learn only by
+dropping, which the predictor can do but at the cost of a hand-off per lesson. The summary is
+computed **at first candidacy, in the worker's method cache entry**: `CacheEntry` gains `summary:
+u8` (`UNKNOWN` at fill in every mode; the `Level0` mode computes it on the first `Send` that reaches
+the entry and stores it), so a `Plain` fill computes nothing and the flag-off path is untouched; the
+entry's growth from 32 to 40 bytes is measured on the `Plain` loop before it is kept (E.2's lesson
+of A11.5, where an unused field cost up to 9 % at one environment size), the fallback a parallel
+`[u8; 1024]` beside the cache. The code-modification epoch invalidates the summary with the entry.
+
+**B.2 What "pure" and "immutable read" mean for the restricted form** — against the plain-load row
+of ADR-015 §1, which ADR-015 §4 already fixes as the restricted form's reach. Inside an attempt the
+helper may:
+
+- execute bytecodes over the attempt's own frames — pushes, pops, jumps, the temporary stores
+  `StoreTemporary`, `PopStoreTemporary` and `PopBindTemporary` into its frames' slots, returns, and
+  a `ReturnNonLocal` whose home is one of the attempt's frames;
+- read literals and immediates; read the slots, bytes and words of objects whose H1 tag is
+  `Tag::VALUE` (1) — completed values, read-only identity objects: literal arrays, the Arrays
+  `asReadOnlyCopy` answers, descriptors, manifests —; read sealed class-side and global bindings
+  (`PushGlobal` on a tag-1 binding) and a bound `WriteOnce` (an acquire load, ADR-019 K.1; an
+  unbound one is a guard: its rule is an application callback);
+- send messages — dynamic dispatch through the helper's method cache (per worker, keyed by the
+  epoch), the callee running in the same mode — and call primitives of category `Pure`,
+  `ImmutableRead` or `ManagedReadWrite` that have a `Speculative` instantiation (C.4): the
+  storage-free ones as they are, the storage-touching ones through the guarded barrier, so that
+  allocation, `at:put:` and `instVarAt:put:` into the attempt's own allocations and `at:` and `size`
+  of tag-1 objects are admitted and every other target is a guard;
+- allocate identity objects and values into the attempt's chunk, under the process's home tag
+  (C.2), write them in place and complete values; create blocks whose home is an attempt frame and
+  evaluate them; intern symbols (the symbol table is runtime metadata under its own lock; a symbol
+  a dropped attempt interned is a value nothing can tell from one interned later).
+
+Everything else is a guard: a read of a slot, byte or word of an object that is neither tag 1 nor
+inside the attempt's chunks — **owned mutable storage** the continuation can write, **borrowed
+read-only storage**, actor-owned storage, objects of shared regions, `var` bindings and
+`SharedStorage` cells are all **out** (the brief's four cases): the restricted attempt keeps no
+read set and tracks no private storage, which is stage 8's (§3.4.1's last paragraph; "in under
+validation" is M9's, Open questions) —; a store into any such object; a primitive of category
+`ProcessState` (`Processor activeProcess`, `DynamicBinding value`, `ProcessLocal value`,
+exceptions' `signal`, process control), `Authority`, `Suspension`, `IndependentCreation`,
+`External`, `ReflectiveModification`, `Diagnostics` or `Unclassified`; `objectId`, an explicit deny
+whatever its category — observing an ID reserves it, and §2.5 forbids an attempt to reserve one;
+`PushThisContext`; a non-local return whose home lies outside the attempt (`CannotReturn`'s case);
+`doesNotUnderstand:` and every signal (a guard before any handler search, so **no handler ever runs
+inside an attempt**, §25.4); a code epoch that moved (polled at the attempt's safepoints, as
+`InAttempt` polls it at backward jumps); a drop requested by the continuation (C.8). There is no
+step budget: a pure send that does not terminate does not terminate inline either (§26.4), and the
+continuation waits for it as the reference execution would run it.
+
+What the summary says of the brief's cases: **block arguments** — a candidate send may take a block
+whose `CaptureManifest` holds only `ImmutableBinding` entries and whose `HomeDescriptor` has no
+non-local return (a `MutableCell` capture would be owned storage; a non-local return would target
+the continuation's frame); a `SelfReference` is admitted when the block's receiver passes the
+operand test (C.1). An immutable binding may still name a mutable object (`| arr | arr := Array new:
+3`), which the guard catches at the first slot read and the predictor remembers. **`thisContext`**,
+**dynamic bindings** and **process-local state**: guards (ADR-009 P8 keeps them out of computational
+methods, and the summary marks `PushThisContext` statically). **Allocation inside a pure send**:
+into the attempt's chunk; a value result acquires no allocation identity (§25.3: representation
+identity, §1.8.4); an identity result keeps its allocation, its hash and the process's tag when the
+chunks join the committed state at acceptance (C.5) — its **hash** was drawn at allocation from the
+helper worker's xorshift stream (ADR-001, M2's notes: per-worker streams, address-independent) and
+is definitive (§2.2) before anything inside the attempt observes it; a dropped attempt's objects die
+with its chunks, and the inline re-execution's objects are different objects with hashes of their
+own (§2.3). **Exceptions**: a signal inside the attempt is a guard; the attempt is dropped and, as
+after every drop, the send runs again inline **at its logical position** — the issuing frame rewound
+to the send (C.7) —, where the exception, if it recurs, is signalled into the continuation's
+handlers exactly as the
+reference execution signals it; nothing is stored in the deferred reference and raised later
+(§25.4).
+
+**B.3 The static candidacy summary.** `mt_bytecode::summary::candidacy(method: &CompiledMethod) ->
+Candidacy` (a new module of `mt-bytecode`, a pure function over the method's bytecode and its
+blocks', unit-tested against literal expectations as the verifier is; stored nowhere in the image,
+so `Kernel-Compiler` mirrors nothing and the fixpoint is untouched). Its bits: `NO_MANAGED_STORE`
+(no `StoreReceiverVariable` 0x10, `PopStoreReceiverVariable` 0x18, `StoreOuterTemporary` 0x12,
+`PopStoreOuterTemporary` 0x1A, `StoreGlobal` 0x13 or `PopStoreGlobal` 0x1B in the method or any of
+its blocks; the temporary stores 0x11, 0x19 and 0x1C are the attempt's own), `NO_THIS_CONTEXT` (no
+`PushThisContext` 0x09), `NO_RECEIVER_READ` (no `PushReceiverVariable`, `StoreReceiverVariable` 0x10
+or `PopStoreReceiverVariable` 0x18 in the method or its blocks: the method's own code never touches
+the receiver's slots, which admits an ordinary receiver in C.1), `PRIMITIVE_OK` (the method's own
+`<primitive:>` is `Pure`, `ImmutableRead`,
+`ManagedReadWrite` or absent, and not `objectId`), `HAS_LOOP` (a `JumpBackward` 0x33: the cost
+hint), `SENDS` (the `Send`/`SuperSend` count, saturating at 15: the other hint). `MAY_SPECULATE` is
+`NO_MANAGED_STORE && NO_THIS_CONTEXT && PRIMITIVE_OK`; the predictor (H.2) refines it with the
+hints and the site's history. Callees are not analysed — dispatch is dynamic — and need not be:
+the guards are the summary's check.
+
+**B.4 ADR-009 P8 becomes measurable.** `manytalk inspect <image>` prints `speculable methods: N of M
+(by their bytecode, ADR-022 B.3)` from the same function over the image's methods (slice B8.1), and
+`RuntimeDiagnostics levelZero` (N.3) answers the session's counters of candidates, attempts, accepts
+and drops by cause, so the corpus stream can find the computational methods that a store or a
+`thisContext` keeps from speculating.
+
+### C. The candidate send and the speculative attempt (§22.1, §23.7.3, §23.7.7, §27.3)
+
+**C.1 When a send becomes a candidate.** In the `Level0` mode — the continuation's mode with the
+flag on (C.3) — at a `Send` or `SuperSend` (never a `SendSpecial`: the special selectors are
+arithmetic and comparison, far under the floor) whose cache lookup resolved to a compiled method (a
+`Resolved::Primitive` entry is never a candidate):
+
+1. the entry's summary says `MAY_SPECULATE` (computed on this first consideration, B.1);
+2. the operands are **resolved and admissible**: a deferred operand is observed first (D.3). The
+   **receiver** is an immediate, `nil`, `true` or `false`; or a heap object with H1 tag `Tag::VALUE`
+   — a completed value or a read-only identity object —; or a **class** (a region-0 object,
+   `IMAGE_SHARED_TAG`: its slots are reached only by reflection, a guard, its class-side bindings
+   are tag 1 or shared cells, a guard, and a change of its methods moves the epoch); or **any other
+   object when the summary has `NO_RECEIVER_READ`** (B.3: the method's own code never reads `self`'s
+   slots, and a read through a send on `self` is caught by the guard and remembered by the
+   predictor) — so the kernel's `self f: 1` on an ordinary object and `Foo gcd: a with: b` are
+   candidates, which the tag-1 rule alone would never admit. An **argument** is an immediate, a
+   value, a tag-1 object, a class, a block admitted by B.2's manifest rule, or any other object,
+   whose slots the method reaches only through sends (`at:`, `size`, …): a read of mutable storage
+   there is a guard, and the predictor suppresses the method after it (H.2);
+3. the process is outside a transaction (`txn` is `None`; the `InAttempt` mode issues nothing, C.9),
+   `mask_depth == 0`, its home region exists (`AuthorityContext.home` bound: a first allocation on a
+   helper and on the continuation at once would create it twice) and no allocation lease is
+   selected (`alloc_stack` empty: quota charges are the lease's state);
+4. the predictor says yes (H.2): the method is not suppressed and its cost hint or history clears
+   the floor;
+5. a slot of the process's attempt table is free and the frame snapshot is taken (C.2, C.7).
+
+Otherwise the send runs inline, exactly as today. With the flag on and no attempt live, candidacy
+costs one bit test per `Send` on the cache entry's `summary` (most methods fail it, and the rest is
+skipped), measured in G.2.
+
+**C.2 The record and the table.** `Process` gains `level0: Option<Box<Level0Table>>`, allocated at
+the process's first candidate (native memory; a failed allocation makes the send inline):
+
+```rust
+pub const LEVEL0_SLOTS: usize = 8;          // a stream default; sized by P2.2
+pub struct Level0Table {
+    slots: [Level0Slot; LEVEL0_SLOTS],
+    generation: u64,                        // the next slot generation
+    live: u8,                               // slots neither Free nor Resolved (D.6's one load)
+    next_order: u32,
+}
+pub struct Level0Slot {
+    state: AtomicU8,  // Free | Issued | Running | Preempted | Held | Done | Dropped | Resolved
+    generation: u64,                        // in the deferred oop's payload (D.1)
+    order: u32,                             // issue order: resolution runs in it (C.6)
+    shell: Mutex<Option<Box<Process>>>,     // the execution shell; None only while a helper runs it
+    waiting: AtomicBool,                    // the owner parks on this slot (C.5's protocol)
+    result: AtomicU64,                      // release-stored by the helper, acquire-loaded (C.5)
+    cause: AtomicU8,                        // Guard | Exception | Epoch | Cancelled | Pressure
+    frame: FrameRef, pc: u32, operand_height: u32,  // the rewind point (C.7)
+    temps: SmallVec<[Oop; 8]>,              // the issuing frame's temporaries at the send (C.7)
+    method: Oop, issued_ns: u64,            // the predictor's record (H.2)
+}
+```
+
+The **shell** is an `mt_process::Process` without logical identity: `pid` the owner's, `object`
+`Oop::NULL`, `kind: ProcessKind::Shell { owner }` (a new field read by `run_for`, C.3), `frames`
+and `stack` reused across attempts (kept in the slot), `authority` an `AuthorityContext` whose
+`home` is the owner's home tag and whose caches are empty and never filled — the guarded barrier
+never reaches the probe or the slow path that fills them (C.4) —, `attempt: Some(Box<Attempt>)`
+with `kind: AttemptKind::Level0` (M8.0's
+new field: `Transaction | Level0`), a fresh `AttemptId` from `World::next_attempt_id`, the
+`code_epoch` at issue, `chunks: ChunkRanges`, every log empty — reusing `Attempt` lets
+`Heap::begin_attempt`, `end_attempt`, `commit_attempt` and `discard_attempt`, the chunk ranges and
+their refresh after a collection serve unchanged —, `txn: None`. Beneath the method's frame sits a
+native `Level0Boundary { slot }` frame (`NativeKind`, 48 bytes kept; marker `RuntimeCleanup`), where
+the method's return lands and whose phase records the attempt's checkpoints (N.2).
+
+§23.7.7's **mandatory resource**: the restricted attempt publishes no ordinary effect, so the only
+continuation to preserve is the issuing frame and its rewind snapshot, both secured *before* the
+attempt is issued; a full table, a failed `Box` or a frame whose temporaries exceed the snapshot's
+capacity (`SmallVec` spills to the heap; a spill failure is a refusal) make the send **inline, never
+a failure and never a wait**. The table is bounded, so the roots it adds are proportional to live
+attempts (§29.1, I.1).
+
+**C.3 Issuing: the hand-off out.** At a candidate send the continuation (a) takes a free slot —
+`generation += 1`, `order = next_order++`, `live += 1`, the frame reference, `pc`, the operand
+height below the receiver, the temporaries copied into `temps` —; (b) prepares the shell: the
+receiver and arguments moved into the shell's stack (they are immutable: copying the oops is the
+whole hand-over), the `Level0Boundary` frame pushed, the method activated above it by the code
+`send_in`'s `activate_method` uses, the `Attempt` record set with the current `code_epoch`; (c)
+publishes the attempt as a scheduler entry — `Scheduler::offer_level0(Level0Ref { pid, slot,
+generation }, band, pool) -> bool`, a `SlotKind::Helper(Level0Ref)` entry (ids counted beside the
+drivers' from `Pid::LIMIT`, invisible to logical reflection and absent from `RuntimeDiagnostics
+processes`, listed by `attempts`, N.3) pushed to the **issuing worker's own deque**, in the
+process's band, and one idle worker woken (`wake_one`, a no-op while a worker spins: spinners find
+it by stealing, as spawns are found) — the continuation keeps its worker; (d) pushes
+`Oop::deferred(slot, generation)` (D.1) as the send's result, arrives at `#level0Issued` and
+continues. The reference executor's one worker pushes the entry into its one queue, where the seed
+interleaves it with the continuation (K.1 of ADR-020 names the mechanism). The cost — the snapshot's
+copy, the shell's frames, the deque's mutex, the wake — is G.2's "the attempt's cost"; the wake's
+latency, 7–13 µs a push wake on both machines (A11.6), is the floor of a send worth speculating on
+(H.2).
+
+**Hand-over H10** (ADR-015 §2's table gains a row, Amendments) is the slot protocol, every movement
+of the shell between threads one release-acquire pair and never per access: (1) the **offer** — the
+deque entry is a *token* for `Level0Ref`, pushed under the deque's mutex after the continuation
+wrote the shell's words, popped under it by whichever worker takes it; (2) the **claim** — the taker
+performs CAS `Issued → Running` or `Preempted → Running` on the slot's state — or `Held → Running`,
+a transition only the token a released hold re-offers may make (F.4), since the owner parks on
+`Held` and never claims it — and moves the shell out of the slot under that CAS; a token whose CAS
+fails — the owner claimed first (C.5), a stale generation — is dropped on the floor; (3)
+**preemption and a hold** — at a quantum's end, or at a
+held checkpoint (F.4), the helper detaches the label, moves the shell back under CAS `Running →
+Preempted` or `Running → Held` and requeues the token (a held one goes to the checkpoint's hold
+list), so the shell is always either a worker's running process or in its slot; (4) **completion**
+— the result release-stored into `Level0Slot.result`, the shell moved back, CAS `Running → Done`
+or `→ Dropped`, then the owner woken when `waiting` is set; (5) the **owner's claim** — the same CAS
+as (2) without a token (helping, C.5); (6) the **drop request** — `cause` stored by the owner and
+read by the helper at every safepoint with its attention poll (a sequentially consistent pair); (7)
+the **relabel** of the attempt's chunks under the chunk table's lock at acceptance. The helper reads
+only data every thread may read plainly (tag 1, immediates, its own chunks). The quiescence
+handshake and a world stop reach the helper because it is a worker polling its attention word at
+every send and backward jump of the shell's `exec` loop, lending the shell as its running process's
+roots; a shell in its slot is the owner's root (D.7). The protocol — states, generations, token,
+thief, owner and drop request — has a model check (K.3), as ADR-015 §6 asks of a new hand-over.
+
+**C.4 The helper's run.** A worker that pops a token — its own, stolen, or the continuation itself
+(C.5) — claims the slot (H10's CAS, the shell out), attaches the attempt's label
+(`Heap::begin_level0_attempt(worker, id)`, chunks of `LEVEL0_CHUNK_WORDS = 2⁸`, a stream default
+P2.2 sizes), arrives at `#level0Started` (a first run) and runs `run_for(shell, budget)` in the
+**`Speculative` mode** (`run_for`'s dispatch gains the shell's branch: `Shell → Speculative`, then
+`txn → InAttempt`, then `World.level0 → Level0`, else `Plain`; one test per quantum). The attempt is
+preemptible: at a quantum's end the label is detached (`end_attempt`, per quantum as ADR-019 B.8),
+the shell goes back into its slot as `Preempted` and the token is requeued (H10 step 3); a hold at a
+helper checkpoint is the same with `Held` (F.4).
+
+The `Speculative` mode has `IN_ATTEMPT = true` for the epoch poll and **`GUARDED = true`**: a new
+`const GUARDED: bool` of `AccessMode`, false for `Plain` and `InAttempt`, which `barrier::dispatch`
+tests **first** — before the region-0 branch and the cache probe — and which the compiler removes
+from the two unguarded instantiations (the `Plain` loop is measured, M8.0 and L1.1). In a guarded
+mode `dispatch` admits `Tag::VALUE` for reads (a write an `Immutable` fault, as today), admits any
+object inside `Attempt.chunks` for reads and writes (the range test), and answers the new
+`ModeFault::Guard` for every other tag — `Tag::RUNTIME`, `IMAGE_SHARED_TAG` and every subdivision
+tag, the owner's own included —; the probe, `dispatch_miss`, `barrier_miss`, `verdict_at` and
+`ctx.admit` are never reached, so the shell's caches stay empty and no verdict is ever recorded.
+Two paths reach the mode without `dispatch`: `read_binding` and `write_binding` hand a `var`
+binding straight to the mode's `read_shared` and `write_shared` (`barrier.rs:862–896`), and the
+shared-unit paths likewise — so the `Speculative` mode's `read_shared`, `write_shared`,
+`read_shared_unit` and `write_shared_unit` hooks **answer `Guard` themselves** (B.2 excludes `var`
+bindings and every shared cell), and its `write_owned` answers `Guard` too, though no owned write
+outside the chunks ever reaches it: every hook of the mode is closed. Primitives: `PrimitiveEntry`
+gains a third column, `fun_speculative: Option<PrimFn>`, beside
+`fun_in_attempt`; the effect gate in `send_in::<Speculative>` runs a primitive **only through it** —
+the storage-free rows of `Pure` and `ImmutableRead` (immediate arithmetic and comparison, `class`,
+`identityHash`, `==`, the Float and LargeInteger constructors over immediates) declare `fun` as it,
+the storage-touching rows of the three categories get a mode-generic instantiation whose heap
+accesses go through the guarded barrier (as `fun_in_attempt` does for `InAttempt`), and
+`L0Class::of(effect)` admits only the three categories — and answers `Guard` for every other
+category, for `objectId`, and for a row of the three categories without the column. The 104 rows of
+the three categories are classified one by one in L1.1, which its size reflects (L.1); a row left
+without the column is merely never speculated through. The attempt ends at the `Level0Boundary`
+frame: a normal return → the result release-stored, the label detached, the shell back and the slot
+`Done` (H10 step 4), `#level0Completed` arrived at, the owner woken when it waits; a `Guard`, a
+signal, a moved epoch or a drop request → the frames dropped without cleanups (no `ensure:` block
+of an attempt ever runs: nothing was established), the label detached and `discard_attempt(id)`
+run, the shell back and the slot `Dropped(cause)`, the owner woken. The helper never delivers
+cancellation, never parks (a `Suspension` primitive is a guard before it registers a waiter), never
+runs a handler and never issues an attempt of its own (depth one in M8).
+
+**C.5 Acceptance and the outcomes at observation** (D.3 says what observes; §22.2's "speculative
+acceptance"). The continuation resolving slot *s* finds it:
+
+- **`Done`**: it validates — the attempt's `code_epoch` equals `World.code_epoch` (hook 8; a
+  modification published since makes the result stale: the attempt is treated as dropped) — and
+  nothing else: no read of mutable storage was made and no grant was used, so there is no read set,
+  no datum and no verdict to check (the restricted form's whole point); then `Heap::commit_attempt
+  (id, None)` relabels the chunks into committed state, the result is acquire-loaded and substituted
+  (D.4), the slot becomes `Resolved` until the issuing frame returns (D.5), `#level0Accepted` is
+  arrived at and the counters move;
+- **`Dropped(cause)`**: the continuation rewinds the frame to the send and re-executes it inline
+  there (C.7), `#level0Dropped` arrived at;
+- **`Issued` or `Preempted`** (no worker runs it now): the continuation **helps** — it performs the
+  claim's CAS itself (H10 step 5; the token, wherever it lies, later fails its CAS and is dropped),
+  takes the shell and runs it on its own worker in the `Speculative` mode to its end, then proceeds
+  as `Done` or `Dropped`; §27.3's "the waiting worker runs the attempt itself", and the reference
+  executor's only way;
+- **`Running` or `Held`**: it parks on `WaitReason::Level0(slot)` (kind `#level0`) — a managed wait
+  and a cancellation point (§22.4: "a wait suspends the logical continuation rather than retaining
+  an executing speculative attempt"; a request pending here is delivered after C.8's rewind) —
+  **under the slot's protocol**: it sets `Level0Slot.waiting`, re-reads the state — a slot that has
+  moved on meanwhile is handled as above, after the owner **clears `waiting`** and proceeds without
+  parking —, and only then parks; the helper publishes its outcome first and reads `waiting`
+  afterwards, waking the owner when it is set (`Scheduler::wake` is idempotent, and a wake that
+  arrives before the park is recorded answers `WokenMeanwhile`, ADR-011 A.1), so no wake is lost. A
+  wake the helper sends after the owner proceeded is **stale** and completes no other wait: a
+  wake of a process that is not waiting is a no-op, and a process it finds parked on something else
+  re-executes that wait's primitive and re-parks (ADR-011 B.2's spurious wakes); `waiting` is reset
+  at slot reuse, and K.3's model checks the property. The owner is woken at `Done` or `Dropped`, or
+  when a hold is released and the attempt completes.
+
+**C.6 Order and multiplicity.** An observation or a barrier resolves **every live slot of the
+process in issue order** before the observing operation proceeds: a `Done` slot is accepted and its
+result substituted; the first `Dropped` slot **rewinds** the frame to its send (C.7), which discards
+every later slot — the replay issues them again, or not — and ends the resolution, the observing
+operation being reached again by the replay if at all. The order keeps every re-execution at its
+own position in program order (§23.7.2 asks for one legal ordered history of the individual
+accesses), and an earlier slot accepted in the same resolution stands in the restored frame (its
+slot stays `Resolved`, D.5). Live slots are at most eight (C.2).
+
+**C.7 The drop and the rewind: every drop re-executes the send at its own position.** A drop is the
+proof that the prefix's assumption — "the send was pure" — was wrong: a guard drop says the callee
+touched mutable storage, an epoch drop that its code is now unknown (§30.2), a signal that the
+reference execution never ran the prefix at all (§25.4). §23.2 names the case: when the continuation
+depends on an invalid assumption about the callee it "must be discarded or repaired; discarding only
+the callee is insufficient". Nothing in a drop's cause bounds what the inline re-execution will do —
+it may write owned storage the prefix read and read shared cells the prefix read, and no single
+ordered history could then explain the prefix's reads and the re-execution's accesses together
+(§23.7.2's "each read at its justified position … the process's program order"; §3.3–3.4's
+per-location coherence). So **every drop rewinds the issuing frame to the send**, and the send runs
+inline **at its own position**: every frame above the issuing one is dropped (the prefix's inline
+sends, pure so far: nothing to clean up, and an `ensure:` the prefix established was never sent in
+the execution that now follows), `pc` is set to the send, the operand stack is cut to the recorded
+height (the operands beneath the send's receiver are still in place), the temporaries are restored
+from `temps` (a binding the prefix assigned is unassigned again), every later live slot is dropped
+and freed (the replay issues them again, or not), the slot is freed, `#level0Rewound` is arrived
+at, and the send executes from its beginning — binding its result, or signalling into the
+continuation's handlers, exactly where the reference execution would. The prefix's reads were
+provisional observations that nothing incorporated — incorporating one is a barrier (E) —, and the
+rewind discards them with the frames before the replay reads again (§23.7.4: "recovery must
+distinguish invalidated provisional observations from established earlier observations"). Objects
+the prefix allocated are garbage; the prefix stored into nothing (E). The refinement that re-runs a
+guard-dropped send inline *under the guards* first and binds its result late when it completes pure
+is M9's at best: it needs the guards on the continuation's path. A drop therefore costs the prefix's
+work once, which the predictor answers by suppressing the method after its first drop (H.2) and
+which `thrash`'s long-prefix row measures (G.1). Every drop counts in the diagnostics (N.3).
+
+**C.8 Cancellation, masking and termination.** A request against the process is recorded as today
+(`Process.cancel.requested`, shared with the ledger's child record) and delivered at the process's
+cancellation points — every park, `WaitReason::Level0` included, the safepoint with `mask_depth ==
+0`, joins, the retry point. Accepting it with live slots, the continuation first marks every live
+slot dropped (`Level0Slot.cause = Cancelled`; a running helper reads the slot's state with its
+attention poll at its next safepoint and stops, discarding its chunks), arriving at
+`#level0Dropped` for each slot so dropped (N.2: the arrival F-34.3-192's leg (a) reads), then
+**rewinds the issuing frame to the earliest live send** (C.7), arriving at `#level0Rewound`, and
+delivers the cancellation **at that send's safepoint** — a `Send` is a safepoint (ADR-011 B.4) —,
+so that the unwind runs only the `ensure:` blocks the
+execution had established before the send and none the prefix established, which no reference
+execution with an undone send contains; a request that arrives at a `WaitReason::Level0` park is
+delivered the same way, the park's `Resend` frame belonging to the observing operation above the
+send and going with the prefix. It does not wait for the helper to stop (the helper touches only
+immutable data and its own chunks) — the slot's generation protects the shell from reuse until the
+helper has handed it back. `mask_depth > 0` issues no
+attempt (C.1) and defers delivery as today (§8.4). A process that terminates with live slots drops
+them the same way; its `Level0Table` is freed with it after the last helper's hand-back.
+
+**C.9 Inside transactions: off in M8.** §22.1 allows an attempt inside a transaction that accepts
+into the transaction-local frontier (§16.7.14, §22.5's last line). M8 does not build it: the
+`InAttempt` mode issues nothing, closed-child members run in `InAttempt`, and `atomicRun` and
+`atomicNestedRun` are barriers (E) that resolve the live slots before the attempt begins (§22.5:
+outer transaction entry is a hard boundary). The alternative — an attempt whose chunks join the
+transaction's label and whose acceptance advances the transaction-local frontier — needs the
+attempt's result to enter the transaction's undo and redo bookkeeping and the family's witness, and
+is M9's (Open questions). Under the flag a program that spends its time inside `Transaction atomic:`
+therefore gains nothing, which G says.
+
+### D. The deferred reference (§25; ADR-001)
+
+**D.1 The oop.** `mt_core::Oop::deferred(slot: u8, generation: u64) -> Oop` encodes the word
+`(generation << 11) | (slot << 3) | TAG_DEFERRED` — the generation's low 53 bits, the slot's 8 —,
+with `deferred_slot()` and `deferred_generation()` beside today's `is_deferred` and
+`OopKind::Deferred`.
+The payload is **never an address**: it names a slot of the issuing process's table and the
+generation that slot had, which only that process can resolve, and a stale generation resolves to
+nothing (a defect the debug build reports). `mt-core`'s invariant "nothing in this crate can
+produce a deferred reference" becomes "only `mt-interp`'s `Level0` mode produces one, through this
+constructor"; the heap's debug assertions against a deferred word in a slot, the image loader's
+`ImageError::Corrupt` and completion's `CompletionError::DeferredReference` stay exactly as they are
+and become the proof of D.2. A deferred oop is not an object: it has no class, no ID, no allocation
+identity and no protocol (§25.1); `class_index_of` answers `None` as today, and a send to it is an
+observation (D.3), never a dispatch.
+
+**D.2 Where it may live: the operand stack and the temporary slots of the frame that issued the
+send, in its own process — nowhere else.** Not in a heap slot (the assertions), a captured cell or a
+block's copied values (D.3 resolves at `CreateBlock`), a materialised `Context` (`thisContext` is a
+barrier), another frame (an argument is observed, a return resolves, D.5), a message, a boundary
+crossing or an image (I.2). This is the brief's "simplest" and the recommendation. The alternative
+— deferred references in **heap slots of the continuation's fresh owned storage**, so that a pure
+`collect:` could fill an Array with deferred elements observed late — costs: a tag test in every
+slot read of the `Level0` mode (`read_slot`, `at:`, every primitive that reads slots, byte and word
+reads excluded), the collector skipping deferred words in heap slots (it does already), boundary
+validation, value completion, `asReadOnlyCopy` and the inspector resolving before they walk, a
+`Resolved` slot kept alive by heap references instead of a frame, and above all a rewind (C.7) that
+must undo the prefix's stores — an undo log of the continuation, which is stage 8's "mutable
+continuations". It is the first lever of M9 and an open question; stack-only costs nothing in
+`Plain` and only D.6's compares in `Level0`.
+
+**D.3 Every operation that resolves** (§25.2: "receivers, arguments, identity comparisons, primitive
+operands, collection elements, and reflection"; "receiver interception alone is insufficient"), in
+the `Level0` mode:
+
+- the **receiver and every argument** of a `Send`, `SuperSend` or `SendSpecial`: `send_in::<Level0>`
+  tests the operands' tags before the lookup (`SendSpecial`'s fast path rejects a non-SmallInteger
+  operand already, so its slow path tests); a primitive's operands are thereby covered — every
+  primitive is reached by a send —, `==` and `identityHash` among them;
+- a **store into a heap slot or binding** — `write_slot`, `write_binding`, the shared paths,
+  `rt_set_owned_slot` for an outer temporary, the write paths of `ManagedReadWrite` primitives —:
+  the stored value is resolved first (and the store is a barrier that resolves every live slot, E);
+- a **`CreateBlock`** whose copied values include a deferred oop: those slots resolve before the
+  block exists (a block may be stored or escape);
+- a **return** of the issuing frame — method return, block return, `ReturnNonLocal` out of it — and
+  an **unwind** through it: every live slot of the frame resolves first (D.5), or, when the unwind
+  is a cancellation, is dropped after C.8's rewind;
+- **`PushThisContext`** and every reflective operation (`instVarAt:`, `printOn:`, the inspector,
+  `RuntimeDiagnostics processes`): barriers that resolve all (E), so a materialised context never
+  holds one and a tool reads only values; the diagnostics list a process's live attempts as counts
+  (N.3), never a value.
+
+Pushes, pops, duplicates, jumps and the issuing frame's own temporary stores (`StoreTemporary`,
+`PopStoreTemporary`, `PopBindTemporary`) move the oop without observing it; a conditional jump on a
+deferred oop is a `jumpIfTrue/False` operand — a read of a boolean — and observes (the `exec` arm
+tests the tag beside its `true`/`false` test, which it fails as a non-boolean today).
+
+**D.4 Resolution forwards and exchanges nothing** (§25.3). When slot *s* resolves to the result *r*,
+the continuation replaces `deferred(s, gen)` by *r* in every stack and temporary slot of the issuing
+frame that holds it (a scan of at most `max_stack + num_temps` words) and keeps `Resolved(r)` in the
+slot until the frame returns (D.5), so a copy that the scan could miss cannot exist. No replacement
+identity is created, no identities are exchanged, nothing is copied into a placeholder, nothing is
+published, nothing is rewritten heap-wide, and `become:` is not involved (§28.5): *r* is the object
+the attempt produced. A value result has representation identity (`==` by representation, §1.8.4)
+and acquires no allocation identity; an identity result keeps its allocation, its definitive hash
+and the process's home tag (B.2, C.5).
+
+**D.5 The issuing frame's return resolves its live slots first**, and so do a non-local return out
+of it, an exception unwinding through it and a cancellation (a drop after C.8's rewind). A deferred
+reference therefore
+never outlives its frame, and a speculation's window is the issuing frame's remaining
+straight-line code. The M8 shapes are `a := self f: 1. b := self g: 2. ^ a + b` and their n-way kin
+inside one method; a loop over a `var` cell (a store, a barrier), an `inject:into:` or a `collect:`
+whose block frame issues the send and returns the oop at once gain nothing in M8 — G.3 measures the
+`collect:` shape and says so, and D.2's alternative is where the gain would come from.
+
+**D.6 What a deferred reference costs where the tag must be checked** — only in the `Level0` mode:
+per `Send`, `arity + 1` compares of operands already loaded for the lookup, skipped when the table's
+`live` count is zero (one load); per barrier operation (a store, a `CreateBlock`, a return, a
+primitive outside the three categories), one load of `live`, and only then the resolution; in
+`Plain` nothing, in `InAttempt` nothing. The risk register's "Level 0 pays nothing in an
+interpreter" (its item 7) is measured in G.2 as the `Level0` loop against the `Plain` loop with the
+flag on and no candidate taken — the bit test of C.1 and the `live` loads are the whole cost.
+
+**D.7 Collection.** A deferred oop is not an object: the collector's `fwd` passes it through, as it
+passes a Character. The attempt's roots are traced with the process: `Level0Table`'s `temps`
+snapshots, `result` words and the shells of slots that hold one — `Issued`, `Preempted`, `Held`,
+`Done`, `Dropped` —, so a preempted or held attempt is rooted by its owner; a shell a helper is
+**running** is that worker's running process, lent to the handshake with its frames and stack, and
+the slot's `shell` is `None` only then (moved out at the claim, moved back under the state CAS at
+preemption, at a hold and at completion, C.3's H10). The attempt's chunks are reached through the
+shell's frames; their ranges in `Attempt.chunks` are refreshed after a collection as ADR-019 C.2
+does (`attempt_chunk_ranges`).
+
+### E. Barriers (§22.3–22.6, §25.4; ADR-018 J's note: creation and grants are barriers)
+
+**E.1 The rule.** A barrier is an operation of the continuation that **resolves first, then
+proceeds**: every live slot of the process in issue order (C.6) — accepted, or rewound to its send
+and re-executed there (C.7) — before the operation's first effect. Inside an attempt the same
+operations are
+**guards** (B.2, C.4). A send whose own bytecode contains a barrier the summary can see — a store,
+`thisContext`, a forbidden primitive of its own — is a **non-candidate** (B.3); one whose callees
+reach a barrier is caught by the guard and remembered by the predictor (H.2). Every barrier's
+enforcement point sits in code the `Level0` mode instantiates, so `Plain` carries none of it.
+
+| # | Barrier | Specification | Operations | Enforcement point | Effect on live attempts |
+|---|---|---|---|---|---|
+| 1 | independent spawning and actor publication | §22.3, §22.4 | `childCreate`, `actorSpawn`, `actorSend`, `actorRequest`, `scopeRun`, `scopeFork`, `collectionRun`, `reductionRun`, `transferResultCreate`, `TransferResult build:`'s primitives | the `Level0` effect gate in `send_in::<Level0>`: a primitive whose category is not `Pure`, `ImmutableRead` or `ManagedReadWrite` calls `resolve_all` before it runs (`IndependentCreation`, `Authority`, `Suspension` here) | resolve first |
+| 2 | future, task and lifecycle observation | §22.4 | `futureValue`, `futureState`, `futureException`, `futureAwaitOutcome`, `taskObservation`, `scopeJoin`, `scopedResultValue`, `scopedResultOutcome`, `scopeState`, `leaseState`, `transferState`, `transferClaim`, `actorState`, `processIsTerminated`, `cancellationIsActive` (`ProcessState`, `Suspension`) | the same gate | resolve first |
+| 3 | cancellation requests and process control | §22.4, §25.4 | `taskCancel`, `cancellationCancel`, `taskSetPriority`, `processName:`, `processYield` (`ProcessState`) | the same gate | resolve first |
+| 4 | synchronisation | §22.4 | `checkpointReach`, `checkpointAwait`, `sharedAwaitAt`, `sharedAwaitAtPut`, `clockSleepMillis`, the service operations, `actorSend`'s waiting admission (`Suspension`) | the same gate | resolve first |
+| 5 | ownership transfer and authority operations | §22.4, §4.15.6 | every `Authority` primitive: `regionCreate`, registrations, `transferUnitDefine`, `transferPublish`, `transferClaim`, `transferAbandon`, `sharedStorageCreate`, `sharedRegionCreate`, grants and `leaseReturn`, `leaseTemporaryFootprints`, `allocationDomainSelect`, `taskCancellation` | the same gate | resolve first; the quiescence handshake these run reaches the helpers (C.3), which hold no cache to flush |
+| 6 | transaction entry | §22.5 | `atomicRun`, `atomicNestedRun` (`ProcessState`) | the same gate | resolve first; the attempt's `InAttempt` mode issues nothing (C.9), so there is no exit case |
+| 7 | irrevocable effects | §22.6, §30.4 | `External`: `mt-net`'s sockets, files, the clock, entropy, `unhandledException`; the `Transcript`'s service write | the same gate | resolve first |
+| 8 | reflective control and modification | §25.4, §28.1, §28.3 | `PushThisContext`; `ReflectiveModification`: `behaviorInstallMethod`, `behaviorRemoveSelector`, `globalAtPut`, `globalRemove`, `classDefine`, `classUpdate`, `valueClassDeclare`, `compilerEvaluate`; `instVarAt:put:` (a store, 10) | `exec`'s `PushThisContext` arm (`live != 0 → resolve_all`); the gate | resolve first |
+| 9 | signals, non-local returns, unwinding | §25.4 | `exceptionSignal` and its kin (`ProcessState`); `ReturnNonLocal` out of the issuing frame; the frame's method or block return; an unwind through the frame | the gate; `exec`'s return arms (`live != 0 → resolve the frame's`); `Interpreter::unwind` when it pops a frame with live slots | resolve first; a cancellation's unwind drops (13) |
+| 10 | managed stores | C.7's soundness | `StoreReceiverVariable`, `PopStoreReceiverVariable`, `StoreOuterTemporary`, `PopStoreOuterTemporary`, `StoreGlobal`, `PopStoreGlobal`; the write paths of `ManagedReadWrite` primitives (`at:put:`, `instVarAt:put:`, `sharedAtPut`, byte and word stores, `basicResize:`) | `write_slot`, `rt_set_owned_slot`, `write_binding`, `write_shared` and the primitives' store accessors in the `Level0` mode: `live != 0 → resolve_all` before the store | resolve first |
+| 11 | a block's capture of a deferred binding | §25.2 | `CreateBlock` whose copied values include a deferred oop | `exec`'s `CreateBlock` arm | resolve those slots |
+| 12 | diagnostics | §21.6, §31 | every `Diagnostics` primitive (`RuntimeDiagnostics`, `Checkpoint`'s script installation, `RuntimeFaultInjection`) | the gate | resolve first in the issuing process (a watcher process sees live attempts, N.3) |
+| 13 | cancellation delivery | §8.3 | a request accepted at a cancellation point | `exec::safepoint`, the `Resend` frame's safepoint, every park, the joins | drop all, rewind to the earliest live send, deliver at its safepoint, then unwind (C.8) |
+| 14 | turn end | §13.1, §14.1 | the turn process's return from its entry | row 9's return arm | resolve first: an attempt belongs to the turn's process and ends with the turn |
+| 15 | ID reservation | §2.5 | `objectId` (`ImmutableRead` by category) | the gate's deny: `objectId` resolves first as a primitive outside the three categories does | resolve first: a reservation the prefix made would be repeated by a rewind, and §2.5 forbids abandoned reservations; inside an attempt it is a guard (B.2) |
+
+**E.2 Which barriers end a live attempt.** None to save time: a barrier waits for a running attempt
+(or helps, C.5) and accepts or re-executes it — the helper's work is the process's own progress
+(§26.1, H.1). Attempts are **dropped** by cancellation acceptance and termination (13; C.8), by a
+moved code epoch (I.3: at acceptance, and eagerly by the helper's poll), and by the guards inside
+the attempt (B.2). Rows 1–12 make a send a **non-candidate** when its own bytecode shows them (B.3's
+`NO_MANAGED_STORE`, `NO_THIS_CONTEXT`, `PRIMITIVE_OK`); a candidate whose callee reaches one is
+dropped by the guard once and suppressed afterwards (H.2).
+
+**E.3 Reads are not barriers — because of the rewind.** The continuation may read owned, borrowed,
+actor-owned and shared storage while attempts live. While an attempt is live such a read is a
+provisional observation: should the attempt drop, the rewind (C.7) discards the prefix — the read
+with it — before anything incorporates its value, every incorporation (a store, a send with an
+effect, the frame's return, an observation of a future, …) being a barrier that resolves first, and
+the replay reads again after the dropped send's inline run, in program order (§23.7.4). The
+soundness rests on the rewind, not on a placement of the first read. The alternative — every read
+of a non-tag-1 slot a barrier, one `live` load per `read_slot` in the `Level0` mode — is recorded
+and not recommended: it would resolve every attempt at the prefix's first instance-variable read
+and leave nothing to overlap. Allocation by the continuation is not a barrier either; a rewind
+leaves the prefix's objects as garbage.
+
+### F. Correctness: the differential oracle and the trace (§21.2–21.4, §34.2)
+
+**F.1 The committed projection's trace for the restricted form, and no recorder in the VM.** §21.2's
+trace records language-level events; §21.3's projection removes discarded provisional events,
+validation and rollback, worker migration and deferred-reference maintenance, and diagnostics, and
+"retains every effect and observation that becomes application-visible". For a pure attempt the
+application-visible content of an execution is what the program itself can tell: its results — the
+values, and the identity relationships among them (`==`, the consistency of `identityHash` with `=`)
+—, its `Transcript` output (text and order), its exceptions (class and message, and which handler
+ran), its control outcomes (a test's pass, failure or skip; a process's termination kind; a
+cancellation) and, for a scripted test, its checkpoint pass trace. `mt-process` has no event trace
+(Context) and **none is added**: the oracle compares *program-level digests*, which are the
+committed projection's visible content, and a recorder of managed accesses (§21.2's first bullet)
+would add nothing a pure attempt could violate — an attempt makes no managed access to mutable
+storage. A recorder is M9's, should segments need it.
+
+**F.2 The comparison, at two levels.** *In one process:* `Conformance-LevelZero`'s
+`Level0WorkloadTest` (K.2) runs a seeded workload twice — once under the session's flag, once inside
+`RuntimeDiagnostics withoutLevelZeroDo: [ … ]` (a `Diagnostic` primitive, N.3, that turns candidacy
+off for the block's extent in this process; both runs are reference-equivalent, so the primitive
+changes no reference semantics and is declared as every diagnostic is) — and asserts the two digests
+equal, in both executors, over seeds, under `MANYTALK_GC_STRESS`, and asserts through the counters
+that the flagged run attempted at least once (`levelZero accepted + dropped > 0`), so the test is
+never vacuous. *Across sessions:* `tools/level0_diff.py` (K.4) runs the suite's selection under
+`--reference` (the oracle), `--reference --level0` and `--parallel --level0` over seeds A..B with
+`--coverage` and compares every test's outcome (pass, failure, skip, the failure's message) between
+the oracle and the flagged runs — the stage-7 gate's differential step. Pass traces are compared
+flag on against off only for **single-process scripted tests**, whose scripts fix the order —
+`level0_diff.py` recognises one by the results file's `schedules` entry for the test: a script that
+binds at most one role (every `checkpoint:for:` and `thread:` naming the same role, or none) and a
+`checkpoints` trace naming one process; D8.2 may name more in an explicit list,
+`conformance/level0-trace-tests.toml`, when a multi-process script fixes every arrival —: under
+the flag the attempt entry is one more thing the seed interleaves (A.2), so the quantum, band and
+wake draws shift and a multi-process test's unscripted arrivals may reorder — a legal difference
+(§21.5: Level 0 need not preserve "the result of a particular execution with speculation
+disabled"), not a defect. A disagreement in an outcome or a digest is a defect of Level 0 by
+definition (§21.4), never of the oracle.
+
+**F.3 The random pure workloads** (`Conformance-LevelZero`, the value class `Level0Workload seed:`,
+`run → digest`, whose kernels run both as class-side sends and as instance-side sends of an
+identity fixture class whose methods carry `NO_RECEIVER_READ` — the shapes the corpus has, which
+C.1 admits —; WS-D8.2 writes them, the kernels of G.3 reuse the shapes): numeric kernels
+(`Integer` and `LargeInteger` arithmetic, `gcd:`, `Fraction` reduction, `Float` loops) in 2- to
+8-way independent sends of 10 to 1 000 µs; value-sequence pipelines (`ValueSequence collect:`,
+`select:`, `inject:into:` with pure blocks over immutable sequences; the read-only Arrays of
+`asReadOnlyCopy`); string building (`,`, `format:`, `asSymbol`, `printString`); hash-dependent
+structures built inside a pure send from fresh identity keys (F-34.3-191's shape); sends that signal
+(`ZeroDivide`, `SubscriptOutOfBounds`, a `doesNotUnderstand:`) handled in the issuing frame, and
+sends a guard drops after a long prefix that read owned slots and shared cells (C.7's scenario), so
+the rewind is exercised in both forms; sends with block arguments of both admissible and
+inadmissible manifests; and
+the corpus's own pure methods — `inspect`'s census (B.4) lists them, and the generator samples the
+numeric, string and sequence protocols by their selectors. Every digest is a String of the results'
+`printString`s, the hash facts (`(x hash = y hash) = (x = y)` for the pairs it compares, never a
+hash value, which the oracle and the flagged run draw differently: §21.4 preserves observed hashes
+*within* an execution, not across executions) and the exceptions' class names.
+
+**F.4 The deterministic form for scripted rows.** Under `--reference --level0` (A.2) the one worker
+runs the attempt entry when the seed picks it (the band, the quantum, an unscripted checkpoint's
+yield — `#level0Issued` is one), so the attempt may be complete, half run or untouched when the
+continuation observes, and a script orders the two through the runtime-internal checkpoints of N.2:
+`#level0Issued` (the continuation, after the hand-off), `#level0Started` (the helper, before the
+attempt's first instruction), `#level0Completed` (the helper, the result computed, before the slot
+publishes it — a hold here keeps the attempt "in flight" while the continuation observes and waits),
+`#level0Resolving` (the continuation at an observation or barrier, before resolving),
+`#level0Accepted` and `#level0Dropped` (after the slot's outcome, before the substitution or the
+inline send), `#level0Rewound` (after a rewind, before the inline send). A hold on a helper's
+checkpoint parks the **entry**, not a process: the `Level0Boundary` frame's phase records the
+arrival (`frame_checkpoint`'s pattern, ADR-019 P), the entry goes to the checkpoint's hold list as
+`Held(Level0Ref)` and is re-offered when released, resuming the shell from its frames. Under the
+parallel executor the same script forces the same order (ADR-011 A.1: both executors honour an
+installed script), and the row's `sunit` legs run over seeds. §34.2 is kept: the oracle is the
+executor without the flag, and `docs/conformance.md` "Reference mode" says it (A.2).
+
+**F.5 The two stage-7 rows.**
+
+- **`F-34.3-191`**, "identity hash observed inside a speculative attempt, then validated at
+  acceptance" → `Conformance-LevelZero.LevelZeroHashTest`, four legs. (a) `sunit`, both executors,
+  seeds: a pure method allocates identity objects, builds an `IdentitySet` and an
+  `IdentityDictionary` keyed by them (bucket selection by `identityHash`, §2.4) and answers the
+  structures, the keys and the hashes it observed; after observation every key is found in both,
+  each key's `identityHash` equals the hash observed inside, and the structures answer the same
+  elements — the hash observed inside the attempt is the hash after acceptance, and every
+  hash-dependent decision stands (§2.2, §2.4); the counters show the attempt accepted in at least
+  one seed. (b) `interleaving` (`hashSurvivesAcceptance`): the attempt held at `#level0Completed`
+  while a watcher forces a collection (`RuntimeDiagnostics collectGarbage`: the objects move), then
+  released and accepted: the hashes are unchanged (address-independent, ADR-001). (c) `interleaving`
+  (`droppedHashIsGone`): the method reads an instance variable after allocating — a guard —; the
+  attempt is dropped, the frame rewound and the send re-executed inline at its position: the key
+  observed is the re-execution's object,
+  the counters count one guard drop, and nothing the dropped attempt allocated is reachable (§2.3).
+  (d) `interleaving` (`codeChangeDropsAtAcceptance`): a method installed through `PackageManager
+  apply:` while the attempt holds at `#level0Completed`; at observation the epoch differs, the
+  result is dropped (`#level0Dropped`, cause `Epoch`) and the inline re-execution answers the new
+  code's result — the one validation acceptance makes (C.5).
+- **`F-34.3-192`**, "borrow revocation racing an in-flight speculative access" → `Conformance-
+  LevelZero.LevelZeroRevocationTest`, three legs, with the **stance** (K.2's ambiguity entry): the
+  restricted form reads no borrowed storage (B.2; ADR-015 §4), so a revocation can meet a
+  speculative access only as a send with a lent operand — refused at candidacy — or as an attempt of
+  the holder in flight while its grant is revoked, and the row tests those boundaries. (a)
+  `interleaving` (`revocationDuringAttempt`): a `TaskScope` fork under `BorrowRequest readOnly:` of
+  the owner's Array; the child's pure send on values is held at `#level0Completed`; the owner
+  cancels the scope; the child accepts the request at its observation (a cancellation point): the
+  attempt is dropped — `#level0Dropped` with cause `Cancelled` — **before** `#leaseReturned`, the
+  lease returns at settlement, and the owner's write after the return finds its Array as the
+  reference execution leaves it. (b) `sunit`, both executors: a pure method taking the lent Array as
+  its argument is never a candidate (the counters count no attempt for it) and reads the datum
+  inline under the grant. (c) `interleaving` (`grantAfterInFlightAttempt`): the owner's attempt on
+  values is in flight while the owner's continuation establishes an exclusive borrow for a fork — an
+  `Authority` barrier —: `#level0Resolving` precedes `#leaseGranted` in the trace, so no speculative
+  work of the owner is live when the grant takes effect (§4.15.6: "such work must not publish
+  conflicting effects after a grant takes effect"). The alternative stance — borrowed read-only
+  storage *in*, with the grants read under validated at acceptance — is M9's, with private-storage
+  tracking.
+
+**F.6 The rows that are not rows** (the stage-7 gate's checks beside the matrix, K.3): §25.2's
+**operand coverage**, one test per operand kind — a receiver, an argument, a primitive operand,
+`==`, `identityHash`, a store, an outer-temporary store, a block capture, a return, a non-local
+return, `thisContext`, `printOn:`, a conditional jump —, each asserting `#level0Resolving` before
+the operation's effect and the resolved value where it stands; the **barriers**, one test per row of
+E.1's table (`#level0Resolving` before `#childAccepted`, before `#atomicEntered`, before a service
+write, before `#leaseGranted`, before a future's observation, before `thisContext`'s
+materialisation, …); **progress** (§26): a thrashing workload whose every attempt is dropped by a
+guard completes within G.4's bound with `levelZero suppressed > 0`, a workload that observes at once
+never waits for an entry nobody runs (the helping path, H.1), and `Level0Workload` under `--workers
+1` (one worker, every attempt helped) answers the oracle's digest; **the whole suite under the
+flag** on both executors over seeds, every outcome equal to the oracle's (F.2's second level); **the
+flag off unchanged**: a flag-off session never considers a candidate — `RuntimeDiagnostics levelZero
+candidates` is 0 after the whole suite, which `StagedConformanceTest` asserts —, the `Plain` and
+`InAttempt` modes' code is the release's (the two new modes are instantiations beside them, the only
+shared change `run_for`'s dispatch, reviewed at every merge of WS-L), `manytalk test` under either
+executor without the flag answers 0.1's outcomes, and the baseline's rows hold (G.4), the `Plain`
+loop's number among them; the flag-off path consumes no seeded draw, so the scripted tests' pass
+traces under `--reference` without the flag are the release tree's — the invariance K.4's step 4
+checks flag off against the release's binary (the `v0.1.0` archive's, or a checkout at the tag
+built once) over the tests whose source is unchanged; flag on against off only single-process
+scripted tests are compared (F.2).
+
+### G. The §34.4 measurement and the go/no-go (§34.4; ADR-021 E; D38, D39)
+
+**G.1 The categories that gain content.** The §34.4 baseline M8 closes with is measured **with the
+flag off** — it is the reference language's baseline, as 0.1's is, and `tools/baseline_check.py`
+reads it (its "fallback progress" row still `not applicable`: the flag off has no fallback) —, and
+the flag's numbers go into a **sibling section** of `RESULTS.md`, "ManyTalk 0.2: restricted Level 0
+behind `--level0`", whose heading does not say "§34.4 baseline" (the rule WS-A11.6's section used,
+so the check keeps reading the baseline). The sibling section fills the two categories 0.1 left
+thin: *speculative bookkeeping* (the attempt's cost, the hand-off, the flag on with no candidate
+taken) and *fallback progress* (a workload where speculation thrashes; the predictor's suppression),
+and adds *the win*. One new bench measures them, `crates/mt-conformance/benches/level0_costs.rs`
+(`harness = false`, compiled by `scripts/check.sh` and never run by it; `--only
+attempt,handoff,idle,thrash, kernels,collect,corpus`, `--workers 1,4,8,15`, `--runs 5`, `--build
+NAME=MANYTALK,IMAGE`, the CPU bracketing of the others; WS-P2):
+
+| Section | Program | Reports |
+|---|---|---|
+| `attempt` | a pure send of about 1 µs issued and observed at once, on one worker (helped by the continuation) and on 15 (handed off and waited for), against the same send inline | µs per attempt: the snapshot, the shell, the deque push, the wake, the acceptance and the relabel; the inline send beside it |
+| `handoff` | a send of 0 µs observed at once on 15 workers: the round trip issue → wake → run → publish → wake back | µs per round trip; the share of attempts the continuation ran itself (`levelZero helped`) |
+| `idle` | the flag on and no candidate taken: C.1's dispatch-bound `Plain` loop (`tx_costs`' loop) under `--level0` with a method the summary rejects, and the same loop over a `MAY_SPECULATE` method under the predictor's floor, against the flag off | the candidacy test's cost as a percentage of the `Plain` loop (two rows): the brief's "tag checks with the flag on and no candidate taken", the risk register's item 7 |
+| `thrash` | fallback progress: a workload whose every attempt a guard drops (a method reading an instance variable after 50 µs of pure work) with a short prefix and with a long one (500 µs of pure work between the send and the barrier, all of it replayed by the rewind, C.7), and one whose attempts are observed at once (no overlap) | the time with the flag on over the flag off; `levelZero suppressed` and the attempts tried per method before suppression (one, H.2) |
+| `kernels` | the win: the n-way kernel `a := self f: 1. b := self g: 2. ^ a + b` for n = 2, 4 and 8 and bodies of 10, 100 and 1 000 µs (pure Integer and Float loops shaped as G.5's bodies, inside one method), `f:` and `g:` both as class-side methods of the bench's class — a class receiver — and as instance-side methods of an ordinary object, which `NO_RECEIVER_READ` admits (C.1), on 1, 4, 8 and 15 workers and under `--reference --level0` (1.0× expected), the flag on against the flag off, the same binary alternating run by run | speed-up = flag-off time / flag-on time, medians of 5, per n × body × workers × receiver shape |
+| `collect` | a pure `collect:` over a `ValueSequence` of 1 000 elements with 100 µs bodies | the speed-up (none expected in M8, D.5: measured to say so, and as M9's baseline) |
+| `corpus` | the corpus's own work under the flag: `manytalk test` wall time under both executors, `verify corpus --fixpoint --parallel` (the compiler mutates: no gain expected, no loss beyond spread allowed), the stage-6 soak's selection over 20 parallel seeds | the flag on over the flag off; `levelZero`'s counters per run (how much the corpus speculates at all) |
+
+**G.2 The method** is E.2's, unchanged: a quiet machine before every section (total CPU below 5 %,
+the second sample of `top -l 2 -n 0 -s 2`, read by the bench and marked for a repeat), medians of 5,
+the measuring lock, the same binary with the flag on and off **alternating run by run** (two builds
+alternate the same way where a build comparison is needed), rows that move on identical code
+measured over several environment sizes, every table naming the commit, the binary, the command and
+the conditions. A second machine when studio1 is available (the owner's): its numbers published
+beside the release machine's and binding nothing (D39). The idle-wait stats of the branch
+`a11.6-idle-switches` (`MT_SCHED_STATS`) may be rebuilt as a scratch measuring aid to see where the
+helpers run; nothing of it merges.
+
+**G.3 The numbers to publish**: µs per attempt on 1 and 15 workers and µs per round trip; the idle
+cost in percent of the `Plain` loop (two rows); the thrash factor and the tries per method before
+suppression; the kernels table (n × body × workers → speed-up) with the `collect:` row and the
+corpus rows; the flag-off baseline's nine categories and the three checks; the machine. The
+expectation to be honest about in `README.md` and the CHANGELOG: M8's win, if any, is on multi-way
+independent pure sends of 100 µs and more inside one method; loops, collections and
+transaction-heavy code gain nothing in M8 (D.5, C.9).
+
+**G.4 The flag-off rows must hold.** Every row of the flag-off baseline within its recorded spread
+(the ranges `RESULTS.md` gives over sessions and environment sizes; a row beyond it is a regression
+to fix or to explain before the gate) and the three regression checks at or above their criteria on
+the release machine (D39), which `baseline_check.py` enforces; the suite's outcomes and the scripted
+tests' pass traces under `--reference` without the flag equal to the release tree's (F.6).
+
+**G.5 The rule** (proposed; the owner decides it, and the flag's default if kept). **The flag is
+kept, off by default, when all of these hold on the release machine: (i) the 4-way kernel with 100
+µs bodies reaches at least 2× and the 8-way at least 3× on 15 workers (medians of 5, the flag on
+against the flag off); (ii) the idle cost of the candidacy test is at most 2 % of the `Plain` loop;
+(iii) the thrash workload, its long-prefix row included, runs within 1.5× of the flag-off time, with
+suppression visible; (iv) the flag-off rows hold (G.4) and the suite's flag-off outcomes and traces
+are unchanged (F.6).** Otherwise the
+branch `m8-level0` keeps every slice of WS-L, and slice L1.3 removes the flag from main — the
+`--level0` option, the `Level0` and `Speculative` modes' dispatch and their modules,
+`Conformance-LevelZero`, the stage-7 plan and gate step —, the statement returning to 0.1's with one
+sentence on the experiment and its numbers (A.4); the hand-over slices (J) stay in main whatever the
+outcome. Why 2×: four independent 100 µs sends have an ideal of about 3.7× (the continuation waits
+for the last; four hand-offs of 7–13 µs each are paid), and half of the ideal is where the mechanism
+beats its own overhead by more than the rows' spread (5–10 %); below it the explicit form —
+`parallelCollect:`'s 100 µs bodies at 10.26×, M4's futures at 10–12× — does so much better that a
+flag nobody would turn on is not worth its code. 10 µs bodies are not in the rule — a 10 µs body
+cannot repay a 7–13 µs wake — and 1 000 µs bodies are expected near the ideal and reported. The
+alternative rule, relative to the explicit form (at least half of what `{ [ f ] future. [ g ] future
+}` reaches on the same bodies), is recorded and not proposed: it moves with M4's numbers. A default
+of **on** — every execution speculative — is the owner's to choose should the win be large and every
+oracle hold; it is not recommended for 0.2, since the statement would then say that the default
+execution is a refinement rather than a reference execution.
+
+**G.6 What the baseline's re-establishment costs.** Every `*.rs` change makes `baseline_check.py`
+ask for a re-measure, so M8's close re-measures every category with the flag off on the release
+candidate — slice **P2.3** (size M; a quiet day: the six benches as P1.3 ran them, `level0_costs`'
+sibling section beside them, about six to eight hours of holds), before the gate's step 5 —, a kept
+flag adding nothing to the baseline's definition and a removed flag changing nothing of it. P2.3 is
+the last slice before round 3's gate (L).
+
+### H. Scheduling and progress (§26, §27; ADR-003, ADR-011 B.5, ADR-018 G.1, ADR-020 K)
+
+**H.1 Helpers against the process's own progress.** An attempt is a deque entry in its process's
+band and pool (C.3), ordinary runnable work; a process never waits for a worker it cannot have: at
+observation an `Issued` or `Preempted` entry is **run by the continuation itself** (C.5; the claim
+is the slot's CAS, the token wherever it lies failing its own afterwards, and the shell runs on this
+worker), and a `Running` or `Held` one is waited for with a managed wait that releases the worker.
+The
+helper runs the attempt within its quanta, preemptible and requeued, so an attempt never monopolises
+a worker (§27.4: "speculative successors monopolizing resources"). `waitChains` shows the owner's
+`#level0` wait as a known edge to its own attempt (an entry, named by its method), never a cycle.
+Under the reference executor the one worker runs the entry when the seed picks it and otherwise at
+observation (helping), deterministically.
+
+**H.2 The predictor** (§26.3's suppression; §27.5 "disable unsuccessful speculation"). Per method,
+in the worker's method cache entry beside `summary` (a `score: u8`, per worker, reset with the entry
+and the epoch): tries, drops, consecutive zero-overlap observations (the continuation waited, or
+the attempt's duration was under the floor), and an EWMA of the attempt's duration (`issued_ns` to
+`Done`). The policy, stream defaults P2.2 may re-set by its numbers: a method is eligible at first
+when its summary has `HAS_LOOP` or `SENDS ≥ 4` (a short straight-line method cannot repay a wake);
+after its **first drop of any cause** — a drop costs the prefix's replay (C.7), so one lesson is
+enough, as E.2 says — or after four consecutive zero-overlap observations it is **suppressed** for
+the next 2^k candidacies, k growing from 1 to 10 and then until the epoch moves; a completed
+attempt shorter than `LEVEL0_FLOOR_NS` — three times the measured wake, 30 µs by
+default (A11.6's 7–13 µs) — counts as zero overlap. Per-site records (method and pc) are M9's,
+should a method's sites behave differently. The predictor's say costs the eligible path one byte's
+test.
+
+**H.3 Fallback is inline execution, never displaced** (§26.3). A dropped send is re-executed inline
+after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
+attempts never preempt the continuation; §26.2's insufficient behaviours — replacement attempts,
+successors starving predecessors, one worker's retry loop — have no mechanism here: no attempt is
+ever re-issued after a drop, and the continuation is the only predecessor of its attempts.
+
+**H.4 The drivers of closed children, actor turns, pools and bands, cancellation, one worker.**
+Drivers (ADR-018 G.1; ADR-021's A11.2 amendment) and helpers draw on the same idle workers — both
+are deque entries, and a worker runs whichever it pops —; inside a transaction no attempt exists
+(C.9), so a family's members never compete with helpers of their own operation, and across
+operations the bands decide. A helper entry carries its process's band and pool, so §27.3's pool
+constraints hold (a secondary-pool process's attempts run on the secondary pool). An attempt inside
+an **actor turn** belongs to the turn's process (§22.1); the turn's exclusion (§13.1) is untouched
+because the attempt reads no actor-owned storage (B.2), the helper never starts a turn — it runs an
+entry, not a message —, and the turn's end resolves (E row 14); the turn's `#level0` wait appears in
+`waitChains` like any wait of a turn. **Cancellation** is C.8's. The **reference executor** keeps
+its one worker and its `IDLE_SLICE`; the entry is one more seeded interleaving.
+
+**H.5 What A11.6 measured sets the floor.** A push wake costs 7–13 µs on both machines and a cache
+line's round trip between a die's clusters 240–370 ns; the predictor's floor (H.2) and the rule's
+bodies (G.5) are set by them. Where the helpers run is macOS's placement (the entry is pushed to the
+issuing worker's deque and taken by whichever idle worker steals it); P2.2 looks at the placement
+with the branch's stats should the kernels' numbers disappoint, and a cluster-aware steal is M9's.
+
+### I. Garbage collection, images and the code epoch (§29, §29.1, §28.3; assumption A7)
+
+- **Roots** (D.7): the process's `Level0Table` — the `temps` snapshots, the `result` words and the
+  shells in their slots (`Issued`, `Preempted`, `Held`, `Done`, `Dropped`: a preempted or held
+  attempt is the owner's root) — traced with the process; a running shell traced by its worker as
+  its running process, its roots lent at the handshake; the attempt's chunks reached through the
+  shell's frames. Proportional to live attempts (§29.1): at most eight per process, a slot's
+  snapshot and shell freed at resolution or drop, the table freed with the process.
+- **A collection during an attempt**: the helper is a worker and acknowledges `ATTN_SAFEPOINT` at
+  the shell's next send or backward jump, lends the shell and parks; the attempt's chunks move as
+  a member's do, and `Attempt.chunks` is refreshed from `attempt_chunk_ranges` after the stop (the
+  `Speculative` barrier's range test reads the refreshed ranges). Chunks are relabelled at
+  acceptance (`commit_attempt(id, None)`: into committed state) or discarded (`discard_attempt`),
+  always after the helper detached the label (`end_attempt`), never while it is open on a worker
+  (ADR-020 A.5's assertion holds).
+- **Images**: no save at run time (A7); `Heap::save` refuses while an attempt is attached (the
+  shell's attempt is attached while it runs) and `build` takes no `--level0`, so the boot phase
+  never speculates; no deferred oop reaches a heap slot (D.2), so none reaches an image, and the
+  loader's refusal stays. The image format and the runtime layout are unchanged (M.2).
+- **Code modification during an attempt** (hook 8; §28.3): the attempt records `code_epoch` at
+  issue; the modification's world stop (H7) reaches the helper, which acknowledges at its
+  safepoint; afterwards the `Speculative` mode polls the epoch at its safepoints — as `InAttempt`
+  polls it at sends and backward jumps — and abandons the attempt (`Dropped(Epoch)`); acceptance
+  validates the epoch once more (C.5), so no result computed across a modification is accepted. The
+  continuation itself needs no barrier: its next send misses the cache on the epoch and runs the
+  new code, as it does today, and the attempt's result is validated at observation.
+
+### J. The hand-over inventory
+
+Every item M7 left to M8 (ADR-021 "Verification at M7's close"; the roadmap's "After the first
+outcome"), verified at its source and decided here (**slice** or **deferred**, with the reason;
+none dropped):
+
+| # | Hand-over | Source | Decision |
+|---|---|---|---|
+| 1 | D38's levers for the owner's target row — the operation's supply of drivers (about 11 live of 15), the members' wait for their turn (an established member that need not run again to settle), lock-free claims: the family's serial establishment, which binds the row at about 12 busy workers whatever the pool and under its check on the two-die M3 Ultra | ADR-021 "Owner decision D38", A11.4's notes (~6453), A11.6's notes (~8272), RESULTS.md "What binds" | **slice WS-A12.1** (round 1, size L): three measured levers, each kept by the rule "D38's row moves on 15 workers and no row of `family_costs`, `tx_costs` or `sched_costs` is slower" — (a) the drivers' supply: `request_drivers` for a family raised from `min(window + 1, pool_workers)` toward the pool's workers, and a driver that finds no ready position waiting briefly on the family instead of retiring; (b) an established member settled in the owner's establishment step without running again (its process retired by the owner, `Slot::Established` consumed there): fewer cross-core crossings per member; (c) lock-free claims: `Ledger::claim_positions` over an atomic claim word per operation instead of the scope slab's lock. Round 1, beside L1.1: its functions (`request_drivers`, `requeue_driver`, `retire_driver`, the drivers' arms, the ledger's claims, `establish_member`) are disjoint from L1.1's helper entry, which M8.0 lands as code called by nothing (L.3); the kernels are read on the final scheduler by P2.2, whose concern that is. The target stays the owner's 8× by the number (D38): the check stays at 5× unless the owner re-sets it on A12.1's numbers (Open questions) |
+| 2 | the checks measured warm, over several operations of one process: the doit's shape moves the row by 10–20 % on both machines, a process's first operation is the slowest | D39; A11.6's notes; RESULTS.md "Beside the experiment" | **slice WS-P2.1** (round 1, size S): `family_costs --only scaling` gains `--warm` (three operations in one process, the first discarded, medians of the rest), and `baseline_check.py` reports the warm number beside the cold one; the check's criterion stays the cold shape's recorded number until the owner decides whether the warm measurement redefines the check (Open questions) |
+| 3 | a literal `under:` plan built once: the plan built in Smalltalk at every establishment, 14 to 263 µs against `childCreate`'s 1.7 µs | D39 question 3; ADR-021's P1.1 notes (~6254) | **slice WS-B8.1** (round 1, size M): a literal plan (`#()`, `#(total)`) compiles to a `CapturePlan` **literal** built once — the standard form `under: (CapturePlan names: #(total))` unchanged in meaning, the literal array its shortcut (D6) — in both compilers, the fixpoint proving them equal, and `asCapturePlan` on a `CapturePlan` answering itself so the `under:` façades skip the 343–8 432 bytecodes; verified by `sched_costs --only contexts` (a fork under an empty plan within 2 µs of `childCreate`) and the golden tests; ADR-013 amended (Amendments) |
+| 4 | `parks`' growth with the family: every access walks the family's grants and the admission validates them in pairs | ADR-021's P1.2 notes (~6763) | **slice WS-A12.2** (round 1, size M): `crates/mt-authority/src/grants.rs` — range grants kept apart from a region's subtree grants, an object's range grants ordered by first slot (O(log n), as A11.1 made the registrations), `validate_grants` and `coverages_overlap` over the same index; measured by `family_costs --only parks --parks-members 2000,10000`: the cost a member at 10 000 within the 2 000 members' |
+| 5 | the tag census and the reissue of retired tags: the census in `Heap::collect` over the issued range, the tables reissuing the tags it proves absent at the stop with every per-worker cache flushed, never before such a proof; the horizon 1.3 h of allocating callbacks on 15 workers | D37 question 10; ADR-018 G.3 / open question 6; ADR-021 E.4 (h), ~958–966 | **slice WS-A12.3** (round 2, size M): a bitmap over the issued range filled as the full collection visits every live object's H1 tag, handed to the authority tables at the stop; the tables reissue the retired tags the census proves absent, with fresh records, every per-worker cache flushed inside the round (`flush_every_cache_in_round`); `tagBudget` gains `reissued`; `tx_grants`' alias tests extended to a reissued tag (a retained alias must still fail); the statement's known limit becomes the collection interval's, measured by `sched_costs --only horizon` |
+| 6 | A11.5's batches: a retirement batch scans the taken slots of every batch that still answers for a record (long-lived children pin their batches; an index by holder if a workload shows it); unused batch tags come back only at an image save | ADR-021's A11.5 notes (~7339) | **folded into A12.3**: the census makes a retired slot's tag reissuable by proof instead of by scan, so A12.3 decides whether the scan and its index are still needed; otherwise **recorded** — no workload shows it |
+| 7 | `inspect` rebuilds the primitive registry for every primitive name it prints; a selector→implementors index would serve the browser's senders and implementors | ADR-021's K7 notes (~6600) | **slice WS-E9.1** (round 2, size M): `cli.rs`'s `primitive_is_implemented` over one registry built once per `inspect` (a small change to the integrator's file, sent by E9); the index — a selector→implementors map of the image maintained by `PackageManager` at every install and removal, the one writer — behind the tool operations `code.implementors` and `code.senders` (senders by the methods' literal selectors) and a browser menu; the index may be cut to M10 by the owner (Open questions) |
+| 8 | the test runner: a test's wall time on its soak line, a per-test budget in a soak, a check for leftover actor turns | ADR-021's K8 notes (~7660) | **slice WS-D8.1** (round 1, size S): the soak's line and the results file's entry carry the test's wall time; `--seeds` takes a per-test budget — the remaining seeds stopped and the test failed once its seeds have used `k` times the per-test limit, `k` a policy with the default 20 —; the leftover-turn check **built as a report** (counted and named in the runner's summary), not a failure, until the owner decides what a turn outliving a passing test means (Open questions) |
+| 9 | the cuts to 0.1.x: `diag.workers`, `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging (`unavailable` today), the browser check's `--cancel` leg | D37 question 6 | **slice WS-E9.2** (round 2, size M) ships them with M8's release; whether a 0.1.1 goes out before M8's close is the owner's (M.3; default: no) |
+| 10 | step 5's machine rule — "the checks bind the release machine" (D39) — lives in `docs/conformance.md` only; `baseline_check.py --with-benches` on another machine reports a failure | D39 | **slice WS-D8.1**: the baseline section gains a `**Machine:**` line (the model and core count the bench reads from `sysctl`), which `baseline_check.py` compares with the machine it runs on: elsewhere the rerun's numbers are reported as data and the step passes with the note "not the release machine", as D39 decided; `test_baseline_check.py` covers both |
+| 11 | WS-A10.2's departures 1 and 7 | D36 | **recorded**: kept as built; A12.1 measures departure 1 while it is in the family's path, and a row asks for the rest |
+| 12 | `F-34.3-194`'s broken reference ("§3.1 item 3") | D35, D36 | **recorded**: the owner's, with the next Foundation revision |
+| 13 | the security contact and the public repository | D37 question 7; decision queue item 12 | **recorded**: the repository stays private past 0.2 unless the owner decides otherwise (M.4) |
+| 14 | ADR-006's "Level 0 staging", Proposed, and the hooks it names | ADR-006 | **this record** (A–I; Amendments) |
+
+Fourteen items: nine in a slice (1, 2, 3, 4, 5, 7, 8, 9, 10), one folded into a slice (6), three
+recorded (11, 12, 13), one this record (14); none deferred without a slice or a reason, none
+dropped. The scheduler items (1, 4) run in round 1 beside the Level 0 slices, in disjoint functions
+and files (L.7); helpers and drivers draw on the same supply of idle workers (H.4), so P2.2 reads
+the kernels' numbers (G.1) on the final scheduler; the census (5) is round 2's, after A12.1's
+collector-adjacent changes; the tool and runner items (7, 8, 9, 10) are independent of Level 0 and
+run beside it.
+
+### K. Tests and the stage-7 gate
+
+**K.1 Stage 7 in `tools/stage_plan.py`'s vocabulary** (`STAGES[7]`, slice M8.0; the pins in
+`test_stage_plan.py` and `test_stage6_gate.py` follow, the latter keeping the stage-6 gate's loop
+6..2 while the stage-7 gate loops 7..2): facilities `speculative-attempts` (§22.1, §23.7.3; C),
+`deferred-references` (§25; D), `level0-barriers` (§22.3–22.6, §25.4; E), `level0-oracle`
+(§21.2–21.4, §34.2; F), `level0-progress` (§26; H), `level0-hashes` (§2.2–2.5; B.2, F.5) and
+`level0-statement` (§21.1; A); packages `Conformance-LevelZero` (new), `Conformance-Statement` and
+the Rust package (`mt-conformance::level0_rows`); streams `WS-L`, `WS-D8`, `WS-P2`; checkpoints
+`level0Issued`, `level0Started`, `level0Completed`, `level0Resolving`, `level0Accepted`,
+`level0Dropped`, `level0Rewound` and the reused `childAccepted`, `leaseGranted`, `leaseReturned`,
+`atomicEntered`, `scopeJoinParked`, `awaitOutcomeParked`, `sharedWriteBeforeAcceptance`; flags
+`level0` (the row runs only under the flag) and `deterministic` (an interleaving leg needs
+`--reference --level0`); forms `sunit`, `interleaving`, `rust-harness` and the new `differential`
+(a test that runs its workload with and without Level 0 and compares, F.2).
+
+**K.2 `conformance/stage7-plan.toml`**: one `[[row]]` per stage-7 row — two — with F.5's assertion
+sketches, `blocked_by` naming the slices (`WS-L1.1`, `WS-L1.2`, `WS-D8.2`), `orders`, `checkpoints`,
+`level0 = true`, `deterministic = true` for the interleaving legs, and the `ambiguity` field with
+F.5's stances: `F-34.3-191`'s "validated at acceptance" is the code epoch — a hash needs no
+validation, being definitive at allocation by ADR-001's construction, which the legs show —, and
+`F-34.3-192`'s race is tested at the boundaries the restricted form draws (borrowed storage out).
+**Skeletons first** (D8.1, round 1; ADR-020 S's and ADR-021's practice): every test written with
+its assertions and `self skip: 'needs WS-L1.1 (ADR-022 L)'` as its first line, the rows `planned`
+and linked by `conformance_sync.py --sync`; the slice that merges the last mechanism removes the
+line without touching the test.
+
+**K.3 The rows that are not rows** (F.6) are ordinary tests of `Conformance-LevelZero`:
+`Level0OperandTest` (§25.2's kinds), `Level0BarrierTest` (one test per row of E.1's table),
+`Level0ProgressTest` (thrash, the helping path, one worker), `Level0WorkloadTest` (the
+`differential` form over seeds), `Level0DiagnosticsTest` (`levelZero`'s counters, a Level 0 attempt
+listed by `attempts`, `withoutLevelZeroDo:`); the Rust harness `mt-conformance/tests/level0_rows.rs`
+(the attempt table and the shell's hand-back under `MANYTALK_GC_STRESS` and a world stop, a
+preempted and a held shell traced and collected, the deferred oop's encoding, a helper stopped by a
+drop request mid-attempt) and `level0_model.rs`, a `stateright` model of H10's slot protocol — the
+states `Free`, `Issued`, `Running`, `Preempted`, `Held`, `Done`, `Dropped` and `Resolved` with
+generations, a token, a thief, the owner's claim and park, the drop request — checking that no
+wake is lost, that a stale wake completes no other wait (C.5), that no stale token claims, that
+only a released hold's token claims from `Held`, that a shell is always rooted by exactly one party
+and that a dropped attempt's shell returns (ADR-015 §6 asks a model check of every new hand-over
+primitive; `stateright` is `mt-conformance`'s dev-dependency since ADR-020 C.8), with seeded
+defects (a park without the re-read, a token without the generation) as `family_model` has them;
+and `mt-bytecode`'s `summary` unit tests over literal methods; the statement's changed tests (A.3).
+
+**K.4 The gate as one command**, `scripts/stage7-gate.sh [--seeds N] [--out DIR] [--dry-run]
+[--no-build] [--skip-stage6]`, derived from `stage6-gate.sh` (D8.2; `build/stage7-gate` by default;
+each step in its own process group under a wall-clock limit, its log, wall time and peak resident
+size; exit 1 when any step failed):
+
+```sh
+# 0. the release binaries (plain, and fault-injection in target/fi) and a fresh image
+# 1. the flag off: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build
+#    (every row of stages 1 to 6 under both executors; skipped with --skip-stage6, which the
+#    release gate passes because its own step 1 ran it)
+# 2. the flag on, reference: manytalk test --reference --level0 --coverage (the whole suite),
+#    and Conformance-LevelZero's interleaving tests over reference seeds 1..300
+# 3. the flag on, parallel: the stage-6 soak's selection plus Conformance-LevelZero under
+#    --parallel --level0 --seeds 1..N, and the fault-injection build's selection
+# 4. the differential check: tools/level0_diff.py over the results files of 1, 2 and 3 — every
+#    test's outcome and failure message equal across the oracle and the flagged runs (a test
+#    flagged level0 may skip in the oracle's run), every Level0WorkloadTest passing (its digests
+#    are compared inside it); with --traces: the scripted tests' pass traces under --reference
+#    without the flag equal to the release's binary's over the tests whose source is unchanged
+#    (the invariance F.6 means), and flag on against off for single-process scripted tests only
+#    (a script binding at most one role and a trace naming one process, read from the results
+#    file's schedules entry, or a test named in conformance/level0-trace-tests.toml; F.2)
+# 5. the exit tests: cargo test --release -p mt-conformance --test level0_rows --test level0_model
+#    --test tx_grants (tx_grants on reissued tags once A12.3 merged), under MANYTALK_GC_STRESS
+# 6. the plans and the matrix: stage_plan.py --stage 7 --check, spec_matrix.py --check (the
+#    statement's two lists), conformance_results.py --stage 7 --require-mode reference,parallel
+#    --require-soak N over steps 1 to 3's files (a dry run below 1000 seeds)
+```
+
+The release gate (`scripts/release-gate.sh`) gains **step 1b**, `scripts/stage7-gate.sh --seeds N
+--out DIR/stage7 --no-build --skip-stage6`, its step 3 runs the statement's tests with and without
+the flag, its step 5 stays the flag-off baseline with `--with-benches`, and its step 8 reads the
+release's version (M); `tools/tests/test_stage7_gate.py` and `test_release_gate.py` check the
+scripts' steps, filters and limits as `test_stage6_gate.py` does. Should G.5 remove the flag, the
+stage-7 gate and step 1b go with it (A.4).
+
+**K.5 What runs in `scripts/check.sh`** (every slice, every merge): what runs today, plus — as cargo
+tests — `mt-bytecode`'s summary tests, `mt-interp`'s Level 0 unit tests and
+`crates/manytalk/tests/level0.rs` (a doit speculating under `--level0` under both executors, its
+answer the inline one, seconds), the statement's changed `statement.rs`; one new line, `manytalk
+test --level0 --filter Conformance-LevelZero` under both executors (seconds: every test of the
+package runs under the flag, the `differential` ones over one seed); `stage_plan.py --stage 7
+--check` through the tools' tests; `spec_matrix.py --check` with its new rule. The soaks, the
+differential check over seeds, the benches and the browser legs stay in the gates. Every slice keeps
+`check.sh` green and both executors' suite counts equal, runs its new tests under
+`MANYTALK_GC_STRESS` in both executors and over at least 100 parallel seeds before it merges, runs
+the suite under `--level0` on both executors once WS-L1.1 is in, and carries its documentation.
+
+### L. Streams, rounds and slices
+
+**L.1 Size.** M8 is **size L**: WS-L1.1 alone is L — the larger L: two interpreter modes, the
+barrier's `GUARDED` test and the `Speculative` instantiations of the 104 primitives of the three
+categories (C.4), the attempt table, the shell and the slot protocol with its model check (H10,
+K.3), the hand-off and the claim, acceptance, the rewind, fifteen barrier rows —, WS-A12.1 is L
+(three measured levers in the family's path), the rest M and S. Larger if heap-slot deferred
+references, speculation inside transactions or borrowed storage under validation are pulled in
+(each M to L, and each M9's); smaller if the owner cuts A12.1's levers (the row already has its
+check), E9.1's index or E9.2's cuts.
+
+**L.2 The stream letter is `WS-L` — Level 0.** It owns `mt-interp`'s `Level0` and `Speculative`
+modes (`exec.rs`, `send.rs`, `lib.rs`'s `run_for`, `transactions.rs`'s `Mode` impls, a new
+`level0.rs`), the attempt table, the shell and `ProcessKind` in `mt-process` (`lib.rs`,
+`attempt.rs`'s `kind`), the deferred oop in `mt-core/src/oop.rs`, the barrier's `GUARDED` test and
+`ModeFault::Guard` in `mt-authority/src/barrier.rs` and `mode.rs`, the helper entry's offer, claim,
+pick arms and wait in `mt-sched` (the functions M8.0 lands), `mt-bytecode/src/summary.rs`,
+`corpus/System/RuntimeDiagnostics .class.st`'s `levelZero` façades, the checkpoints of N.2 and the
+mechanisms `Conformance-LevelZero`'s tests need. Not G (transactions; `mt-tx` and the day-one
+hooks): Level 0 is not transactional and spends the hooks rather than owning them; not A: A owns the
+scheduler hand-overs of the same milestone, and two streams in `mt-sched` need a named interface
+either way. The other streams: **WS-A12** (the scheduler and the tables: A12.1 D38's levers, A12.2
+`parks`, A12.3 the census), **WS-B8** (the compilers: B8.1 the plan literal in both, `inspect`'s
+census line), **WS-D8** (conformance and gates: D8.1 the statement's change, the stage-7 plan with
+skeletons, the runner, `baseline_check.py`'s machine line; D8.2 the rows' tests, the workloads,
+`level0_diff.py`, `stage7-gate.sh`, the release gate's step), **WS-E9** (tools: E9.1 `inspect`'s
+registry and the implementors index; E9.2 the 0.1.x cuts and Level 0 attempts in the
+provisional-attempts view), **WS-P2** (P2.1 the warm checks, `level0_costs`' skeleton and its
+flag-off rows on the M8.0 base; P2.2 the win and the flag-on rows; P2.3 the baseline on the
+candidate), **WS-H2** (H2.1 the documents' plan, `docs/development.md`'s rows and stream table, the
+glossary; H2.2 the documents for the release). `docs/development.md`'s table gains the `L` row with
+slice H2.1 — M8.0 adds the one line.
+
+**L.3 Slice M8.0, the vocabulary** (integrator, size M), nothing of which speculates:
+
+- `--level0` parsed by `parse_runtime_flag` for the global position, `verify`, `run`, `test` and
+  `serve` (`--level0=restricted` its explicit form, any other value and `build` a usage error), the
+  `help` texts, `RuntimeOptions.level0`, `World.level0: AtomicBool` set by `Session::over_with`,
+  read by `run_for`'s new dispatch — the `Level0` and `Speculative` modes as **skeletons** (`Mode`
+  impls whose access is `Plain`'s, `IN_ATTEMPT` false and true), so that with the flag off the
+  dispatch is the release's; the `Plain` loop measured within noise;
+- `AttemptKind { Transaction, Level0 }` on `Attempt` (every constructor `Transaction`);
+  `Oop::deferred`, `deferred_slot`, `deferred_generation` in `mt-core` with their tests (produced by
+  nothing); `ProcessKind::Shell { owner }` declared; `Level0Table` and `Level0Slot` in `mt-process`
+  with `Process.level0: None`, traced; `WaitReason::Level0(slot)` (kind `#level0`);
+  `SlotKind::Helper(Level0Ref)` with its token, `Scheduler::offer_level0`, `claim_level0`, the
+  `Helper` arms of `pick` and `pick_parallel` and the `Level0` wait's park and wake as **real code
+  called by nothing** (small, tested in isolation), so that L1.1 and A12.1 own disjoint functions
+  of `scheduler.rs` (L.7); `AccessMode::GUARDED` declared false on both modes and `ModeFault::Guard`
+  declared, `dispatch`'s test of the const added and measured on the `Plain` loop;
+  `PrimitiveEntry.fun_speculative: None` on every row; `mt_bytecode::summary::candidacy` with its
+  tests (called by nothing); `L0Class::of` beside `TxClass::of`; `LEVEL0_CHUNK_WORDS` and
+  `Heap::begin_level0_attempt` in `mt-heap` (L's one change there, L.7);
+- the primitives `level0Mode`, `level0Stats` and `level0WithoutDo` registered as always-failing
+  placeholders with their `corpus/PRIMITIVES.md` rows (effect `diagnostics`); `RuntimeDiagnostics
+  levelZero`, `levelZeroMode` and `withoutLevelZeroDo:` as façades; `StagedConformance current`
+  reading `levelZeroMode` (`#disabled`, since nothing speculates yet; `#restricted` once the flag is
+  on and L1.1 is in); `statement.rs` adjusted to A.3 (`--level0` accepted, its value forms refused);
+- `tools/spec_matrix.py`'s `STATEMENT_STAGE = 8` with the two lists and `docs/conformance.md`'s
+  section split (the two stage-7 rows `missing` under their new heading until D8.1's skeletons make
+  them `planned`); `tools/stage_plan.py`'s `STAGES[7]` with an empty `conformance/stage7-plan.toml`
+  (as M6.0 committed the stage-6 plan empty) and the tests' pins; the checkpoint names of N.2
+  registered, arrived at by nothing;
+- the Amendments below applied; `docs/development.md`'s stream row and the streams' command rows;
+  the glossary's two vocabularies (the Context's last paragraph); the CHANGELOG's Unreleased line
+  extended. *Verifies*: `scripts/check.sh` green; both suites' counts equal (the new tests
+  counted); `manytalk --version` unchanged (the version is round 3's, M.1); runtime layout 9;
+  `manytalk run --level0 --eval '3 + 4'` answering 7 and `RuntimeDiagnostics levelZeroMode`
+  answering `#restricted` under it, `#disabled` without; the `Plain` loop within noise.
+
+**L.4 Round 1** (parallel after M8.0): **WS-L1.1** — the critical path — the `Speculative` mode's
+guards (the barrier's `GUARDED` test, the primitives' instantiations) and gate, the `Level0` mode's
+candidacy, barriers and resolution, the table, the shell and the slot protocol, acceptance, the drop
+and the rewind, the helping path, the checkpoints, `levelZero`'s counters, the summary at the cache,
+on M8.0's helper-entry functions; verified by the skeleton tests it can un-skip, the suite under
+`--level0` on both executors, `MANYTALK_GC_STRESS`, `level0_model` and `level0_costs --only kernels`
+showing *a* speed-up on 15 workers; **WS-A12.1** beside it (J row 1: `mt-sched`'s driver functions,
+`mt-ledger`'s claims, `families.rs`'s establishment — disjoint from L1.1's functions, whichever
+merges second rebasing); **WS-A12.2** (`parks`);
+**WS-B8.1** (the plan literal in both compilers, the fixpoint, `inspect`'s census line);
+**WS-D8.1** (the statement's change with its tests, the stage-7 plan and skeletons, the runner's
+soak line and budget, `baseline_check.py`'s machine line, the tool tests); **WS-P2.1** (`--warm`,
+`level0_costs`' skeleton with its `idle` row runnable on M8.0 — the dispatch's cost —, the flag-off
+baseline rows re-measured on the M8.0 base as M8's pass 1); **WS-H2.1** (the documents' plan,
+`development.md`'s rows, the glossary).
+
+**L.5 Round 2**: **WS-L1.2** (the predictor's policy and suppression, `withoutLevelZeroDo:`, Level 0
+attempts in `attempts`, the deterministic form's holds on helper checkpoints, the operand and
+barrier mechanisms the tests still need, the work P2.1's `attempt` and `handoff` rows ask for; size
+M); **WS-A12.3** (the census and the reissue; M); **WS-D8.2** (the rows' tests filled, the workloads
+and `Level0WorkloadTest`, `level0_diff.py`, `stage7-gate.sh`, the release gate's step 1b and step
+8's version, `test_stage7_gate.py`; M); **WS-E9.1** (`inspect`'s registry once; the implementors
+index with `code.implementors` and `code.senders`; M); **WS-E9.2** (the cuts — `diag.workers`,
+`lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging, `--cancel` —, Level 0
+attempts in the provisional-attempts view with the badge *Level 0* and `browser_check.py
+--attempts`'s leg `attempts.level0`; M); **WS-P2.2** (the win: every row of G.1 with the flag on,
+the predictor's defaults set by the numbers, the go/no-go table for the owner; M); **WS-H2.2** (the
+documents for the release: `README.md`, the CHANGELOG's section, `docs/getting-started.md`'s Level 0
+paragraph, `docs/web-tools.md`, the statement's final text; M).
+
+**L.6 Round 3** (integrator): the merges; **the owner's go/no-go on P2.2's table** (G.5); if the
+flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
+--with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
+after the owner accepts this record as built; if not: L1.3 (the flag and its modes removed, the
+branch `m8-level0` kept), P2.3, the gate, `0.1.1`.
+
+**L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
+(M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
+`crates/mt-sched/src/scheduler.rs` is split by function: A12's for `request_drivers`,
+`requeue_driver`, `retire_driver` and the drivers' arms, L's for `offer_level0`, `claim_level0`, the
+`Helper` arms of the picks and the `Level0` wait (M8.0 lands them); `crates/mt-interp/src/exec.rs`,
+`send.rs`, `lib.rs`, `transactions.rs` and `primitives/mod.rs` (the third column) are L's — A12
+touches `families.rs`, `executor.rs` (the drivers) and `structured.rs` only;
+`crates/mt-process/src/lib.rs` and `attempt.rs` L's; `crates/mt-heap` A12.3's (`collect`'s census) —
+L's one change there, `LEVEL0_CHUNK_WORDS` and `Heap::begin_level0_attempt(worker, id)` sizing the
+chunks by it (`space.rs`, `alloc.rs`), goes in with M8.0, and `Heap::save` needs no change — `build`
+never speculates (it takes no `--level0`) and no save exists at run time (A7), so no shell's attempt
+is ever attached, nor owns undecided chunks, at a save;
+`crates/mt-authority/src/grants.rs` A12.2's, `tables.rs` A12.3's, `barrier.rs` and `mode.rs` L's;
+`crates/mt-bytecode/src/summary.rs` L's, reviewed by B8; `mt-compiler` and
+`corpus/Kernel-Compiler` B8's; `corpus/System/RuntimeDiagnostics.class.st` L's (A12.3 sends
+`tagBudget`'s field); `StagedConformance.class.st`, `Conformance-Statement` and
+`Conformance-LevelZero` D8's (L sends the selectors its mechanisms expose); `tools/*` D8's but
+`browser_check.py` and `test_browser_check.py` E9's; `scripts/*` D8's; `crates/mt-conformance/
+benches/*` P2's; `docs/*` H2's, every stream sending its rows; `Transaction.class.st` and `mt-tx`
+untouched.
+
+**L.8 The critical path**: M8.0 → L1.1 → L1.2 → D8.2 (the gate) → P2.2 (the win) → the owner's
+go/no-go → P2.3 → the release gate → the release. The other chains: M8.0 → A12.1 → P2.2 (the kernels
+read on the final scheduler); M8.0 → D8.1 → D8.2; M8.0 → P2.1 → P2.2 → P2.3; M8.0 → B8.1; M8.0 →
+A12.2; A12.1 → A12.3; M8.0 → E9.1; L1.2 → E9.2's view leg; H2.1 → H2.2. Round 1 is wide — L1.1,
+A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrower.
+
+**L.9 What each slice verifies**, beside its unit tests and `scripts/check.sh`:
+
+| Slice | Verifies |
+|---|---|
+| M8.0 | suite counts equal; layout 9; `--level0` accepted and `levelZeroMode` answering it; the `Plain` loop within noise; `inspect` |
+| A12.1 | D38's row on 15 workers before and after each lever (medians of 5, alternating builds); no row of `family_costs`, `tx_costs` or `sched_costs` slower; `family_model` at its full bound; the transaction selection over 100 parallel seeds and `MANYTALK_GC_STRESS` |
+| A12.2 | `family_costs --only parks --parks-members 2000,10000`: the cost a member at 10 000 within the 2 000 members'; `tx_grants`, `tx_families` |
+| A12.3 | `tagBudget reissued` counting after a full collection; `tx_grants`' alias tests on a reissued tag; the horizon's row; `family_model` and the exit tests |
+| B8.1 | the golden tests (a literal plan a `CapturePlan` literal in both compilers); the fixpoint 0 differences; `sched_costs --only contexts`: a fork under an empty plan within 2 µs of `childCreate`; `inspect`'s census line |
+| L1.1 | the suite under `--level0` on both executors (counts equal to the flag off); `Conformance-LevelZero`'s un-skipped tests; `MANYTALK_GC_STRESS` with attempts live, preempted and held; `level0_model`'s seeded defects caught; the `Plain` loop within noise with `GUARDED` in `dispatch`; `level0_costs --only attempt,handoff,kernels`; `levelZero candidates = 0` with the flag off |
+| L1.2 | `Level0ProgressTest`, `Level0DiagnosticsTest`, the deterministic holds (`#level0Completed` held from a watcher); `--attempts`' Level 0 leg with E9.2 |
+| D8.1 | `StagedConformanceTest` and `statement.rs` under both executors with and without the flag; `spec_matrix.py --check`'s two lists; `stage_plan.py --stage 7 --check` on the skeletons; the runner's soak line and budget in `test_test_runner.py`; `baseline_check.py`'s machine line |
+| D8.2 | the stage-7 gate complete over 100 seeds as a rehearsal; `level0_diff.py` on a seeded disagreement it must catch (a fixture); `test_stage7_gate.py`, `test_release_gate.py` |
+| E9.1 | `inspect` within 10 ms per primitive name in debug; `code.implementors` and `code.senders` in `ToolSessionTest`; the browser menu in `--edit` |
+| E9.2 | `--cancel`; `diag.workers` with counts only; `lifecycle.closeActor`; `inspect.elements` paging; `attempts.level0` |
+| P2.1 | `--warm`'s numbers beside the cold checks; the `idle` row on M8.0; every flag-off category re-measured on the M8.0 base |
+| P2.2 | every row of G.1 with the flag on; the go/no-go table; the predictor's defaults |
+| P2.3 | the flag-off baseline on the candidate; `baseline_check.py` green with and without `--with-benches` |
+| H2.1 | `docs_check.py` green; `development.md`'s table and rows |
+| H2.2 | `docs_check.py` green; the quickstart under `quickstart-check.sh --warm`; the statement's text final |
+
+**L.10 The session rules** (the owner's, the local `CLAUDE.md`) apply to every slice: no fixed
+`sleep` waits — a long command runs in the foreground under a time limit or in the background until
+its completion is notified —; a machine is quiet for a measurement when total CPU usage (user plus
+system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average;
+measurements run under the measuring lock; the owner's server on port 8790 is never touched; a
+throw-away server uses another port and is stopped by its exact pid; one worktree per slice.
+
+### M. Versions and the release
+
+**M.1 What M8 produces** (the owner's; the recommendation): the flag in `main`, and at M8's close
+**one release through the extended gate**: **ManyTalk 0.2.0** if the flag is kept — a new facility
+behind a flag is a minor version, and the statement changes —, **0.1.1** if it is not — the
+hand-overs (D38's levers, the plan literal, the `parks` index, the census, the cuts, the runner) are
+worth a maintenance release, and it exercises the release process. No release without the gate.
+
+**M.2 Versions.** Image format 1 unchanged (no image change: the summary lives in the method cache,
+no deferred reference reaches an image, no new segment); bytecode 2 unchanged (no opcode, no
+verifier change); **runtime layout 9 unchanged**: a new *use* of an oop tag reserved since layout
+1, which every reader already classifies as `OopKind::Deferred`, is not a layout change, no header
+bit is taken (the attempt's allocations are told by chunk range, and H0 bits 6–7 stay reserved),
+and `AttemptKind`, `Level0Table` and `ProcessKind` are runtime-internal. So `manytalk 0.2.0 (image
+format 1, bytecode 2, runtime layout 9)`. A12.3's census reads H1's tag and needs no header mark.
+
+**M.3 The 0.1.x cuts** ship with M8's release (E9.2); no 0.1.1 before M8's close by default — the
+owner's question.
+
+**M.4 The repository stays private** (D37, question 7); the security contact is named when it goes
+public — the owner's.
+
+### N. Primitives, checkpoints and diagnostics
+
+**N.1 Primitives** (new, in `mt-interp`'s kernel table, implemented beside `transactions.rs` in
+`level0.rs`; registered as placeholders by M8.0; "signals" means before effect):
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` / `L0Class` |
+|---|---|---|---|---|---|
+| `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | `#disabled` or `#restricted`: the session's flag (A.3) | never | diagnostics | Diagnostic / Guard |
+| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | the record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }`: session-wide counters, Integers and a Symbol, never a value or a location (corpus choice) | never | diagnostics | Diagnostic / Guard |
+| `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` | candidacy off for the block's extent in this process (a counter on `Process`, restored by a runtime cleanup frame); answers the block's value (F.2) | `InvalidArgument` (not a niladic block) | diagnostics | Diagnostic / Guard |
+
+Changed: `attemptsSnapshot` lists Level 0 attempts beside transactions' — `kind #level0`, the
+owner's pid, state (`#issued`, `#running`, `#done`, `#dropped`), the method's class and selector,
+the slot —; `processesSnapshot` marks a process waiting on an attempt (`waitKind #level0`);
+`waitChainsSnapshot` follows a `#level0` edge as a known edge (H.1); `tagBudget` gains `reissued`
+(A12.3). No application primitive is added: every new one is `Diagnostics`, and no `Pure` or
+`ImmutableRead` primitive changes its category — `objectId`'s deny is `L0Class`'s, not a
+recategorisation.
+
+**N.2 Runtime-internal checkpoints** (each before or after an effect, never inside one, ADR-011 A.1
+rule 5; an attempt's arrivals are recorded and never rolled back): `#level0Issued` (the
+continuation, after the hand-off, before it goes on; a hold parks it with the attempt offered),
+`#level0Started` (the helper, before the attempt's first instruction, through the `Level0Boundary`
+frame's phase), `#level0Completed` (the helper, the result computed, before the slot publishes it;
+a hold keeps the attempt in flight), `#level0Resolving` (the continuation at an observation or a
+barrier, before it resolves; a hold parks it with the attempt untouched), `#level0Accepted` and
+`#level0Dropped` (after the slot's outcome, before the substitution or the rewind; the cancellation
+path arrives at `#level0Dropped` once per slot it drops, before its rewind, C.8), `#level0Rewound`
+(after the rewind, before the inline send or the cancellation's delivery, C.8). A helper's hold
+parks the entry, not a process (F.4). Reused: `#childAccepted`, `#leaseGranted`, `#leaseReturned`,
+`#atomicEntered`,
+`#scopeJoinParked`, `#awaitOutcomeParked`, `#sharedWriteBeforeAcceptance` (ADR-011 A.1, ADR-018 I,
+ADR-019 P).
+
+**N.3 Diagnostics and the web tools** (§31, §21.6; ADR-008). `RuntimeDiagnostics levelZero`,
+`levelZeroMode` and `withoutLevelZeroDo:` are implementation observations under the class comment's
+standing sentence — an application that reads them, or turns candidacy off with the third, is
+outside the whole-execution refinement guarantee (§21.6), which `docs/conformance.md`'s statement
+repeats for them; `withoutLevelZeroDo:` changes no reference semantics (both runs are reference
+executions) and is declared as every diagnostic is. The web tools: `diag.attempts` lists Level 0
+attempts under *Provisional attempts* with the badge *Level 0* beside *diagnostics*, rendered
+generically (E9.2); `diag.levelZero` answers the record, which the processes tool shows when the
+mode is `#restricted`; `tools/browser_check.py --attempts` gains the leg `attempts.level0` (a doit
+held at `#level0Completed` in one tab, the attempt listed from a second). `lifecycle.*` shows no
+attempt (§4.16.7's second treatment, as ADR-019 N has it).
+
+## Consequences
+
+- With the flag off nothing changes: the `Plain` and `InAttempt` modes are the release's, the only
+  shared change is `run_for`'s dispatch test once per quantum, and M8 does not close unless the
+  baseline's rows and the three checks hold on the release machine (G.4).
+- With the flag on a program gains on multi-way independent pure sends of 100 µs and more inside one
+  method, and nothing on loops, collections or transaction-heavy code in M8 (D.5, C.9); the win
+  decides the flag's fate by G.5, and the record says so before the measurement.
+- Soundness rests on guards and barriers, not on an analysis: an attempt reads only data every
+  thread may read plainly, publishes nothing, and is dropped at the first operation outside that;
+  the continuation's prefix is pure by the barriers, so every drop rewinds to the send and
+  re-executes it there, the prefix's provisional reads discarded with it.
+- The oracle is cheap and complete for the restricted form: program-level digests and the suite's
+  outcomes against the flag-off reference executor, and a deterministic form under which the two
+  stage-7 rows are scripted and replay under both executors.
+- M9 keeps every lever: heap-slot deferred references, an undo log of the prefix (stores allowed),
+  borrowed storage under validation, speculation inside transactions, per-site prediction,
+  cluster-aware helpers, segments and the irrevocable prefix.
+- The hand-overs land whatever the flag's fate; D38's row may move by A12.1, and the owner's 8×
+  stays its target by the number.
+- The costs: four interpreter mode instantiations instead of two (code size; the `Plain` loop
+  measured at M8.0 and at every merge of WS-L), one bench, one gate script and a longer release
+  gate.
+
+## Evidence
+
+None new in this round. The record rests on ADR-021's measurements — a push wake 7–13 µs and a
+cache line's round trip between a die's clusters 240–370 ns (A11.6), the `Plain` loop's sensitivity
+to layout (P1.2, A11.5: an unused field up to 9 % at one environment size), the checks 10.26×, 8.81×
+and 5.72× on the release tree (P1.4) — and on ADR-019's and ADR-020's attempt costs (an empty
+transaction 0.84 µs; a member 0.81 µs on one worker; a relabel 26–40 ns), which bound what an
+attempt's shell and relabel may cost. P2.1 measures the dispatch's and the cache entry's cost on the
+M8.0 base before any attempt runs.
+
+## Amendments to earlier ADRs (for the integrator, with slice M8.0)
+
+- **ADR-006**: "Level 0 staging" is completed by this record (its note of 2026-10-28 points here);
+  the hooks spent: 2 (the deferred tag gains its payload, D.1), 3 (the attempt's frames carry the
+  epoch and its safepoints are the drop points), 8 (the code epoch recorded at issue, polled by the
+  helper, validated at acceptance), 9 (the effect categories as `L0Class::of`, the helper's gate),
+  11 (per-attempt chunks under a Level 0 label, relabelled at acceptance and discarded at a drop);
+  hook 10 holds (no primitive exposes a worker or an address; a payload is a slot and a generation);
+  H0 bits 6–7 stay reserved and unused.
+- **ADR-001**: the deferred reference's payload (D.1) — the slot and generation of the issuing
+  process's attempt table, never an address, never in a heap slot or an image —; hashes drawn by a
+  helper worker's stream are definitive (B.2); `objectId` is a guard inside an attempt and a
+  barrier in the continuation (§2.5; E row 15); no header change.
+- **ADR-002**: the barrier changes in two places — `AccessMode` gains `const GUARDED: bool`, which
+  `dispatch` tests before the region-0 branch and the cache probe (a guarded mode admits tag 1 for
+  reads and the attempt's own chunks for reads and writes and faults on everything else; the
+  compiler removes the branch from `Plain` and `InAttempt`, and the `Plain` loop is measured), and
+  `ModeFault` gains `Guard` —; a helper's `AuthorityContext` holds the owner's home tag only, its
+  caches empty and never consulted (the probe and the slow path are never reached); the quiescence
+  handshake reaches helpers as workers and finds nothing to flush; the two new modes implement the
+  trait in `mt-interp`.
+- **ADR-003 and ADR-011**: a Level 0 attempt is a schedulable entry (`SlotKind::Helper(Level0Ref)`,
+  a token with ids beside the drivers'), offered to the issuing worker's deque and taken by a thief
+  or by the continuation itself (helping as a `prefer`-like claim, H.1); its slot protocol —
+  `Issued`, `Running`, `Preempted`, `Held`, `Done`, `Dropped` with generations, the shell always
+  rooted by one party — is a new hand-over primitive with a model check (H10, K.3);
+  `WaitReason::Level0(slot)`, kind `#level0`, a managed wait and cancellation point whose park
+  re-checks the slot; `run_for`'s dispatch gains the shell's and the flag's branches; the reference
+  executor's seeded decisions interleave the entry (F.4); `Process` gains `level0` and `kind`;
+  `futureState`'s "a Level 0 observation barrier" (ADR-011 ~548) is E row 2.
+- **ADR-005**: no opcode, no verifier change, no image change; `mt_bytecode::summary::candidacy` is
+  runtime-side and stored nowhere; bytecode 2, image format 1 and runtime layout 9 are unchanged
+  (M.2).
+- **ADR-009**: P8 becomes measurable (B.4): `inspect`'s census line and `levelZero`'s counters.
+- **ADR-013**: a literal `under:` argument compiles to a `CapturePlan` literal built once (J row 3,
+  slice B8.1): the standard form `under: (CapturePlan names: #(…))` unchanged in meaning, the
+  literal array its shortcut; `asCapturePlan` on a `CapturePlan` answers itself.
+- **ADR-014**: its "constant reads are pure for Level 0" (D9) is B.2's rule: sealed bindings are
+  tag 1 and read plainly inside an attempt; a bound `once` binding likewise, an unbound one a guard.
+- **ADR-015**: §1's table gains a row — a Level 0 attempt's shell reads completed values,
+  read-only identity objects and sealed bindings plainly and its own chunks plainly and writes only
+  the latter, every other tag a guard; the barrier's `dispatch` tests the mode's `GUARDED` const
+  before the probe —; §2's table gains **H10**, the Level 0 hand-off (C.3: the token through the
+  deque's mutex, the shell under the slot's CAS at claim, preemption, hold and completion, the
+  result by release and acquire, the drop request as a sequentially consistent pair, the chunks
+  under the chunk table's lock, each once per movement and never per access); §4 gains the `Level0`
+  and `Speculative` modes beside `Plain` and `InAttempt`, the restricted form reading only §1's
+  plain-load row and tracking nothing, as §4 wrote; §6 gains the slot protocol's model check (K.3).
+- **ADR-016**: its note that describers would profit from purity checks (~206) gains its first
+  tool, the summary census; no change to describers.
+- **ADR-017**: an attempt inside an actor turn belongs to the turn's process and reads no
+  actor-owned storage; a helper never starts a turn, the turn's end resolves the turn's live
+  attempts (H.4, E row 14), and the turn's `#level0` wait is a wait of the turn in `waitChains`;
+  turn authority (§14.1) is untouched.
+- **ADR-008**: the diagnostics namespace gains `diag.levelZero`, the provisional-attempts view
+  (`diag.attempts`) lists Level 0 attempts with the badge *Level 0*, and `tools/browser_check.py
+  --attempts` gains the leg `attempts.level0` (N.3; slice E9.2); no operation grants anything new,
+  and `lifecycle.*` is unchanged.
+- **ADR-018**: G.1's drivers and Level 0's helpers share the idle workers (H.4); A12.1 amends K.4's
+  driver supply for families (J row 1); G.3's census and reissue are built by A12.3 (J row 5).
+- **ADR-019**: `Attempt` gains `kind: AttemptKind { Transaction, Level0 }`; the `Mode` trait gains
+  two implementations; `TxClass` is unchanged, with `L0Class::of` beside it; no Level 0 attempt
+  exists inside a transaction (C.9); the checkpoints of P gain N.2's seven.
+- **ADR-020**: E.3's "leaves M8's finer recovery open" and D35 question 1's "M8 can still add
+  partial recovery" are **deferred to M9**: the restricted form has no transaction attempt to
+  recover, and whole-outer-attempt retry stays the only recovery of an established outcome; K.4's
+  driver supply as amended by A12.1; the vocabulary rule (A.5) keeps "candidate", "window" and
+  "promotion" the family's.
+- **ADR-021**: A.2's statement becomes 0.2's (A.3), with `R-21.1-01`'s text and tests; E's three
+  checks hold with the flag off (G.4), the warm number published beside (J row 2); J.1's gate gains
+  step 1b and the statement's two legs (K.4); K's streams become L's; L's inventory is continued by
+  J; the follow-ups of "Verification at M7's close" are J's rows 1–10.
+
+## Open questions (defaults apply until decided)
+
+The owner's:
+
+1. **The go/no-go rule's threshold, and the flag's default if kept** (G.5): default — the flag kept,
+   off by default, when the 4-way kernel of 100 µs bodies reaches 2× and the 8-way 3× on 15 workers,
+   the idle cost is at most 2 % of the `Plain` loop, the thrash workload within 1.5×, and the
+   flag-off rows hold; alternatives: a threshold relative to the explicit form, or a default of on.
+2. **`--reference --level0` as the deterministic test form** (A.2, F.4): default accepted — the
+   flag-off reference executor stays the oracle; alternative: refused, the rows under the parallel
+   executor only, over seeds and without a forced order.
+3. **The release** (M.1, M.3): default 0.2.0 if the flag is kept, 0.1.1 if not, the 0.1.x cuts with
+   it and no 0.1.1 before M8's close.
+4. **D38's row** (J rows 1 and 2): default — the check stays 5× on the release machine in the cold
+   shape, the owner's 8× the target by the number; after A12.1's and P2.1's numbers the owner may
+   re-set the check, redefine it to the warm multi-operation shape, or close the target.
+5. **The hand-overs' placement** (J): default as tabled — the scheduler slices first, the census in
+   round 2, the tool and runner slices beside Level 0; the owner may cut E9.1's index and E9.2's
+   cuts to M10 or a 0.1.x.
+6. **The stream letter** (L.2): default `WS-L`; alternatives `WS-Z` (level zero), or folding Level 0
+   into `WS-A`.
+7. **Tools in M8** (J rows 7 and 9): default E9.1 and E9.2 as tabled.
+8. **The leftover-turn check** (J row 8): default a report in the runner's summary, not a failure,
+   until a turn outliving a passing test has a meaning.
+
+Questions 9 to 12 are the brief's owner questions too: each stands below as a proposed default
+the streams build on, and **the owner overrules any of them by a word**, before M8.0 at no cost and
+later at the slice's.
+
+9. **The summary's route** (B.1): runtime guards with a static candidacy summary computed at the
+   method cache; the compiler and installation routes recorded.
+10. **Deferred references stack-only** (D.2); heap slots of fresh owned storage M9's first lever.
+11. **Borrowed read-only storage out** (B.2, F.5); in under validation M9's.
+12. **Speculation inside transactions off** (C.9); M9's.
+
+Stream defaults, standing unless a slice's measurement or test says otherwise:
+
+13. **The table of 8 slots, chunks of 2⁸ words, the floor of 30 µs, suppression after the first
+    drop or 4 zero-overlap observations, back-off 2^k to 2^10** (C.2, C.4, H.2): P2.2 sets them by
+    its numbers.
+14. **`CacheEntry.summary` against a parallel array** (B.1): the `Plain` loop's number decides.
+15. **A send with a block operand admitted by its manifest** (B.2, C.1): default admitted;
+    refused wholesale if the guard drops dominate P2.2's `thrash` row.
+16. **Class receivers and `NO_RECEIVER_READ` receivers admitted** (C.1): default admitted —
+    without them no kernel or class-side send ever speculates —; narrowed to tag-1 receivers if
+    their guard drops dominate P2.2's rows.
+
+Corpus choices, marked where they appear and open to the owner's taste without changing the design:
+`RuntimeDiagnostics levelZero`, `levelZeroMode` and `withoutLevelZeroDo:` with the record's fields,
+the checkpoint names `#level0…`, `Conformance-LevelZero`'s class names and `Level0Workload`, the
+`attempts` listing's kind `#level0`, the badge *Level 0*, `code.implementors` and `code.senders`.
+
+## Review and revision (2026-10-29)
+
+The independent review of the record as committed on 2026-10-28 (8960870) made eight findings,
+every one accepted by the integrator and applied here; the reviewer's appreciations — the two
+vocabularies, guards with an advisory summary and no compiler, image or layout change, stack-only
+deferred references, the flag-off discipline, G.5's rule and M's release question, the inventory,
+the deterministic form with the flag-off oracle, `objectId` as a guard, the reuse of `Attempt` —
+stand as written.
+
+1. *Blocking — the late binding of C.7 was unsound.* A guard drop proves the callee impure, so its
+   inline re-execution may write what the prefix read and read what the prefix read, and no single
+   ordered history explains both (§23.2, §23.7.2, §3.3–3.4). C.7 now rewinds to the send for
+   **every** drop; C.6 and E.1 follow; E.3 keeps "reads are not barriers" but rests it on the
+   rewind; C.8 rewinds to the earliest live send and delivers cancellation at that send's safepoint;
+   `objectId` is a barrier in the continuation (E row 15); the predictor suppresses after the first
+   drop (H.2, E.2 agree); `thrash` gains a long-prefix row (G.1) and rule (iii) covers it.
+2. *Major — the `Speculative` guard was unreachable through unchanged interfaces.* `AccessMode`
+   gains `const GUARDED: bool` tested by `dispatch` before the region-0 branch and the probe,
+   `ModeFault` gains `Guard`, `PrimitiveEntry` a third column `fun_speculative` the gate admits
+   through alone (C.4); `barrier.rs`, `mode.rs` and `primitives/mod.rs` are WS-L's (L.2, L.7); the
+   ADR-002 and ADR-015 amendments say the barrier changes; L1.1's size says so (L.1).
+3. *Major — C.1 excluded the kernel's receivers.* Class receivers and, under the summary's new
+   `NO_RECEIVER_READ` bit, ordinary receivers are admitted, and arguments of any kind, the guard and
+   the predictor catching a read of mutable storage (B.3, C.1); G.1's kernels and F.3's workloads
+   name both receiver shapes; open question 16.
+4. *Major — pass-trace equality flag on against off contradicted §21.5.* F.2, F.6 and K.4 compare
+   outcomes, messages and digests; pass traces flag off against the release's binary, and flag on
+   against off for single-process scripted tests only.
+5. *Major — a preempted or held shell was traced by nobody.* The shell returns to its slot under
+   the state CAS at preemption and at a hold (`Preempted`, `Held`), the owner roots it there and
+   may help a preempted one; the park re-checks the slot under a `waiting` flag; H10 lists every
+   movement; `level0_model.rs` checks the protocol (C.2–C.5, D.7, I, K.3).
+6. *Major — round 1 serialised two slices in `scheduler.rs`.* M8.0 lands the helper entry's offer,
+   claim, pick arms and wait as code called by nothing, L1.1 owns those functions and A12.1 the
+   drivers', the two in parallel; the critical path is M8.0 → L1.1; L's one `mt-heap` change
+   (`LEVEL0_CHUNK_WORDS`, `begin_level0_attempt`) is named and goes in with M8.0 (J row 1, L.3,
+   L.4, L.7, L.8).
+7. *Minor — eight Context claims corrected*: `Interpreter`'s 31 fields; the verifier's callers
+   through `verify_method_with`; the store sites are `exec.rs`'s and the gate also tests
+   `process.attempt.is_some()`; `request_drivers`' `want` is computed by its callers;
+   `AttemptAccess` is the trait's implementation; `statement.rs:79–130` with per-command messages;
+   191 `runSchedule:…during:` sends; the stage-6 gate's six numbered steps over sixteen commands.
+8. *Minor — house rules and completeness*: "Level 0 adds no syntax" stated (A.5, D6); amendments
+   for ADR-008 and ADR-017 added; open questions 9–12 marked the owner's to overrule.
+
+**The re-check** (2026-10-29, of 834b8b7): every finding resolved, the record mergeable as Proposed,
+with six minor items folded in here: N1 the cancellation path arrives at `#level0Dropped` per slot
+and at `#level0Rewound` before delivering (C.8, N.2); N2 `Held → Running` is a claim only a released
+hold's token may make (H10 step 2); N3 the owner clears `waiting` when it proceeds without parking,
+a stale wake completes no other wait, reset at slot reuse and checked by the model (C.5, K.3); N4
+how `level0_diff.py` recognises a single-process scripted test — a script binding at most one role
+and a trace naming one process, or an explicit list (F.2, K.4); N5 the `Speculative` mode's
+`read_shared`, `write_shared`, the unit hooks and `write_owned` answer `Guard` themselves, since
+`read_binding` and `write_binding` reach the mode without `dispatch` (C.4); N6 H.1 names `Preempted`
+beside `Issued`, and L.7's `Heap::save` sentence says what it means.
