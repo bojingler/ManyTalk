@@ -1453,6 +1453,16 @@ the predictor's defaults set by the numbers, the go/no-go table for the owner; M
 documents for the release: `README.md`, the CHANGELOG's section, `docs/getting-started.md`'s Level 0
 paragraph, `docs/web-tools.md`, the statement's final text; M).
 
+*Added 2026-10-29 (D43):* WS-E9.2 also builds the processes tool's **Workers** column, at the
+owner's request that "Processes of the scheduler" show the number of workers active for each
+process, decided as the integrator recommended: for each process, the workers running it, its
+speculative attempts and the members of its structured operations, so that a workspace evaluation
+running a `parallelCollect:` over 15 workers shows 15; a line above the table with the busy workers
+of the total; and a running process listed with its name and steps under the parallel executor,
+where today its worker holds the record and the row shows neither. It needs a small scheduler
+change, each worker publishing the process it runs, and WS-L1.1's attempts; §31 allows diagnostics
+to expose physical workers, and `ProcessInfo` keeps no worker identity, only the count.
+
 **L.6 Round 3** (integrator): the merges; **the owner's go/no-go on P2.2's table** (G.5); if the
 flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
 --with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
@@ -1501,7 +1511,7 @@ A12.1, A12.2, B8.1, D8.1, P2.1 and H2.1 all start with M8.0 —, round 2 narrowe
 | D8.2 | the stage-7 gate complete over 100 seeds as a rehearsal; `level0_diff.py` on a seeded disagreement it must catch (a fixture); `test_stage7_gate.py`, `test_release_gate.py` |
 | E9.0 | a reload reattaching to its session while an evaluation runs, the result arriving after it; the browser and the processes view answering during an evaluation; the workspace unresponsive with its busy cursor; the evaluation cancelled from the Processes tab, the session going on; a duplicated tab taking the session over; `ToolSessionTest`'s legs and `browser_check.py`'s new legs |
 | E9.1 | `inspect` within 10 ms per primitive name in debug; `code.implementors` and `code.senders` in `ToolSessionTest`; the browser menu in `--edit` |
-| E9.2 | `--cancel`; `diag.workers` with counts only; `lifecycle.closeActor`; `inspect.elements` paging; `attempts.level0` |
+| E9.2 | `--cancel`; `diag.workers` with counts only; `lifecycle.closeActor`; `inspect.elements` paging; `attempts.level0`; the processes tool's Workers column and the busy-of-total line, under `serve --parallel` (D43) |
 | P2.1 | `--warm`'s numbers beside the cold checks; the `idle` row on M8.0; every flag-off category re-measured on the M8.0 base |
 | P2.2 | every row of G.1 with the flag on; the go/no-go table; the predictor's defaults |
 | P2.3 | the flag-off baseline on the candidate; `baseline_check.py` green with and without `--with-benches` |
