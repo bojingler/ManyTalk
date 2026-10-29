@@ -1,43 +1,42 @@
 # ADR-022: M8 — restricted Level 0 (stage 7) as a flagged experiment: speculative pure prefetch on helper workers, deferred references, the barriers, the differential oracle, the §34.4 go/no-go, and M7's hand-overs
 
-Status: Proposed (defaults apply until the owner decides). Written as the design round of
-milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's, ADR-018 M4's, ADR-017 M3's and
-ADR-011 M2's. M8 is specification stage 7, **restricted Level 0** (§34: "pure or otherwise readily
-validated computations and deferred references"), built **as a flagged experiment** (roadmap "After
-the first outcome", decision D3): a session switch, off by default, under which a send whose checked
-effect summary is pure or immutable-read (§30.1) with resolved operands may run on a helper worker,
-its result a deferred reference (§25) that the continuation observes later (§22.4), a failed
-speculation dropped and its send re-executed inline at its own position (§23.2, §23.7.3). Its gate
-is a **measured §34.4 win,
-or the flag stays off**, and nothing of it changes the reference language's behaviour with the flag
-off (the owner's standing rule). This record fixes the interfaces, layouts, protocols, tests,
-measurements and work streams so that M8's streams can build in parallel worktrees, and it decides
-every hand-over M7 left to M8 (section J), none of which is Level 0. It completes ADR-006's
-"Level 0 staging", the last Proposed section of the accepted records, and leaves M9 (broader Level
-0, stage 8) and M10 (extensions, stage 9) open. Revised on 2026-10-29 after the independent review,
-whose eight findings the integrator accepted, and after its re-check's six minor items ("Review and
-revision" at the end).
-Date: 2026-10-28, revised 2026-10-29
-Spec: Part VI entirely — §21.1 (the reference language), §21.2–21.3 (traces, the committed
-projection), §21.4 (the safety requirement: refinement; values, identity relationships, observed
-IDs and hashes, effects and control outcomes preserved), §21.5 (schedule freedom), §21.6 (the
-diagnostic qualification), §22.1 (an attempt belongs to one process and at most one transaction),
-§22.2 (publication events), §22.3–22.6 (the barriers), §23.6 (recovery), §23.7.3 (the irrevocable
-prefix; pure re-execution permitted), §23.7.7 (the frontier's bookkeeping a mandatory resource), §24
-(conditional views: stage 8's, not used), §25 entirely (deferred references), §26 (progress) —;
-§16.7.14 and §16.7.5–16.7.6 (the witness vocabulary; "a legal reference prefix"); §30 (effect
-categories, uncertainty, specialised interfaces, randomness), §28.1 and §28.3 (reflection settles
-speculation first; code modification and its epoch), §2.2 and §2.5 (hashes definitive at
-allocation; IDs by reservation, which an attempt must not reserve), §3.4.1 (its last paragraph:
-general Level 0 tracks private storage; the restricted form reads none), §5.2–5.4 (processes and
-workers), §6.8.3 (capture manifests), §7 (boundary validation), §8.1–8.4 (cancellation points and
-masking), §9.3 (explicit observation), §13.1 and §14.1 (turn exclusion and turn authority), §27.1,
-§27.3–27.6 (helping, adaptive scheduling, admission resources), §29 and §29.1 (roots; deferred
-references and speculative state among them), §31 (diagnostics), §33.6 item 20 (stage 8's), §34.2
-(the reference executor has Level 0 disabled), §34.3's two stage-7 bullets (`F-34.3-191`,
-`F-34.3-192`), §34.4 ("speculative bookkeeping", "fallback progress"; "No conformance requirement
-promises that Level 0 improves performance"); Companion §2.2 (identity stable through Level 0
-recovery) and §5.6; ADR-001 to ADR-021 with their amendments; roadmap decisions D1–D39.
+Status: Proposed; its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
+record proposed or recommended, the stream defaults 13 to 16 standing ("Owner decisions" at the
+end). Written as the design round of milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's,
+ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M8 is specification stage 7, **restricted Level 0**
+(§34: "pure or otherwise readily validated computations and deferred references"), built **as a
+flagged experiment** (roadmap "After the first outcome", decision D3): a session switch, off by
+default, under which a send whose checked effect summary is pure or immutable-read (§30.1) with
+resolved operands may run on a helper worker, its result a deferred reference (§25) that the
+continuation observes later (§22.4), a failed speculation dropped and its send re-executed inline at
+its own position (§23.2, §23.7.3). Its gate is a **measured §34.4 win, or the flag stays off**, and
+nothing of it changes the reference language's behaviour with the flag off (the owner's standing
+rule). This record fixes the interfaces, layouts, protocols, tests, measurements and work streams so
+that M8's streams can build in parallel worktrees, and it decides every hand-over M7 left to M8
+(section J), none of which is Level 0. It completes ADR-006's "Level 0 staging", the last Proposed
+section of the accepted records, and leaves M9 (broader Level 0, stage 8) and M10 (extensions, stage
+9) open. Revised on 2026-10-29 after the independent review, whose eight findings the integrator
+accepted, and after its re-check's six minor items ("Review and revision" at the end). Date:
+2026-10-28, revised 2026-10-29 Spec: Part VI entirely — §21.1 (the reference language), §21.2–21.3
+(traces, the committed projection), §21.4 (the safety requirement: refinement; values, identity
+relationships, observed IDs and hashes, effects and control outcomes preserved), §21.5 (schedule
+freedom), §21.6 (the diagnostic qualification), §22.1 (an attempt belongs to one process and at most
+one transaction), §22.2 (publication events), §22.3–22.6 (the barriers), §23.6 (recovery), §23.7.3
+(the irrevocable prefix; pure re-execution permitted), §23.7.7 (the frontier's bookkeeping a
+mandatory resource), §24 (conditional views: stage 8's, not used), §25 entirely (deferred
+references), §26 (progress) —; §16.7.14 and §16.7.5–16.7.6 (the witness vocabulary; "a legal
+reference prefix"); §30 (effect categories, uncertainty, specialised interfaces, randomness), §28.1
+and §28.3 (reflection settles speculation first; code modification and its epoch), §2.2 and §2.5
+(hashes definitive at allocation; IDs by reservation, which an attempt must not reserve), §3.4.1
+(its last paragraph: general Level 0 tracks private storage; the restricted form reads none),
+§5.2–5.4 (processes and workers), §6.8.3 (capture manifests), §7 (boundary validation), §8.1–8.4
+(cancellation points and masking), §9.3 (explicit observation), §13.1 and §14.1 (turn exclusion and
+turn authority), §27.1, §27.3–27.6 (helping, adaptive scheduling, admission resources), §29 and
+§29.1 (roots; deferred references and speculative state among them), §31 (diagnostics), §33.6 item
+20 (stage 8's), §34.2 (the reference executor has Level 0 disabled), §34.3's two stage-7 bullets
+(`F-34.3-191`, `F-34.3-192`), §34.4 ("speculative bookkeeping", "fallback progress"; "No conformance
+requirement promises that Level 0 improves performance"); Companion §2.2 (identity stable through
+Level 0 recovery) and §5.6; ADR-001 to ADR-021 with their amendments; roadmap decisions D1–D39.
 
 ## Context
 
@@ -1776,3 +1775,36 @@ and a trace naming one process, or an explicit list (F.2, K.4); N5 the `Speculat
 `read_shared`, `write_shared`, the unit hooks and `write_owned` answer `Guard` themselves, since
 `read_binding` and `write_binding` reach the mode without `dispatch` (C.4); N6 H.1 names `Preempted`
 beside `Issued`, and L.7's `Heap::save` sentence says what it means.
+
+## Owner decisions (D40, 2026-10-29)
+
+The owner decided the twelve questions on 2026-10-29 (D40), after this record was merged as
+Proposed (main f5e4d39), every one as the record proposed or recommended; the stream defaults 13 to
+16 stand. The sections named read with these decisions; the integrator applies them to the slices'
+briefs.
+
+1. **The go/no-go rule and the flag's default** (G.5). *Decided*: as proposed — the flag is kept,
+   off by default, when the 4-way kernel of 100 µs bodies reaches 2× and the 8-way 3× on 15
+   workers, the idle cost is at most 2 % of the `Plain` loop, the thrash workload stays within 1.5×
+   and the flag-off rows and the three checks hold on the release machine.
+2. **`--reference --level0` as the deterministic test form** (A.2, F.4). *Decided*: accepted; the
+   flag-off reference executor stays the oracle (§34.2).
+3. **The release** (M.1, M.3). *Decided*: one release at M8's close through the extended gate —
+   0.2.0 if the flag is kept, 0.1.1 if not —, the 0.1.x cuts with it; no 0.1.1 before.
+4. **D38's row** (J rows 1 and 2). *Decided*: the check stays 5× on the release machine in the cold
+   shape and the owner's 8× stays the target by the number; the owner re-decides the check's shape
+   and value when A12.1's and P2.1's numbers are in.
+5. **The hand-overs' placement** (J). *Decided*: as tabled — all nine slices in M8, the scheduler
+   slices first, the census in round 2, the tool and runner slices beside Level 0.
+6. **The stream letter** (L.2). *Decided*: `WS-L`.
+7. **Tools in M8** (J rows 7 and 9). *Decided*: E9.1 and E9.2 as tabled.
+8. **The leftover-turn check** (J row 8). *Decided*: a report in the runner's summary, not a
+   failure, until a turn outliving a passing test has a meaning.
+9. **The summary's route** (B.1). *Decided*: runtime guards with the static candidacy summary
+   computed at the method cache; no compiler or image change.
+10. **Deferred references stack-only** (D.2). *Decided*: as proposed; heap slots M9's.
+11. **Borrowed read-only storage out** (B.2, F.5). *Decided*: as proposed; in under validation M9's.
+12. **Speculation inside transactions off** (C.9). *Decided*: as proposed; M9's.
+
+*Consequence*: slice M8.0 (L.3), then round 1 — WS-L1.1, WS-A12.1, WS-A12.2, WS-B8.1, WS-D8.1,
+WS-P2.1 and WS-H2.1 — as L.4 tables it. The design round's worktree was removed after the merge.

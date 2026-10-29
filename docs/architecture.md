@@ -1518,7 +1518,8 @@ views, the irrevocable prefix and fallback. The hooks that keep both possible ar
 ADR-006.
 
 M8's design round (2026-10-28) proposes the restricted form as a flagged experiment in
-[ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md) (Proposed): `--level0`, off by
+[ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md) (Proposed; its twelve
+questions decided by the owner on 2026-10-29, D40, every one as proposed): `--level0`, off by
 default; a candidate send's attempt as a scheduler entry run by a helper worker in a `Speculative`
 interpreter mode whose guards drop it at the first access outside immutable data and its own
 allocations; the deferred reference as a tagged word (`TAG_DEFERRED`, the slot and generation of

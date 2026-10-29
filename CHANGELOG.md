@@ -15,6 +15,15 @@ from 0.1.0 on.
   §34.4 measurement with a go/no-go rule; M7's hand-overs scheduled
   ([ADR-022](docs/adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)). Documentation only;
   nothing of the runtime changes before the owner decides its questions.
+- ADR-022's twelve questions decided by the owner on 2026-10-29 (roadmap decision D40), the record
+  staying Proposed and every question as it proposed: the go/no-go rule (the flag kept, off by
+  default, at 2× on the 4-way and 3× on the 8-way kernel of 100 µs bodies on 15 workers, the idle
+  cost within 2 %, the thrash workload within 1.5×, the flag-off rows holding); `--reference
+  --level0` as the deterministic test form; 0.2.0 if the flag is kept and 0.1.1 if not, no 0.1.1
+  before; D38's row's check 5× cold with the owner's 8× the target by the number; the hand-overs
+  as tabled; the stream letter `WS-L`; the leftover-turn check a report; runtime guards with a
+  static candidacy summary, stack-only deferred references, borrowed storage out, no speculation
+  inside transactions.
 
 ## [0.1.0] - 2026-10-28
 
