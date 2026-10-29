@@ -1555,6 +1555,11 @@ owner's question.
 **M.4 The repository stays private** (D37, question 7). The owner named the security contact on
 2026-10-29 while it stays private: `incident@hyper-go.com`, in `SECURITY.md` (D41).
 
+*Added 2026-10-29 (D45):* only the current series is supported, as the owner decided when slice
+H2.1's documents' plan asked ("support only the current series"). When M8 ends with 0.2.0,
+`SECURITY.md`'s "Supported versions" names 0.2.x alone and 0.1.x leaves support; if it ends with
+0.1.1 (D40, question 3), 0.1.x stays the current series. H2.2 writes the table at the cut.
+
 ### N. Primitives, checkpoints and diagnostics
 
 **N.1 Primitives** (new, in `mt-interp`'s kernel table, implemented beside `transactions.rs` in
