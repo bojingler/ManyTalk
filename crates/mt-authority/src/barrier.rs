@@ -169,6 +169,14 @@ pub enum AccessFault {
     /// `ReExecute` frame, and a primitive meets it through `resolve` and `resolve_object` and
     /// parks through its `Resend` frame. Never signalled, never cached.
     Turn,
+    /// A speculative attempt's guard (ADR-022 B.1, C.4; §30.1; slice M8.0): the barrier's form of
+    /// [`ModeFault::Guard`] — a guarded mode's access ([`AccessMode::GUARDED`]) to anything but a
+    /// completed value's or read-only identity object's read and the attempt's own allocations.
+    /// Never signalled and never cached: the helper that meets it ends the attempt as dropped,
+    /// discarding its chunks, and the continuation re-executes the send inline (C.7). Only a
+    /// guarded mode's dispatch answers it ([`dispatch_guarded`]), which no mode of slice M8.0 is;
+    /// WS-L1.1 builds the `Speculative` mode and its drop.
+    Guard,
 }
 
 /// The outcome of a barrier miss.
@@ -280,6 +288,13 @@ enum Admit {
 /// [`dispatch_miss`], which probes the third set, `cache_sh`, before the slow path. An owned
 /// access that hits pays nothing more than before. `mode` reaches only the miss path, which hands
 /// it the verdict it takes ([`AccessMode::record_verdict`]; ADR-020 D.3).
+///
+/// Before all of it the mode's [`AccessMode::GUARDED`] const (ADR-022 C.4; slice M8.0): a
+/// speculative attempt's access takes [`dispatch_guarded`] and never reaches the region-0 branch,
+/// the probe, the miss path or the caches. The test is a constant, which the compiler removes
+/// from the two unguarded instantiations — `Plain`'s and the attempt's —, so the release's
+/// dispatch is unchanged for them (measured on the `Plain` loop at M8.0 and at every merge of
+/// WS-L).
 #[inline]
 fn dispatch<M: AccessMode>(
     mode: &mut M,
@@ -289,6 +304,9 @@ fn dispatch<M: AccessMode>(
     op: Access,
     at: Option<At<'_>>,
 ) -> Result<Admit, Denied> {
+    if M::GUARDED {
+        return dispatch_guarded(tag, op);
+    }
     if tag == Tag::VALUE {
         stat!(count(pick(op, Counter::ValueRead, Counter::ValueWrite)));
         return match op {
@@ -313,6 +331,26 @@ fn dispatch<M: AccessMode>(
         return Ok(Admit::Owned);
     }
     dispatch_miss(mode, tables, ctx, tag, op, at)
+}
+
+/// The dispatch of a guarded mode (ADR-022 C.4, B.2; ADR-015 §1's plain-load row as amended;
+/// slice M8.0): a speculative attempt reads completed values and read-only identity objects (tag
+/// 1) plainly — a write of one is the `Immutable` fault it is everywhere — and answers
+/// [`AccessFault::Guard`] for every other tag: `Tag::RUNTIME`, region 0, every subdivision tag,
+/// the owner's own included. The one admission still to come is the attempt's own allocations,
+/// read and written in place by the range test over `Attempt.chunks`, which needs the mode to
+/// carry the attempt's ranges — WS-L1.1's, with the `Speculative` mode itself; until then no mode
+/// is guarded and nothing reaches here. Out of line: the guarded path is never a fast path.
+#[cold]
+#[inline(never)]
+fn dispatch_guarded(tag: Tag, op: Access) -> Result<Admit, Denied> {
+    if tag == Tag::VALUE {
+        return match op {
+            Access::Read => Ok(Admit::Owned),
+            Access::Write => Err(Denied::Fault(AccessFault::Immutable)),
+        };
+    }
+    Err(Denied::Fault(AccessFault::Guard))
 }
 
 /// The miss path of [`dispatch`] (ADR-019 J.3), out of line so that the owned fast path keeps
@@ -737,6 +775,9 @@ fn denied(fault: ModeFault) -> Denied {
         // A cell is no slot: the barrier never names one.
         ModeFault::Cell(_) => Denied::Fault(AccessFault::NoSuchSlot),
         ModeFault::Conflict(conflict) => Denied::Fault(AccessFault::Conflict(conflict)),
+        // ADR-022 C.4 (slice M8.0): a speculative attempt's guard, answered by the hooks of the
+        // `Speculative` mode WS-L1.1 builds; no mode of this slice answers it.
+        ModeFault::Guard => Denied::Fault(AccessFault::Guard),
     }
 }
 
@@ -2501,6 +2542,8 @@ mod tests {
     }
 
     impl AccessMode for SpyMode {
+        const GUARDED: bool = false;
+
         fn write_owned(
             &mut self,
             _: &SharedTables,
@@ -2810,6 +2853,8 @@ mod tests {
     }
 
     impl AccessMode for Recorder {
+        const GUARDED: bool = false;
+
         fn write_owned(
             &mut self,
             tables: &SharedTables,
@@ -3027,6 +3072,8 @@ mod tests {
     }
 
     impl AccessMode for Candidate {
+        const GUARDED: bool = false;
+
         fn write_owned(
             &mut self,
             tables: &SharedTables,

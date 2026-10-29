@@ -62,6 +62,8 @@ fn mode_fault(fault: mt_authority::ModeFault) -> AccessFault {
         mt_authority::ModeFault::Access(f) => f,
         mt_authority::ModeFault::Conflict(c) => AccessFault::Conflict(c),
         mt_authority::ModeFault::Cell(_) => AccessFault::NoSuchSlot,
+        // ADR-022 C.4 (slice M8.0): a speculative attempt's guard, answered by no mode yet.
+        mt_authority::ModeFault::Guard => AccessFault::Guard,
     }
 }
 

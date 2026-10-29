@@ -639,6 +639,10 @@ fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
 }
 
 impl AccessMode for AttemptAccess<'_> {
+    /// A transaction's attempt is not guarded (ADR-022 C.4): its accesses are TL2's, and the
+    /// barrier's dispatch is the release's for it.
+    const GUARDED: bool = false;
+
     fn write_owned(
         &mut self,
         tables: &SharedTables,

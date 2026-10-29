@@ -29,6 +29,15 @@
 //!   answer [`AccessFault::Turn`] — the candidate waits for its turn — instead of the verdict.
 //!   `Plain` answers `false`.
 //!
+//! - [`AccessMode::GUARDED`] (ADR-022 C.4; slice M8.0): whether the mode is a speculative
+//!   attempt's, a constant the barrier's dispatch tests before everything else — a guarded mode
+//!   admits tag-1 reads and the attempt's own chunks and answers [`ModeFault::Guard`] for every
+//!   other tag, reaching no probe and no slow path; `Plain` and the attempt's mode are not
+//!   guarded, and the compiler removes the branch from them. The `Speculative` mode WS-L1.1
+//!   builds is the one guarded mode; its `read_shared`, `write_shared`, the unit hooks and
+//!   `write_owned` answer `Guard` themselves, since `read_binding` and `write_binding` reach the
+//!   mode without the dispatch.
+//!
 //! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
 //!
 //! **`Plain`** (slice M5.0; WS-T2.2): its owned-write hook is empty, and every shared location
@@ -78,12 +87,35 @@ pub enum ModeFault {
     /// (`Interpreter::retry_attempt`, WS-T1.2): the shared primitives directly, the barrier as
     /// [`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into the retry.
     Conflict(Conflict),
+    /// A speculative attempt's guard (ADR-022 B.1, C.4; §30.1's "runtime guards"; slice M8.0
+    /// declares it): the access is outside what restricted Level 0 may touch — a read of a slot,
+    /// byte or word that is neither a completed value's or read-only identity object's (tag 1)
+    /// nor inside the attempt's own chunks, a store into any such object, a `var` binding or
+    /// shared cell reached through the mode's `read_shared` and `write_shared` hooks. Only the
+    /// `Speculative` mode answers it, through a guarded dispatch ([`AccessMode::GUARDED`]) and its
+    /// own hooks; never an application exception: the helper ends the attempt as dropped (cause
+    /// `Guard`), nothing of it observable, and the continuation re-executes the send inline at its
+    /// own position (C.7). Answered by nothing in slice M8.0 (no mode is guarded yet; WS-L1.1
+    /// builds the mode).
+    Guard,
 }
 
 /// An access mode (ADR-019 C.1, A.5); see the module documentation. Implemented by [`Plain`]
 /// here and by `mt_interp::transactions::AttemptAccess`, which wraps the running attempt's
 /// record, in the interpreter (WS-T1.1).
 pub trait AccessMode {
+    /// Whether the mode is a speculative attempt's (ADR-022 C.4; ADR-002 and ADR-015 §1 as
+    /// amended; slice M8.0): a constant the barrier's `dispatch` tests **first** — before the
+    /// region-0 branch and the cache probe —, so that a guarded mode admits a completed value's
+    /// or read-only identity object's read (tag 1) and, once WS-L1.1 hands the mode the attempt's
+    /// chunk ranges, the attempt's own allocations for reads and writes, and answers
+    /// [`ModeFault::Guard`] for every other tag — `Tag::RUNTIME`, region 0, every subdivision tag,
+    /// the owner's own included —, never reaching the probe, the slow path or the caches, which
+    /// stay empty. `false` for [`Plain`] and the attempt's mode, where the compiler removes the
+    /// branch (the `Plain` loop is measured at M8.0 and at every merge of WS-L); `true` for the
+    /// `Speculative` mode WS-L1.1 builds.
+    const GUARDED: bool;
+
     /// Owner-only storage at `location` is about to be written: the barrier admitted the write
     /// under the authority it was checked under, and stores after this hook answers `Ok` (C.2).
     /// `tables` lets an attempt's mode tell a runtime store into a shared location — a region-0
@@ -172,6 +204,10 @@ pub trait AccessMode {
 pub struct Plain;
 
 impl AccessMode for Plain {
+    /// Ordinary execution is never guarded (ADR-022 C.4): the barrier's dispatch is the
+    /// release's.
+    const GUARDED: bool = false;
+
     #[inline(always)]
     fn write_owned(
         &mut self,

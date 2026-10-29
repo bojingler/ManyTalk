@@ -28,8 +28,8 @@ use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS,
-    body_words, chunk_words_for, header_words,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
+    NESTED_CHUNK_WORDS, body_words, chunk_words_for, header_words,
 };
 use crate::{Heap, Roots};
 
@@ -621,6 +621,19 @@ impl Heap {
         self.open_label(worker, label, MEMBER_CHUNK_WORDS);
     }
 
+    /// Opens the label `id` of a Level 0 attempt on this worker (ADR-022 C.4; §22.1, §23.7.3; slice
+    /// M8.0, WS-L's one change in this crate, L.7): as [`Heap::begin_attempt`], but the label's
+    /// first chunk has [`LEVEL0_CHUNK_WORDS`] (256) words, doubling at every refill as every
+    /// label's does. A helper worker that claims a speculative attempt's shell attaches its label
+    /// here before it runs the shell in the `Speculative` mode, detaches it (`end_attempt`) at a
+    /// quantum's end, a hold and the attempt's end, and the continuation relabels its chunks into
+    /// committed state at acceptance (`commit_attempt(id, None)`) or discards them at a drop
+    /// (`discard_attempt`), never while the label is open on a worker (ADR-020 A.5). Called by
+    /// nothing in slice M8.0; WS-L1.1 calls it.
+    pub fn begin_level0_attempt(&mut self, worker: WorkerId, id: AttemptId) {
+        self.open_label(worker, id, LEVEL0_CHUNK_WORDS);
+    }
+
     /// Pushes `label`'s allocation frame, whose first chunk takes `first_chunk_words`, and
     /// records the label open on this worker (debug builds: open nowhere else, ADR-020 A.5).
     fn open_label(&mut self, worker: WorkerId, label: AttemptId, first_chunk_words: usize) {
@@ -1071,7 +1084,8 @@ mod tests {
     fn a_nested_label_opens_with_a_small_first_chunk_doubling() {
         // ADR-020 A.5: a closed child's label's first chunk has NESTED_CHUNK_WORDS (128) words
         // and each next one twice the last, up to the space's chunk size; a family member's own
-        // label's MEMBER_CHUNK_WORDS (32; ADR-021 E.4 d, slice WS-A11.2); an attempt's starts at
+        // label's MEMBER_CHUNK_WORDS (32; ADR-021 E.4 d, slice WS-A11.2); a Level 0 attempt's
+        // label's LEVEL0_CHUNK_WORDS (256; ADR-022 C.4, slice M8.0); an attempt's starts at
         // ATTEMPT_CHUNK_WORDS (1 024). The newest object lies in the chunk its allocation opened
         // when it opened one, collector stress or not, so the sizes are read from those chunks.
         let mut h = heap(1);
@@ -1080,6 +1094,7 @@ mod tests {
             match first {
                 NESTED_CHUNK_WORDS => h.begin_nested_attempt(W0, label),
                 MEMBER_CHUNK_WORDS => h.begin_member_attempt(W0, label),
+                LEVEL0_CHUNK_WORDS => h.begin_level0_attempt(W0, label),
                 _ => h.begin_attempt(W0, label),
             }
             let mut seen: Vec<(usize, usize)> = Vec::new();
@@ -1106,6 +1121,9 @@ mod tests {
         let member = sizes(&mut h, &mut roots, AttemptId(33), MEMBER_CHUNK_WORDS);
         assert_eq!(member[0], MEMBER_CHUNK_WORDS);
         assert_eq!(member[..4], [32, 64, 128, 256]);
+        let level0 = sizes(&mut h, &mut roots, AttemptId(34), LEVEL0_CHUNK_WORDS);
+        assert_eq!(level0[0], LEVEL0_CHUNK_WORDS);
+        assert_eq!(level0[..3], [256, 512, 1024]);
         let outer = sizes(&mut h, &mut roots, AttemptId(32), ATTEMPT_CHUNK_WORDS);
         assert_eq!(outer[0], ATTEMPT_CHUNK_WORDS);
         let cap = h.chunk_words();
