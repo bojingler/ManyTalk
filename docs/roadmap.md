@@ -1849,6 +1849,11 @@ candidacy summary, the stage-7 vocabulary with an empty plan and the statement's
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
 sessions in the browser.
 
+Round 1, WS-A12.2 (2026-10-29): the grant table's range index — range grants apart from a region's
+subtree grants, an object's range parts ordered by first slot, the admission's pairwise check a
+sweep over sorted ranges — brings `parks`' cost a member at 10 000 members within the 2 000 members'
+(TBD; ADR-022 "Implementation notes of slice A12.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

@@ -42,6 +42,14 @@ from 0.1.0 on.
 
 - `SECURITY.md` names the security contact, `incident@hyper-go.com` (the owner's decision D41,
   2026-10-29), instead of deferring it until the repository goes public.
+- An access to an object with lent ranges finds the grants over its own slots through an index —
+  every range part of the live grants by its object's identity hash, ordered by first slot, apart
+  from a region's subtree grants — instead of walking every grant of the object and of its region,
+  and a plan's admission checks its requests' overlaps by sorting their ranges instead of comparing
+  every pair (ADR-022 J row 4, slice WS-A12.2). A family whose members each hold one slot of one
+  Array now costs as much a member at 10 000 members as at 2 000 (`family_costs --only parks`: TBD).
+  Each holder's list of grants is reserved by the grants it takes and leaves with its last one,
+  where M4 reserved a plan's length for every holder and kept every list. Verdicts are unchanged.
 
 ## [0.1.0] - 2026-10-28
 

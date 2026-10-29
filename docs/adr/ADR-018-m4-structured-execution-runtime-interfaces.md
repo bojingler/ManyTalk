@@ -4602,3 +4602,22 @@ the drivers'); no driver function changed — `request_drivers`, `requeue_driver
 the drivers' arms stay WS-A12's (L.7) —; `Scheduler::is_driver` is true for a helper's id too, since
 both lie beyond the pid space, so an executor that dispatches on the id tests `is_helper` first
 (WS-L1.1); the deadlock report treats a live helper entry as progress, as it treats a live driver.
+
+## Amendment (ADR-022 J row 4: the range index and the plan's pairwise check, 2026-10-29)
+
+ADR-022's hand-over 4 amends B.2 and B.3 step 1; built by slice WS-A12.2 (ADR-022 "Implementation
+notes of slice A12.2"; ADR-002's amendment "the grant tree's range index"). **B.2:** the range
+grants per target identity hash are a sorted index instead of a list per hash — one tree per hash
+ordered by first slot, a node per range part of every live grant, each confirmed by the target its
+grant holds —, and a region's list keeps only the grants with a part that is not a range, so B.4
+step 4's per-object decision finds the grants over the slots it touches in O(log n). **B.3 step
+1:** `validate_grants` checks the plan's pairwise restrictions (§4.16.3) for the whole plan at once
+and answers the request M4's loop over every earlier request refused: a plan of at most 16 requests
+pair by pair as before, a larger one by sorting its ranges by object and first slot and sweeping
+each object (the earliest overlapping earlier request found in min-heaps by request), the pairs
+with a part that is not a range compared by the overlap rule as before; a request's compatibility
+with the live grants reads its region's list and the index over its ranges. Validation, the
+refusals and their order are unchanged; step 2 (`reserve_grants`) also secures the index's nodes
+and the sweep's room, so the acceptance's re-validation and installation allocate nothing, and each
+holder's list is reserved by the grants it takes — M4 reserved the plan's length for every holder,
+the square of a family's size —, a holder's list leaving the table with its last grant.

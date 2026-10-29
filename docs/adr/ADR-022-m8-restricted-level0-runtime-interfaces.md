@@ -2069,3 +2069,137 @@ the flag-off record and fail under `--level0` until slice WS-D8.1 makes them hol
 L1.1's suite under the flag counts those two apart until D8.1 merges. `statement.rs`'s former Level
 0 and replay test is now two tests, `level0_is_one_session_flag_off_by_default` and
 `replay_and_record_have_no_option`, which D8.1's statement rows name.
+
+## Implementation notes of slice A12.2 (WS-A12, round 1)
+
+Slice WS-A12.2 (J row 4, L.4, L.9's row A12.2; ADR-021's notes of slice P1.2, "Named for M8"),
+2026-10-29, on main 9e0b819 (slice M8.0), brought to main 366a70a (D42's documents) before its first
+commit and merged with main TBD before its final verification. It indexes the grant table so that
+an access finds the grants over its own slots without walking the rest; nothing outside
+`mt-authority` changes. What landed, in `crates/mt-authority/src/grants.rs` (the grant table), its
+new module `grants/range_index.rs` and the call sites in `fresh.rs`:
+
+- **The range index** (`grants::range_index::RangeIndex`). One treap per identity hash of a range's
+  target, keyed by `(first slot, lease, part)` — `part` the range's ordinal among its grant's range
+  parts, in `for_each_range`'s order —, each node's priority a hash of its key (splitmix64's
+  finaliser: a tree's shape depends on its keys alone, so every run builds the same trees) and each
+  node keeping its subtree's greatest end, which makes it an interval tree. The live ranges of one
+  object overlap where read-only grants do and where a sub-lease lies inside the lease it is
+  delegated from (§4.15.2), so a query cannot stop at the neighbours of its first slot as A11.1's
+  registration index does (an object's valid registrations are disjoint): it prunes every subtree
+  that ends at or before its slots or begins at or after their end. `visit_overlapping(hash, a, b,
+  f)` and `visit_from(hash, lo, f)` (the named slots, from `NAMED_SLOTS` on) visit in key order
+  until the visitor breaks, O(log n + m); a zero-length part is indexed — it counts for its
+  subdivision, B.4 step 4 — and never reported. The nodes of every tree live in one arena, a freed
+  node chained through its `left` link: `reserve_tree(hash)` and `reserve(parts)` at step 2 make
+  `insert` at the acceptance allocation-free, and `remove` at a return never allocates. A node
+  names its grant by lease and part and holds no oop — the grant table confirms its target against
+  the grant's coverage (`part_targets`) —, so the index is no root, adds nothing to a collection's
+  root count and needs no tracing.
+- **The grant table** (`GrantTable`). `by_region` keeps only the grants with a part that is not a
+  range (`Coverage::only_ranges`: a range, or a non-empty union of ranges only, is in no list),
+  read through `subtrees_of`; every range part of every live grant, a listed union's included, is
+  in the index; `ranged` counts per region its grants of ranges only, which `region_has_grants`
+  reads and which tells the rare paths below whether to look for them. The queries are
+  `visit_ranges_over(probe, f)` — `range_overlaps`' rule, a positive part meeting the slots or, for
+  an access to the named slots, any part over them —, `any_range_over`, `find_range_over` and
+  `names_object`; `ranges_of` and `of_region` are gone.
+- **The barrier's slow path.** `decide`'s two walks over the object's range grants — the sub-leases
+  that suspend the context's range lease, the ranges that suspend the access — are index queries; a
+  refusal's classification runs `decide` twice more over the same queries, and `local_exclusion`
+  reads the region's list, then the index over the slots touched. `subtree_verdict` and
+  `shared_region_verdict` read the region's list, to which a grant of ranges only never mattered:
+  it covers no subdivision.
+- **Structural operations and diagnostics.** `storage_lent_by` reads the region's list over the
+  subdivision and the index over the object, a `LentBy` accumulator feeding `Lent`'s verdict;
+  `footprint_is_lent` and `footprint_lent_by` (an unregistration, a temporary footprint's release)
+  read the region's list and, while the region has grants of ranges only, every grant for them;
+  `grants_of_region` (`regionGrants`) lists the region's list, then the grants of ranges only by
+  lease.
+- **The admission** (B.3 step 1; ADR-018's amendment). `validate_grants` decides the plan's
+  pairwise check once, `first_plan_overlap`: a plan of at most `PAIRWISE_DIRECT` (16) requests pair
+  by pair as before, a larger one by `first_overlap_swept`, which sorts the plan's ranges of
+  positive length by object and first slot and sweeps each object — a range meets exactly the
+  ranges entered before it that end past its first slot, and the earliest of them by request, of
+  every one for an exclusive range and of the exclusive ones for a read-only one, is kept in
+  min-heaps whose passed tops leave for good —, the pairs with a part that is not a range compared
+  by `coverages_overlap` as before. Its answer is the request M4's loop refused, the least `i` that
+  clashes with an earlier `j` where they overlap, checked where the loop checked it (after `i`'s
+  issuer and footprint, before its live grants). A request's compatibility with the live grants
+  reads its region's list by the overlap rule, the index over its ranges and, for a request with a
+  part that is not a range while the region has grants of ranges only, those by the rule
+  (`visit_overlapping_live`). `install_grants` validates again in the table's scratch, which
+  `reserve_grants` secures with the index's trees and nodes, so the acceptance allocates nothing.
+- **The holders' lists** (departure 4). M4 reserved the plan's length in every holder's list
+  (`reserve_grants`, and `reserve_entries` for allocation leases) and kept every holder's list for
+  the session: a family of k members holding one grant each reserved k² entries — the address
+  space of 800 MB at 10 000 members — and left k lists behind. `reserve_holders` reserves each
+  holder's list by the grants it takes, the plan's pids sorted in the scratch's room so that the
+  acceptance's top-up allocates nothing, and `remove_grant` drops a holder's list with its last
+  grant (a deallocation: the return still allocates nothing).
+- **`fresh.rs`'s call sites.** The two checks of a whole-region grant read the region's list,
+  `completes_in_own_fresh_storage` asks `names_object` and `check_temporaries` the index once per
+  span; `coverage_names` and `for_each_range_of` are gone.
+- **Tests.** `range_index`'s four: the trees against a walk over a model through 4 000 random
+  inserts and removals over colliding hashes and overlapping, nested, zero-length and named ranges;
+  a visit stopping where its visitor breaks; insertion after reservation and removal under the
+  allocation guard; `parks`' shape at 10 000 parts in logarithmic depth. `grants`' five: the sweep
+  against M4's loop over 600 random plans of 17 to 64 requests (ranges of two objects of one hash
+  and of a third, zero-length ranges, unions, subtrees, read-only and exclusive; both answers
+  drawn); a large plan refused where the loop refuses it; a family of 2 000 transaction-local unit
+  ranges over a shared region's Array, accepted and returned under the allocation guard, a member's
+  own slot admitted, its neighbours' `OwnershipError` decided by their positions, an external
+  execution coordinating, an unlent slot open, each holder's list reserved by its one grant and gone
+  with it; a union of a subtree and a range listed and indexed; two objects of one identity hash
+  keeping their grants apart.
+
+**The numbers.** TBD
+
+**Departures**, each decided conservatively:
+
+1. **A module of its own**, `grants/range_index.rs` beside `grants/access_queues.rs`: the tree and
+   its tests are self-contained, and `grants.rs` keeps the rules.
+2. **Treaps with a subtree's greatest end, not A11.1's `BTreeMap`**: the live ranges of one object
+   may overlap, so the neighbours of a first slot do not suffice, and a `BTreeMap` allocates its
+   nodes at insertion, where the acceptance must not allocate after step 2 (B.3; the tests install
+   under the allocation guard).
+3. **The index is keyed by identity hash across regions**, as M4's lists per hash were, not per
+   region as A11.1's registration index is: every caller knows the target's hash, and the target
+   confirms the region, since every range of a live grant lies in its grant's region
+   (`footprint_valid_for`).
+4. **The holders' lists** are beyond J row 4's words: their reservation was the admission's growth
+   with the family in memory — k² entries — and part of what the brief asks a registration and a
+   return to cost; reserved exactly and dropped at the last return.
+5. **A grant of ranges only is in no region's list**, so the paths that need every grant of a
+   region walk every grant for them, while the region has any (`ranged`): a request with a part
+   that is not a range (a subtree lent beside lent ranges), an unregistration and a temporary
+   footprint's release (`footprint_is_lent`, `footprint_lent_by`) and the diagnostics
+   (`grants_of_region`, whose order is now the region's list, then the grants of ranges only by
+   lease; no test pins the order). The access path never walks.
+6. **Which grant a coordination or a family's refusal names** when several exclude an access: the
+   first of the region's list, else the first in the index's order (the lowest first slot), where M4
+   named the first of the region's list in installation order up to removals. Each is a grant that
+   excludes the access: a waiter re-validates at the return (§4.16.6), and a family refusal's
+   decider is one of the excluding positions, whose verdict holds while any of them is live (D.3).
+7. **`PAIRWISE_DIRECT`, 16**: a plan of at most 16 requests keeps the pairwise loop, which costs
+   less than the sweep's sorting there and leaves every small plan's path as it was.
+8. **Found, not changed**: the acceptance clones a union's coverage into its grant
+   (`install_grants`, WS-A6's), which allocates, so a plan lending a union has never been
+   allocation-free at its acceptance; no test installed one under the guard (this slice's union
+   test installs outside it). And a family of k subregion grants in one region still walks its k
+   grants per access through the region's list, its admission comparing subtree requests in pairs:
+   J row 4 names range grants; an index of subtree grants by root subdivision (an access walking its
+   subdivision's ancestors) would serve such families.
+
+**For A12.3** (the census and the reissue, `tables.rs`): the range index holds no tag and no oop,
+so the census needs nothing from it; the grants' coverages name subdivisions (`Subtree`, `Fresh`,
+`Range { sub }`) that live while the grant does — a region a grant names never retires, and a
+subdivision with live range grants counts them —, so no reissued tag is named by a live grant.
+`Subdivision.range_grants` counts the range parts installed over the subdivision, zero-length ones
+included, through `subdivision_entry` (which promotes a batched record) at the acceptance and the
+return, so a reissued tag's fresh record starts at 0. The registration index in `tables.rs`
+(A11.1's `ranges`) is untouched. `tx_grants`' alias tests on a reissued tag meet the grant table as
+before: a range grant is confirmed by its target's identity, a verdict by tag reads the tag's
+subdivision record.
+
+**Verification.** TBD
