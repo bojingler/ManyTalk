@@ -47,6 +47,16 @@ from 0.1.0 on.
   committed projection — beside the closed children's; `docs/conformance.md`'s reference mode
   naming `--reference --level0` the deterministic test form, never the oracle (D40, question 2);
   and the documents' plan for round 2 and the release in ADR-022's notes.
+- Slice WS-B8.1 (ADR-022 J row 3, B.4): a literal `under:` plan is built once. The plan argument
+  of an `under:` form written as a literal array of Symbols — `[ … ] futureUnder: #(total)`, the
+  shortcut of `[ … ] futureUnder: (CapturePlan snapshotting: #(total))` — compiles in both
+  compilers to a capture-plan literal, the completed `CapturePlan` value the standard form answers,
+  which the façades take as it is: no plan is built when the operation runs
+  (`[ 7 ] futureUnder: #()` 2.50 µs against 13.50 with `childCreate` at 1.50, eight names 3.75 µs
+  against 199, a structured fork under `#()` 4.8 µs against 29.7). No
+  bytecode, image-format or runtime-layout change; the bootstrap fixpoint compares the two
+  compilers' plans field by field. `manytalk inspect` prints the census of restricted Level 0's
+  static candidacy summary, `speculable methods: N of M (by their bytecode, ADR-022 B.3)`.
 
 ### Changed
 

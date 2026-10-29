@@ -1570,7 +1570,9 @@ method-cache entry, may speculate, its operands are resolved and admissible (imm
 read-only objects, classes, any receiver of a method that never reads its slots, blocks capturing
 only immutable bindings), the process is outside a transaction and unmasked, the predictor agrees
 and a slot of the process's attempt table is free; otherwise the send runs inline, as without the
-flag. `manytalk inspect` counts the speculable methods (B.4; slice WS-B8.1, *in progress*).
+flag. `manytalk inspect` counts the speculable methods (B.4; slice WS-B8.1): `speculable methods:
+N of M (by their bytecode, ADR-022 B.3)`, the summary over every method of the image read back
+from the heap — 5410 of 6338 on the kernel image.
 
 **The speculative attempt** (C.2–C.4; slice WS-L1.1, *in progress*; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's
