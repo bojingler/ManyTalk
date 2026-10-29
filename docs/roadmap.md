@@ -1877,7 +1877,8 @@ WS-W2.1 to WS-W2.3 in round 2 after WS-A12.3, gating only P2.3's baseline and th
 Round 1, WS-A12.2 (2026-10-29): the grant table's range index — range grants apart from a region's
 subtree grants, an object's range parts ordered by first slot, the admission's pairwise check a
 sweep over sorted ranges — brings `parks`' cost a member at 10 000 members within the 2 000 members'
-(TBD; ADR-022 "Implementation notes of slice A12.2").
+(a park 1.3 µs against 1.0 on one worker, where the base's grows from 16.5 to 81.3; ADR-022
+"Implementation notes of slice A12.2").
 
 ### After the first outcome
 

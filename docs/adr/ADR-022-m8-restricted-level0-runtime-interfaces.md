@@ -2717,7 +2717,33 @@ new module `grants/range_index.rs` and the call sites in `fresh.rs`:
   with it; a union of a subtree and a range listed and indexed; two objects of one identity hash
   keeping their grants apart.
 
-**The numbers.** TBD
+**The numbers** (the machine the benches report as an Apple M4 Max with 16 cores and 128 GB,
+macOS 27.2 26B123, `rustc 1.99.1`; release builds of exports of 9e0b819 and of main 698a839 and of
+the slice's tree merged with 698a839, each over the image it built from its own corpus — 698a839
+changed no runtime crate since 9e0b819, only `manytalk`'s runner and the corpus, 560 classes and
+6 560 methods against 547 and 6 325, so it is the slice's base runtime over the slice's own corpus
+—; the measuring lock held from 23:19 on 2026-10-29 to 00:14, its first quiet reading at 23:36, and
+TBD; every run after a quiet reading, total CPU below 5 % in `top`'s second sample, and repeated
+while the bench's own readings before or after it reached 5 % — 21 of `parks`' tries and 9 of
+`contexts`' were, and are left out —; medians of 5). **`parks`**, `family_costs --runs 1 --only
+parks --parks-members 2000,10000`, the three builds alternating run by run, each cell 9e0b819,
+698a839 and the slice, µs a member (the doit's clock counts milliseconds, half a microsecond a
+member at 2 000 and a tenth at 10 000):
+
+| members | workers | a park | the predecessor's slot denied, window 0 | the successor's slot denied, window 0 |
+|---:|---:|---|---|---|
+| 2 000 | 1 | 16.5, 16.0, **1.0** | 20.5, 20.0, **9.5** | 32.0, 31.0, **10.5** |
+| 2 000 | 15 | 19.0, 15.5, **6.0** | 28.0, 27.0, **17.5** | 39.0, 37.5, **18.5** |
+| 10 000 | 1 | 81.3, 81.3, **1.3** | 58.3, 57.3, **9.9** | 113.6, 112.8, **10.9** |
+| 10 000 | 15 | 97.5, 91.4, **5.7** | 68.9, 68.1, **17.6** | 123.0, 122.2, **18.7** |
+
+J row 4's rule holds on the slice's tree: a member at 10 000 costs what it costs at 2 000 — a park
+1.3 against 1.0 µs on one worker and 5.7 against 6.0 on fifteen, the denials 9.9 against 9.5, 10.9
+against 10.5, 17.6 against 17.5 and 18.7 against 18.5, within the clock's half microsecond at
+2 000 —, where on both bases a park grows about five times from 2 000 to 10 000 members (16.5 to
+81.3 µs on one worker, 19.0 to 97.5 on fifteen) and the denials three to four times. The whole
+operation of 10 000 members on one worker, the predecessor's slot under window 16, takes 107 ms
+against 1 391 on 9e0b819 and 1 379 on 698a839; of 2 000, 21 ms against 73 and 71.
 
 **Departures**, each decided conservatively:
 
@@ -2766,4 +2792,15 @@ return, so a reissued tag's fresh record starts at 0. The registration index in 
 before: a range grant is confirmed by its target's identity, a verdict by tag reads the tag's
 subdivision record.
 
-**Verification.** TBD
+**Verification** (on the slice's tree merged with main 698a839; every run after the machine's
+restart of 2026-10-29 22:13, the earlier runs, stopped with the spend limit, repeated):
+`scripts/check.sh` green; the SUnit suite under each executor 1659 tests, 1572 passing and 87
+skipped, main 698a839's counts and every test's outcome equal to its own — the slice adds no SUnit
+test; its tests are `mt-authority`'s nine above —; the fault-injection build's 1659 under each
+executor, 1616 passing, the 43 skipped D8.1's Level 0 skeletons ("needs WS-L1.1 (ADR-022 L)" and
+its kin); `Conformance-Borrowing`, `Conformance-Allocation`, `Conformance-TransactionLocal` and
+`Conformance-ClosedChildren`, 103 tests, over parallel seeds 1..100 and under
+`MANYTALK_GC_STRESS=7` with each executor; the interleaving packages of the stage-6 gate, 152 tests,
+over reference seeds 1..100, test for test as on 698a839; `tx_grants` (18), `tx_families` (8),
+`lease_rows` (1) and `tx_stress` (26) in release, `tx_grants` and `tx_families` also under
+`MANYTALK_GC_STRESS=7`. TBD
