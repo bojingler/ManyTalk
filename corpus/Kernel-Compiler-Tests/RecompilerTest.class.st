@@ -8,7 +8,9 @@ answers nil for equal methods and the first difference in B.4's order otherwise;
 belongs to compares nothing. Slice WS-B6.3 adds the parallel compile of B.5: the class-side forms'
 fixtures of Kernel-Tests reach the fixpoint through one parallelCollect: (the generated
 initializeDeclaredBindings included), the callbacks answer values in input order, and the whole
-corpus is walked package by package in load order. The whole corpus's report itself is
+corpus is walked package by package in load order. Slice WS-B8.1 adds the capture-plan literals of
+ADR-022 J row 3: compared field by field, a plan of the same names in another order is reported as
+a literal difference. The whole corpus's report itself is
 crates/manytalk/tests/fixpoint.rs's ignored test and the release gate's step 2 (ADR-021 J.1): a
 minute serially is too long for a test of the suite."
 Class {
@@ -85,6 +87,23 @@ RecompilerTest >> testPlantedLiteralsBlocksAndErrorsAreReported [
 	lines := self linesOf: (self plant: 'x ^ ' for: #x) reportText.
 	self assert: lines first equals: 'CodeGeneratorFixture>>x: compile error: image compiled, recompiled 1:5: expression expected, found end of input'.
 	self assert: lines last equals: 'fixpoint: 1 methods, 0 blocks, 1 differences'
+]
+
+{ #category : #tests }
+RecompilerTest >> testPlantedPlanLiteralsAreReported [
+	"ADR-022 J row 3 (slice WS-B8.1): a capture-plan literal is compared field by field — the
+	fixture's own sources reach the fixpoint with theirs, the same names in another order are
+	another literal, reported with both plans printed, and the standard form, a send, is other
+	code."
+	| var recompiler lines |
+	#(#plans:with: #pairPlan) do: [ :selector |
+		recompiler := self plant: (CodeGeneratorFixture >> selector) sourceCode for: selector.
+		self assert: recompiler differences = 0 description: recompiler reportText ].
+	lines := self linesOf: (self plant: 'pairPlan | var total var count | total := 1. count := 2. ^ [ total + count ] futureUnder: #(count total)' for: #pairPlan) reportText.
+	self assert: lines first equals: 'CodeGeneratorFixture>>pairPlan: literal 3: image CapturePlan(#total #count), recompiled CapturePlan(#count #total)'.
+	self assert: lines last equals: 'fixpoint: 1 methods, 1 blocks, 1 differences'.
+	recompiler := self plant: 'pairPlan | var total var count | total := 1. count := 2. ^ [ total + count ] futureUnder: (CapturePlan snapshotting: #(total count))' for: #pairPlan.
+	self assert: recompiler differences equals: 1
 ]
 
 { #category : #tests }

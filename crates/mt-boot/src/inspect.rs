@@ -7,7 +7,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use mt_bytecode::layout::method;
+use mt_bytecode::layout::{block, method};
+use mt_bytecode::{
+    CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory, Literal, PrimitiveDecl,
+    SourceSpan, summary,
+};
 use mt_core::layout::{
     actor_table_entry, class_object, global_binding, globals_table, method_dictionary,
     special_objects, symbol_table, well_known_classes,
@@ -604,6 +608,97 @@ impl<'h> ImageView<'h> {
             .sum()
     }
 
+    /// ADR-022 B.4's census (slice WS-B8.1): `(speculable, methods)` — how many of the methods of
+    /// every class and metaclass of the class table restricted Level 0's static candidacy summary
+    /// lets speculate by their bytecode (`mt_bytecode::summary::candidacy`, B.3: no managed store,
+    /// no `thisContext`, an admitted primitive or none), and how many it read. The summary is
+    /// computed here as the runtime computes it, over the method's bytecodes and its blocks', and
+    /// stored nowhere.
+    pub fn speculable_census(&self) -> (usize, usize) {
+        let (mut speculable, mut methods) = (0, 0);
+        for class in self.class_table() {
+            for (_, method) in self.methods(class) {
+                methods += 1;
+                if self
+                    .summary_model(method)
+                    .is_some_and(|model| summary::candidacy(&model).may_speculate())
+                {
+                    speculable += 1;
+                }
+            }
+        }
+        (speculable, methods)
+    }
+
+    /// What [`summary::candidacy`] reads of an installed method, as an `mt_bytecode` model: its
+    /// bytecodes, its primitive's name and effect, and its blocks — the `CompiledBlock` literals,
+    /// nested ones included — with their bytecodes; every other part empty, which the summary does
+    /// not read. `None` for an object that is not compiled code.
+    fn summary_model(&self, method: Oop) -> Option<CompiledMethod> {
+        let bytecodes = self.bytecodes(method)?.to_vec();
+        let primitive = self
+            .slot(method, method::PRIMITIVE)
+            .filter(|p| *p != self.nil())
+            .map(|declaration| PrimitiveDecl {
+                name: self
+                    .slot(declaration, 0)
+                    .and_then(|n| self.text(n))
+                    .unwrap_or_default(),
+                module: None,
+                effect: self
+                    .slot(declaration, 2)
+                    .and_then(|e| self.text(e))
+                    .and_then(|e| EffectCategory::from_symbol(&e))
+                    .unwrap_or(EffectCategory::Unclassified),
+                error_variable: None,
+            });
+        Some(CompiledMethod {
+            selector: String::new(),
+            class_name: String::new(),
+            num_args: 0,
+            num_temps: 0,
+            max_stack: 0,
+            temps: Vec::new(),
+            literals: self.summary_blocks(method, method::LITERALS_START),
+            bytecodes,
+            primitive,
+            pragmas: Vec::new(),
+            source_span: SourceSpan::default(),
+        })
+    }
+
+    /// The `CompiledBlock` literals of a method's or block's literal frame (from slot `start`) as
+    /// [`Literal::Block`]s with their bytecodes and their own blocks, for [`Self::summary_model`].
+    fn summary_blocks(&self, code: Oop, start: usize) -> Vec<Literal> {
+        let block_class = self.well_known(well_known_classes::COMPILED_BLOCK);
+        self.slots(code)
+            .into_iter()
+            .skip(start)
+            .filter(|literal| {
+                literal.is_reference()
+                    && *literal != self.nil()
+                    && self.class_of(*literal) == Some(block_class)
+            })
+            .map(|literal| {
+                Literal::Block(Box::new(CompiledBlock {
+                    num_args: 0,
+                    num_temps: 0,
+                    max_stack: 0,
+                    temps: Vec::new(),
+                    literals: self.summary_blocks(literal, block::LITERALS_START),
+                    bytecodes: self
+                        .bytecodes(literal)
+                        .map(<[u8]>::to_vec)
+                        .unwrap_or_default(),
+                    manifest: CaptureManifest::default(),
+                    contains_lexical_nlr: false,
+                    home_depth: 1,
+                    source_span: SourceSpan::default(),
+                }))
+            })
+            .collect()
+    }
+
     /// Number of objects in the heap (a walk over every chunk).
     pub fn object_count(&self) -> usize {
         let mut count = 0;
@@ -856,6 +951,11 @@ pub struct ImageReport {
     /// The package records `Smalltalk packages` carries (ADR-021 C.1): name, temporaries policy
     /// and class-variables policy, in load order.
     pub packages: Vec<(String, String, String)>,
+    /// ADR-022 B.4's census (slice WS-B8.1; [`ImageView::speculable_census`]): the methods
+    /// restricted Level 0's static candidacy summary lets speculate by their bytecode.
+    pub speculable_methods: usize,
+    /// The methods the census read: every method of every class and metaclass.
+    pub census_methods: usize,
 }
 
 impl fmt::Display for ImageReport {
@@ -1013,6 +1113,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         .collect();
     let globals = view.global_names();
     let (byte_values, ascii_byte_values) = view.byte_value_counts();
+    let (speculable_methods, census_methods) = view.speculable_census();
     Ok(ImageReport {
         file_bytes: bytes.len(),
         class_records: heap.classes().len(),
@@ -1047,6 +1148,8 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         has_smalltalk: view.special(special_objects::SMALLTALK) != view.nil(),
         primitive_names: view.primitive_names().into_iter().collect(),
         packages: view.packages(),
+        speculable_methods,
+        census_methods,
         header,
     })
 }

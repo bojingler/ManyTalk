@@ -1355,7 +1355,12 @@ plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafe
 from M4 `fork:under:` and the parallel collection operations). The argument is a `CapturePlan`
 composed with `,` from snapshot names, `BorrowRequest`s and `AllocationRequest`s, or built with a
 cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand, resolved against
-the compiler's capture manifest at compile time. A plan is inert, validated whole before
+the compiler's capture manifest at compile time. Since slice WS-B8.1 (ADR-022 J row 3) both
+compilers compile such a literal in the `under:` position to a capture-plan literal
+(`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no bytecode, verifier or image
+format change): the completed plan its standard form `CapturePlan snapshotting: #(…)` answers,
+built once by the lowering and taken by the façades as it is, so no plan is built at the
+establishment. A plan is inert, validated whole before
 acceptance, determines the ledger reservation, and is never read from a scope or a process.
 In M2 a plan carries snapshot names only: futures, tasks, generators and safe callables reject
 borrow and allocation requests with `InvalidCapture` before acceptance (§4.21.2), and the

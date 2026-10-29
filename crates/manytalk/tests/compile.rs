@@ -2,8 +2,9 @@
 //! source compiled in its class's scope through `mt_boot::compile_method_into_image` — the path
 //! behind `Compiler compile:in:classified:` — equals the method `manytalk build` installed, slot
 //! by slot: header, bytecodes, temps, pragmas, source, category, the literal frame with its
-//! binding objects, classes and read-only literal arrays, and every nested `CompiledBlock` with
-//! its capture manifest. Then the façade itself through `manytalk run --eval`: the method is
+//! binding objects, classes, read-only literal arrays and capture-plan literals (ADR-022 J row 3:
+//! the live lowering builds the boot's plan value, its hash included), and every nested
+//! `CompiledBlock` with its capture manifest. Then the façade itself through `manytalk run --eval`: the method is
 //! answered uninstalled, a compile error is `CompilationError`, and the send is refused inside
 //! a transaction. Runs under `MANYTALK_GC_STRESS=N` too: the in-process leg sets the heap's
 //! stress period from the environment, the CLI leg's binary reads it itself; the image is built
@@ -82,7 +83,8 @@ fn expect(image: &Path, expression: &str, printed: &str) {
 /// The installed methods the round trip recompiles: `(class, class side, selector)` — an
 /// identity class, a value class with a cascade, a class-side method over a class variable, a
 /// block with a non-local return and blocks as arguments, a primitive declaration, a pragma,
-/// and the façade itself.
+/// the façade itself, and the capture-plan literals of ADR-022 J row 3 (slice WS-B8.1): an empty
+/// plan, and plans of names in the method and in its blocks.
 const METHODS: &[(&str, bool, &str)] = &[
     ("OrderedCollection", false, "addLast:"),
     ("SystemChange", false, "printOn:"),
@@ -91,6 +93,9 @@ const METHODS: &[(&str, bool, &str)] = &[
     ("Behavior", false, "basicNew"),
     ("ValueEqualityTest", false, "testIdenticalFieldsUnequal"),
     ("Compiler", true, "compile:in:classified:"),
+    ("Generator", true, "on:"),
+    ("CodeGeneratorFixture", false, "plans:with:"),
+    ("CapturePlanTest", false, "testALiteralPlanIsBuiltOnce"),
 ];
 
 /// The oops a test holds across the lowering's allocations: the moving collector updates them.
@@ -220,6 +225,21 @@ impl Shape<'_, '_> {
                     .map(|slot| self.describe(slot, depth + 1))
                     .collect();
                 format!("{class_name}[{tag:?}]({})", items.join(", "))
+            }
+            // A capture-plan literal (ADR-022 J row 3; slice WS-B8.1): a value the lowering
+            // builds, structurally, with its completion and the hash completion gave it.
+            "CapturePlan" if format == Format::Pointers => {
+                let items: Vec<String> = view
+                    .slots(oop)
+                    .into_iter()
+                    .map(|slot| self.describe(slot, depth + 1))
+                    .collect();
+                format!(
+                    "CapturePlan[{tag:?}, completed {}, hash {:#x}]({})",
+                    view.heap().header0(oop).completed(),
+                    view.heap().ident_hash(oop),
+                    items.join(", ")
+                )
             }
             // A class, a metaclass, a binding object or any other object of the image: the
             // same object on both sides, or a difference.

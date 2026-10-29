@@ -43,7 +43,9 @@ MethodCompilerTest >> assert: aMethod isSlotForSlot: anInstalledMethod [
 		| theirs |
 		theirs := anInstalledMethod literals at: index.
 		(mine isSymbol or: [ bindings includes: index ]) ifTrue: [ self assert: mine == theirs ].
-		(mine isKindOf: CompiledBlock) ifTrue: [ self assert: mine disassembly equals: theirs disassembly ] ]
+		(mine isKindOf: CompiledBlock) ifTrue: [ self assert: mine disassembly equals: theirs disassembly ].
+		"A capture-plan literal (ADR-022 J row 3): the same plan, field by field."
+		(mine isKindOf: CapturePlan) ifTrue: [ self assert: (Recompiler new plan: theirs equals: mine) ] ]
 ]
 
 { #category : #tests }
@@ -68,11 +70,18 @@ MethodCompilerTest >> testCompilesAMethodWithoutInstallingIt [
 { #category : #tests }
 MethodCompilerTest >> testAssembledMethodsEqualTheInstalledOnes [
 	"Blocks with manifests, class variables, a class side reading its instance variable behind
-	the sixteen runtime slots, literals of every kind, a primitive with an error variable."
-	#(#search: #registry #literals #adder: #counter #bindingInLoop #primitiveAt: #bindingCaptured) do: [ :selector |
+	the sixteen runtime slots, literals of every kind, a primitive with an error variable, and the
+	capture-plan literals of ADR-022 J row 3 (slice WS-B8.1), which the assembly and the Rust path
+	(Compiler primCompile:in:classified:) build as the boot built them."
+	#(#search: #registry #literals #adder: #counter #bindingInLoop #primitiveAt: #bindingCaptured #plans:with: #pairPlan) do: [ :selector |
 		| installed |
 		installed := CodeGeneratorFixture >> selector.
 		self assert: (MethodCompiler compile: installed sourceCode in: CodeGeneratorFixture classified: installed category) isSlotForSlot: installed ].
+	#(#plans:with: #pairPlan) do: [ :selector |
+		| installed |
+		installed := CodeGeneratorFixture >> selector.
+		self assert: (installed literals anySatisfy: [ :each | each isKindOf: CapturePlan ]).
+		self assert: (Compiler primCompile: installed sourceCode in: CodeGeneratorFixture classified: installed category) isSlotForSlot: installed ].
 	self
 		assert: (MethodCompiler compile: (CodeGeneratorFixture class >> #count) sourceCode in: CodeGeneratorFixture class classified: (CodeGeneratorFixture class >> #count) category)
 		isSlotForSlot: CodeGeneratorFixture class >> #count
