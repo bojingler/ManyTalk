@@ -1866,6 +1866,13 @@ evaluator actor running the evaluations and holding the inspector's objects —,
 living a minute and while its evaluation runs, a newer tab taking the session over, the workspace
 busy with a busy cursor during an evaluation, which the Processes view cancels, and the workspace's
 text and the browser's selection kept (ADR-022 "Implementation notes of slice E9.0").
+ADR-023 (Proposed, 2026-10-29, revised after its independent review), written in a design round
+during round 1 by the owner's decision D44, designs weak references in two steps: W1, the corpus
+concept — `WeakArray`, `WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary`, their
+contract final while every entry is still held strongly —, opening round 2 as slice WS-W1.1; and
+W2, the runtime that makes it weak — the collector's weak policy at runtime layout version 10,
+ephemerons, the weak symbol table and the reclamation of unreachable idle actors —, as slices
+WS-W2.1 to WS-W2.3 in round 2 after WS-A12.3, gating only P2.3's baseline and the release gate.
 
 ### After the first outcome
 

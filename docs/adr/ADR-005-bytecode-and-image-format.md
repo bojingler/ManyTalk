@@ -558,6 +558,17 @@ reader already classifies as `OopKind::Deferred`, is no layout change, and `Atte
 saturating at 15, `may_speculate()` — over the method's bytecode and its blocks', called by nothing;
 `manytalk --version` still prints `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)`.
 
+## Note (ADR-023, Proposed, 2026-10-29): `#ephemeron`, layout 10 and the symbol table
+
+ADR-023 (weak references in M8, by the owner's decision D44) proposes to supersede this record's
+note of M1b that "`#ephemeron` has no heap format and is rejected until a non-moving space
+exists": its slice WS-W2.2 gives ephemerons FORMAT kind 5, cleared by a fixpoint that runs inside
+the copy (ADR-023 D.1). Its slice WS-W2.1 moves the runtime layout version to 10, because its weak
+policy changes what kind 4 means in an image while the loader compares only the image format
+version, `verify` alone the layout (ADR-023 D.2; its question 3); image format 1 and bytecode 2
+stay. Its slice WS-W2.3 treats the symbol table's array as weak on allocations and compacts it in
+the collection round, the array keeping its pointer format in the image (ADR-023 D.3).
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural
