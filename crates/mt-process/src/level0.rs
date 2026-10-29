@@ -181,16 +181,17 @@ impl Level0Ref {
 
 /// The rewind point of the issuing frame and the predictor's record (ADR-022 C.2, C.7, H.2),
 /// written by the owner at the issue and read by it at a drop's rewind: the frame, its `pc` at
-/// the send, the operand height below the send's receiver, the frame's temporaries at the send
-/// (a binding the prefix assigned is unassigned again), the method sent and the issue's
+/// the send, the operand height below the send's receiver, the frame's temporaries and the
+/// operands pending under the receiver at the send (a binding the prefix assigned is unassigned
+/// again, an operand it consumed is back), the method sent and the issue's
 /// nanosecond stamp. The temporaries' vector keeps its capacity across the slot's reuse
 /// (`Vec`, not C.2's `SmallVec`: ADR-007 keeps the workspace on the standard library; a push past
 /// the capacity is the spill C.2 names).
 ///
 /// Slice WS-L1.1 adds what the owner needs beside C.2's fields: the send's receiver and
 /// arguments ([`operands`](Self::operands)), which the rewind pushes back so that the send
-/// executes inline from its beginning (C.7: the operand stack is cut to the height below the
-/// receiver, and the operands moved into the shell are gone from it); the attempt's id and code
+/// executes inline from its beginning (C.7: the frame's region is rebuilt from the snapshot, and
+/// the operands moved into the shell are gone from it); the attempt's id and code
 /// epoch (the relabel or the discard, the validation at acceptance, C.5); the index of the
 /// method's record in the issuing worker's predictor (H.2); and the owner's own facts
 /// about the attempt — whether it abandoned it (a later slot of a rewind, a cancellation, C.7,

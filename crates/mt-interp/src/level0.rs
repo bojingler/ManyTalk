@@ -32,7 +32,8 @@
 //!   send is not the one a rewind left its frame at (H.3); a slot of the table is free.
 //!   Otherwise the send runs inline, exactly as without the flag.
 //! - **The issue** (C.3; H10 step 1): the slot's rewind point (the frame, the send's `pc`, the
-//!   operand height below the receiver, the frame's temporaries, the receiver and arguments),
+//!   operand height below the receiver, the frame's temporaries and the operands pending under
+//!   the receiver, the receiver and arguments),
 //!   the shell prepared (`ProcessKind::Shell`, the owner's `Process` object, an authority
 //!   context with the owner's home and no principal of its own, a `Level0` attempt record with
 //!   a fresh id and the code epoch, a `Level0Boundary` frame and the method activated above it
@@ -49,9 +50,9 @@
 //!   the executor helping an unclaimed attempt or parking the owner under C.5's protocol
 //!   (`Executor::level0_wait`).
 //! - **The rewind** (`Interpreter::level0_rewind`, C.7): every later live slot dropped and
-//!   freed, the frames above the issuing one dropped without their cleanups, the operand stack
-//!   cut to the recorded height and the send's receiver and arguments pushed back, the
-//!   temporaries restored, `pc` at the send, which then executes inline once (H.3).
+//!   freed, the frames above the issuing one dropped without their cleanups, the frame's region
+//!   rebuilt from its base — the temporaries and the pending operands from the snapshot, then the
+//!   send's receiver and arguments —, `pc` at the send, which then executes inline once (H.3).
 //! - **Cancellation and termination** (`Interpreter::level0_cancel`, `Interpreter::level0_end`,
 //!   C.8): every live slot dropped (`#level0Dropped` each), the frame rewound to the earliest
 //!   live send (`#level0Rewound`), the cancellation delivered from there; a terminating process

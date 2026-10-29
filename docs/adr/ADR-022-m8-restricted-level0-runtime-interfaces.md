@@ -2374,8 +2374,9 @@ commits between were documents only). What landed, crate by crate, with the exac
   `#level0Accepted`, the result substituted in the issuing frame's stack region and temporaries and
   in the later slots' snapshots, the slot `Resolved` until its frame returns); `Dropped` (and a
   stale `Done`) rewinds (`level0_rewind`, `level0_restore`: later slots abandoned, the frames above
-  dropped without their cleanups, the stack cut to the recorded height and the operands pushed back,
-  the temporaries restored, `pc` at the send, marked inline); an unfinished one parks the observing
+  dropped without their cleanups, the frame's region rebuilt from its base — the temporaries and
+  the operands pending under the receiver from the snapshot, then the send's receiver and
+  arguments —, `pc` at the send, marked inline); an unfinished one parks the observing
   instruction (`level0_park` under a `ReExecute` frame, `level0_park_send` under a `Resend` frame
   for a barrier primitive) and the executor helps or parks the owner on `#level0`. C.8:
   `level0_cancel` before a cancellation's delivery (the `unwind` hook), `level0_end` when a process
@@ -2472,6 +2473,13 @@ this one, the compare-and-swap making either safe.
    count an attempt once at most.
 10. N.2's checkpoints are arrived at only while watched (`level0_watched`), so that an unscripted
     run's trace and seeded draws do not move by them (F.2); holds at them pass until L1.2.
+11. The rewind restores the operands pending under the send, not only the temporaries, where C.7
+    cuts the operand stack to the height below the receiver: after the issue the continuation may
+    consume a pending operand without observing a deferred reference — a cascade's last part takes
+    the receiver its earlier parts duplicated —, and the cut alone left the replay one operand
+    short (the suite under the flag found it: `ByteWriterTest`, `Sha1Test`; the regression test
+    `a_rewind_restores_the_operands_pending_under_the_send`). `Level0Issue.temps` is the frame's
+    region from its base to the send's receiver.
 
 **What the next slices need.** WS-L1.2: `withoutLevelZeroDo:` turns candidacy off at
 `Interpreter::level0_consider`'s head (a counter on the process); a hold at a Level 0 checkpoint is
@@ -2486,4 +2494,7 @@ WS-E9.2: a process's live attempts are `Process.level0`'s `Level0Table::live()`,
 on helpers are the claimed helper entries, and a shell runs under its owner's pid. WS-P2.2: the
 stream defaults are `LEVEL0_SLOTS` (8), `LEVEL0_CHUNK_WORDS` (256), `LEVEL0_FLOOR_NS` (30 µs),
 `LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
-`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2), all in `mt_interp::level0` but the first two.
+`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2), all in `mt_interp::level0` but the first two;
+and a frame issues at most eight attempts in its lifetime — an accepted slot stays `Resolved` until
+its frame returns (D.4, D.5) —, so a workload's candidate sends belong in a method of their own,
+as G.1's kernel has them, and a loop in one frame speculates eight times and then runs inline.
