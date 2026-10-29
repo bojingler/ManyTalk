@@ -696,8 +696,8 @@ other), and the send re-executes inline. Every row's third column is one of thre
   guarded barrier does not cover — process state behind an *immutable read* row, authority-table
   state, shared cells, reflective frames, re-entering rows: `basicResize`,
   `behaviorMethodDictionary`, `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
-  `contextTempAtPut`, `escapeSchemaFor`,
-  `exportProjectionFor`, `footprintIsValid`, `footprintUnion`, `globalBinding`, `handlerMarker`,
+  `contextTempAtPut`, `escapeSchemaFor`, `exportProjectionFor`, `footprintIsValid`,
+  `footprintUnion`, `globalBinding`, `handlerMarker`,
   `methodDisassemble`, `methodPragmas`, `objectId` (an explicit deny, §2.5), `processName`,
   `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
   `safeCallableCaptureNames`, `safeCallableCreate`, `safeCallableNumArgs`, `shallowCopy`,

@@ -2399,10 +2399,11 @@ commits between were documents only). What landed, crate by crate, with the exac
   passed (L1.2's).
 - **Tests.** `mt-interp`'s unit tests (the counters, the predictor's back-off and ways, the barrier
   rows and the guard causes, the third column against the categories); `mt-interp/tests/level0.rs`
-  (nine tests over the kernel image booted as `manytalk build` boots it, each doit run with the
+  (ten tests over the kernel image booted as `manytalk build` boots it, each doit run with the
   flag and without, the answers equal: issue, help and acceptance, a guard's drop and rewind, a
-  signal's, every resolution point, a full table, the flag off, a seed's replay, collections at
-  every allocation with attempts live, the contract's third column);
+  rewind that restores the operands pending under the send, a signal's drop, every resolution
+  point, a full table, the flag off, a seed's replay, collections at every allocation with
+  attempts live, the contract's third column);
   `manytalk/tests/level0.rs` (a doit under `--level0` under both executors, its answer the
   flag-off one; without the flag every count 0); `mt-conformance/tests/level0_rows.rs` (K.3's
   harness: the deferred oop through a collection, the shells traced by their owner and a running
