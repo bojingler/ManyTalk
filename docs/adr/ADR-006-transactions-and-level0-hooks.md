@@ -412,7 +412,7 @@ the section sketches it. A send whose checked effect summary is pure or immutabl
 resolved operands, runs on a helper worker as a speculative attempt; its result is a deferred
 reference carried only on the issuing frame's operand stack and temporaries; the continuation
 observes it at the first use or barrier, where an accepted attempt's chunks join the committed
-state and a dropped one is re-executed inline — rewound to the send when it had signalled —; the
+state and a dropped one is rewound to the send and re-executed inline there; the
 summary is checked by runtime guards in the helper's mode, a static candidacy summary computed from
 the bytecode deciding only what is worth trying; and all of it is kept only with a measured §34.4
 win (ADR-022 G.5), the reference executor without the flag staying the oracle (§34.2). It spends

@@ -8,7 +8,8 @@ from 0.1.0 on.
 
 ### Added
 
-- ADR-022 (Proposed, 2026-10-28), the design of milestone M8: restricted Level 0 (stage 7) as a
+- ADR-022 (Proposed, 2026-10-28; revised 2026-10-29 after its independent review), the design of
+  milestone M8: restricted Level 0 (stage 7) as a
   flagged experiment — `--level0`, off by default; speculative pure prefetch on helper workers with
   deferred references; the barriers; the differential oracle against the reference executor; the
   §34.4 measurement with a go/no-go rule; M7's hand-overs scheduled

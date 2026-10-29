@@ -1824,8 +1824,8 @@ Progress (2026-10-28): started with a design round. ADR-022 (Proposed; its open 
 owner's, defaults applying until decided) fixes the flag and the statement's change (its section A),
 the summary as runtime guards in the helper's mode with a static candidacy summary computed at the
 method cache (B), the attempt as a scheduler entry run by a helper in a `Speculative` mode over a
-reused `Attempt` record, accepted at observation after an epoch check and otherwise re-executed
-inline — rewound to the send when it had signalled (C) —, the deferred reference on the issuing
+reused `Attempt` record, accepted at observation after an epoch check and otherwise rewound to the
+send and re-executed inline there (C), the deferred reference on the issuing
 frame's stack and temporaries only (D), the barriers as resolve-first operations enforced in a
 `Level0` continuation mode (E), the differential oracle as program-level digests against
 `--reference` without the flag, with a deterministic form under `--reference --level0` for the two

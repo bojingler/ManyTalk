@@ -1524,9 +1524,11 @@ interpreter mode whose guards drop it at the first access outside immutable data
 allocations; the deferred reference as a tagged word (`TAG_DEFERRED`, the slot and generation of
 the process's attempt table) living only on the issuing frame's operand stack and temporaries; the
 continuation in a `Level0` mode whose observations and barriers resolve the live attempts in issue
-order, accepting after an epoch check or re-executing inline; the reference executor without the
-flag as the differential oracle; the flag kept only with a measured §34.4 win (ADR-022 G.5). The
-`Plain` and `InAttempt` paths of sections 4 and 5 are untouched by it.
+order, accepting after an epoch check or rewinding to the send and re-executing inline there; the
+reference executor without the flag as the differential oracle; the flag kept only with a measured
+§34.4 win (ADR-022 G.5). The `Plain` and `InAttempt` paths of sections 4 and 5 are untouched by it
+but for one `const` test in the barrier's dispatch that the compiler removes from them (revised
+2026-10-29 after the review).
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
