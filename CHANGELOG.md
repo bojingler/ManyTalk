@@ -37,6 +37,12 @@ from 0.1.0 on.
 - `docs/history.md`, the owner's background and technical overview of the project, which the
   README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
   allow-list loses its one entry.
+- ADR-023 (Proposed, 2026-10-29), the design of weak references for M8 by the owner's decision
+  D44 ([ADR-023](docs/adr/ADR-023-weak-references.md)): W1, the corpus concept — `WeakArray`,
+  `WeakIdentitySet`, `Ephemeron`, `WeakIdentityKeyDictionary` — with its contracts final while
+  every entry is still held strongly; W2, the runtime that makes it weak — the collector's weak
+  policy, ephemerons at runtime layout version 10, the weak symbol table, the reclamation of
+  unreachable idle actors. Documentation only.
 
 ### Changed
 

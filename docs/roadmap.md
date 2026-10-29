@@ -1849,7 +1849,13 @@ attempt table and the helper entry's functions called by nothing, the deferred o
 candidacy summary, the stage-7 vocabulary with an empty plan and the statement's split lists
 (ADR-022 "Implementation notes (M8.0)"). Merged on 2026-10-29 (9e0b819); round 1 launched the same
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
-sessions in the browser.
+sessions in the browser. ADR-023 (Proposed, 2026-10-29), written in a design round during round 1
+by the owner's decision D44, designs weak references in two steps: W1, the corpus concept —
+`WeakArray`, `WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary`, their contracts final
+while every entry is still held strongly —, opening round 2 as slice WS-W1.1; and W2, the runtime
+that makes it weak — the collector's weak policy, ephemerons at runtime layout version 10, the
+weak symbol table and the reclamation of unreachable idle actors —, as slices WS-W2.1 and WS-W2.2
+in round 2, before the release gate.
 
 ### After the first outcome
 

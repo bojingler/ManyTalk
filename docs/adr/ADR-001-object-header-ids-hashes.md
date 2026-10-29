@@ -334,3 +334,15 @@ reads that only `mt-interp`'s `Level0` mode produces one, through that construct
 before WS-L1.1 —, and the heap's debug assertions, the image loader's `ImageError::Corrupt` and
 completion's `CompletionError::DeferredReference` are unchanged. `objectId`'s deny is
 `mt_interp::L0Class::of_entry`'s, not a recategorisation (N.1).
+
+## Note (ADR-023, Proposed, 2026-10-29): ephemerons and the weak policy
+
+ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W2.1, a
+sixth format kind, `ephemeron` — FORMAT kind 5: the first body word the key, the rest the value
+part, which the collector traces only once the key is reached from elsewhere; never a value's,
+never reference-free —, at runtime layout version 10 (its question 3), and a weak policy the
+collector applies by the weak object's own H1 tag: a runtime-protected weak object clears every
+dead referent; a private one clears dead identity referents and keeps values, which have no
+allocation lifetime (§1.2); and one in region 0 or a shared region, or in a region that is lent or
+whose owning domain is inside a transaction at the stop, holds strongly (ADR-023 B.2, D.1). No
+header bit: H0's bits 6–7 stay reserved.
