@@ -398,7 +398,8 @@ traced root as `KnownSelectors` does, or treats absence as it does today.
   cleared in the same collection. Nothing else observes it: the actor's regions keep its id and
   deny every other principal as before (the amendment's domain rule), and only the diagnostics
   `RuntimeDiagnostics actors` and `actorCounts` count the change. Two idle actors that hold only
-  each other's references go together.
+  each other's references go together; two actors deadlocked in a request cycle are busy, not
+  idle, and stay, as `SECURITY.md`'s known limits say today.
 - A spawn that finds the actor table full (`Ledger::reserve_actor`) collects once and tries again
   before it signals `ResourceExhausted`, so unreachable idle actors never count against
   `--ledger-actors`.
@@ -583,7 +584,10 @@ non-creating lookups, the actor table
 `reserve_actor`'s collection and retry, with the executor's small part in `mt-interp`),
 `ActorReference`'s class comment, `RuntimeDiagnostics weakReferences`' last two fields, F.2's tests,
 the notes in ADR-005 (the symbol table) and ADR-017 (D17's wait ended), and the rows for
-`docs/architecture.md` and `docs/development.md` (the runner's close and its reason). It verifies
+`docs/architecture.md`, `docs/development.md` (the runner's close and its reason) and
+`SECURITY.md`'s known limits ("an actor spawned from the workspace and never closed stays …":
+an idle one is now reclaimed, a request cycle's actors still stay), which WS-H2.2 writes after the
+slice's report (ADR-022's notes of slice H2.1). It verifies
 `ActorReclamationTest`, `RuntimeTablesTest` and the actor suites under `MANYTALK_GC_STRESS`; the
 stage-3 soak selection over 200 parallel seeds at the default `--ledger-actors`, with the runner's
 close and once without it (as data); `manytalk inspect` of a fresh image (its actors and Symbols)
