@@ -2164,6 +2164,17 @@ each row's last clause says what changes instead (A.4). ⟨…⟩ marks what a s
 | `corpus/README.md`, `corpus/PRIMITIVES.md` | The slices write their rows: L1.1 the `Speculative` column of every primitive row, L1.2 `level0WithoutDo`'s façade with its placeholder mark removed, D8.1 `Conformance-LevelZero`'s line; H2.2 checks every package of `corpus/` against `corpus/README.md`'s table | L1.1, L1.2, D8.1 | — | `crates/mt-syntax/tests/corpus_syntax.rs` (the primitives' cross-check) |
 | `docs/programming-model/README.md` | Unchanged: example 20 (`E-33.6-20`, nontransactional Level 0 suffix recovery) stays stage 8's, M9's | — | — | — |
 
+**Weak references** (the owner's decision D44, from main ccc8cf1, merged here): ADR-023 designs them
+in a design round during round 1 and proposes the slices — W1, the corpus concept with its contracts
+final; W2, the runtime that makes every part of it weak (ephemerons, the symbol table, the
+reclamation of unreachable idle actors) —, their rounds the integrator's. The rows above gain their
+facts once ADR-023 names the slices, and H2.2 writes them only after their reports: the stream table
+their streams' rows; the glossary *weak reference* and *ephemeron*; the architecture a paragraph
+beside the collector's; `SECURITY.md`'s known limit on an actor spawned from the workspace and never
+closed ("reclaiming those needs weak references"), rewritten or kept as W2 leaves it; the README's
+M8 row and the CHANGELOG's *Added* their clause; `docs/getting-started.md` the concept, if the
+corpus's protocol gives a user one to call.
+
 **The README's M8 row, merge by merge** (the integrator's; one clause per merge, in the voice of the
 rows above it). Round 1: L1.1 — restricted Level 0 built behind the flag, candidate sends run as
 speculative attempts on helper workers, deferred references resolved at observation, every drop
@@ -2237,25 +2248,26 @@ numbers, the release.
 8. **Beyond section 7**, three statements of the architecture that M8 made inexact are corrected
    (H0's bits 6–7, the tag `110`, the sequential fold), and "Reference mode"'s first sentence says
    that `--reference` runs Level 0 off unless `--level0` is given.
-9. **WS-E9.0 and the Workers column**, which the owner's decisions D42 and D43 added to round 1 and
-   to WS-E9.2 after this slice began (main 366a70a and e21c516, both merged here), are in the stream
-   table's E row and in the plan: by L.4 as amended, `docs/web-tools.md`'s protocol and process
-   model and `SECURITY.md`'s paragraph on the session id are E9.0's to write, which the H row and
-   the plan's rows say.
+9. **WS-E9.0, the Workers column and weak references**, which the owner's decisions D42 to D44 added
+   to round 1, to WS-E9.2 and to M8 after this slice began (main 366a70a, e21c516 and ccc8cf1, all
+   merged here), are in the plan, the first two in the stream table's E row too: by L.4 as amended,
+   `docs/web-tools.md`'s protocol and process model and `SECURITY.md`'s paragraph on the session id
+   are E9.0's to write, which the H row and the plan's rows say; weak references wait for ADR-023's
+   slices (the paragraph after the table).
 
 **A question for the owner, raised and not decided:** whether 0.1.x keeps its support beside 0.2.x
 after the cut (`SECURITY.md`'s "Supported versions"); the default is the table's rule, the current
 series only.
 
-**Verification** (on 9e0b819, with main merged twice, 366a70a and e21c516, the owner's decisions D42
-and D43 in documents only): every line this slice added to a Markdown file is at most 100 characters
-by Python's `len()` outside tables and fenced code, no continuation line begins a block and no line
-begins with `>>` (a scratch check over the diff against 9e0b819), and every row of the tables
-touched keeps its column count; every claim checked against this record and against the code on
-9e0b819 — `cli.rs`'s help texts and `parse_verify`, `test.rs`'s results file (no flag recorded),
-`RuntimeDiagnostics`' comments, M8.0's notes for what is built —; `scripts/check.sh` green on the
-tree with 366a70a merged (about 15 minutes beside the other slices' builds) and again on the final
-tree with e21c516 merged.
+**Verification** (on 9e0b819, with main merged three times, 366a70a, e21c516 and ccc8cf1, the
+owner's decisions D42 to D44 in documents only): every line this slice added to a Markdown file is
+at most 100 characters by Python's `len()` outside tables and fenced code, no continuation line
+begins a block and no line begins with `>>` (a scratch check over the diff against 9e0b819), and
+every row of the tables touched keeps its column count; every claim checked against this record and
+against the code on 9e0b819 — `cli.rs`'s help texts and `parse_verify`, `test.rs`'s results file (no
+flag recorded), `RuntimeDiagnostics`' comments, M8.0's notes for what is built —; `scripts/check.sh`
+green on the tree with 366a70a merged (about 15 minutes beside the other slices' builds), again with
+e21c516 merged, and on the final tree with ccc8cf1 merged.
 
 **For WS-H2.2, the round-1 slices and the integrator:**
 
