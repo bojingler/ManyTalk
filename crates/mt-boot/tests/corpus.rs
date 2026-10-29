@@ -145,6 +145,83 @@ fn repository_corpus_plans_and_builds() {
         }
     }
     assert_eq!(methods, plan.summary.methods);
+    // ADR-022 B.4's census (slice WS-B8.1): read from the image's methods, it counts what the
+    // compiler's models count (the summary is a function of the bytecodes, B.3).
+    let speculable = plan
+        .methods
+        .iter()
+        .filter(|m| mt_bytecode::summary::candidacy(&m.method).may_speculate())
+        .count();
+    println!(
+        "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+        inspected.speculable_methods, inspected.census_methods
+    );
+    assert_eq!(inspected.census_methods, plan.summary.methods);
+    assert_eq!(inspected.speculable_methods, speculable);
+    assert!(speculable > 0 && speculable < plan.summary.methods);
+    // ADR-022 J row 3 (slice WS-B8.1): every capture-plan literal of a method's frame is the
+    // completed CapturePlan value its standard form `CapturePlan snapshotting: #(…)` answers —
+    // the names, one empty Array for the empty facets, the sorted key, no request key.
+    let plan_class = view.class_named("CapturePlan").unwrap();
+    let mut plans = 0;
+    for planned in &plan.methods {
+        for (i, literal) in planned.method.literals.iter().enumerate() {
+            let mt_bytecode::Literal::CapturePlan(names) = literal else {
+                continue;
+            };
+            let label = format!("{} >> {}", planned.class_name, planned.selector);
+            let class = view.class_named(&planned.class_name).unwrap();
+            let owner = if planned.class_side {
+                view.class_of(class).unwrap()
+            } else {
+                class
+            };
+            let installed = view.method_at(owner, &planned.selector).unwrap();
+            let value = view.slot(installed, method::LITERALS_START + i).unwrap();
+            assert_eq!(view.class_of(value), Some(plan_class), "{label}");
+            assert_eq!(loaded.heap.tag(value), Tag::VALUE, "{label}");
+            assert!(loaded.heap.header0(value).completed(), "{label}");
+            let fields = view.slots(value);
+            assert_eq!(fields.len(), 5, "{label}");
+            let texts = |array| -> Vec<String> {
+                view.slots(array)
+                    .into_iter()
+                    .map(|name| view.text(name).unwrap())
+                    .collect()
+            };
+            assert_eq!(&texts(fields[0]), names, "{label}");
+            assert!(view.slots(fields[1]).is_empty(), "{label}");
+            assert_eq!(fields[1], fields[2], "{label}: one empty facet Array");
+            if names.is_empty() {
+                assert_eq!(fields[0], fields[1], "{label}: the empty plan's one Array");
+            }
+            for array in &fields[..3] {
+                assert_eq!(loaded.heap.tag(*array), Tag::VALUE, "{label}");
+            }
+            let mut sorted = names.clone();
+            sorted.sort();
+            assert_eq!(view.text(fields[3]), Some(sorted.join(" ")), "{label}");
+            assert_eq!(fields[4], view.nil(), "{label}");
+            plans += 1;
+        }
+    }
+    assert_eq!(report.stats.capture_plans, {
+        let mut all = 0;
+        fn count(literals: &[mt_bytecode::Literal], all: &mut usize) {
+            for literal in literals {
+                match literal {
+                    mt_bytecode::Literal::CapturePlan(_) => *all += 1,
+                    mt_bytecode::Literal::Block(block) => count(&block.literals, all),
+                    _ => {}
+                }
+            }
+        }
+        for planned in &plan.methods {
+            count(&planned.method.literals, &mut all);
+        }
+        all
+    });
+    assert!(plans > 0, "the corpus has literal under: plans");
     assert_eq!(view.symbols().len(), inspected.symbols);
     assert!(
         view.symbols()

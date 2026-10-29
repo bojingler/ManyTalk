@@ -6,7 +6,10 @@ side), numArgs (the arguments occupy temporary slots 0..numArgs - 1), numTemps (
 arguments included: temps size), maxStack (the operand stack's deepest point), temps (TempDecls,
 one per slot, a read-only Array), literals (the literal frame, a read-only Array of values —
 Integers, Floats, Characters, Strings, Symbols, ByteArrays, true, false, nil, read-only literal
-Arrays —, BindingReferences for globals and class variables, and nested BlockModels), bytecodes (a
+Arrays, and since slice WS-B8.1 the CapturePlans of literal under: plans (ADR-022 J row 3:
+mt_bytecode's Literal::CapturePlan, CapturePlan snapshotting: of the literal's Symbols built when
+the method is compiled) —, BindingReferences for globals and class variables, and nested
+BlockModels), bytecodes (a
 ByteArray of bytecode version 2), primitive (a PrimitiveModel or nil: a header field, not an
 instruction), pragmas (PragmaModels, a read-only Array) and sourceStart/sourceEnd (my range in the
 source I was compiled from, a Rust Span).
@@ -199,8 +202,9 @@ MethodModel class >> printLiteral: anObject on: aStream [
 	"A literal as the disassembler prints it (the Display of mt_bytecode::model::Literal):
 	'strings' with doubled quotes, #symbols quoted unless plain, $characters (Character space,
 	Character tab, Character cr, Character lf and Character value: n for the others that are not
-	printable), #( ... ) and #[ ... ] literal arrays, nil, true, false, <block> for a nested
-	BlockModel, and a BindingReference's own form; numbers print their value."
+	printable), #( ... ) and #[ ... ] literal arrays, CapturePlan(#a #b) for a capture-plan
+	literal, nil, true, false, <block> for a nested BlockModel, and a BindingReference's own form;
+	numbers print their value."
 	anObject isNil ifTrue: [ ^ aStream nextPutAll: 'nil' ].
 	anObject == true ifTrue: [ ^ aStream nextPutAll: 'true' ].
 	anObject == false ifTrue: [ ^ aStream nextPutAll: 'false' ].
@@ -217,6 +221,12 @@ MethodModel class >> printLiteral: anObject on: aStream [
 	anObject isArray ifTrue: [
 		aStream nextPutAll: '#('.
 		anObject do: [ :each | self printLiteral: each on: aStream ] separatedBy: [ aStream space ].
+		^ aStream nextPut: $) ].
+	(anObject isKindOf: CapturePlan) ifTrue: [
+		"A capture-plan literal (ADR-022 J row 3) as CapturePlan >> printOn: prints the value, its
+		names as the disassembler prints Symbols."
+		aStream nextPutAll: 'CapturePlan('.
+		anObject snapshotting do: [ :each | self printSymbol: each on: aStream ] separatedBy: [ aStream space ].
 		^ aStream nextPut: $) ].
 	anObject printOn: aStream
 ]

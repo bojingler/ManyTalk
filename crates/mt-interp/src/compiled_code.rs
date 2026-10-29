@@ -10,10 +10,13 @@
 //!   numeric literal's text is its value (`255`, never `16rFF`), and a literal frame entry is a
 //!   binding when a `pushGlobal`, `storeGlobal` or `popStoreGlobal` names its index — the
 //!   compiler emits no unreferenced literal — resolved to `Literal::Global` through the globals
-//!   table and to `Literal::ClassVariable` through the declaring class's `CLASS_VARIABLES`.
+//!   table and to `Literal::ClassVariable` through the declaring class's `CLASS_VARIABLES`; a
+//!   `CapturePlan` value is a capture-plan literal (`Literal::CapturePlan`, ADR-022 J row 3; slice
+//!   WS-B8.1), its snapshot names read back, its request facets required empty.
 //! - **Model → `mt_bytecode`** ([`method_from_model`]): a `MethodModel` value — selector, class
-//!   name, header counts, `TempDecl`s, the literal frame with `BindingReference`s and nested
-//!   `BlockModel`s, the bytecodes, the `PrimitiveModel` and `PragmaModel`s, the source span — as
+//!   name, header counts, `TempDecl`s, the literal frame with `BindingReference`s, nested
+//!   `BlockModel`s and the `CapturePlan`s of literal plans (ADR-022 J row 3), the bytecodes, the
+//!   `PrimitiveModel` and `PragmaModel`s, the source span — as
 //!   the [`CompiledMethod`] the Rust compiler would have produced, for `compiledMethodAssemble`,
 //!   which verifies it with `mt_bytecode::verify_method` and lowers it through the host. The
 //!   model and everything it holds are values (completed, `Tag::VALUE`) or immediates: the walk
@@ -556,10 +559,48 @@ fn literal_from_heap(
             .collect::<Converted<Vec<Literal>>>()?;
         return Ok(Literal::Array(items));
     }
+    if let Ok(plan) = ModelClass::resolve(interp, heap, "CapturePlan")
+        && plan.is(interp, heap, oop)
+    {
+        return plan_literal(interp, heap, &plan, oop);
+    }
     Err(format!(
         "an unexpected literal: a {}",
         interp.class_name_of(heap, oop)
     ))
+}
+
+/// A `CapturePlan` value of a literal frame as `Literal::CapturePlan` (ADR-022 J row 3; slice
+/// WS-B8.1): the Symbols of its `snapshotting` Array. Its request facets must be empty — the
+/// compilers make plan literals of snapshot names only —, else the conversion refuses it.
+fn plan_literal(
+    interp: &Interpreter,
+    heap: &Heap,
+    plan: &ModelClass,
+    oop: Oop,
+) -> Converted<Literal> {
+    if heap.tag(oop) != Tag::VALUE {
+        return Err("a capture-plan literal is not a completed value".to_string());
+    }
+    for facet in ["borrowing", "allocating"] {
+        let requests = plan.field(heap, oop, facet)?;
+        if !interp.is_instance_of_well_known(heap, requests, well_known_classes::ARRAY)
+            || heap.len(requests) != 0
+        {
+            return Err(format!(
+                "a capture-plan literal holds snapshot names only, not {facet} requests"
+            ));
+        }
+    }
+    let names = plan.field(heap, oop, "snapshotting")?;
+    if !interp.is_instance_of_well_known(heap, names, well_known_classes::ARRAY) {
+        return Err("a capture-plan literal's names are not an Array".to_string());
+    }
+    let names = elements(heap, names, "a capture-plan literal's names")?
+        .into_iter()
+        .map(|name| symbol(interp, heap, name, "a capture-plan literal's name"))
+        .collect::<Converted<Vec<String>>>()?;
+    Ok(Literal::CapturePlan(names))
 }
 
 // ----- model → mt_bytecode --------------------------------------------------------------
@@ -627,7 +668,8 @@ impl ModelClass {
     }
 }
 
-/// The seven model classes.
+/// The seven model classes, and `CapturePlan`, the value of a capture-plan literal (ADR-022 J
+/// row 3), when the image has it.
 struct ModelClasses {
     method: ModelClass,
     block: ModelClass,
@@ -636,6 +678,7 @@ struct ModelClasses {
     pragma: ModelClass,
     primitive: ModelClass,
     binding: ModelClass,
+    plan: Option<ModelClass>,
 }
 
 impl ModelClasses {
@@ -648,6 +691,7 @@ impl ModelClasses {
             pragma: ModelClass::resolve(interp, heap, "PragmaModel")?,
             primitive: ModelClass::resolve(interp, heap, "PrimitiveModel")?,
             binding: ModelClass::resolve(interp, heap, "BindingReference")?,
+            plan: ModelClass::resolve(interp, heap, "CapturePlan").ok(),
         })
     }
 }
@@ -1093,6 +1137,11 @@ fn literal_from_model(
             .map(|item| literal_from_model(interp, heap, classes, item))
             .collect::<Converted<Vec<Literal>>>()?;
         return Ok(Literal::Array(items));
+    }
+    if let Some(plan) = &classes.plan
+        && plan.is(interp, heap, oop)
+    {
+        return plan_literal(interp, heap, plan, oop);
     }
     Err(format!(
         "an unexpected literal in the model: a {}",
