@@ -1539,6 +1539,15 @@ actors spawned.
 idle actors a test leaves; ADR-018 G.3 retires the region records; endpoints keep their hold on
 actor records; `actorCounts` stays beside `ledgerCounts`.
 
+*Note (2026-10-29): ADR-023 (Proposed) designs the weak references this amendment waits for*, by
+the owner's decision D44. Its slice WS-W2.3 traces an accepting, idle record that nothing holds as
+an ephemeron root — its `ActorReference` the key, its behaviour, name, reporter and environment
+the value part —, so that an actor whose reference only its own state reaches is reclaimed at the
+collection that finds it so: a reclamation (Companion §1.4, §15.8), not a termination request, the
+record passing to `Terminated` with nothing to drain and reclaimed as above. A spawn that finds the
+table full collects once before `ResourceExhausted` when idle, unheld records exist; and the
+runner's close stays unless the owner decides otherwise (ADR-023 D.4, open question 6).
+
 ## Fix notes (WS-K2, M4): the soak's quadratic growth (2026-10-18)
 
 The integrator measured on fd163e2 (release build, 16-core Apple Silicon) that the stage-3 soak

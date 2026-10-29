@@ -133,3 +133,14 @@ parallelCollect:` works), not on `Iterable`: a stream has no positions to snapsh
 (ADR-018 F.1, F.2). Slice M4.0 added them as extensions in `Kernel-Structured` whose primitives
 fail into their bodies until WS-F3. (`parallelFold:initial:` was withdrawn on 2026-10-19,
 ADR-018 "Amendment: no parallel sequential fold".)
+
+## Note (ADR-023, Proposed, 2026-10-29): the weak tier
+
+ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W1.1, a
+row for Decision 2's table: a weak collection — `WeakArray`, `WeakIdentitySet`,
+`WeakIdentityKeyDictionary` — whose `do:` is an immutable read of the receiver in this record's
+sense (it reads the receiver without changing it; in §30.1's categories a managed read of owned
+storage), repeatable for the entries something else holds, while an entry nothing else holds may
+be gone at the next enumeration. Its `size` and `isEmpty` count the live entries when they are
+asked, and its derived collections (`collect:`, `select:`, `keys`, `asArray`) are strong snapshots
+of the species (ADR-023 A.4, A.5).
