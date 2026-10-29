@@ -74,6 +74,13 @@ from 0.1.0 on.
   [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)); `web/embed.py` cuts an asset into
   literals of at most 8 KB, which the image's parser reads in a fifth of the time
   ([web/EMBED.md](web/EMBED.md)).
+- ADR-023 (Proposed, 2026-10-29, revised after its independent review), the design of weak
+  references for M8 by the owner's decision D44 ([ADR-023](docs/adr/ADR-023-weak-references.md)):
+  W1, the corpus concept — `WeakArray`, `WeakIdentitySet`, `Ephemeron`,
+  `WeakIdentityKeyDictionary` — with its contract final while every entry is still held strongly;
+  W2, the runtime that makes it weak — the collector's weak policy at runtime layout version 10,
+  ephemerons, the weak symbol table, the reclamation of unreachable idle actors. Documentation
+  only.
 
 ### Changed
 
