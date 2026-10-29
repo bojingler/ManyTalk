@@ -868,6 +868,11 @@ question 3; the recommendation is none. *D38's outcome (2026-10-27):* the owner'
 10 µs bodies inside one transaction on 15 workers, 8× by question 3 — was not reached (6.04× after
 slice A11.4) and is a third regression check, **at least 5×**: the measured value less the margin
 the ratified checks keep (`tools/baseline_check.py`, J.1 step 5); its remaining levers are M8's.
+*Amendment (ADR-022 J row 2, slice WS-P2.1, 2026-10-29):* the three checks are also measured
+warm — `family_costs --only scaling --warm`: the doit's inline loop, then three operations at its
+top level in one process, the first discarded and the median of the rest, on 8 and 15 workers —
+and `tools/baseline_check.py` reports a checks table's `warm` column beside each cold number; the
+criterion stays the cold shape's recorded number until the owner decides (D40, question 4).
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the owner is told; a rule's outcome that changes a layout goes through the amendment it names):

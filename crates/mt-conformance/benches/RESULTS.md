@@ -1,4 +1,4 @@
-# ADR-019 D.8–D.9, ADR-020 Q, ADR-021 E: the commit clock and §34.4's measurements (WS-T2.3, WS-F4.3, WS-P1.1, WS-P1.2, WS-P1.3)
+# ADR-019 D.8–D.9, ADR-020 Q, ADR-021 E, ADR-022 G: the commit clock and §34.4's measurements (WS-T2.3, WS-F4.3, WS-P1.1, WS-P1.2, WS-P1.3, WS-P2.1)
 
 The benches beside this file measure what ADR-019 D.8 and D.9, ADR-020 Q and ADR-021 E ask, over
 the real runtime: the `tm` and `shared` modules of `mt-authority` on the real heap, the interpreter
@@ -12,18 +12,22 @@ experiments and the release profile" after that (slice WS-P1.2); the baseline Ma
 0.1 publishes, every category measured again on the release candidate, is the section
 "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" after them (slice WS-P1.3),
 re-checked on the release tree in the section after it (slice WS-P1.4), the one
-`tools/baseline_check.py` reads; the section after that measures every category again on a second
-machine, an Apple M3 Ultra, and is not the baseline (slice WS-P1.5), nor is the last, an A/B
-experiment on the parallel workers' idle wait on both machines (slice WS-A11.6).
+`tools/baseline_check.py` reads until M8; the section after that measures every category again on
+a second machine, an Apple M3 Ultra, and is not the baseline (slice WS-P1.5), nor is the next, an
+A/B experiment on the parallel workers' idle wait on both machines (slice WS-A11.6). M8's pass 1 of
+the flag-off baseline on the M8.0 base (slice WS-P2.1) follows them, the section
+`tools/baseline_check.py` reads from then on, and after it its sibling, restricted Level 0's
+numbers behind `--level0`, which is not the baseline (ADR-022 G.1).
 
 | bench | measures | record |
 |---|---|---|
 | `commit_clock` | 8-read/4-write commits with and without the tick: commits per second, aborts and read-version extensions per commit, the wasted work of aborted attempts, D.8's rule | ADR-019 D.8; D.9 "conflict recovery" (wasted work), "the stripes and the commit clock" |
 | `tm_costs` | ordinary and transactional accesses per kind of location, commits by location, extensions by read-set size, reads at 1, 4 and 16 threads, the false-sharing probe | ADR-019 D.9 "conflict detection", "the stripes", the probe on the real layout |
 | `tx_costs` | an empty transaction, undo-logged writes, shared accesses inside and outside attempts, an exported failure by size and the reserved failure, an internal retry by logged entry and discarded byte, the `Plain` loop against e4b4bfb; since WS-P1.2 every image-level section on several builds (`--build`) and G.5's program on each (`g5`) | ADR-019 D.9 "rollback coverage", "conflict detection", "conflict recovery", "failure publication", C.1; ADR-021 E.4 (a)'s flag, (c)'s builds |
-| `family_costs` | `atomicNested:` layers and their logged writes and discards, a member's overhead, a member's read path, re-executions and a doom, an establishment by contribution size, R_est's deduplication, the fold, a family extension, the witness, candidates parked at a preceding grant, relabels, discards and a member's first chunk, and G.5's program inside a transaction on 1 to 15 workers under windows 0 and 16 | ADR-020 Q.1, Q.2 |
+| `family_costs` | `atomicNested:` layers and their logged writes and discards, a member's overhead, a member's read path, re-executions and a doom, an establishment by contribution size, R_est's deduplication, the fold, a family extension, the witness, candidates parked at a preceding grant, relabels, discards and a member's first chunk, and G.5's program inside a transaction on 1 to 15 workers under windows 0 and 16; since WS-P2.1 the release gate's three checks warm too (`--warm`: three operations in one process, the first discarded) | ADR-020 Q.1, Q.2; ADR-022 J row 2 |
 | `sched_costs` | ADR-011's futures demo, request, task, future and fork round trips, what the creator pays to establish a child's context, a result's and a failure's publication, and the tags G.5's program, the futures demo and the stage-6 soak's selection issue (the tag budget's horizon); since WS-P1.2 a long string's `at:` and `size`, G.5's program with allocating callbacks, and class-side data through each form | ADR-021 E.1 "explicit scheduling overhead", "context establishment", "result and failure publication"; E.4 (h), (b), (f); F.4 |
 | `gc_costs` | the collector's pause over live heaps of 10 MB to 1 GB at 1, 4 and 15 workers, against the root set at a burst's peak and after its release, collections against the allocation rate, the pauses' share of G.5's run; since WS-P1.2 the first collection after a burst of G.5's members and the pauses' share of the soak's selection | ADR-021 E.1 "garbage collection" (§29.1, D31); E.4 (g) |
+| `level0_costs` | restricted Level 0, the flag on against the flag off (`manytalk run --level0`): an attempt and a hand-off, the flag on with no candidate taken over C.1's `Plain` loop (`idle`), attempts a guard drops and attempts without overlap (`thrash`), the n-way kernels of independent pure sends, a pure `collect:` and the corpus's own work (WS-P2.1) | ADR-022 G.1–G.5: "speculative bookkeeping", "fallback progress", the win |
 
 **The outcome.** D.8's rule keeps the tick: without it disjoint commits at 15 workers run 2.1 times
 as fast, which the rule's first condition asks, but aborts plus read-version extensions per commit
@@ -4378,6 +4382,38 @@ MT_DEVTOOLS_PORT=9348 python3 tools/browser_legs.py --manytalk <the wrapper> --i
     [MT_SCHED_QOS=interactive] [MT_SCHED_STATS=1] \
     manytalk run --workers 2..31 [--speculation-window 16] --eval <G.5's doit, or its operation x3>
 pingpong <pairs> 2000 1000 '<the device tree's CPU map>'   # the scratch hand-off probe
+# M8's pass 1 of the flag-off baseline on the M8.0 base (slice WS-P2.1): every binary a release
+# build of a `git archive` of its commit in a target directory of its own (paths of equal length):
+# 9e0b819 (M8.0's merge; `manytalk`, and with --features fault-injection and barrier-stats), e773b04
+# (the slice's benches over 9e0b819's runtime: its `manytalk` byte-identical to 9e0b819's), 9b2c121
+# (the release tree, P1.4's; its `manytalk` and benches) and e4b4bfb; each image built by its own
+# binary from its own corpus; one group per hold of the measuring lock, every command from a quiet
+# reading of its own
+CARGO_TARGET_DIR=<dir>/target-<c> cargo build --release -p manytalk --manifest-path <dir>/src-<c>/Cargo.toml
+CARGO_TARGET_DIR=<dir>/target-<c> cargo bench -p mt-conformance --no-run --manifest-path <dir>/src-<c>/Cargo.toml
+<dir>/target-<c>/release/manytalk build <dir>/src-<c>/corpus -o <dir>/img-<c>.mtimage
+<family_costs> --runs 3 --only scaling --warm --manytalk <m80> --image <m80 image>
+<family_costs> --runs 5 --only conflict,recovery,acceptor,witness,heap | layers,members,reads ...
+<family_costs> --runs 5 --only parks --parks-members 2000,10000 --manytalk <m80> --image <m80 image>
+<tm_costs>; <commit_clock>; <the release tree's tm_costs> --only ordinary,transactional
+<tx_costs> --runs 5 --build m80=<m80>,<m80 image> --build rel=<rel>,<rel image> \
+    --fi-manytalk <m80 fault-injection> --fi-image <m80 image> --base-manytalk <e4b4bfb's> --base-image <its image>
+P11_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build m80=… \
+    --build m80-over-rel-image=<m80>,<rel image> --build rel=… --build rel-over-m80-image=<rel>,<m80 image> \
+    --base-manytalk <e4b4bfb's> --base-image <its image>
+<sched_costs> --runs 5 --only futures,contexts,publication,classSide | horizon --manytalk <m80> --image <m80 image>
+<sched_costs> --runs 5 --only strings --offsets 8 | subdivisions --build m80=… --build rel=…
+<gc_costs> --runs 5 --only heap,roots,rate,serial,burst; <gc_costs> --runs 1 --only soak
+manytalk test --image <image> --parallel --seeds 1..100 <the soak's filters>   # m80, then rel
+# the checks as P1.3 and P1.4 measured them, cold and warm: the scaling section's doits through
+# `manytalk run --workers 15 [--speculation-window 16]`, M8.0 and the release tree alternating run
+# by run, one warm-up each, medians of 5
+# E.4 (a)'s counts: M8.0's measuring build over the suite, G.5 and the soak's 20 seeds
+MANYTALK_BARRIER_STATS=<file> <dir>/stats-9e0b819/release/manytalk test --image <m80 image> [--parallel] [--seeds 1..20 <the soak's filters>]
+# restricted Level 0's sibling section: the `idle` row measured, the other sections run
+<level0_costs> --runs 5 --only idle --manytalk <m80> --image <m80 image>     # --pads 0,1280,2560 by default
+<level0_costs> --runs 5 --only attempt,handoff,thrash,collect --manytalk <m80> --image <m80 image>
+<level0_costs> --quick --only kernels,corpus
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
@@ -4391,7 +4427,10 @@ every build named — the twins round by round, `plain` and `g5` run by run (sli
 `sched_costs` and `gc_costs` take `--manytalk PATH --image PATH`, and `sched_costs`'
 `subdivisions` `--workers 1,2,4,8,15`. Phase 2 ran each binary under a time limit with the CPU
 usage and the load recorded before and after it, and repeated the sections a reading of 5 % or
-more had marked once the machine was quiet again.
+more had marked once the machine was quiet again. Since slice WS-P2.1 `family_costs` takes
+`--warm` for `scaling` (the checks warm), and `level0_costs` takes `--only`, `--workers`, `--runs`,
+`--pads` (`idle`'s environment sizes), `--build NAME=MANYTALK,IMAGE` (repeated), `--manytalk PATH
+--image PATH` and `--quick`.
 
 ## Threats to validity
 
