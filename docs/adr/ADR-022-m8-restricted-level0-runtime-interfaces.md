@@ -2637,9 +2637,9 @@ should name a `session <n>` row; `browser_check.py`'s `processes_view` answers e
 ## Implementation notes of slice L1.1 (WS-L, round 1)
 
 Slice WS-L1.1 (L.4's round 1, the critical path) on main 9e0b819 (366a70a when it began; the
-commits between were documents only), main merged twice before its verification (6bc9e11, the
-documents of WS-H2.1; 698a839, WS-D8.1 and WS-E9.0). What landed, crate by crate, with the exact
-names:
+commits between were documents only), main merged three times before its verification
+(6bc9e11, the documents of WS-H2.1; 698a839, WS-D8.1 and WS-E9.0; b6ca973, ADR-023). What landed,
+crate by crate, with the exact names:
 
 - **The guarded barrier (`mt-authority`; C.4, B.2).** `AccessMode::guarded_owns(&mut self, heap,
   oop) -> bool`, a default method answering `false`, overridden by the one guarded mode;
