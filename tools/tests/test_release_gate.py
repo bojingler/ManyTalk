@@ -200,6 +200,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         pattern = re.search(r"^summary_re='(.*)'$", script_text(), re.MULTILINE).group(1)
         said = [
             "1527 tests: 1481 passed, 0 failed, 0 errors, 46 skipped (26.6 s, seed 1)",
+            "leftover turns: 6 actor turn(s) outlived the seed of their test, 0 of them of actors the test spawned, "
+            "after 6 test(s) — a report, not a failure (ADR-022 J row 8):",
             "conformance_results: stage gate 6 passed: all 286 row(s) passing",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
             "release-gate: CHANGELOG.md has no ## [0.1.0] heading (round 3 cuts the section, ADR-021 G.6)",
@@ -208,6 +210,11 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "browser checks: 7 throw-away server(s), 7 stopped by a stop line with exit status 0",
             "baseline_check: RESULTS.md has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)",
             "baseline_check: commit 4ff745d (from its heading): 60 file(s) changed since: re-measure",
+            "baseline_check: machine: not the release machine (D39): the release machine is Mac16,6, 12 performance "
+            "and 4 efficiency cores (from its **Machine:** paragraph), this machine is Mac15,14, 24 performance and "
+            "8 efficiency cores; a rerun's numbers are data here, not the gate's verdict",
+            "baseline_check: bench data G.5's 10 µs bodies inside one transaction (at least 5× on 15 workers): 4.50× — "
+            "data on this machine, not the release machine (D39)",
             "baseline_check: category garbage collection: no row",
             "baseline_check: recorded check G.5's 10 µs bodies inside one transaction (at least 5×): 1.79× is under 5×",
             "baseline_check: FAILED: 2 problem(s)",

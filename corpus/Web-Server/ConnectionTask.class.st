@@ -1,10 +1,12 @@
 "The body of the Task an HttpServer spawns per accepted connection (ADR-008, ADR-011 H.5, ADR-017 J). I am built inside the task from the values that crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory or nil, the SharedReference of the control cell, the session class, the listener actor's reference and the sources writer's reference (or nil each) — and I serve the connection to completion: I wait for the request head by polling the socket with short reads (each a park of this task, ADR-011 B.3) until input arrives or HttpRequestHandler headTimeoutMillis pass, let an HttpRequestHandler read and answer the request or upgrade it, and, for an upgraded connection, record the state #session and my process's pid in the control cell (activeProcessPid; the listener finds the connection server.cancelConnection names by it, ADR-021 D.5), hand the session the listener's reference (listener:, what server.stop sends #stop to and server.cancelConnection asks) and the sources writer's (sourcesWriter:, what rewrites the Tonel files under manytalk serve --sources-dir, ADR-021 D.6) and run it until the connection ends. My process is named 'connection <handle>', so the processes tool (diag.processes) shows one row per connection. Whatever ends the run, the socket is closed, and run answers nil: a task's result crosses back to the server as a value, and I am process-owned.
 
-Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there."
+Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there.
+
+Durable tool sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). With a listener, an upgraded connection whose session can be durable (a ToolSession: it answers serveAs:token:queue:control:) is not simply run: I ask the listener to attach it (HttpServer >> attach:handle:queue:token:, a request), presenting the session id the page sent (HttpRequestHandler >> presentedSession), my handle, the reference of a fresh request queue (sessionQueueCapacity requests) and a fresh SessionToken. When a live session presents that id, the listener hands it my socket and answers #attached: I leave the socket open — the session's front process serves it now — and end. Otherwise the answer is the number of the new session my record became: I name my process 'session <number>', record #session and my pid, and run the session as its front process (ToolSession >> serveAs:token:queue:control:, then run), handing it the queue and the control cell. A refusal (#busy, #unknown, no listener answering) closes the socket; the page then reconnects."
 Class {
 	#name : #ConnectionTask,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'sourcesWriter', 'headTimeoutMillis' ],
+	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'sourcesWriter', 'headTimeoutMillis', 'handedOver' ],
 	#category : 'Web-Server'
 }
 
@@ -25,6 +27,12 @@ ConnectionTask class >> onHandle: aHandle token: aTokenText assetsDir: aPathStri
 		listener: aListenerOrNil;
 		sourcesWriter: aWriterOrNil;
 		yourself
+]
+
+{ #category : #constants }
+ConnectionTask class >> sessionQueueCapacity [
+	"How many requests of the listener a durable session's queue holds: newer connections presenting its id and cancels of its evaluation, which its front process takes within a poll slice."
+	^ 16
 ]
 
 { #category : #diagnostics }
@@ -102,7 +110,7 @@ ConnectionTask >> headTimeoutMillis: milliseconds [
 ConnectionTask >> run [
 	"Serve the connection to completion and answer nil; whatever ends the serving — the end of the connection, a failure, a cancellation requested by the server (ADR-011 B.4) —, the socket is closed. The process is named first, so that every connection shows up in the processes tool under its handle."
 	handle isNil ifFalse: [ Processor activeProcess name: 'connection ', handle printString ].
-	[ self serve ] ensure: [ socket close ].
+	[ self serve ] ensure: [ handedOver == true ifFalse: [ socket close ] ].
 	^ nil
 ]
 
@@ -113,12 +121,41 @@ ConnectionTask >> serve [
 	self awaitRequestHead ifFalse: [ ^ self ].
 	session := handler handleConnection: socket.
 	session isNil ifTrue: [ ^ self ].
-	controlReference isNil ifFalse: [
-		controlReference at: 1 put: #session.
-		controlReference size >= 2 ifTrue: [ controlReference at: 2 put: self class activeProcessPid ] ].
 	session listener: listener.
 	session sourcesWriter: sourcesWriter.
+	(listener notNil and: [ handle notNil and: [ session respondsTo: #serveAs:token:queue:control: ] ])
+		ifTrue: [ ^ self serveDurable: session ].
+	self recordSession.
 	session run
+]
+
+{ #category : #running }
+ConnectionTask >> recordSession [
+	"Write #session into the control cell and, into its second cell when it has one, this task's pid as the diagnostics name it — before any evaluation can rename the process."
+	controlReference isNil ifTrue: [ ^ self ].
+	controlReference at: 1 put: #session.
+	controlReference size >= 2 ifTrue: [ controlReference at: 2 put: self class activeProcessPid ]
+]
+
+{ #category : #running }
+ConnectionTask >> serveDurable: aSession [
+	"An upgraded connection of a durable tool session (slice WS-E9.0): ask the listener to attach it to the live session whose id the page presented, or else to make this connection a new session. #attached: the session's front process serves the socket from now on, which this task leaves open as it ends. A number: this task runs the new session under it. Anything else closes the socket, and the page reconnects."
+	| queue token answer |
+	queue := SharedQueue new: self class sessionQueueCapacity.
+	token := SessionToken generate.
+	answer := [ (listener
+			request: #attach:handle:queue:token:
+			withArguments: { handler presentedSession. handle. queue reference. token }) value ]
+		on: Error
+		do: [ :error | error return: #unavailable ].
+	answer == #attached ifTrue: [
+		handedOver := true.
+		^ self ].
+	answer isInteger ifFalse: [ ^ self ].
+	Processor activeProcess name: 'session ', answer printString.
+	self recordSession.
+	aSession serveAs: answer token: token queue: queue control: controlReference.
+	aSession run
 ]
 
 { #category : #running }

@@ -1,4 +1,4 @@
-"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port: it serves in turns under its name and terminates after #stop, its last slice closing it. Everything but the listener actor runs without a network."
+"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port: it serves in turns under its name and terminates after #stop, its last slice closing it; and since slice WS-E9.0 (the owner's decision D42) the table of durable sessions — a connection presenting no id or an unknown one made a new session under the next number, one presenting a live session's id handed to that session as a SessionRequest #attach on its queue and answered #attached, a full queue #busy, a retired or cancelled session's id attaching nothing —, the hand-over of a cancel of an evaluation to the session whose control cell names its pid, the session id presented as the upgrade's session parameter only after the token (a wrong token is 403 whatever id is presented), and SessionRequest a value. Everything but the listener actor runs without a network."
 Class {
 	#name : #HttpServerTest,
 	#superclass : #TestCase,
@@ -324,4 +324,96 @@ HttpServerTest >> testListenerActorServesUntilStopped [
 	pieces := OrderedCollection new.
 	[ queue isEmpty ] whileFalse: [ pieces add: queue next ].
 	self deny: (pieces anySatisfy: [ :each | each includesSubstring: HttpServer listenerName ])
+]
+
+{ #category : #support }
+HttpServerTest >> sessionRecordOn: aServer handle: aHandle [
+	"A record of aServer's table over no task, as accepted: makes one but without spawning (its control cell's three cells): a connection whose task has not ended."
+	| control |
+	control := SharedStorage size: 3 initial: nil.
+	control at: 1 put: #session.
+	^ aServer addConnection: (ServerConnection onHandle: aHandle control: control)
+]
+
+{ #category : #tests }
+HttpServerTest >> testAttachesAPresentedSessionAndStartsANewOneOtherwise [
+	"The listener's table of durable sessions (the owner's decision D42, slice WS-E9.0): a connection that presents no id, or an unknown one, becomes a new session under the next number with the id it brought; one that presents a live session's id is handed to that session — a SessionRequest #attach with its handle on the session's queue — and answered #attached, its own record left as it was. retireSession: finds a session by its front process's pid and forgets its id, which then attaches nothing (a new session); cancelConnection: forgets the id before it cancels; a full queue is #busy, and a handle no record holds #unknown."
+	| server first second third fourth queue request |
+	server := self server.
+	first := self sessionRecordOn: server handle: 101.
+	queue := SharedQueue new: 2.
+	self assert: 1 equals: (server attach: nil handle: 101 queue: queue reference token: (SessionToken withText: 'firstSessionId')).
+	self assert: first isSession.
+	self assert: 1 equals: first number.
+	second := self sessionRecordOn: server handle: 102.
+	self assert: #attached equals: (server attach: 'firstSessionId' handle: 102 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
+	self deny: second isSession.
+	request := queue next.
+	self assert: request isAttach.
+	self assert: 102 equals: request argument.
+	third := self sessionRecordOn: server handle: 103.
+	self assert: 2 equals: (server attach: 'unknownSessionId' handle: 103 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'thirdSessionId')).
+	self assert: #(1 2) equals: server sessionNumbers asArray.
+	self assert: #attached equals: (server attach: 'firstSessionId' handle: 104 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
+	self assert: #attached equals: (server attach: 'firstSessionId' handle: 105 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
+	self assert: #busy equals: (server attach: 'firstSessionId' handle: 106 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
+	first control at: 2 put: 4711.
+	self assert: #retired equals: (server retireSession: 4711).
+	self deny: first isSession.
+	self assert: #notFound equals: (server retireSession: 4711).
+	fourth := self sessionRecordOn: server handle: 107.
+	self assert: 3 equals: (server attach: 'firstSessionId' handle: 107 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'fourthSessionId')).
+	third control at: 2 put: 4712.
+	self assert: #cancelled equals: (server cancelConnection: 4712).
+	self deny: third isSession.
+	self assert: #unknown equals: (server attach: 'thirdSessionId' handle: 999 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
+	self assert: #(3) equals: server sessionNumbers asArray
+]
+
+{ #category : #tests }
+HttpServerTest >> testHandsACancelOfAnEvaluationToItsSession [
+	"cancelEvaluation:, server.cancelEvaluation's listener side (D42, slice WS-E9.0): the session whose control cell's third cell holds the pid — its evaluator records it while the evaluation runs — is handed a SessionRequest #cancelEvaluation with the pid, and the answer is #cancelled; the session cancels its own evaluation (ToolSession). A pid no session's evaluation runs in is #notFound."
+	| server record queue request |
+	server := self server.
+	record := self sessionRecordOn: server handle: 201.
+	queue := SharedQueue new: 4.
+	server attach: nil handle: 201 queue: queue reference token: (SessionToken withText: 'evaluatingSessionId').
+	record control at: 3 put: 5151.
+	self assert: 5151 equals: record evaluationPid.
+	self assert: #cancelled equals: (server cancelEvaluation: 5151).
+	request := queue next.
+	self assert: request isCancelEvaluation.
+	self assert: 5151 equals: request argument.
+	self assert: #notFound equals: (server cancelEvaluation: 5152).
+	record control at: 3 put: nil.
+	self assert: #notFound equals: (server cancelEvaluation: 5151)
+]
+
+{ #category : #tests }
+HttpServerTest >> testAnUpgradePresentsItsSessionOnlyWithTheToken [
+	"The session id travels as the session query parameter of the upgrade (D42, slice WS-E9.0) and is checked only after the token: a wrong token is 403 whatever id is presented, so the id grants nothing the token does not; after an upgrade with the token the handler answers the presented id, which the connection task asks the listener about."
+	| server handler writer socket |
+	server := self server.
+	self assert: (server routeRequest: (self request: 'GET /ws?token=wrong&session=someSessionId HTTP/1.1')) status equals: 403.
+	self assert: (server routeRequest: (self request: 'GET /ws?session=someSessionId HTTP/1.1')) status equals: 403.
+	handler := self handler.
+	handler sessionClass: EchoSession.
+	self assert: handler presentedSession isNil.
+	writer := ByteWriter new.
+	writer nextPutUtf8: ('GET /ws?token=secret&session=someSessionId HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, 'Upgrade: websocket', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', self crlf, 'Sec-WebSocket-Version: 13'); nextPutUtf8: self crlf; nextPutUtf8: self crlf.
+	socket := MemorySocket on: writer contents.
+	self assert: ((handler handleConnection: socket) isKindOf: EchoSession).
+	self assert: 'someSessionId' equals: handler presentedSession
+]
+
+{ #category : #tests }
+HttpServerTest >> testASessionRequestIsAValue [
+	"What the listener hands a session crosses the session's SharedQueue as data (§1; ADR-021 F.7): a SessionRequest is a value, equal by content, its action and argument read back."
+	| attach cancel |
+	attach := SessionRequest attach: 12.
+	cancel := SessionRequest cancelEvaluation: 34.
+	self assert: attach isValue.
+	self assert: attach equals: (SessionRequest attach: 12).
+	self assert: { #attach. 12. true. false } equals: { attach action. attach argument. attach isAttach. attach isCancelEvaluation }.
+	self assert: { #cancelEvaluation. 34. false. true } equals: { cancel action. cancel argument. cancel isAttach. cancel isCancelEvaluation }
 ]

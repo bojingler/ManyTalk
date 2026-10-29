@@ -109,12 +109,15 @@ SEEDED = [
     # ADR-021 A.2 (slice D7.1): the staged-conformance statement of ManyTalk 0.1 — hand-selected
     # normative statements of §21.1 ("Level 0 disabled") and of the sections the statement cites,
     # each a facility 0.1 leaves out with its rejection before effect; stage 1, the reference
-    # language being §34.2's reference core, so that every --stage N gate requires them.
+    # language being §34.2's reference core, so that every --stage N gate requires them. ADR-022
+    # A.3 (slice WS-D8.1): R-21.1-01's "Level 0 disabled" became "Level 0 off by default, behind
+    # --level0" — the same meaning, every execution without the flag the reference language's.
     ("R-21.1-01", "staged-conformance",
-     "Level 0 disabled: ManyTalk 0.1 is the reference language — explicit concurrency, transactions, "
-     "ownership, cancellation, logical reflection and external-effect semantics — with no Level 0 "
-     "entry point (no CLI option, no primitive, no class); StagedConformance current levelZero "
-     "answers #disabled",
+     "Level 0 off by default, behind --level0: every execution without the session flag manytalk "
+     "--level0 is one of the reference language — explicit concurrency, transactions, ownership, "
+     "cancellation, logical reflection and external-effect semantics —, the flag the one entry "
+     "point of restricted Level 0 (no class, no application primitive); StagedConformance current "
+     "levelZero answers #disabled without the flag and #restricted with it",
      r"^### 21\.1 "),
     ("R-21.1-02", "staged-conformance",
      "Replay is an optional capability 0.1 does not provide: no manifest, no recording; manytalk run "

@@ -1,8 +1,8 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the owner's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
-	#instVars : [ 'connection' ],
+	#instVars : [ 'connection', 'handles' ],
 	#category : 'Web-Tools'
 }
 
@@ -2219,4 +2219,267 @@ ToolSessionTest >> testPushesClassAndPackageChangesAsEvents [
 	self assert: (events allSatisfy: [ :each | (each at: 'side') isNil and: [ (each at: 'selector') isNil ] ]).
 	2 to: events size do: [ :index | self assert: ((events at: index - 1) at: 'epoch') <= ((events at: index) at: 'epoch') ].
 	self assert: ((events at: 2) at: 'epoch') < ((events at: 4) at: 'epoch')
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> durableSessionOn: aConnection [
+	"A durable session over aConnection as manytalk serve makes one (ToolSession >> serveAs:token:queue:control:; slice WS-E9.0) but driven by this test: its own evaluator actor, a fresh request queue through which the test hands it connections and cancels as the listener would (hand:to:as:; the test answers connectionFor: for the handles it hands), the control cell's three cells and a grace period of 200 ms. The caller finishes it (finish closes the evaluator actor)."
+	| session |
+	handles isNil ifTrue: [ handles := Dictionary new ].
+	session := ToolSession on: aConnection.
+	session graceMillis: 200; connections: self.
+	session
+		serveAs: 900000 + (self identityHash \\ 99991)
+		token: (SessionToken withText: 'toolSessionTestId')
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 3 initial: nil).
+	^ session
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> connectionFor: aHandle [
+	"What a durable session builds for a handle this test handed it (ToolSession >> connections:): the test's RecordingConnection."
+	^ handles at: aHandle
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> hand: aConnection to: aSession as: aHandle [
+	"Play the listener: hand aSession the connection of aHandle — a SessionRequest #attach on its queue —, as HttpServer >> attach:handle:queue:token: does for a newer connection presenting its id."
+	handles at: aHandle put: aConnection.
+	(SharedQueue on: aSession requestQueue reference) nextPut: (SessionRequest attach: aHandle)
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> serve: aSession until: aBlock [
+	"Serve aSession slice by slice until aBlock answers true; other processes — its evaluator's turns — make progress meanwhile."
+	1 to: 400000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		aSession serveSlice ifFalse: [
+			aBlock value ifTrue: [ ^ self ].
+			^ self fail: 'the session retired before the awaited condition held' ].
+		Processor yield ].
+	self fail: 'the awaited condition never held'
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> reply: anId on: aConnection [
+	"The reply aConnection received for the request anId, or nil."
+	^ aConnection sentObjects
+		detect: [ :each | (each includesKey: 'id') and: [ (each at: 'id') = anId ] ]
+		ifNone: [ nil ]
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> events: aName on: aConnection [
+	"The data of the pushes named aName that aConnection received, in order."
+	^ ((aConnection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = aName ])
+		collect: [ :each | each at: 'data' ]) asArray
+]
+
+{ #category : #'support - durable sessions' }
+ToolSessionTest >> holding: heldName until: releasedName [
+	"A ScheduleScript that holds every process arriving at the checkpoint heldName until some process has arrived at releasedName: an evaluation held in its evaluator's turn until the test releases it — or never."
+	| script |
+	script := ScheduleScript named: heldName.
+	script checkpoint: heldName.
+	script checkpoint: releasedName.
+	script order: releasedName before: heldName.
+	^ script
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testADurableSessionAnswersWhileItsEvaluationRuns [
+	"Two processes per session (the owner's decision D42, slice WS-E9.0): the front process answers every operation that does not read the session's objects while its evaluator actor's turn runs an evaluation — held at a checkpoint —, and the evaluation's reply follows once it ends. The connection's first frame is session.attached (a new session: resumed false, the session's id, number and evaluator, no evaluation running); while the evaluation runs, its pid is in the control cell's third cell and server.evaluations lists that turn as this session's own; once it ends, the cell is cleared."
+	| session first data var evaluations var own var pid |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	[ self runSchedule: (self holding: #toolDurableAnswersHeld until: #toolDurableAnswersReleased) during: [
+		session announce: false.
+		connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableAnswersHeld. 3 + 4"}}'.
+		connection queue: '{"id": 2, "op": "session.ping", "args": {}}'.
+		connection queue: '{"id": 3, "op": "code.class", "args": {"name": "Fraction"}}'.
+		self serve: session until: [ (self reply: 3 on: connection) notNil and: [ session evaluationPid notNil ] ].
+		self assert: (self reply: 1 on: connection) isNil.
+		self assert: session isEvaluating.
+		self assert: 'pong' equals: ((self reply: 2 on: connection) at: 'result').
+		self assert: 'Fraction' equals: (((self reply: 3 on: connection) at: 'result') at: 'name').
+		pid := session evaluationPid.
+		connection queue: '{"id": 4, "op": "server.evaluations", "args": {}}'.
+		self serve: session until: [ (self reply: 4 on: connection) notNil ].
+		evaluations := ((self reply: 4 on: connection) at: 'result') at: 'evaluations'.
+		own := evaluations detect: [ :each | each at: 'own' ] ifNone: [ nil ].
+		Checkpoint reach: #toolDurableAnswersReleased.
+		self serve: session until: [ (self reply: 1 on: connection) notNil ] ] ]
+		ensure: [ session finish ].
+	self assert: '7' equals: (((self reply: 1 on: connection) at: 'result') at: 'printString').
+	self assert: session evaluationPid isNil.
+	first := connection sentObjects first.
+	self assert: 'session.attached' equals: (first at: 'event').
+	data := first at: 'data'.
+	self assert: { false. session number. session evaluatorName. false. 'toolSessionTestId' }
+		equals: { data at: 'resumed'. data at: 'number'. data at: 'evaluator'. data at: 'evaluating'. data at: 'session' }.
+	self assert: own notNil.
+	self assert: { pid. session number. session evaluatorName }
+		equals: { own at: 'pid'. own at: 'session'. own at: 'evaluator' }
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testAReloadReattachesWhileAnEvaluationRuns [
+	"A reload (D42): the connection ends while an evaluation runs — held at a checkpoint —, and the session detaches and lives on; a newer connection presenting its id, handed over as the listener does, reattaches: its first frame is session.attached, resumed, the evaluation still running; once the evaluation ends its outcome reaches the new connection as eval.completed with the purpose the page gave it, and the object an earlier evaluation answered is still inspectable under its handle. The ended connection receives nothing more."
+	| session second var handle var attached var completed var inspected |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	second := RecordingConnection new keepOpen; yourself.
+	[ self runSchedule: (self holding: #toolDurableReloadHeld until: #toolDurableReloadReleased) during: [
+		session announce: false.
+		connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "OrderedCollection new add: 3; add: 4; yourself"}}'.
+		self serve: session until: [ (self reply: 1 on: connection) notNil ].
+		handle := ((self reply: 1 on: connection) at: 'result') at: 'object'.
+		connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableReloadHeld. 6 * 7", "purpose": "print"}}'.
+		self serve: session until: [ session evaluationPid notNil ].
+		connection endInput.
+		self serve: session until: [ session isAttached not ].
+		self deny: session isRetired.
+		self hand: second to: session as: 2.
+		self serve: session until: [ session isAttached ].
+		attached := (self events: 'session.attached' on: second) first.
+		Checkpoint reach: #toolDurableReloadReleased.
+		self serve: session until: [ (self events: 'eval.completed' on: second) notEmpty ].
+		completed := (self events: 'eval.completed' on: second) first.
+		second queue: '{"id": 1, "op": "inspect.object", "args": {"ref": ', handle printString, '}}'.
+		self serve: session until: [ (self reply: 1 on: second) notNil ].
+		inspected := (self reply: 1 on: second) at: 'result' ] ]
+		ensure: [ session finish ].
+	self assert: (attached at: 'resumed').
+	self assert: (attached at: 'evaluating').
+	self assert: session number equals: (attached at: 'number').
+	self assert: '42' equals: ((completed at: 'result') at: 'printString').
+	self assert: 'print' equals: (completed at: 'purpose').
+	self assert: 'OrderedCollection' equals: (inspected at: 'className').
+	self assert: (self reply: 2 on: connection) isNil.
+	self assert: (self events: 'eval.completed' on: connection) isEmpty
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testADetachedSessionLivesForItsGracePeriodAndWhileItEvaluates [
+	"The grace period (D42): a detached session waits for a reattach for as long as an evaluation of it runs — here longer than its grace period —, then for the grace period again once the evaluation has ended, and then retires: serveSlice answers false, a connection handed over afterwards is refused — closed, so that its page starts a new session —, and finish closes the evaluator actor."
+	| session late var start |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	late := RecordingConnection new keepOpen; yourself.
+	[ self runSchedule: (self holding: #toolDurableGraceHeld until: #toolDurableGraceReleased) during: [
+		session announce: false.
+		connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableGraceHeld. 1"}}'.
+		self serve: session until: [ session evaluationPid notNil ].
+		connection endInput.
+		self serve: session until: [ session isAttached not ].
+		start := SystemClock monotonicMillis.
+		self serve: session until: [ SystemClock monotonicMillis - start > (session graceMillis * 5 // 2) ].
+		self deny: session isRetired.
+		Checkpoint reach: #toolDurableGraceReleased.
+		self serve: session until: [ session isEvaluating not ].
+		self deny: session isRetired ].
+		start := SystemClock monotonicMillis.
+		[ session serveSlice and: [ SystemClock monotonicMillis - start < 10000 ] ] whileTrue: [ Processor yield ].
+		self assert: session isRetired.
+		self assert: SystemClock monotonicMillis - start >= (session graceMillis // 2).
+		self hand: late to: session as: 3.
+		session finish.
+		self deny: late isOpen ]
+		ensure: [ session finish ].
+	self waitUntil: [ session evaluatorReference isTerminated ]
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testANewerConnectionTakesTheSessionOver [
+	"A takeover (D42): a newer connection presenting the id of a session that is attached — Chrome's Duplicate tab copies the id with the tab's session storage — takes the session: the older connection gets the final push session.takenOver with the session's number and is closed, and the newer one gets session.attached, resumed, and is served."
+	| session second taken |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	second := RecordingConnection new keepOpen; yourself.
+	[ session announce: false.
+	connection queue: '{"id": 1, "op": "session.ping", "args": {}}'.
+	self serve: session until: [ (self reply: 1 on: connection) notNil ].
+	self hand: second to: session as: 2.
+	self serve: session until: [ (self events: 'session.attached' on: second) notEmpty ].
+	second queue: '{"id": 1, "op": "session.ping", "args": {}}'.
+	self serve: session until: [ (self reply: 1 on: second) notNil ] ]
+		ensure: [ session finish ].
+	taken := self events: 'session.takenOver' on: connection.
+	self assert: 1 equals: taken size.
+	self assert: session number equals: (taken first at: 'number').
+	self assert: 'session.takenOver' equals: (connection sentObjects last at: 'event').
+	self deny: connection isOpen.
+	self assert: ((self events: 'session.attached' on: second) first at: 'resumed').
+	self assert: 'pong' equals: ((self reply: 1 on: second) at: 'result')
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testACancelOfTheEvaluationLeavesTheSessionAndItsObjects [
+	"server.cancelEvaluation of this session's own evaluation (D42): the front process cancels the request it made — the evaluator's turn, held at a checkpoint the test releases only afterwards, unwinds at its park —, answers true, and the evaluation's reply is the error evaluationCancelled; the session, its connection, the object an earlier evaluation answered and the evaluator go on — the object is still inspectable, a later evaluation answers — and the pid is cleared. A second cancel of that pid finds no evaluation of this session: without a listener it is unavailable; without a pid it is a badRequest."
+	| session var handle var pid |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	[ self runSchedule: (self holding: #toolDurableCancelHeld until: #toolDurableCancelNever) during: [
+		session announce: false.
+		connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "OrderedCollection new add: 5; yourself"}}'.
+		self serve: session until: [ (self reply: 1 on: connection) notNil ].
+		handle := ((self reply: 1 on: connection) at: 'result') at: 'object'.
+		connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableCancelHeld. 1"}}'.
+		self serve: session until: [ session evaluationPid notNil and: [ self isProcessNamed: session evaluatorName waitingOn: #checkpoint ] ].
+		pid := session evaluationPid.
+		connection queue: '{"id": 3, "op": "server.cancelEvaluation", "args": {"pid": ', pid printString, '}}'.
+		self serve: session until: [ (self reply: 2 on: connection) notNil and: [ (self reply: 3 on: connection) notNil ] ].
+		connection queue: '{"id": 4, "op": "inspect.object", "args": {"ref": ', handle printString, '}}'.
+		connection queue: '{"id": 5, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+		connection queue: '{"id": 6, "op": "server.cancelEvaluation", "args": {"pid": ', pid printString, '}}'.
+		connection queue: '{"id": 7, "op": "server.cancelEvaluation", "args": {}}'.
+		self serve: session until: [ (self reply: 5 on: connection) notNil and: [ (self reply: 7 on: connection) notNil ] ].
+		Checkpoint reach: #toolDurableCancelNever ] ]
+		ensure: [ session finish ].
+	self assert: true equals: ((self reply: 3 on: connection) at: 'result').
+	self assert: 'evaluationCancelled' equals: (((self reply: 2 on: connection) at: 'error') at: 'tag').
+	self assert: 'OrderedCollection' equals: (((self reply: 4 on: connection) at: 'result') at: 'className').
+	self assert: '7' equals: (((self reply: 5 on: connection) at: 'result') at: 'printString').
+	self assert: 'unavailable' equals: (((self reply: 6 on: connection) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self reply: 7 on: connection) at: 'error') at: 'tag').
+	self assert: session evaluationPid isNil
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testCancelsAnotherSessionsEvaluationThroughTheListener [
+	"server.cancelEvaluation of another session's evaluation (D42): a pid that is not this session's own evaluation's is asked of the listener actor — here the fixture standing in for it, which answers #cancelled, or #notFound for 0 —, so that no session holds another's capability; and the session the listener hands a #cancelEvaluation — here the test plays the listener — cancels its own evaluation when the pid is its evaluation's, ignoring any other, and the evaluation answers evaluationCancelled while the session goes on."
+	| log listener asker replies session var pid var requests |
+	log := SharedStorage size: 4 initial: 0.
+	listener := self fixtureOn: log named: 'listenerStandInForEvaluations'.
+	asker := ToolSession on: connection.
+	asker listener: listener.
+	connection queue: '{"id": 1, "op": "server.cancelEvaluation", "args": {"pid": 4343}}'.
+	connection queue: '{"id": 2, "op": "server.cancelEvaluation", "args": {"pid": 0}}'.
+	asker run.
+	replies := connection sentObjects.
+	self assert: 2 equals: replies size.
+	self assert: true equals: ((replies at: 1) at: 'result').
+	self assert: 'notFound' equals: (((replies at: 2) at: 'error') at: 'tag').
+	(listener request: #yourself) value.
+	self assert: 0 equals: (log at: 4).
+	connection := RecordingConnection new keepOpen; yourself.
+	session := self durableSessionOn: connection.
+	[ self runSchedule: (self holding: #toolDurableOtherHeld until: #toolDurableOtherNever) during: [
+		session announce: false.
+		connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableOtherHeld. 1"}}'.
+		self serve: session until: [ session evaluationPid notNil and: [ self isProcessNamed: session evaluatorName waitingOn: #checkpoint ] ].
+		pid := session evaluationPid.
+		requests := SharedQueue on: session requestQueue reference.
+		requests nextPut: (SessionRequest cancelEvaluation: pid + 1000000).
+		self serve: session until: [ requests isEmpty ].
+		self assert: (self reply: 1 on: connection) isNil.
+		requests nextPut: (SessionRequest cancelEvaluation: pid).
+		self serve: session until: [ (self reply: 1 on: connection) notNil ].
+		connection queue: '{"id": 2, "op": "session.ping", "args": {}}'.
+		self serve: session until: [ (self reply: 2 on: connection) notNil ].
+		Checkpoint reach: #toolDurableOtherNever ] ]
+		ensure: [ session finish ].
+	self assert: 'evaluationCancelled' equals: (((self reply: 1 on: connection) at: 'error') at: 'tag').
+	self assert: 'pong' equals: ((self reply: 2 on: connection) at: 'result')
 ]

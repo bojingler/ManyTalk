@@ -1854,13 +1854,24 @@ sessions in the browser.
 Slice WS-H2.1 (2026-10-29) wrote M8's documents ahead of the code — the development guide's stream
 table, the architecture's section 7, the glossary's Level 0 terms, the reference mode's
 deterministic form, each part marked in progress until its slice merges — and the documents' plan
-for round 2 and the release (ADR-022 "Implementation notes of slice H2.1"). Slice WS-B8.1
-(2026-10-29) builds a literal `under:` plan once: written as a literal Symbol array it compiles in
-both compilers to a capture-plan literal, the plan `CapturePlan snapshotting: #(…)` answers, held
-in the literal frame (no opcode, verifier, image-format or layout change; the fixpoint 0 differences
-over the whole corpus), a future under an empty plan 2.50 µs against 13.50 (`childCreate` 1.50),
-eight names 3.75 against 199; `manytalk inspect` prints `speculable methods: 5410 of 6338`
-(ADR-022 "Implementation notes of slice B8.1").
+for round 2 and the release (ADR-022 "Implementation notes of slice H2.1").
+Slice WS-D8.1 (2026-10-29) changed the statement's Level 0 row (off by default, one entry point,
+the session flag) with `R-21.1-01`'s text and tests, planned both stage-7 rows with 43 skeleton
+tests in `Conformance-LevelZero`, gave the soak's lines each test's wall time, a per-test budget
+and a report of leftover turns, and put D39's machine rule in `baseline_check.py` (ADR-022
+"Implementation notes of slice D8.1"). Slice WS-E9.0
+(2026-10-29) built the durable sessions: a session id the tab keeps reattaches a reload to its
+session, two processes per session — a front process serving the socket and every tool, an
+evaluator actor running the evaluations and holding the inspector's objects —, a detached session
+living a minute and while its evaluation runs, a newer tab taking the session over, the workspace
+busy with a busy cursor during an evaluation, which the Processes view cancels, and the workspace's
+text and the browser's selection kept (ADR-022 "Implementation notes of slice E9.0").
+Slice WS-B8.1 (2026-10-29) builds a literal `under:` plan once: written as a literal Symbol array
+it compiles in both compilers to a capture-plan literal, the plan `CapturePlan snapshotting: #(…)`
+answers, held in the literal frame (no opcode, verifier, image-format or layout change; the
+fixpoint 0 differences over the whole corpus), a future under an empty plan 2.50 µs against 13.50
+(`childCreate` 1.50), eight names 3.75 against 199; `manytalk inspect` prints
+`speculable methods: 5410 of 6338` (ADR-022 "Implementation notes of slice B8.1").
 
 ### After the first outcome
 
