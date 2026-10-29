@@ -361,6 +361,35 @@ fn read_text(stream: &mut TcpStream) -> String {
     String::from_utf8(payload).unwrap()
 }
 
+/// Whether the server ended the WebSocket without another reply: an orderly close frame (status
+/// 1000) and then the end of the stream, or the end at once. Since slice WS-E9.0 a session that
+/// ends — the server stopped, the session's task cancelled — closes its connection with a close
+/// frame (`ToolSession >> finish`). A text or binary frame is a reply: `false`.
+fn ends_without_a_reply(stream: &mut TcpStream) -> bool {
+    let mut first = [0u8; 1];
+    match stream.read(&mut first) {
+        Ok(0) | Err(_) => return true,
+        Ok(_) => {}
+    }
+    if first[0] & 0x0f != 8 {
+        return false;
+    }
+    let mut length = [0u8; 1];
+    if stream.read_exact(&mut length).is_err() {
+        return true;
+    }
+    let mut payload = vec![0u8; usize::from(length[0] & 0x7f)];
+    if stream.read_exact(&mut payload).is_err() {
+        return true;
+    }
+    assert!(
+        payload.len() < 2 || payload[..2] == 1000u16.to_be_bytes(),
+        "a close frame with another status: {payload:?}"
+    );
+    let mut byte = [0u8; 1];
+    matches!(stream.read(&mut byte), Ok(0) | Err(_))
+}
+
 /// Reads text frames until `done` holds for the frames read so far, or `most` frames arrived
 /// (server push and replies come in no fixed order); answers the frames.
 fn read_texts_until(
@@ -739,9 +768,9 @@ fn a_stop_line_on_standard_input_stops_the_server_cleanly() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    // The session's task was cancelled with the others: its socket is closed.
-    let mut byte = [0u8; 1];
-    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    // The session's task was cancelled with the others: its socket is closed, with a close
+    // frame since slice WS-E9.0.
+    assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
     drop(stdin);
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
@@ -798,8 +827,7 @@ fn the_server_stop_operation_stops_the_server_cleanly() {
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_eq!(rest, "");
     assert!(err.contains("manytalk serve: stopped"), "{err}");
-    let mut byte = [0u8; 1];
-    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
@@ -1519,8 +1547,9 @@ fn process_rows(reply: &str) -> Vec<(u64, Option<String>, String, Option<String>
 /// evaluation is ended from a second tab, which finds the first tab's session under
 /// `diag.processes` — its front process `session <n>` while its evaluator's turn is busy
 /// evaluating (slice WS-E9.0) —, names the front process's pid, and gets `true`; the session
-/// ends, its evaluation never answers, its connection closes (the task's `ensure:` closes the
-/// socket and the evaluator), and the tab connects again and evaluates. The second tab's own pid
+/// ends, its evaluation never answers, its connection closes (the session's `finish`, in the
+/// task's `ensure:`, closes its evaluator and its connection, with a close frame), and the tab
+/// connects again and evaluates. The second tab's own pid
 /// is refused (`ownConnection`) and a pid no connection has is `notFound`; the server goes on
 /// serving.
 #[test]
@@ -1599,11 +1628,10 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
     assert!(reply.contains("\"result\":true"), "{reply}");
     // The cancelled tab: no reply, the end of the connection.
     long.set_read_timeout(Some(PATIENCE)).unwrap();
-    let mut byte = [0u8; 1];
-    match long.read(&mut byte) {
-        Ok(0) | Err(_) => {}
-        Ok(_) => panic!("the cancelled evaluation answered"),
-    }
+    assert!(
+        ends_without_a_reply(&mut long),
+        "the cancelled evaluation answered"
+    );
     assert!(
         cancelled_at.elapsed() < Duration::from_secs(30),
         "the cancellation took {:?}",

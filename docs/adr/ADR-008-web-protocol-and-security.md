@@ -1095,6 +1095,10 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   session decides its own retirement, asking the listener, rather than the listener timing it out —
   only the session knows whether its evaluation runs —, and a connection handed over in the moment
   between the listener's answer and the session's end is closed, so its page starts a new session.
+  A session that ends — retired, its task cancelled (`server.cancelConnection`, the server's stop)
+  — closes its evaluator and its connection in `finish`, the connection with a close frame (status
+  1000) where the task's `ensure:` used to drop the socket without one; the pages reconnect either
+  way, and `serve.rs`' clean-stop and cancel tests accept the close frame and no other.
 - **The takeover.** An `#attach` while attached pushes `session.takenOver { number }` on the older
   connection, closes it and adopts the newer one; the older page's client enters the state
   `takenOver`, does not reconnect, and offers **Take it back** (connect presenting the id: a

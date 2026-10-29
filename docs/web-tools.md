@@ -797,16 +797,17 @@ connection to cancel the connection task whose process has `pid`, as `diag.proce
 connection task records its own pid in its control cell when its session starts — and cancels
 the task through the `CancellationCapability` the table keeps (ADR-017 J, ADR-011 B.4), and the
 session answers `true`. The cancelled task unwinds at its next send, backward jump or park: an
-evaluation it was running ends with the cancellation, its `ensure:` closes the socket, and that
-tab's page reconnects with a new task. The refusals, each before anything is cancelled:
-`ownConnection` for the asking session's own task (a tab does not cancel itself; `server.stop`
-ends every connection, its own included), `notFound` for a pid no connection of the server has
-(a turn, an evaluation's child, a connection that ended), `unavailable` without a listener actor
-(a test's session), `badRequest` without an Integer `pid`. It is a **control of the server**, the
-`server.*` kind (ADR-008), not ADR-015 §5's debug authority: the listener uses the capability its
-table already holds for `server.stop`, and nothing of the cancelled process — its stack, its
-objects — is read or answered (§28.2; the inspector of slice E8.3 answers `OwnershipError` for
-another process's objects).
+evaluation it was running ends with the cancellation, its `ensure:` closes the socket — since
+slice WS-E9.0 the session's `finish` closes its evaluator and its connection, with a close frame
+(status 1000) —, and that tab's page reconnects with a new task. The refusals, each before
+anything is cancelled: `ownConnection` for the asking session's own task (a tab does not cancel
+itself; `server.stop` ends every connection, its own included), `notFound` for a pid no
+connection of the server has (a turn, an evaluation's child, a connection that ended),
+`unavailable` without a listener actor (a test's session), `badRequest` without an Integer `pid`.
+It is a **control of the server**, the `server.*` kind (ADR-008), not ADR-015 §5's debug
+authority: the listener uses the capability its table already holds for `server.stop`, and
+nothing of the cancelled process — its stack, its objects — is read or answered (§28.2; the
+inspector of slice E8.3 answers `OwnershipError` for another process's objects).
 
 The region and lease inspector (ADR-018 K, and since M5 ADR-019 J.9 for shared regions; one
 logical and one diagnostic operation):
@@ -1427,7 +1428,8 @@ slice WS-E8.4, its own pid as the diagnostics name it, recorded when its session
 forgets records whose task has ended (`Future >> isPending`, a Level 0 observation) and reports a
 *failed* task — a bug, since network failures end a task normally — on the Transcript.
 `#stop` runs `stop`: `shutDown` cancels every task through its capability (delivered at its park,
-ADR-011 B.4; the task's `ensure:` closes the socket) and closes the listener; the `serveNext`
+ADR-011 B.4; the task's `ensure:` closes the socket, a session's with a close frame since slice
+WS-E9.0) and closes the listener; the `serveNext`
 queued behind it then closes the actor (`Actor currentControl close`), so nothing queued is
 discarded and the actor reports nothing. `#cancelConnection:` (since WS-E8.4; the
 `server.cancelConnection` operation) cancels one task the same way, the one whose record holds the
