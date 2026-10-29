@@ -1850,6 +1850,10 @@ candidacy summary, the stage-7 vocabulary with an empty plan and the statement's
 (ADR-022 "Implementation notes (M8.0)"). Merged on 2026-10-29 (9e0b819); round 1 launched the same
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
 sessions in the browser.
+Slice WS-H2.1 (2026-10-29) wrote M8's documents ahead of the code — the development guide's stream
+table, the architecture's section 7, the glossary's Level 0 terms, the reference mode's
+deterministic form, each part marked in progress until its slice merges — and the documents' plan
+for round 2 and the release (ADR-022 "Implementation notes of slice H2.1").
 
 ### After the first outcome
 
