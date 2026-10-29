@@ -1242,7 +1242,9 @@ without `--sources-dir`), and an empty `[Unreleased]` above it.
 **G.7 The public repository and the security contact** (decision queue item 12; the owner's
 question 7). Default: the repository goes public with the `v0.1.0` tag, and `SECURITY.md` names
 the owner's contact address for reports at that moment; until then it keeps "report privately to
-the repository owner". Nothing in the record depends on the timing.
+the repository owner". Nothing in the record depends on the timing. *D41 (2026-10-29):* the owner
+named the contact while the repository stays private — `incident@hyper-go.com`, in `SECURITY.md`'s
+"Reporting a vulnerability"; the repository's timing stands as question 7 decided.
 
 ### H. The release documentation set (the battle plan's §9 as mirrored in the roadmap; WS-H1)
 
@@ -1804,7 +1806,8 @@ change to the slices' briefs.
 7. **The public repository and the security contact** (G.7; decision queue item 12). *Decided*: the
    repository stays private past 0.1; the security contact is named when it goes public.
    *Consequence*: round 3 ends with the tag `v0.1.0` and the archive in the private repository;
-   `SECURITY.md` keeps its deferral; G.7's publication step leaves the release.
+   `SECURITY.md` keeps its deferral; G.7's publication step leaves the release. *D41
+   (2026-10-29):* the deferral ended, `SECURITY.md` naming the contact (G.7).
 8. **The version and its name** (G.2). *Decided*: `0.1.0`, "ManyTalk 0.1".
 9. **`--sources-dir` and `--open`** (D.6, G.4). *Decided*: both built, `--sources-dir` as the opt-in
    grant of one directory (the recommendation). *Consequence*: the "if accepted" clauses of D.6,

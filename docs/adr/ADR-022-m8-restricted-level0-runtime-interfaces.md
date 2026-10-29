@@ -1229,7 +1229,7 @@ none dropped):
 | 10 | step 5's machine rule — "the checks bind the release machine" (D39) — lives in `docs/conformance.md` only; `baseline_check.py --with-benches` on another machine reports a failure | D39 | **slice WS-D8.1**: the baseline section gains a `**Machine:**` line (the model and core count the bench reads from `sysctl`), which `baseline_check.py` compares with the machine it runs on: elsewhere the rerun's numbers are reported as data and the step passes with the note "not the release machine", as D39 decided; `test_baseline_check.py` covers both |
 | 11 | WS-A10.2's departures 1 and 7 | D36 | **recorded**: kept as built; A12.1 measures departure 1 while it is in the family's path, and a row asks for the rest |
 | 12 | `F-34.3-194`'s broken reference ("§3.1 item 3") | D35, D36 | **recorded**: the owner's, with the next Foundation revision |
-| 13 | the security contact and the public repository | D37 question 7; decision queue item 12 | **recorded**: the repository stays private past 0.2 unless the owner decides otherwise (M.4) |
+| 13 | the security contact and the public repository | D37 question 7; decision queue item 12 | **recorded**: the repository stays private past 0.2 unless the owner decides otherwise (M.4); the security contact named by the owner on 2026-10-29 (D41) |
 | 14 | ADR-006's "Level 0 staging", Proposed, and the hooks it names | ADR-006 | **this record** (A–I; Amendments) |
 
 Fourteen items: nine in a slice (1, 2, 3, 4, 5, 7, 8, 9, 10), one folded into a slice (6), three
@@ -1512,8 +1512,8 @@ format 1, bytecode 2, runtime layout 9)`. A12.3's census reads H1's tag and need
 **M.3 The 0.1.x cuts** ship with M8's release (E9.2); no 0.1.1 before M8's close by default — the
 owner's question.
 
-**M.4 The repository stays private** (D37, question 7); the security contact is named when it goes
-public — the owner's.
+**M.4 The repository stays private** (D37, question 7). The owner named the security contact on
+2026-10-29 while it stays private: `incident@hyper-go.com`, in `SECURITY.md` (D41).
 
 ### N. Primitives, checkpoints and diagnostics
 

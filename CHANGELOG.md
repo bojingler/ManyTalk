@@ -35,6 +35,11 @@ from 0.1.0 on.
   vocabulary with an empty plan, and the staged-conformance statement's stage-7 rows listed apart
   from the later ones. With the flag off nothing changes.
 
+### Changed
+
+- `SECURITY.md` names the security contact, `incident@hyper-go.com` (the owner's decision D41,
+  2026-10-29), instead of deferring it until the repository goes public.
+
 ## [0.1.0] - 2026-10-28
 
 ManyTalk 0.1, the first outcome of the mission statement — a Smalltalk image corpus and a VM for
