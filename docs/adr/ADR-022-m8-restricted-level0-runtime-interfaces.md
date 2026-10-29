@@ -2168,7 +2168,15 @@ evaluators by their names; for a moment it may list an inspector request's turn,
 answers `notFound`. (8) The brief's "add your legs to `tools/browser_legs.py`'s list": the flags
 are in `browser_check.py`'s `main`, which `browser_legs.py --offered` reads; the release gate's own
 list (`scripts/release-gate.sh`, step 4) is D8.2's to extend with `--reload`, `--busy`,
-`--cancel-evaluation` and `--takeover`.
+`--cancel-evaluation` and `--takeover`. (9) `web/embed.py` cuts a file of more than 8192 bytes
+into literals of at most 8192 bytes, which `WebAssets class >> join:` puts back together (the
+served bytes unchanged; `web/EMBED.md`): with the slice's assets in one literal each,
+`CorpusParseTest >> testParsesClassGroup16` (WS-B8's) passed the parallel executor's 10 s per test,
+10.25 s where main's took 9.1 s. The in-image parser's time is quadratic in the length of a literal
+that holds a non-ASCII character — `Parser >> unquote:` copies and enumerates the token's text by
+character, and a non-ASCII `String` indexes its characters in linear time —, so `WebAssets` alone
+parsed in 9.8 s (8.7 s on main); cut, it parses in about 2 s and the group in 2.3 s. Unquoting the
+scanner's bytes would make that parse linear for every literal, a matter for WS-B.
 
 **For WS-E9.2.** The rows it builds on: every tab's session is a front process `session <n>` (a
 `Task`, the connection table's record, its pid stable across reloads) and an evaluator actor

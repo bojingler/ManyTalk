@@ -48,7 +48,9 @@ from 0.1.0 on.
   runs; during an evaluation the workspace and the inspector do not react and show a busy cursor,
   and the evaluation — this tab's or another's — is cancelled from the Processes view
   (`server.cancelEvaluation`), its session going on ([docs/web-tools.md](docs/web-tools.md),
-  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
+  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)); `web/embed.py` cuts an asset into
+  literals of at most 8 KB, which the image's parser reads in a fifth of the time
+  ([web/EMBED.md](web/EMBED.md)).
 
 ### Changed
 

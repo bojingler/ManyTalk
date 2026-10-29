@@ -1125,7 +1125,9 @@ changes no runtime file. What landed, with the decisions the stream had to make:
 - **Security** (`SECURITY.md`'s paragraph). The id grants reattaching to its one session — which the
   token already grants — and is valid only with the token; it is never printed, logged or shown, and
   no diagnostic answers it. The CSP, the token flow, the loopback binding and the assets' paths are
-  unchanged; no new asset.
+  unchanged; no new asset, and the served bytes are still the files', `web/embed.py` now cutting a
+  file of more than 8192 bytes into literals that `WebAssets class >> join:` puts back together
+  (`web/EMBED.md`; ADR-022's notes of the slice, departure 9).
 - **Verification.** `ToolSessionTest` (6 new: a request answered while the evaluation runs, a
   reattach with the evaluation running and its result after it, the grace period's end and its
   extension by an evaluation, a takeover, the own cancel leaving the session and the inspector's

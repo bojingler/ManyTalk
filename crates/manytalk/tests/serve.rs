@@ -293,8 +293,9 @@ fn session_rows(reply: &str) -> usize {
         .iter()
         .filter(|(_, name, _, _)| {
             name.as_deref().is_some_and(|n| {
-                n.strip_prefix("session ")
-                    .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+                n.strip_prefix("session ").is_some_and(|rest| {
+                    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+                })
             })
         })
         .count()
@@ -1730,10 +1731,7 @@ fn a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over() {
     assert!(attached.contains("\"resumed\":true"), "{attached}");
     assert_eq!(json_number(&attached, "number"), Some(number));
     let taken = read_text(&mut second);
-    assert!(
-        taken.contains("\"event\":\"session.takenOver\""),
-        "{taken}"
-    );
+    assert!(taken.contains("\"event\":\"session.takenOver\""), "{taken}");
     let mut byte = [0u8; 1];
     loop {
         match second.read(&mut byte) {
@@ -1794,13 +1792,19 @@ fn a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over() {
         upgrade_presenting(port, &token, Some("0123456789abcdef0123456789abcdef"));
     assert!(attached.contains("\"resumed\":false"), "{attached}");
     assert_ne!(json_number(&attached, "number"), Some(number));
-    assert_ne!(json_string(&attached, "session").as_deref(), Some(id.as_str()));
+    assert_ne!(
+        json_string(&attached, "session").as_deref(),
+        Some(id.as_str())
+    );
     drop(third);
 
     let (rest, err) = server.finish();
     assert_eq!(rest, "", "unexpected standard output: {rest}");
     assert!(!err.contains(&token), "the token leaked to standard error");
-    assert!(!err.contains(&id), "the session id leaked to standard error");
+    assert!(
+        !err.contains(&id),
+        "the session id leaked to standard error"
+    );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
