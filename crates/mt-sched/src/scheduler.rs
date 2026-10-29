@@ -2351,27 +2351,6 @@ impl Scheduler {
         self.origin.elapsed().as_nanos() as u64
     }
 
-    /// Whether a runtime-internal checkpoint of restricted Level 0 named `name` is watched
-    /// (ADR-022 N.2, F.2, F.4; slice WS-L1.1): the installed script declares the name, or a
-    /// process awaits it (`Checkpoint await:`). Only a watched Level 0 checkpoint is arrived at
-    /// ([`reach`](Self::reach)): an unwatched one is no pass of the trace and draws no seeded
-    /// decision, so that the pass traces of a single-process scripted test under `--level0` equal
-    /// its traces without the flag, as F.2 compares them, and the reference executor's draws move
-    /// only by the attempts' entries. One load while no script is installed and nobody awaits.
-    pub fn level0_watched(&self, name: &str) -> bool {
-        if !self.script_installed.load(Ordering::SeqCst)
-            && self.awaiting.load(Ordering::SeqCst) == 0
-        {
-            return false;
-        }
-        let state = lock(&self.checkpoints);
-        state
-            .script
-            .as_ref()
-            .is_some_and(|installed| installed.progress.validated().checkpoint(name).is_some())
-            || state.awaiters.iter().any(|(_, awaited)| awaited == name)
-    }
-
     /// Settles the slot: the process (if given back) stays for the host, the state is
     /// `Terminal`, the live count drops.
     pub fn terminal(&self, pid: Pid, process: Option<Box<Process>>) {

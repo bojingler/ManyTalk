@@ -24,7 +24,8 @@
 //!   not suppress it (its record of the method on the worker exists and counts down no
 //!   suppression); the process
 //!   is unmasked, has its home region, selects no allocation domain and has no default
-//!   allocation lease, is scheduled, and its issuing frame is not materialised; the receiver is
+//!   allocation lease, and is scheduled (a materialised frame issues too: its temporary stores
+//!   are barriers); the receiver is
 //!   an immediate, `nil`, `true`, `false`, a tag-1 object, a class, or an object of the
 //!   process's home tag when the summary has `NO_RECEIVER_READ`; every argument is an immediate,
 //!   a tag-1 object, a class, a block admitted by its manifest (B.2) or another object of the
@@ -74,10 +75,10 @@
 //!   until the epoch moves. The reference executor reads no clock for it (F.4's replay).
 //! - **The counters** ([`SessionCounters`], N.1, N.3): per worker, on their own cache lines,
 //!   summed by `RuntimeDiagnostics levelZero`.
-//! - **The checkpoints** of N.2 (`Interpreter::level0_arrive`): arrived at only while the
-//!   installed script declares the name or a process awaits it
-//!   (`Scheduler::level0_watched`), so that an unscripted run's pass traces and seeded draws
-//!   move only by the attempts' entries (F.2); a hold at them is WS-L1.2's (L.5) and is passed.
+//! - **The checkpoints** of N.2 (`Interpreter::level0_arrive`): every arrival recorded in the
+//!   checkpoint trace, an unconstrained one a seeded decision of the reference executor as
+//!   every runtime-internal checkpoint is (ADR-011 A.1; the helper's under its owner's name);
+//!   a hold at them is WS-L1.2's (L.5) and is passed.
 //!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
@@ -687,8 +688,10 @@ impl Interpreter {
         };
         // C.1 item 3: unmasked, outside a transaction, the home region bound, no allocation
         // domain selected, no default allocation lease (its fresh storage and its quota are the
-        // lease's state), a bytecode frame not materialised (a deferred reference lives on the
-        // stack only, D.2), a scheduled process (an attempt is a scheduler entry).
+        // lease's state), a bytecode frame, a scheduled process (an attempt is a scheduler
+        // entry). A materialised frame issues too: a store into one of its temporaries, which
+        // live in its heap `Context`, is a barrier (`exec`'s temporary stores), so no deferred
+        // reference enters the heap (D.2) and a rewind finds the temporaries as they were.
         let frame = process.frames[site.frame];
         if process.cancel.mask_depth != 0
             || process.txn.is_some()
@@ -696,7 +699,6 @@ impl Interpreter {
             || !process.authority.has_home()
             || !process.authority.alloc_stack.is_empty()
             || process.authority.default.is_some()
-            || frame.is_materialised()
             || !matches!(frame.kind, FrameKind::Method | FrameKind::Block)
         {
             return None;
@@ -1468,16 +1470,24 @@ impl Interpreter {
     // The checkpoints (N.2)
     // -----------------------------------------------------------------------------------------
 
-    /// Arrives at the Level 0 checkpoint `name` (ADR-022 N.2) when it is watched — the installed
-    /// script declares it, or a process awaits it ([`mt_sched::Scheduler::level0_watched`]) —
-    /// and answers whether the seed drew a yield there (reference mode, an unconstrained arrival
-    /// with another process runnable). A hold is WS-L1.2's (L.5): passed here. Allocates nothing.
+    /// Arrives at the Level 0 checkpoint `name` (ADR-022 N.2: every arrival recorded, never rolled
+    /// back) and answers whether the seed drew a yield there (reference mode, an unconstrained
+    /// arrival with another entry runnable, A.2). In parallel mode without a script the pass goes
+    /// to the worker's own log (`Scheduler::pass_if_unscripted`); the arriving process's name and
+    /// frame — a shell's are its owner's — are worked out only while a script is installed, the
+    /// only time they are compared. A hold is WS-L1.2's (L.5): passed here.
     pub(crate) fn level0_arrive(&mut self, heap: &Heap, process: &Process, name: &str) -> bool {
-        if !self.sched.level0_watched(name) {
+        if self.sched.pass_if_unscripted(name) {
             return false;
         }
-        let role = self.process_name(heap, process);
-        let context = self.frame_context(heap, process);
+        let (role, context) = if self.sched.script_installed() {
+            (
+                self.process_name(heap, process),
+                self.frame_context(heap, process),
+            )
+        } else {
+            (None, mt_sched::FrameContext::none())
+        };
         matches!(
             self.sched
                 .reach(Pid(process.pid), name, role.as_deref(), &context),

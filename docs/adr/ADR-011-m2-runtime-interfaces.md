@@ -3484,8 +3484,9 @@ unclaimed attempt at its observation, so a seed replays the same interleaving (F
 for Level 0); in parallel mode the token goes onto the issuing worker's own deque with one
 `wake_one`, a thief or the owner claims it, and a park follows B.2's protocol over the slot's
 `waiting` word (`Parked::WokenMeanwhile` when the helper published first). The runtime-internal
-checkpoints of ADR-022 N.2 are arrived at only while a script declares them or a process awaits
-them (`Scheduler::level0_watched`), so an unscripted run's seeded draws move only by the entries.
+checkpoints of ADR-022 N.2 are ordinary checkpoints: every arrival recorded in the trace, an
+unconstrained one a seeded decision in reference mode (A.1's rule 4), the helper's under its
+owner's name.
 
 ## Open questions
 

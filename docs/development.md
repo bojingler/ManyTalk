@@ -267,8 +267,8 @@ in ADR-021 K, "Shared files and the order of integration").
   without it: a different outcome or failure message is a defect of Level 0 by definition, while a
   different pass trace of a multi-process test is legal, the attempts shifting the seeded draws
   (§21.4, §21.5; F.2). The runtime-internal checkpoints `#level0Issued` to `#level0Rewound` (N.2)
-  are arrived at since WS-L1.1 while a script declares them or a process awaits them; a script
-  orders an attempt against its continuation through them, a hold on a helper's checkpoint
+  are arrived at since WS-L1.1, every arrival recorded in the trace; a script orders an attempt
+  against its continuation through them, a hold on a helper's checkpoint
   holding the attempt's entry, not a process (F.4; the holds WS-L1.2's, in progress).
   `waitChains` shows a continuation waiting for its own attempt as a known `#level0` edge, never
   a cycle (H.1; the edge since M8.0, the wait itself WS-L1.1's). These readers are diagnostics

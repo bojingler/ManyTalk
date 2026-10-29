@@ -584,12 +584,13 @@ fn exec<M: Mode>(
             }
         }
         I::StoreTemporary(n) | I::PopStoreTemporary(n) => {
-            // ADR-022 D.2: a deferred reference never enters a materialised frame's `Context` (a
-            // heap slot); none can, since a materialised frame issues nothing and every
-            // materialisation is a barrier — resolved here should one reach it.
+            // ADR-022 D.2, E.1 row 10 (slice WS-L1.1): a materialised frame's temporaries live in
+            // its heap `Context`, so a store into one is a managed store — a barrier, resolving
+            // every live slot first: no deferred reference enters a heap slot, and a rewind finds
+            // the temporaries as they were at the issue (the snapshot holds the stack's alone).
             if M::LEVEL0
                 && frame.is_materialised()
-                && let Some(e) = level0_operands::<M>(interp, heap, process, 1)
+                && let Some(e) = level0_barrier::<M>(interp, heap, process)
             {
                 return Ok(e);
             }
@@ -685,9 +686,10 @@ fn exec<M: Mode>(
             }
         }
         I::PopBindTemporary(n) => {
+            // As `StoreTemporary` (E.1 row 10 for a materialised frame).
             if M::LEVEL0
                 && frame.is_materialised()
-                && let Some(e) = level0_operands::<M>(interp, heap, process, 1)
+                && let Some(e) = level0_barrier::<M>(interp, heap, process)
             {
                 return Ok(e);
             }

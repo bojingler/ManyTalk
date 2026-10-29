@@ -2655,10 +2655,9 @@ commits between were documents only). What landed, crate by crate, with the exac
   reused across issues of its slot), `issuer` and `has_live_issuer_from` (a frame's live slots),
   `has_resolved`, and `mark_inline` and `take_inline` (H.3: the send a rewind left its frame at
   executes inline once).
-- **The scheduler (`mt-sched`; H.1, H.2, N.2).** `Scheduler::level0_nanos` (the predictor's floor
-  under the parallel executor; the reference executor reads no clock for Level 0) and
-  `level0_watched(name)` (whether an installed script declares a checkpoint name or a process awaits
-  it); the helper entry of M8.0 called.
+- **The scheduler (`mt-sched`; H.1, H.2).** `Scheduler::level0_nanos` (the predictor's floor
+  under the parallel executor; the reference executor reads no clock for Level 0); the helper entry
+  of M8.0 called.
 - **The summary (`mt-bytecode`; B.1, B.3).** `summary::candidacy_of(codes, primitive)`, the
   summary over a method's bytecodes and its blocks', which the interpreter collects from the
   method's literals at any depth.
@@ -2676,7 +2675,7 @@ commits between were documents only). What landed, crate by crate, with the exac
   computed by `Interpreter::level0_classify` from the worker's `Predictor` record of the method,
   or from its bytecodes when it has none. `Interpreter::level0_consider` then asks the predictor,
   the process (unmasked, outside a transaction, not a shell, its home bound, no allocation
-  domain, no default lease), the frame (a method or block frame not materialised), the operands
+  domain, no default lease), the frame (a method or block frame), the operands
   (C.1 item 2: the receiver an immediate, `nil`, `true`, `false`, a tag-1 object, a class, or an
   object of the process's home tag under `NO_RECEIVER_READ`; an argument an immediate, a tag-1
   object, a class, a block whose manifest captures no mutable cell and has no non-local return, or
@@ -2740,8 +2739,10 @@ commits between were documents only). What landed, crate by crate, with the exac
 - **The counters and the checkpoints (N.1–N.3).** `SessionCounters`: one `Level0Counters` per
   worker on its own 128-byte line (`COUNTER_WORKERS` = 64, beyond which workers share modulo),
   relaxed, the live gauge's parts wrapping and their sum exact; `RuntimeDiagnostics levelZero`
-  sums them. `Interpreter::level0_arrive` arrives at N.2's names only while
-  `Scheduler::level0_watched` says one is watched, the helper's in the owner's name; a hold there is
+  sums them. `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
+  checkpoint — each arrival recorded in the trace, never rolled back, an unconstrained one a seeded
+  decision in reference mode —, the helper's under its owner's name (the shell's process object is
+  the owner's), its name and frame worked out only while a script is installed; a hold there is
   passed (L1.2's).
 - **Tests.** `mt-interp`'s unit tests (the counters, the predictor's back-off and ways, the barrier
   rows and the guard causes, the third column against the categories); `mt-interp/tests/level0.rs`
@@ -2755,12 +2756,14 @@ commits between were documents only). What landed, crate by crate, with the exac
   harness: the deferred oop through a collection, the shells traced by their owner and a running
   one by its worker, a running shell lent at a world stop, the hand-back cycle under the heap's
   stress mode, a helper stopped by its owner's drop request); `mt-conformance/tests/level0_model.rs`
-  (below); and in the corpus `Conformance-LevelZero`'s `LevelZeroHashTest`, F-34.3-191's `sunit`
-  leg (a), written before WS-D8.1's skeletons merged (its comment and the package's say so): a
-  class-side candidate builds an `IdentitySet` and an `IdentityDictionary` keyed by 64 fresh keys
-  inside an attempt, which is accepted, and every key is found again with the hash observed
-  inside — under both executors and over 100 seeds; it skips without the flag. `scripts/check.sh`
-  runs the package under `--level0` on both executors over a freshly built image.
+  (below); and in the corpus `Conformance-LevelZero`, WS-D8.1's skeletons (merged first, which
+  superseded the slice's own `sunit` leg of F-34.3-191): the skip line removed from the 32 tests
+  that named WS-L1.1 alone, touching nothing else — `LevelZeroHashTest`'s legs (a) and (c),
+  `LevelZeroRevocationTest`'s lent operand, the thirteen of `Level0OperandTest`, the fourteen of
+  `Level0BarrierTest` but the cancellation's, `Level0DiagnosticsTest`'s accepted attempt and
+  `Level0ProgressTest`'s helping path —, every one passing under `--level0` on both executors;
+  the eleven that name WS-L1.2 or WS-D8.2 too stay skipped. `scripts/check.sh` runs the package
+  under `--level0` on both executors over a freshly built image.
 - **A fix outside the mechanism.** `Interpreter::start_send` gives up the cancellation mask of the
   process's last settlement (`Executor::settle` masks a settling process, §8.4): `manytalk test`
   re-arms the process that ran `selector:` for `runCase`, which therefore ran masked — never a
@@ -2796,8 +2799,12 @@ this one, the compare-and-swap making either safe.
 2. A shell's authority context names `SHELL_PRINCIPAL`, beyond the pid space, with the owner's home
    region and subdivision: its allocations take the owner's home tag, and an access that reaches
    `Plain`'s slow path from a primitive finds no authority and faults, so the attempt drops.
-3. An issue from a materialised frame is refused (C.1 item 3 extended): a deferred reference lives
-   on the stack only (D.2), and a `Context` would expose the frame's slots.
+3. A materialised frame issues as any other, and a store into one of its temporaries — which live
+   in its heap `Context` — is a barrier of the `Level0` mode (E.1 row 10's managed store), so no
+   deferred reference enters a heap slot (D.2) and a rewind finds the `Context`'s temporaries as
+   they were at the issue; the snapshot holds the stack's alone. Every block creation materialises
+   its frame, so refusing such frames — the slice's first form — left most methods with a block
+   unable to issue (`Level0BarrierTest>>testAFuturesObservationResolvesFirst` found it).
 4. B.1's summary byte packs the decision, not the nine bits (the integrator's note at M8.0's merge):
    `KNOWN`, `CANDIDATE` (`MAY_SPECULATE` and the cost hint) and `NO_RECEIVER_READ` in a parallel
    array of the method cache, the nine bits in the worker's predictor record; H.2's history lives
@@ -2818,8 +2825,11 @@ this one, the compare-and-swap making either safe.
 9. `candidates` counts a send whose byte says it is worth trying, before the predictor's say, and
    `suppressed` counts the predictor's refusals, a missing record included; `helped` and `waited`
    count an attempt once at most.
-10. N.2's checkpoints are arrived at only while watched (`level0_watched`), so that an unscripted
-    run's trace and seeded draws do not move by them (F.2); holds at them pass until L1.2.
+10. Holds at N.2's checkpoints pass until L1.2. (The slice's first form arrived at them only while a
+    script or an awaiter watched them; `Conformance-LevelZero`'s tests read the unscripted trace,
+    as N.2's "an attempt's arrivals are recorded" has it, so every arrival is recorded now, and
+    `level0_diff.py` (D8.2) leaves the `#level0…` names out when it compares a single-process
+    scripted test's traces flag on against off.)
 11. The rewind restores the operands pending under the send, not only the temporaries, where C.7
     cuts the operand stack to the height below the receiver: after the issue the continuation may
     consume a pending operand without observing a deferred reference — a cascade's last part takes
