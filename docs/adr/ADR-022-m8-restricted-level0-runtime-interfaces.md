@@ -2633,3 +2633,48 @@ evaluators' current turns. `server.cancelConnection` of another session's front 
 session — its evaluator closed with it — and the `--cancel` leg for another connection's task
 should name a `session <n>` row; `browser_check.py`'s `processes_view` answers each row's
 `evaluation` (`own`, `other`) and its control (`ownEvaluation`, `evaluation`, `connection`).
+
+## Implementation notes of slice P2.1 (WS-P2, round 1)
+
+Slice WS-P2.1 (L.4; G.1–G.4, J row 2, L.9's row P2.1; D40 question 4) on main 9e0b819, the merge
+of slice M8.0, merged with main 366a70a and 6bc9e11 (documents only) and 698a839 (slices WS-D8.1
+and WS-E9.0) before its verification: M8's measuring stream in round 1. It builds M8's two
+instruments and measures; it changes no runtime code, and its measurements stay on 9e0b819, which
+RESULTS.md's section says. What landed, with the exact names:
+
+- **`crates/mt-conformance/benches/level0_costs.rs`** (`harness = false`, a `[[bench]]` of
+  `mt-conformance`; compiled by `scripts/check.sh`, never run by it): G.1's seven sections —
+  `attempt`, `handoff`, `idle`, `thrash`, `kernels`, `collect`, `corpus` — every program written
+  as the doits `manytalk run [--level0] [--workers N]` evaluates, the flag on against the flag off
+  alternating run by run (the first of a pair alternating round by round), one warm-up of each.
+  Every doit first defines the bench's class `Level0Bench` at run time — `Behavior primDefine:`
+  with its header (category `Level0-Bench`), sealed and bound, every method compiled by `Compiler
+  compile:in:classified:` and installed with `addSelector:withMethod:` (ADR-021 B.1, C.3) —, then
+  times its loop with `SystemClock monotonicMillis`, checks its result and answers `{ ms }`
+  followed by the deltas of `RuntimeDiagnostics levelZero`'s fourteen counts over the loop (N.1's
+  order). Options: `--only`, `--workers a,b,…` (the parallel worker counts of `attempt` 1,15,
+  `thrash` 15, `kernels` 1,4,8,15 beside the reference executor, `collect` 1,15; `handoff` on
+  15), `--runs N`, `--pads a,b,…` (`idle`'s environment sizes, default 0, 1 280 and 2 560 bytes),
+  `--build NAME=MANYTALK,IMAGE` (repeated: every section on every build, alternating),
+  `--manytalk`, `--image`, `--quick`. Each section prints the candidacy summaries
+  (`summary::candidacy`, B.3) of the methods its rows send — this tree's corpus planned
+  in-process (`mt_boot::plan_corpus`), the bench's sources compiled by `mt-compiler` — with what
+  C.1 and H.2's defaults make of each send (rejected by the summary, not admitted, under the
+  predictor's floor, a candidate), and says under its table whether anything speculated.
+- **`family_costs --only scaling --warm`** (J row 2): after the cold table, "The checks warm:
+  three operations in one process, the first discarded" — `g5_warm`, the cold doit's inline loop
+  and then three operations at the doit's top level (the check's own shape: A11.6 found the
+  operation's place in the doit moving it by a quarter), on the section's worker counts from 8 up;
+  per check the inline loop, the first operation, operations 2 and 3 pooled over the runs
+  (`middle`, the median of an even count the mean of its two middle values), the first
+  operation's speed-up, the later two's, and the cold table's row beside them. `support::Args`
+  reads `--warm` as a flag without a value, as `--quick`.
+- **`tools/baseline_check.py`**: `warm_column`, `warm_beside` and `parse_bench_warm` — a checks
+  table's column whose header begins with `warm`, and a `--warm` bench output's warm table, are
+  reported beside each check ("…: 10.17× passes; warm 10.48× beside it (reported, not a
+  criterion: D40 question 4)"), never checked; merged with WS-D8.1's machine line and
+  release-machine rule, both kept. `tools/tests/test_baseline_check.py` covers a section without
+  the column (the cold numbers alone, as before), with it (the warm number beside each check, a
+  cold number under its criterion failing whatever the warm one, a warm cell without a number),
+  and the bench's warm table (the 15-worker rows reported, the 8-worker ones not, the criterion
+  the cold rows').
