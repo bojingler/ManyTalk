@@ -34,7 +34,7 @@ corpus." So weak references ship with M8's release, whose number is the owner's 
 possibly in two steps — **W1**, the full corpus concept with its classes and contract final even
 where the runtime does not clear yet, and **W2**, the runtime that makes every part of it weak —,
 and the corpus adopts the concept now wherever it is necessary or useful (section E). The round
-placement is the integrator's to propose (G.5).
+placement is the integrator's to propose (G.6).
 
 **What exists on main (ccc8cf1), verified in the code.**
 
@@ -222,19 +222,24 @@ their elements, so they run as fixtures of the second tier (`fixtureKind` `#coll
   without saying so; the shells of A.2 keep their strong state in ordinary instance variables.
 - `#ephemeron`: an identity class with named instance variables only, the first the key and the
   others the value part (`Ephemeron`'s `key` and `value`).
-- Both are refused for value classes, as today. The boot planner, the Tonel reader,
-  `ClassDefinitionReader` and the run-time definition — `classDefine`, with
-  `PackageManager class >> definableTypesOf:` and `shapeOfType:` — admit `#weak` with W2.1 and
-  `#ephemeron` with W2.2, together with the collector's handling of each: a run-time `#weak` class
-  before W2.1 would be cleared by today's rules.
+- Both are refused for value classes, as today. For identity classes the readers differ today: the
+  boot planner, the Tonel reader and `ClassDefinitionReader` accept `#weak` — a corpus class
+  declaring it would get today's `Format::Weak`, clearing by allocation —, the lowering refuses
+  `#ephemeron` (`UnsupportedShape`), and `parse_definition` refuses both. **W1.1 makes every reader
+  refuse `#weak` until W2.1 and `#ephemeron` until W2.2**, so that no class gets either shape
+  before the collector handles it; W2.1 admits `#weak` and W2.2 `#ephemeron` in the boot planner,
+  the Tonel reader, `ClassDefinitionReader` and the run-time definition — `classDefine`, with
+  `PackageManager class >> definableTypesOf:` and `shapeOfType:` —, each together with the
+  collector's handling of its shape.
 - **`WeakArray` and `Ephemeron` take no subclass in M8**, from W1 on: the boot planner,
   `ClassDefinitionReader` and the run-time definition refuse a class whose superclass is one of
-  them. Because `#type` is per class, a subclass declared in W1 would keep a strong shape when its
-  superclass turns `#weak` or `#ephemeron` at W2, or carry named slots a weak object makes weak; the
-  refusal keeps W2 from changing what such a class means. The shells, `WeakIdentitySet` and
-  `WeakIdentityKeyDictionary`, are ordinary collections and may be subclassed. A later record may
-  admit subclasses that inherit the shape, the readers refusing named instance variables under
-  `#weak`.
+  them, recognising the two by their sealed global names — a new position among the well-known
+  classes would be a layout change in W1 (ADR-005). Because `#type` is per class, a subclass
+  declared in W1 would keep a strong shape when its superclass turns `#weak` or `#ephemeron` at W2,
+  or carry named slots a weak object makes weak; the refusal keeps W2 from changing what such a
+  class means. The shells, `WeakIdentitySet` and `WeakIdentityKeyDictionary`, are ordinary
+  collections and may be subclassed. A later record may admit subclasses that inherit the shape,
+  the readers refusing named instance variables under `#weak`.
 
 **A.7 Representation** (the slice refines it). The set keeps open addressing over a `WeakArray`
 whose empty slots hold a private marker and in which `nil` is a tombstone — an element removed or
@@ -253,13 +258,13 @@ else holds survives.
 ### B. The two steps
 
 **B.1 W1 holds every entry strongly.** W1 builds A whole: the four classes with their final class
-comments and protocols, their tests, the refusal of subclasses of `WeakArray` and `Ephemeron` in
-the readers (A.6; a small Rust change beside the corpus), the rule for corpus work (E.2), the
-compatibility rows (E.3) and ADR-010's row. `WeakArray` is an ordinary pointer object and
-`Ephemeron` an ordinary pair, so nothing is cleared yet — the owner's "still not weak in the first
-step". Code written against W1 relies on A.4 alone and needs no change at W2. W2 changes no
-protocol of the four classes: besides their two `#type` lines it changes the readers' admission of
-the shapes (`ClassDefinitionReader`, `PackageManager`), the tools' rendering of them
+comments and protocols, their tests, the readers' refusals of `#weak`, `#ephemeron` and subclasses
+of `WeakArray` and `Ephemeron` (A.6; a small Rust change beside the corpus), the rule for corpus
+work (E.2), the compatibility rows (E.3) and ADR-010's row. `WeakArray` is an ordinary pointer
+object and `Ephemeron` an ordinary pair, so nothing is cleared yet — the owner's "still not weak in
+the first step". Code written against W1 relies on A.4 alone and needs no change at W2. W2 changes
+no protocol of the four classes: besides their two `#type` lines it changes the readers' admission
+of the shapes (`ClassDefinitionReader`, `PackageManager`), the tools' rendering of them
 (`Behavior >> instanceShape`, `ToolSession`), adds a diagnostic
 (`RuntimeDiagnostics weakReferences` and its row in `corpus/PRIMITIVES.md`), and widens
 `ActorReference`'s contract (D.4: an actor closed by W1's code is closed as before; one left idle
@@ -293,8 +298,18 @@ own value part — or the value parts of other such ephemerons —, key and valu
 storage, a lent region or a lease's storage, an owner inside a transaction) and of the load
 (D.6); W2's tests assert that, never application code (A.4 item 2).
 
-**B.4 If W2 misses 0.2**, 0.2 ships W1, and its staged-conformance statement says that weak
-collections hold their entries strongly (E.4; question 8).
+**B.4 The cuts, if W2 misses 0.2 in whole or in part** (question 8). Each slice of W2 leaves a
+consistent release behind it, the statement saying what holds strongly (E.4):
+
+- **W2 entirely**: 0.2 ships W1; every weak collection holds its entries strongly, and the layout
+  stays 9.
+- **W2.1 only**: `WeakArray` and `WeakIdentitySet` clear; `Ephemeron` and
+  `WeakIdentityKeyDictionary` keep W1's strong hold, and `#ephemeron` stays refused; the symbol
+  table and idle actors stay as in 0.1.
+- **W2.1 and W2.2, without W2.3**: every weak collection clears; the symbol table keeps every
+  Symbol, unreachable idle actors are not reclaimed — `SECURITY.md`'s known limit and
+  `ActorReference`'s class comment stay as they are —, and the runner's close stays the only
+  clean-up of a test's idle actors.
 
 ### C. The rules
 
@@ -390,10 +405,16 @@ ephemeron itself, its key and value part set to `nil`, and the structure holding
   drains, the ephemerons still indexed are cleared, key and value part to `nil`, and counted; then
   `process_weak` runs, so a weak slot keeps what a surviving ephemeron's value keeps. The runtime's
   ephemeron roots (D.4) join the same index.
-- The criterion (W2.2's measurement, G.3): at 10⁴ and 10⁵ ephemerons, in a chain and in a fan of
+- The criterion (W2.2's measurement, G.4): at 10⁴ and 10⁵ ephemerons, in a chain and in a fan of
   independent keys, a collection's pause stays within twice the same heap's pause with the pairs
   held strongly, and a heap without ephemerons stays within noise of the release's
-  (`gc_costs --only heap`) — the bound §29.1 and ADR-021's pause rows ask of every root source.
+  (`gc_costs --only heap`, run unchanged) — the bound §29.1 and ADR-021's pause rows ask of every
+  root source. The harness is W2.2's own: an ignored release test on a bare heap,
+  `crates/mt-heap/tests/ephemeron_costs.rs`
+  (`cargo test --release -p mt-heap --test ephemeron_costs -- --ignored --nocapture`), which builds
+  the chain, the fan and their strongly held twins, prints each collection's pause and leaves the
+  judgement to the slice's notes, a timing being no assertion; no file of
+  `crates/mt-conformance/benches`, WS-P2's, changes.
 - ADR-005's note of M1b ("rejected until a non-moving space exists") is superseded: the fixpoint
   runs inside the copy.
 
@@ -404,8 +425,12 @@ since loading checks the image format version only and the layout version is com
 alone (Context). And kind 5 is one a binary of layout 9 reads as a corrupt header while its
 `verify` would answer "ok", ADR-005's reason for the version, for which kind 33 moved it from 8 to
 9 (ADR-001's amendment of WS-A11.3). So W2.1 moves the version with the policy, and W2.2's kind 5
-rides on it; image format 1 and bytecode 2 stay. ADR-022 M.2 fixed layout 9 for M8 and made a
-change the owner's (question 3); the release's number is question 11.
+shares it **only if W2.2 merges before the release**: between the two merges a binary of layout 10
+without kind 5 would read a W2.2 image as corrupt while `verify` answers "ok", which is tolerable
+only while no binary of layout 10 has been released — images are rebuilt with `manytalk build`
+across that window, as at every layout change in a milestone —; should W2.2 come after a release
+that ships W2.1, kind 5 takes **layout 11**. Image format 1 and bytecode 2 stay. ADR-022 M.2 fixed
+layout 9 for M8 and made a change the owner's (question 3); the release's number is question 11.
 
 **D.3 The weak symbol table** (W2.3).
 
@@ -528,13 +553,13 @@ where corpus reviews read P8–P11:
 > object), and when losing the entry once nothing else holds the object is invisible through the
 > structure's protocol, its size and enumeration aside. Weakness works where the structure is
 > private: in a process's or an actor's state, or in a `local` binding's value; one bound in
-> class-side state or a global lives in region 0 and holds strongly, as one in a shared region or
-> in lent storage does. A structure holds an entry strongly when the entry is a participant its
-> registration keeps alive (a subscriber, a listener, a session, a handle a tool hands out, pending
-> work), when the protocol has an explicit removal, or when the entry must live until a declared
-> lifecycle step (a `close`, the end of a grace period). Values are never held weakly, and nothing
-> is finalized: an object that owns an external resource closes it through its own lifecycle
-> protocol, never because it became unreachable.
+> class-side state or a global lives in region 0 and, in M8, holds strongly (ADR-023 A.4: not
+> promised), as one in a shared region or in lent storage does. A structure holds an entry strongly
+> when the entry is a participant its registration keeps alive (a subscriber, a listener, a
+> session, a handle a tool hands out, pending work), when the protocol has an explicit removal, or
+> when the entry must live until a declared lifecycle step (a `close`, the end of a grace period).
+> Values are never held weakly, and nothing is finalized: an object that owns an external resource
+> closes it through its own lifecycle protocol, never because it became unreachable.
 
 **E.3 Compatibility rows.** W1 sends them for `docs/compatibility-plan.md` (ADR-022 L.7: `docs/*` is
 WS-H2's, every stream sending its rows):
@@ -553,27 +578,31 @@ change for 0.2 was WS-D8.1's (ADR-022 A.3); its final text, WS-H2.2's (L.5), gai
 among "Three things the statement also says": weak references are ADR-023's; in 0.2 their
 structures hold strongly in shared storage, in lent regions and while their owner is inside a
 transaction; and ManyTalk has no finalization and no instance enumeration, which §28.4 names beside
-them. If W2 misses 0.2 (B.4), the sentence says instead that weak collections hold every entry
-strongly. `StagedConformance current` gains no field.
+them. Under B.4's cuts the sentence says what the cut leaves strong: with W2 missing entirely, that
+weak collections hold every entry strongly; with W2.1 alone, that `WeakIdentityKeyDictionary` and
+`Ephemeron` hold their entries strongly; without W2.3, that the symbol table keeps every Symbol and
+an idle actor nothing reaches is not reclaimed. `StagedConformance current` gains no field.
 
 ### F. Conformance and tests
 
-**F.1 Three hand-chosen rows**, since §28.4 is prose and the matrix has none:
+**F.1 Four hand-chosen rows**, since §28.4 is prose and the matrix has none — three on weak slots,
+which W2.1 seeds, and one on ephemerons, which W2.2 seeds, so that each slice's clearing ships with
+its row whatever B.4's cuts leave:
 
-| Row | Text |
-|---|---|
-| `R-28.4-01` | A weak slot or an ephemeron never exposes a discarded allocation: after an attempt that stored its own allocation into one aborts or retries, it answers what it held before the attempt or `nil`, never the discarded object, before and after a collection |
-| `R-28.4-02` | A weak reference never exposes a provisional allocation, and no execution observes a clear its own view cannot explain: an attempt's reads of a weak slot, and a borrower's reads of lent storage, are explained by one state, and a slot that a validating reader may read is never cleared without that reader's validation seeing it |
-| `R-28.4-03` | Weak observations have a legal reference explanation: a weak slot or an ephemeron is cleared only when nothing outside it reaches its referent or key; a value is never cleared; a cleared slot stays `nil` until a store; an ephemeron's value is kept while its key is reached from elsewhere and cleared with it, a value that reaches its own key not keeping it |
+| Row | Text | Seeded by |
+|---|---|---|
+| `R-28.4-01` | A weak slot never exposes a discarded allocation: after an attempt that stored its own allocation into one aborts or retries, the slot answers what it held before the attempt or `nil`, never the discarded object, before and after a collection | W2.1 |
+| `R-28.4-02` | A weak reference never exposes a provisional allocation, and no execution observes a clear its own view cannot explain: an attempt's reads of a weak slot, and a borrower's reads of lent storage, are explained by one state, and a slot that a validating reader may read is never cleared without that reader's validation seeing it | W2.1 |
+| `R-28.4-03` | Weak-slot observations have a legal reference explanation: a weak slot is cleared only when nothing outside it reaches its referent; a value is never cleared; a cleared slot stays `nil` until a store | W2.1 |
+| `R-28.4-04` | Ephemerons have a legal reference explanation and expose no discarded allocation: an ephemeron's value is kept while its key is reached from elsewhere and cleared with it, a value that reaches its own key not keeping it; an ephemeron whose key is a value is never cleared; after an attempt that stored its own allocation into one aborts or retries, it holds what it held before the attempt or is cleared, never the discarded object | W2.2 |
 
 They are **stage 1** rows, as `R-1-01` and `R-21.1-01` to `R-21.1-08` are: no stage-1 plan exists,
 so no plan or vocabulary changes, and every `--stage N` gate requires them, the stage-6 gate inside
 the release gate included; their transactional legs use stage-5 facilities, as the statement's
-rows use later stages'. W2.1 seeds `R-28.4-01` and `R-28.4-02`, W2.2 `R-28.4-03` (its ephemeron
-legs), in `tools/spec_matrix.py`'s `SEEDED` (group `reflection`, located at §28.4's heading) — a
-small change to WS-D8's file, as slice C8.0 seeded `R-1-01` — with their tests passing, never as
-rows a gate meets `missing`. Their tests are `Conformance-Execution.WeakReferencesTest`, under both
-executors and in the gates' soaks.
+rows use later stages'. Each slice seeds its rows in `tools/spec_matrix.py`'s `SEEDED` (group
+`reflection`, located at §28.4's heading) — a small change to WS-D8's file, as slice C8.0 seeded
+`R-1-01` — with their tests passing, never as rows a gate meets `missing`. Their tests are
+`Conformance-Execution.WeakReferencesTest`, under both executors and in the gates' soaks.
 
 **F.2 Unit tests.**
 
@@ -604,12 +633,14 @@ executors and in the gates' soaks.
 **G.1 The stream letter is `WS-W`** (weak references), its slices named after the steps: WS-W1.1
 for W1; WS-W2.1, WS-W2.2 and WS-W2.3 for W2 (question 9).
 
-**G.2 WS-W1.1 — the corpus concept** (size M; corpus, documents and two small refusals). Files: the
+**G.2 WS-W1.1 — the corpus concept** (size M; corpus, documents and A.6's refusals). Files: the
 four classes in `corpus/Kernel-Collections` (`WeakArray.class.st`, `WeakIdentitySet.class.st`,
 `Ephemeron.class.st`, `WeakIdentityKeyDictionary.class.st`) and the package's comment; F.2's tests
-in `corpus/Kernel-Tests`; the refusal of subclasses of `WeakArray` and `Ephemeron` (A.6) in the
-boot planner (`crates/mt-boot/src/plan.rs`), in `ClassDefinitionReader` and in the run-time
-definition (`parse_definition`); ADR-010's row (A.5); the rows it sends to WS-H2 — E.2's paragraph
+in `corpus/Kernel-Tests`; A.6's refusals — of `#weak` and `#ephemeron` until their slices, and of
+subclasses of `WeakArray` and `Ephemeron`, recognised by their sealed global names — in the boot
+planner (`crates/mt-boot/src/plan.rs`), the Tonel reader (`crates/mt-syntax/src/tonel.rs`),
+`ClassDefinitionReader` (a small change sent to WS-B8) and the run-time definition
+(`parse_definition`); ADR-010's row (A.5); the rows it sends to WS-H2 — E.2's paragraph
 for `corpus/README.md` with the package list, E.3's rows for `docs/compatibility-plan.md`, the
 glossary's *weak reference* and *ephemeron*, the CHANGELOG. It verifies both suites (only the new
 tests added), `manytalk lint corpus` (the comments), the corpus and temporaries tests of `mt-boot`
@@ -624,14 +655,14 @@ clears.
   treatment); the leader's policy function — the tags of region 0 and the shared regions, the lent
   regions and those of the domains inside attempts (C.3) —, a small change sent to WS-L for
   `crates/mt-interp/src/lib.rs`, with accessors in the authority tables and for the running
-  processes' attempts; `#weak` admitted (`crates/mt-syntax/src/tonel.rs`, `mt-boot`'s planner and
-  `define_class`, `parse_definition` with `DefinedShape::Weak`).
-- Corpus: `WeakArray`'s `#type : #weak`; `ClassDefinitionReader`'s rule;
-  `PackageManager class >> definableTypesOf:` and `shapeOfType:`;
+  processes' attempts; W1.1's refusal of `#weak` lifted (`crates/mt-syntax/src/tonel.rs`,
+  `mt-boot`'s planner and `define_class`, `parse_definition` with `DefinedShape::Weak`).
+- Corpus: `WeakArray`'s `#type : #weak`; `ClassDefinitionReader`'s rule (a small change sent to
+  WS-B8); `PackageManager class >> definableTypesOf:` and `shapeOfType:`;
   `RuntimeDiagnostics weakReferences`' first field and its `corpus/PRIMITIVES.md` row (small
   changes to WS-L's files); W1's tests' clearing legs for the array and the set;
-  `Conformance-Execution.WeakReferencesTest` for `R-28.4-01` and `-02`; E.1's example.
-- Elsewhere: the two rows in `tools/spec_matrix.py`; the version's tests
+  `Conformance-Execution.WeakReferencesTest` for `R-28.4-01` to `-03`; E.1's example.
+- Elsewhere: the three rows in `tools/spec_matrix.py`; the version's tests
   (`crates/manytalk/tests/cli.rs`, `crates/mt-boot/tests/image_round_trip.rs`,
   `tools/tests/test_package.py`); the notes in ADR-001, -005, -010, -015, -019, -021 and -022; the
   rows for `docs/architecture.md`, `docs/development.md` (`version`, `inspect`) and the CHANGELOG.
@@ -639,15 +670,17 @@ clears.
   parallel seeds, both suites' counts, the image round trip and two byte-identical builds, the
   weak suites under `--level0`, `gc_costs --only heap,roots` within noise for a heap without weak
   objects, the fault-injection build's suite, and the stage-6 gate over 100 seeds as a rehearsal,
-  its two rows passing.
+  its three rows passing.
 
 **G.4 WS-W2.2 — ephemerons** (size M). Rust: `crates/mt-core/src/header.rs` (`Format::Ephemeron`);
 `crates/mt-heap/src/gc.rs` (the indexed fixpoint, the ephemeron roots' interface, the counter),
-`space.rs`, `image.rs` (the loader) and `lib.rs` (`complete_value`'s refusal); the shape in
+`space.rs`, `image.rs` (the loader) and `lib.rs` (`complete_value`'s refusal); D.1's harness,
+`crates/mt-heap/tests/ephemeron_costs.rs`; the shape, W1.1's refusal of `#ephemeron` lifted, in
 `mt-syntax`, `mt-boot` (`heap_format`, the lowering, `inspect`) and `parse_definition`. Corpus:
-`Ephemeron`'s `#type : #ephemeron`, `Behavior >> instanceShape` (`behaviorInstanceShape` answers
-`#ephemeron`), `ToolSession >> typeOfShape:`, `PackageManager class >> shapeOfType:`,
-`weakReferences`' second field, the dictionary's and the ephemeron's clearing legs, `R-28.4-03`.
+`Ephemeron`'s `#type : #ephemeron`, `ClassDefinitionReader`'s rule (sent to WS-B8),
+`Behavior >> instanceShape` (`behaviorInstanceShape` answers `#ephemeron`),
+`ToolSession >> typeOfShape:`, `PackageManager class >> shapeOfType:`, `weakReferences`' second
+field, the dictionary's and the ephemeron's clearing legs, and `R-28.4-04` with its row.
 It verifies D.1's criterion (a chain and a fan at 10⁴ and 10⁵ ephemerons), C.1's `Plain` loop
 within noise (`tx_costs --only plain`) since a new format kind once cost it 3.3 % (ADR-001's
 amendment of WS-A11.3), the weak suites under `--level0`, `MANYTALK_GC_STRESS`, the image round
@@ -698,11 +731,14 @@ reclaimed after a collection, by `diag.actors`' counts).
 | `crates/mt-ledger/src/actors.rs` | — (WS-A12.1's claims are in `scopes.rs`) | W2.3 |
 | `crates/mt-interp/src/runtime.rs` | — | W2.3 (`intern`, `grow_symbols`) |
 | `crates/mt-interp/src/lib.rs` | WS-L | W2.1 and W2.3: small changes sent to WS-L (the policy function, the ephemeron roots' callback) |
-| `crates/mt-interp/src/primitives/system.rs` | — | W1.1 (the subclass refusal), W2.1 and W2.2 (`parse_definition`, `weakStats`) |
+| `crates/mt-interp/src/primitives/system.rs` | — | W1.1 (the subclass refusal; `parse_definition` already refuses both shapes), W2.1 and W2.2 (the shapes admitted, `weakStats`) |
 | `corpus/System/RuntimeDiagnostics.class.st`, `corpus/PRIMITIVES.md` | WS-L (L1.2's rows in round 2) | W2.1 to W2.3 send `weakReferences` and `weakStats`' row |
 | `corpus/System/PackageManager.class.st` | WS-E9.1 (the selector index, round 2) | W2.1 and W2.2: `definableTypesOf:` and `shapeOfType:`, small changes beside E9.1's |
 | `corpus/Web-Tools/ToolSession.class.st` | WS-E9.1, WS-E9.2 (round 2) | W2.2: `typeOfShape:`, a small change |
-| `tools/spec_matrix.py`, `conformance/matrix.toml` | WS-D8 | W2.1 and W2.2 send the three rows |
+| `tools/spec_matrix.py`, `conformance/matrix.toml` | WS-D8 | W2.1 sends three rows, W2.2 the fourth |
+| `corpus/Kernel-Compiler/ClassDefinitionReader.class.st` | WS-B8 (`corpus/Kernel-Compiler`) | W1.1 (the refusals of A.6), W2.1 (`#weak` admitted), W2.2 (`#ephemeron` admitted): small changes sent to WS-B8 |
+| `crates/mt-syntax/src/tonel.rs`, `crates/mt-boot/src/plan.rs` | stream B (`mt-syntax`, `mt-boot`), WS-B8 in M8 | W1.1 (the refusals), W2.1 and W2.2 (the shapes admitted): small changes sent to WS-B8 |
+| `crates/mt-heap/tests/ephemeron_costs.rs` | — (new) | W2.2: D.1's harness, beside WS-P2's benches, which no W slice changes |
 | `corpus/Kernel-Collections/*`, `corpus/Kernel-Tests/*` | — | W1.1, with W2's clearing legs |
 | `docs/*` (`compatibility-plan.md` and `corpus/README.md` included) | WS-H2 | every W slice sends its rows |
 
@@ -786,9 +822,10 @@ ADR-021 (the run-time refusal of `#weak` and `#ephemeron`, slice A11.1's notes f
 
 The owner's:
 
-1. **The two steps' split** (B.1). Default: W1 holds every entry strongly and adds only the
-   subclass refusal in Rust; W2 makes every part weak. Alternative: W1 truly weak for `WeakArray`
-   and `WeakIdentitySet`, B.2's policy moved into W1.
+1. **The two steps' split** (B.1). Default: W1 holds every entry strongly and adds only A.6's
+   refusals in Rust; W2 makes every part weak. Alternative: W1 truly weak for `WeakArray` and
+   `WeakIdentitySet`, B.2's policy moved into W1 — and with it runtime layout version 10 (D.2),
+   which W1 would then bring into round 2's first slice.
 2. **Values in weak structures** (A.3). Default: held strongly. Alternative: refused at the store.
 3. **Runtime layout version 10 in M8, and ephemerons** (D.1, D.2). Default: layout 10 with W2.1's
    policy, ephemerons with W2.2. Alternatives: no heap ephemeron in M8 — `Ephemeron` keeps W1's
@@ -809,15 +846,21 @@ The owner's:
    Alternative: Symbols kept for the session, a known limit of 0.2.
 8. **Placement and the cut** (G.6, B.4). Default: WS-W1.1 opening round 2; WS-W2.1 after WS-A12.3,
    then WS-W2.2 and WS-W2.3, in round 2; W2 gating only WS-P2.3 and the release gate, moving to
-   round 3 before P2.3 if late; 0.2 shipping W1 if W2 cannot make it.
+   round 3 before P2.3 if late; a slice that cannot make the release cut as B.4 names it — W2
+   entirely, W2.2 and W2.3, or W2.3 alone —, the statement saying what stays strong.
 9. **The stream letter** (G.1). Default: `WS-W`. Alternative: W1.1 to `WS-C` and W2's slices to
    `WS-A`.
-10. **The rows** (F.1). Default: three hand-chosen rows at stage 1. Alternative: unit tests only.
+10. **The rows** (F.1). Default: four hand-chosen rows at stage 1, three seeded by W2.1 and one by
+    W2.2. Alternative: unit tests only.
 11. **The release's number** (G.8; ADR-022 M.1, D40 question 3, D45). Weak references are a new
     facility — four kernel classes, a collector policy, runtime layout 10 —, which by ADR-022 M.1's
     own reason ("a new facility behind a flag is a minor version") makes a minor release; D40's
     question 3 (0.1.1 if the Level 0 flag goes) predates D44. Recommendation: **0.2.0 whether or
-    not the flag is kept**, so that D45 names 0.2.x alone. Alternatives: 0.1.1 if the flag goes,
+    not the flag is kept**. Decided so, it changes ADR-022 M.1 (0.1.1 when the flag goes) and L.6's
+    branch for a removed flag (L1.3, P2.3, the gate, `0.1.1`), which would end in 0.2.0; D45's
+    conditional, whose "0.1.x stays current if M8 ends with 0.1.1" no longer arises, so that 0.2.x
+    alone is supported; and WS-D8.2's step of the release gate that reads the release's version
+    (ADR-022 K, step 8), which expects 0.2.0 in both cases. Alternatives: 0.1.1 if the flag goes,
     shipping a new facility and a layout change in a patch release; or weak references held back
     from a 0.1.1 to the next minor release.
 
@@ -855,3 +898,17 @@ here.
   `--level0` leg; D.4 rests on reclamation (Companion §1.4, §15.8) and collects on a full table only
   with idle unheld records. Nits: ADR-017's note reads "that nothing holds"; §16.2 for covered
   state; C.1 cites §4.1; E.1 lists `SystemChangeNotifier`'s `methodChanges`.
+
+**The re-check** (of 0254dd5): every finding resolved, the record mergeable as Proposed, with six
+minor items folded in here. (1) F.1 has four rows: W2.1 seeds the three on weak slots, W2.2 the
+fourth on ephemerons, so each slice's clearing ships with its row. (2) B.4 and E.4 name the partial
+cuts — W2.1 alone, W2.1 and W2.2 without W2.3 —, and D.2 says kind 5 shares layout 10 only if W2.2
+merges before the release, images being rebuilt across the window, layout 11 otherwise. (3) A.6:
+W1.1 refuses `#weak` and `#ephemeron` in every reader until their slices, since the boot planner,
+the Tonel reader and `ClassDefinitionReader` accept `#weak` today, and the readers recognise
+`WeakArray` and `Ephemeron` by their sealed global names; G.2 and G.7 add the readers' files,
+WS-B8's `ClassDefinitionReader` among them. (4) D.1 and G.4 name the criterion's harness,
+`crates/mt-heap/tests/ephemeron_costs.rs`, WS-P2's benches unchanged. (5) Question 11 names what it
+changes: ADR-022 M.1 and L.6's 0.1.1 branch, D45's conditional and WS-D8.2's version step. (6) The
+cross-references renumbered with the split, question 1's alternative bringing layout 10 into W1,
+and E.2's strong hold marked as M8's, not promised.
