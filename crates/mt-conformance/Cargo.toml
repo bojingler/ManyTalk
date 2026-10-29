@@ -74,3 +74,10 @@ harness = false
 [[bench]]
 name = "gc_costs"
 harness = false
+
+# ADR-022 G.1's bench of M8 (slice WS-P2.1): restricted Level 0's costs and gains, the flag on
+# (`manytalk run --level0`) against the flag off — an attempt, a hand-off, the flag on with no
+# candidate taken, a thrashing workload, the n-way kernels, a `collect:` and the corpus's own work.
+[[bench]]
+name = "level0_costs"
+harness = false

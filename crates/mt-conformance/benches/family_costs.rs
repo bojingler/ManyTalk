@@ -43,13 +43,17 @@
 //!   keeps until the next collection (G.5's bodies on the booted image).
 //! - `scaling` (`manytalk run`): G.5's program inside `Transaction atomic:` — K bodies of about
 //!   1, 10 and 100 µs (L = 5, 50, 500; K = 200 000, 100 000, 10 000) — on 1, 2, 4, 8 and 15
-//!   workers under windows 0 and 16, and outside a transaction; medians of 3, G.5's method.
+//!   workers under windows 0 and 16, and outside a transaction; medians of 3, G.5's method. With
+//!   `--warm` (slice WS-P2.1; ADR-022 J row 2) the release gate's three checks are measured warm
+//!   too, beside the cold rows: the doit's inline loop, then three operations in one process at
+//!   its top level, the first discarded and the median of the rest, on the section's worker
+//!   counts from 8 up — reported, never checked (D40 question 4).
 //! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
 //!   (full conflict, serial by construction), 50 000 bodies of 10 µs.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
 //! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
-//! `--manytalk PATH`, `--image PATH`).
+//! `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
 
 mod support;
 #[path = "../tests/tm_support/mod.rs"]
@@ -604,6 +608,8 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
         "| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |"
     );
     println!("|---|---:|---|---:|---:|---:|---:|");
+    // Every row's speed-up, for the warm table's cold column (`--warm`).
+    let mut cold: Vec<(&str, u32, &str, f64)> = Vec::new();
     for &(name, l, k) in bodies {
         let k = args.scaled(k);
         for &n in &worker_counts(args) {
@@ -639,13 +645,166 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
                         "-".into()
                     }
                 );
+                cold.push((name, n, op, r[0] / r[1]));
             }
         }
     }
     println!(
         "\nMedians of {runs}, the operations alternating run by run; L = 5, 50 and 500 iterations per body, K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs)."
     );
+    if args.warm && !conflict {
+        warm_checks(cli, args, &cold);
+    }
     s.end();
+}
+
+/// One of the release gate's three checks (ADR-021 E.3, J.1 step 5; D38) as `scaling` measures
+/// it, for `--warm`.
+struct WarmCheck {
+    /// The check as `tools/baseline_check.py` names it.
+    check: &'static str,
+    /// The body as the table above names it, and its L and K.
+    body: &'static str,
+    l: u64,
+    k: u64,
+    /// The operation as the table above names it, and its window (`None` outside a
+    /// transaction).
+    operation: &'static str,
+    window: Option<u32>,
+}
+
+const WARM_CHECKS: [WarmCheck; 3] = [
+    WarmCheck {
+        check: "G.5's 10 µs bodies outside a transaction",
+        body: "10 µs",
+        l: 50,
+        k: 100_000,
+        operation: "outside a transaction (M4)",
+        window: None,
+    },
+    WarmCheck {
+        check: "Q.2's 100 µs bodies inside one transaction",
+        body: "100 µs",
+        l: 500,
+        k: 10_000,
+        operation: "inside, window 16",
+        window: Some(16),
+    },
+    WarmCheck {
+        check: "G.5's 10 µs bodies inside one transaction",
+        body: "10 µs",
+        l: 50,
+        k: 100_000,
+        operation: "inside, window 16",
+        window: Some(16),
+    },
+];
+
+/// G.5's doit warm (ADR-022 J row 2; slice WS-P2.1): the cold doit's inline loop, then **three**
+/// operations one after the other at the doit's top level — the check's own shape, the first of
+/// them the cold operation (RESULTS.md, "Beside the experiment": the operation's place in the
+/// doit moves it by a quarter on the release machine, so the warm shape keeps the top level and
+/// adds no block around it) —, each timed and its results checked after all three; answers `{
+/// inline. first. second. third }`.
+fn g5_warm(l: u64, k: u64, inside: bool) -> String {
+    let op = "(1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. acc ]";
+    let op = if inside {
+        format!("Transaction atomic: [ {op} ]")
+    } else {
+        op.to_string()
+    };
+    format!(
+        "| k l t0 inline t1 r1 e1 t2 r2 e2 t3 r3 e3 sum var total c | k := {k}. l := {l}. \
+         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. total := 0. \
+         1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. \
+         inline := SystemClock monotonicMillis - t0. \
+         t1 := SystemClock monotonicMillis. r1 := {op}. e1 := SystemClock monotonicMillis - t1. \
+         t2 := SystemClock monotonicMillis. r2 := {op}. e2 := SystemClock monotonicMillis - t2. \
+         t3 := SystemClock monotonicMillis. r3 := {op}. e3 := SystemClock monotonicMillis - t3. \
+         sum := [ :r | r inject: 0 into: [ :a :b | a + b ] ]. \
+         ((total = (sum value: r1)) & (total = (sum value: r2)) & (total = (sum value: r3))) \
+             ifFalse: [ Error signal: 'G.5 check' ]. \
+         {{ inline. e1. e2. e3 }}"
+    )
+}
+
+/// The median of `values` as statistics has it — the middle value, or the mean of the two middle
+/// values of an even count (the warm figure pools two operations a run); NaN for none.
+fn middle(values: &mut [f64]) -> f64 {
+    if values.is_empty() {
+        return f64::NAN;
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = values.len();
+    if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        (values[n / 2 - 1] + values[n / 2]) / 2.0
+    }
+}
+
+/// `scaling --warm` (slice WS-P2.1; ADR-022 J row 2, D40 question 4): the release gate's three
+/// checks measured warm, three operations in one process, the first discarded and the median of
+/// the rest, beside the cold rows of the table above, on every worker count of the section from 8
+/// up (15 and 8 by default). The criterion stays the cold shape's (D40 question 4): this table is
+/// reported, never checked.
+fn warm_checks(cli: &Cli, args: &Args, cold: &[(&str, u32, &str, f64)]) {
+    let runs = if args.quick { 1 } else { 3 };
+    let counts = worker_counts(args);
+    let mut warm_counts: Vec<u32> = counts.iter().copied().filter(|&n| n >= 8).collect();
+    if warm_counts.is_empty() {
+        warm_counts.extend(counts.iter().copied().max());
+    }
+    println!(
+        "\n### The checks warm: three operations in one process, the first discarded\n\n| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the row above |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    for &n in &warm_counts {
+        let doits: Vec<(Vec<String>, String)> = WARM_CHECKS
+            .iter()
+            .map(|c| {
+                let k = args.scaled(c.k);
+                (
+                    flags(Some(n), c.window),
+                    g5_warm(c.l, k, c.window.is_some()),
+                )
+            })
+            .collect();
+        for (flags, doit) in &doits {
+            let _ = cli.run(flags, doit);
+        }
+        // Per check: the inline loops, the first operations and the later ones of every run.
+        let mut samples: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> =
+            vec![(Vec::new(), Vec::new(), Vec::new()); doits.len()];
+        for _ in 0..runs {
+            for ((flags, doit), (inline, first, later)) in doits.iter().zip(samples.iter_mut()) {
+                let v = cli.run(flags, doit);
+                inline.push(v[0]);
+                first.push(v[1]);
+                later.extend([v[2], v[3]]);
+            }
+        }
+        for (c, (inline, first, later)) in WARM_CHECKS.iter().zip(samples.iter_mut()) {
+            let (i, f, w) = (middle(inline), middle(first), middle(later));
+            let row = cold
+                .iter()
+                .find(|&&(b, workers, op, _)| b == c.body && workers == n && op == c.operation)
+                .map_or("-".to_string(), |r| format!("{}×", f2(r.3)));
+            println!(
+                "| {} | {n} | {} | {} | {} | {}× | {}× | {row} |",
+                c.check,
+                f1(i),
+                f1(f),
+                f1(w),
+                f2(i / f),
+                f2(i / w),
+            );
+        }
+    }
+    println!(
+        "\nMedians of {runs} runs, the three doits alternating run by run after a warm-up of each: the inline loop and the first operation of each run, and of operations 2 and 3 of every run pooled ({} values a row); each doit runs the cold doit's inline loop and then three operations at its top level, the first of them the cold shape. Reported beside the cold rows, never checked: the gate's criterion stays the cold shape's until the owner decides (D40 question 4).",
+        runs * 2
+    );
 }
 
 // ------------------------------------------------------------------------------------------

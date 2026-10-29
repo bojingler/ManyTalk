@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check that the §34.4 baseline is present and measured on the tree being released (ADR-021 E.1,
-E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2). The release gate's step 5.
+E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2; the warm numbers beside the checks,
+slice WS-P2.1, ADR-022 J row 2). The release gate's step 5.
 
 The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 ``crates/mt-conformance/benches/RESULTS.md`` satisfy:
@@ -31,7 +32,12 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    transaction`` (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not
    reached, and by D38 the value measured after slice A11.4, 6.04×, is 0.1's check, less the
    margin the ratified checks keep) —, the number being the first ``N.NN×`` of its ``measured``
-   cell. Each is reported as a check; a missing row or a number under its criterion fails.
+   cell. Each is reported as a check; a missing row or a number under its criterion fails. A
+   column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
+   --only scaling --warm``, three operations in one process, the first discarded) is reported
+   beside each check, its first ``N.NN×``, and never checked: the criterion stays the cold
+   number's until the owner decides (D40, question 4). A section without the column reports the
+   cold numbers alone, as before.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
@@ -42,7 +48,9 @@ pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT
 without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
 16 for the two inside a transaction), each reported as a check against its criterion; a run the
 bench marked (CPU usage of 5 % or more before or after it) is reported as marked.
-``--bench-output FILE`` reads a saved bench output instead of running it.
+``--bench-output FILE`` reads a saved bench output instead of running it; an output of
+``--warm`` has the table "The checks warm" too, whose 15-worker rows are reported beside the
+checks, never checked (D40, question 4).
 
 Usage:
     tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE]
@@ -275,11 +283,11 @@ def check_recorded(section: Section, report: Report) -> None:
     for header, rows in tables(section.body):
         names = [normalise(h) for h in header]
         if names and names[0] == "check" and "measured" in names:
-            table = (names.index("measured"), rows)
+            table = (names.index("measured"), warm_column(names), rows)
     if table is None:
         report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
         return
-    measured_at, rows = table
+    measured_at, warm_at, rows = table
     for check in CHECKS:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
@@ -289,14 +297,33 @@ def check_recorded(section: Section, report: Report) -> None:
         if match is None:
             report.fail(f"recorded check {check.label()}: no speed-up in \"{row[measured_at]}\"")
             continue
-        verdict(report, f"recorded check {check.label()}", float(match.group(1)), check)
+        beside = warm_beside(row[warm_at] if warm_at is not None and warm_at < len(row) else None,
+                             warm_at is not None)
+        verdict(report, f"recorded check {check.label()}", float(match.group(1)), check, beside)
 
 
-def verdict(report: Report, what: str, value: float, check: Check) -> None:
+def warm_column(names: list[str]) -> int | None:
+    """The index of a checks table's warm column — its header begins with ``warm`` (slice
+    WS-P2.1; ADR-022 J row 2) — or ``None``."""
+    return next((i for i, name in enumerate(names) if name.startswith("warm")), None)
+
+
+def warm_beside(cell: str | None, has_column: bool) -> str:
+    """What a check's line says of its warm number: nothing without a warm column, its first
+    ``N.NN×`` otherwise — reported, never checked (D40, question 4)."""
+    if not has_column:
+        return ""
+    match = SPEED_UP.search(cell or "")
+    if match is None:
+        return "; warm: no speed-up recorded"
+    return f"; warm {float(match.group(1)):.2f}× beside it (reported, not a criterion: D40 question 4)"
+
+
+def verdict(report: Report, what: str, value: float, check: Check, beside: str = "") -> None:
     if value >= check.criterion:
-        report.ok(f"{what}: {value:.2f}× passes")
+        report.ok(f"{what}: {value:.2f}× passes{beside}")
     else:
-        report.fail(f"{what}: {value:.2f}× is under {check.criterion:g}×")
+        report.fail(f"{what}: {value:.2f}× is under {check.criterion:g}×{beside}")
 
 
 def shorten(text: str, limit: int = 110) -> str:
@@ -362,9 +389,30 @@ def parse_bench(text: str, report: Report) -> None:
             report.fail(f"bench check {check.label()}: no speed-up in \"{row[5]}\"")
             continue
         verdict(report, f"bench check {check.label()}", float(match.group(1)), check)
+    parse_bench_warm(text, report)
     for line in text.splitlines():
         if "marked: CPU usage" in line:
             report.ok(f"bench: the bench marked the run (CPU usage of 5 % or more before or after it): {shorten(line.strip('_ '), 160)}")
+
+
+def parse_bench_warm(text: str, report: Report) -> None:
+    """The warm numbers of a ``scaling --warm`` output (its table "The checks warm": a first
+    column ``check`` naming each check as ``CHECKS`` does, a column ``workers``, a column whose
+    header begins with ``warm``), on 15 workers: reported beside the checks, never checked (D40,
+    question 4). An output without the table reports nothing."""
+    for header, rows in tables(text.splitlines()):
+        names = [normalise(h) for h in header]
+        warm_at = warm_column(names)
+        if not names or names[0] != "check" or warm_at is None or "workers" not in names:
+            continue
+        workers_at = names.index("workers")
+        for check in CHECKS:
+            row = next((r for r in rows if normalise(r[0]) == normalise(check.key)
+                        and workers_at < len(r) and r[workers_at] == "15"), None)
+            match = SPEED_UP.search(row[warm_at]) if row is not None and warm_at < len(row) else None
+            if match is not None:
+                report.ok(f"bench warm {check.label()}: {float(match.group(1)):.2f}× (operations 2 and 3 of "
+                          "three in one process; reported, not a criterion: D40 question 4)")
 
 
 def cpu_usage() -> float | None:
