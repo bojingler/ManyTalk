@@ -84,7 +84,7 @@ ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
 4. **The tag.** After the owner accepts the milestone's record as built, the integrator tags the
    release commit `v<version>` and attaches the archive and its `.sha256` to it in the repository,
    which stays private past 0.1 (D37, question 7): the release is the tag and the archive, with no
-   publication step. The security contact is named when the repository goes public (G.7).
+   publication step. `SECURITY.md` names the security contact (D41; G.7 as amended).
 
 ## Conventions
 

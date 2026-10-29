@@ -141,7 +141,5 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 
 ## Reporting a vulnerability
 
-Security contact: deferred until the repository becomes public — it is private today and stays
-private past 0.1 (the owner's decision D37, question 7); the contact address is named at that
-moment (ADR-021 G.7). Until then, report issues privately to the repository owner rather than in
-an issue.
+Security contact: [incident@hyper-go.com](mailto:incident@hyper-go.com) (the owner's decision D41,
+2026-10-29). Report a vulnerability to that address privately rather than in an issue.
