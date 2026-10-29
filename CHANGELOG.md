@@ -37,6 +37,18 @@ from 0.1.0 on.
 - `docs/history.md`, the owner's background and technical overview of the project, which the
   README links: released by the owner on 2026-10-29 (ADR-021, question 11); the link check's
   allow-list loses its one entry.
+- Slice WS-D8.1, the conformance side of M8's round 1: the staged-conformance statement's Level 0
+  row for restricted Level 0 — off by default; one entry point, the session flag `--level0`; no
+  class, no application primitive —, its row `R-21.1-01` reading "Level 0 off by default, behind
+  `--level0`" and its tests holding with and without the flag under both executors; the stage-7
+  plan with both rows (F-34.3-191, F-34.3-192) planned, their tests and the stage-7 gate's checks
+  written as 43 skeletons in the new package `Conformance-LevelZero`, each skipping until the
+  slices it names have merged; `manytalk test` giving a soak's lines each test's wall time and the
+  results file `duration_ms`, stopping a soaked test whose seeds use `--test-budget K` times the
+  per-test limit (20 by default, 0 for none) and reporting, never failing, the actor turns that
+  outlive their test; and `tools/baseline_check.py` reading the release machine from the
+  baseline's `**Machine:**` paragraph, a rerun of the regression rows elsewhere reported as data
+  with the note "not the release machine (D39)".
 
 ### Changed
 

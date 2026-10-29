@@ -174,7 +174,7 @@ run_step() {
     line=$(printf '%-22s %-28s %6d s  %s' "$name" "$verdict" $((SECONDS - started)) "$rss")
     summary+=("$line")
     printf '    %s\n' "$line"
-    grep -E '^[0-9]+ tests: |test result: |stage gate|soak gate|mode gate|plan entries match|matrix and corpus agree' "$log" \
+    grep -E '^[0-9]+ tests: |^leftover turns: |test result: |stage gate|soak gate|mode gate|plan entries match|matrix and corpus agree' "$log" \
         | sed 's/^/    /'
     return 0
 }

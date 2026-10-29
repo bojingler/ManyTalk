@@ -1,6 +1,7 @@
 //! `manytalk test` on the built binary: a filtered run of the image's SUnit tests and the
-//! results file it writes, validated with `tools/conformance_results.py --dry-run`; and the cost
-//! of a seed staying the same however many seeds ran before it (WS-K2).
+//! results file it writes, validated with `tools/conformance_results.py --dry-run`; a soak's lines
+//! with each test's wall time and the entries' `duration_ms` (ADR-022 J row 8, slice WS-D8.1);
+//! and the cost of a seed staying the same however many seeds ran before it (WS-K2).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -183,8 +184,24 @@ fn seeds_replay_and_soak_runs_aggregate() {
         ],
     );
     assert!(soak.status.success(), "{out}\n{}", stderr(&soak));
-    assert!(out.contains("[3 seeds]"), "{out}");
     assert!(out.contains("seeds 1..3)"), "{out}");
+    // ADR-022 J row 8 (slice WS-D8.1): every soak line ends with the seeds run and the test's
+    // wall time over them, `[3 seeds, 0.012 s]`, and every results entry carries `duration_ms`.
+    let soak_lines: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("Kernel-Tests.SchedulerTest>>"))
+        .collect();
+    assert!(!soak_lines.is_empty(), "{out}");
+    for line in &soak_lines {
+        let (_, note) = line
+            .rsplit_once(" [3 seeds, ")
+            .unwrap_or_else(|| panic!("no seeds and wall time on {line}"));
+        let seconds: f64 = note
+            .strip_suffix(" s]")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| panic!("no wall time on {line}"));
+        assert!(seconds >= 0.0, "{line}");
+    }
     let json = std::fs::read_to_string(&results).unwrap();
     assert!(json.contains("\"mode\": \"reference\""), "{json}");
     assert!(json.contains("\"seeds\": \"1..3\""), "{json}");
@@ -192,6 +209,11 @@ fn seeds_replay_and_soak_runs_aggregate() {
     assert!(
         json.contains("\"seeds_run\": 3, \"failed_seeds\": []"),
         "{json}"
+    );
+    assert_eq!(
+        json.matches("\"duration_ms\": ").count(),
+        soak_lines.len() + 1,
+        "the run's duration and one per test: {json}"
     );
     assert!(
         json.contains("\"orders\": [\"leftFirst\"]"),

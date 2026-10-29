@@ -1847,7 +1847,10 @@ attempt table and the helper entry's functions called by nothing, the deferred o
 candidacy summary, the stage-7 vocabulary with an empty plan and the statement's split lists
 (ADR-022 "Implementation notes (M8.0)"). Merged on 2026-10-29 (9e0b819); round 1 launched the same
 day with the seven slices of L.4 and, by the owner's decision D42, an eighth, WS-E9.0: durable tool
-sessions in the browser.
+sessions in the browser. Round 1's WS-D8.1 changed the statement's Level 0 row (off by default, one
+entry point, the session flag) with `R-21.1-01`'s text and tests, planned both stage-7 rows with 43
+skeleton tests in `Conformance-LevelZero`, gave the soak's lines each test's wall time, a per-test
+budget and a report of leftover turns, and put D39's machine rule in `baseline_check.py`.
 
 ### After the first outcome
 
