@@ -2637,7 +2637,9 @@ should name a `session <n>` row; `browser_check.py`'s `processes_view` answers e
 ## Implementation notes of slice L1.1 (WS-L, round 1)
 
 Slice WS-L1.1 (L.4's round 1, the critical path) on main 9e0b819 (366a70a when it began; the
-commits between were documents only). What landed, crate by crate, with the exact names:
+commits between were documents only), main merged twice before its verification (6bc9e11, the
+documents of WS-H2.1; 698a839, WS-D8.1 and WS-E9.0). What landed, crate by crate, with the exact
+names:
 
 - **The guarded barrier (`mt-authority`; C.4, B.2).** `AccessMode::guarded_owns(&mut self, heap,
   oop) -> bool`, a default method answering `false`, overridden by the one guarded mode;
@@ -2714,8 +2716,9 @@ commits between were documents only). What landed, crate by crate, with the exac
 - **Resolution, acceptance, the rewind (C.5–C.8, D.3–D.5, E.1).** `Interpreter::level0_resolve`
   resolves every live slot in issue order at every resolution point of D.3 — a send's operands, a
   special send's slow path, a conditional jump, a return, a block's capture, `thisContext` — and at
-  every barrier of E.1 (a primitive of the barrier rows, `level0_barrier`; a managed store): `Done`
-  is validated against the code epoch and accepted (`level0_accept`: `commit_attempt(id, None)`,
+  every barrier of E.1 (a primitive of the barrier rows, `level0_barrier`; a managed store, a
+  store into a materialised frame's temporaries among them): `Done` is validated against the code
+  epoch and accepted (`level0_accept`: `commit_attempt(id, None)`,
   `#level0Accepted`, the result substituted in the issuing frame's stack region and temporaries and
   in the later slots' snapshots, the slot `Resolved` until its frame returns); `Dropped` (and a
   stale `Done`) rewinds (`level0_rewind`, `level0_restore`: later slots abandoned, the frames above
