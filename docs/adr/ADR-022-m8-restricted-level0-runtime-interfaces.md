@@ -15,7 +15,8 @@ measurements and work streams so that M8's streams can build in parallel worktre
 every hand-over M7 left to M8 (section J), none of which is Level 0. It completes ADR-006's
 "Level 0 staging", the last Proposed section of the accepted records, and leaves M9 (broader Level
 0, stage 8) and M10 (extensions, stage 9) open. Revised on 2026-10-29 after the independent review,
-whose eight findings the integrator accepted ("Review and revision" at the end).
+whose eight findings the integrator accepted, and after its re-check's six minor items ("Review and
+revision" at the end).
 Date: 2026-10-28, revised 2026-10-29
 Spec: Part VI entirely — §21.1 (the reference language), §21.2–21.3 (traces, the committed
 projection), §21.4 (the safety requirement: refinement; values, identity relationships, observed
@@ -612,9 +613,11 @@ latency, 7–13 µs a push wake on both machines (A11.6), is the floor of a send
 of the shell between threads one release-acquire pair and never per access: (1) the **offer** — the
 deque entry is a *token* for `Level0Ref`, pushed under the deque's mutex after the continuation
 wrote the shell's words, popped under it by whichever worker takes it; (2) the **claim** — the taker
-performs CAS `Issued → Running` (or `Preempted → Running`) on the slot's state and moves the shell
-out of the slot under that CAS; a token whose CAS fails — the owner claimed first (C.5), a stale
-generation — is dropped on the floor; (3) **preemption and a hold** — at a quantum's end, or at a
+performs CAS `Issued → Running` or `Preempted → Running` on the slot's state — or `Held → Running`,
+a transition only the token a released hold re-offers may make (F.4), since the owner parks on
+`Held` and never claims it — and moves the shell out of the slot under that CAS; a token whose CAS
+fails — the owner claimed first (C.5), a stale generation — is dropped on the floor; (3)
+**preemption and a hold** — at a quantum's end, or at a
 held checkpoint (F.4), the helper detaches the label, moves the shell back under CAS `Running →
 Preempted` or `Running → Held` and requeues the token (a held one goes to the checkpoint's hold
 list), so the shell is always either a worker's running process or in its slot; (4) **completion**
@@ -648,7 +651,13 @@ object inside `Attempt.chunks` for reads and writes (the range test), and answer
 `ModeFault::Guard` for every other tag — `Tag::RUNTIME`, `IMAGE_SHARED_TAG` and every subdivision
 tag, the owner's own included —; the probe, `dispatch_miss`, `barrier_miss`, `verdict_at` and
 `ctx.admit` are never reached, so the shell's caches stay empty and no verdict is ever recorded.
-Primitives: `PrimitiveEntry` gains a third column, `fun_speculative: Option<PrimFn>`, beside
+Two paths reach the mode without `dispatch`: `read_binding` and `write_binding` hand a `var`
+binding straight to the mode's `read_shared` and `write_shared` (`barrier.rs:862–896`), and the
+shared-unit paths likewise — so the `Speculative` mode's `read_shared`, `write_shared`,
+`read_shared_unit` and `write_shared_unit` hooks **answer `Guard` themselves** (B.2 excludes `var`
+bindings and every shared cell), and its `write_owned` answers `Guard` too, though no owned write
+outside the chunks ever reaches it: every hook of the mode is closed. Primitives: `PrimitiveEntry`
+gains a third column, `fun_speculative: Option<PrimFn>`, beside
 `fun_in_attempt`; the effect gate in `send_in::<Speculative>` runs a primitive **only through it** —
 the storage-free rows of `Pure` and `ImmutableRead` (immediate arithmetic and comparison, `class`,
 `identityHash`, `==`, the Float and LargeInteger constructors over immediates) declare `fun` as it,
@@ -687,11 +696,15 @@ acceptance"). The continuation resolving slot *s* finds it:
   and a cancellation point (§22.4: "a wait suspends the logical continuation rather than retaining
   an executing speculative attempt"; a request pending here is delivered after C.8's rewind) —
   **under the slot's protocol**: it sets `Level0Slot.waiting`, re-reads the state — a slot that has
-  moved on meanwhile is handled as above —, and only then parks; the helper publishes its outcome
-  first and reads `waiting` afterwards, waking the owner when it is set (`Scheduler::wake` is
-  idempotent, and a wake that arrives before the park is recorded answers `WokenMeanwhile`,
-  ADR-011 A.1), so no wake is lost; it is woken at `Done` or `Dropped`, or when a hold is released
-  and the attempt completes.
+  moved on meanwhile is handled as above, after the owner **clears `waiting`** and proceeds without
+  parking —, and only then parks; the helper publishes its outcome first and reads `waiting`
+  afterwards, waking the owner when it is set (`Scheduler::wake` is idempotent, and a wake that
+  arrives before the park is recorded answers `WokenMeanwhile`, ADR-011 A.1), so no wake is lost. A
+  wake the helper sends after the owner proceeded is **stale** and completes no other wait: a
+  wake of a process that is not waiting is a no-op, and a process it finds parked on something else
+  re-executes that wait's primitive and re-parks (ADR-011 B.2's spurious wakes); `waiting` is reset
+  at slot reuse, and K.3's model checks the property. The owner is woken at `Done` or `Dropped`, or
+  when a hold is released and the attempt completes.
 
 **C.6 Order and multiplicity.** An observation or a barrier resolves **every live slot of the
 process in issue order** before the observing operation proceeds: a `Done` slot is accepted and its
@@ -734,9 +747,11 @@ which `thrash`'s long-prefix row measures (G.1). Every drop counts in the diagno
 cancellation points — every park, `WaitReason::Level0` included, the safepoint with `mask_depth ==
 0`, joins, the retry point. Accepting it with live slots, the continuation first marks every live
 slot dropped (`Level0Slot.cause = Cancelled`; a running helper reads the slot's state with its
-attention poll at its next safepoint and stops, discarding its chunks), then **rewinds the issuing
-frame to the earliest live send** (C.7) and delivers the cancellation **at that send's safepoint** —
-a `Send` is a safepoint (ADR-011 B.4) —, so that the unwind runs only the `ensure:` blocks the
+attention poll at its next safepoint and stops, discarding its chunks), arriving at
+`#level0Dropped` for each slot so dropped (N.2: the arrival F-34.3-192's leg (a) reads), then
+**rewinds the issuing frame to the earliest live send** (C.7), arriving at `#level0Rewound`, and
+delivers the cancellation **at that send's safepoint** — a `Send` is a safepoint (ADR-011 B.4) —,
+so that the unwind runs only the `ensure:` blocks the
 execution had established before the send and none the prefix established, which no reference
 execution with an undone send contains; a request that arrives at a `WaitReason::Level0` park is
 delivered the same way, the park's `Resend` frame belonging to the observing operation above the
@@ -926,7 +941,11 @@ never vacuous. *Across sessions:* `tools/level0_diff.py` (K.4) runs the suite's 
 `--reference` (the oracle), `--reference --level0` and `--parallel --level0` over seeds A..B with
 `--coverage` and compares every test's outcome (pass, failure, skip, the failure's message) between
 the oracle and the flagged runs — the stage-7 gate's differential step. Pass traces are compared
-flag on against off only for **single-process scripted tests**, whose scripts fix the order: under
+flag on against off only for **single-process scripted tests**, whose scripts fix the order —
+`level0_diff.py` recognises one by the results file's `schedules` entry for the test: a script that
+binds at most one role (every `checkpoint:for:` and `thread:` naming the same role, or none) and a
+`checkpoints` trace naming one process; D8.2 may name more in an explicit list,
+`conformance/level0-trace-tests.toml`, when a multi-process script fixes every arrival —: under
 the flag the attempt entry is one more thing the seed interleaves (A.2), so the quantum, band and
 wake draws shift and a multi-process test's unscripted arrivals may reorder — a legal difference
 (§21.5: Level 0 need not preserve "the result of a particular execution with speculation
@@ -1116,9 +1135,10 @@ the last slice before round 3's gate (L).
 
 **H.1 Helpers against the process's own progress.** An attempt is a deque entry in its process's
 band and pool (C.3), ordinary runnable work; a process never waits for a worker it cannot have: at
-observation an `Issued` entry is **run by the continuation itself** (C.5; the claim removes the
-entry from its deque or the injector under the mutex, as `prefer` moves a pid, and runs the shell on
-this worker), and a `Running` one is waited for with a managed wait that releases the worker. The
+observation an `Issued` or `Preempted` entry is **run by the continuation itself** (C.5; the claim
+is the slot's CAS, the token wherever it lies failing its own afterwards, and the shell runs on this
+worker), and a `Running` or `Held` one is waited for with a managed wait that releases the worker.
+The
 helper runs the attempt within its quanta, preemptible and requeued, so an attempt never monopolises
 a worker (§27.4: "speculative successors monopolizing resources"). `waitChains` shows the owner's
 `#level0` wait as a known edge to its own attempt (an entry, named by its method), never a cycle.
@@ -1258,8 +1278,9 @@ preempted and a held shell traced and collected, the deferred oop's encoding, a 
 drop request mid-attempt) and `level0_model.rs`, a `stateright` model of H10's slot protocol — the
 states `Free`, `Issued`, `Running`, `Preempted`, `Held`, `Done`, `Dropped` and `Resolved` with
 generations, a token, a thief, the owner's claim and park, the drop request — checking that no
-wake is lost, that no stale token claims, that a shell is always rooted by exactly one party and
-that a dropped attempt's shell returns (ADR-015 §6 asks a model check of every new hand-over
+wake is lost, that a stale wake completes no other wait (C.5), that no stale token claims, that
+only a released hold's token claims from `Held`, that a shell is always rooted by exactly one party
+and that a dropped attempt's shell returns (ADR-015 §6 asks a model check of every new hand-over
 primitive; `stateright` is `mt-conformance`'s dev-dependency since ADR-020 C.8), with seeded
 defects (a park without the re-read, a token without the generation) as `family_model` has them;
 and `mt-bytecode`'s `summary` unit tests over literal methods; the statement's changed tests (A.3).
@@ -1284,6 +1305,8 @@ size; exit 1 when any step failed):
 #    are compared inside it); with --traces: the scripted tests' pass traces under --reference
 #    without the flag equal to the release's binary's over the tests whose source is unchanged
 #    (the invariance F.6 means), and flag on against off for single-process scripted tests only
+#    (a script binding at most one role and a trace naming one process, read from the results
+#    file's schedules entry, or a test named in conformance/level0-trace-tests.toml; F.2)
 # 5. the exit tests: cargo test --release -p mt-conformance --test level0_rows --test level0_model
 #    --test tx_grants (tx_grants on reissued tags once A12.3 merged), under MANYTALK_GC_STRESS
 # 6. the plans and the matrix: stage_plan.py --stage 7 --check, spec_matrix.py --check (the
@@ -1425,8 +1448,9 @@ branch `m8-level0` kept), P2.3, the gate, `0.1.1`.
 touches `families.rs`, `executor.rs` (the drivers) and `structured.rs` only;
 `crates/mt-process/src/lib.rs` and `attempt.rs` L's; `crates/mt-heap` A12.3's (`collect`'s census) —
 L's one change there, `LEVEL0_CHUNK_WORDS` and `Heap::begin_level0_attempt(worker, id)` sizing the
-chunks by it (`space.rs`, `alloc.rs`), goes in with M8.0, and `Heap::save`'s refusal needs none (a
-shell's attempt is attached while it runs and owns undecided chunks between quanta);
+chunks by it (`space.rs`, `alloc.rs`), goes in with M8.0, and `Heap::save` needs no change — `build`
+never speculates (it takes no `--level0`) and no save exists at run time (A7), so no shell's attempt
+is ever attached, nor owns undecided chunks, at a save;
 `crates/mt-authority/src/grants.rs` A12.2's, `tables.rs` A12.3's, `barrier.rs` and `mode.rs` L's;
 `crates/mt-bytecode/src/summary.rs` L's, reviewed by B8; `mt-compiler` and
 `corpus/Kernel-Compiler` B8's; `corpus/System/RuntimeDiagnostics.class.st` L's (A12.3 sends
@@ -1518,9 +1542,11 @@ continuation, after the hand-off, before it goes on; a hold parks it with the at
 frame's phase), `#level0Completed` (the helper, the result computed, before the slot publishes it;
 a hold keeps the attempt in flight), `#level0Resolving` (the continuation at an observation or a
 barrier, before it resolves; a hold parks it with the attempt untouched), `#level0Accepted` and
-`#level0Dropped` (after the slot's outcome, before the substitution or the inline send),
-`#level0Rewound` (after the rewind, before the inline send). A helper's hold parks the entry, not a
-process (F.4). Reused: `#childAccepted`, `#leaseGranted`, `#leaseReturned`, `#atomicEntered`,
+`#level0Dropped` (after the slot's outcome, before the substitution or the rewind; the cancellation
+path arrives at `#level0Dropped` once per slot it drops, before its rewind, C.8), `#level0Rewound`
+(after the rewind, before the inline send or the cancellation's delivery, C.8). A helper's hold
+parks the entry, not a process (F.4). Reused: `#childAccepted`, `#leaseGranted`, `#leaseReturned`,
+`#atomicEntered`,
 `#scopeJoinParked`, `#awaitOutcomeParked`, `#sharedWriteBeforeAcceptance` (ADR-011 A.1, ADR-018 I,
 ADR-019 P).
 
@@ -1739,3 +1765,14 @@ stand as written.
    191 `runSchedule:…during:` sends; the stage-6 gate's six numbered steps over sixteen commands.
 8. *Minor — house rules and completeness*: "Level 0 adds no syntax" stated (A.5, D6); amendments
    for ADR-008 and ADR-017 added; open questions 9–12 marked the owner's to overrule.
+
+**The re-check** (2026-10-29, of 834b8b7): every finding resolved, the record mergeable as Proposed,
+with six minor items folded in here: N1 the cancellation path arrives at `#level0Dropped` per slot
+and at `#level0Rewound` before delivering (C.8, N.2); N2 `Held → Running` is a claim only a released
+hold's token may make (H10 step 2); N3 the owner clears `waiting` when it proceeds without parking,
+a stale wake completes no other wait, reset at slot reuse and checked by the model (C.5, K.3); N4
+how `level0_diff.py` recognises a single-process scripted test — a script binding at most one role
+and a trace naming one process, or an explicit list (F.2, K.4); N5 the `Speculative` mode's
+`read_shared`, `write_shared`, the unit hooks and `write_owned` answer `Guard` themselves, since
+`read_binding` and `write_binding` reach the mode without `dispatch` (C.4); N6 H.1 names `Preempted`
+beside `Issued`, and L.7's `Heap::save` sentence says what it means.
