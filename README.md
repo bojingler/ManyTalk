@@ -4,7 +4,7 @@ ManyTalk is a parallel Smalltalk: several CPU cores execute Smalltalk `Process` 
 simultaneously inside one image. Images are headless and expose a web application for
 interaction. The first outcome is a Smalltalk image corpus and a VM for macOS.
 
-If you are intrested in the motivation and history of the project, please visit [Background and Technical Overview](docs/history.md)
+If you are interested in the motivation and history of the project, please visit [Background and Technical Overview](docs/history.md)
 
 The language is defined by a normative semantic contract, the
 [Foundation Specification](spec/foundation_specification.md), completed by the
