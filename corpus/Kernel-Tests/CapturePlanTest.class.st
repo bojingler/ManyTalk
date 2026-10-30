@@ -8,7 +8,10 @@ owns), and the rule that independent operations and safe callables take snapshot
 a plan with borrow or allocation requests (built with the three-field constructor; the request
 values arrive in M4) is InvalidCapture on futureUnder:, futureTransferTo:under:, Task
 execute:under:, execute:transferTo:under:, asSafeCallableUnder: and Generator on:under:, before
-acceptance — no child, no bound receiver, no ledger record (§4.21.2, §6.8.7, §6.9.3)."
+acceptance — no child, no bound receiver, no ledger record (§4.21.2, §6.8.7, §6.9.3). Since slice
+WS-B8.1 (ADR-022 J row 3) a literal array of Symbols as an under: argument is the capture-plan
+literal its standard form CapturePlan snapshotting: #( ... ) answers, built once and taken by the
+façades as it is (testALiteralPlanIsBuiltOnce)."
 Class {
 	#name : #CapturePlanTest,
 	#superclass : #TestCase,
@@ -23,6 +26,53 @@ CapturePlanTest >> borrowingPlan [
 { #category : #fixture }
 CapturePlanTest >> allocatingPlan [
 	^ CapturePlan snapshotting: #() borrowing: nil allocating: #(growth)
+]
+
+{ #category : #fixture }
+CapturePlanTest >> planUnder: aPlan [
+	"aPlan as the under: argument receives it (ADR-013 §1): a literal array of Symbols written
+	there is compiled to the capture-plan literal its standard form denotes (ADR-022 J row 3),
+	which this answers as it is."
+	^ aPlan
+]
+
+{ #category : #tests }
+CapturePlanTest >> testALiteralPlanIsBuiltOnce [
+	"ADR-022 J row 3 (slice WS-B8.1): a literal array of Symbols as the plan argument of an under:
+	form compiles to the plan its standard form CapturePlan snapshotting: #( ... ) answers — equal
+	to it, hashing and printing alike, its names merged, a completed value in the literal frame —,
+	the same object at every evaluation, which the façades take as it is (asCapturePlan,
+	asIndependentPlan and asStructuredPlanFor: answer it), so no plan is built at the
+	establishment. A literal array anywhere else stays an Array, and so does one with an element
+	that is not a Symbol, which the façade's conversion refuses as before."
+	| plans plan |
+	plans := (1 to: 2) collect: [ :each | self planUnder: #(counter total) ].
+	plan := plans at: 1.
+	self assert: (plan isKindOf: CapturePlan).
+	self assert: plan == (plans at: 2).
+	self assert: plan isValue.
+	self assert: plan isReadOnly.
+	self assert: (CapturePlan snapshotting: #(counter total)) equals: plan.
+	self assert: (CapturePlan snapshotting: #(counter total)) hash equals: plan hash.
+	self assert: #(total counter) asCapturePlan equals: plan.
+	self assert: 'CapturePlan(#counter #total)' equals: plan printString.
+	self assert: #(counter total) equals: plan snapshotting.
+	self assert: plan snapshotting isReadOnly.
+	self assert: (plan borrowing isEmpty and: [ plan allocating isEmpty ]).
+	self deny: plan hasRequests.
+	self deny: plan isEmpty.
+	self assert: plan asCapturePlan == plan.
+	self assert: plan asIndependentPlan == plan.
+	#(#fork #forkAll #collection) do: [ :operation | self assert: (plan asStructuredPlanFor: operation) == plan ].
+	self should: [ plan asStructuredPlanFor: #other ] raise: InvalidArgument.
+	self assert: #admissible equals: (plan boundaryAssessmentFor: #child mode: #repeatedSharing).
+	self assert: #(a b) equals: (self planUnder: #(a b a)) snapshotting.
+	self assert: (self planUnder: #()) isEmpty.
+	self assert: #() asCapturePlan equals: (self planUnder: #()).
+	self assert: 'CapturePlan()' equals: (self planUnder: #()) printString.
+	self assert: (self planUnder: #(1 2)) isArray.
+	self assert: #(counter) isArray.
+	self should: [ [ 1 ] futureUnder: #(1 2) ] raise: InvalidArgument
 ]
 
 { #category : #tests }

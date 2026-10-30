@@ -7,7 +7,8 @@ kinds and names slot by slot, the literal frame entry by entry (SmallIntegers, L
 Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, Strings, Symbols
 and ByteArrays by = — Strings and ByteArrays with their format kind, the ASCII kind of ADR-021
 E.4 b that both compilers' completions give literals of ASCII bytes (sameKind:as:, slice
-WS-A11.3) —, read-only literal Arrays structurally and recursively, the image's binding
+WS-A11.3) —, read-only literal Arrays structurally and recursively, the CapturePlans of literal
+under: plans field by field (ADR-022 J row 3; slice WS-B8.1), the image's binding
 objects by name and declaring class — by identity once WS-A11.1's bindingAt: exists —,
 CompiledBlocks recursively with their headers, temps, literals and manifests: every entry's name,
 level and index, referencesSelf, hasNonLocalReturn, the home descriptor and the count of nested
@@ -372,7 +373,21 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 		(imageLiteral isArray and: [ imageLiteral isReadOnly and: [ imageLiteral size = modelLiteral size ] ]) ifFalse: [ ^ false ].
 		imageLiteral doWithIndex: [ :each :index | (self literal: each equals: (modelLiteral at: index)) ifFalse: [ ^ false ] ].
 		^ true ].
+	(modelLiteral isKindOf: CapturePlan) ifTrue: [ ^ self plan: imageLiteral equals: modelLiteral ].
 	^ imageLiteral = modelLiteral
+]
+
+{ #category : #comparing }
+Recompiler >> plan: imageLiteral equals: aCapturePlan [
+	"A capture-plan literal (ADR-022 J row 3; slice WS-B8.1), field by field: the image's is a
+	CapturePlan, a completed value, whose every field equals the model's by B.4's equalities —
+	the snapshot Array read-only with the same names in the same order, the two request facets
+	empty read-only Arrays, the snapshot key String by = and its format kind, the request key
+	nil —, so the Rust lowering and CapturePlan snapshotting: built the same plan."
+	((imageLiteral isKindOf: CapturePlan) and: [ imageLiteral isReadOnly ]) ifFalse: [ ^ false ].
+	1 to: CapturePlan allInstanceVariableNames size do: [ :index |
+		(self literal: (imageLiteral instVarAt: index) equals: (aCapturePlan instVarAt: index)) ifFalse: [ ^ false ] ].
+	^ true
 ]
 
 { #category : #comparing }

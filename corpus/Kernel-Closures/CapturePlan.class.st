@@ -11,12 +11,18 @@ with three Array fields, each empty when its facet is absent:
 - borrowing: the borrow requests (BorrowRequest, M4);
 - allocating: the allocation requests (AllocationRequest, M4).
 
-Construction and composition. An Array of Symbols is the snapshot shorthand and answers me
-through asCapturePlan: [ ... ] futureUnder: #(total) — a literal array keeps the compile-time
-resolution of its names against the capture manifest (ADR-004) and the lint of ADR-012.
-CapturePlan snapshotting: #(total) is the same plan. plan , other answers a new plan with the
-snapshot names merged, first occurrence kept (a repeated name is the compatible repeated policy
-of §6.8.6), and the requests concatenated; other is anything that answers asCapturePlan. An
+Construction and composition. The standard form names the cells: [ ... ] futureUnder:
+(CapturePlan snapshotting: #(total)) runs under the plan that snapshots total. An Array of
+Symbols is the snapshot shorthand and answers the same plan through asCapturePlan: [ ... ]
+futureUnder: #(total). A literal array in the under: position is built once (ADR-022 J row 3;
+slice WS-B8.1): both compilers compile the plan argument of an under: form written as a literal
+array of Symbols to a capture-plan literal, the completed plan the standard form answers held in
+the method's literal frame, which the façade's asCapturePlan answers as it is, so no plan is built
+at the establishment; the standard form, an Array held in a variable and a literal array anywhere
+else are evaluated when they run. A literal array keeps the compile-time resolution of its names
+against the capture manifest (ADR-004) and the lint of ADR-012. plan , other answers a new plan
+with the snapshot names merged, first occurrence kept (a repeated name is the compatible repeated
+policy of §6.8.6), and the requests concatenated; other is anything that answers asCapturePlan. An
 Array on the left of , is the Array's own concatenation, so a composition starts from a plan
 (#(a) asCapturePlan , other). CapturePlan build: [ :plan | plan snapshot: #total ] is the
 cascade form over a CapturePlanBuilder; the two forms answer equal plans.
@@ -218,18 +224,23 @@ CapturePlan >> exposed: anArray [
 CapturePlan >> isEmpty [
 	"Whether I request nothing: the operation's plain form then does the same (futureUnder: #()
 	is future)."
-	^ snapshotting isEmpty and: [ self hasRequests not ]
+	^ snapshotting isEmpty and: [ requestKey == nil ]
 ]
 
 { #category : #testing }
 CapturePlan >> hasRequests [
 	"Whether I hold borrow or allocation requests, which only structured operations accept
-	(§4.21.2, §4.21.3)."
-	^ borrowing notEmpty or: [ allocating notEmpty ]
+	(§4.21.2, §4.21.3). My request key is nil exactly when both request facets are empty
+	(requestKeyOf:), so the test reads one field and sends nothing (slice WS-B8.1: the under:
+	façades test every plan they take)."
+	^ requestKey ~~ nil
 ]
 
 { #category : #converting }
 CapturePlan >> asCapturePlan [
+	"I am a plan: the under: façades take me as I am (ADR-013 §2), a capture-plan literal
+	included — the plan a literal under: argument compiles to (ADR-022 J row 3) —, so they skip
+	the construction Array >> asCapturePlan runs."
 	^ self
 ]
 
@@ -240,10 +251,9 @@ CapturePlan >> asIndependentPlan [
 	allocation request is InvalidCapture, signalled before acceptance and before any effect:
 	allocation leases go to structured children only (§4.21.2), a planned future join does not
 	authorize borrowing (§6.8.7), a safe callable rejects borrowed bindings and leases (§6.9.3;
-	ADR-013 §3)."
-	self hasRequests ifTrue: [
-		^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take snapshot entries only, not ', self printString ].
-	^ self
+	ADR-013 §3). The test is hasRequests' field read, inline (slice WS-B8.1)."
+	requestKey == nil ifTrue: [ ^ self ].
+	^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take snapshot entries only, not ', self printString
 ]
 
 { #category : #converting }
@@ -258,10 +268,13 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	lives in an object of a registered region, borrowed through its footprint, and the cell itself
 	is snapshotted. The runtime validates the rest at the operation's compound
 	acceptance: footprints, authority, overlaps, live grants, the number of footprints of an
-	exclusiveEach: (B.3)."
+	exclusiveEach: (B.3). A plan of snapshot names only — no request, so none of the checks
+	below can refuse it — is answered after the operation's check (slice WS-B8.1: the structured
+	façades take every literal plan this way)."
 	| sequentials leases |
-	(#(#fork #forkAll #collection) includes: anOperation) ifFalse: [
+	(anOperation == #fork or: [ anOperation == #forkAll or: [ anOperation == #collection ] ]) ifFalse: [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
+	requestKey == nil ifTrue: [ ^ self ].
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
 			^ InvalidCapture signal: 'borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell; not ', each printString ].

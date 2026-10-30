@@ -326,6 +326,18 @@ const CASES: &[Case] = &[
         "literals of every kind without the scaled decimals",
         "literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }",
     ),
+    // ADR-022 J row 3 (slice WS-B8.1): a literal array of Symbols as the plan argument of an
+    // `under:` form is a capture-plan literal — equal plans share a slot, a repeated name merges,
+    // `#()` is the empty plan, a cascade's messages are messages —, while a literal array
+    // elsewhere and the private façade's keep theirs; the standard form beside it stays a send.
+    immutable(
+        "ADR-022 J row 3 literal plans of under: forms (shortcut)",
+        "plans: r | var total var count | total := 1. count := 2. Transcript fork: [ count ] under: #(count); fork: [ total ] under: #(total). ^ { [ total ] futureUnder: #(total). Task execute: [ count ] transferTo: r under: #(count count). [ total + count ] futureUnder: #(total count). (Generator on: [ :y | y yield: total ] under: #(total)) capacity: 2. [ 7 ] futureUnder: #(). #(total) size. [ 7 ] privateSpawnUnder: #() transferTo: nil on: nil controlled: false }",
+    ),
+    immutable(
+        "ADR-022 J row 3 literal plans of under: forms (standard form)",
+        "plans: r | var total var count | total := 1. count := 2. ^ { [ total ] futureUnder: (CapturePlan snapshotting: #(total)). [ total + count ] futureUnder: #(total) asCapturePlan , #(count) }",
+    ),
 ];
 
 fn class_context(side: Side, forms: bool) -> ClassContext {
@@ -375,10 +387,13 @@ fn class_context(side: Side, forms: bool) -> ClassContext {
 fn globals() -> GlobalNames {
     let mut globals = GlobalNames::new([
         "Array",
+        "CapturePlan",
         "Dictionary",
         "DynamicBinding",
+        "Generator",
         "Point",
         "ProcessLocal",
+        "Task",
         "Transcript",
         "Smalltalk",
         "Object",

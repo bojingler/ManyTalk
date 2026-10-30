@@ -56,6 +56,31 @@
 //! converter asks for the classic decisions' *loop-shared* captured cells
 //! ([`crate::loop_shared_temporaries`]) and keeps them `var`, so a converted method makes the
 //! same decisions under `#immutable`.
+//!
+//! # Literal plans (ADR-022 J row 3, slice WS-B8.1)
+//!
+//! An operation takes its capture plan as its one `under:` argument (ADR-013 §1), and a literal
+//! Symbol array there is the snapshot shorthand (ADR-013 §2). The standard form builds the plan
+//! when it runs:
+//!
+//! ```smalltalk
+//! [ total ] futureUnder: (CapturePlan snapshotting: #(total))
+//! ```
+//!
+//! and the shortcut `[ total ] futureUnder: #(total)` means that plan — the façade's `asCapturePlan`
+//! made it from the Array at every evaluation. The compiler builds it once instead: the plan
+//! argument of an `under:` form (the last keyword `under:` after at least one other, or the one
+//! keyword `<operation>Under:`, as [`crate::plans`]' checks read the selector; a private selector
+//! is no operation) that is a literal array of Symbols compiles to a [`Literal::CapturePlan`]
+//! pushed by `pushLiteral`, which the lowering makes the completed `CapturePlan` value the standard
+//! form answers. The names are merged as `CapturePlan` merges them, first occurrence kept, and
+//! equal plans of one frame share its slot as every equal literal does. A literal array with any
+//! element that is not a Symbol, an argument that is not a literal (a variable, `CapturePlan
+//! snapshotting: #(total)` itself, `#(a) asCapturePlan , other`) and every other position keep
+//! their code: the standard form stays a send evaluated when it runs, since folding a send would
+//! hide a later code modification of `CapturePlan` from the methods compiled before it (§28.3).
+//! The in-image compiler (`Kernel-Compiler`'s `CodeGenerator`) makes the same decision and the
+//! bootstrap fixpoint compares the two (ADR-021 B.4).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -265,6 +290,36 @@ fn literal_block(expression: &Expression, params: usize) -> Option<&BlockNode> {
 
 fn is_super(expression: &Expression) -> bool {
     matches!(expression, Expression::Variable(v) if v.name == "super")
+}
+
+/// The capture-plan literal the argument `index` of a message `selector` compiles to (ADR-022
+/// J row 3; see the module documentation): `Some` for the plan argument of an `under:` form
+/// written as a literal array of Symbols, its names merged in first-occurrence order.
+pub(crate) fn plan_literal(selector: &str, index: usize, argument: &Expression) -> Option<Literal> {
+    if !selector.ends_with(':') {
+        return None;
+    }
+    let keywords: Vec<&str> = selector.split_inclusive(':').collect();
+    if crate::plans::under_index(&keywords)? != index {
+        return None;
+    }
+    let Expression::Literal {
+        value: ast::Literal::Array(items),
+        ..
+    } = argument
+    else {
+        return None;
+    };
+    let mut names: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let ast::Literal::Symbol(name) = item else {
+            return None;
+        };
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    Some(Literal::CapturePlan(names))
 }
 
 /// The literal a compiled method's literal frame holds for the parsed literal `literal`, exactly
@@ -1263,14 +1318,26 @@ impl<'a> Compiler<'a> {
         {
             return Ok(Flow::Diverges);
         }
-        for argument in arguments {
-            if self.expression(argument)? == Flow::Diverges {
+        for (index, argument) in arguments.iter().enumerate() {
+            if self.argument(selector, index, argument)? == Flow::Diverges {
                 self.set_depth(depth);
                 return Ok(Flow::Diverges);
             }
         }
         self.emit_send(selector, arguments.len(), is_super, span)?;
         Ok(Flow::Value)
+    }
+
+    /// Pushes the argument `index` of a message `selector`: the plan argument of an `under:` form
+    /// written as a literal Symbol array as its [`Literal::CapturePlan`] (ADR-022 J row 3; see the
+    /// module documentation), every other argument as the expression it is.
+    fn argument(&mut self, selector: &str, index: usize, argument: &Expression) -> Result<Flow> {
+        if let Some(plan) = plan_literal(selector, index, argument) {
+            let literal = self.literal_index(plan, argument.span())?;
+            self.emit(Instruction::PushLiteral(literal));
+            return Ok(Flow::Value);
+        }
+        self.expression(argument)
     }
 
     /// Pushes the receiver of a send. A class-side name declared `dynamic` is the facility
@@ -1315,8 +1382,8 @@ impl<'a> Compiler<'a> {
             if !last {
                 self.emit(Instruction::Dup);
             }
-            for argument in &message.arguments {
-                if self.expression(argument)? == Flow::Diverges {
+            for (index, argument) in message.arguments.iter().enumerate() {
+                if self.argument(&message.selector, index, argument)? == Flow::Diverges {
                     self.set_depth(depth);
                     return Ok(Flow::Diverges);
                 }

@@ -2634,6 +2634,219 @@ session — its evaluator closed with it — and the `--cancel` leg for another 
 should name a `session <n>` row; `browser_check.py`'s `processes_view` answers each row's
 `evaluation` (`own`, `other`) and its control (`ownEvaluation`, `evaluation`, `connection`).
 
+## Implementation notes of slice B8.1 (WS-B8, round 1, 2026-10-29)
+
+Slice WS-B8.1 (J row 3; B.4; L.4 and L.9's row B8.1; D39 question 3) on main 9e0b819, merged with
+main ccc8cf1 (the owner's decisions D42 to D44) and 6bc9e11 (slice WS-H2.1's documents and D45),
+documents only, and with 698a839 (slices WS-D8.1 and WS-E9.0: the runner, the statement, the
+sessions and the web tools, no code on a plan's path) before its final verification: the literal
+`under:` plan built once, in both compilers, and `inspect`'s census line. Nothing of it
+speculates; bytecode 2, image format 1 and runtime layout 9 are unchanged (M.2): no opcode, no
+verifier change, no image-format change.
+
+**What is recognised, the standard form beside it.** The standard form builds its plan when it
+runs, `[ total ] futureUnder: (CapturePlan snapshotting: #(total))` — ADR-013's constructor, which
+J row 3's `CapturePlan names:` means (departure 1). Its shortcut is ADR-013 §2's snapshot shorthand,
+a literal array of Symbols as the plan argument of an `under:` form: the last keyword `under:` after
+another, or the one keyword `<operation>Under:` — the selector shape `manytalk lint` reads
+(`mt_compiler::plans::under_index`), a private selector no operation. Such an argument compiles to a
+capture-plan literal, its names merged in first-occurrence order as `CapturePlan` merges them, and
+equal plans of one literal frame share a slot as every equal literal does; sends, cascades and
+super sends alike. Unchanged, and evaluated when they run: a literal array in any other position,
+one with an element that is not a Symbol (`[ 1 ] futureUnder: #(1 2)` still fails in the façade's
+`asCapturePlan` with `InvalidArgument`), an Array held in a variable, a composition (`#(a)
+asCapturePlan , other`) and the standard form itself — folding its send would hide a later code
+modification of `CapturePlan` or of its binding from the methods compiled before it (§28.3), so
+neither compiler folds a send (the brief's "if you can tell it at compile time": not without that
+cost; departure 2).
+
+**The literal's representation in both compilers.** In `mt-bytecode` the new variant
+`Literal::CapturePlan(Vec<String>)` holds the plan's distinct names; `pushLiteral` pushes it, which
+the verifier admits as it admits every plain literal (neither a block nor a binding), its code
+untouched; the disassembler prints it as the value's `printOn:` does, `CapturePlan(#total #count)`,
+`CapturePlan()` for the empty plan.
+`mt-compiler`'s `Compiler::argument` pushes the plan argument as that literal (`plan_literal`). In
+`Kernel-Compiler`, the `MethodModel`'s literal frame holds the `CapturePlan` value itself, which
+`CodeGenerator >> planLiteralOf:selector:index:` builds with `CapturePlan snapshotting:` when the
+method is compiled (`planIndexOf:` mirrors `under_index`, `keyOfPlan:` the Debug-keyed sharing of a
+slot, `argument:of:at:` `Compiler::argument`); `MethodModel class >> printLiteral:on:` prints it as
+the Rust disassembler does. `mt-boot`'s `CodeLowerer` builds the literal into the completed
+`CapturePlan` value the standard form answers: the read-only Array of the name Symbols as
+`snapshotting`, one empty read-only Array for `borrowing` and `allocating` — and for `snapshotting`
+when there is no name: a plan's empty facets share one Array, as every empty facet of a plan the
+corpus builds holds `CapturePlan noEntries`' one —, the `snapshotKey` String of the names in
+ascending byte order (`CapturePlan class >> keyOf:`), `requestKey` `nil`, completed by the
+completer (`mt_values`, the descriptor's equality key), so its hash is the hash of the plan built at
+run time; its slots come from the class's fields (`CAPTURE_PLAN_SLOTS`; `CodeClasses.capture_plan`,
+read from the plan at the boot and from the image at run time; a layout with another field is
+refused, `LowerError::UnexpectedSlot`). The boot, the live doits (`run --eval`), `compilerCompile`
+and `compiledMethodAssemble` share the lowering; the assembly converts a model's plan back to
+`Literal::CapturePlan` (`compiled_code::plan_literal`, a plan with requests refused), and so does
+`methodDisassemble` for an installed one. A plan literal is one value per site, the same object at
+every evaluation: equal (`=`) to the standard form's plan, hashing and printing alike, a constant
+(`#admissible` for repeated sharing); not `==` to a plan the standard form builds at run time, whose
+snapshot Array is the call site's own literal Array, as two plans built at two sites are not `==`
+either (§1.2's representation identity counts an identity object by identity).
+
+**The façades.** `CapturePlan >> asCapturePlan` already answered itself, so the façades took a
+prebuilt plan as it was; what they still paid on it was the test for requests, `hasRequests`
+sending `notEmpty` to both facets, 1.0 µs an establishment (the probe in the numbers below). A
+plan's `requestKey` is `nil` exactly when it holds no request (`requestKeyOf:`), so `hasRequests`
+reads that field, `asIndependentPlan` tests it inline, and `asStructuredPlanFor:` answers a plan of
+snapshot names after the operation's check (now three inlined `==` tests instead of `includes:`): no
+check below it can refuse a plan without requests. Composition with `,` is unchanged.
+
+**The fixpoint and the golden tests.** `Recompiler >> literal:equals:` compares a model's
+`CapturePlan` with the image's field by field through `instVarAt:` (`plan:equals:`): the snapshot
+Array read-only with the same names in the same order, the request facets empty and read-only, the
+key String by `=` and its format kind, the request key `nil`. `manytalk verify corpus <image>
+--fixpoint --parallel` over the whole corpus: 6338 methods, 7126 blocks, 0 differences (25 s on 15
+workers), the corpus's 44 plan literals (`manytalk build`'s `44 capture plans`) among them; on the
+tree merged with main 698a839, 6573 methods, 7286 blocks, 0 differences, the same 44 plans. The
+golden tests of both compilers gain two cases, `ADR-022 J row 3 literal plans of under: forms`
+(shortcut) and its standard form, the in-image copy regenerated by `to_smalltalk.py` (their
+harness's globals gain `CapturePlan`, `Generator` and `Task`); `CodeGeneratorFixture` gains
+`plans:with:` (the golden case, its empty plan on a block in a variable, since `manytalk lint`
+reports an empty literal plan on a block literal) and `pairPlan`. New tests: `semantics.rs`'s
+`literal_plans_are_capture_plan_literals` and its port `CodeGeneratorTest >>
+testLiteralPlansAreCapturePlanLiterals`, `RecompilerTest >> testPlantedPlanLiteralsAreReported`
+(the same names in another order reported as `literal 3: image CapturePlan(#total #count),
+recompiled CapturePlan(#count #total)`), `CapturePlanTest >> testALiteralPlanIsBuiltOnce`;
+extended: `MethodCompilerTest >> testAssembledMethodsEqualTheInstalledOnes` (the two fixtures
+through `compiledMethodAssemble` and `compilerCompile`), `crates/manytalk/tests/compile.rs` (three
+methods with plan literals: the live lowering's values, their completion and hashes equal the
+boot's), `crates/mt-boot/tests/corpus.rs` (every plan literal of the corpus as a value with those
+fields; the census against the compiler's models) and the unit tests of `mt-bytecode`'s `Literal`
+display.
+
+**The census line (B.4).** `ImageView::speculable_census` runs `mt_bytecode::summary::candidacy`
+over every method of every class and metaclass of the class table, read back from the heap — the
+bytecodes, the primitive's name and effect, the `CompiledBlock` literals with theirs —, and
+`manytalk inspect` prints `speculable methods: 5410 of 6338 (by their bytecode, ADR-022 B.3)` on
+the slice's image, after the primitives' line, and 5607 of 6573 on the tree merged with main
+698a839: 85 % of the methods show no managed store, no `thisContext` and no primitive B.3 excludes
+(a primitive's category as `manytalk build` resolves it from the registry; `corpus.rs`'s plan,
+built without the registry's categories, counts 5267 of the slice's 6338, every primitive declared
+without `effect:` unclassified there). The line is `cli.rs`'s, a commit of its
+own (450f222) as the integrator's file asks; `ImageReport` carries the two counts
+(`speculable_methods`, `census_methods`), and `corpus.rs` holds the census over the image equal to
+the census over the compiler's models. *The review of `summary.rs`* (L.7: L's, reviewed by B8):
+`candidacy` implements B.3's bits as written — the receiver-variable stores clearing both
+`NO_MANAGED_STORE` and `NO_RECEIVER_READ`, the outer-temporary and binding stores the first, a read
+of a receiver variable the second, `pushThisContext` anywhere in the method or its blocks
+`NO_THIS_CONTEXT`, `objectId` and every category but the three refused by `PRIMITIVE_OK`, the
+temporary stores and `sendSpecial` ignored, code that does not decode `NONE` —; no finding. A
+capture-plan literal changes no bit: it is pushed by `pushLiteral` and is a completed value, which
+B.2 lets an attempt read.
+
+**Verification** (the slice's release binaries and image on its tree merged with main 6bc9e11,
+whose code is the slice's commit b17d17f; `git diff` against the measured tree touches documents
+only): `scripts/check.sh` green — the debug fixpoint over Kernel-Objects, `temporaries.rs`
+(converting the corpus changes nothing, the classic form compiles to the same code) and `manytalk
+lint corpus` (no finding) among its gates. The SUnit suite under each executor: 1609 tests, 1565
+passing and 44 skipped — 9e0b819's 1606, 1562 and 44 and the three new tests —; the
+fault-injection build passes all 1609 under each executor. `Conformance-Structured`,
+`Conformance-Closures` and `Examples-ProgrammingModel` over parallel seeds 1..100: 87 tests, 86
+passing, 1 skipped (an exhaustion test without the feature); under `MANYTALK_GC_STRESS=17` with
+the debug binary, with `CapturePlanTest`, under each executor: 97 tests, 96 passing, 1 skipped;
+`compile.rs`'s round trip under `MANYTALK_GC_STRESS=1` (the live lowering collected at every
+allocation). The interleaving packages (the stage-6 gate's selection) over seeds 1..100 under each
+executor: 152 of 152, as on the base. `manytalk inspect`: runtime layout version 9, 547 classes,
+6338 methods (the base's 6325 and the 13 added), 550 globals, 251 primitives used, 9097 Symbols
+(9081), 37 901 completed byte values, 35 582 of the ASCII kind (37 744 and 35 433: the new
+methods' sources and the plans' key Strings), 2006 literal Arrays and 44 capture plans (2022 and
+none), and the census line; `manytalk verify` green; `manytalk --version` unchanged, `manytalk
+0.1.0 (image format 1, bytecode 2, runtime layout 9)`.
+
+Everything again on the tree merged with main 698a839 (84f7c2c; its release, debug and
+fault-injection binaries and a fresh image; the merge brings no code on a plan's path, so nothing
+was measured again): `scripts/check.sh` green (`manytalk lint corpus`: 6573 methods, no finding).
+The suite under each executor: 1662 tests, 1575 passing and 87 skipped (D8.1's 43 Level 0
+skeletons among the skipped), the three new tests passing; the fault-injection build 1619 passing
+and 43 skipped under each executor. The three packages over parallel seeds 1..100: 87 tests, 86
+passing, 1 skipped; under `MANYTALK_GC_STRESS=17` with `CapturePlanTest`, under each executor: 97,
+96 and 1; `compile.rs`'s round trip under `MANYTALK_GC_STRESS=1`; the interleaving packages over
+seeds 1..100 under each executor: 152 of 152. The fixpoint over the whole corpus: 6573 methods,
+7286 blocks, 0 differences. `manytalk inspect`: runtime layout version 9, 560 classes, 6573 methods,
+563 globals, 251 primitives used, 9415 Symbols, 39 185 completed byte values, 36 716 of the ASCII
+kind, 2020 literal Arrays, 44 capture plans and `speculable methods: 5607 of 6573`; `manytalk
+verify` green; `manytalk --version` unchanged.
+
+**The numbers** (one hold of the measuring lock, 17:46–18:27, on the machine the benches report as
+an Apple M4 Max with 16 hardware threads; quiet by the owner's rule — every run bracketed by two
+readings, a run read at 5 % or more repeated, the kept runs' readings 3.1 to 4.9 %; release builds
+of the base, an export of 9e0b819, and of the slice, b17d17f, each image built by its own binary).
+`sched_costs --only contexts`, the builds alternating run by run (`--runs 1` each), medians of 5, µs
+per establishment on 4 workers:
+
+| establishment | 9e0b819 | B8.1 |
+|---|---:|---:|
+| a future with no capture, `[ 7 ] future` | 1.75 | 1.70 |
+| the primitive alone (`childCreate`) | 1.50 | 1.50 |
+| an empty plan, `[ 7 ] futureUnder: #()` | 13.50 | **2.50** |
+| one snapshot entry, `[ a1 ] futureUnder: #(a1)` | 24.90 | **2.70** |
+| eight snapshot entries | 199.15 | **3.75** |
+| eight captured immutable bindings, `[ x1 + … + x8 ] future` | 2.90 | 2.85 |
+| `asSafeCallable` construction, one captured binding | 0.95 | 0.95 |
+| a turn's start (per message) | 2.85 | 2.95 |
+| a fork of one scope, `scope fork: [ i ]`, joined (per fork) | 3.30 | 3.30 |
+| the same under `BorrowRequest readOnly:` (per fork) | 44.00 | 43.50 |
+| `TransferResult build: [ Array with: i ]` | 10.90 | 10.85 |
+| the plan alone, `#(a1) asCapturePlan asIndependentPlan` | 19.45 | 18.55 |
+| the plan alone, eight names | 190.25 | 192.50 |
+| a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | 31.50 | 29.60 |
+
+J row 3's rule holds: a fork under an empty plan — the row `[ 7 ] futureUnder: #()` — costs 1.00 µs
+more than `childCreate` (12.00 on the base), the first snapshot entry 0.20 µs more and each further
+one 0.15 µs (on the base 11.40 and 24.89): the plan is no longer the establishment, and what
+remains over `childCreate` is the façade's two sends and the resolver's reading of the plan. The
+rows that build their plan when they run — the explicit `asCapturePlan`, a borrow's `TaskScope
+plan:for:` — keep their cost, as the standard form keeps its meaning (the borrow's plan 6 % cheaper
+by `asStructuredPlanFor:`'s inlined operation check). A probe beside the bench (`manytalk run
+--workers 4`, the builds alternating, medians of 5): `[ 7 ] futureUnder: plan` over a plan built
+beforehand — the façade's own cost — 3.50 µs on the base, 2.00 µs over `childCreate`, the rule's
+very edge, which `hasRequests`'s `notEmpty` sends make (departure 3), and 2.50 µs on the slice;
+`privateSpawnUnder: plan` 1.90 µs on both (departure 6); a structured fork under a literal plan,
+`scope fork: [ i ] under: #()`, 29.7 µs on the base and 4.8 µs on the slice (a plain fork 3.3 µs),
+under `#(a)` 40.8 and 4.7 µs.
+
+The three checks (`family_costs --only scaling --workers 15`, two runs a build alternating, each
+the median of 3; the slice's second run marked twice at its bracket, its values shown for their
+agreement): G.5's 10 µs bodies outside a transaction 9.60× and 9.89× on the base, 10.00× (10.26×,
+10.15×) on the slice, at least 8×; Q.2's 100 µs bodies inside one transaction 8.31× and 8.44×,
+8.72× (8.57×, 8.50×), at least 7×; G.5's 10 µs bodies inside one transaction 5.56× and 5.53×,
+5.49× (5.46×, 5.60×), at least 5× (D38). `tx_costs --only plain --runs 5`, four builds alternating
+run by run: C.1's `Plain` loop 3032 ms on the base, 3044 ms on the slice (+0.4 %), the base's binary
+over the slice's image 3033 ms (+0.0 %), the slice's binary over the base's image 3016 ms (−0.5 %) —
+no code and no placement effect beyond the runs' spread. `tx_costs --only rollback --runs 5`, both
+builds alternating (the third run; the two before it marked at a bracket, agreeing): an empty
+transaction 830 against 845 ns per attempt; owned writes outside an attempt 934 against 915 ms,
+inside 967 against 977 ms; repeated writes 925 and 908, 945 and 951 ms; reads 808 and 804, 843 and
+844 ms — within their spread, as M8.0's notes recorded them.
+
+**Departures**, each decided conservatively:
+
+1. The standard form is `CapturePlan snapshotting: #(…)`, ADR-013's constructor; J row 3's and
+   ADR-013's amendment's `CapturePlan names:` does not exist, and no alias was added.
+2. Only the literal-array shortcut is recognised; the standard form with a literal array stays a
+   send (above), so the brief's optional recognition of it is not built.
+3. Beyond J row 3: `hasRequests`, `asIndependentPlan` and `asStructuredPlanFor:` read `requestKey`
+   instead of sending `notEmpty` to the facets — without it a plan taken as it is by `futureUnder:`
+   still paid 2.00 µs over `childCreate`, the rule's very edge (the probe). Behaviour is unchanged:
+   the key is `nil` exactly when there is no request.
+4. `LowerStats` counts capture plans (`manytalk build`'s line gains `N capture plans`), and
+   `LowerError` gains `UnexpectedSlot`. `crates/mt-interp/tests/common/mod.rs`, the hand-built test
+   kernels' own lowering (WS-A's), gains the arm the new variant needs: a capture-plan literal there
+   panics, since those kernels define no `CapturePlan` and their sources pass plans in variables.
+5. A method of a program's own that takes an `under:` argument receives the plan, not the Array, for
+   a literal written there (ADR-013 §1 makes `under:` the plan's keyword; every `under:` method of
+   the corpus passes its argument to `asCapturePlan` or `TaskScope plan:for:`).
+6. `capture::resolve` still finds the class `CapturePlan` by a scan of the globals table at every
+   establishment under a plan (`Interpreter::global_class`; the probe's `privateSpawnUnder: plan`
+   costs 0.40 µs more than the plain forms' Array): `mt-interp`'s resolver is not this slice's, and
+   the rule holds without it; a class index cached with the boundary engine's
+   (`BoundaryKinds::add_plan_element` already holds it) is the lever.
+
 ## Implementation notes of slice L1.1 (WS-L, round 1)
 
 Slice WS-L1.1 (L.4's round 1, the critical path) on main 9e0b819 (366a70a when it began; the

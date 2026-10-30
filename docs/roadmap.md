@@ -1877,6 +1877,13 @@ In round 1, slice WS-L1.1 built the mechanism behind the flag — candidacy, the
 helper worker, acceptance and the rewind, the barriers, the guards, the predictor, the counts —
 every answer the flag-off one (ADR-022 "Implementation notes of slice L1.1").
 
+Slice WS-B8.1 (2026-10-29) builds a literal `under:` plan once: written as a literal Symbol array
+it compiles in both compilers to a capture-plan literal, the plan `CapturePlan snapshotting: #(…)`
+answers, held in the literal frame (no opcode, verifier, image-format or layout change; the
+fixpoint 0 differences over the whole corpus), a future under an empty plan 2.50 µs against 13.50
+(`childCreate` 1.50), eight names 3.75 against 199; `manytalk inspect` prints
+`speculable methods: 5607 of 6573` (ADR-022 "Implementation notes of slice B8.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

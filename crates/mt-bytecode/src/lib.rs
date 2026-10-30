@@ -24,7 +24,11 @@
 //!
 //! `pushGlobal`/`storeGlobal` read and write global and class-variable bindings held as
 //! [`Literal::Global`] and [`Literal::ClassVariable`] literals (they are shared locations
-//! under ADR-006 and must go through the barrier, so they are not `pushLiteral`).
+//! under ADR-006 and must go through the barrier, so they are not `pushLiteral`). Every other
+//! literal but a block is pushed by `pushLiteral` — since slice WS-B8.1 (ADR-022 J row 3) also
+//! [`Literal::CapturePlan`], the completed `CapturePlan` value of a literal `under:` plan, a new
+//! kind of literal and no new instruction, so the verifier and [`BYTECODE_VERSION`] 2 are
+//! unchanged.
 //! `popBindTemporary` initialises an inlined binding-block parameter or loop variable
 //! (ADR-004): it is the only instruction that may write a [`TempKind::Binding`] slot, and
 //! the compiler emits it once per evaluation of the inlined block. A primitive is a header

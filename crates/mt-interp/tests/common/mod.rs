@@ -933,6 +933,9 @@ impl World {
             Literal::Integer { value: None, .. } | Literal::ScaledDecimal { .. } => {
                 panic!("unsupported numeric literal in tests")
             }
+            // A literal `under:` plan (ADR-022 J row 3) needs the corpus's CapturePlan, which the
+            // hand-built kernels do not define; their sources pass plans in variables.
+            Literal::CapturePlan(_) => panic!("capture-plan literals need the kernel image"),
             Literal::String(s) => self.string(s),
             Literal::Symbol(s) => self.intern(s),
             Literal::Character(c) => self.hold(Oop::character(u32::from(*c)).unwrap()),

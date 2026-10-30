@@ -1,7 +1,8 @@
 "CodeGenerator against the Rust compiler (ADR-021 B.1, B.4; slices WS-B6.2 and WS-B6.3), in three
 legs. The golden leg reproduces mt-compiler's tests/golden.rs: its cases — instance-side methods
-under #classic, the class side, doits, the ADR-012 cases under #immutable and the class-side forms of
-ADR-021 F.1 — compiled in the image for the same class context (ScopeAnalyser
+under #classic, the class side, doits, the ADR-012 cases under #immutable, the class-side forms of
+ADR-021 F.1 and the literal plans of ADR-022 J row 3 beside their standard form (slice WS-B8.1) —
+compiled in the image for the same class context (ScopeAnalyser
 named:instanceVariables:classVariables:meta: as Point with x and y, instanceCount and localTally on
 the class side, its class variables Registry, LocalCache, DynamicCurrent and OnceDefault and
 ValueObject's Default, the globals of the harness and basicAt a #managedReadWrite primitive; a case
@@ -24,7 +25,8 @@ crates/mt-compiler/tests/golden/to_smalltalk.py from golden.rs and tests/golden/
 it after the golden file changes (--check tells whether this class is current). The semantics leg
 ports tests/semantics.rs's generator cases (special sends, inlining decisions and their ADR-012
 exclusions, the reset of inlined cells, slot kinds, doits and class sides, primitives and pragmas,
-literal sharing, maxStack, odd inputs) to the same synthetic contexts. The installed leg compiles every method of
+literal sharing, the capture-plan literals of ADR-022 J row 3, maxStack, odd inputs) to the same
+synthetic contexts. The installed leg compiles every method of
 CodeGeneratorFixture — the golden methods as the corpus can hold them: under the package's #immutable
 policy, with var where the classic cases reassign, the fixture's own class in place of Point, the
 scaled decimals left out — and compares each model with the method manytalk build installed through
@@ -53,7 +55,7 @@ CodeGeneratorTest >> goldenContext: aSide forms: aBoolean [
 	context addClassVariable: #Default declaredBy: #ValueObject.
 	#(#(#LocalCache #local) #(#DynamicCurrent #dynamic) #(#OnceDefault #once)) do: [ :each |
 		context addClassVariable: (each at: 1) declaredBy: #Point form: (aBoolean ifTrue: [ each at: 2 ] ifFalse: [ #constant ]) ].
-	context globals: #(#Array #Dictionary #DynamicBinding #Point #ProcessLocal #Transcript #Smalltalk #Object #OrderedCollection #WriteOnce).
+	context globals: #(#Array #CapturePlan #Dictionary #DynamicBinding #Generator #Point #ProcessLocal #Task #Transcript #Smalltalk #Object #OrderedCollection #WriteOnce).
 	context declarePrimitive: #basicAt effect: #managedReadWrite.
 	^ context
 ]
@@ -504,6 +506,37 @@ CodeGeneratorTest >> testLiteralsAreSharedAndArraysAreLiterals [
 ]
 
 { #category : #tests }
+CodeGeneratorTest >> testLiteralPlansAreCapturePlanLiterals [
+	"semantics.rs literal_plans_are_capture_plan_literals (ADR-022 J row 3; slice WS-B8.1): the plan
+	argument of an under: form written as a literal array of Symbols is a capture-plan literal —
+	equal plans share a slot, a repeated name merges, #() is the empty plan, a cascade's messages and
+	a super send are messages —; a literal array elsewhere, one with an element that is not a Symbol,
+	a private selector's, a plan that is not a literal and the standard form keep their code."
+	| var model var pushed plans |
+	model := self compile: 'foo: r | var a var b | a := 1. b := 2. ^ { [ a ] futureUnder: #(a). Task execute: [ b ] transferTo: r under: #(b b). [ a + b ] futureUnder: #(a b a). [ a ] futureUnder: #(a). [ 7 ] futureUnder: #() }'.
+	plans := model literals select: [ :each | each isKindOf: CapturePlan ].
+	self assert: (plans collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan()').
+	self deny: (model literals anySatisfy: [ :each | each isArray ]).
+	pushed := ((self instructionsOf: model bytecodes) select: [ :each | each first == #pushLiteral ])
+		collect: [ :each | model literals at: (each at: 2) + 1 ].
+	pushed := pushed select: [ :each | each isKindOf: CapturePlan ].
+	self assert: (pushed collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan(#a)' 'CapturePlan()').
+	self assert: (pushed at: 1) == (pushed at: 4).
+	self assert: (pushed at: 3) equals: (CapturePlan snapshotting: #(a b)).
+	self assert: (model printString includesSubstring: '; CapturePlan(#a #b)').
+	model := self compile: 'foo: s | var a | a := 1. s fork: [ a ] under: #(a); fork: [ a ] under: #(a). ^ super fooUnder: #(a)'.
+	self assert: (model literals count: [ :each | (each isKindOf: CapturePlan) and: [ each snapshotting = #(#a) ] ]) equals: 1.
+	#('foo ^ #(a) size' 'foo ^ self foo: #(a) under: 1' 'foo ^ self under: #(a)' 'foo ^ self fooUnder: #(a) bar: 1'
+		'foo ^ [ 7 ] privateSpawnUnder: #(a) transferTo: nil on: nil controlled: false' 'foo ^ [ 7 ] futureUnder: #(1 #a)'
+		'foo ^ [ 7 ] futureUnder: (CapturePlan snapshotting: #(a))' 'foo ^ [ 7 ] futureUnder: #(a) asCapturePlan'
+		'foo ^ [ 7 ] futureUnder: #(#(a))') do: [ :source |
+			model := self compile: source.
+			self assert: (model literals anySatisfy: [ :each | each isArray ]) description: source.
+			self deny: (model literals anySatisfy: [ :each | each isKindOf: CapturePlan ]) description: source ].
+	self assert: (self does: (self compile: 'foo ^ [ 7 ] futureUnder: (CapturePlan snapshotting: #(a))') send: #snapshotting:)
+]
+
+{ #category : #tests }
 CodeGeneratorTest >> testMaxStackIsTight [
 	"semantics.rs max_stack_is_tight."
 	self assert: (self compile: 'foo ^ x foo: (y foo: (x foo: (y foo: 1 bar: 2) bar: 3) bar: 4) bar: 5') maxStack equals: 6.
@@ -656,7 +689,7 @@ CodeGeneratorTest >> testInitializeDeclaredBindingsBindsTheFacilitiesThemselves 
 CodeGeneratorTest >> goldenCaseCount [
 	"How many cases of golden.rs the image reproduces (generated by
 	crates/mt-compiler/tests/golden/to_smalltalk.py)."
-	^ 56
+	^ 58
 ]
 
 { #category : #'golden cases' }
@@ -2726,6 +2759,251 @@ CodeGeneratorTest >> golden56 [
       171 send 5 2                            ; #at:put:
       174 pop
       175 returnMethod
+'.
+		true }
+]
+
+{ #category : #'golden cases' }
+CodeGeneratorTest >> golden57 [
+	^ { 'ADR-022 J row 3 literal plans of under: forms (shortcut)'. #immutable. #instance.
+		'plans: r | var total var count | total := 1. count := 2. Transcript fork: [ count ] under: #(count); fork: [ total ] under: #(total). ^ { [ total ] futureUnder: #(total). Task execute: [ count ] transferTo: r under: #(count count). [ total + count ] futureUnder: #(total count). (Generator on: [ :y | y yield: total ] under: #(total)) capacity: 2. [ 7 ] futureUnder: #(). #(total) size. [ 7 ] privateSpawnUnder: #() transferTo: nil on: nil controlled: false }'.
+		'method Point>>plans:
+  arguments 1 temporaries 3 max-stack 8
+  temps r(argument) total(temporary) count(temporary)
+  literals
+    0 1
+    1 2
+    2 Transcript (global)
+    3 <block>
+    4 CapturePlan(#count)
+    5 #fork:under:
+    6 <block>
+    7 CapturePlan(#total)
+    8 Array (global)
+    9 7
+    10 #new:
+    11 <block>
+    12 #futureUnder:
+    13 #at:put:
+    14 Task (global)
+    15 <block>
+    16 #execute:transferTo:under:
+    17 3
+    18 <block>
+    19 CapturePlan(#total #count)
+    20 4
+    21 Generator (global)
+    22 <block>
+    23 #on:under:
+    24 #capacity:
+    25 5
+    26 <block>
+    27 CapturePlan()
+    28 6
+    29 #(#total)
+    30 #size
+    31 <block>
+    32 #()
+    33 #privateSpawnUnder:transferTo:on:controlled:
+  code
+        0 pushLiteral 0                       ; 1
+        2 popStoreTemporary 1                 ; total
+        4 pushLiteral 1                       ; 2
+        6 popStoreTemporary 2                 ; count
+        8 pushGlobal 2                        ; Transcript (global)
+       10 dup
+       11 createBlock 3 0                     ; block 3
+       14 pushLiteral 4                       ; CapturePlan(#count)
+       16 send 5 2                            ; #fork:under:
+       19 pop
+       20 createBlock 6 0                     ; block 6
+       23 pushLiteral 7                       ; CapturePlan(#total)
+       25 send 5 2                            ; #fork:under:
+       28 pop
+       29 pushGlobal 8                        ; Array (global)
+       31 pushLiteral 9                       ; 7
+       33 send 10 1                           ; #new:
+       36 dup
+       37 pushLiteral 0                       ; 1
+       39 createBlock 11 0                    ; block 11
+       42 pushLiteral 7                       ; CapturePlan(#total)
+       44 send 12 1                           ; #futureUnder:
+       47 send 13 2                           ; #at:put:
+       50 pop
+       51 dup
+       52 pushLiteral 1                       ; 2
+       54 pushGlobal 14                       ; Task (global)
+       56 createBlock 15 0                    ; block 15
+       59 pushTemporary 0                     ; r
+       61 pushLiteral 4                       ; CapturePlan(#count)
+       63 send 16 3                           ; #execute:transferTo:under:
+       66 send 13 2                           ; #at:put:
+       69 pop
+       70 dup
+       71 pushLiteral 17                      ; 3
+       73 createBlock 18 0                    ; block 18
+       76 pushLiteral 19                      ; CapturePlan(#total #count)
+       78 send 12 1                           ; #futureUnder:
+       81 send 13 2                           ; #at:put:
+       84 pop
+       85 dup
+       86 pushLiteral 20                      ; 4
+       88 pushGlobal 21                       ; Generator (global)
+       90 createBlock 22 0                    ; block 22
+       93 pushLiteral 7                       ; CapturePlan(#total)
+       95 send 23 2                           ; #on:under:
+       98 pushLiteral 1                       ; 2
+      100 send 24 1                           ; #capacity:
+      103 send 13 2                           ; #at:put:
+      106 pop
+      107 dup
+      108 pushLiteral 25                      ; 5
+      110 createBlock 26 0                    ; block 26
+      113 pushLiteral 27                      ; CapturePlan()
+      115 send 12 1                           ; #futureUnder:
+      118 send 13 2                           ; #at:put:
+      121 pop
+      122 dup
+      123 pushLiteral 28                      ; 6
+      125 pushLiteral 29                      ; #(#total)
+      127 send 30 0                           ; #size
+      130 send 13 2                           ; #at:put:
+      133 pop
+      134 dup
+      135 pushLiteral 9                       ; 7
+      137 createBlock 31 0                    ; block 31
+      140 pushLiteral 32                      ; #()
+      142 pushNil
+      143 pushNil
+      144 pushFalse
+      145 send 33 4                           ; #privateSpawnUnder:transferTo:on:controlled:
+      148 send 13 2                           ; #at:put:
+      151 pop
+      152 returnMethod
+  block 3 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest count (mutable cell, level 1, index 2)
+    literals
+    code
+          0 pushOuterTemporary 1 2              ; count
+          3 returnBlock
+  block 6 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest total (mutable cell, level 1, index 1)
+    literals
+    code
+          0 pushOuterTemporary 1 1              ; total
+          3 returnBlock
+  block 11 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest total (mutable cell, level 1, index 1)
+    literals
+    code
+          0 pushOuterTemporary 1 1              ; total
+          3 returnBlock
+  block 15 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest count (mutable cell, level 1, index 2)
+    literals
+    code
+          0 pushOuterTemporary 1 2              ; count
+          3 returnBlock
+  block 18 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest total (mutable cell, level 1, index 1); count (mutable cell, level 1, index 2)
+    literals
+    code
+          0 pushOuterTemporary 1 1              ; total
+          3 pushOuterTemporary 1 2              ; count
+          6 sendSpecial 0                       ; #+
+          8 returnBlock
+  block 22 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps y(argument)
+    manifest total (mutable cell, level 1, index 1)
+    literals
+      0 #yield:
+    code
+          0 pushTemporary 0                     ; y
+          2 pushOuterTemporary 1 1              ; total
+          5 send 0 1                            ; #yield:
+          8 returnBlock
+  block 26 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 7
+    code
+          0 pushLiteral 0                       ; 7
+          2 returnBlock
+  block 31 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 7
+    code
+          0 pushLiteral 0                       ; 7
+          2 returnBlock
+'.
+		true }
+]
+
+{ #category : #'golden cases' }
+CodeGeneratorTest >> golden58 [
+	^ { 'ADR-022 J row 3 literal plans of under: forms (standard form)'. #immutable. #instance.
+		'plans: r | var total var count | total := 1. count := 2. ^ { [ total ] futureUnder: (CapturePlan snapshotting: #(total)). [ total + count ] futureUnder: #(total) asCapturePlan , #(count) }'.
+		'method Point>>plans:
+  arguments 1 temporaries 3 max-stack 5
+  temps r(argument) total(temporary) count(temporary)
+  literals
+    0 1
+    1 2
+    2 Array (global)
+    3 <block>
+    4 CapturePlan (global)
+    5 #(#total)
+    6 #snapshotting:
+    7 #futureUnder:
+    8 <block>
+    9 #asCapturePlan
+    10 #(#count)
+    11 #,
+    12 #with:with:
+  code
+        0 pushLiteral 0                       ; 1
+        2 popStoreTemporary 1                 ; total
+        4 pushLiteral 1                       ; 2
+        6 popStoreTemporary 2                 ; count
+        8 pushGlobal 2                        ; Array (global)
+       10 createBlock 3 0                     ; block 3
+       13 pushGlobal 4                        ; CapturePlan (global)
+       15 pushLiteral 5                       ; #(#total)
+       17 send 6 1                            ; #snapshotting:
+       20 send 7 1                            ; #futureUnder:
+       23 createBlock 8 0                     ; block 8
+       26 pushLiteral 5                       ; #(#total)
+       28 send 9 0                            ; #asCapturePlan
+       31 pushLiteral 10                      ; #(#count)
+       33 send 11 1                           ; #,
+       36 send 7 1                            ; #futureUnder:
+       39 send 12 2                           ; #with:with:
+       42 returnMethod
+  block 3 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest total (mutable cell, level 1, index 1)
+    literals
+    code
+          0 pushOuterTemporary 1 1              ; total
+          3 returnBlock
+  block 8 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest total (mutable cell, level 1, index 1); count (mutable cell, level 1, index 2)
+    literals
+    code
+          0 pushOuterTemporary 1 1              ; total
+          3 pushOuterTemporary 1 2              ; count
+          6 sendSpecial 0                       ; #+
+          8 returnBlock
 '.
 		true }
 ]

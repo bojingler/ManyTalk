@@ -55,7 +55,8 @@ use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
 use crate::lower::{
-    Bindings, CodeClasses, CodeLowerer, EscapeSchemaSlots, LowerError, ManifestSlots,
+    Bindings, CapturePlanSlots, CodeClasses, CodeLowerer, EscapeSchemaSlots, LowerError,
+    ManifestSlots, PlanLayoutError,
 };
 use crate::plan::CLASS_OBJECT_SLOT_NAMES;
 use crate::values::{CompleterError, ValueClassDecl};
@@ -801,6 +802,31 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
         }
         None => None,
     };
+    // The class of a capture-plan literal (ADR-022 J row 3): the image's CapturePlan, its slots
+    // by its fields, as the boot found them in the plan.
+    let capture_plan = match view.class_named("CapturePlan") {
+        Some(class) => {
+            let layout: Vec<String> = view
+                .superclass_chain(class)
+                .into_iter()
+                .flat_map(|c| view.instance_variable_names(c))
+                .collect();
+            let slots = CapturePlanSlots::from_layout(&layout).map_err(|problem| {
+                LiveError::Layout(match problem {
+                    PlanLayoutError::Missing(slot) => {
+                        format!("CapturePlan has no instance variable {slot}")
+                    }
+                    PlanLayoutError::Unexpected(slot) => format!(
+                        "CapturePlan has the instance variable {slot}, which a capture-plan literal cannot fill"
+                    ),
+                })
+            })?;
+            let index = class_index_of(view, class)
+                .ok_or_else(|| LiveError::Layout("CapturePlan has no class index".into()))?;
+            Some((index, slots))
+        }
+        None => None,
+    };
     Ok(CodeClasses {
         array: required("Array")?,
         byte_array: required("ByteArray")?,
@@ -811,6 +837,7 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
         compiled_block: index("CompiledBlock"),
         capture_manifest: index("CaptureManifest"),
         manifest_slots,
+        capture_plan,
     })
 }
 
