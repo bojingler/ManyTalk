@@ -1078,10 +1078,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         concurrency::task_cancel,
     ),
     // Restricted Level 0 (ADR-022 N.1; slice M8.0), implemented in `crate::level0`: the session's
-    // mode and counters, diagnostics (§21.6), built; `level0WithoutDo` registered as the
-    // always-failing placeholder, without its corpus façade until WS-L1.2 builds it (a façade
-    // over an unimplemented primitive fails R-21.1-04's test, every primitive the image uses being
-    // implemented).
+    // mode and counters, diagnostics (§21.6), built; `level0WithoutDo`, M8.0's placeholder, built
+    // with its corpus façade `RuntimeDiagnostics withoutLevelZeroDo:` since slice WS-L1.2.
     entry(
         "level0Mode",
         E::Diagnostics,
@@ -1092,7 +1090,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         crate::level0::prim_level0_stats,
     ),
-    entry("level0WithoutDo", E::Diagnostics, not_implemented),
+    entry(
+        "level0WithoutDo",
+        E::Diagnostics,
+        crate::level0::prim_level0_without_do,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1452,12 +1454,12 @@ mod tests {
             .speculative(not_implemented);
         assert_eq!(L0Class::of_entry(&process_state), L0Class::Guard);
         assert_eq!(L0Class::ALL.map(L0Class::symbol), ["admitted", "guard"]);
-        // N.1's three rows: diagnostics, two built and one placeholder.
+        // N.1's three rows: diagnostics, all built since slice WS-L1.2.
         let registry = PrimitiveRegistry::default();
         assert!(registry.is_implemented("level0Mode") && registry.is_implemented("level0Stats"));
         assert!(
-            !registry.is_implemented("level0WithoutDo"),
-            "a placeholder until WS-L1.2"
+            registry.is_implemented("level0WithoutDo"),
+            "built with its façade (WS-L1.2)"
         );
         for name in ["level0Mode", "level0Stats", "level0WithoutDo"] {
             let row = registry.entry(registry.lookup(name.as_bytes()).expect(name));

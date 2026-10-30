@@ -44,7 +44,6 @@ Level0ProgressTest >> testAThrashingWorkloadCompletesWithItsMethodSuppressed [
 	suppresses the method after its first drop, so the session tried fewer attempts than there were
 	sends, counted at least one guard drop and at least one suppression, and every dropped send was
 	re-executed inline at its position."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	fixture := Level0Fixture datum: 1.

@@ -107,7 +107,12 @@ Level0Case >> forgetPredictions [
 		in: Level0Fixture
 		classified: #probing.
 	Level0Fixture addSelector: #level0EpochProbe withMethod: method.
-	Level0Fixture removeSelector: #level0EpochProbe
+	Level0Fixture removeSelector: #level0EpochProbe.
+	"The turns the two code modifications start — the SystemChangeNotifier's publication — run
+	beside the test and may issue attempts of their own, whose arrivals would then lie among the
+	test's in the trace (slice WS-L1.2: such passes made the region a test reads begin with
+	another process's #level0Started, at some seeds): the test goes on once they are over."
+	self waitForIdleActors
 ]
 
 { #category : #counts }
@@ -217,6 +222,17 @@ Level0Case >> isProcessNamed: aString waitingOn: aKind [
 Level0Case >> liveLeases [
 	"The live leases (RuntimeDiagnostics ledgerCounts element 11, ADR-018 J)."
 	^ RuntimeDiagnostics ledgerCounts at: 11
+]
+
+{ #category : #waiting }
+Level0Case >> waitForIdleActors [
+	"Yield until every actor the image runs is idle — no turn active, nothing queued (the actors
+	record's activeTurn and queued). The turns a code modification starts — the
+	SystemChangeNotifier's publication after forgetPredictions — consider candidate sends of their
+	own, which the session's counts show; a test that asserts a count did not grow reads them only
+	once those turns are over (slice WS-L1.2)."
+	self waitUntil: [
+		RuntimeDiagnostics actors allSatisfy: [ :each | (each at: 3) isNil and: [ (each at: 4) = 0 ] ] ]
 ]
 
 { #category : #waiting }

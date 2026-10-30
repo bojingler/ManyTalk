@@ -3710,3 +3710,202 @@ assets and the tools' 263 tests, `test_baseline_check.py`'s among them); `tools/
 green on the section at 9e0b819, with and without `--with-benches` (above); every table's rows from
 quiet sections, each measured row's readings in `RESULTS.md`'s holds table; nothing of the slice
 runs and the measuring lock is free.
+
+## Implementation notes of slice L1.2 (WS-L, round 2)
+
+Slice WS-L1.2 (L.5's round 2, the critical path) on main cfc388f (round 1 complete, D46 and D47
+recorded): restricted Level 0's policy, its suppression bit, `withoutLevelZeroDo:`, Level 0
+attempts in `RuntimeDiagnostics attempts` and the deterministic form's holds, on L1.1's mechanism.
+What landed, crate by crate, with the exact names:
+
+- **The predictor's policy (`mt-interp::level0`; H.2).** An attempt's overlap is credited for what
+  it ran while its owner was busy: `zero_overlap(reference, issue, started, done)`, called by
+  `Interpreter::level0_zero_overlap` at every acceptance. Under the reference executor nothing
+  changes — an attempt the owner helped or waited for is zero overlap, no clock read (F.4). Under
+  the parallel executor an attempt whose duration from its issue to its completion is under
+  `LEVEL0_FLOOR_NS` is zero overlap whatever its owner did (H.2's "issued_ns to Done", where L1.1
+  measured the issue to the observation); one its owner neither helped nor waited for is overlap;
+  and one it helped or waited for is overlap when that wait was **shared** — a later attempt of the
+  owner, issued after this one, was `Issued`, `Preempted` or `Running` (in flight, or claimable by
+  another worker) or already `Done` (run beside it) when the wait or the help began
+  (`Executor::level0_shared`, with more than one worker): the speculation let the continuation issue
+  it before this one's result — or when the attempt had run on a helper for at least the new
+  `LEVEL0_CREDIT_NS` before the owner came to wait for it. So the n-way kernel's first observation,
+  whose wait the other attempts overlap and after which they are found done, is no zero overlap any
+  more, nor is its last observation's short wait at the end of a long run beside the owner; the
+  thrash workload's attempts observed at once, alone, stay zero overlap, and its attempts a guard
+  drops are suppressed at the first drop as before. The owner's facts are the issue record's:
+  `helped`, `waited`, the new `shared` and `wait_ns` (`Executor::level0_note_wait`), the slot's
+  `note_started`/`note_done` words (`Level0Table::timing`). The lesson is learnt on the worker that
+  observes: the issue record keeps the send's keys (`class_key`, `selector_hash`) and the method
+  cache's index of its entry (`cache_index`), replacing L1.1's index into the issuing worker's
+  predictor, and `Interpreter::level0_learn` finds the method's record there by them, or places one.
+- **The suppression bit (`mt-interp::send`, `level0`; B.1, H.2).** The cache byte's packing, in
+  `MethodCache`'s rustdoc (a table): bit 7 `SUMMARY_KNOWN`, bit 0 `SUMMARY_CANDIDATE`, bit 1
+  `SUMMARY_NO_RECEIVER_READ`, and the new bit 2 `SUMMARY_SUPPRESSED`; bits 3–6 unused. A method the
+  predictor suppresses for a count of candidacies has `SUPPRESSED` and not `CANDIDATE`, and the
+  method cache's new parallel array (`MethodCache.level0_record`) names its record: the send tests
+  `SUMMARY_CONSIDER` (the two bits) once, and `Interpreter::level0_candidacy` — out of line — counts
+  the candidacy down on that record (`level0_countdown`: counted as a candidate and as suppressed),
+  the countdown's end setting `CANDIDATE` again (`MethodCache::level0_unsuppress`, H.2's "the bit
+  cleared at the back-off's end"). A suppressed record never yields its way (it has a history), so
+  the index stays its method's while the entry lives. A lesson that suppresses sets the bit of the
+  method's entry on the learning worker when the entry is still the method's
+  (`MethodCache::level0_follow`); a classification reads the record's suppression into the byte
+  (`level0_classify`). A method suppressed until the epoch moves has neither bit: its send costs one
+  test of the byte, as a method the summary rejects, and counts as no candidate.
+- **`withoutLevelZeroDo:` (`mt-interp`, `mt-process`, the corpus; N.1, F.2).** The primitive
+  `level0WithoutDo` (`level0::prim_level0_without_do`, M8.0's placeholder built) raises the new
+  `Process.level0_off` count, pushes a `NativeKind::Level0Without` frame (`RuntimeCleanup`) over
+  its receiver and argument and evaluates the block above it; the frame's step answers the
+  block's value (`Interpreter::step_level0_without`), and its drop hook (`Process::run_drop_hook`)
+  lowers the count on every exit — the return, a non-local return, an unwinding, a cancellation.
+  `Interpreter::level0_consider` and `level0_countdown` test the count first, before anything is
+  counted. A block with an argument, or anything but a block, fails into the façade's body,
+  `RuntimeDiagnostics class >> withoutLevelZeroDo:`, which signals `InvalidArgument`. The image
+  gains the one method: 6574.
+- **Level 0 attempts in `attempts` (`mt-interp::transactions`; N.1, N.3; §21.6).**
+  `prim_attempts_snapshot` takes each process's `Process.level0` under its slot lock (the calling
+  process's own directly; never a shell's stack), reads every live slot afterwards
+  (`level0_rows`: the state, the attempt id, the method) and lists it as a `Level0Row` among the
+  transactions' rows, ordered by the attempt id (the world's counter the transactions' ages come
+  from), then by pid, the limit counting both. A Level 0 record has `LEVEL0_ATTEMPT_FIELDS` (21)
+  elements: the seventeen of a transaction's with their meaning — the owner's pid and name,
+  retries 0, the state (`#issued` for an issued, preempted or held attempt, `#running`, `#done`,
+  `#dropped`: `Level0State::name`), `waitKind` nil, the counts 0, the family's six and the family
+  nil — then `kind` `#level0`, `class` the name of the method's class as a String (`Foo`,
+  `Foo class`; `compiled_code::behavior_name`), `selector` the method's selector and `slot` the
+  slot of the owner's table. A transaction's record keeps its seventeen (`ATTEMPT_FIELDS`), which
+  `FamilyDiagnosticsTest` and `ToolSessionTest` pin. `RuntimeDiagnostics processes` already named
+  the owner's wait `#level0` (M8.0's `WaitReason::Level0` kind); nothing changed there.
+- **The holds (`mt-sched`, `mt-interp`, `mt-process`; F.4, N.2, H10 steps 2–3).** F.4's
+  reading, modelled first: a held attempt has one token, its hold's. A helper checkpoint's
+  arrival, `Interpreter::level0_arrive_helper`, goes through `Scheduler::reach_level0`, whose
+  hold makes a **hold's entry** under the checkpoint lock — a `SlotKind::Helper` slot of the
+  attempt's reference marked `level0_hold`, `Running`, in the owner's band and pool, live and a
+  live helper entry — and lists it in the hold list in the owner's place
+  (`Level0Reach::Hold(entry)`). The runner — a helper, or the owner helping — hands the shell back
+  `Running → Held` (`Level0Table::hand_back`), its boundary frame's phase recording the
+  checkpoint (`Level0Phase::HeldStarted`, before the label is attached; `HeldCompleted`, the
+  result kept as the shell's operand), and parks the entry (`Scheduler::park_level0_hold`): it
+  joins `Scheduler.held_helpers`, the held entries the deadlock report counts as no progress,
+  unless a release came meanwhile (its `wake_pending`), when it is queued at once. The runner's
+  own token is retired (`Level0End::Held`). The release (the script's, or its uninstall) wakes
+  the entry; its claim takes `Held → Running` (`Scheduler::claim_level0` passes the slot's
+  `level0_hold` as `from_hold`), and the run arrives at the checkpoint again (`rearrival`), the
+  holder's re-arrival, which passes: into the body, or to the publication of the kept result
+  (`Executor::level0_completed`). An ordinary token of a held attempt is dropped by the pick
+  (`drop_stale_token`), which keeps a `Held` slot's token only for a hold's entry. The holder of a
+  helper checkpoint's name is the owner's pid, as in L1.1 (D8.1's scripts bind the issuing
+  process's role); the runner says whether it arrives again, so that another attempt of the owner
+  arriving at a name the owner holds is a new arrival — counted by an occurrence binding, held
+  with an entry of its own under a plain one. The deadlock report names a held attempt by its
+  owner ("an attempt of process N held at #level0Completed waiting for #x"). The continuation's
+  own checkpoints hold its process: `#level0Resolving`, `#level0Accepted` and `#level0Dropped`
+  are arrived at before their effects (`Resolution::Hold`), so the observing instruction parks
+  under a `ReExecute` frame (`ReExecuteWait::Level0Checkpoint`, `Exec::Level0Hold`, or the
+  barrier's `Resend` frame) and executes again, arriving there again; `#level0Issued` and
+  `#level0Rewound`, after theirs, park the process under a `NativeKind::Level0Checkpoint` frame
+  (`Interpreter::level0_hold_after`, `step_level0_checkpoint`), which arrives again and pops; the
+  cancellation's `#level0Dropped` and `#level0Rewound` are passes that never hold
+  (`Interpreter::level0_pass`, `Scheduler::pass`), the delivery being under way.
+- **Tests.** `level0_model.rs` (below); `mt-sched`'s
+  `a_held_helper_checkpoint_parks_the_attempts_entry_and_its_release_reoffers_it` and
+  `a_release_before_the_hold_entry_parks_is_remembered`; `mt-interp`'s
+  `an_attempts_overlap_is_credited_for_what_it_ran_while_its_owner_was_busy`,
+  `a_records_suppression_is_what_its_entrys_byte_shows`,
+  `a_level0_park_delivers_a_due_cancellation_instead_of_parking` and
+  `the_summary_byte_follows_the_predictors_suppression`; `mt-interp/tests/level0.rs`'s
+  `without_level_zero_do_turns_candidacy_off_for_its_extent_on_every_exit` and
+  `a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more`; `level0_rows.rs`'s
+  `a_held_shell_keeps_its_result_through_collections_until_its_hold_is_released`. In the corpus,
+  the skip line removed from the eight tests of `Conformance-LevelZero` that named WS-L1.1 and
+  WS-L1.2 alone — `LevelZeroHashTest`'s legs (b) and (d), `LevelZeroRevocationTest`'s (a) and
+  (c), `Level0BarrierTest`'s row 13, `Level0ProgressTest`'s thrash workload,
+  `Level0DiagnosticsTest`'s attempts listing and `withoutLevelZeroDo:` —; the three that name
+  WS-D8.2 too stay skipped: `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` and
+  `Level0WorkloadTest`'s two.
+
+**The model** (`level0_model.rs`, K.3), extended before the code: the hold in two steps —
+listed with its entry, the shell still out and its chunks closed (`Helper::Holding`); then the
+hand-back, `Running → Held`, the helper's token retired and the entry parked, or, released
+meanwhile, its token offered at once —, the owner's help reaching a hold (`HelpHolds`,
+`HelpHandBack`), and the release offering the hold's token to a parked entry or remembering it
+for the hand-back. Two seeded defects, each breaking (W): `ReleaseWithoutHoldToken` (the release
+re-offers an ordinary token, which never claims `Held`: the brief's "a release that claims
+without the hold's token") and `ReleaseLostBeforeHandBack` (a release between the listing and the
+hand-back lost). The properties hold: the bounded configuration 2 066 898 states, the full bound
+7 007 343 (fewer than L1.1's, the requeued token gone), 65 of 74 kinds of step reached — every
+kind but the nine defects' own —, all eleven seeded defects found. L1.1's three facts stand: (T)
+admits an abandoned attempt left `Dropped` by an owner that ended, an older generation's helper may
+wake a newer owner harmlessly, and (H) holds by the claim's compare-and-swap; the one token makes
+the second token of L1.1's reading unnecessary.
+
+**Departures**, each decided conservatively:
+
+1. *F.4's reading, with a fresh entry.* The hold's entry is made at the hold rather than the
+   runner's token moved to the hold list: one code path for a helper's hold and the owner's help's,
+   which has no token. The entry is made under the checkpoint lock, so a release always finds it.
+2. *The holder is the owner's pid, the re-arrival the runner's say* (above).
+3. *The owner's abandonment leaves a held attempt to its hold's token* (L1.1's model): the drop
+   request stored first, the token honours it once the release lets it run — the next safepoint
+   for a hold at `#level0Started`, the first look for one at `#level0Completed`. A hold never
+   released is released by the script's uninstall, which wakes every held entry, so a held
+   attempt's chunks are always decided.
+4. *The cancellation's arrivals never hold*: C.8's `#level0Dropped` and `#level0Rewound` come
+   during the delivery, which cannot park; they are `Scheduler::pass`es (recorded and released, no
+   seeded draw). The continuation's other arrivals hold as above.
+5. *`#level0Accepted` is arrived at before the commit and the substitution* (L1.1: after
+   `Level0Table::resolve`), and a stale epoch's `#level0Dropped` before the owner's drop: a hold
+   there finds the slot as it was, for the instruction's next execution.
+6. *The floor's duration is H.2's, issue to completion*, not L1.1's issue to observation, and the
+   two credit rules and `LEVEL0_CREDIT_NS` are new.
+7. *The lesson is learnt on the observing worker* by the send's keys (above).
+8. *A method suppressed until the epoch moves counts nothing*: neither `candidates` nor
+   `suppressed` (L1.1's departure 9 counted every candidacy): its byte says it is no candidate.
+9. *A Level 0 record has 21 elements, a transaction's keeps 17* (above).
+10. *Five tests of `Conformance-LevelZero` adjusted where the skeletons assumed a mechanism built
+    otherwise*, nothing else of them touched: `Level0DiagnosticsTest class >> heldAs:` allocates an
+    Array first — a process issues an attempt only once its home region exists (C.1 item 3), a
+    fresh task's first allocation creating it, and the role, a literal String, is a completed
+    value whose copy allocates nothing —; `LevelZeroRevocationTest`'s leg (a) gives its borrower
+    private allocation beside its borrow (`, AllocationRequest private`): a structured child under
+    the default allocation lease has no home region and is never a candidate, so a borrow holder
+    speculates only with private allocation (F.5's boundary holds the stronger for it) — and
+    orders the attempt's held arrival at `#level0Completed` before the sibling's failure, since an
+    attempt the borrower helps may be preempted and the cancellation then abandon it before it
+    completes; `Level0BarrierTest`'s row 13 awaits the hold before it cancels, and the attempts
+    listing waits until `diag0` waits on its attempt, for the parallel executor; and
+    `Level0Case >> forgetPredictions` waits for the image's actors to be idle
+    (`waitForIdleActors`): the `SystemChangeNotifier`'s turns that its code change starts
+    consider candidate sends and issue attempts of their own, which made five of L1.1's tests fail
+    at some of 200 reference seeds on main cfc388f too (`Level0BarrierTest`'s spawning,
+    synchronisation, transaction entry and managed store at seeds 88 and 182,
+    `Level0OperandTest`'s outer-temporary store at seed 53) and made the `withoutLevelZeroDo:`
+    test count six candidates of the notifier's.
+11. *A Level 0 park is a cancellation point that looks* (`park_or_deliver`, C.5, C.8): the parks
+    of an observation, a barrier and a continuation's hold push their frame and, when a
+    cancellation is due (requested, unmasked, not accepted yet), answer `Continue` instead of
+    parking, so that the frame's step delivers it. The reference soak (seeds 1 to 300) found the
+    window at seed 269 of leg (a): a `ReExecute` frame's step — its safepoint — ended the owner's
+    quantum; the sibling failed, and the scope's cancellation found the owner runnable, its wake
+    moot and cleared (ADR-011 B.2); the observation executed again in the next quantum, met no
+    safepoint and parked on the attempt held until the scope's outcome. L1.1's waits had the same
+    window, harmless there: a running attempt's publication wakes its owner, whose next step then
+    delivers. A `ReExecute` frame of another wait whose instruction executes in the next step
+    (ADR-019 F.3's access waits) has the same window; whether a wake still follows there is that
+    protocol's question, not changed here.
+
+**What the next slices need.** WS-D8.2: `RuntimeDiagnostics withoutLevelZeroDo:` for the oracle's
+digest in `Level0WorkloadTest` (both runs in one process); `Level0Case >> waitForIdleActors`, which
+`forgetPredictions` now calls; a borrow holder speculates only with private allocation; the
+cancellation's `#level0Dropped` and `#level0Rewound` never hold; `conformance/stage7-plan.toml`'s
+assertion for F-34.3-192 (a) may name the borrower's private allocation and the added order; the
+three tests that still skip are D8.2's to un-skip. WS-E9.2: the Level 0 record's elements 18 to 21
+(`kind` `#level0`, `class` a String, `selector` a Symbol, `slot` an Integer), its state names, its
+first seventeen as a transaction's; a process another worker runs at the snapshot is not listed (a
+test lists once its owner waits); the view's badge reads element 18. WS-P2.2: the constants, all
+in `mt_interp::level0` but the first two, are `LEVEL0_SLOTS` (8, `mt_process`),
+`LEVEL0_CHUNK_WORDS` (256, `mt_heap`), `LEVEL0_FLOOR_NS` (30 µs), `LEVEL0_CREDIT_NS` (30 µs),
+`LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
+`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2).

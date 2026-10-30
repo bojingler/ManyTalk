@@ -1917,6 +1917,18 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-L1.2 (2026-10-30), round 2's critical path, completes restricted Level 0's policy and its
+deterministic form: the predictor credits an attempt's overlap for what it ran while its owner was
+busy — a wait shared with a later attempt, or after a run of 30 µs beside the owner, is no zero
+overlap, so an n-way kernel's first observation no longer suppresses its method, while the thrash
+workload stays suppressed —; a suppressed method carries a suppression bit in its method cache
+byte, counted down without the predictor's lookup, and none at all once suppressed until the code
+changes; `RuntimeDiagnostics withoutLevelZeroDo:` turns candidacy off for a block's extent;
+`RuntimeDiagnostics attempts` lists the live Level 0 attempts; and a script's hold at a Level 0
+checkpoint holds — a helper's attempt by its entry in the hold list, which the release re-offers
+(F.4's reading, model-checked first) —, so every test of `Conformance-LevelZero` runs under the
+flag but the three that wait for WS-D8.2 (ADR-022 "Implementation notes of slice L1.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

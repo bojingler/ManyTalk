@@ -38,6 +38,17 @@
 //! mode issues attempts at candidate sends, helper workers claim them and the continuation
 //! resolves them — a process without the flag never has a table (`Process.level0` stays `None`)
 //! —, and `mt-conformance`'s `level0_model.rs` model-checks the protocol (K.3).
+//!
+//! Since slice WS-L1.2 a script's hold at a helper checkpoint holds the attempt (F.4): its runner
+//! hands the shell back `Running → Held` ([`Level0Table::hand_back`]) and the hold's entry, which
+//! the scheduler listed in the hold list, is the attempt's one token — the only claim from `Held`
+//! ([`Level0Table::claim`] with `from_hold`), made after the hold's release; an ordinary token of
+//! a held attempt is dropped on the floor. The owner's abandonment leaves a held attempt to that
+//! token (its drop request stored first), which honours the request once it runs. The slot also
+//! records when its attempt first ran and completed ([`Level0Table::note_started`],
+//! [`Level0Table::note_done`], [`Level0Table::timing`]; the parallel executor's clock) and the
+//! issue record the overlap of the owner's wait ([`Level0Issue::shared`], `wait_ns`): the
+//! predictor's policy (H.2).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -192,10 +203,13 @@ impl Level0Ref {
 /// arguments ([`operands`](Self::operands)), which the rewind pushes back so that the send
 /// executes inline from its beginning (C.7: the frame's region is rebuilt from the snapshot, and
 /// the operands moved into the shell are gone from it); the attempt's id and code
-/// epoch (the relabel or the discard, the validation at acceptance, C.5); the index of the
-/// method's record in the issuing worker's predictor (H.2); and the owner's own facts
-/// about the attempt — whether it abandoned it (a later slot of a rewind, a cancellation, C.7,
-/// C.8), helped it or waited for it (the predictor's zero-overlap observations, H.2).
+/// epoch (the relabel or the discard, the validation at acceptance, C.5); and the owner's own
+/// facts about the attempt — whether it abandoned it (a later slot of a rewind, a cancellation,
+/// C.7, C.8), helped it or waited for it (the predictor's zero-overlap observations, H.2).
+/// Slice WS-L1.2 replaces L1.1's index into the issuing worker's predictor by the predictor's
+/// keys and the method cache's index of the send's entry (the lesson is learnt on the observing
+/// worker), and adds the overlap of the owner's wait: whether it was shared with a later attempt
+/// in flight, and when it began (H.2's policy).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Level0Issue {
     /// The issuing frame.
@@ -222,15 +236,35 @@ pub struct Level0Issue {
     pub attempt: u64,
     /// The code-modification epoch at the issue (hook 8; C.5's validation).
     pub code_epoch: u64,
-    /// The index of the method's record in the issuing worker's predictor (H.2).
-    pub predictor_index: u16,
+    /// The predictor's key of the send (H.2; slice WS-L1.2): the receiver's class index, as the
+    /// method cache keys it — the lesson finds the method's record by it on whichever worker the
+    /// owner observes, its record kept by the issuing worker otherwise unknown there.
+    pub class_key: u32,
+    /// The selector's identity hash, the predictor's other key (H.2; slice WS-L1.2).
+    pub selector_hash: u32,
+    /// The method cache's index of the send's entry (B.1; slice WS-L1.2): where the lesson that
+    /// suppresses the method sets its entry's suppression bit, on the observing worker, when the
+    /// entry there is still the method's.
+    pub cache_index: u16,
     /// The owner abandoned the attempt (C.7's later slots, C.8): it frees the slot, without a
     /// rewind, once the shell is back.
     pub abandoned: bool,
-    /// The owner ran the attempt itself (helping, C.5): a zero-overlap observation (H.2).
+    /// The owner ran the attempt itself (helping, C.5): a zero-overlap observation unless the
+    /// help overlapped a later attempt (H.2 as slice WS-L1.2 built it).
     pub helped: bool,
-    /// The owner parked for the attempt (C.5): a zero-overlap observation (H.2).
+    /// The owner parked for the attempt (C.5): a zero-overlap observation unless the wait
+    /// overlapped a later attempt or the attempt had run long enough before it (H.2 as slice
+    /// WS-L1.2 built it).
     pub waited: bool,
+    /// Whether the owner's wait for, or help of, the attempt overlapped a later attempt of its
+    /// own — issued after this one and claimable, running on another worker or already done
+    /// beside it (H.2's credit, slice WS-L1.2): the speculation let the continuation issue it
+    /// before this one's result, so the wait is not zero overlap. Read by the parallel executor
+    /// only (with more than one worker); the reference executor's one worker overlaps nothing.
+    pub shared: bool,
+    /// When the owner first waited for or helped the attempt, in nanoseconds of the scheduler's
+    /// clock; 0 when it never did, and under the reference executor (slice WS-L1.2).
+    pub wait_ns: u64,
 }
 
 /// One slot of the table (ADR-022 C.2): the protocol's words as atomics — the state and the
@@ -257,6 +291,14 @@ pub struct Level0Slot {
     /// of the `Level0` mode asks without the issue record's lock — whether the returning frame
     /// issued a live attempt (D.5).
     frame: AtomicU32,
+    /// When the attempt's first run began — a helper's claim or the owner's help —, in
+    /// nanoseconds of the scheduler's clock, 0 before it and under the reference executor (H.2's
+    /// policy, slice WS-L1.2): written once by its first runner, read by the owner at acceptance
+    /// after the state's sequentially consistent load.
+    started: AtomicU64,
+    /// When the attempt completed (its runner's publication), likewise (H.2: an attempt's
+    /// duration is `issued_ns` to `Done`).
+    done: AtomicU64,
 }
 
 const fn pack(generation: u64, state: Level0State) -> u64 {
@@ -282,6 +324,8 @@ impl Level0Slot {
             cause: AtomicU8::new(DropCause::None as u8),
             issue: Mutex::new(Level0Issue::default()),
             frame: AtomicU32::new(0),
+            started: AtomicU64::new(0),
+            done: AtomicU64::new(0),
         };
         // A std mutex initialises its lock lazily; the first lock is here, never on a settlement
         // or a claim (§27.6.8).
@@ -447,6 +491,8 @@ impl Level0Table {
         s.result.store(Oop::NULL.raw(), Ordering::Release);
         s.cause.store(DropCause::None as u8, Ordering::SeqCst);
         s.waiting.store(false, Ordering::SeqCst);
+        s.started.store(0, Ordering::Relaxed);
+        s.done.store(0, Ordering::Relaxed);
         {
             let mut issue = lock(&s.issue);
             issue.temps.clear();
@@ -454,6 +500,8 @@ impl Level0Table {
             issue.abandoned = false;
             issue.helped = false;
             issue.waited = false;
+            issue.shared = false;
+            issue.wait_ns = 0;
             fill(&mut issue);
             s.frame.store(issue.frame.index, Ordering::Relaxed);
         }
@@ -674,6 +722,40 @@ impl Level0Table {
     /// record (H.2) — under its lock.
     pub fn with_issue<R>(&self, slot: u8, f: impl FnOnce(&mut Level0Issue) -> R) -> R {
         f(&mut lock(&self.slot(slot).issue))
+    }
+
+    /// Records when the attempt `reference` names began its first run (H.2's policy; slice
+    /// WS-L1.2): the runner's clock reading `ns`, kept by the first runner only — a helper's
+    /// claim or the owner's help —, while the slot still has `reference`'s generation. The
+    /// parallel executor's; the reference executor reads no clock (F.4).
+    pub fn note_started(&self, reference: Level0Ref, ns: u64) {
+        let s = self.slot(reference.slot);
+        if generation_of(s.word()) == reference.generation {
+            let _ = s
+                .started
+                .compare_exchange(0, ns, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
+    /// Records when the attempt `reference` names completed (H.2; slice WS-L1.2), before its
+    /// runner publishes the outcome — the publication's compare-and-swap orders it before the
+    /// owner's read.
+    pub fn note_done(&self, reference: Level0Ref, ns: u64) {
+        let s = self.slot(reference.slot);
+        if generation_of(s.word()) == reference.generation {
+            s.done.store(ns, Ordering::Relaxed);
+        }
+    }
+
+    /// When `slot`'s attempt began its first run and when it completed, in nanoseconds of the
+    /// scheduler's clock, 0 for what is unknown (H.2; slice WS-L1.2): the owner's read at
+    /// acceptance.
+    pub fn timing(&self, slot: u8) -> (u64, u64) {
+        let s = self.slot(slot);
+        (
+            s.started.load(Ordering::Relaxed),
+            s.done.load(Ordering::Relaxed),
+        )
     }
 
     /// The live slots in issue order (C.6: resolution runs in it), written into `out`; answers

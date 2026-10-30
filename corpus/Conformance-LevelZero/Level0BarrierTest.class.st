@@ -294,8 +294,10 @@ Level0BarrierTest >> testACancellationDropsTheLiveAttemptsAndRewindsFirst [
 	established before the send (#barrier13Unwinds, ordered after the rewind; the same process
 	arrives at all three). The hold is released only after the cancellation (#cancelled13), so the
 	attempt never publishes; the task's outcome is cancelled and the counters count a drop by
-	cancellation."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
+	cancellation. The test cancels once the attempt is held (Checkpoint await: #level0Completed)
+	and the task waits on it: under the parallel executor the task may wait while a helper still
+	runs the attempt, which a cancellation then stops before it completes (C.8) — slice WS-L1.2's
+	adjustment of the skeleton."
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
@@ -311,6 +313,7 @@ Level0BarrierTest >> testACancellationDropsTheLiveAttemptsAndRewindsFirst [
 	self runSchedule: script during: [
 		| task |
 		task := Task execute: [ Level0BarrierTest heldAttemptAs: 'barrier13' ].
+		Checkpoint await: #level0Completed.
 		self waitUntil: [ self isProcessNamed: 'barrier13' waitingOn: #level0 ].
 		task cancel.
 		Checkpoint reach: #cancelled13.

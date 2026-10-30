@@ -29,8 +29,10 @@
 //!   its live slots in issue order (C.6), one observation each: `Done` is accepted (`Done →
 //!   Resolved`, the chunks committed); `Dropped` is rewound (`Dropped → Free`, every later live
 //!   slot abandoned, and the replay may issue again); `Issued` or `Preempted` is **helped** (the
-//!   owner's claim, H10 step 5: it runs the attempt itself to `Done`, to a guard's `Dropped` or to
-//!   a preemption, and observes again); `Running` or `Held` is waited for by C.5's protocol in
+//!   owner's claim, H10 step 5: it runs the attempt itself to `Done`, to a guard's `Dropped`, to
+//!   a preemption or — since slice WS-L1.2 — to a held checkpoint, whose hold it lists and whose
+//!   shell it hands back `Held` as a helper does, below; then it observes again); `Running` or
+//!   `Held` is waited for by C.5's protocol in
 //!   three steps — `waiting := true`; the **re-read**, which clears `waiting` and observes again
 //!   when the slot has moved on; the **park**, which a remembered wake answers with
 //!   `WokenMeanwhile` —, and a woken owner observes again. It may be **cancelled** in its frame or
@@ -47,23 +49,32 @@
 //!   hold's token); **claims** by the CAS to `Running`, the shell out and the chunks open on it —
 //!   a failed CAS drops the token —; at a safepoint finds the drop request and drops; is
 //!   **preempted** (the shell back, `Running → Preempted`, the token requeued); **holds** at a
-//!   checkpoint (the shell back, `Running → Held`, the token requeued and the hold listed); meets
-//!   a **guard** and drops (the chunks closed and discarded, the cause stored, the shell back,
-//!   `Running → Dropped`, then `waiting` read and the owner woken when it is set); or **returns**:
-//!   the chunks closed and the first re-check of the drop request (set: a drop instead), the
-//!   result stored, the shell back and `Running → Done`, then `waiting` read and the wake, then
-//!   the **second re-check**, which drops a `Done` attempt whose drop request came while it ran —
-//!   whoever wins that `Done → Dropped` CAS discards the chunks.
-//! - the release of a held checkpoint (F.4), which offers a released hold's token.
+//!   checkpoint in two steps (F.4's reading, slice WS-L1.2) — the hold **listed** with its entry,
+//!   the shell still out and its chunks closed, then the **hand-back**: the shell back, `Running →
+//!   Held`, the helper's own token retired and the hold's entry parked in the hold list, or, when
+//!   the hold was released meanwhile, its token offered at once —; meets a **guard** and drops
+//!   (the chunks closed and discarded, the cause stored, the shell back, `Running → Dropped`, then
+//!   `waiting` read and the owner woken when it is set); or **returns**: the chunks closed and the
+//!   first re-check of the drop request (set: a drop instead), the result stored, the shell back
+//!   and `Running → Done`, then `waiting` read and the wake, then the **second re-check**, which
+//!   drops a `Done` attempt whose drop request came while it ran — whoever wins that `Done →
+//!   Dropped` CAS discards the chunks.
+//! - the **release** of a held checkpoint (F.4): a parked hold's entry is woken, which offers the
+//!   hold's token — the one token that claims `Held → Running` —; a hold released before its
+//!   hand-back is remembered (the scheduler's `wake_pending` of the entry) and the hand-back
+//!   offers the token.
 //!
 //! **Abstractions.** Each compare-and-swap and each sequentially consistent load or store is one
 //! step. A hand-back's two writes — the shell into the slot, then the state's CAS — are one: only
 //! the collector reads the shell between them, and it roots the shell wherever it lies (D.7). The
 //! token queue is a multiset — any helper pops any token —, which covers the issuing worker's
-//! deque, a thief's steal and the reference executor's seeded pick. A hold requeues its helper's
-//! token as a preemption does (H10 step 3; M8.0's pick arm keeps a `Held` slot's token) and its
-//! release offers a released hold's token besides (F.4): the most tokens the record allows, so
-//! that every claim is safe by its CAS and never by the number of tokens. A wake goes to the
+//! deque, a thief's steal and the reference executor's seeded pick. A held attempt has one token,
+//! the hold's (F.4's reading: "the entry goes to the checkpoint's hold list … and is re-offered
+//! when released"): its runner's own token is retired at the hold, and an ordinary token still
+//! queued — the one the owner's help left behind — finds `Held` and is dropped on the floor, so
+//! every claim from `Held` is the released hold's, which the claim's CAS makes safe whatever the
+//! number of tokens. Slice WS-L1.1's model requeued the holding helper's token besides (two
+//! tokens), which the pick arm then dropped; the one token of F.4 is the code's. A wake goes to the
 //! owner's process: a parked owner becomes runnable, a running one remembers it in `wake_pending`
 //! for its next park (`Scheduler::wake`; a wake that completes nothing is a spurious one, ADR-011
 //! B.2). A generation is a slot's (the table counts them for all its slots; only one slot's are
@@ -134,11 +145,20 @@
 //!   lost, not remembered (ADR-011 A.1's `WokenMeanwhile`): breaks (W);
 //! - `RequestAfterRead` — the abandonment's order reversed: its CAS tried first and the drop
 //!   request stored only after finding the slot `Running` or `Held`, the order of slice M8.0's
-//!   `Level0Table::abandon` followed by `request_drop`: breaks (T), the check's finding (below).
+//!   `Level0Table::abandon` followed by `request_drop`: breaks (T), the check's finding (below);
+//! - `ReleaseWithoutHoldToken` (slice WS-L1.2) — a release that re-offers the held attempt with an
+//!   ordinary token instead of the hold's (F.4): the ordinary token finds `Held` and is dropped on
+//!   the floor, nobody may claim the attempt any more, and the owner waiting on it sleeps for
+//!   ever: breaks (W);
+//! - `ReleaseLostBeforeHandBack` (slice WS-L1.2) — a release that comes between the hold's
+//!   listing and its hand-back is lost instead of remembered for the hand-back (the scheduler's
+//!   `wake_pending` of the hold's entry): the entry is parked after its release, nobody releases
+//!   it again, and the owner sleeps for ever: breaks (W).
 //!
 //! `WakeTakenAsOutcome` and `WakeForgotten` are the model's own additions: they show that (A) is
 //! not vacuous and that the park's window — between the re-read and the scheduler's park — is in
-//! the model.
+//! the model; `ReleaseLostBeforeHandBack` does the same for the hold's window — between the
+//! listing, which a release can follow at once, and the hand-back.
 //!
 //! # What the check found
 //!
@@ -157,23 +177,30 @@
 //! # Bounds
 //!
 //! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], two slots, two helpers, the
-//!   first slot issued twice and the second once, one preemption and one hold per attempt —
-//!   2 347 460 states, 0.5 s in a release build and 2 s in the debug build of `scripts/check.sh`
-//!   (on sixteen threads) — and every seeded defect searched in it. The run also asserts that it
-//!   reaches every [`Kind`] of step but the seeded defects' own ([`DEFECT_KINDS`], which it must
-//!   not reach), so that no property holds vacuously.
+//!   first slot issued twice and the second once, one preemption and one hold per attempt (a
+//!   helper's or the owner's help's) — 2 066 898 states since slice WS-L1.2 (2 347 460 with
+//!   WS-L1.1's requeued token at a hold), 0.7 s in a release build and about 2 s in the debug
+//!   build of `scripts/check.sh` (on sixteen threads) — and every seeded defect searched in it.
+//!   The run also asserts that it reaches every [`Kind`] of step but the seeded defects' own
+//!   ([`DEFECT_KINDS`], which it must not reach) — 65 of the 74 —, so that no property holds
+//!   vacuously.
 //! - **Full** (`the_slot_protocol_holds_at_its_full_bound`, ignored; for the stage-7 gate's exit
 //!   tests, K.4 step 5: `cargo test --release -p mt-conformance --test level0_model --
-//!   --include-ignored`): [`FULL`], both slots issued twice — 7 577 753 states, 1.8 s in a
-//!   release build.
+//!   --include-ignored`): [`FULL`], both slots issued twice — 7 007 343 states since slice
+//!   WS-L1.2 (7 577 753 before), 1.8 s in a release build.
 //!
 //! A trace prints the configuration and, step by step, the action and what it did, in ADR-022's
 //! terms, then the state it ends in; `-- --nocapture` prints every seeded defect's.
 //!
 //! # What the model leaves out
 //!
-//! The result's value and the epoch's validation at acceptance (hook 8: a stale result is treated
-//! as dropped, which the guard's drop covers); the rewind's frame, `pc` and temporaries (C.7) and
+//! The checkpoints' names and the script's orders: a hold is any one held checkpoint per attempt,
+//! released at any time after its listing, which covers every order a script can give (slice
+//! WS-L1.2); the hold's entry's scheduler slot and its count among the held entries, which the
+//! deadlock report reads; the continuation's own holds, which park its process as any checkpoint
+//! does. The result's value and the epoch's validation at acceptance (hook 8: a stale result is
+//! treated as dropped, which the guard's drop covers); the rewind's frame, `pc` and temporaries
+//! (C.7) and
 //! the replay's inline send; the collector and the world stop, whose roots (R) states; the
 //! deque's mutex, the wake's latency and the scheduler's bands and pools (H.1, H.4); a helper's
 //! own attempts (depth one in M8, C.4) and more than one owner; the code epoch, the barriers (E)
@@ -384,6 +411,12 @@ enum Defect {
     /// only after finding the slot `Running` or `Held`, the order of slice M8.0's
     /// `Level0Table::abandon` followed by `request_drop`.
     RequestAfterRead,
+    /// F.4 (slice WS-L1.2): the release re-offers the held attempt with an ordinary token, not
+    /// the hold's.
+    ReleaseWithoutHoldToken,
+    /// F.4 (slice WS-L1.2): a release between the hold's listing and its hand-back is lost, not
+    /// remembered for the hand-back.
+    ReleaseLostBeforeHandBack,
 }
 
 /// A set of defects.
@@ -445,6 +478,9 @@ enum Helper {
     Popped(Token),
     /// It runs the attempt, the shell out and the chunks open.
     Running(Attempt),
+    /// It reached a held checkpoint (F.4; slice WS-L1.2): the hold is listed with its entry, the
+    /// shell still out, the chunks closed; next, the hand-back.
+    Holding(Attempt),
     /// It returned: the chunks closed and the first re-check passed; next the publishing CAS —
     /// with `HelperReadsWaitingFirst`, `waiting` read first and kept here.
     Completing(Attempt, Option<bool>),
@@ -468,6 +504,9 @@ enum Phase {
     Observe(u8),
     /// It runs the slot's attempt itself (C.5's help).
     Helping(u8),
+    /// Its help reached a held checkpoint (F.4; slice WS-L1.2): the hold is listed with its
+    /// entry; next, the hand-back, then it observes the slot again.
+    HelpHolding(u8),
     /// The slot was `Running` or `Held`: next, `waiting := true`.
     SetWaiting(u8),
     /// Next, the re-read.
@@ -510,8 +549,13 @@ struct State {
     helpers: [Helper; HELPERS],
     /// How many of each token the queue holds ([`Token::index`]).
     queue: [u8; TOKENS],
-    /// The hold list: the held attempts not yet released, by [`Attempt::bit`].
+    /// The holds listed and not yet released, by [`Attempt::bit`] (F.4).
     holds: u8,
+    /// Of the listed holds, those whose entry is parked in the hold list: the shell handed back.
+    parked: u8,
+    /// The holds released before their hand-back (slice WS-L1.2: the entry's `wake_pending`),
+    /// whose token the hand-back offers.
+    early: u8,
     /// The properties a transition broke: (A), (H), (C).
     broken: u8,
 }
@@ -529,6 +573,8 @@ impl Hash for State {
         helpers.hash(state);
         self.queue.hash(state);
         self.holds.hash(state);
+        self.parked.hash(state);
+        self.early.hash(state);
         self.broken.hash(state);
     }
 }
@@ -547,6 +593,8 @@ impl State {
             helpers: [Helper::Idle; HELPERS],
             queue: [0; TOKENS],
             holds: 0,
+            parked: 0,
+            early: 0,
             broken: 0,
         }
     }
@@ -600,14 +648,22 @@ impl State {
         self.queue[token.index()] += 1;
     }
 
-    /// How many runners hold the shell of slot `p`.
+    /// How many runners hold the shell of slot `p`: a helper running, holding or returning its
+    /// attempt, the owner helping or holding its help's.
     fn holding(&self, p: u8) -> u8 {
         let helpers = self
             .helpers
             .iter()
-            .filter(|h| matches!(h, Helper::Running(a) | Helper::Completing(a, _) if a.slot == p))
+            .filter(|h| {
+                matches!(h, Helper::Running(a) | Helper::Holding(a) | Helper::Completing(a, _)
+                    if a.slot == p)
+            })
             .count();
-        helpers as u8 + u8::from(self.owner.phase == Phase::Helping(p))
+        helpers as u8
+            + u8::from(matches!(
+                self.owner.phase,
+                Phase::Helping(q) | Phase::HelpHolding(q) if q == p
+            ))
     }
 
     /// Whether a runner has the attempt's chunks open.
@@ -632,6 +688,8 @@ enum Action {
     SetWaiting(u8),
     Reread(u8),
     Park(u8),
+    HelpHolds(u8),
+    HelpHandBack(u8),
     Cancel,
     Abandon(u8),
     LookAgain(u8),
@@ -642,6 +700,7 @@ enum Action {
     Claim(u8),
     Preempt(u8),
     Hold(u8),
+    HandBack(u8),
     Guard(u8),
     Poll(u8),
     Complete(u8),
@@ -662,6 +721,13 @@ impl fmt::Debug for Action {
             Action::HelpReturns(p) => write!(f, "owner's help of slot {p} returns (C.5)"),
             Action::HelpGuard(p) => write!(f, "owner's help of slot {p} meets a guard (C.4)"),
             Action::HelpPreempted(p) => write!(f, "owner's help of slot {p} is preempted"),
+            Action::HelpHolds(p) => {
+                write!(
+                    f,
+                    "owner's help of slot {p} reaches a held checkpoint (F.4)"
+                )
+            }
+            Action::HelpHandBack(p) => write!(f, "owner hands slot {p}'s shell back held (F.4)"),
             Action::SetWaiting(p) => write!(f, "owner sets slot {p}'s waiting (C.5)"),
             Action::Reread(p) => write!(f, "owner re-reads slot {p} (C.5)"),
             Action::Park(p) => write!(f, "owner parks on slot {p} (C.5)"),
@@ -674,6 +740,7 @@ impl fmt::Debug for Action {
             Action::Claim(h) => write!(f, "H{h} claims by CAS (H10 step 2)"),
             Action::Preempt(h) => write!(f, "H{h}'s quantum ends (H10 step 3)"),
             Action::Hold(h) => write!(f, "H{h} reaches a held checkpoint (F.4)"),
+            Action::HandBack(h) => write!(f, "H{h} hands the shell back held (F.4)"),
             Action::Guard(h) => write!(f, "H{h} meets a guard (C.4)"),
             Action::Poll(h) => write!(f, "H{h} polls the drop request at a safepoint (H10 step 6)"),
             Action::Complete(h) => write!(f, "H{h}'s attempt returns: the first re-check"),
@@ -789,7 +856,11 @@ impl SlotModel {
                 if s.slot(p).preempts > 0 {
                     out.push(Action::HelpPreempted(p));
                 }
+                if s.slot(p).holds > 0 {
+                    out.push(Action::HelpHolds(p));
+                }
             }
+            Phase::HelpHolding(p) => out.push(Action::HelpHandBack(p)),
             Phase::SetWaiting(p) => out.push(Action::SetWaiting(p)),
             Phase::Reread(p) => out.push(Action::Reread(p)),
             Phase::Park(p) => out.push(Action::Park(p)),
@@ -830,6 +901,7 @@ impl SlotModel {
                         out.push(Action::Hold(h));
                     }
                 }
+                Helper::Holding(_) => out.push(Action::HandBack(h)),
                 Helper::Completing(_, early) => {
                     out.push(
                         if self.has(Defect::HelperReadsWaitingFirst) && early.is_none() {
@@ -886,6 +958,19 @@ impl SlotModel {
                 sl.preempts -= 1;
                 sl.home += 1;
                 sl.state = SlotState::Preempted;
+            }
+            Action::HelpHolds(p) => {
+                // F.4 (slice WS-L1.2): the help's arrival is held — the hold listed with its
+                // entry, the shell still the owner's, its chunks closed.
+                s.owner.phase = Phase::HelpHolding(p);
+                s.slot_mut(p).holds -= 1;
+                s.holds |= s.current(p).bit();
+            }
+            Action::HelpHandBack(p) => {
+                // The owner had no token: the hold's entry is the attempt's one token.
+                s.owner.phase = Phase::Observe(p);
+                let a = s.current(p);
+                self.hand_back_held(s, a);
             }
             Action::SetWaiting(p) => {
                 s.slot_mut(p).waiting = true;
@@ -958,17 +1043,20 @@ impl SlotModel {
                 });
             }
             Action::Hold(h) => {
+                // F.4's first step: the arrival held, the hold listed with its entry; the shell
+                // is still the helper's, the slot `Running`, the chunks closed.
                 let a = Self::running(s, h);
-                s.helpers[usize::from(h)] = Helper::Idle;
-                let sl = s.slot_mut(a.slot);
-                sl.holds -= 1;
-                sl.home += 1;
-                sl.state = SlotState::Held;
-                s.push(Token {
-                    attempt: a,
-                    release: false,
-                });
+                s.helpers[usize::from(h)] = Helper::Holding(a);
+                s.slot_mut(a.slot).holds -= 1;
                 s.holds |= a.bit();
+            }
+            Action::HandBack(h) => {
+                // F.4's second step: the helper's own token retired (not requeued).
+                let Helper::Holding(a) = s.helpers[usize::from(h)] else {
+                    unreachable!("H{h} holds an attempt");
+                };
+                s.helpers[usize::from(h)] = Helper::Idle;
+                self.hand_back_held(s, a);
             }
             Action::Guard(h) => self.drop_attempt(s, h, Cause::Guard),
             Action::Poll(h) => self.drop_attempt(s, h, Cause::Cancelled),
@@ -1041,12 +1129,40 @@ impl SlotModel {
                 }
             }
             Action::ReleaseHold(a) => {
-                s.holds &= !a.bit();
-                s.push(Token {
-                    attempt: a,
-                    release: true,
-                });
+                // F.4: the release wakes the hold's entry. Parked, it is offered: the hold's
+                // token. Not parked yet — its runner has still to hand the shell back —, the wake
+                // is remembered (`wake_pending`) for the hand-back.
+                let bit = a.bit();
+                s.holds &= !bit;
+                if s.parked & bit != 0 {
+                    s.parked &= !bit;
+                    s.push(Token {
+                        attempt: a,
+                        release: !self.has(Defect::ReleaseWithoutHoldToken),
+                    });
+                } else if !self.has(Defect::ReleaseLostBeforeHandBack) {
+                    s.early |= bit;
+                }
             }
+        }
+    }
+
+    /// F.4's hand-back of the held attempt `a` (slice WS-L1.2): the shell back, `Running →
+    /// Held`; then the hold's entry parked in the hold list — or, released meanwhile, its token
+    /// offered at once (the entry's park finding its `wake_pending`).
+    fn hand_back_held(&self, s: &mut State, a: Attempt) {
+        let sl = s.slot_mut(a.slot);
+        sl.home += 1;
+        sl.state = SlotState::Held;
+        let bit = a.bit();
+        if s.early & bit != 0 {
+            s.early &= !bit;
+            s.push(Token {
+                attempt: a,
+                release: !self.has(Defect::ReleaseWithoutHoldToken),
+            });
+        } else {
+            s.parked |= bit;
         }
     }
 
@@ -1300,23 +1416,28 @@ impl SlotModel {
     }
 
     /// The progress measure, compared lexicographically: every step decreases it — issues left;
-    /// the current attempts' preemptions and holds (an issue resets them); the held attempts not
-    /// released; the queued tokens; the helpers' phases, each its distance from `Idle`; the
-    /// owner's live slots it has not abandoned, its abandoned and its resolved slots; its pending
-    /// wake; and its phase's rank, which for an observation depends on the slot's state, a
-    /// `Running` one ranked above the waiting protocol's steps and a resolvable one below them.
+    /// the current attempts' preemptions and holds (an issue resets them); the holds not released,
+    /// each counting two while listed and one once released before its hand-back (a release
+    /// before the hand-back, then the hand-back's offer, each lower it); the queued tokens; the
+    /// helpers' phases, each its distance from `Idle`; the owner's live slots it has not
+    /// abandoned, its abandoned and its resolved slots; its pending wake; and its phase's rank,
+    /// which for an observation depends on the slot's state, a `Running` one ranked above the
+    /// waiting protocol's steps and a resolvable one below them, and a held help's hand-back above
+    /// the observation it goes on to.
     fn progress(&self, s: &State) -> [u8; 10] {
         let issues_left = (0..SLOTS)
             .map(|p| self.bound.issues[p] - s.slots[p].generation)
             .sum();
         let budgets = s.slots.iter().map(|sl| sl.preempts + sl.holds).sum();
+        let holds = 2 * s.holds.count_ones() as u8 + s.early.count_ones() as u8;
         let tokens = s.queue.iter().sum();
         let helpers = s
             .helpers
             .iter()
             .map(|h| match h {
-                Helper::Popped(_) => 6,
-                Helper::Running(_) => 5,
+                Helper::Popped(_) => 7,
+                Helper::Running(_) => 6,
+                Helper::Holding(_) => 5,
                 Helper::Completing(_, None) => 4,
                 Helper::Completing(_, Some(_)) => 3,
                 Helper::Waking { .. } => 2,
@@ -1337,6 +1458,7 @@ impl SlotModel {
             Phase::Park(_) => 15,
             Phase::Parked(_) => 14,
             Phase::Helping(_) => 11,
+            Phase::HelpHolding(_) => 19,
             Phase::Abandon { second: false, .. } => 3,
             Phase::Abandon { second: true, .. } => 2,
             Phase::Ended => 0,
@@ -1344,7 +1466,7 @@ impl SlotModel {
         [
             issues_left,
             budgets,
-            s.holds.count_ones() as u8,
+            holds,
             tokens,
             helpers,
             count(&|p| s.pending(p)),
@@ -1388,7 +1510,7 @@ impl SlotModel {
     /// (G): a runner holding a shell whose slot does not run its attempt.
     fn stale_runner(&self, s: &State) -> Option<String> {
         for (h, helper) in s.helpers.iter().enumerate() {
-            if let Helper::Running(a) | Helper::Completing(a, _) = *helper {
+            if let Helper::Running(a) | Helper::Holding(a) | Helper::Completing(a, _) = *helper {
                 let sl = s.slot(a.slot);
                 if sl.generation != a.generation || sl.state != SlotState::Running {
                     return Some(format!(
@@ -1398,7 +1520,7 @@ impl SlotModel {
                 }
             }
         }
-        if let Phase::Helping(p) = s.owner.phase {
+        if let Phase::Helping(p) | Phase::HelpHolding(p) = s.owner.phase {
             let sl = s.slot(p);
             if sl.state != SlotState::Running {
                 return Some(format!(
@@ -1444,6 +1566,7 @@ impl SlotModel {
         if s.helpers.iter().any(|h| *h != Helper::Idle)
             || s.queue.iter().any(|&n| n > 0)
             || s.holds != 0
+            || s.early != 0
         {
             return false;
         }
@@ -1589,6 +1712,9 @@ kinds! {
     HelpReturns => "the owner's help returns: Running → Done",
     HelpGuard => "the owner's help meets a guard: Running → Dropped",
     HelpPreemptedBack => "the owner's help is preempted: Running → Preempted",
+    HelpHolds => "the owner's help reaches a held checkpoint: the hold listed with its entry (F.4)",
+    HelpHandBackHeld => "the owner's help hands the shell back: Running → Held, the entry parked",
+    HelpHandBackReleased => "the owner's help hands back after an early release: its token offered",
     WaitRunning => "the observation finds Running: the park protocol (C.5)",
     WaitHeld => "the observation finds Held: the park protocol (C.5)",
     SetWaiting => "waiting set (C.5)",
@@ -1622,8 +1748,11 @@ kinds! {
     ClaimFails => "the claim's CAS fails: the slot moved on since the pop (H10 step 2)",
     ClaimFailsGeneration => "the claim's CAS fails on another generation: the token dropped",
     Preempt => "preemption: the shell back, Preempted, the token requeued (H10 step 3)",
-    Hold => "hold: the shell back, Held, the token requeued, the hold listed (F.4)",
-    ReleaseHold => "a hold released: a released hold's token offered (F.4)",
+    Hold => "hold: the arrival held, the hold listed with its entry, the shell still out (F.4)",
+    HandBackHeld => "hand-back: Running → Held, the hold's entry parked, the token retired (F.4)",
+    HandBackReleased => "hand-back after an early release: Running → Held, the hold's token offered",
+    ReleaseHold => "a parked hold released: the hold's token offered (F.4)",
+    ReleaseEarly => "a hold released before its hand-back: remembered for the hand-back (F.4)",
     Guard => "guard: the chunks discarded, the shell back, Running → Dropped (C.4)",
     Poll => "the drop request seen at a safepoint: dropped (H10 step 6)",
     Returns => "the attempt returns, the first re-check finds no drop request",
@@ -1644,6 +1773,8 @@ kinds! {
     ReadWaitingEarly => "waiting read before the publication",
     ReadFindsRunner => "the abandonment's read finds a runner: the drop request next",
     RequestAfterRead => "the drop request stored after the read found a runner",
+    ReleaseOrdinary => "a parked hold released with an ordinary token",
+    ReleaseLost => "a hold released before its hand-back: the release is lost",
 }
 
 /// The kinds of step only a seeded defect takes: the configurations without defects must not
@@ -1656,6 +1787,8 @@ const DEFECT_KINDS: &[Kind] = &[
     Kind::ReadWaitingEarly,
     Kind::ReadFindsRunner,
     Kind::RequestAfterRead,
+    Kind::ReleaseOrdinary,
+    Kind::ReleaseLost,
 ];
 
 impl SlotModel {
@@ -1681,6 +1814,11 @@ impl SlotModel {
             Action::HelpReturns(_) => Kind::HelpReturns,
             Action::HelpGuard(_) => Kind::HelpGuard,
             Action::HelpPreempted(_) => Kind::HelpPreemptedBack,
+            Action::HelpHolds(_) => Kind::HelpHolds,
+            Action::HelpHandBack(p) if b.early & b.current(p).bit() != 0 => {
+                Kind::HelpHandBackReleased
+            }
+            Action::HelpHandBack(_) => Kind::HelpHandBackHeld,
             Action::SetWaiting(_) => Kind::SetWaiting,
             Action::Reread(_) if matches!(t.owner.phase, Phase::Park(_)) => Kind::RereadParks,
             Action::Reread(_) => Kind::RereadMovedOn,
@@ -1773,6 +1911,16 @@ impl SlotModel {
             }
             Action::Preempt(_) => Kind::Preempt,
             Action::Hold(_) => Kind::Hold,
+            Action::HandBack(h) => {
+                let Helper::Holding(held) = helper(h).0 else {
+                    unreachable!("H{h} holds an attempt");
+                };
+                if b.early & held.bit() != 0 {
+                    Kind::HandBackReleased
+                } else {
+                    Kind::HandBackHeld
+                }
+            }
             Action::Guard(_) => Kind::Guard,
             Action::Poll(_) => Kind::Poll,
             Action::Complete(h) => match helper(h).1 {
@@ -1812,7 +1960,17 @@ impl SlotModel {
                     Kind::SecondRecheckNothing
                 }
             }
-            Action::ReleaseHold(_) => Kind::ReleaseHold,
+            Action::ReleaseHold(held) if b.parked & held.bit() != 0 => {
+                if self.has(Defect::ReleaseWithoutHoldToken) {
+                    Kind::ReleaseOrdinary
+                } else {
+                    Kind::ReleaseHold
+                }
+            }
+            Action::ReleaseHold(_) if self.has(Defect::ReleaseLostBeforeHandBack) => {
+                Kind::ReleaseLost
+            }
+            Action::ReleaseHold(_) => Kind::ReleaseEarly,
         };
         let stale = matches!(a, Action::Issue(_))
             && t.queue.iter().sum::<u8>() <= b.queue.iter().sum::<u8>();
@@ -1851,6 +2009,7 @@ impl fmt::Debug for Helper {
             Helper::Idle => write!(f, "idle"),
             Helper::Popped(t) => write!(f, "popped {t:?}"),
             Helper::Running(a) => write!(f, "runs {a:?}"),
+            Helper::Holding(a) => write!(f, "holds {a:?}, to hand it back"),
             Helper::Completing(a, None) => write!(f, "returned from {a:?}"),
             Helper::Completing(a, Some(w)) => write!(f, "returned from {a:?}, read waiting {w}"),
             Helper::Waking {
@@ -1896,6 +2055,12 @@ impl fmt::Debug for State {
         }
         if self.holds != 0 {
             write!(f, "; holds {:#b}", self.holds)?;
+        }
+        if self.parked != 0 {
+            write!(f, ", parked {:#b}", self.parked)?;
+        }
+        if self.early != 0 {
+            write!(f, "; released before their hand-back {:#b}", self.early)?;
         }
         Ok(())
     }
@@ -2144,6 +2309,16 @@ const SEEDED: &[Seeded] = &[
     Seeded {
         defect: Defect::RequestAfterRead,
         breaks: PROPERTY_T,
+    },
+    // Slice WS-L1.2's holds (F.4): a release without the hold's token, and one lost before the
+    // hand-back.
+    Seeded {
+        defect: Defect::ReleaseWithoutHoldToken,
+        breaks: PROPERTY_W,
+    },
+    Seeded {
+        defect: Defect::ReleaseLostBeforeHandBack,
+        breaks: PROPERTY_W,
     },
 ];
 

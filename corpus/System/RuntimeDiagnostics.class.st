@@ -96,12 +96,16 @@ is a candidate, an attempt is issued for it on a helper worker and its result ac
 first observation, or the attempt is dropped — by a guard, a signal, a moved code epoch, a
 cancellation or a resource refusal — and its issuing frame rewound to the send, which executes
 inline; a session without --level0 counts nothing, every count 0. The third reader,
-withoutLevelZeroDo:, which turns candidacy off for a block's extent in the calling process (F.2),
-arrives with its primitive (WS-L1.2). Like everything here, they are implementation observations
-outside the Level 0 refinement guarantee (§21.6): an application that reads them, or turns
-candidacy off with the third, is outside the whole-execution refinement guarantee and must not
-make decisions meant to have reference semantics from them; turning candidacy off changes no
-reference semantics, since both runs are reference executions."
+withoutLevelZeroDo:, turns candidacy off for a block's extent in the calling process (F.2;
+WS-L1.2 built it with its primitive). Since WS-L1.2 attempts lists the live speculative attempts
+of the processes beside their transactions: each record holds #level0 among its values — see
+attempts —, the owner's pid and name, the attempt's state, the method's class and selector and
+the slot; and processes marks a process waiting on its own attempt with the waitKind #level0. Like
+everything here, they are implementation observations outside the Level 0 refinement guarantee
+(§21.6): an application that reads them, or turns candidacy off with the third, is outside the
+whole-execution refinement guarantee and must not make decisions meant to have reference
+semantics from them; turning candidacy off changes no reference semantics, since both runs are
+reference executions."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -194,6 +198,25 @@ RuntimeDiagnostics class >> levelZero [
 	refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed
+]
+
+{ #category : #levelZero }
+RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock [
+	"Evaluate aBlock, a block without arguments, with restricted Level 0's candidacy off for its
+	extent in the calling process, and answer its value (ADR-022 N.1, F.2): no send of the
+	extent is considered for a speculative attempt — a count on the process, raised here and
+	lowered however the block ends: its return, a non-local return, an exception's unwinding, a
+	cancellation —, and the attempts the caller had live are resolved before the block runs (the
+	primitive is a diagnostics barrier). Other processes, the block's children included, keep
+	their candidacy. Both executions, with candidacy and without, are reference executions, so it
+	changes no reference semantics; it is how Level0WorkloadTest computes the oracle's digest in
+	the same process. Like every reader here it is outside the Level 0 refinement guarantee
+	(§21.6): an application that turns candidacy off with it must not decide anything meant to
+	have reference semantics by it. Without manytalk --level0 it evaluates the block all the
+	same. Anything but a block without arguments is refused with InvalidArgument before effect.
+	Built by WS-L1.2."
+	<primitive: #level0WithoutDo>
+	^ InvalidArgument signal: 'RuntimeDiagnostics withoutLevelZeroDo: takes a block without arguments'
 ]
 
 { #category : #ledger }
@@ -326,7 +349,14 @@ RuntimeDiagnostics class >> attempts [
 	#abandoning), candidate outcome kind (provisional until established) and re-executions, nil
 	for an outer attempt; and in a family's parent's record the family's entry { owner.
 	positions. frontier. succeeded. failed. cancelled. invalidations. reexecutions. window.
-	unstarted. doomed }, nil otherwise (the class comment). Counts and pids only, never contents,
+	unstarted. doomed }, nil otherwise (the class comment). Since WS-L1.2 (ADR-022 N.1) the live
+	speculative attempts of restricted Level 0 are listed among them, ordered by their attempt ids,
+	each a record of twenty-one elements whose first seventeen keep the meaning above — its owner's
+	pid and name (an attempt runs under its owner's), retries 0, the state #issued (a preempted or
+	held attempt too), #running, #done or #dropped, the waitKind nil, the counts 0, the family's
+	elements nil — followed by { kind. class. selector. slot }: #level0, the name of the method's
+	class as a String, its selector and the slot of the owner's table; a process lists another's,
+	its own being resolved before the snapshot. Counts, names and pids only, never contents,
 	locations or versions. The selector and its fields are corpus choices (§31 asks for
 	diagnostics, not this protocol)."
 	<primitive: #attemptsSnapshot>

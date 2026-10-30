@@ -1258,10 +1258,75 @@ pub fn prim_after_commit_in_attempt(
 /// `RuntimeDiagnostics attempts: aLimit` asks for another bound, at most this one.
 pub const ATTEMPTS_LIMIT: usize = 1024;
 
-/// The elements of one `RuntimeDiagnostics attempts` record (ADR-019 N, ADR-020 N.1): ADR-019's
-/// eight, then the transaction-local grants, the layers and the six of a family member, then the
-/// family the attempt is the parent of.
+/// The elements of one `RuntimeDiagnostics attempts` record of a transaction (ADR-019 N, ADR-020
+/// N.1): ADR-019's eight, then the transaction-local grants, the layers and the six of a family
+/// member, then the family the attempt is the parent of.
 pub const ATTEMPT_FIELDS: usize = 17;
+
+/// The elements of a Level 0 attempt's `RuntimeDiagnostics attempts` record (ADR-022 N.1; slice
+/// WS-L1.2): a transaction's seventeen, with a transaction's meaning, then the attempt's kind
+/// (`#level0`), its method's class name, its selector and its slot — appended, so that every
+/// reader of the seventeen reads a Level 0 record as well (the web tools' generic rendering shows
+/// the four as `field18` to `field21` until slice WS-E9.2 names them).
+pub const LEVEL0_ATTEMPT_FIELDS: usize = ATTEMPT_FIELDS + 4;
+
+/// One live speculative attempt of restricted Level 0 as `attemptsSnapshot` lists it (ADR-022
+/// N.1, N.3; slice WS-L1.2): read from its owner's `Process.level0` — the table taken under the
+/// process's slot lock (or the calling process's own), its slots read from their words and issue
+/// records afterwards —, never from a shell's stack. Counts, names and pids only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level0Row {
+    /// The owner's pid: a shell runs under it (C.2).
+    pub pid: u64,
+    /// The attempt's id, from the world's counter the transactions' ages come from: what orders
+    /// it among the transactions' records.
+    pub age: u64,
+    /// `issued` (a preempted or held attempt too), `running`, `done` or `dropped`
+    /// (`Level0State::name`).
+    pub state: &'static str,
+    /// The method the candidate send resolved to (its class and selector are listed).
+    pub method: Oop,
+    /// The slot of the owner's table.
+    pub slot: u8,
+}
+
+/// The live speculative attempts of the table `table` of process `pid`, oldest last (ADR-022
+/// N.1): every slot neither `Free` nor `Resolved`.
+fn level0_rows(pid: u64, table: &mt_process::Level0Table, out: &mut Vec<Level0Row>) {
+    for slot in 0..mt_process::LEVEL0_SLOTS as u8 {
+        let state = table.state(slot);
+        if !state.is_live() {
+            continue;
+        }
+        let (age, method) = table.with_issue(slot, |issue| (issue.attempt, issue.method));
+        out.push(Level0Row {
+            pid,
+            age,
+            state: state.name(),
+            method,
+            slot,
+        });
+    }
+}
+
+/// A record `attemptsSnapshot` lists: a transaction's or a Level 0 attempt's.
+enum Listed {
+    Transaction(AttemptRow),
+    Level0(Level0Row),
+}
+
+impl Listed {
+    fn key(&self) -> (u64, u64) {
+        match self {
+            Listed::Transaction(row) => (row.age, row.pid),
+            Listed::Level0(row) => (row.age, row.pid),
+        }
+    }
+
+    fn pid(&self) -> u64 {
+        self.key().1
+    }
+}
 
 /// The elements of a family entry (ADR-020 N.1): N.1's nine, then the positions not started and
 /// whether the transaction is doomed.
@@ -1789,31 +1854,45 @@ pub fn prim_speculation_window(
 }
 
 /// `RuntimeDiagnostics class >> attempts` and `attempts: aLimit` (`attemptsSnapshot`; ADR-019 N,
-/// ADR-020 N.1, §31; WS-T1.3, WS-E7.1): a read-only Array of read-only records `{ pid. name.
-/// retries. state. waitKind. reads. redo. undo. grants. layers. parent. position. mode. member.
-/// outcome. reexecutions. family }`, one per live transaction of a process the scheduler holds
-/// ([`attempt_row`]) — the calling process's own included — and one per family member that has
-/// handed its record in and waits for its establishment, re-executes or abandons, oldest first
-/// by the transaction's age, then by pid — at most [`ATTEMPTS_LIMIT`] records, or `aLimit` (a
-/// positive SmallInteger up to that bound; anything else fails into the body). `state` is
-/// `#running`, `#parked`, `#committing` or `#retrying`, `waitKind` the kind of a parked process's
-/// wait or `nil`, then the sizes of the read set, the redo buffer and the undo log, the
-/// transaction-local grants the process holds and the depth of its open `atomicNested:` layers.
-/// A family member's record names its `parent`'s pid, its `position` (0 for the first), its
-/// `mode` (`#head`, `#candidate`), its state as a `member` (`#running`, `#complete`,
-/// `#awaitingTurn`, `#reexecuting`, `#abandoning`), a complete member's candidate `outcome`
-/// (`#succeeded`, `#failed`, `#cancelled`, `#exhausted`) — provisional until established, when
-/// the member settles and leaves the list — and its `reexecutions`; all six `nil` for an outer
-/// attempt. The parent of a family carries its entry, a read-only `{ owner. positions. frontier.
-/// succeeded. failed. cancelled. invalidations. reexecutions. window. unstarted. doomed }`, `nil`
-/// otherwise: the established successes, failures and cancellations so far, the invalid
-/// contributions discarded, the members' re-executions, the window, the positions not started
-/// and whether the transaction is doomed. A process another worker runs at the moment of the
-/// snapshot (the parallel executor) is out of its slot and not listed: its record is that
-/// worker's until the run ends. Counts and pids, never contents, locations or versions; each
-/// family is read under its own slot lock or from its atomics, after the scheduler's lock, and
-/// nothing is added to a family's hot path. Diagnostic: it runs inside an attempt and is not
-/// rolled back (H.2).
+/// ADR-020 N.1, ADR-022 N.1, §31; WS-T1.3, WS-E7.1, WS-L1.2): a read-only Array of read-only
+/// records `{ pid. name. retries. state. waitKind. reads. redo. undo. grants. layers. parent.
+/// position. mode. member. outcome. reexecutions. family }`, one per live transaction of a process
+/// the scheduler holds ([`attempt_row`]) — the calling process's own included —, one per family
+/// member that has handed its record in and waits for its establishment, re-executes or
+/// abandons, and since slice WS-L1.2 one per live speculative attempt of restricted Level 0
+/// ([`Level0Row`]) that goes on `{ … family. kind. class. selector. slot }`
+/// ([`LEVEL0_ATTEMPT_FIELDS`]), oldest first by the transaction's age or the attempt's id, then by
+/// pid — at most [`ATTEMPTS_LIMIT`] records, or `aLimit` (a positive SmallInteger up to that bound;
+/// anything else fails into the body). `state` is `#running`,
+/// `#parked`, `#committing` or `#retrying`, `waitKind` the kind of a parked process's wait or
+/// `nil`, then the sizes of the read set, the redo buffer and the undo log, the transaction-local
+/// grants the process holds and the depth of its open `atomicNested:` layers. A family member's
+/// record names its `parent`'s pid, its `position` (0 for the first), its `mode` (`#head`,
+/// `#candidate`), its state as a `member` (`#running`, `#complete`, `#awaitingTurn`,
+/// `#reexecuting`, `#abandoning`), a complete member's candidate `outcome` (`#succeeded`,
+/// `#failed`, `#cancelled`, `#exhausted`) — provisional until established, when the member settles
+/// and leaves the list — and its `reexecutions`; all six `nil` for an outer attempt. The parent of
+/// a family carries its entry, a read-only `{ owner. positions. frontier. succeeded. failed.
+/// cancelled. invalidations. reexecutions. window. unstarted. doomed }`, `nil` otherwise: the
+/// established successes, failures and cancellations so far, the invalid contributions
+/// discarded, the members' re-executions, the window, the positions not started and whether the
+/// transaction is doomed.
+///
+/// A Level 0 attempt's record (ADR-022 N.1, N.3; slice WS-L1.2): `pid` and `name` its owner's (a
+/// shell runs under its owner's pid, C.2), `retries` 0, `state` `#issued` (a preempted or held
+/// attempt too: it waits for a worker or a hold's release), `#running`, `#done` or `#dropped`,
+/// `waitKind` `nil`, the counts 0 and the family's six and the family `nil`, then `kind`
+/// `#level0`, `class` the name of the method's class as a String (`Foo` or `Foo class`),
+/// `selector` the method's selector and `slot` the slot of the owner's table — read from the
+/// owner's `Process.level0` under the owner's slot lock (the calling process's own table
+/// directly), never from a shell's stack. The calling process's own attempts are resolved before
+/// the snapshot runs (a diagnostics barrier, E.1 row 12), so it lists another process's.
+///
+/// A process another worker runs at the moment of the snapshot (the parallel executor) is out of
+/// its slot and not listed: its record is that worker's until the run ends. Counts and pids,
+/// never contents, locations or versions; each family is read under its own slot lock or from
+/// its atomics, after the scheduler's lock, and nothing is added to a family's hot path.
+/// Diagnostic: it runs inside an attempt and is not rolled back (H.2).
 pub fn prim_attempts_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1829,42 +1908,65 @@ pub fn prim_attempts_snapshot(
         _ => return Ok(PrimResult::Fail),
     };
     let mut probes: Vec<Probe> = probe(process, false).into_iter().collect();
+    let mut tables: Vec<(u64, Arc<mt_process::Level0Table>)> = process
+        .level0
+        .as_ref()
+        .map(|table| (process.pid, Arc::clone(table)))
+        .into_iter()
+        .collect();
     for info in interp.sched.snapshot() {
         if info.pid.0 == process.pid {
             continue;
         }
         let waiting = info.state == mt_sched::SlotState::Waiting;
-        if let Some(Some(found)) = interp.sched.with_process(info.pid, |p| probe(p, waiting)) {
-            probes.push(found);
+        if let Some((found, table)) = interp
+            .sched
+            .with_process(info.pid, |p| (probe(p, waiting), p.level0.clone()))
+        {
+            probes.extend(found);
+            tables.extend(table.map(|table| (info.pid.0, table)));
         }
     }
     // The families under their own locks, the scheduler's released; no `Arc` outlives this.
-    let mut rows: Vec<AttemptRow> = probes
+    let mut rows: Vec<Listed> = probes
         .into_iter()
         .filter_map(|probe| interp.resolve_probe(probe))
+        .map(Listed::Transaction)
         .collect();
-    rows.sort_by_key(|row| (row.age, row.pid));
+    // ADR-022 N.1 (slice WS-L1.2): the Level 0 attempts, read from the tables taken above.
+    let mut level0 = Vec::new();
+    for (pid, table) in &tables {
+        level0_rows(*pid, table, &mut level0);
+    }
+    drop(tables);
+    rows.extend(level0.into_iter().map(Listed::Level0));
+    rows.sort_by_key(Listed::key);
     rows.truncate(limit);
     if !rows.is_empty() {
         let holders = interp.local_grant_holders();
         for row in &mut rows {
-            let first = holders.partition_point(|pid| *pid < row.pid);
-            let after = holders.partition_point(|pid| *pid <= row.pid);
-            row.grants = after - first;
+            if let Listed::Transaction(row) = row {
+                let first = holders.partition_point(|pid| *pid < row.pid);
+                let after = holders.partition_point(|pid| *pid <= row.pid);
+                row.grants = after - first;
+            }
         }
     }
     // The names, read before anything is allocated: a String's bytes are kept for a copy
-    // ([`diagnostic_name_copy`]), anything else is rooted in the scratch holder as it is.
+    // ([`diagnostic_name_copy`]), anything else is rooted in the scratch holder as it is. A Level
+    // 0 attempt's method class name is a copy too, its selector rooted as it is (a Symbol
+    // interned outside every attempt).
     let nil = interp.nil;
     let mark = interp.scratch.len();
     let mut copies: Vec<(usize, Vec<u8>)> = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        let object = if row.pid == process.pid {
+        let pid = row.pid();
+        let object = if pid == process.pid {
             process.object
         } else {
             interp
                 .sched
-                .with_process(mt_core::Pid(row.pid), |p| p.object)
+                .with_process(mt_core::Pid(pid), |p| p.object)
                 .unwrap_or(Oop::NULL)
         };
         let name = if object.is_reference() {
@@ -1880,83 +1982,50 @@ pub fn prim_attempts_snapshot(
             None => interp.scratch.push(name),
         }
     }
+    let methods = mark + rows.len();
+    let mut classes: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let selector = match row {
+            Listed::Level0(row) if row.method.is_reference() => {
+                if let Ok(class) = rt_slot(heap, row.method, mt_bytecode::layout::method::CLASS)
+                    && let Ok(name) = crate::compiled_code::behavior_name(interp, heap, class)
+                {
+                    classes.push((i, name.into_bytes()));
+                }
+                rt_slot(heap, row.method, mt_bytecode::layout::method::SELECTOR).unwrap_or(nil)
+            }
+            _ => nil,
+        };
+        interp.scratch.push(selector);
+    }
+    let class_names = methods + rows.len();
+    interp.scratch.extend(std::iter::repeat_n(nil, rows.len()));
     let built = (|| -> Result<Oop, VmError> {
         for (i, bytes) in &copies {
             let copy = interp.new_byte_value(heap, process, well_known_classes::STRING, bytes)?;
             interp.scratch[mark + i] = copy;
         }
+        for (i, bytes) in &classes {
+            let copy = interp.new_byte_value(heap, process, well_known_classes::STRING, bytes)?;
+            interp.scratch[class_names + i] = copy;
+        }
         let outer = interp.new_array(heap, process, rows.len())?;
         interp.scratch.push(outer);
-        let outer_slot = mark + rows.len();
-        for (i, row) in rows.iter().enumerate() {
+        let outer_slot = class_names + rows.len();
+        for (i, listed) in rows.iter().enumerate() {
             let base = interp.scratch.len();
-            // The family entry first, numbers and a Boolean stored right after its allocation.
-            match &row.family {
-                Some(family) => {
-                    let entry = interp.new_array(heap, process, FAMILY_FIELDS)?;
-                    let values = [
-                        small(family.owner as i64),
-                        small(i64::from(family.positions)),
-                        small(i64::from(family.frontier)),
-                        small(i64::from(family.succeeded)),
-                        small(i64::from(family.failed)),
-                        small(i64::from(family.cancelled)),
-                        small(i64::from(family.invalidations)),
-                        small(i64::from(family.reexecutions)),
-                        small(i64::from(family.window)),
-                        small(i64::from(family.unstarted)),
-                        interp.boolean(family.doomed),
-                    ];
-                    for (slot, value) in values.into_iter().enumerate() {
-                        crate::runtime::rt_set_slot(heap, entry, slot, value)?;
-                    }
-                    heap.set_tag(entry, mt_core::Tag::VALUE);
-                    interp.scratch.push(entry);
+            let record = match listed {
+                Listed::Transaction(row) => {
+                    transaction_record(interp, heap, process, row, mark + i)?
                 }
-                None => interp.scratch.push(interp.nil),
-            }
-            // The Symbols, each interned at a GC point and rooted in the scratch holder.
-            let member = row.member;
-            for text in [
-                Some(row.state),
-                row.wait,
-                member.map(|m| mode_name(m.mode)),
-                member.map(|m| m.state.name()),
-                member.and_then(|m| m.outcome).map(outcome_name),
-            ] {
-                let symbol = match text {
-                    Some(text) => interp.intern(heap, process, text.as_bytes())?,
-                    None => interp.nil,
-                };
-                interp.scratch.push(symbol);
-            }
-            let record = interp.new_array(heap, process, ATTEMPT_FIELDS)?;
-            // Read afresh: the allocations above are GC points and `nil` moves with the heap.
-            let nil = interp.nil;
-            let held = |k: usize| interp.scratch[base + k];
-            let values = [
-                small(row.pid as i64),
-                interp.scratch[mark + i],
-                small(i64::from(row.retries)),
-                held(1),
-                held(2),
-                small(row.reads as i64),
-                small(row.redo as i64),
-                small(row.undo as i64),
-                small(row.grants as i64),
-                small(row.layers as i64),
-                member.map_or(nil, |m| small(m.parent as i64)),
-                member.map_or(nil, |m| small(i64::from(m.position))),
-                held(3),
-                held(4),
-                held(5),
-                member.map_or(nil, |m| small(i64::from(m.reexecutions))),
-                held(0),
-            ];
-            for (slot, value) in values.into_iter().enumerate() {
-                crate::runtime::rt_set_slot(heap, record, slot, value)?;
-            }
-            heap.set_tag(record, mt_core::Tag::VALUE);
+                Listed::Level0(row) => level0_record(
+                    interp,
+                    heap,
+                    process,
+                    row,
+                    [mark + i, methods + i, class_names + i],
+                )?,
+            };
             crate::runtime::rt_set_slot(heap, interp.scratch[outer_slot], i, record)?;
             interp.scratch.truncate(base);
         }
@@ -1966,6 +2035,136 @@ pub fn prim_attempts_snapshot(
     })();
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(built?))
+}
+
+/// The record of a transaction's row (ADR-019 N, ADR-020 N.1; see [`prim_attempts_snapshot`]),
+/// its name rooted at `scratch[name]`: allocated last, after the family entry and the Symbols,
+/// each rooted in the scratch holder at a GC point.
+fn transaction_record(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    row: &AttemptRow,
+    name: usize,
+) -> Result<Oop, VmError> {
+    let base = interp.scratch.len();
+    // The family entry first, numbers and a Boolean stored right after its allocation.
+    match &row.family {
+        Some(family) => {
+            let entry = interp.new_array(heap, process, FAMILY_FIELDS)?;
+            let values = [
+                small(family.owner as i64),
+                small(i64::from(family.positions)),
+                small(i64::from(family.frontier)),
+                small(i64::from(family.succeeded)),
+                small(i64::from(family.failed)),
+                small(i64::from(family.cancelled)),
+                small(i64::from(family.invalidations)),
+                small(i64::from(family.reexecutions)),
+                small(i64::from(family.window)),
+                small(i64::from(family.unstarted)),
+                interp.boolean(family.doomed),
+            ];
+            for (slot, value) in values.into_iter().enumerate() {
+                crate::runtime::rt_set_slot(heap, entry, slot, value)?;
+            }
+            heap.set_tag(entry, mt_core::Tag::VALUE);
+            interp.scratch.push(entry);
+        }
+        None => interp.scratch.push(interp.nil),
+    }
+    // The Symbols, each interned at a GC point and rooted in the scratch holder.
+    let member = row.member;
+    for text in [
+        Some(row.state),
+        row.wait,
+        member.map(|m| mode_name(m.mode)),
+        member.map(|m| m.state.name()),
+        member.and_then(|m| m.outcome).map(outcome_name),
+    ] {
+        let symbol = match text {
+            Some(text) => interp.intern(heap, process, text.as_bytes())?,
+            None => interp.nil,
+        };
+        interp.scratch.push(symbol);
+    }
+    let record = interp.new_array(heap, process, ATTEMPT_FIELDS)?;
+    // Read afresh: the allocations above are GC points and `nil` moves with the heap.
+    let nil = interp.nil;
+    let held = |k: usize| interp.scratch[base + k];
+    let values = [
+        small(row.pid as i64),
+        interp.scratch[name],
+        small(i64::from(row.retries)),
+        held(1),
+        held(2),
+        small(row.reads as i64),
+        small(row.redo as i64),
+        small(row.undo as i64),
+        small(row.grants as i64),
+        small(row.layers as i64),
+        member.map_or(nil, |m| small(m.parent as i64)),
+        member.map_or(nil, |m| small(i64::from(m.position))),
+        held(3),
+        held(4),
+        held(5),
+        member.map_or(nil, |m| small(i64::from(m.reexecutions))),
+        held(0),
+    ];
+    for (slot, value) in values.into_iter().enumerate() {
+        crate::runtime::rt_set_slot(heap, record, slot, value)?;
+    }
+    heap.set_tag(record, mt_core::Tag::VALUE);
+    Ok(record)
+}
+
+/// The record of a Level 0 attempt's row (ADR-022 N.1; slice WS-L1.2; see
+/// [`prim_attempts_snapshot`]): its owner's name, its method's selector and class name rooted at
+/// `scratch[roots[0]]`, `[1]` and `[2]`, its two Symbols interned at GC points before it.
+fn level0_record(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    row: &Level0Row,
+    roots: [usize; 3],
+) -> Result<Oop, VmError> {
+    let base = interp.scratch.len();
+    for text in [row.state, "level0"] {
+        let symbol = interp.intern(heap, process, text.as_bytes())?;
+        interp.scratch.push(symbol);
+    }
+    let record = interp.new_array(heap, process, LEVEL0_ATTEMPT_FIELDS)?;
+    let nil = interp.nil;
+    let zero = small(0);
+    let held = |k: usize| interp.scratch[base + k];
+    let values = [
+        small(row.pid as i64),
+        interp.scratch[roots[0]],
+        zero,
+        held(0),
+        nil,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        held(1),
+        interp.scratch[roots[2]],
+        interp.scratch[roots[1]],
+        small(i64::from(row.slot)),
+    ];
+    for (slot, value) in values.into_iter().enumerate() {
+        crate::runtime::rt_set_slot(heap, record, slot, value)?;
+    }
+    heap.set_tag(record, mt_core::Tag::VALUE);
+    Ok(record)
 }
 
 // ---------------------------------------------------------------------------------------------

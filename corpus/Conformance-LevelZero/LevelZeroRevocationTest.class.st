@@ -125,8 +125,14 @@ LevelZeroRevocationTest >> testARevocationDropsTheInFlightAttemptBeforeTheLeaseR
 	once the scope has delivered its outcome (#joined192), so it is in flight throughout and never
 	publishes. The join answers the sibling's failure, the borrower has no result — it was
 	cancelled —, no lease is left, the counters count a drop by cancellation, and the test writes
-	its Array again, finding it as the reference execution leaves it: the borrower only read."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
+	its Array again, finding it as the reference execution leaves it: the borrower only read. The
+	fork asks for private allocation besides its borrow (AllocationRequest private, §4.21.2): a
+	structured child allocating under the default allocation lease has no home region of its own
+	and is never a candidate (ADR-022 C.1 item 3, as slice WS-L1.1 built it), so a borrow holder
+	speculates only with private allocation — slice WS-L1.2's adjustment of the skeleton, which
+	also orders the attempt's (held) arrival at #level0Completed before the sibling's failure:
+	an attempt the borrower helps may be preempted and the cancellation then abandon it before it
+	completes (C.8), a legal execution in which the hold never comes."
 	self requireLevelZero.
 	self forgetPredictions.
 	region := OwnedRegion create.
@@ -145,6 +151,7 @@ LevelZeroRevocationTest >> testARevocationDropsTheInFlightAttemptBeforeTheLeaseR
 	script checkpoint: #leaseReturned for: 'borrower192a' occurrence: 1.
 	script checkpoint: #joined192.
 	script order: #level0Resolving before: #siblingFails192.
+	script order: #level0Completed before: #siblingFails192.
 	script order: #level0Dropped before: #level0Rewound.
 	script order: #level0Rewound before: #borrowerUnwinds192.
 	script order: #joined192 before: #level0Completed.
@@ -153,7 +160,7 @@ LevelZeroRevocationTest >> testARevocationDropsTheInFlightAttemptBeforeTheLeaseR
 			| borrower failure |
 			borrower := scope
 				fork: [ LevelZeroRevocationTest heldBorrowAs: 'borrower192a' reading: data ]
-				under: (BorrowRequest readOnly: cells).
+				under: (BorrowRequest readOnly: cells) , AllocationRequest private.
 			scope fork: [ LevelZeroRevocationTest failAs: 'failer192a' ].
 			failure := [ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ].
 			Checkpoint reach: #joined192.
@@ -215,7 +222,6 @@ LevelZeroRevocationTest >> testAGrantResolvesTheOwnersInFlightAttemptFirst [
 	the attempt live would hold there for ever). No speculative work of the owner is live when the
 	grant takes effect; the child writes the lent Array, and after the join the owner reads the
 	child's write and its sum."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
