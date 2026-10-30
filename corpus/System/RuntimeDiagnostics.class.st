@@ -125,8 +125,8 @@ worker publishing its process's object and steps as it parks), where before it s
 
 Weak references (ADR-023 D.5; slice WS-W2.1): weakReferences answers the session's record
 { cleared. ephemeronsCleared. symbolsDropped. actorsCollected } — the weak slots the collections
-cleared, the runtime's tables included, then the counts slices WS-W2.2 and WS-W2.3 add (0 until
-then). Like collections, a count of what the collector did, never of what an application may rely
+cleared, the runtime's tables included, the ephemerons cleared (since slice WS-W2.2), then the
+counts slice WS-W2.3 adds (0 until then). Like collections, a count of what the collector did, never of what an application may rely
 on: when a collection clears an entry nothing else reaches is not promised (ADR-023 A.4)."
 Class {
 	#name : #RuntimeDiagnostics,
@@ -462,9 +462,11 @@ RuntimeDiagnostics class >> weakReferences [
 	"The session's weak-reference counts as a read-only record { cleared. ephemeronsCleared.
 	symbolsDropped. actorsCollected } (ADR-023 D.5; §31; slice WS-W2.1): the weak slots the
 	collections cleared because nothing else reached their referent — the runtime's own tables'
-	and the application's alike —, then the ephemerons cleared, the Symbols dropped from the symbol
-	table and the idle actors a collection reclaimed, which stay 0 until slices WS-W2.2 and WS-W2.3
-	count them. Counts only, never a referent: an implementation observation outside replay (§32.6)
+	and the application's alike —, the ephemerons cleared, key and value part together, because
+	nothing but ephemerons' value parts reached their key (since slice WS-W2.2, D.1), then the
+	Symbols dropped from the symbol table and the idle actors a collection reclaimed, which stay 0
+	until slice WS-W2.3 counts them. Counts only, never a referent: an implementation observation
+	outside replay (§32.6)
 	and outside the refinement guarantee (§21.6), which no decision meant to have reference
 	semantics may read — when and whether a collection clears an entry is not promised (ADR-023
 	A.4 item 2)."
