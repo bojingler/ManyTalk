@@ -5078,6 +5078,217 @@ exactly `StagedConformanceTest`'s two tests that assert the flag-off record
 (`testLevelZeroHasNoEntryPoint`, `testTheImageCarriesTheStatement`), as the integrator's note at
 M8.0's merge expected until slice WS-D8.1; every other outcome is the flag off's.
 
+## ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2, every row of G.1 on c28a66e)
+
+ADR-022 G.1–G.5 and H.2, slice WS-P2.2 (M8's round 2): every row of G.1 with the flag on against
+the flag off on the tree that speculates — main c4cf6df, where slices WS-L1.1, WS-L1.2, WS-E9.2
+and WS-D8.2 are merged and WS-L1.3's two levers were measured and reverted —, the predictor's
+defaults set by the numbers (H.2), and the go/no-go table the owner decides on in round 3 (G.5).
+Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
+flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
+slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
+M8.0's base, where nothing speculated. *In progress: Hold 1 of seven is written up; the go/no-go
+table follows the last hold.*
+
+**Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
+code: its `manytalk` is c4cf6df's runtime. The bench is this slice's `level0_costs`, rebuilt from
+the commit each table names: 5194744 in Hold 1, b36407f from Hold 2 on (the two defects below).
+
+**Machine:** the release machine of P2.1's section — `hw.model` `Mac16,6`, an Apple M4 Max with 12
+performance and 4 efficiency cores, 128 GB; macOS 27.2 (build 26B123); `rustc 1.99.1`; the release
+profile `Cargo.toml` writes.
+
+**The trees.** Every binary is a release build of a `git archive` of c28a66e in a directory of its
+own, its sources and its target at paths of the same length — a binary embeds its sources' paths,
+and a path's length alone moves C.1's loop by 0.5–1.4 % (WS-L1.3's notes) —, over the image it
+built from its own corpus: **this tree** (`manytalk` SHA-256 `47ddf151…`, 6 005 664 bytes; its
+image `a55d5c9c…`) and two **scratch builds, never merged**, from the same archive with one change
+each, their images byte for byte this tree's: **`nosupzo`** (`level0_learn`'s zero-overlap lesson
+off — `record.zero += 1` made `record.zero = 0` —, so that a method observed at once keeps being
+attempted; `4ac0414e…`), for G.3's µs per attempt and per round trip only, and **`fullfst`**
+(WS-L1.3's try 2 as its notes give it: an existing table swept after the process's checks and the
+send inline at once when no slot is free, the later sweep removed; `556549d6…`), data for a later
+decision of WS-L's. The flag-off rows compare P2.1's builds of the release tree (9b2c121), M8.0
+(9e0b819) and e4b4bfb (C.1's base).
+
+**Method** (G.2; ADR-021 E.2). The measuring lock in the integrator's windows, held by the scratch
+`hold.py`: a quiet reading — total CPU, user + sys of the second sample of `top -l 2 -n 0 -s 2`,
+below 5 % — before a hold's first command (at most 25 minutes' wait) and before every command (at
+most 3 minutes'), at most 60 minutes a hold. The flag on and off alternate run by run in one binary,
+the first of a pair alternating round by round; one warm-up of each, then the median of 5 (the
+`idle` row's of 7). **Every timed run is bracketed** by a CPU reading before and after it — the
+reading after a run is the next one's before (the bench's `Bracketer`, new in this slice) —, a run
+read at 5 % or more is repeated once and, when both tries were, kept and marked; each command's
+runs are counted in the holds table, every run's pair of readings is in the command's output
+(`level0_costs` prints them under each table), and every ratio comes with its range over the paired
+runs (round k's flag-off run against its flag-on run). Every candidate send stands in a method of
+its own (the kernels' `kernelN`, the `attempt` row's `oneVia:`, …): a frame keeps an accepted slot
+`Resolved` until it returns (D.5), so a candidate sent from a doit's own loop makes eight attempts
+and then runs inline with the table full — what P2.1's `attempt`, `handoff` and `pure50:` rows
+measured, and WS-L1.2's after them. Before its timed loop every doit waits, with candidacy off,
+until the image's actors are idle: the `SystemChangeNotifier`'s turns that the doit's definition of
+`Level0Bench` starts consider candidate sends of their own under the flag, and ran inside P2.1's
+timed loops (a stray attempt a row in this slice's first smoke run).
+
+| hold | the lock | the first quiet reading | commands: their times, timed runs (repeated, kept marked) and readings | bench |
+|---|---|---|---|---|
+| 1 | 2026-10-30 19:03:38–19:43:50 (40.2 min) | 19:04:29, 2.6 % | `kernels --bodies 100` 19:04:32–19:23:50: 300 runs (35, 31), 1.1–21.3 %; `idle --idle-runs 7 --idle-rows plain,rejected,pure` 19:23:52–19:37:51: 126 runs (13, 9), 1.3–13.3 %; `thrash` 19:37:53–19:42:09: 60 runs (9, 8), 1.1–18.5 %; `attempt,handoff` 19:42:11–19:43:50: 30 runs (1, 1), 1.1–14.6 % | 5194744 |
+
+The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
+rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
+ordinary receivers on 15 workers (five of ten runs marked), which Hold 2 measures again for the
+defect below.
+
+### Two defects of the bench, found in Hold 1 and fixed
+
+- *A slot held by the doit's own frame* (fixed in b36407f, after Hold 1). Under the flag one send
+  of the doit's definition of `Level0Bench` — the in-image compiler's, a class receiver with
+  literal arguments — was attempted and accepted in the doit's own frame, and its slot stayed
+  `Resolved` for the whole timed loop (D.5): every kernel call had seven slots of eight, and the
+  8-way kernel sent its eighth send inline — 8 750 attempts for 10 000 sends in every 8-way row
+  of Hold 1. A probe (one `manytalk run` a variant, not a measurement) showed 7 attempts a call
+  with the definition under the flag and 8 with it inside `RuntimeDiagnostics
+  withoutLevelZeroDo:`, where the bench now defines its class (and where 8408ded put its wait for
+  idle actors too, whose `allSatisfy:` is a candidate as well). The rows with at most four sends —
+  the 2-way and 4-way kernels, `idle`, `thrash`, `attempt`, `handoff` — never needed more than
+  four of the seven free slots, and stand; the 8-way rows are Hold 2's. The same capacity is lost
+  by any long-lived frame that once had an attempt accepted (ADR-022's notes of slice P2.2).
+- *The `SystemChangeNotifier`'s turns inside the timed loops* (fixed in 5194744, before Hold 1):
+  the first smoke run showed one stray attempt a row, the notifier's.
+
+### The win: the kernels (G.1 `kernels`, G.5 rule i)
+
+`level0_costs --runs 5 --only kernels --bodies 100` (Hold 1, the bench of 5194744, this tree's
+`manytalk` over its image): the n-way kernel of 100 µs bodies — odd `f`s 500 iterations over
+Integers, even ones 53 over Floats —, each repetition one call of `kernelN`, about a second of the
+flag-off loop (n × 100 µs × the repetitions); speed-up = flag-off time / flag-on time, medians of
+5, the range over the paired runs in parentheses; the counts the flag-on runs' medians.
+
+| n | receiver | repetitions | executor | flag off, ms | flag on, ms | **speed-up** (paired runs) | attempts | accepted | helped | waited | suppressed |
+|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | class | 5 000 | reference | 978 | 994 | 0.98× (0.98–1.00) | 101 | 101 | 91 | 0 | 4 092 |
+| 2 | class | 5 000 | 1 worker | 976 | 990 | 0.99× (0.97–0.99) | 102 | 102 | 89 | 0 | 4 092 |
+| 2 | class | 5 000 | 4 workers | 973 | 544 | 1.79× (1.71–1.82) | 10 000 | 10 000 | 3 593 | 6 189 | 0 |
+| 2 | class | 5 000 | 8 workers | 970 | 557 | 1.74× (1.72–1.77) | 10 000 | 10 000 | 3 698 | 6 127 | 0 |
+| 2 | class | 5 000 | 15 workers | 966 | 554 | **1.74×** (1.73–1.75) | 10 000 | 10 000 | 3 756 | 5 904 | 0 |
+| 2 | ordinary | 5 000 | reference | 970 | 981 | 0.99× (0.98–1.01) | 101 | 101 | 91 | 0 | 4 092 |
+| 2 | ordinary | 5 000 | 1 worker | 982 | 976 | 1.01× (0.97–1.01) | 102 | 102 | 89 | 0 | 4 092 |
+| 2 | ordinary | 5 000 | 4 workers | 999 | 543 | 1.84× (1.83–1.88) | 10 000 | 10 000 | 3 920 | 5 431 | 0 |
+| 2 | ordinary | 5 000 | 8 workers | 962 | 547 | 1.76× (1.74–1.79) | 10 000 | 10 000 | 4 092 | 5 502 | 0 |
+| 2 | ordinary | 5 000 | 15 workers | 997 | 561 | **1.78×** (1.76–1.82) | 10 000 | 10 000 | 3 104 | 6 748 | 0 |
+| 4 | class | 2 500 | reference | 997 | 994 | 1.00× (0.99–1.02) | 2 645 | 2 645 | 139 | 0 | 6 138 |
+| 4 | class | 2 500 | 1 worker | 993 | 973 | 1.02× (1.01–1.03) | 363 | 363 | 244 | 0 | 8 184 |
+| 4 | class | 2 500 | 4 workers | 1 055 | 285 | 3.70× (3.67–3.74) | 10 000 | 10 000 | 81 | 6 391 | 0 |
+| 4 | class | 2 500 | 8 workers | 957 | 300 | 3.19× (2.45–3.26) | 10 000 | 10 000 | 55 | 5 879 | 0 |
+| 4 | class | 2 500 | 15 workers | 995 | 304 | **3.27×** (3.23–3.42) | 10 000 | 10 000 | 52 | 6 481 | 0 |
+| 4 | ordinary | 2 500 | reference | 975 | 993 | 0.98× (0.97–0.99) | 2 645 | 2 645 | 139 | 0 | 6 138 |
+| 4 | ordinary | 2 500 | 1 worker | 966 | 962 | 1.00× (0.99–1.01) | 363 | 363 | 244 | 0 | 8 184 |
+| 4 | ordinary | 2 500 | 4 workers | 977 | 284 | 3.44× (3.14–3.46) | 10 000 | 10 000 | 92 | 6 198 | 0 |
+| 4 | ordinary | 2 500 | 8 workers | 955 | 299 | 3.19× (3.19–3.31) | 10 000 | 10 000 | 45 | 5 819 | 0 |
+| 4 | ordinary | 2 500 | 15 workers | 958 | 305 | **3.14×** (2.93–3.21) | 10 000 | 10 000 | 57 | 6 282 | 0 |
+
+**The 4-way kernel of 100 µs bodies runs 3.27× (class receiver) and 3.14× (ordinary receiver)
+faster with the flag on 15 workers: G.5's rule (i) asks 2×.** Every one of its 10 000 sends is
+attempted and accepted under the parallel executor, and the continuation helps almost none (52 and
+57) — it waits for the helpers about 2.5 times a call. The 2-way kernel reaches 1.74–1.84× of its
+ideal 2×. Under the reference executor and on one worker nothing overlaps, and the predictor
+suppresses most sends (H.2): 0.98–1.02×. On 4 workers one flag-off median (the class receivers'
+1 055 ms against the other executors' 955–997) is high in all five of its runs, so that row's 3.70×
+reads high. The 8-way rows of Hold 1 sent seven of their eight sends as attempts (the defect
+above) and read 3.13× and 3.12× on 15 workers; Hold 2 measures them again.
+
+### The idle cost (G.1 `idle`, G.5 rule ii)
+
+`level0_costs --runs 5 --idle-runs 7 --idle-rows plain,rejected,pure --only idle` (Hold 1, the
+bench of 5194744): C.1's dispatch-bound loop under the reference executor — `tx_costs`' loop —
+verbatim, and with one more send an iteration of a method of `Level0Bench` on an instance of it,
+`rejected:` (`last := n. ^ n`: a managed store, rejected by the summary) and `pure:` (`^ n`:
+`MAY_SPECULATE`, under the cost hint), the flag on and off alternating run by run over three sizes
+of the process's environment (`MT_PAD`), **medians of 7**.
+
+| row | environment, bytes | flag off, ms | flag on, ms | on − off (paired runs) |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | 0 | 3 077 | 3 068 | −0.29 % (−1.19 to 1.77 %) |
+| | 1 280 | 3 066 | 3 060 | −0.20 % (−0.75 to 41.65 %) |
+| | 2 560 | 3 068 | 3 039 | −0.95 % (−1.68 to 0.13 %) |
+| the same loop over `rejected:` | 0 | 3 239 | 3 243 | +0.12 % (−1.88 to 1.42 %) |
+| | 1 280 | 3 482 | 3 230 | −7.24 % (−8.43 to −5.74 %) |
+| | 2 560 | 3 217 | 3 210 | −0.22 % (−0.75 to 0.75 %) |
+| the same loop over `pure:` | 0 | 3 219 | 3 198 | −0.65 % (−1.18 to 0.71 %) |
+| | 1 280 | 3 452 | 3 197 | −7.39 % (−9.06 to −5.83 %) |
+| | 2 560 | 3 195 | 3 181 | −0.44 % (−1.24 to 0.94 %) |
+
+**The idle cost, medians of the three sizes: −0.29 % on the verbatim loop (−0.95 to −0.20 %),
+−0.22 % over the rejected method (−7.24 to +0.12 %), −0.65 % over the pure one (−7.39 to −0.44 %)
+— within G.5's rule (ii), at most 2 %, at every size.** WS-L1.2's 2.08 % on the verbatim loop is
+not reproduced: WS-L1.3 read 0.00 % and 0.26 % on main in two quiet windows, and this pass reads
+none. At 1 280 bytes the flag-off loops over `rejected:` and `pure:` run 7 % slower than at the
+other sizes in every one of seven pairs while the flag-on ones do not — E.2's trap on the flag-off
+path, which the median over the sizes absorbs; the one pair of 41.65 % is a run kept marked (12.4
+/ 12.1 %).
+
+The verbatim loop is no longer free of candidates: on this tree its `OrderedCollection`'s
+wrap-around (`makeRoomAtLast`, about every eleventh iteration) sends two, which M8.0's skeleton
+never considered. `SequenceableCollection >> replaceFrom:to:with:startingAt:` to the fresh Array —
+a pure loop whose `at:put:` into that Array is a guard in an attempt — is attempted, dropped and
+rewound 11 times, its candidacies counted down 2 046 times between, and then suppressed until the
+epoch moves (H.2); `OrderedCollection >> roomFor:` passes the cost hint (four sends) but reads its
+ordinary receiver, so every one of its sends is refused at the receiver's test after the
+predictor's lookup and the process's checks, for ever. Every row of the table counts them: 47 512
+candidates, 11 attempts, 2 046 suppressed a run. Their cost is inside the medians above.
+
+### Fallback progress: thrash (G.1 `thrash`, G.5 rule iii)
+
+`level0_costs --runs 5 --only thrash` (Hold 1, the bench of 5194744): the bench's own methods, not
+`Conformance-LevelZero`'s — `Level0Bench class >> guarded:`, a 250-iteration loop and then a read
+of the class-side `var` slot `hits` (a shared cell: a guard drops every attempt), sent from the
+doit's loop with a short prefix (20 000 sends) and with a long one (2 000 sends, 500 µs of pure
+work between the send and its observation, all of it replayed by each rewind, C.7); and `pure50:`
+(250 iterations, about 50 µs) sent from `pure50Via:`, a frame of its own each time, observed at once
+(20 000 sends, no overlap); under the reference executor and on 15 workers.
+
+| row | executor | flag off, ms | flag on, ms | **thrash factor** (paired runs) | candidates | attempts | dropped by a guard | accepted | suppressed | sends never considered |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `guarded:`, short prefix | reference | 980 | 977 | **1.00×** (1.00–1.00) | 2 067 | 11 | 11 | 0 | 2 046 | 17 933 |
+| `guarded:`, long prefix | reference | 1 157 | 1 182 | **1.02×** (1.01–1.03) | 2 010 | 10 | 10 | 0 | 1 991 | — |
+| `pure50:` from `pure50Via:`, no overlap | reference | 976 | 976 | **1.00×** (0.99–1.01) | 2 090 | 44 | 0 | 44 | 2 046 | 17 910 |
+| `guarded:`, short prefix | 15 workers | 962 | 960 | **1.00×** (0.99–1.02) | 2 067 | 11 | 11 | 0 | 2 046 | 17 933 |
+| `guarded:`, long prefix | 15 workers | 1 153 | 1 166 | **1.01×** (1.00–1.01) | 2 010 | 10 | 10 | 0 | 1 991 | — |
+| `pure50:` from `pure50Via:`, no overlap | 15 workers | 967 | 952 | **0.98×** (0.98–0.99) | 2 090 | 44 | 0 | 44 | 2 046 | 17 910 |
+
+**The thrash workload runs within 1.02× of its flag-off time, its long-prefix row included, with
+the suppression visible: G.5's rule (iii) asks 1.5×.** The counts are H.2's policy to the unit, on
+both executors (the continuation stays on one worker, whose predictor learns): `guarded:` is
+dropped by a guard at its first attempt, suppressed for 2 candidacies, tried and dropped again, …
+for 2^k candidacies, k from 1 to 10 — 11 drops and 2 046 suppressed candidacies — and then
+suppressed until the epoch moves, when its 17 933 later sends count as no candidate at all; the
+long prefix's 2 000 sends end inside the tenth back-off (10 drops, 1 991 suppressed; its candidates
+exceed its sends by the ten rewound sends, each re-executed inline once, H.3). `pure50:` is accepted
+44 times — four zero-overlap observations for each of the eleven back-offs — and then suppressed.
+
+### Speculative bookkeeping: the predictor's defaults on a send observed at once
+
+`level0_costs --runs 5 --only attempt,handoff` (Hold 1, the bench of 5194744): `one:` (five
+iterations of G.5's body, about 1 µs) sent from `oneVia:` and `zero:` (a loop of no iteration) from
+`zeroVia:`, 200 000 sends each, every one observed at once. With the stream defaults such a method
+is suppressed — zero overlap, four observations a back-off, eleven back-offs (H.2) —, so these rows
+give what a send of a suppressed candidate costs; an attempt's own cost and a round trip are Hold
+2's, on the scratch build `nosupzo` beside this tree.
+
+| row | executor | flag off, ms | flag on, ms | on / off (paired runs) | candidates | attempts | accepted | helped | waited | suppressed | ns a send, (on − off) / 200 000 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `one:` from `oneVia:` | 1 worker | 303 | 306 | 1.01× (1.01–1.02) | 2 090 | 44 | 44 | 44 | 0 | 2 046 | 15 |
+| `one:` from `oneVia:` | 15 workers | 299 | 302 | 1.01× (0.99–1.02) | 2 400 | 86 | 86 | 86 | 0 | 2 314 | 15 |
+| `zero:` from `zeroVia:` | 15 workers | 98 | 99 | 1.01× (1.00–1.01) | 3 026 | 194 | 194 | 186 | 7 | 2 832 | 5 |
+
+A send of a candidate the predictor has suppressed until the epoch moves costs 5 to 15 ns: the
+cache byte's test and nothing else, where a send in a frame whose table is full costs about 90 ns
+(WS-L1.3's notes; the rows P2.1 built). On 15 workers the continuation helps 186 of `zero:`'s 194
+attempts itself and waits for 7: an entry it observes at once is still `Issued` (H.1). Each
+worker's predictor learns on its own, 44 attempts each before the suppression lasts: `one:`'s 86
+attempts on 15 workers are two workers' lessons, `zero:`'s 194 four or five, the continuation
+moving to another worker after a wait.
+
 ## Commands
 
 ```
