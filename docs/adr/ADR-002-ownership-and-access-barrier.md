@@ -740,6 +740,29 @@ reaches the slow path in `Plain`'s mode from inside an attempt finds no authorit
 the fault drops the attempt. The `Plain` loop's numbers with the guarded branch are in ADR-022's
 notes.
 
+## Amendment (ADR-022 J row 4: the grant tree's range index, 2026-10-29)
+
+ADR-022's hand-over 4 (ADR-021's notes of slice P1.2, which located `parks`' growth with the
+family) amends the slow path's grant tree; built by slice WS-A12.2 (ADR-022 "Implementation notes
+of slice A12.2"). **Range grants are kept apart from a region's subtree grants.** A region's list —
+the "small list per region" of the M4 amendment above — holds only the grants with a part that is
+not a range (a subtree, fresh storage, a whole region, a union with such a part); every range part
+of every live grant is in the grant table's **range index** (`mt_authority::grants`, its module
+`range_index`): one tree per identity hash of the target, ordered by first slot, each node naming
+its grant's lease and the part's ordinal and each confirmed against the target the grant holds
+(B.2's identity confirmation: a hash is not unique). The trees are treaps keyed by first slot,
+lease and part, with priorities hashed from the key, each node keeping its subtree's greatest end,
+so that an interval query prunes every subtree that ends before its slots: the live ranges of one
+object may overlap (read-only grants, and a sub-lease inside the lease it is delegated from), so the
+neighbours of the first slot do not suffice. So the slow path for a subdivision with live range
+grants (`RangeChecked`) finds the grants over the slots touched in O(log n) instead of walking every
+range grant of the object and every grant of the region — the walk a family of n members, each
+holding one slot of one Array, paid n times per access —, and so do a refusal's classification
+(`local_exclusion`), a structural operation's lenders and an establishment's compatibility with the
+live grants. The nodes live in one arena whose room the acceptance's step 2 reserves, so the
+acceptance's insertion and a return's removal allocate nothing; the index holds no oop and adds no
+root. The verdicts and the fast path are unchanged.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

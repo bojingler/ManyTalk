@@ -42,7 +42,9 @@ use mt_ledger::{GrantClass, LeaseKind};
 
 use crate::barrier::AccessFault;
 use crate::context::AuthorityContext;
-use crate::grants::{Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, Verdict};
+use crate::grants::{
+    Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, SlotProbe, Verdict,
+};
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, RetiredKind,
     SubdivisionId, SubdivisionKind, TagSpaceExhausted,
@@ -299,15 +301,6 @@ impl AllocationRefusal {
             request,
             reason,
         }
-    }
-}
-
-/// Whether a range part of `coverage` names `object` (confirmed by identity, B.2).
-fn coverage_names(coverage: &Coverage, object: mt_core::Oop) -> bool {
-    match coverage {
-        Coverage::Range { target, len, .. } => *target == object && *len > 0,
-        Coverage::Union(parts) => parts.iter().any(|p| coverage_names(p, object)),
-        _ => false,
     }
 }
 
@@ -578,12 +571,8 @@ impl AuthorityTables {
         let Some(holder) = self.live_fresh_holder(SubdivisionId(tag.0)) else {
             return false;
         };
-        self.holds_fresh(ctx, holder)
-            && !self.grants.ranges_of(hash).iter().any(|&l| {
-                self.grants
-                    .get(l)
-                    .is_some_and(|g| coverage_names(&g.coverage, object))
-            })
+        // The range index answers whether a live grant has a range of the object (ADR-022 J row 4).
+        self.holds_fresh(ctx, holder) && !self.grants.names_object(hash, object)
     }
 
     /// The fresh subdivision of `pid`'s live default allocation lease, if it exists (A9.1).
@@ -1049,7 +1038,8 @@ impl AuthorityTables {
                 LeaseKind::Exclusive => holder != designated,
                 LeaseKind::Allocation => false,
             };
-            for &lease in self.grants.of_region(region) {
+            // A whole-region grant is in the region's list (ADR-022 J row 4).
+            for &lease in self.grants.subtrees_of(region) {
                 if let Some(g) = self.grants.get(lease)
                     && blocks(g.kind, g.holder)
                     && self.covers_whole_region(&g.coverage, region)
@@ -1114,7 +1104,8 @@ impl AuthorityTables {
                 "a transfer unit seals the selected allocation domain (§4.21.2)",
             ));
         }
-        for &lease in self.grants.of_region(region) {
+        // A whole-region grant is in the region's list (ADR-022 J row 4).
+        for &lease in self.grants.subtrees_of(region) {
             if let Some(g) = self.grants.get(lease)
                 && matches!(g.kind, LeaseKind::ReadOnly | LeaseKind::Exclusive)
                 && self.covers_whole_region(&g.coverage, region)
@@ -1163,9 +1154,16 @@ impl AuthorityTables {
                 self.reserve_children(parent, n);
             }
             if let Some(region) = request.region {
-                self.grants.reserve_entries(n, Some(region), request.holder);
+                self.grants.reserve_entries(n, Some(region));
             }
         }
+        // Each holder's list by the leases it takes (ADR-022 J row 4).
+        self.grants.reserve_holders(
+            requests
+                .iter()
+                .filter(|r| r.region.is_some())
+                .map(|r| r.holder.0),
+        );
         Ok(())
     }
 
@@ -1333,17 +1331,20 @@ impl AuthorityTables {
                 return Err(ErrorCategory::InvalidFootprint);
             }
         }
-        for &l in self.grants.ranges_of(hash) {
-            let Some(g) = self.grants.get(l) else {
-                continue;
+        // A live grant over a span's slots of the object, through the range index (ADR-022 J row
+        // 4): a range meets a span when both are of positive length and share a slot.
+        let lent = spans.iter().any(|&(first, len)| {
+            let probe = SlotProbe {
+                target: object,
+                hash,
+                first,
+                len,
+                named: false,
             };
-            let mut lent = false;
-            for_each_range_of(&g.coverage, object, &mut |first, len| {
-                lent |= spans.iter().any(|&span| meet(span, (first, len)));
-            });
-            if lent {
-                return Err(ErrorCategory::BorrowConflict);
-            }
+            self.grants.any_range_over(&probe, |_| true)
+        });
+        if lent {
+            return Err(ErrorCategory::BorrowConflict);
         }
         Ok(region)
     }
@@ -1502,18 +1503,6 @@ impl AuthorityTables {
         self.invalidate(id);
         self.free_footprint(id);
         Ok(())
-    }
-}
-
-/// Calls `f` with `(first, len)` of every range part of `coverage` over `object` (confirmed by
-/// identity, B.2).
-fn for_each_range_of(coverage: &Coverage, object: mt_core::Oop, f: &mut dyn FnMut(u32, u32)) {
-    match coverage {
-        Coverage::Range {
-            target, first, len, ..
-        } if *target == object => f(*first, *len),
-        Coverage::Union(parts) => parts.iter().for_each(|p| for_each_range_of(p, object, f)),
-        _ => {}
     }
 }
 
