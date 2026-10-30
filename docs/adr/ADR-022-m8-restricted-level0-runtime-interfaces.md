@@ -4147,5 +4147,7 @@ under each executor (main's 1753, 1710 and 43 and the slice's one); under `--lev
 passing and 55 skipped under each executor; the stress selection's 164, 156 and 8 under each
 executor and the seeds' 236, 229 and 7, as before the merge; the exit tests in release and the three
 under stress with the counts above; `cargo test --workspace` green; `family_model` at its full
-bound, its 5 tests in 359 s. `scripts/check.sh` on the merged tree was stopped by the slice's guard
-inside its `cargo test` when WS-L1.2 took the measuring lock (14:33); it runs again after Hold B.
+bound, its 5 tests in 359 s. `scripts/check.sh` on the final tree (a607ccc, these notes' last
+sentence apart) passed every gate, 2026-10-30 15:58 to 16:15, its `Conformance-LevelZero` under
+`--level0` 43 tests, 32 passing and 11 skipped under each executor; two earlier runs were stopped
+by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring lock (14:33, 15:57).
