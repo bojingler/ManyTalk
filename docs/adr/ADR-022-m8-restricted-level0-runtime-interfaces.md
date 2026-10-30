@@ -3983,8 +3983,11 @@ about every half second; compute-only callbacks and futures spend none, the stag
 second on 15 workers, 84 531 on one, the soak's 8 475 a pass; the collection interval from the
 sustained probe: two collections in 1 000 000 allocating callbacks, 1.1 s on 15 workers. The bench
 reads the same number on main, 1.3 hours: before the slice it was the lineage's lifetime, now it is
-the longest interval between two collections the budget allows.) The glossary's *tag budget* entry
-and `docs/architecture.md`'s collector paragraph take the same facts.
+the longest interval between two collections the budget allows.) The slice brought WS-H2.1's
+documents to the same facts in a commit of its own: the glossary's *tag budget* and *tag budget's
+horizon* entries and a new one, *tag census*; `docs/architecture.md`'s section 3 (the tables'
+paragraph) and section 4 (the rounds of the shared heap and M4's overview). The statement's known
+limits and `SECURITY.md` stay H2.2's (L.7's table).
 
 **The interface WS-W2.1 builds on** (ADR-023 G.6–G.7). `mt_heap::CollectionHooks` (`census.rs`),
 one registration per heap (`SharedHeap::set_collection_hooks`), asked once per collection in
@@ -4073,18 +4076,23 @@ awaits its window.
     not at all. Every run stayed marked; its timings are data.
 
 **Verification.** On the slice's tree before the merge: `cargo test --workspace` green (82 test
-binaries); the SUnit suite 1663 tests, 1576 passing and 87 skipped under each executor, main
-cfc388f's 1662, 1575 and 87 and the slice's one test; the fault-injection build's 1663, 1620
-passing and 43 skipped under each executor; under `--level0` 1663, 1608 passing and 55 skipped
-under each executor; `MANYTALK_GC_STRESS=7` over `Conformance-Ownership`, `Conformance-Borrowing`,
-`Conformance-Allocation`, the structured suites and `InspectorPrimitivesTest`, 164 tests, 156
-passing and 8 skipped under each executor; the transaction and closed-children selection with the
-runtime's transaction suites over parallel seeds 1..100, 236 tests, 229 passing and 7 skipped; the
-exit tests in release (`tx_stress` 26, `shared_cells` 18, `tx_grants` 20, `tx_families` 8,
-`lease_rows` 1, `level0_rows` 5, `level0_model` 2) and `tx_grants`, `tx_families` and `level0_rows`
-under `MANYTALK_GC_STRESS=7`; `tx_grants`' new legs under stress 1, 3 and 7; two builds of the image
-byte-identical, `verify` green, `manytalk --version` unchanged (runtime layout 9); rustfmt, clippy
-and rustdoc with warnings as errors. On the tree merged with main 5c5bc52: the suite 1754 tests,
-1667 passing and 87 skipped under each executor (main's 1753, 1666 and 87 and the slice's one); the
-rest of the re-verification on the merged tree, `family_model` at its full bound and
-`scripts/check.sh` are in progress.
+runs, the crates' doc-tests among them); the SUnit suite 1663 tests, 1576 passing and 87 skipped
+under each executor, main cfc388f's 1662, 1575 and 87 and the slice's one test; the fault-injection
+build's 1663, 1620 passing and 43 skipped under each executor; under `--level0` 1663, 1608 passing
+and 55 skipped under each executor; `MANYTALK_GC_STRESS=7` over `Conformance-Ownership`,
+`Conformance-Borrowing`, `Conformance-Allocation`, the structured suites and
+`InspectorPrimitivesTest`, 164 tests, 156 passing and 8 skipped under each executor; the transaction
+and closed-children selection with the runtime's transaction suites over parallel seeds 1..100, 236
+tests, 229 passing and 7 skipped; the exit tests in release (`tx_stress` 26, `shared_cells` 18,
+`tx_grants` 20, `tx_families` 8, `lease_rows` 1, `level0_rows` 5, `level0_model` 2) and `tx_grants`,
+`tx_families` and `level0_rows` under `MANYTALK_GC_STRESS=7`; `tx_grants`' new legs under stress 1,
+3 and 7; two builds of the image byte-identical, `verify` green, `manytalk --version` unchanged
+(runtime layout 9); rustfmt, clippy and rustdoc with warnings as errors. On the tree merged with
+main 5c5bc52: the suite 1754 tests, 1667 passing and 87 skipped under each executor (main's 1753,
+1666 and 87 and the slice's one); the fault-injection build's 1754, 1711 passing and 43 skipped
+under each executor (main's 1753, 1710 and 43 and the slice's one); under `--level0` 1754, 1699
+passing and 55 skipped under each executor; the stress selection's 164, 156 and 8 under each
+executor and the seeds' 236, 229 and 7, as before the merge; the exit tests in release and the three
+under stress with the counts above; `cargo test --workspace` green; `family_model` at its full
+bound, its 5 tests in 359 s. `scripts/check.sh` on the merged tree was stopped by the slice's guard
+inside its `cargo test` when WS-L1.2 took the measuring lock (14:33); it runs again after Hold B.
