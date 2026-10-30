@@ -5,7 +5,9 @@ window of 0 and under the default window, and the synthetic tree it renders —,
 method half (ADR-021 D.1, D.4, D.9; slice WS-E8.1) — the refresh logic of the browser on synthetic
 code.changed events, the marker it shows for a compile error, the sources it saves — and its panes
 (slice WS-K9: where the class pane's divider puts the boundary, the assessments of a divider's move
-and of the method editor alone above its tool bar, the text areas' grips in the style sheet) —, and
+and of the method editor alone above its tool bar, the text areas' grips in the style sheet) and its
+method menu (ADR-022 J row 7; slice WS-E9.1: the label of a method in an Implementors or Senders
+list and the list's heading, checked against web/mt-browser.js, and the methods the leg saves) —, and
 the inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirrors (checked against
 web/mt-inspector.js), the doits it evaluates, its assessments of Inspector views and the synthetic
 answers it renders, its indexed elements a page at a time (slice WS-E9.2) —, and the 0.1.x cuts'
@@ -442,6 +444,54 @@ class EditSourcesTest(unittest.TestCase):
         self.assertIn("^ 'checked 7'", source)
         self.assertIn("^ 'changed 7'", bc.edit_method_source("7", "changed"))
         self.assertEqual(bc.broken_method_source("7").split("\n")[1], "\t^ bar baz")
+
+
+class ReferencesMirrorTest(unittest.TestCase):
+    """The method menu's list (ADR-022 J row 7; slice WS-E9.1): one method's label and detail and
+    the list's heading (mt-browser.js's referenceLabel and referencesHeading, mirrored by
+    browser_check.reference_label and references_heading), and the methods the leg saves."""
+
+    def test_a_method_is_labelled_by_its_class_side_and_selector(self):
+        row = {"class": "PackageManager", "side": "instance", "selector": "printOn:", "package": "System", "protocol": "printing"}
+        self.assertEqual(bc.reference_label(row), {"label": "PackageManager >> printOn:", "detail": "System · printing"})
+        self.assertEqual(bc.reference_label(dict(row, side="class", selector="new"))["label"], "PackageManager class >> new")
+
+    def test_a_method_that_went_has_no_detail_to_navigate_by(self):
+        row = {"class": "Gone", "side": "instance", "selector": "foo", "package": None, "protocol": None}
+        self.assertEqual(bc.reference_label(row), {"label": "Gone >> foo", "detail": ""})
+        self.assertEqual(bc.reference_label(dict(row, package="P"))["detail"], "P")
+
+    def test_the_heading_says_what_and_how_many(self):
+        self.assertEqual(bc.references_heading("code.implementors", {"selector": "foo", "total": 1}, 1),
+                         "Implementors of #foo  ·  1 method")
+        self.assertEqual(bc.references_heading("code.senders", {"selector": "foo:", "total": 2}, 2),
+                         "Senders of #foo:  ·  2 methods")
+        self.assertEqual(bc.references_heading("code.senders", {"selector": "foo", "total": 0}, 0),
+                         "Senders of #foo  ·  0 methods")
+        self.assertEqual(bc.references_heading("code.implementors", {"selector": "printOn:", "total": 131}, 100),
+                         "Implementors of #printOn:  ·  100 of 131 methods")
+        self.assertEqual(bc.references_heading("code.implementors", {"selector": "x"}, 3), "Implementors of #x  ·  3 methods")
+
+    def test_the_mirror_follows_the_page(self):
+        for line in ("export function referenceLabel(row) {",
+                     "label: `${row.class}${side} >> ${row.selector}`,",
+                     "export function referencesHeading(operation, answer, shown) {",
+                     "const what = operation === 'code.senders' ? 'Senders' : 'Implementors';",
+                     "const count = shown >= total ? `${total} method${total === 1 ? '' : 's'}` : `${shown} of ${total} methods`;",
+                     f"const REFERENCES_PAGE = {bc.REFERENCES_PAGE};",
+                     "const REFERENCE_ENTRIES = [['Implementors', 'code.implementors'], ['Senders', 'code.senders']];",
+                     f"this.#button('{bc.METHOD_MENU}',",
+                     "menu.setAttribute('role', 'menu');",
+                     "item.setAttribute('role', 'menuitem');",
+                     "this.#tools.methodMenu.setAttribute('aria-haspopup', 'menu');"):
+            self.assertIn(line, BROWSER_JS)
+        self.assertEqual(bc.REFERENCE_ENTRIES, ["Implementors", "Senders"])
+
+    def test_the_leg_saves_a_sender_from_a_block_and_a_second_implementor(self):
+        caller = bc.edit_caller_source("7")
+        self.assertTrue(caller.startswith("browserCaller7\n\t"))
+        self.assertIn("collect: [ :each | self browserCheck7 ]", caller)
+        self.assertEqual(bc.edit_class_side_source("7").split("\n")[0], "browserCheck7")
 
 
 STYLE_CSS = (Path(__file__).resolve().parents[2] / "web" / "style.css").read_text(encoding="utf-8")

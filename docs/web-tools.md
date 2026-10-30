@@ -139,7 +139,7 @@ server's sessions are unknown to the new one.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -225,6 +225,24 @@ methods browsable, nothing editable. Class and package changes reach every subsc
 package's classes, the shown class's protocols — and reloads the shown class unless its pane holds
 unsaved text, which is then marked "changed elsewhere" and kept; this tab's own changes refresh what
 they changed themselves.
+
+Since slice WS-E9.1 (ADR-022 J row 7) a method has a **menu**: **Method ▾** in the selectors' tool
+bar — or a selector's context menu, the right button on it, Shift+F10 or the context-menu key on the
+list — offers **Implementors** and **Senders** of the selected method's selector, for a retired
+version's method and a derived one too (the menu reads, it changes nothing). The menu is the
+WAI-ARIA menu button: Enter, Space or Down on the button opens it with the focus on its first entry,
+Up and Down move, Enter chooses, Escape closes it and gives the focus back, a click elsewhere closes
+it. An entry opens a **list above the source pane**: its heading names what it lists and how many
+(*Implementors of #printOn: · 131 methods*), each line a method — `Class >> selector` or
+`Class class >> selector`, its package and protocol beside it —, a note over the list for a selector
+the compiler inlines or sends by `sendSpecial`, whose sends no literal names, **More** while methods
+are not listed yet (100 at a time) and **Close**. Choosing a method in it, by a click or with Up,
+Down, Home, End and Enter as in the other lists, browses it: its package, class, side, protocol and
+selector are selected in the four lists and its source is shown, while the list stays open with the
+method marked. The list is asked for again after every method or class change, this tab's or
+another's, so that it stays the image's answer; Implementors lists the classes bound to their names
+that define the selector themselves (a retired version implements nothing), Senders the methods
+whose literal frame or one of their blocks' holds it.
 
 The class pane's header and comment share its height through a **divider** (slice WS-K9): the
 *Comment* row between them is a separator, the WAI-ARIA window splitter, which the pointer drags —
@@ -1131,6 +1149,48 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 16, "op": "code.export", "args": { "name": "Fraction" } }
 { "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
 ```
+
+The method menu's two lists (since slice WS-E9.1; ADR-022 J row 7):
+
+```json
+{ "id": 19, "op": "code.implementors", "args": { "selector": "printOn:", "limit": 2 } }
+{ "id": 19, "result": { "selector": "printOn:", "kind": "ordinary", "note": null, "total": 131, "from": 1, "limit": 2,
+                        "methods": [ { "class": "ActorControl", "side": "instance", "selector": "printOn:",
+                                       "package": "Kernel-Actors", "protocol": "printing" },
+                                     { "class": "ActorFailureReport", "side": "instance", "selector": "printOn:",
+                                       "package": "Kernel-Actors", "protocol": "printing" } ] } }
+
+{ "id": 20, "op": "code.senders", "args": { "selector": "ifTrue:", "from": 1 } }
+{ "id": 20, "result": { "selector": "ifTrue:", "kind": "inlined",
+                        "note": "the compiler inlines #ifTrue: where its receiver or argument is a literal block: …",
+                        "total": 3, "from": 1, "limit": 100, "methods": [ … ] } }
+```
+
+Shapes: `code.implementors { selector, from?, limit? }` answers the classes bound to their names
+whose instance side or class side defines the selector in its own method dictionary, sorted by class
+name, the instance side first — `PackageManager implementorsOf:`, answered from the manager's
+**selector index**, exact when it answers (the index is maintained by the manager at every change it
+applies and built again by a walk after any other code modification; `PackageManager`'s class
+comment) —; a retired class implements nothing, its name finding another class or none.
+`code.senders { selector, from?, limit? }` answers the methods whose literal frame, or the literal
+frame of one of their blocks, holds the selector — a selector they send, or the Symbol they push
+(`perform: #foo`), which a frame does not tell apart; a Symbol inside a literal Array is data and is
+not looked into —, sorted by class name, side and selector (`PackageManager sendersOf:`, every
+method of the index read in the manager's turn). Both answer `{ selector, kind, note, total, from,
+limit, methods: [{ class, side, selector, package, protocol }] }`: `kind` is `special` for the
+fourteen selectors the instruction `sendSpecial` sends (`+ - * / // \\ < > <= >= = ~= == ~~`,
+ADR-005: no literal names them, so their senders are not found by literals), `inlined` for those
+the compiler compiles inline where a literal block is their receiver or argument (`ifTrue:` and its
+kin, `and:`, `or:`, the `while` loops, `repeat`, `to:do:`, a literal block's `value` family and
+`valueWithArguments:`; `ToolSession class >> inlinedSelectors`), `ordinary` otherwise, with `note`
+the sentence the browser shows over the list for the first two and `null` for the third; `total` is
+how many methods there are and `methods` at most `limit` of them (100 when absent, 1 to 1000) from
+the 1-based position `from` on (1 when absent; none past the last) — each the browser's address of
+the method: its class, side and selector, the package the browser lists the class under and the
+protocol of the method (`as yet unclassified` for none), read through the logical reflection the
+other `code.*` operations read (§28.1), `null` for a method that went since the manager answered.
+`badRequest` for a missing or empty selector or a mistyped `from` or `limit`; `refused { reason,
+properties }` when the manager cannot be asked (inside a transaction, `TransactionEffectError`).
 
 Under `manytalk serve --sources-dir <dir>` (slice WS-E8.4), the second reply a write the host
 refused:
@@ -2074,9 +2134,17 @@ and re-read through `code.source` with its epoch — the editor without a grip, 
 a window 150 pixels taller and back, the edit bar as high as before, right under it and as far from
 the window's bottom, and every text area's grip as the style sheet means it, the package pane's
 comment the only one with a grip —, the second tab's protocols and selectors gaining it, a change
-saved from the second tab reloaded and marked "changed elsewhere" in the first, Remove method…
-taking it from both tabs; the second tab opens `ClassSideFormsFixture class >>
-initializeDeclaredBindings`, shown derived and read-only; an instance of the class kept by the
+saved from the second tab reloaded and marked "changed elsewhere" in the first; the method menu
+(since slice WS-E9.1, `edit.references`): a method sending the saved method's selector from a block
+and a class-side method of it saved, a click on **Method ▾** showing the menu with its two entries
+and the focus on the first, Implementors listing the instance side and the class side and a click on
+the class side's line browsing it, Down on the button, Down and Enter choosing Senders, which lists
+the sending method found through its block's literals, Enter in the list browsing it, then a right
+click on `PackageManager >> printOn:` opening the menu as the selector's context menu, Implementors
+answering a page of 100 with More, More the rest, a line of another package browsed there
+(`build/edit-references.png`) and Close; Remove method… taking the saved method from both tabs; the
+second tab opens `ClassSideFormsFixture class >> initializeDeclaredBindings`, shown derived and
+read-only, the method menu offered for it too; an instance of the class kept by the
 workspace's Inspect it; the class pane shown again with the divider's split kept (`edit.panes`
 summarises the panes); the class pane's header gains the field `y` and Save classifies it —
 descriptor-changing (`fields`), never applied, Create new version offered

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
+use mt_interp::PrimitiveRegistry;
 
 use crate::fixpoint::FixpointArgs;
 use crate::run::RunArgs;
@@ -872,10 +873,12 @@ fn read_image(path: &Path) -> Result<Vec<u8>, ExitCode> {
     })
 }
 
-/// Whether this binary implements the primitive `name` (it is in the registry and not the
-/// always-failing placeholder).
-pub fn primitive_is_implemented(name: &str) -> bool {
-    primitive_registry().is_implemented(name)
+/// Whether `registry` — this binary's, [`primitive_registry`] — implements the primitive `name`
+/// (it is in the registry and not the always-failing placeholder). The caller builds the registry
+/// once for all its names (ADR-022 J row 7, slice WS-E9.1), where `inspect` built one — the
+/// three tables indexed by name — for every name it printed.
+pub fn primitive_is_implemented(registry: &PrimitiveRegistry, name: &str) -> bool {
+    registry.is_implemented(name)
 }
 
 fn inspect(image: &Path) -> ExitCode {
@@ -890,10 +893,11 @@ fn inspect(image: &Path) -> ExitCode {
         Ok(report) => {
             outln!("{}:", image.display());
             out!("{report}");
+            let registry = primitive_registry();
             let (implemented, missing): (Vec<&String>, Vec<&String>) = report
                 .primitive_names
                 .iter()
-                .partition(|name| primitive_is_implemented(name));
+                .partition(|name| primitive_is_implemented(&registry, name));
             outln!(
                 "primitives:       {} used by the image, {} implemented by this binary",
                 report.primitive_names.len(),
@@ -1606,8 +1610,9 @@ mod tests {
 
     #[test]
     fn primitive_implementation_is_looked_up_in_the_table() {
-        assert!(primitive_is_implemented("identityEqual"));
-        assert!(!primitive_is_implemented("noSuchPrimitive"));
+        let registry = primitive_registry();
+        assert!(primitive_is_implemented(&registry, "identityEqual"));
+        assert!(!primitive_is_implemented(&registry, "noSuchPrimitive"));
         assert!(primitive_effects().contains_key("identityEqual"));
     }
 }

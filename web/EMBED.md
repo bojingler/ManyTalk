@@ -31,10 +31,11 @@ string literal is a UTF-8 value, so `utf8Encoded` reproduces the file bytes exac
 be valid UTF-8; line endings are kept as they are). A file of more than 8192 bytes is cut after
 line ends into literals of at most 8192 bytes each (`PIECE_BYTES`; a longer line stays whole),
 and its method is `^ (self join: { '<piece>'. '<piece>' }) utf8Encoded`, `join:` concatenating
-them (slice WS-E9.0): the image's parser takes time quadratic in the length of a literal that
-holds a non-ASCII character, because a non-ASCII `String` indexes its characters in linear time,
-and with each file in one literal the parse of `WebAssets` took `CorpusParseTest`'s last class
-group past the parallel executor's 10 s per test. `WebAssets class >> at:` maps a request path
+them. The cut came with slice WS-E9.0, when the in-image parser still took longer than linear time
+over a long literal holding a non-ASCII character; since slice WS-B8.2 the in-image compiler reads
+a literal in time linear in its length (ADR-022's notes of slice B8.2: `WebAssets` parses in about
+0.25 s), and the cut stays — it costs nothing, and the served bytes are the file's either way.
+`WebAssets class >> at:` maps a request path
 to the method, `contentTypeFor:` to the media type, `fileNameFor:` to the file under `web/`
 (for `--assets-dir`, below) and `paths` lists every path served; a path outside the table is a
 404, so there is no path traversal. Adding an asset means adding a row to `ROUTES` in

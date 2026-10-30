@@ -137,6 +137,16 @@ from 0.1.0 on.
   weakly ([corpus/README.md](corpus/README.md)); `docs/compatibility-plan.md` gains rows 37 to 41
   (weak collections, finalization, dependents, weak subscriptions, the symbol table), the glossary
   *weak reference* and *ephemeron*, and ADR-010 the weak tier of the Iterable contract.
+- Implementors and senders in the browser (slice WS-E9.1, ADR-022 J row 7): a method's menu —
+  **Method ▾** in the selectors' tool bar, or a selector's context menu — offers **Implementors**
+  and **Senders** of its selector, which open a list above the source pane that browses each of its
+  methods and stays open, a page of 100 at a time with **More**. Two new tool operations answer
+  them, `code.implementors` (the classes bound to their names that define the selector) and
+  `code.senders` (the methods whose literal frame, or one of their blocks', holds it), each paged
+  and naming a selector the compiler inlines or sends by `sendSpecial`, whose sends no literal
+  shows; `PackageManager implementorsOf:` and `sendersOf:` answer them from a selector index the
+  manager builds at the first query of a session and maintains at every change it applies, built
+  again after any other code modification, so that every answer is exact.
 - Slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43): the web tools' cuts to 0.1.x and
   the Workers column. The Processes view's table counts, for each process, the workers active for
   it — the one running it, those running its speculative attempts and those running the members
@@ -182,6 +192,10 @@ from 0.1.0 on.
 - The owner's 8× target for G.5's 10 µs bodies inside one transaction is closed for 0.2 (roadmap
   decision D46, 2026-10-30): the row's check stays at least 5× in the cold shape on the release
   machine, and the establishment's shared structures, which bound the row, are work for after M8.
+- `manytalk inspect <image>` takes about 0.3 s in a debug build where it took 12 s, its output
+  unchanged (slice WS-E9.1, ADR-022 J row 7): the primitive names the image uses are read with
+  each method dictionary once, where every selector was looked up again through the symbol table,
+  and the binary's primitive registry is built once rather than once a name.
 
 ### Fixed
 
