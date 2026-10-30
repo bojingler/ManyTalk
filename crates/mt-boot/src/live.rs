@@ -1795,7 +1795,8 @@ pub fn define_class(
     // ---- Allocation. ----
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
     let lower = |e: HeapBuildError| LiveError::Lower(e.into());
-    let named_slots = if format == Format::Pointers {
+    // An ephemeron's named slots are its key and its value part (ADR-023 A.6, D.1; slice WS-W2.2).
+    let named_slots = if matches!(format, Format::Pointers | Format::Ephemeron) {
         layout.len()
     } else {
         0

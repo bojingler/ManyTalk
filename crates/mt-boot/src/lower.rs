@@ -1532,7 +1532,8 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             let instance = self.b.allocate(
                 h.index,
                 format,
-                if format == Format::Pointers {
+                // An ephemeron's named slots too (ADR-023 A.6, D.1; slice WS-W2.2).
+                if matches!(format, Format::Pointers | Format::Ephemeron) {
                     class.layout.instance.len()
                 } else {
                     0
