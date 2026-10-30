@@ -129,6 +129,12 @@ from 0.1.0 on.
   against 57.3). Each holder's list of grants is reserved by the grants it takes and leaves with
   its last one, where M4 reserved a plan's length for every holder and kept every list. Verdicts
   are unchanged.
+- The levers 0.1.0's known limits left to M8 for G.5's 10 µs bodies inside one transaction — the
+  operation's supply of drivers, the members' wait for their turn, lock-free claims — were built
+  and measured by slice WS-A12.1 and none is kept: none moves the row beyond its spread (5.74× on
+  15 workers against the owner's 8×), and the forms that start every position as it becomes ready
+  make the family's serial establishment dearer. The runtime is unchanged and the row's check stays
+  at least 5× (D40).
 
 ## [0.1.0] - 2026-10-28
 
