@@ -46,6 +46,7 @@ be the superclass of both an identity collection and a value sequence.
    | value sequence | pure | always |
    | owned collection | immutable read of the receiver | while the receiver is not mutated |
    | stream | mutates the receiver's own position | no |
+   | weak collection (`WeakArray`, `WeakIdentitySet`, `WeakIdentityKeyDictionary`; ADR-023 A.5, since slice WS-W1.1) | immutable read of the receiver, in this record's sense: it reads the receiver without changing it (in §30.1's categories a managed read, ADR-023 A.4 item 6) | for the entries something else holds; an entry nothing else holds may be gone at the next enumeration |
 
    A client that needs repetition asks for a collection (`isCollection`) or materialises one
    (`asArray`, `upToEnd`).
@@ -144,3 +145,22 @@ storage), repeatable for the entries something else holds, while an entry nothin
 be gone at the next enumeration. Its `size` and `isEmpty` count the live entries when they are
 asked, and its derived collections (`collect:`, `select:`, `keys`, `asArray`) are strong snapshots
 of the species (ADR-023 A.4, A.5).
+
+## Amendment (ADR-023 A.5, slice WS-W1.1, 2026-10-30): the weak tier built
+
+Slice WS-W1.1 added the note's row to Decision 2's table: the weak collections — `WeakArray`,
+`WeakIdentitySet`, `WeakIdentityKeyDictionary`, in `Kernel-Collections` — are collections
+(`isCollection` true) whose `do:` reads the receiver without changing it, as an owned collection's
+does, but whose enumeration is repeatable only for the entries something else holds: an entry
+nothing else holds may vanish at any collection, so it may be gone at the next enumeration
+(ADR-023 A.4 item 2; in 0.2's first step every entry is still held strongly, the collector's weak
+policy following with slice WS-W2.1). `size` and `isEmpty` count the live entries when they are
+asked, by a pass over the slots, and the derived collections are strong snapshots of the species —
+`Array`, `IdentitySet`, `IdentityDictionary` —, `asArray` gathered in one enumeration so that an
+entry vanishing between a count and a copy leaves no hole. `IterableContractTest` runs against
+them as three fixtures of the second tier (`fixtureKind` `#collection`): `WeakArrayIterableTest`,
+`WeakIdentitySetIterableTest` and `WeakIdentityKeyDictionaryIterableTest`, whose elements — the
+dictionary's keys — are identity objects the fixture holds (`WeakElementFixture`, made in
+`setUp`), since a weak position refuses values (the owner's decision D47), so that the contract
+holds whatever a collection would clear. `Ephemeron`, a pair rather than a collection, is no
+`Iterable`.

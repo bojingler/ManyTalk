@@ -1917,6 +1917,24 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-B8.2 (2026-10-30) makes the in-image compiler's literals cost time linear in their length
+whatever their characters: a string's and a symbol's value is decoded once from the scanner's UTF-8
+bytes and a literal frame's sharing key written into a `StringBuilder`, where unquoting the decoded
+text and concatenating with `,` indexed a non-ASCII `String`, quadratic in its length. The values
+are unchanged and the fixpoint finds 0 differences; `WebAssets` parses in 0.25 s where it took
+1.8 s, and `CorpusParseTest`'s last group in 0.6 s where it took 2.2 s (ADR-022 "Implementation
+notes of slice B8.2").
+
+Slice WS-W1.1 (2026-10-30) built weak references' corpus concept, W1: `WeakArray`,
+`WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary` in `Kernel-Collections`, their
+contract final in their class comments while every entry is still held strongly, identity only,
+values refused at the store (D47), the derived collections strong snapshots, open addressing with
+a sealed empty marker and tombstones; every reader — the Tonel reader, the boot planner,
+`ClassDefinitionReader` and the run-time definition — refuses `#weak` and `#ephemeron` until
+WS-W2.1 and WS-W2.2 and a subclass of `WeakArray` or `Ephemeron` in M8; 88 tests, simulated clears
+through every probe path among them, none asserting that an unheld entry survives; layout 9 kept
+(ADR-023 "Implementation notes of slice W1.1").
+
 Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
 every object it keeps in a census over the issued range, and inside its round the authority tables
 free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
