@@ -1535,12 +1535,13 @@ PackageManager >> buildIndex [
 	exact at that epoch when it did not move meanwhile; otherwise the walk is repeated, at most
 	walkAttempts times, and the last leaves the index without an epoch, to be built again by the next
 	query."
+	| absent |
+	absent := [ nil ].
 	1 to: self class walkAttempts do: [ :attempt |
-		| before absent |
+		| before |
 		before := RuntimeDiagnostics codeModificationEpoch.
 		instanceImplementors := IdentityDictionary new.
 		classImplementors := IdentityDictionary new.
-		absent := [ nil ].
 		Smalltalk keys do: [ :key |
 			| value |
 			value := Smalltalk at: key ifAbsent: absent.
