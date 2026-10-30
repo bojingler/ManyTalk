@@ -348,6 +348,15 @@ request first, the owner's store and compare-and-swap and the helper's compare-a
 look form a Dekker pair, all four sequentially consistent, and one of the two drops the attempt;
 `Interpreter::level0_abandon` is built so.
 
+*Measured in slice WS-A12.1 (2026-10-30; ADR-022 "Implementation notes of slice A12.1"):* §2's
+table gains no row. J row 1's lock-free claims were built as a claim word of each transactional
+collection — the next position to claim and the window's end on a cache line of their own, a claim
+a compare-and-swap of the first below the second and then of the position's state from `Ready` to
+`Running`, which a cancellation's own compare-and-swap to `Cancelled` either precedes or follows,
+the window's end raised after the states it makes ready — and would have been a hand-over of its
+own; it moved D38's row by less than the runs' spread and is not kept, so a position is claimed
+under the scope slab's lock, the ledger's, as before.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

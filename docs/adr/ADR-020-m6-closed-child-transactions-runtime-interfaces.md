@@ -4716,3 +4716,21 @@ established outcome; K.4's driver supply as amended by slice A12.1; the vocabula
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* nothing changed here;
 every name M8.0 adds says `level0` (`--level0`, `World::level0`, `Level0Table`,
 `WaitReason::Level0`, the checkpoints `#level0…`), and `--speculation-window` keeps its name.
+
+*Measured in slice WS-A12.1 (2026-10-30; ADR-022 "Implementation notes of slice A12.1"):* nothing
+above is amended: K.4's driver supply and D.1's members' wait stay as slice A11.2 built them. The
+slice built D38's three levers — drivers waiting on their operation for its next ready position
+with the supply an establishment requests raised to the admission's, a member parked for its
+establishment settled by its establisher without running again (after the acceptor's tenure, or
+in the owner's step), and claims by a compare-and-swap of a claim word — and none moved G.5's 10 µs
+bodies inside one transaction on 15 workers beyond the runs' spread (5.74× on main e5922af, its
+check at least 5×, D40). The forms that start every position as it becomes ready made the row
+slower, to 3.65×: a member's start and the acceptor's establishments then contend on the family's
+shared structures — the chunk table's lock, which a member's hand-in, its allocations and the
+acceptor's relabel all take, the slot stripes, the scope record, the wakes of the members that run
+ahead and park —, the acceptor's work rising from 0.41 to 1.45 µs a position and a member's
+materialisation from 0.33 to 1.62; on K.4's supply a position waits about 11 µs for a busy driver,
+and that lag keeps the starts and the establishments apart. The members settled by their
+establisher cost the row 13 % on 15 workers, where the serial establishment binds, and gained
+4.6 % on 8, where the workers do. The model was not extended: no step's protocol changed, only
+which worker runs a parked member's settlement, which the model abstracts.
