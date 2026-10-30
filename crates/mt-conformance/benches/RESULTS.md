@@ -4348,6 +4348,52 @@ hold AB, 04:07, 4.2 / 4.7 %), µs: rollback 0.12 with 1 undo entry, 0.38 with 10
 written; re-entry 0.79–0.92, 64 backoff yields. The first session's three marked runs read the
 same.
 
+**`tm_costs`, in-process over M8.0's crates** (e773b04's bench; hold AB, 04:09, every section
+quiet: `ordinary` 3.8 / 3.9, `transactional` 4.5 / 3.8, `readers` 4.4 / 4.3, `false-sharing` 4.7 /
+4.8, `fixtures` 3.7 / 3.9 %; its two earlier runs, each marked at one section, left out), the
+release tree's bench beside it with `--only ordinary,transactional` (04:11, 3.2 / 4.0 and 4.5 / 4.0
+%), ns, the release tree's in parentheses: an ordinary read / write of a `var` binding 4.91 / 7.38
+(4.95 / 6.76), of a `SharedStorage` cell 15.92 / 19.30 (15.90 / 19.71), of a region-0 slot 5.52 /
+7.75 (5.66 / 7.36); an attempt's begin and read-only commit 4.25 / 4.31 / 4.36 for a cell / binding
+/ stripe (4.18 / 4.28 / 4.27); a read with its read-set entry, 8 an attempt, 21.14 / 13.44 / 12.38
+(23.03 / 13.43 / 12.08); a redo write 11.55 / 6.41 / 7.28 (12.10 / 6.15 / 7.43); a commit of one
+written location 16.10 / 12.74 / 13.08 (16.70 / 12.80 / 13.06), each further one 14.11 / 10.32 /
+9.61 (13.77 / 10.47 / 9.06). Readers at 1 / 4 / 16 threads: `var` bindings 5.65 / 6.84 / 24.09 ns,
+`SharedStorage` cells 16.60 / 16.79 / 30.94, stripes 6.18 / 6.33 / 12.24. Writers: 15 of
+consecutive `var` bindings 105.7 ns a write (each on lines of its own 9.2), of one class's
+neighbouring class-side slots 1 549.8 (of separate objects 10.1); the image's fixtures at 3 writers
+46.6 (bindings) and 108.7 (class-side slots).
+
+**`commit_clock`** (the TM alone, M8.0's crates, e773b04's bench; hold AB, 04:11–04:17, three
+runs): ages in blocks over cells quiet in the first and the third run (4.4 / 3.1, 4.6 / 3.3 %), over
+region-0 slots in the third (4.2 / 4.4 %); one shared id per attempt marked in every run (5.3 %
+closing; 9.7 / 19.2; 5.1 % opening), left for the next hold. Cells, the third run (the first's in
+parentheses): disjoint at 15 workers 13.23 (13.32) M commits/s with the tick, 29.85 (31.86) without,
+×2.26 (×2.39; the rule asks at least 2.00); the 1 024-location mix at 15 workers 0.345 (0.356)
+aborts and extensions per commit with the tick, 0.523 (0.534) without, +51 % (+50 %; the rule
+allows 20 %): **D.8's rule keeps the tick**; one worker 2.96 / 2.97 M/s; the best rate with the tick
+14.95 (15.32) M/s. Region-0 slots: disjoint at 15 workers 12.96 / 33.52 M/s, on one 4.86 / 4.82;
+the 1 024-location mix at 15 workers 0.316 / 0.492. The wasted work per commit on 1 024 cells at 15
+workers 1.65 reads and 0.78 writes with the tick, on 64 cells 24.5 and 9.7.
+
+**`family_costs --runs 5`** (M8.0's `manytalk` over its image, e773b04's bench; hold AB): `--only
+conflict` (04:16, 4.7 / 3.3 %): 50 000 bodies of 10 µs each incrementing one counter, the inline
+loop 473–484 ms; window 0 at 0.83, 0.82, 0.83, 0.82 and 0.84× on 1, 2, 4, 8 and 15 workers, window
+16 at 0.82, 0.66, 0.56, 0.50 and 0.48×; an invocation on one worker 1.92 µs (window 0), 2.12 (window
+16). `--only recovery` (04:17, 4.4 / 4.5 %): members of 0 and 16 redo entries never re-execute; 256
+redo entries under window 16 re-execute 19 999 of 20 000 members, **86.36 µs a re-execution** beyond
+window 0; a doom costs −5 to 19 ms beyond the work it discards. `--only acceptor,witness,heap`
+(04:19, the second run: 3.5 / 4.3, 3.6 / 3.1, 3.3 / 3.8 %; the first marked at two sections, 7.4 %
+closing), ns: an establishment 10.6 empty, 20.1 / 181.0 / 1 626.2 with 1 / 16 / 256 reads, 67.6 /
+888.6 with 16 / 256 redo entries, 24.6 / 631.1 with 16 / 256 undo entries, 29.1 / 266.3 with 16 /
+256 verdict entries; a candidate's 16 / 256 reads with their datums 347.5 / 3 036.5; R_est's
+deduplication 163.4 / 116.0 / 111.6 at 1 / 16 / 2 000 members an input; the fold of 16 / 256 / 4 096
+members 2.00 / 24.54 / 251.00 µs; a family extension 9.2 / 222.7 / 201.6 / 3 195.1 / 25 985.4 over
+0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads; the witness's verdict entry recorded /
+dropped 5.38 / 4.21, a datum 3.37 / 2.24, D.2's item 3 / item 2 0.57 / 2.75 an entry; a relabel
+after 1 000 / 10 000 / 100 000 members 42.8 / 39.8 / 30.7 in order, 41.4 / 37.4 / 37.5 interleaved;
+a discard 24.4; a member's first chunk 26 of 32 words used.
+
 ## ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on 9e0b819)
 
 *In progress (slice WS-P2.1): the `idle` row measured; the section is completed by the pass.*
