@@ -105,26 +105,30 @@ ClassDefinitionReaderTest >> testReadsAnIdentityClassWithVariablesAndShape [
 	self assert: definition extra equals: (Array with: #package -> 'Kernel-Objects').
 	self assert: (definition extraAt: #package) equals: 'Kernel-Objects'.
 	self assert: (definition extraAt: #missing) isNil.
-	"#weak is read since slice WS-W2.1 and #ephemeron refused until WS-W2.2 (ADR-023 A.6):
-	testTheWeakShapeIsReadAndTheEphemeronShapeAndTheSubclassesRefused."
-	#( #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(weak weak) #(immediate immediate) #(compiledMethod compiledMethod) #(normal normal) #(variable variable) ) do: [ :pair |
+	"#weak is read since slice WS-W2.1 and #ephemeron since WS-W2.2 (ADR-023 A.6):
+	testTheWeakShapesAreReadAndTheSubclassesOfTheWeakClassesRefused."
+	#( #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(weak weak) #(ephemeron ephemeron) #(immediate immediate) #(compiledMethod compiledMethod) #(normal normal) #(variable variable) ) do: [ :pair |
 		self assert: (self read: 'Class { #name : #A, #superclass : nil, #type : #' , (pair at: 1) asString , ' }') type equals: (pair at: 2) ]
 ]
 
 { #category : #tests }
-ClassDefinitionReaderTest >> testTheWeakShapeIsReadAndTheEphemeronShapeAndTheSubclassesRefused [
+ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakClassesRefused [
 	"ADR-023 A.6, as tonel.rs's
-	the_weak_shape_is_read_and_the_ephemeron_shape_and_the_subclasses_refused: #weak read since
+	the_weak_shapes_are_read_and_the_subclasses_of_the_weak_classes_refused: #weak read since
 	slice WS-W2.1 for an identity class without instance variables — refused with them, with
-	weakInstanceVariablesMessage's text, and for a value class —; #ephemeron refused until
-	WS-W2.2, for an identity class with A.6's text and for a value class with the older one; a
-	subclass of WeakArray or Ephemeron, whatever its shape, with the text every reader gives; each
-	error the header's. The two classes themselves and subclasses of the shells read."
-	| weak named |
+	weakInstanceVariablesMessage's text, and for a value class —; #ephemeron read since WS-W2.2
+	for an identity class, its instance variables the key and the value part, and refused for a
+	value class with the older text; a subclass of WeakArray or Ephemeron, whatever its shape,
+	with the text every reader gives; each error the header's. The two classes themselves and
+	subclasses of the shells read."
+	| weak ephemeron named |
 	weak := self read: 'Class { #name : #A, #superclass : #ArrayedCollection, #type : #weak }'.
 	self assert: weak kind equals: #identity.
 	self assert: weak type equals: #weak.
-	self assert: (ClassDefinitionReader unhandledShapeMessageFor: #weak) isNil.
+	ephemeron := self read: 'Class { #name : #E, #superclass : #IdentityObject, #type : #ephemeron, #instVars : [ ''key'', ''value'' ] }'.
+	self assert: ephemeron kind equals: #identity.
+	self assert: ephemeron type equals: #ephemeron.
+	self assert: ephemeron instanceVariables equals: #(#key #value).
 	named := self errorOf: 'Class { #name : #A, #superclass : #IdentityObject, #type : #weak, #instVars : [ ''strong'' ] }'.
 	self assert: named problem equals: ClassDefinitionReader weakInstanceVariablesMessage.
 	self assert: (Array with: named line with: named column) equals: #(1 7).
@@ -132,19 +136,8 @@ ClassDefinitionReaderTest >> testTheWeakShapeIsReadAndTheEphemeronShapeAndTheSub
 		equals: '#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'.
 	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #weak }'
 		mentions: 'a value class cannot have the #type weak'.
-	#( #(ephemeron 'WS-W2.2') ) do: [ :pair |
-		| error |
-		error := self errorOf: 'Class { #name : #A, #superclass : #IdentityObject, #type : #' , (pair at: 1) asString , ' }'.
-		self assert: (error problem beginsWith: '#type #' , (pair at: 1) asString , ' is refused until slice ' , (pair at: 2)) description: error problem.
-		self assert: (error problem includesSubstring: '(ADR-023 A.6)').
-		self assert: (Array with: error line with: error column) equals: #(1 7).
-		self assert: error problem equals: (ClassDefinitionReader unhandledShapeMessageFor: (pair at: 1)).
-		self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #' , (pair at: 1) asString , ' }'
-			mentions: 'a value class cannot have the #type ' , (pair at: 1) asString ].
-	self assert: (ClassDefinitionReader unhandledShapeMessageFor: #ephemeron)
-		equals: '#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary'.
-	#(#normal #variable #variableByte #variableWord #weak #immediate #compiledMethod) do: [ :each |
-		self assert: (ClassDefinitionReader unhandledShapeMessageFor: each) isNil ].
+	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #ephemeron }'
+		mentions: 'a value class cannot have the #type ephemeron'.
 	#(#WeakArray #Ephemeron) do: [ :superclass |
 		#('' ', #type : #variable' ', #instVars : [ ''extra'' ]') do: [ :rest |
 			| error |
