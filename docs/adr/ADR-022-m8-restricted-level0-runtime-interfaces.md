@@ -4795,11 +4795,21 @@ What landed, with the exact names:
    says `transaction`), and `byState` counts the transactions alone, so that a transaction's
    `running` and an attempt's are never tallied together; `total` stays every record, which
    `limit` cuts.
-9. **The Level 0 leg waits for WS-L1.2's records** (the brief's order): ⟨filled at the merge⟩.
+9. **The attempts leg runs under `--level0`.** `attempts.level0` needs restricted Level 0, so
+   `tools/browser_legs.py` starts `--attempts`' server with `--level0` (`SERVER_OPTIONS`) and every
+   step of the leg runs under the flag — the held transaction, the access cycle and the families
+   pass there as without it, as they did on main c50e1e6 before L1.2's merge, where the Level 0
+   step alone failed (no hold yet) —; against a server without the flag the step is skipped with
+   its reason and `attempts.complete` is false. The hold is L1.2's (F.4: `#level0Completed` bound
+   to the owner's name), built after L1.2 was on main as the brief ordered; the leg forgets no
+   prediction — a fresh server's predictor has seen nothing of `Level0Fixture class >> sumTo:`,
+   and moving the code epoch would install a method into the served image.
 
 **For the slices beside it.** WS-D8.2: the release gate's step 4 may add `--cancel` and `--workers`
 (D37's cut is shipped; `test_release_gate.py`'s check that no code line names `--cancel` goes with
-it), `browser_legs.py` starting `--workers`' server with `--parallel` (`SERVER_OPTIONS`). WS-H2.2:
+it: one word in `browser_flags` and in `FLAGS`), `browser_legs.py` starting `--workers`' server
+with `--parallel` and `--attempts`' with `--level0` (`SERVER_OPTIONS`; without the flag the leg's
+`complete` is false). WS-H2.2:
 `SECURITY.md`'s diagnostics bullet gains `diag.workers` (counts), the Workers column (a count per
 process, no worker identity), `lifecycle.actors` with `lifecycle.closeActor` (the session's own
 actors, closed only by their principal) and `inspect.elements` (under the task's authority);
