@@ -145,6 +145,18 @@ from 0.1.0 on.
 - The owner's 8× target for G.5's 10 µs bodies inside one transaction is closed for 0.2 (roadmap
   decision D46, 2026-10-30): the row's check stays at least 5× in the cold shape on the release
   machine, and the establishment's shared structures, which bound the row, are work for after M8.
+- Retired region tags are issued again once a full collection proves that no live object carries
+  them (ADR-022 J row 5, slice WS-A12.3; ADR-018 G.3's open question 6): while a retired tag awaits
+  a proof, a collection notes the tag of every object it keeps in a census over the issued range,
+  and inside its round the authority tables free the retired tags none carries, every authority
+  cache flushed; a free tag goes to the next region, registration, lease or worker's batch, with a
+  fresh record, before the lineage's high-water mark grows. A tag a live object carries — a
+  retained alias's — stays retired, so the alias keeps failing with `OwnershipError`. The tag
+  budget's limit, 2³² − 3, now bounds the tags held at once: 0.1.0's known limit, a lineage spent
+  after about 1.4 hours of allocating callbacks on 15 workers, becomes the interval between two
+  full collections such a workload may not exceed. `RuntimeDiagnostics tagBudget` answers a fifth
+  field, `reissued`, the tags the session's collections returned, and its `issued` counts a
+  reissued tag at each issue. The image format and the runtime layout are unchanged.
 
 ## [0.1.0] - 2026-10-28
 

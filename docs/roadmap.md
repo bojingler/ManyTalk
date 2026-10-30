@@ -1917,6 +1917,15 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
+every object it keeps in a census over the issued range, and inside its round the authority tables
+free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
+the next creation — a worker's batch takes a run of them — before the high-water mark grows, while a
+retained alias's tag stays retired and the alias keeps failing. The tag budget bounds the tags held
+at once, and 0.1.0's horizon becomes the longest interval between two collections an allocating
+workload may run; A11.5's batches keep their retirement scan (ADR-022 "Implementation notes of slice
+A12.3").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

@@ -30,9 +30,12 @@
 //! been promoted or stayed unused leaves the tables, its retired tags' kind bits moving into the
 //! tables' bits (`AuthorityTables::open_batch`).
 //!
-//! **No retained alias gains authority** (ADR-002): a slot's tag is fresh — reserved above every
-//! tag issued before, handed to one holder, never reused, retired or not —, so no object carries it
-//! before its holder's first allocation.
+//! **No retained alias gains authority** (ADR-002): a slot's tag is one no object carries — reserved
+//! above every tag issued before, or a retired tag a full collection's census proved absent and the
+//! tables freed (ADR-022 J row 5) —, handed to one holder, so no object carries it before its
+//! holder's first allocation. A batch's tags are consecutive and no other batch's: the tables free
+//! no tag inside the range of a batch they still hold, so a retired slot's tag returns to the budget
+//! once its batch has left the tables.
 //!
 //! **The tag budget stays exact** (ADR-021 E.4 h): the tags issued are the records created, in the
 //! maps or in slots; the tags a batch holds and has not used are counted apart
@@ -472,6 +475,7 @@ mod tests {
             TagBudget {
                 credits: 2,
                 reserved: 4,
+                held: before.held + 4,
                 ..before
             },
             "a batch's tags are reserved, not issued"
@@ -485,7 +489,8 @@ mod tests {
                 issued: before.issued + 2,
                 credits: 0,
                 reserved: 2,
-                limit: before.limit
+                held: before.held + 4,
+                ..before
             },
             "a taken slot's tag is issued, its credit spent"
         );

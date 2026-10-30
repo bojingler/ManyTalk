@@ -39,7 +39,17 @@
 //! boundary engine, the barrier, `is_sealed` and a `RegionDescriptor`'s `isSealed` answer as
 //! they did; freed footprint ids keep their validity. `ledgerCounts`' `regions` counts the live
 //! regions.
+//!
+//! **The reissue** (ADR-022 J row 5; slice WS-A12.3). Every retired tag awaits a full
+//! collection's census: [`Interpreter::install_tag_census`] registers the authority tables'
+//! hooks with the heap (`mt_authority::TagReissue`) before the session's first retirement batch,
+//! and from then on every collection while a tag awaits notes the tags its survivors carry and
+//! frees the retired ones none carries, inside its round, every authority cache flushed — the
+//! scheduler's processes through its `Quiescer`, the shared epoch advanced, as
+//! `flush_every_cache_in_round` does. A free tag is issued again before the high-water mark
+//! grows, so the tag budget bounds the tags held at once.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::ActorId;
@@ -103,10 +113,27 @@ impl RetirementState {
 }
 
 impl Interpreter {
+    /// Registers the authority tables' part in every later full collection with the session's
+    /// heap (ADR-022 J row 5; [`mt_heap::SharedHeap::set_collection_hooks`]): the tag census and
+    /// the reissue of the retired tags it proves absent, every authority cache flushed inside the
+    /// collection's round (`mt_authority::TagReissue`, its flush the scheduler's). Called before
+    /// the session's first retirement batch — before it, no tag awaits a proof but a restored
+    /// image's, which the first collection after it censuses —; idempotent, and the heap keeps
+    /// the first registration.
+    pub fn install_tag_census(&self) {
+        if self.shared_heap.has_collection_hooks() {
+            return;
+        }
+        let flush: Arc<dyn mt_authority::Quiescer + Send + Sync> = self.sched.clone();
+        let hooks = mt_authority::TagReissue::new(Arc::clone(&self.authority), flush);
+        self.shared_heap.set_collection_hooks(Arc::new(hooks));
+    }
+
     /// Runs one retirement batch when one is due — always when `force`d and anything is pending
     /// (a host forgets a process) — and answers the number of regions it retired (see the module
     /// documentation). Never call it inside a settlement: it takes the authority tables' locks
-    /// and allocates.
+    /// and allocates. The first batch registers the tag census
+    /// ([`install_tag_census`](Self::install_tag_census)).
     pub fn retire_settled(&self, force: bool) -> usize {
         let state = &self.world.retirement;
         let pending = self.sched.forgotten_count();
@@ -158,6 +185,8 @@ impl Interpreter {
 
     /// One retirement batch (the caller counted itself in `running`).
     fn retirement_batch(&self, pending: usize, reclaimed: u64, reclaims: u64) -> usize {
+        // The tags this batch retires await a census (ADR-022 J row 5).
+        self.install_tag_census();
         let state = &self.world.retirement;
         let mut pids = Vec::with_capacity(pending);
         self.sched.take_forgotten(&mut pids);

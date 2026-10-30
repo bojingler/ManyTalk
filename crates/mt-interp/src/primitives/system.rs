@@ -2745,12 +2745,15 @@ pub fn collection_stats(
 }
 
 /// `RuntimeDiagnostics class >> tagBudget` (ADR-021 E.4 (h); ADR-018 A.7, D.2, G.3; §31; slice
-/// WS-A11.1): the tag budget as a read-only record `{ issued. retired. credits. remaining }` —
-/// the subdivision tags this image lineage has issued, how many of them are retired (issued,
-/// without a live subdivision: their regions went with their owners), the tag credits
-/// admissions hold, and the tags still available to new credits and creations —, from which the
-/// baseline computes the horizon of a workload (the owner's decision D37, question 10: measured
-/// and published as a known limit in 0.1; the census and the reissue are M8's). Counting only.
+/// WS-A11.1): the tag budget as a read-only record `{ issued. retired. credits. remaining.
+/// reissued }` — the subdivision tags this image lineage has issued (a reissued tag counted again
+/// at each issue), how many of those issues retired (issued, without a live subdivision: their
+/// regions went with their owners), the tag credits admissions hold, the tags still available to
+/// new credits and creations, and since slice WS-A12.3 the tags the session's full collections
+/// returned to the budget, the retired tags their census proved no live object carries (ADR-022
+/// J row 5) —, from which the baseline computes the horizon of a workload: the longest interval
+/// between two full collections the workload's rate allows (the owner's decision D37, question
+/// 10). Counting only.
 pub fn tag_budget(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2761,13 +2764,14 @@ pub fn tag_budget(
         let tables = interp.authority.read();
         (tables.tag_budget(), tables.subdivision_count())
     };
-    let issued = i64::from(budget.issued);
-    let retired = issued - i64::try_from(live).unwrap_or(0);
+    let issued = i64::try_from(budget.issued).unwrap_or(i64::MAX);
+    let retired = issued.saturating_sub(i64::try_from(live).unwrap_or(0));
     let values = [
         small(issued),
         small(retired.max(0)),
         small(i64::from(budget.credits)),
         small(i64::from(budget.available())),
+        small(i64::try_from(budget.reissued).unwrap_or(i64::MAX)),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
