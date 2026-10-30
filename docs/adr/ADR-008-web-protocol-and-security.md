@@ -92,8 +92,12 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   control the session's process is the principal of) and `inspect.elements { ref, from, limit }`
   (an object's indexed elements a page at a time) —, and `diag.processes`' rows gain `workers` and
   `workerParts`: the workers running a process, its speculative attempts and the members of its
-  structured operations. No operation grants anything new: the counts name no worker, and
-  `lifecycle.closeActor` closes only what the asking process could close itself.
+  structured operations. The slice also builds ADR-022 N.3's half (the amendment below):
+  `diag.levelZero`, the session's Level 0 mode and counts, and restricted Level 0's live speculative
+  attempts in `diag.attempts` beside the transactions (`kind` `level0`, the method's `class` and
+  `selector`, the `slot`; counted apart), shown under the badge *Level 0*. No operation grants
+  anything new: the counts name no worker, an attempt's record names its method and never its
+  value, and `lifecycle.closeActor` closes only what the asking process could close itself.
   *Amendment (D42, slice WS-E9.0, 2026-10-29):* the protocol gains three pushes — `session.attached
   { session, number, resumed, evaluating, evaluator, graceMillis }`, the first frame on every
   connection; `session.takenOver { number }`, the last frame of a connection a newer one took over;
@@ -1044,6 +1048,12 @@ grants anything new, and `lifecycle.*` is unchanged.
 counts, every count 0 before WS-L1.1) and `levelZeroMode` —; `manytalk serve --level0` accepted, a
 served image inheriting the session's flag (A.1). No tool operation changed.
 
+*Built in slice WS-E9.2 (2026-10-30; the notes "M8, the 0.1.x cuts and the Workers column"):*
+`diag.levelZero` over `RuntimeDiagnostics levelZero`, the Level 0 attempts' records in
+`diag.attempts` (WS-L1.2's four elements named, counted apart), the badge *Level 0* beside
+*diagnostics* with the session's counts and each attempt's row marked in the Kind column, and
+`--attempts`' Level 0 steps.
+
 ## Amendment (D42, slice WS-E9.0, 2026-10-29): durable tool sessions
 
 The owner's decision D42 (2026-10-29; ADR-022 L.4 as amended, the roadmap's D42 row) amends this
@@ -1205,7 +1215,20 @@ the stream had to make:
 - **`inspect.elements { ref, from, limit }`** pages an object's indexed elements through
   `basicSize` and `basicAt:` under the session's authority, at most 256 a request (D.3), 64 by
   default, each described as a field; a protocol object answers none.
-- **Verification.** `ToolSessionTest` (6 new, 2 adapted) under both executors; the browser checks
+- **`diag.levelZero` and the Level 0 attempts** (ADR-022 N.1, N.3; the amendment of
+  2026-10-29). `diag.levelZero` answers `RuntimeDiagnostics levelZero` under its names — the mode
+  (`restricted` under `serve --level0`, `disabled` otherwise), the candidate sends, the attempts
+  issued, accepted and dropped with the drops by cause, the observations that helped or waited, the
+  rewinds, the predictor's suppressions, the attempts live —, counts only. `diag.attempts` names
+  the four elements a Level 0 attempt's record appends to a transaction's seventeen (`kind`,
+  `class`, `selector`, `slot`) and counts those records apart (`level0`, `level0ByState`).
+  **Decided here:** a transaction's record keeps no `kind`, and `byState` counts the transactions
+  alone, so that no tally mixes a transaction's states with an attempt's; `total` stays every
+  record. The page's *Provisional attempts* carries the badge *Level 0* beside *diagnostics* while
+  the mode is `restricted`, a line of the session's counts, and a **Kind** column marking each
+  attempt's row *Level 0* with its method and slot.
+- **Verification.** `ToolSessionTest` (8 new, 2 adapted) under both executors; the browser checks
   `--cancel` (another session's task cancelled from the Processes view, its tab reconnecting to a
   new session) and `--workers` (the column under `serve --parallel`, which `tools/browser_legs.py`
-  starts for that leg), and `--inspect`'s pages, beside every earlier leg.
+  starts for that leg), `--inspect`'s pages and `--attempts`' Level 0 rendering, beside every
+  earlier leg.

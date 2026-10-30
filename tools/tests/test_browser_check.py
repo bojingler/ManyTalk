@@ -10,8 +10,10 @@ the inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirr
 web/mt-inspector.js), the doits it evaluates, its assessments of Inspector views and the synthetic
 answers it renders, its indexed elements a page at a time (slice WS-E9.2) —, and the 0.1.x cuts'
 legs of slice WS-E9.2 — the --workers leg's assessment of a reading (the owner's decision D43),
-its doit, the page's wording it mirrors, and the flags --cancel and --workers offered. The browser
-itself is not started here. Runs from the repository root as
+its doit, the page's wording it mirrors, and the flags --cancel and --workers offered —, and the
+--attempts leg's Level 0 rendering (ADR-022 N.3; slice WS-E9.2): its assessment of the stubbed
+renderings with the flag and without, its synthetic answers and the page's wording of the line.
+The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -866,6 +868,98 @@ class WorkersAssessmentTest(unittest.TestCase):
         source = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
         self.assertIn("const parts = [`Workers: ${number('busy')} of ${workers.total} busy`];", source)
         self.assertIn("['workers', 'Workers'],", source)
+
+
+def level0_shown() -> dict:
+    """The two stubbed renderings synthetic_level0_rendering reads when the page shows Level 0 as
+    ADR-022 N.3 has it (slice WS-E9.2)."""
+    heads = ["Pid", "Name", "Kind", "Member", "State", "Wait", "Retries", "Read set", "Redo buffer", "Undo log",
+             "Layers", "Local grants"]
+    transaction = {"pid": 9301, "name": "synthetic transaction", "state": "parked", "kind": "transaction",
+                   "selector": None, "methodClass": None, "slot": None, "kindText": "transaction", "badges": [],
+                   "title": "An attempt in progress: what it read and wrote is provisional until it commits"}
+    title = "A speculative attempt of restricted Level 0 (ADR-022): the send of {}, issued ahead of its first observation"
+    rows = [transaction,
+            {"pid": 9302, "name": "synthetic issuer", "state": "issued", "kind": "level0", "selector": "sumTo:",
+             "methodClass": "Level0Fixture", "slot": "0", "kindText": "Level 0 Level0Fixture>>sumTo:, slot 0",
+             "badges": ["Level 0"], "title": title.format("Level0Fixture>>sumTo:, slot 0")},
+            {"pid": 9302, "name": "synthetic issuer", "state": "running", "kind": "level0", "selector": "fixture",
+             "methodClass": "Level0Fixture class", "slot": "1",
+             "kindText": "Level 0 Level0Fixture class>>fixture, slot 1",
+             "badges": ["Level 0"], "title": title.format("Level0Fixture class>>fixture, slot 1")}]
+    restricted = {
+        "badges": [{"text": "diagnostics", "kind": "diagnostics", "hidden": False},
+                   {"text": "Level 0", "kind": "level0", "hidden": False}],
+        "line": {"text": bc.LEVEL0_LINE, "hidden": False},
+        "note": "1 live transaction: 1 parked; 0 attempts discarded so far; 2 live Level 0 attempts: 1 issued, 1 running.",
+        "rows": rows, "heads": heads, "extraHeads": [], "empty": None,
+        "levelZero": {**bc.SYNTHETIC_LEVEL0, "text": bc.LEVEL0_LINE, "badge": True},
+        "totals": {"total": 3, "level0": 2, "level0ByState": {"issued": 1, "running": 1}},
+    }
+    disabled = {
+        "badges": [{"text": "diagnostics", "kind": "diagnostics", "hidden": False},
+                   {"text": "Level 0", "kind": "level0", "hidden": True}],
+        "line": {"text": "", "hidden": True},
+        "note": "1 live transaction: 1 parked; 0 attempts discarded so far.",
+        "rows": [copy.deepcopy(transaction)], "heads": heads, "extraHeads": [], "empty": None,
+        "levelZero": {**bc.SYNTHETIC_LEVEL0_OFF, "text": "", "badge": False},
+        "totals": {"total": 1, "level0": 0, "level0ByState": {}},
+    }
+    return {"restricted": restricted, "disabled": disabled}
+
+
+class Level0RenderingAssessmentTest(unittest.TestCase):
+    """The --attempts leg's Level 0 rendering (ADR-022 N.3; slice WS-E9.2)."""
+
+    def test_the_expected_renderings_pass(self):
+        ok, checks = bc.assess_level0_rendering(level0_shown())
+        self.assertTrue(ok, checks)
+
+    def test_each_departure_fails_its_own_check(self):
+        cases = {
+            "badge": lambda s: s["restricted"]["badges"][1].update(hidden=True),
+            "line": lambda s: s["restricted"]["line"].update(text="Restricted Level 0"),
+            "note": lambda s: s["restricted"].update(note="3 live transactions: 1 parked, 1 issued, 1 running."),
+            "rows": lambda s: s["restricted"]["rows"][1].update(badges=[]),
+            "transaction": lambda s: s["restricted"]["rows"][0].update(kindText=""),
+            "columns": lambda s: s["restricted"].update(extraHeads=["field18"]),
+            "view": lambda s: s["restricted"]["totals"].update(level0=0),
+            "off": lambda s: s["disabled"]["line"].update(hidden=False),
+        }
+        for check, depart in cases.items():
+            shown = level0_shown()
+            depart(shown)
+            ok, checks = bc.assess_level0_rendering(shown)
+            self.assertFalse(ok, check)
+            self.assertFalse(checks[check], check)
+            self.assertEqual([name for name, passed in checks.items() if not passed], [check])
+
+    def test_the_synthetic_answers_are_consistent(self):
+        # The totals count what the records hold, the Level 0 records apart; every field of a
+        # record is one the page knows by name (no column of its own).
+        answer = bc.SYNTHETIC_LEVEL0_ATTEMPTS
+        level0 = [row for row in answer["attempts"] if row.get("kind") == "level0"]
+        self.assertEqual(answer["total"], len(answer["attempts"]))
+        self.assertEqual(answer["level0"], len(level0))
+        tally = {}
+        for row in level0:
+            tally[row["state"]] = tally.get(row["state"], 0) + 1
+        self.assertEqual(answer["level0ByState"], tally)
+        self.assertEqual(answer["byState"], {"parked": 1})
+        record = bc.SYNTHETIC_LEVEL0
+        self.assertEqual(record["dropped"], sum(record[key] for key in record if key.startswith("droppedBy")))
+        self.assertEqual(set(bc.SYNTHETIC_LEVEL0_OFF), set(record))
+        self.assertEqual(bc.SYNTHETIC_TRANSACTION_ONLY["attempts"], answer["attempts"][:1])
+
+    def test_the_line_is_the_pages(self):
+        source = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
+        self.assertIn("return `Restricted Level 0 (serve --level0): ${parts.join(', ')} — the session's counts, "
+                      "implementation observations outside the refinement guarantee (§21.6).`;", source)
+        for key, one, many in [("candidates", "candidate send", "candidate sends"),
+                               ("helped", "observation helped", "observations helped"),
+                               ("suppressed", "suppressed by the predictor", "suppressed by the predictor")]:
+            self.assertIn(f"['{key}', '{one}', '{many}'],", source)
+        self.assertIn("['droppedByGuard', 'by a guard'],", source)
 
 
 class CutLegsTest(unittest.TestCase):

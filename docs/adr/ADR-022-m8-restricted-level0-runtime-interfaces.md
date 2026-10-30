@@ -3909,11 +3909,24 @@ What landed, with the exact names:
   elements a page at a time, `elementsPageDefault` 64, `elementsPageMaximum` 256;
   `unavailableOperations` is empty. The page: "This session's actors" (badge *lifecycle*) with
   **Close…**, the Inspector's **Elements** with **Previous** and **Next**.
+- **Restricted Level 0 in the tools** (N.1, N.3; ADR-008's amendment). `diag.levelZero` answers
+  `RuntimeDiagnostics levelZero` under `ToolSession class >> levelZeroFieldNames`
+  (`levelZeroDiagnostics`), counts only. `diag.attempts` names the four elements a Level 0
+  attempt's record appends (L1.2's `LEVEL0_ATTEMPT_FIELDS`: `kind`, `class`, `selector`, `slot`,
+  in `attemptFieldNames`) and counts those records apart (`attemptsAnswerOver:limitedTo:`,
+  `isLevelZeroAttempt:`): `level0` and `level0ByState`, while `byState`, `retries`, `families`,
+  `members` and `byMember` count the transactions alone and `total` every record. The page: the
+  badge *Level 0* beside *diagnostics* in the heading while the mode is `restricted` or a Level 0
+  record is listed, a line of the session's counts (`describeLevelZero`), the totals line with the
+  Level 0 attempts apart, and a **Kind** column after **Name** — `transaction`, or the badge
+  *Level 0* with the method (`Class>>selector`) and the slot (`describeAttemptKind`,
+  `#markLevelZero`).
 - **The legs.** `browser_check.py --cancel` (the first tab's front process cancelled from the
   second tab's Processes view, its tab reconnecting to a new session) and `--workers` (the column
   under `serve --parallel`, `assess_workers`), `--inspect`'s sixth step (the pages,
-  `assess_elements_pages`); `browser_legs.py`'s `SERVER_OPTIONS` starts `--workers`' server with
-  `--parallel`.
+  `assess_elements_pages`), `--attempts`' fifth step `attempts.level0_rendering` (stubbed answers
+  with the flag and without, `assess_level0_rendering`); `browser_legs.py`'s `SERVER_OPTIONS` starts
+  `--workers`' server with `--parallel`.
 
 **Departures**, each decided conservatively:
 
@@ -3945,7 +3958,13 @@ What landed, with the exact names:
 7. **The caller's own row comes first** in `RuntimeDiagnostics processes`, since
    `ConnectionTask class >> activeProcessPid` finds it by its name and state and other running rows
    have names now.
-8. **The Level 0 leg waits for WS-L1.2's records** (the brief's order): ⟨filled at the merge⟩.
+8. **`diag.levelZero` is the slice's** although its brief names only the view's badge and leg: N.3
+   and ADR-008's amendment give the operation to E9.2, and the view shows its record while the mode
+   is `restricted`. A transaction's record keeps its seventeen elements and no `kind` (the page
+   says `transaction`), and `byState` counts the transactions alone, so that a transaction's
+   `running` and an attempt's are never tallied together; `total` stays every record, which
+   `limit` cuts.
+9. **The Level 0 leg waits for WS-L1.2's records** (the brief's order): ⟨filled at the merge⟩.
 
 **For the slices beside it.** WS-D8.2: the release gate's step 4 may add `--cancel` and `--workers`
 (D37's cut is shipped; `test_release_gate.py`'s check that no code line names `--cancel` goes with
@@ -3955,8 +3974,9 @@ process, no worker identity), `lifecycle.actors` with `lifecycle.closeActor` (th
 actors, closed only by their principal) and `inspect.elements` (under the task's authority);
 `docs/architecture.md`'s section 9 the Workers column among the diagnostics. WS-P2.2 and WS-A12:
 the run word costs two relaxed stores per run of a process (`run_quanta`); the parked pair costs
-nothing but at a world stop. WS-L1.2: the provisional-attempts view renders the Level 0 records
-generically until their badge is added at L1.2's merge.
+nothing but at a world stop. WS-L1.2: the tools name its records' four elements as its branch has
+them (`kind`, `class`, `selector`, `slot` after the seventeen) — a change of their order or number
+is a change of `ToolSession class >> attemptFieldNames` too.
 
 **Verification** (2026-10-30, on the slice merged with main 5c5bc52). `scripts/check.sh` green. The
 SUnit suite under each executor: 1759 tests, 1672 passing and 87 skipped — main's 1753, 1666 and 87

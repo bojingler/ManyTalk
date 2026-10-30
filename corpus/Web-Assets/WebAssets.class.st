@@ -3426,7 +3426,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 72830 bytes, in 9 literals of at most 8192 bytes."
+	"web/mt-processes.js, 82302 bytes, in 11 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -3524,6 +3524,19 @@ WebAssets class >> mtProcessesJs [
 // session''s evaluator, the listener and the actors its evaluations answered, each one row with the
 // pid of its current turn, and Close… (lifecycle.closeActor, after a confirmation) where the
 // session may close it (§15.7: its spawning process or the actor itself, ADR-017 E.2).
+// Restricted Level 0 (ADR-022 N.1, N.3; slice WS-E9.2):
+//   diag.levelZero   {}  → { mode, candidates, attempts, accepted, dropped, droppedByGuard,
+//                             droppedByException, droppedByEpoch, droppedByCancellation,
+//                             droppedByPressure, helped, waited, rewinds, suppressed,
+//                             liveAttempts }                      the session''s mode and counts
+// diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions
+// (`kind: ''level0''`, `class`, `selector`, `slot`; a transaction''s record has no kind) and counts
+// them apart (`level0`, `level0ByState`; `byState` counts the transactions). While the session
+// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) Provisional attempts
+// carries the badge *Level 0* beside *diagnostics* and a line of the session''s counts; each
+// attempt''s row is marked Level 0 in the Kind column with its method (`Class>>selector`) and its
+// slot — counts and names, never a value: implementation observations outside the refinement
+// guarantee (§21.6), never used for decisions.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-processes-*, .mt-attempts-* and .mt-table*. No method of this class carries
@@ -3584,6 +3597,9 @@ const ACTOR_COLUMNS = [
 const ATTEMPT_COLUMNS = [
   { key: ''pid'', title: ''Pid'' },
   { key: ''name'', title: ''Name'', show: (row) => (typeof row.name === ''string'' ? row.name : ''(unnamed)'') },
+  // A transaction, or a speculative attempt of restricted Level 0 with its method and slot
+  // (ADR-022 N.1; slice WS-E9.2), the row''s badge added by #markLevelZero.
+  { key: ''kind'', title: ''Kind'', also: [''class'', ''selector'', ''slot''], show: (row) => describeAttemptKind(row) },
   {
     key: ''member'',
     title: ''Member'',
@@ -3616,6 +3632,26 @@ const COLLECTION_LABELS = {
   lastLiveWords: ''live words after the last'',
   lastRootsVisited: ''root slots the last visited'',
 };
+// The counts of diag.levelZero (ADR-022 N.1) as the Level 0 line words them, in the record''s
+// order: [key, singular, plural]; the drops by cause follow the drops, the non-zero ones only.
+const LEVEL0_COUNTS = [
+  [''candidates'', ''candidate send'', ''candidate sends''],
+  [''attempts'', ''attempt issued'', ''attempts issued''],
+  [''accepted'', ''accepted'', ''accepted''],
+  [''dropped'', ''dropped'', ''dropped''],
+  [''helped'', ''observation helped'', ''observations helped''],
+  [''waited'', ''observation waited'', ''observations waited''],
+  [''rewinds'', ''rewind'', ''rewinds''],
+  [''suppressed'', ''suppressed by the predictor'', ''suppressed by the predictor''],
+  [''liveAttempts'', ''live'', ''live''],
+];
+const LEVEL0_DROP_CAUSES = [
+  [''droppedByGuard'', ''by a guard''],
+  [''droppedByException'', ''by an exception''],
+  [''droppedByEpoch'', ''by a code change''],
+  [''droppedByCancellation'', ''by a cancellation''],
+  [''droppedByPressure'', ''by resource pressure''],
+];
 const IN_TRANSACTION_TEXT = ''attempt'';
 const AUTO_REFRESH_MS = 1000;
 
@@ -3624,10 +3660,53 @@ function counted(count, noun, plural = `${noun}s`) {
   return `${count} ${count === 1 ? noun : plural}`;
 }
 
+/** Whether a diag.attempts record is a speculative attempt of restricted Level 0 (ADR-022 N.1). */
+export function isLevelZeroAttempt(row) {
+  return Boolean(row) && row.kind === ''level0'';
+}
+
+/**
+ * A diag.attempts record''s Kind column (ADR-022 N.1; slice WS-E9.2): "transaction" for a
+ * transaction''s record (it has no kind), and for a speculative attempt of restricted Level 0 its
+ * method — `Class>>selector`, the class side as "Foo class" — and the slot of its owner''s table.
+ */
+export function describeAttemptKind(row) {
+  if (!isLevelZeroAttempt(row)) {
+    return typeof row?.kind === ''string'' && row.kind !== '''' ? row.kind : ''transaction'';
+  }
+  const method = `${typeof row.class === ''string'' ? row.class : ''?''}>>${typeof row.selector === ''string'' ? row.selector : ''?''}`;
+  return Number.isInteger(row.slot) ? `${method}, slot ${row.slot}` : method;
+}
+
+/**
+ * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
+ * session''s counts in the record''s order, the drops by their non-zero causes. Empty unless the
+ * mode is restricted.
+ */
+export function describeLevelZero(record) {
+  if (!record || record.mode !== ''restricted'') {
+    return '''';
+  }
+  const number = (key) => (Number.isInteger(record[key]) ? record[key] : 0);
+  const parts = LEVEL0_COUNTS.map(([key, one, many]) => {
+    let text = counted(number(key), one, many);
+    if (key === ''dropped'') {
+      const causes = LEVEL0_DROP_CAUSES.filter(([cause]) => number(cause) > 0)
+        .map(([cause, words]) => `${number(cause)} ${words}`);
+      if (causes.length > 0) {
+        text += ` (${causes.join('', '')})`;
+      }
+    }
+    return text;
+  });
+  return `Restricted Level 0 (serve --level0): ${parts.join('', '')} — the session''s counts, implementation observations outside the refinement guarantee (§21.6).`;
+}
+
 /**
  * A diag.attempts record''s member part as the Member column shows it (ADR-020 N.1, N.2): its
  * position as C<i>, its state and, for a complete member, its candidate outcome, its
- * re-executions, and its parent when that is not listed above it — its mode (head or candidate)
+'.
+		' * re-executions, and its parent when that is not listed above it — its mode (head or candidate)
  * and the "provisional" mark of a candidate outcome (§20.12.1) are badges of their own. Empty for
  * an outer attempt.
  */
@@ -3715,8 +3794,7 @@ export function describeWorkerParts(parts) {
   if (number(''members'') > 0) {
     sentences.push(`${counted(number(''members''), ''worker runs'', ''workers run'')} members of its structured operations`);
   }
-'.
-		'  return sentences.length === 0 ? ''No worker runs it, its attempts or its operations\'' members now'' : `${sentences.join(''; '')} (diagnostics, §31)`;
+  return sentences.length === 0 ? ''No worker runs it, its attempts or its operations\'' members now'' : `${sentences.join(''; '')} (diagnostics, §31)`;
 }
 
 /**
@@ -3799,6 +3877,9 @@ class MtProcesses extends HTMLElement {
   #sessionActorRows = null;
   #sessionActorsNote = null;
   #sessionActorData = [];
+  #levelZeroData = null;
+  #level0Line = null;
+  #level0Badge = null;
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -3824,7 +3905,8 @@ class MtProcesses extends HTMLElement {
   }
 
   disconnectedCallback() {
-    for (const unsubscribe of this.#unsubscribe) {
+'.
+		'    for (const unsubscribe of this.#unsubscribe) {
       unsubscribe();
     }
     this.#unsubscribe = [];
@@ -3908,10 +3990,21 @@ class MtProcesses extends HTMLElement {
 
   /**
    * The totals of the last diag.attempts answer: { total, byState, retries, families, members,
-   * byMember }.
+   * byMember, level0, level0ByState } — byState and the other totals the transactions'', level0
+   * the speculative attempts of restricted Level 0 and level0ByState their states.
    */
   get attemptTotals() {
     return this.#attemptTotals === null ? null : JSON.parse(JSON.stringify(this.#attemptTotals));
+  }
+
+  /**
+   * The last diag.levelZero answer (ADR-022 N.1; slice WS-E9.2), with the Level 0 line and whether
+   * the badge *Level 0* is shown: { mode, candidates, …, liveAttempts, text, badge }, or null.
+   */
+  get levelZero() {
+    return this.#levelZeroData === null
+      ? null
+      : { ...JSON.parse(JSON.stringify(this.#levelZeroData)), text: this.#level0Line.textContent, badge: !this.#level0Badge.hidden };
   }
 
   /**
@@ -3942,8 +4035,7 @@ class MtProcesses extends HTMLElement {
       inTransaction: tr.dataset.transaction === ''true'',
       cycle: tr.dataset.cycle === ''true'',
       self: tr.dataset.self === ''true'',
-'.
-		'      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
+      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
       control: tr.querySelector(''.mt-table-control button'')?.dataset.control ?? null,
     }));
   }
@@ -3954,7 +4046,7 @@ class MtProcesses extends HTMLElement {
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains, collections, evaluations, workers, sessionActors] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections, evaluations, workers, sessionActors, levelZero] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
         client.request(''diag.attempts'').catch(failed),
@@ -3964,6 +4056,7 @@ class MtProcesses extends HTMLElement {
         client.request(''server.evaluations'').catch(failed),
         client.request(''diag.workers'').catch(failed),
         client.request(''lifecycle.actors'').catch(failed),
+        client.request(''diag.levelZero'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
@@ -3974,7 +4067,7 @@ class MtProcesses extends HTMLElement {
       this.#render(self, diagnostics);
       this.#renderWorkers(workers);
       this.#renderSessionActors(sessionActors);
-      this.#renderAttempts(attempts);
+      this.#renderAttempts(attempts, levelZero);
       this.#renderActors(actors, chains);
       this.#renderCollections(collections);
       this.#markCycles();
@@ -4035,7 +4128,8 @@ class MtProcesses extends HTMLElement {
       ? `This connection runs in the task ${name}${priority}; its session''s evaluations run in the turns of the actor ${evaluator}, which holds the inspector''s objects.`
       : `This connection runs in the task ${name}${priority}.`;
 
-    const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
+'.
+		'    const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
     this.#rows.replaceChildren();
     for (const row of processes) {
@@ -4129,8 +4223,7 @@ class MtProcesses extends HTMLElement {
       button.textContent = ''Cancel…'';
       button.title = `Cancel ${label} (server.cancelEvaluation): that evaluation alone ends; its session, its tab, its other tools and its inspector''s other objects go on — a control of the server, not a debugger`;
       button.dataset.pid = String(row.pid);
-'.
-		'      button.dataset.control = evaluation.own ? ''ownEvaluation'' : ''evaluation'';
+      button.dataset.control = evaluation.own ? ''ownEvaluation'' : ''evaluation'';
       button.addEventListener(''click'', () => this.cancelEvaluation(row.pid, evaluation));
       td.append(button);
       return td;
@@ -4198,7 +4291,8 @@ class MtProcesses extends HTMLElement {
       return true;
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
-      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+'.
+		'      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
       return false;
     }
   }
@@ -4295,8 +4389,7 @@ class MtProcesses extends HTMLElement {
       tr.append(control);
       this.#sessionActorRows.append(tr);
     }
-'.
-		'    this.#sessionActorRows.dataset.count = String(rows.length);
+    this.#sessionActorRows.dataset.count = String(rows.length);
   }
 
   /** The Collections section over diag.collections (ADR-021 E.1, D.7): the counters, labelled. */
@@ -4333,13 +4426,18 @@ class MtProcesses extends HTMLElement {
   /**
    * The Provisional attempts section over diag.attempts (ADR-019 N, ADR-020 N.2), rendered
    * generically, the families as a tree: each parent''s row, its family''s row, its members''
-   * rows indented by their depth, a complete member''s candidate outcome marked provisional.
+   * rows indented by their depth, a complete member''s candidate outcome marked provisional. Since
+   * slice WS-E9.2 the speculative attempts of restricted Level 0 among them, counted apart and
+   * marked, with diag.levelZero''s line and the badge *Level 0* while the mode is restricted
+   * (ADR-022 N.3).
    */
-  #renderAttempts(attempts) {
+  #renderAttempts(attempts, levelZero) {
     const failedAnswer = attempts && attempts.error;
     const records = !failedAnswer && attempts && Array.isArray(attempts.attempts) ? attempts.attempts : [];
     this.#attemptData = records.map((row) => ({ ...row }));
     this.#familyData = [];
+    const restricted = this.#renderLevelZero(levelZero);
+    this.#level0Badge.hidden = !restricted && !records.some(isLevelZeroAttempt);
     if (failedAnswer || !attempts) {
       this.#attemptTotals = null;
       this.#attemptsCount.textContent = '''';
@@ -4353,6 +4451,11 @@ class MtProcesses extends HTMLElement {
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
     const families = Number.isInteger(attempts.families) ? attempts.families : 0;
     const members = Number.isInteger(attempts.members) ? attempts.members : 0;
+    // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
+    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
+    const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
+'.
+		'    const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
@@ -4360,9 +4463,11 @@ class MtProcesses extends HTMLElement {
       families,
       members,
       byMember: { ...(attempts.byMember ?? {}) },
+      level0,
+      level0ByState: { ...(attempts.level0ByState ?? {}) },
     };
-    const notes = [counted(total, ''live transaction'')];
-    if (total > 0) {
+    const notes = [counted(transactions, ''live transaction'')];
+    if (transactions > 0) {
       const states = describeTally(attempts.byState);
       if (states) {
         notes[0] += `: ${states}`;
@@ -4375,13 +4480,18 @@ class MtProcesses extends HTMLElement {
       const byMember = describeTally(attempts.byMember);
       notes.push(`${counted(families, ''family'', ''families'')}, ${counted(members, ''member'')}${byMember ? `: ${byMember}` : ''''}`);
     }
+    if (level0 > 0 || restricted) {
+      const states = describeTally(attempts.level0ByState);
+      notes.push(`${counted(level0, ''live Level 0 attempt'')}${level0 > 0 && states ? `: ${states}` : ''''}`);
+    }
     if (total > records.length) {
       notes.push(`showing ${records.length}, the oldest first`);
     }
     this.#attemptsCount.textContent = `${notes.join(''; '')}.`;
     if (records.length === 0) {
-      this.#attemptsHost.replaceChildren(
-        this.#empty(''No transaction is in progress: no process is inside an attempt or at its retry point.''));
+      this.#attemptsHost.replaceChildren(this.#empty(restricted
+        ? ''No transaction is in progress and no Level 0 attempt is live: no process is inside an attempt or at its retry point, and no send runs ahead of its observation.''
+        : ''No transaction is in progress: no process is inside an attempt or at its retry point.''));
       return;
     }
     const parents = [];
@@ -4394,8 +4504,12 @@ class MtProcesses extends HTMLElement {
       tr.title = row.state === ''retrying''
         ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
         : ''An attempt in progress: what it read and wrote is provisional until it commits'';
+      tr.dataset.kind = isLevelZeroAttempt(row) ? ''level0'' : ''transaction'';
       if (typeof row.member === ''string'') {
         this.#markMember(tr, row);
+      }
+      if (isLevelZeroAttempt(row)) {
+        this.#markLevelZero(tr, row);
       }
       if (row.family && typeof row.family === ''object'') {
         parents.push([tr, row]);
@@ -4406,6 +4520,43 @@ class MtProcesses extends HTMLElement {
       tr.after(this.#familyRow(row, width));
     }
     this.#attemptsHost.replaceChildren(table);
+  }
+
+  /**
+   * diag.levelZero''s line (ADR-022 N.1, N.3; slice WS-E9.2): the session''s counts while it runs
+   * restricted Level 0, hidden otherwise — an image without the operation answers an error and
+   * shows none. Answers whether the mode is restricted.
+   */
+  #renderLevelZero(levelZero) {
+    const record = levelZero && !levelZero.error && typeof levelZero === ''object'' ? levelZero : null;
+    this.#levelZeroData = record === null ? null : { ...record };
+    const text = describeLevelZero(record);
+    this.#level0Line.textContent = text;
+    this.#level0Line.hidden = text === '''';
+    return text !== '''';
+  }
+
+  /**
+   * Marks the row of a speculative attempt of restricted Level 0 (ADR-022 N.1, N.3; slice
+   * WS-E9.2): the badge *Level 0* in its Kind column, its method and slot as data attributes, and
+   * a title saying what it is — counts and names, never its value.
+   */
+  #markLevelZero(tr, row) {
+    tr.classList.add(''mt-level0-row'');
+    tr.dataset.selector = typeof row.selector === ''string'' ? row.selector : '''';
+    tr.dataset.methodClass = typeof row.class === ''string'' ? row.class : '''';
+    tr.dataset.slot = Number.isInteger(row.slot) ? String(row.slot) : '''';
+    const method = describeAttemptKind(row);
+    tr.title = `A speculative attempt of restricted Level 0 (ADR-022): the send of ${method}, issued ahead of its first observation and run under its owner''s pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself (§21.6)`;
+    const cell = tr.querySelector(''.mt-table-kind'');
+    if (cell !== null) {
+      const badge = document.createElement(''span'');
+      badge.className = ''mt-kind mt-level0-kind'';
+      badge.dataset.kind = ''level0'';
+      badge.textContent = ''Level 0'';
+      badge.title = ''A speculative attempt of restricted Level 0 (manytalk serve --level0): diagnostics, never a value'';
+      cell.prepend(badge, '' '');
+    }
   }
 
   /**
@@ -4472,13 +4623,13 @@ class MtProcesses extends HTMLElement {
     for (const chain of this.#chainData) {
       if (chain.cycle !== true) {
         continue;
-'.
-		'      }
+      }
       for (const edge of chain.edges ?? []) {
         if (edge.actor) {
           names.add(edge.actor);
         }
-        if (edge.target) {
+'.
+		'        if (edge.target) {
           names.add(edge.target);
         }
       }
@@ -4700,11 +4851,11 @@ class MtProcesses extends HTMLElement {
     wrapper.className = ''mt-check'';
     wrapper.title = title;
     const box = document.createElement(''input'');
-'.
-		'    box.type = ''checkbox'';
+    box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
-    return [wrapper, box];
+'.
+		'    return [wrapper, box];
   }
 
   #build() {
@@ -4822,11 +4973,11 @@ class MtProcesses extends HTMLElement {
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
-'.
-		'    this.#rows.className = ''mt-table-rows'';
+    this.#rows.className = ''mt-table-rows'';
     this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
-    // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
+'.
+		'    // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement(''p'');
     this.#workersLine.className = ''mt-processes-note mt-workers-line'';
     this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
@@ -4838,18 +4989,29 @@ class MtProcesses extends HTMLElement {
     const attemptsHeading = document.createElement(''h3'');
     attemptsHeading.className = ''mt-processes-heading'';
     attemptsHeading.textContent = ''Provisional attempts'';
-    attemptsHeading.append('' '', this.#kindBadge(''diag.attempts''));
+    // ADR-022 N.3 (slice WS-E9.2): the badge Level 0 beside diagnostics while the session runs
+    // restricted Level 0 or lists one of its attempts.
+    this.#level0Badge = document.createElement(''span'');
+    this.#level0Badge.className = ''mt-kind mt-level0-badge'';
+    this.#level0Badge.dataset.kind = ''level0'';
+    this.#level0Badge.textContent = ''Level 0'';
+    this.#level0Badge.title = ''The session runs restricted Level 0 (manytalk serve --level0): its speculative attempts are listed here beside the transactions (diag.attempts, diag.levelZero)'';
+    this.#level0Badge.hidden = true;
+    attemptsHeading.append('' '', this.#kindBadge(''diag.attempts, diag.levelZero''), '' '', this.#level0Badge);
     const attemptsNote = document.createElement(''p'');
     attemptsNote.className = ''mt-processes-note'';
-    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
+    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\''s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\''s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
     this.#attemptsCount = document.createElement(''p'');
     this.#attemptsCount.className = ''mt-processes-note mt-attempts-count'';
+    this.#level0Line = document.createElement(''p'');
+    this.#level0Line.className = ''mt-processes-note mt-level0-line'';
+    this.#level0Line.hidden = true;
     this.#attemptsHost = document.createElement(''div'');
     this.#attemptsHost.className = ''mt-attempts-host'';
     this.#attemptsStatus = document.createElement(''p'');
     this.#attemptsStatus.className = ''mt-processes-note mt-attempts-problem'';
     this.#attemptsStatus.hidden = true;
-    attemptsSection.append(attemptsHeading, attemptsNote, this.#attemptsCount, this.#attemptsHost, this.#attemptsStatus);
+    attemptsSection.append(attemptsHeading, attemptsNote, this.#attemptsCount, this.#level0Line, this.#attemptsHost, this.#attemptsStatus);
 
     const ledgerSection = document.createElement(''section'');
     ledgerSection.className = ''mt-processes-section'';
@@ -4920,7 +5082,8 @@ class MtProcesses extends HTMLElement {
     body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement(''div'');
-    this.#status.className = ''mt-processes-status'';
+'.
+		'    this.#status.className = ''mt-processes-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
 
@@ -6680,7 +6843,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 26719 bytes, in 4 literals of at most 8192 bytes."
+	"web/style.css, 27152 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -7802,6 +7965,25 @@ mt-inspector[data-busy="true"] * {
   font-style: italic;
 }
 
+/* Restricted Level 0 under Provisional attempts (ADR-022 N.3; slice WS-E9.2): the badge beside
+   diagnostics, the one on each speculative attempt''s row, and the session''s counts. */
+.mt-kind[data-kind="level0"] {
+  color: var(--mt-accent);
+  border-color: var(--mt-accent);
+}
+
+.mt-kind.mt-level0-badge[hidden] {
+  display: none;
+}
+
+.mt-kind.mt-level0-kind {
+  margin-left: 0;
+}
+
+.mt-level0-line {
+  font-family: var(--mt-mono);
+}
+
 .mt-attempts-empty {
   margin: 0;
 }
@@ -7898,7 +8080,8 @@ mt-inspector[data-busy="true"] * {
   border-radius: 6px;
 }
 
-.mt-region[data-kind="shared"] {
+'.
+		'.mt-region[data-kind="shared"] {
   border-left: 3px solid var(--mt-accent);
 }
 
@@ -7926,8 +8109,7 @@ mt-inspector[data-busy="true"] * {
 .mt-table-parts,
 .mt-table-depth,
 .mt-table-positions,
-'.
-		'.mt-table-unsettled {
+.mt-table-unsettled {
   text-align: right;
 }
 

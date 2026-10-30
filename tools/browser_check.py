@@ -157,7 +157,14 @@ of it; then a screenshot (<name>-family.png), the release from the observer's wo
 owner's doit answering 'committed 60' and the family gone. The synthetic family rendering
 (`attempts.families_rendering`: a family with a head and a candidate member, both complete and
 provisional, a nested family under a member, a re-executing member and one whose parent is not
-listed) checks the page's marks with stubbed answers.
+listed) checks the page's marks with stubbed answers. (5) Restricted Level 0 (ADR-022 N.1, N.3;
+slice WS-E9.2): `attempts.level0_rendering` renders, from stubbed diag.attempts and diag.levelZero
+answers, a session under `serve --level0` — a transaction and two speculative attempts, the
+session's counts — and finds the badge *Level 0* beside *diagnostics* in the heading, the line of
+the session's counts (LEVEL0_LINE), the count line with the transaction and the two Level 0
+attempts apart, each attempt's row marked *Level 0* in the Kind column with its method
+(`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
+no badge, no line, the transaction alone (assess_level0_rendering).
 
 Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
 WS-E8.2): two tabs, every step through real clicks on the page's buttons and list items. (1) New
@@ -1577,6 +1584,145 @@ def synthetic_attempts_rendering(cdp):
                        in shown["edges"])
     return shown
 
+# The Level 0 legs (ADR-022 N.1, N.3; slice WS-E9.2) -------------------------------------------
+
+# A diag.attempts answer with a transaction and two speculative attempts of restricted Level 0, as
+# ToolSession answers it since slices WS-L1.2 (the records) and WS-E9.2 (their names, counted
+# apart), and a diag.levelZero record of a session under --level0.
+SYNTHETIC_LEVEL0_ATTEMPTS = {
+    "total": 3, "byState": {"parked": 1}, "retries": 0, "families": 0, "members": 0, "byMember": {},
+    "level0": 2, "level0ByState": {"issued": 1, "running": 1},
+    "attempts": [
+        {"pid": 9301, "name": "synthetic transaction", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+         "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None, "depth": 0},
+        {"pid": 9302, "name": "synthetic issuer", "retries": 0, "state": "issued", "waitKind": None,
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None,
+         "kind": "level0", "class": "Level0Fixture", "selector": "sumTo:", "slot": 0, "depth": 0},
+        {"pid": 9302, "name": "synthetic issuer", "retries": 0, "state": "running", "waitKind": None,
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None,
+         "kind": "level0", "class": "Level0Fixture class", "selector": "fixture", "slot": 1, "depth": 0}],
+}
+SYNTHETIC_LEVEL0 = {
+    "mode": "restricted", "candidates": 12, "attempts": 10, "accepted": 7, "dropped": 1, "droppedByGuard": 1,
+    "droppedByException": 0, "droppedByEpoch": 0, "droppedByCancellation": 0, "droppedByPressure": 0,
+    "helped": 3, "waited": 2, "rewinds": 1, "suppressed": 2, "liveAttempts": 2,
+}
+# The same session without the flag: the transaction alone, the mode disabled, every count 0.
+SYNTHETIC_LEVEL0_OFF = {key: (0 if key != "mode" else "disabled") for key in SYNTHETIC_LEVEL0}
+SYNTHETIC_TRANSACTION_ONLY = {
+    "total": 1, "byState": {"parked": 1}, "retries": 0, "families": 0, "members": 0, "byMember": {},
+    "level0": 0, "level0ByState": {}, "attempts": SYNTHETIC_LEVEL0_ATTEMPTS["attempts"][:1],
+}
+# The Level 0 line the page says for SYNTHETIC_LEVEL0 (mt-processes.js's describeLevelZero).
+LEVEL0_LINE = ("Restricted Level 0 (serve --level0): 12 candidate sends, 10 attempts issued, 7 accepted, 1 dropped "
+               "(1 by a guard), 3 observations helped, 2 observations waited, 1 rewind, 2 suppressed by the "
+               "predictor, 2 live — the session's counts, implementation observations outside the refinement "
+               "guarantee (§21.6).")
+
+# What one stubbed refresh of the processes view shows of Level 0 (the --attempts leg's Level 0
+# steps): the heading's badges, the Level 0 line, the count line, the attempts' rows with their
+# kind, method, slot and badges, the table's heads, the view's levelZero and attemptTotals.
+LEVEL0_VIEW_JS = """
+  (() => {
+    const view = document.querySelector('mt-processes');
+    const section = view.querySelector('.mt-attempts');
+    const line = view.querySelector('.mt-level0-line');
+    const table = view.querySelector('.mt-attempts-table');
+    return {
+      badges: [...section.querySelectorAll('.mt-processes-heading .mt-kind')].map((b) => ({ text: b.textContent, kind: b.dataset.kind, hidden: b.hidden })),
+      line: line ? { text: line.textContent, hidden: line.hidden } : null,
+      note: view.querySelector('.mt-attempts-count').textContent,
+      rows: table ? [...table.querySelectorAll('tbody tr')].map((tr) => ({ pid: Number(tr.dataset.pid), name: tr.dataset.name, state: tr.dataset.state, kind: tr.dataset.kind, selector: tr.dataset.selector ?? null, methodClass: tr.dataset.methodClass ?? null, slot: tr.dataset.slot ?? null, kindText: (tr.querySelector('.mt-table-kind') || {}).textContent ?? null, badges: [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent), title: tr.title })) : [],
+      heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+      extraHeads: table ? [...table.querySelectorAll('th.mt-table-extra')].map((th) => th.textContent) : [],
+      empty: (view.querySelector('.mt-attempts-host .mt-attempts-empty') || {}).textContent ?? null,
+      levelZero: view.levelZero,
+      totals: view.attemptTotals };
+  })()
+"""
+
+
+def synthetic_level0_rendering(cdp):
+    """Renders SYNTHETIC_LEVEL0_ATTEMPTS and SYNTHETIC_LEVEL0 through the processes tool's own
+    refresh (the page's client stubbed for diag.attempts and diag.levelZero alone), then the same
+    session without the flag (SYNTHETIC_TRANSACTION_ONLY, SYNTHETIC_LEVEL0_OFF), and refreshes for
+    real afterwards; assess_level0_rendering judges the two renderings (`attempts.level0_rendering`,
+    ADR-022 N.3)."""
+    script = """
+      (async () => {
+        const { client } = await import('/web/app.js');
+        const view = document.querySelector('mt-processes');
+        const shown = (synthetic) => {
+          const real = Object.getPrototypeOf(client).request;
+          client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
+          return view.refresh().then(() => %s);
+        };
+        try {
+          const restricted = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
+          const disabled = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
+          return JSON.stringify({ restricted, disabled });
+        } finally {
+          delete client.request;
+          await view.refresh();
+        }
+      })()
+    """ % (LEVEL0_VIEW_JS.strip(), json.dumps(SYNTHETIC_LEVEL0_ATTEMPTS), json.dumps(SYNTHETIC_LEVEL0),
+           json.dumps(SYNTHETIC_TRANSACTION_ONLY), json.dumps(SYNTHETIC_LEVEL0_OFF))
+    shown = json.loads(cdp.evaluate(script, await_promise=True))
+    shown["ok"], shown["checks"] = assess_level0_rendering(shown)
+    return shown
+
+
+def assess_level0_rendering(shown):
+    """Whether the two stubbed renderings of synthetic_level0_rendering show Level 0 as ADR-022
+    N.3 has it, and each check by name: under the flag the badge *Level 0* beside *diagnostics*
+    in the heading, the session's counts line, the count line with the transactions and the Level
+    0 attempts apart, each attempt's row marked Level 0 in the Kind column with its method and
+    slot — no field shown as unknown —, the transaction's row a transaction; without it no badge,
+    no line and no Level 0 in the count line."""
+    restricted, disabled = shown.get("restricted") or {}, shown.get("disabled") or {}
+    badges = restricted.get("badges") or []
+    rows = restricted.get("rows") or []
+    level0_rows = [row for row in rows if row.get("kind") == "level0"]
+    transaction_rows = [row for row in rows if row.get("kind") == "transaction"]
+    level_zero = restricted.get("levelZero") or {}
+    totals = restricted.get("totals") or {}
+    line = restricted.get("line") or {}
+    off_badges = disabled.get("badges") or []
+    off_line = disabled.get("line") or {}
+    checks = {
+        "badge": ([(b.get("text"), b.get("kind"), b.get("hidden")) for b in badges]
+                  == [("diagnostics", "diagnostics", False), ("Level 0", "level0", False)]),
+        "line": line.get("hidden") is False and line.get("text") == LEVEL0_LINE,
+        "note": ("1 live transaction: 1 parked" in (restricted.get("note") or "")
+                 and "2 live Level 0 attempts: 1 issued, 1 running" in (restricted.get("note") or "")),
+        "rows": ([row.get("kind") for row in rows] == ["transaction", "level0", "level0"]
+                 and [row.get("kindText") for row in level0_rows]
+                 == ["Level 0 Level0Fixture>>sumTo:, slot 0", "Level 0 Level0Fixture class>>fixture, slot 1"]
+                 and all(row.get("badges") == ["Level 0"] for row in level0_rows)
+                 and [(row.get("methodClass"), row.get("selector"), row.get("slot")) for row in level0_rows]
+                 == [("Level0Fixture", "sumTo:", "0"), ("Level0Fixture class", "fixture", "1")]
+                 and all("speculative attempt of restricted Level 0" in (row.get("title") or "") for row in level0_rows)),
+        "transaction": (len(transaction_rows) == 1 and transaction_rows[0].get("kindText") == "transaction"
+                        and "Level 0" not in (transaction_rows[0].get("badges") or [])),
+        "columns": "Kind" in (restricted.get("heads") or []) and restricted.get("extraHeads") == [],
+        "view": (level_zero.get("mode") == "restricted" and level_zero.get("badge") is True
+                 and level_zero.get("text") == LEVEL0_LINE
+                 and totals.get("level0") == 2 and totals.get("level0ByState") == {"issued": 1, "running": 1}
+                 and totals.get("total") == 3),
+        "off": ([(b.get("text"), b.get("hidden")) for b in off_badges] == [("diagnostics", False), ("Level 0", True)]
+                and off_line.get("hidden") is True and off_line.get("text") == ""
+                and "Level 0" not in (disabled.get("note") or "")
+                and "1 live transaction: 1 parked" in (disabled.get("note") or "")
+                and [row.get("kind") for row in disabled.get("rows") or []] == ["transaction"]
+                and (disabled.get("levelZero") or {}).get("badge") is False),
+    }
+    return all(checks.values()), checks
+
+
 # The family leg (ADR-020 N.2; WS-E7.1) --------------------------------------------------------
 
 def family_doit(suffix):
@@ -2042,8 +2188,12 @@ def attempts(page_url, shot_path):
         #    waiting for its turn
         result["families_rendering"] = synthetic_family_rendering(observer)
         result["families"] = family_leg(owner, observer, suffix, shot_path)
+        # 5. restricted Level 0 (ADR-022 N.3; slice WS-E9.2): the badge, the session's counts and
+        #    the speculative attempts' rows, rendered from stubbed answers with the flag and without
+        result["level0_rendering"] = synthetic_level0_rendering(observer)
         result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"]
-                            and result["families_rendering"]["ok"] and result["families"]["ok"])
+                            and result["families_rendering"]["ok"] and result["families"]["ok"]
+                            and result["level0_rendering"]["ok"])
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False

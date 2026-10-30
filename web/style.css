@@ -1116,6 +1116,25 @@ mt-inspector[data-busy="true"] * {
   font-style: italic;
 }
 
+/* Restricted Level 0 under Provisional attempts (ADR-022 N.3; slice WS-E9.2): the badge beside
+   diagnostics, the one on each speculative attempt's row, and the session's counts. */
+.mt-kind[data-kind="level0"] {
+  color: var(--mt-accent);
+  border-color: var(--mt-accent);
+}
+
+.mt-kind.mt-level0-badge[hidden] {
+  display: none;
+}
+
+.mt-kind.mt-level0-kind {
+  margin-left: 0;
+}
+
+.mt-level0-line {
+  font-family: var(--mt-mono);
+}
+
 .mt-attempts-empty {
   margin: 0;
 }

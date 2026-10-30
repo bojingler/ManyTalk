@@ -149,8 +149,12 @@ from 0.1.0 on.
   the session's evaluator, the server's listener and the actors its evaluations answered, each one
   row with its current turn's pid, and **Close…** (`lifecycle.closeActor`) where the session may
   close the actor (§15.7). The Inspector pages an object's indexed elements
-  (`inspect.elements`, 64 a page). `tools/browser_check.py` gains `--cancel` (another session's
-  task cancelled from the Processes view) and `--workers` (the column under `serve --parallel`)
+  (`inspect.elements`, 64 a page). Under `manytalk serve --level0` *Provisional attempts* lists
+  restricted Level 0's speculative attempts beside the transactions — the owner's pid, the state,
+  the method's class and selector — with the badge *Level 0* and a line of the session's counts
+  (`diag.levelZero`; ADR-022 N.3): counts and names, never a value. `tools/browser_check.py`
+  gains `--cancel` (another session's task cancelled from the Processes view), `--workers` (the
+  column under `serve --parallel`) and `--attempts`' Level 0 rendering
   ([docs/web-tools.md](docs/web-tools.md),
   [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
 

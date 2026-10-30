@@ -143,7 +143,7 @@ server's sessions are unknown to the new one.
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.levelZero`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts` (since WS-E9.2 with restricted Level 0's speculative attempts beside the transactions), `levelZero` (the session's Level 0 mode and counts, since WS-E9.2), `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
 
@@ -317,38 +317,49 @@ detection, which the family's owner establishes in logical order, after which th
 leaves the list and the family's row counts it. A member waiting for its establishment is parked on
 the wait kind `turn`. A totals line adds the families and the members by state. A transaction is
 shown only here, as diagnostics: no lifecycle operation lists an attempt, a member or a
-transaction-local grant (§4.16.7's second treatment). **Actors** (badge *diagnostics*, ADR-017 J,
-§31.1) lists `RuntimeDiagnostics actors` — name, state, the active turn's pid, queued messages, the
-mailbox capacity (`unbounded` for a mailbox declared so; one spawned without a declaration shows the
-default, 1024), senders waiting for room, turns and failures; counts and pids only, never actor
-contents; at most 50 rows, the live actors first, with a note when there are more — and below it the
-**wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn of 'A')
-waits for a request to 'B', active (turn 15)"; an edge the runtime cannot follow, such as the
-listener's accept, is marked an unknown dependency). A waiting shared-storage access (`awaitAt:`,
-`awaitAt:put:`; ADR-019 I.4, §31) is a known edge to a holder of an ordinary grant that suspends it
-— or, while it only waits for its turn, to the access queued ahead of it, which the edge does not
-tell apart — named with the process names of the table: "process 17 'writer' waits for access to a
-shared storage on process 15 'borrower', which holds a grant suspending it or is queued ahead of
-it"; a transaction waiting at its retry point for a grant's return (I.3) is named so, "process 18
-'w', a transaction at its retry point, waits for access to a shared storage that a grant held by
-process 15 'borrower' suspends". A chain that returns to a process or actor already on it is a
-**cycle** — a logical deadlock the runtime names but does not resolve (§15.9.1) — and is
-highlighted, together with the rows of the actors, processes and attempts on it: a borrower that
-waits for the task its borrow keeps waiting closes one through an access edge. **Admission ledger**
-(badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics ledgerCounts`. **Collections**
-(badge *diagnostics*, since slice WS-E8.4; ADR-021 D.7, E.1; §29.1, §31) lists the collector's
-counters of `RuntimeDiagnostics collections` (`diag.collections`): the stop-the-world collections so
-far, their total and their longest pause in milliseconds, the words the last one left live and the
-root slots it visited — counts only, the numbers `gc_costs` reads; a counter a later runtime adds is
-listed under its own name. The toolbar has **Refresh**, **Auto-refresh every second** (while the
-view is shown and the connection is up), **Show ended processes** and, at its end, **Stop server…**
-(the `server.stop` operation after a confirmation: every connection closes, this tab's included, and
-`manytalk serve` exits). **Show ended processes**: a host's process stays in its slot once it has
-settled, so that the host can read its outcome, and its `terminal` row is hidden by default; a
-settled child — a connection's task included — leaves no row, because the scheduler forgets it
-(ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
-observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the operation
-exposes no worker identity, record index or other process's priority.
+transaction-local grant (§4.16.7's second treatment). Since slice WS-E9.2 (ADR-022 N.3)
+*Provisional attempts* also lists the speculative attempts of restricted Level 0 under `manytalk
+serve --level0` — the owner's pid and name, the state (`issued`, a preempted or held attempt too;
+`running`; `done`; `dropped`), the method's class and selector and the slot of its owner's table,
+in the **Kind** column after the badge *Level 0*, where a transaction's row says `transaction` —,
+with the badge *Level 0* beside *diagnostics*, and the view shows `diag.levelZero`'s counts while
+the session runs restricted Level 0 (a line above the table: the candidate sends, the attempts
+issued, accepted and dropped, by cause, the observations that helped or waited, the rewinds, the
+predictor's suppressions, the attempts live); the totals line counts the Level 0 attempts apart from
+the transactions. Counts and names, never a value (§31, §21.6).
+
+**Actors** (badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state,
+the active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
+one spawned without a declaration shows the default, 1024), senders waiting for room, turns and
+failures; counts and pids only, never actor contents; at most 50 rows, the live actors first, with a
+note when there are more — and below it the **wait chains** of `RuntimeDiagnostics waitChains`, one
+sentence per edge ("process 12 (turn of 'A') waits for a request to 'B', active (turn 15)"; an edge
+the runtime cannot follow, such as the listener's accept, is marked an unknown dependency). A
+waiting shared-storage access (`awaitAt:`, `awaitAt:put:`; ADR-019 I.4, §31) is a known edge to a
+holder of an ordinary grant that suspends it — or, while it only waits for its turn, to the access
+queued ahead of it, which the edge does not tell apart — named with the process names of the table:
+"process 17 'writer' waits for access to a shared storage on process 15 'borrower', which holds a
+grant suspending it or is queued ahead of it"; a transaction waiting at its retry point for a
+grant's return (I.3) is named so, "process 18 'w', a transaction at its retry point, waits for
+access to a shared storage that a grant held by process 15 'borrower' suspends". A chain that
+returns to a process or actor already on it is a **cycle** — a logical deadlock the runtime names
+but does not resolve (§15.9.1) — and is highlighted, together with the rows of the actors, processes
+and attempts on it: a borrower that waits for the task its borrow keeps waiting closes one through
+an access edge. **Admission ledger** (badge *diagnostics*) lists the ten counts of
+`RuntimeDiagnostics ledgerCounts`. **Collections** (badge *diagnostics*, since slice WS-E8.4;
+ADR-021 D.7, E.1; §29.1, §31) lists the collector's counters of `RuntimeDiagnostics collections`
+(`diag.collections`): the stop-the-world collections so far, their total and their longest pause in
+milliseconds, the words the last one left live and the root slots it visited — counts only, the
+numbers `gc_costs` reads; a counter a later runtime adds is listed under its own name. The toolbar
+has **Refresh**, **Auto-refresh every second** (while the view is shown and the connection is up),
+**Show ended processes** and, at its end, **Stop server…** (the `server.stop` operation after a
+confirmation: every connection closes, this tab's included, and `manytalk serve` exits). **Show
+ended processes**: a host's process stays in its slot once it has settled, so that the host can read
+its outcome, and its `terminal` row is hidden by default; a settled child — a connection's task
+included — leaves no row, because the scheduler forgets it (ADR-011 A.2). The badges are the §31
+distinction made visible: diagnostics are implementation observations outside the logical lifecycle
+APIs and outside the Level 0 guarantee, and the operation exposes no worker identity, record index
+or other process's priority.
 
 **The Workers column** (since slice WS-E9.2, the owner's decision D43; ADR-022 L.5 as amended): the
 table's **Workers** column, after **Steps**, counts the workers active for each process now — the
@@ -813,11 +824,51 @@ record whose parent is not listed, in the snapshot's order, followed by its fami
 position order, depth first, each with its `depth`; `limit` cuts that order. `families`,
 `members` and `byMember` (the members by state) count them all. A `String` name is a copy (a
 member names itself inside its own attempt). The records are read generically, as `diag.grants`
-reads its records: an element a later runtime appends is answered as `field18`, …, a value that is not `nil`, a Boolean, a number, a String, a
-Symbol or an Array of those as its class name. **No lifecycle operation shows an attempt**: `lifecycle.self` answers
+reads its records: an element a later runtime appends past the twenty-one names (below) is answered
+as `field22`, …, a value that is not `nil`, a Boolean, a number, a String, a Symbol or an Array of
+those as its class name. **No lifecycle operation shows an attempt**: `lifecycle.self` answers
 only the session's own name and priority and `lifecycle.regions` the ordinary authority state of
 its kept regions (§4.16.7's second treatment; from M6 no transaction-local grant either) — a
 transaction in progress is provisional state, observable only as these diagnostics.
+
+Restricted Level 0 (ADR-022 N.1, N.3; since slice WS-E9.2, the attempts' records since WS-L1.2):
+
+```json
+{ "id": 29, "op": "diag.levelZero", "args": {} }
+{ "id": 29, "result": { "mode": "restricted", "candidates": 12, "attempts": 10, "accepted": 7, "dropped": 1,
+                        "droppedByGuard": 1, "droppedByException": 0, "droppedByEpoch": 0,
+                        "droppedByCancellation": 0, "droppedByPressure": 0, "helped": 3, "waited": 2,
+                        "rewinds": 1, "suppressed": 2, "liveAttempts": 1 } }
+
+{ "id": 30, "op": "diag.attempts", "args": {} }
+{ "id": 30, "result": { "total": 1, "byState": {}, "retries": 0, "families": 0, "members": 0, "byMember": {},
+                        "level0": 1, "level0ByState": { "issued": 1 },
+                        "attempts": [ { "pid": 211, "name": "level0 1", "retries": 0, "state": "issued", "waitKind": null,
+                                        "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": null,
+                                        "position": null, "mode": null, "member": null, "outcome": null,
+                                        "reexecutions": null, "family": null, "kind": "level0",
+                                        "class": "Level0Fixture", "selector": "sumTo:", "slot": 0, "depth": 0 } ] } }
+```
+
+`diag.levelZero` answers `RuntimeDiagnostics levelZero` under its names: `mode` `restricted` under
+`manytalk serve --level0` and `disabled` otherwise, then the session's counts — `candidates` the
+sends considered for an attempt, `attempts` those issued, `accepted`, `dropped` (the sum of its five
+causes: a guard, an exception, a moved code epoch, a cancellation, a resource refusal), `helped` and
+`waited` the observations that ran an attempt themselves or waited for one, `rewinds`, `suppressed`
+the predictor's suppressions and `liveAttempts` —, every count 0 without the flag, read generically
+(an element a later runtime appends as `field16`). Counts only, implementation observations outside
+the refinement guarantee (§21.6): the page shows them while the mode is `restricted`, and decides
+nothing with them. Asking is a barrier of the session's own process: its live attempts are resolved
+first (ADR-022 E.1 row 12). Since slice WS-L1.2 `diag.attempts` lists the live speculative attempts
+beside the transactions: a record of `kind` `level0` holds a transaction's seventeen fields — the
+owner's pid and name (a shell runs under its owner's pid), `retries` 0, `state` `issued` (a
+preempted or held attempt too), `running`, `done` or `dropped`, `waitKind` `null`, the counts 0, the
+member part and `family` `null` — and then `class` (the name of the method's class, `Foo` or `Foo
+class`), `selector` and `slot` (of the owner's table); a transaction's record has no `kind`. The
+asking process lists another process's attempts, its own being resolved before the snapshot.
+`level0` counts them and `level0ByState` tallies their states, while `byState`, `retries`,
+`families`, `members` and `byMember` count the transactions' records and `total` every record;
+`limit` cuts them all in the tree's order.
 
 The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop:
 
@@ -1853,7 +1904,13 @@ driven by the test, which plays the listener (`testADurableSessionAnswersWhileIt
 and `testCancelsAnotherSessionsEvaluationThroughTheListener`), and `HttpServerTest` the listener's
 side (`testAttachesAPresentedSessionAndStartsANewOneOtherwise`,
 `testHandsACancelOfAnEvaluationToItsSession`, `testAnUpgradePresentsItsSessionOnlyWithTheToken` —
-a wrong token is still `403`, whatever id is presented — and `testASessionRequestIsAValue`).
+a wrong token is still `403`, whatever id is presented — and `testASessionRequestIsAValue`). Since
+slice WS-E9.2 `ToolSessionTest` checks the cuts, the Workers column and restricted Level 0 in the
+tools: `testAnswersTheWorkersAsCountsOnly`, `testCountsTheWorkersOfAParallelCollect` (under both
+executors), `testListsTheActorsItsEvaluationsAnswerAndClosesAnIdleOne`,
+`testClosesABusyActorWhoseTurnThenSettles`, `testListsADurableSessionsActorsAndTheTurnsTheyRun`,
+`testPagesTheIndexedElements`, `testAnswersLevelZeroAsCountsOnly` (with `--level0` and without) and
+`testCountsTheLevelZeroAttemptsApart`.
 
 ### In a real browser
 
@@ -2084,4 +2141,11 @@ own, and busy above the evaluation's count —; the screenshot; the evaluation a
 inspect check's sixth step pages the indexed elements of `(1 to: 150) asArray` — the first page
 1–64, **Next** 65–128, **Next** 129–150 (the end, Next off), **Previous** 65–128, each through a
 real click — and opens the `OrderedCollection` at index 1 of `{ OrderedCollection new. 7 }` through
-its **Inspect** (`inspect.elements`).
+its **Inspect** (`inspect.elements`). And the attempts check (`--attempts`) gains a fifth step,
+`attempts.level0_rendering` (ADR-022 N.3): the view renders stubbed `diag.attempts` and
+`diag.levelZero` answers of a session under `--level0` — a transaction and two speculative
+attempts, the session's counts — and the check finds the badge *Level 0* beside *diagnostics*, the
+line of the session's counts, the totals line with the transaction and the two Level 0 attempts
+apart, and each attempt's row marked *Level 0* in the **Kind** column with its method
+(`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
+no badge, no line, the transaction alone.
