@@ -286,7 +286,9 @@ from 0.1.0 on.
   (`manytalk version` prints `runtime layout 10`): images of layout 9 are refused by `manytalk
   verify` and rebuilt with `manytalk build`, and since `run`, `test` and `serve` load an image
   without comparing the layout, a server's binary is swapped only with a fresh image. Image format 1
-  and bytecode 2 are unchanged.
+  and bytecode 2 are unchanged. Against 0.1.x's collector: a collection's pause over live heaps of
+  10 MB to 1 GB stays within 1.6 % either way, the in-process root-set bench reads 0.3 to 1.9 %
+  (at most 0.11 ms) slower, and the dispatch-bound loop, `at:put:` among its sends, is unchanged.
 
 ### Fixed
 

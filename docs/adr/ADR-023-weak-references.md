@@ -1334,7 +1334,53 @@ skipped (D8.2's 980 and the slice's seven), the fault-injection soak's 234; the 
 seeds 1..100, 943 passing and 44 skipped, the differential check and the workloads passing, and
 stage gate 7 with all 291 rows passing. Nothing was written: a dry run below 1000 seeds.
 
-**The numbers.** (Filled in after the slice's hold in the integrator's window.)
+**The numbers.** One hold, 2026-10-30 21:56:02 to 22:16:32 (20.5 minutes): main 4af8938's build
+against the slice's commit 5eb085c (before the merge), two trees at paths of equal length, the
+builds alternating run by run (base, mine, mine, base, …), every run bracketed by CPU readings. The
+first quiet reading came at 22:03:09 (4.0 %), once another slice's GC-stress run that had begun
+before the lock ended. Base's first `gc_costs` run read 8.3 % before (and its repeat 7.2 % after),
+the first `tx_costs` run 7.8 % after (its repeat clean, which the table uses); every other
+`gc_costs` run read under 5 %. Medians of five runs per build; the runtime's pause per collection
+in ms.
+
+| `gc_costs --only heap`: graph, workers | base (range) | mine (range) | mine/base |
+|---|---:|---:|---:|
+| 10 MB, 1 worker | 6.99 (6.94–7.08) | 7.07 (6.88–7.10) | 1.011 |
+| 10 MB, 4 workers | 6.98 (6.96–7.01) | 7.06 (6.98–7.20) | 1.011 |
+| 10 MB, 15 workers | 7.21 (7.20–7.23) | 7.23 (7.19–7.29) | 1.003 |
+| 100 MB, 1 worker | 38.96 (38.75–39.95) | 39.36 (39.05–39.61) | 1.010 |
+| 100 MB, 4 workers | 40.00 (39.73–40.31) | 39.36 (38.68–40.45) | 0.984 |
+| 100 MB, 15 workers | 40.43 (39.69–40.71) | 39.82 (39.57–40.46) | 0.985 |
+| 1 GB, 1 worker | 354.75 (353.88–356.20) | 354.93 (351.82–359.76) | 1.001 |
+| 1 GB, 4 workers | 363.23 (361.12–364.99) | 365.41 (362.31–366.33) | 1.006 |
+| 1 GB, 15 workers | 368.65 (365.37–370.86) | 369.24 (365.78–369.40) | 1.002 |
+
+| `gc_costs --only roots`: root kind | base: at the base, peak, after | mine | mine/base |
+|---|---:|---:|---:|
+| live children (10 000 futures) | 3.50, 5.34, 3.65 | 3.53, 5.43, 3.67 | 1.009, 1.017, 1.005 |
+| endpoints (10 000 receivers) | 3.40, 3.70, 3.40 | 3.45, 3.74, 3.43 | 1.015, 1.011, 1.009 |
+| leases and grants (10 000 forks) | 3.39, 5.86, 3.40 | 3.44, 5.97, 3.46 | 1.015, 1.019, 1.018 |
+| actors (4 000) | 3.40, 3.63, 3.41 | 3.43, 3.63, 3.42 | 1.009, 1.000, 1.003 |
+| regions | 3.39, 3.97, 3.40 | 3.42, 4.01, 3.44 | 1.009, 1.010, 1.012 |
+
+`tx_costs --only plain` (C.1's dispatch-bound loop, `at:put:` among its sends; ms per million
+iterations): base 3043 (3022–3052), mine 3039 (3025–3055); the marked first run 3049 against 3013.
+
+What they say. The heap section's doit makes no weak object, so its collections settle only the
+image's few (the runtime's two tables and region 0's `WeakArray`s): its rows stay within 1.6 % both
+ways, three medians outside base's five-run range — 10 MB and 1 GB on 4 workers above (+1.1 and
++0.6 %), 100 MB on 4 workers below (−1.6 %) —, no direction across the rows. **The roots section
+reads slower on mine in 14 of its 15 rows**, by 0.3 to 1.9 % (0.01 to 0.11 ms of 3.4 to 6.0 ms per
+collection), and eight of the medians lie above base's range: a small cost the slice adds to every
+collection of that in-process bench, which the hold did not take apart. Per collection the slice
+adds the reports' opening and closing, the settlement of the image's weak objects (the
+`WeakArray`s among them, pointer objects on base), one test of the attempt id per traced process
+and, once a retirement batch has installed the hooks, the policy's box; the bench's binary also
+places the collector anew. Stated, not removed. The store refusal costs the dispatch-bound loop
+nothing measurable. **The weak heap was not measured**: the doit (100 000 four-slot `WeakArray`s
+held live, twenty forced collections) failed to compile in all ten runs — two temporaries declared
+and never assigned, ADR-012's assign-once rule —; it is fixed, and its ten runs need about three
+minutes in a window of their own, which WS-P2.2's next hold took before they could run.
 
 **Departures**, each decided conservatively:
 
