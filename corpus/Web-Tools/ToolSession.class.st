@@ -14,6 +14,8 @@ The inspector (ADR-021 D.3; section 28.1, 28.2, 2.1, 2.5, 4.16.7, 28.6.6, 31; sl
 
 The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; section 28.3, 28.6.1–28.6.6, 1.10; slice WS-E8.2), each change one PackageManager apply: (the one writer, C.1) after the session read what it needs to know which change it is, every refusal before any effect and on D.1's tags (reply:refusal:). code.classify { definition, package?, class? } → { kind, properties, newVersionPossible, subclasses, text } is the dry run of a header edit (PackageManager classify:package:against:, answered in the manager's turn, changing nothing): kind noChange, ordinary, descriptorChanging or refused (C.4), the deciding properties, whether the new-version workflow may apply the header, the subclasses that prevent one (D37 question 12) and the sentence the page shows; class names the class the header edits, so a header naming another is the rename it is (refused, #name); notFound for a name no class is bound to. code.defineClass { package, definition, comment?, newVersion?, methods? } → { name, kind, version, epoch, change, package }: a header whose name no class is bound to defines a class of any kind into the package with its methods [{ side, source, category }] (a ClassSave: every method compiled first, the class defined, initialised, sealed and bound last, #classDefined); with newVersion true, the class bound to the name gets a new version (C.5: its methods recompiled from their sources against the new definition, a fresh descriptor and domain, the name rebound, the old class retired with its instances, #classVersioned; refused for a class with subclasses, naming them); a header of a bound name without newVersion is the header change in place (a ClassUpdate: classified first — noChange, or an ordinary change applied through Class >> primUpdate: and #classChanged, or refused with its classification, never applied to the class, section 28.6.1), which takes no methods and moves a class only through its header's #package key. The answer is D.1's { name, kind, version, epoch } — kind the class's (identity, value, abstract), version its number among the versions of its name — with change (classDefined, classVersioned, classChanged, noChange) and package. code.removeClass { name } → { epoch } unbinds the name (Smalltalk removeKey:, #classRemoved): the class stays linked, retired, listed by code.classes with its mark; a kernel class, or one with subclasses bound to their names (named), is refused. code.definePackage { name, requires?, comment? } → { name, epoch } adds a package to the registry (#immutable policies, #packageDefined), listed at once without a class; code.removePackage { name } → { name, epoch } removes one without classes bound to their names that no package requires (#packageRemoved). Refusals: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text with no position), notFound (no such package, superclass or bound class), refused { reason, properties, classification? } (the kernel's packages, a bound name, the subclasses, a protected selector, an abandoned definition with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration; a refused header change or new version carries its classification), badRequest. The change events are code.changed's class and package kinds — #classDefined, #classChanged, #classVersioned, #classRemoved, #packageDefined, #packageRemoved —, class the class's or the package's name, side and selector null. Under manytalk serve --sources-dir the session asks its sources writer after each change (askSourcesWriter:with:into:): syncClass:categories: after a definition, a header change and a new version, classRemoved:package: after a removal, syncPackage: and packageRemoved: after the package changes; the reply gains written and the writer's warnings — the files a removal leaves to delete by hand, the old file of a class that moved to another package —, never undoing the image's change.
 
+Implementors and senders (ADR-022 J row 7; slice WS-E9.1), two read-only code.* operations of the front process, answered through PackageManager's selector index (its class comment): code.implementors { selector, from?, limit? } lists the classes bound to their names whose instance side or class side defines the selector in its own method dictionary (PackageManager implementorsOf:, sorted by class, the instance side first), code.senders { selector, from?, limit? } the methods whose literal frame, or one of their blocks', holds it (PackageManager sendersOf:, sorted by class, side and selector; a Symbol pushed as a literal counts, a Symbol inside a literal Array does not). Each answers { selector, kind, note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }: kind special for the fourteen selectors the instruction sendSpecial sends (no literal names them: their senders are not found by literals), inlined for those the compiler inlines where a literal block is their receiver or argument (inlinedSelectors), ordinary otherwise, with note the sentence the browser shows for the first two (nil otherwise); total how many methods there are, methods at most limit of them (methodListLimit, 100, when absent; 1 to methodListLimitMaximum) from the 1-based position from on (1 when absent), each the browser's address of the method — the class, the side, the selector, the package it lists the class under and the protocol of the method, read through the logical reflection the other code.* operations read (section 28.1). badRequest for a missing or empty selector or a mistyped from or limit; refused { reason, properties } when the manager cannot be asked (inside a transaction). The browser's method menu opens them (Implementors, Senders) in a list that navigates to each method.
+
 M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left is inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 (D37, question 6). diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
@@ -168,6 +170,24 @@ ToolSession class >> sessionNumberOfEvaluator: aName [
 	digits := aName copyFrom: prefix size + 1 to: aName size - suffix size.
 	(digits allSatisfy: [ :each | each isDigit ]) ifFalse: [ ^ nil ].
 	^ digits asInteger
+]
+
+{ #category : #constants }
+ToolSession class >> methodListLimit [
+	"How many methods code.implementors and code.senders answer without a limit argument (ADR-022 J row 7; slice WS-E9.1): a page of the browser's list, the rest asked for from the position after it."
+	^ 100
+]
+
+{ #category : #constants }
+ToolSession class >> methodListLimitMaximum [
+	"The largest limit argument code.implementors and code.senders accept: every answer is rendered as JSON by the session's front process."
+	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> inlinedSelectors [
+	"The selectors the code generator compiles inline, with no send and so no literal naming them, where their receiver or argument is a literal block of the form it takes (mt_compiler's inline_shape, CodeGenerator >> inlineShapeOf:): the conditionals, the loops with to:do:, and a literal block's value, value:, … and valueWithArguments: of a literal Array (a binding block, ADR-004). code.senders names them as such; ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms compiles each inline form and finds no literal of it."
+	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments:)
 ]
 
 { #category : #constants }
@@ -663,6 +683,8 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'code.save' ifTrue: [ ^ self save: args id: id ].
 	op = 'code.removeMethod' ifTrue: [ ^ self removeMethod: args id: id ].
 	op = 'code.export' ifTrue: [ ^ self export: args id: id ].
+	op = 'code.implementors' ifTrue: [ ^ self implementors: args id: id ].
+	op = 'code.senders' ifTrue: [ ^ self senders: args id: id ].
 	op = 'code.classify' ifTrue: [ ^ self classify: args id: id ].
 	op = 'code.defineClass' ifTrue: [ ^ self defineClass: args id: id ].
 	op = 'code.removeClass' ifTrue: [ ^ self removeClass: args id: id ].
@@ -1296,6 +1318,97 @@ ToolSession >> source: args id: id [
 		at: 'epoch' put: epoch;
 		at: 'generated' put: (self isGeneratedMethod: method);
 		yourself)
+]
+
+{ #category : #'operations - references' }
+ToolSession >> implementors: args id: id [
+	"code.implementors { selector, from?, limit? } (ADR-022 J row 7; slice WS-E9.1): the classes bound to their names whose instance side or class side defines the selector in its own method dictionary — PackageManager implementorsOf:, answered from the selector index the manager maintains at every installation and removal, exact when it answers —, sorted by class and side (the instance side first), as methodListOf:selector:operation:from:limit: renders them."
+	self references: args id: id operation: #implementors
+]
+
+{ #category : #'operations - references' }
+ToolSession >> senders: args id: id [
+	"code.senders { selector, from?, limit? } (ADR-022 J row 7; slice WS-E9.1): the methods whose literal frame, or one of their blocks', holds the selector — PackageManager sendersOf:, every method of the index read in the manager's turn —, sorted by class, side and selector; a selector the compiler inlines or sends by sendSpecial is named as such (selectorKindOf:), its sends naming no literal."
+	self references: args id: id operation: #senders
+]
+
+{ #category : #'operations - references' }
+ToolSession >> references: args id: id operation: aSymbol [
+	"code.implementors (aSymbol #implementors) or code.senders (#senders): the arguments checked — selector a non-empty String, from a positive Integer (1 when absent), limit a positive Integer up to methodListLimitMaximum (methodListLimit when absent) —, PackageManager asked in its turn (refused { reason, properties } when it cannot be: inside a transaction, TransactionEffectError), the answer paged."
+	| selector from limit entries |
+	selector := self stringArgument: 'selector' of: args.
+	(selector isNil or: [ selector isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.implementors and code.senders need a selector string' ].
+	from := args at: 'from' ifAbsent: [ 1 ].
+	(from isInteger and: [ from >= 1 ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'from must be an Integer of at least 1: the position of the first method answered' ].
+	limit := args at: 'limit' ifAbsent: [ self class methodListLimit ].
+	(limit isInteger and: [ limit between: 1 and: self class methodListLimitMaximum ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class methodListLimitMaximum printString ].
+	entries := [ aSymbol == #senders
+			ifTrue: [ PackageManager sendersOf: selector asSymbol ]
+			ifFalse: [ PackageManager implementorsOf: selector asSymbol ] ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	self reply: id result: (self methodListOf: entries selector: selector asSymbol operation: aSymbol from: from limit: limit)
+]
+
+{ #category : #'operations - references' }
+ToolSession >> methodListOf: entries selector: aSymbol operation: anOperation from: from limit: limit [
+	"The answer of code.implementors and code.senders: { selector, kind, note, total, from, limit, methods } — kind and note as selectorKindOf: and selectorNoteOf:operation: name the selector, total how many methods the manager answered, methods at most limit of them from the 1-based position from on, each a row of methodRowOf:selector: (none past the last)."
+	| rows last |
+	rows := OrderedCollection new.
+	last := (from + limit - 1) min: entries size.
+	from to: last do: [ :index | rows add: (self methodRowOf: (entries at: index) selector: aSymbol) ].
+	^ Dictionary new
+		at: 'selector' put: aSymbol asString;
+		at: 'kind' put: (self selectorKindOf: aSymbol);
+		at: 'note' put: (self selectorNoteOf: aSymbol operation: anOperation);
+		at: 'total' put: entries size;
+		at: 'from' put: from;
+		at: 'limit' put: limit;
+		at: 'methods' put: rows asArray;
+		yourself
+]
+
+{ #category : #'operations - references' }
+ToolSession >> methodRowOf: anEntry selector: aSymbol [
+	"One method of a list, the browser's address of it: { class, side, selector, package, protocol } — the entry's class name and side, its selector (an implementor's pair carries none: aSymbol), the package the browser lists the class under (packageNameOf:) and the protocol the method is filed under (Behavior >> protocolOf:), both read now through the logical reflection the browser reads (section 28.1); package and protocol null for a class or a method that went since the manager answered."
+	| name side selector class behavior method |
+	name := anEntry at: 1.
+	side := anEntry at: 2.
+	selector := anEntry size >= 3 ifTrue: [ anEntry at: 3 ] ifFalse: [ aSymbol ].
+	class := self boundClassNamed: name.
+	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ class class ] ifFalse: [ class ] ].
+	method := behavior isNil ifTrue: [ nil ] ifFalse: [ behavior compiledMethodAt: selector ifAbsent: [ nil ] ].
+	^ Dictionary new
+		at: 'class' put: name asString;
+		at: 'side' put: side asString;
+		at: 'selector' put: selector asString;
+		at: 'package' put: (class isNil ifTrue: [ nil ] ifFalse: [ self packageNameOf: class ]);
+		at: 'protocol' put: (method isNil ifTrue: [ nil ] ifFalse: [ behavior protocolOf: method ]);
+		yourself
+]
+
+{ #category : #'operations - references' }
+ToolSession >> selectorKindOf: aSymbol [
+	"How the compilers treat the selector: special — one of the fourteen the instruction sendSpecial sends, naming no literal (Bytecodes specialSelectors, mt_bytecode's SpecialSelector; ADR-005) —, inlined — compiled inline where its receiver or argument is a literal block of the form it takes (inlinedSelectors) —, or ordinary."
+	(Bytecodes specialSelectors includes: aSymbol) ifTrue: [ ^ 'special' ].
+	(self class inlinedSelectors includes: aSymbol) ifTrue: [ ^ 'inlined' ].
+	^ 'ordinary'
+]
+
+{ #category : #'operations - references' }
+ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
+	"The sentence the browser shows over the list of a special or an inlined selector, nil for an ordinary one."
+	| kind |
+	kind := self selectorKindOf: aSymbol.
+	kind = 'special' ifTrue: [
+		^ anOperation == #senders
+			ifTrue: [ '#' , aSymbol asString , ' is a special selector: the compiler sends it with the instruction sendSpecial, which names no literal (ADR-005), so the methods that send it are not found by their literals; those listed name it as a literal' ]
+			ifFalse: [ '#' , aSymbol asString , ' is a special selector: the instruction sendSpecial that sends it answers small integers and the like without a send (its fast path, ADR-005); these methods run for the others' ] ].
+	kind = 'inlined' ifTrue: [
+		^ anOperation == #senders
+			ifTrue: [ 'the compiler inlines #' , aSymbol asString , ' where its receiver or argument is a literal block: those uses are no sends and name no literal; the methods listed send it otherwise, or name it as a literal' ]
+			ifFalse: [ 'the compiler inlines #' , aSymbol asString , ' where its receiver or argument is a literal block: these methods run only for the sends it leaves' ] ].
+	^ nil
 ]
 
 { #category : #'operations - browsing' }

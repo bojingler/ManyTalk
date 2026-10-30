@@ -567,6 +567,66 @@ PackageManagerTest >> testTheClassesOfAPackageAreItsBoundClasses [
 	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
 ]
 
+{ #category : #support }
+PackageManagerTest >> walkedImplementorsOf: aSymbol [
+	"What the selector index must answer for aSymbol, found apart from it: the { name. side } of every class bound to its name in the global table whose own method dictionary (includesSelector:), or its metaclass's, holds aSymbol, in the index's order (the name, the instance side first)."
+	| pairs absent |
+	pairs := OrderedCollection new.
+	absent := [ nil ].
+	Smalltalk keys do: [ :key |
+		| value |
+		value := Smalltalk at: key ifAbsent: absent.
+		(value notNil and: [ value isClass and: [ value name == key ] ]) ifTrue: [
+			(value includesSelector: aSymbol) ifTrue: [ pairs add: (Array with: key with: #instance) ].
+			(value class includesSelector: aSymbol) ifTrue: [ pairs add: (Array with: key with: #class) ] ] ].
+	^ pairs asArray sorted: [ :a :b |
+		(a at: 1) asString < (b at: 1) asString or: [ (a at: 1) == (b at: 1) and: [ (a at: 2) == #instance ] ] ]
+]
+
+{ #category : #tests }
+PackageManagerTest >> testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager [
+	"ADR-022 J row 7 (slice WS-E9.1): implementorsOf: answers, from the manager's selector index, the classes bound to their names that define a selector themselves, the instance side and the class side apart — what a walk of the global table finds —, as read-only values; a selector nothing defines has no implementor. Every change the manager applies — a method saved and removed on either side, a class defined with methods on both sides, its new version with another, a header change, the class removed — is entered in place, the index never walked again (selectorIndexBuilds unchanged) and every answer exact. Every change of the test goes through the manager, so that the index is exact behind it and a soak's later seeds walk nothing: a change behind the manager's back, which the next query's walk finds, is ToolSessionTest's (testTheImplementorsAreExactAfterEveryInstallationAndRemoval), outside the gates' soak."
+	| name builds var package answer |
+	name := self freshName: 'PMIndexed'.
+	package := nil.
+	self assert: (self walkedImplementorsOf: #printOn:) equals: (PackageManager implementorsOf: #printOn:) asArray.
+	self assert: (self walkedImplementorsOf: #new) equals: (PackageManager implementorsOf: #new) asArray.
+	answer := PackageManager implementorsOf: #printOn:.
+	self assert: answer isReadOnly.
+	self assert: (answer allSatisfy: [ :each | each isReadOnly and: [ each size = 2 ] ]).
+	self assert: (answer includes: #(#PackageManager #instance)).
+	self assert: ((PackageManager implementorsOf: #new) includes: #(#OrderedCollection #class)).
+	self assert: #() equals: (PackageManager implementorsOf: #pmIndexNoSuchSelectorAnywhere) asArray.
+	self should: [ PackageManager implementorsOf: 'printOn:' ] raise: InvalidArgument.
+	builds := PackageManager selectorIndexBuilds.
+	[ PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'pmIndexProbe ^ #instance' category: #probing).
+	PackageManager apply: (MethodSave behavior: PackageManagerFixture class source: 'pmIndexProbe ^ #class' category: #probing).
+	self assert: #(#(#PackageManagerFixture #instance) #(#PackageManagerFixture #class)) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	PackageManager apply: (MethodRemoval behavior: PackageManagerFixture selector: #pmIndexProbe).
+	self assert: #(#(#PackageManagerFixture #class)) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	PackageManager apply: (MethodRemoval behavior: PackageManagerFixture class selector: #pmIndexProbe).
+	self assert: #() equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	package := self scratchPackageNamed: 'PMIndex'.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject }' comment: nil newVersion: false methods: { { #instance. 'pmIndexProbe ^ 1'. #probing }. { #class. 'pmIndexMade ^ self new'. #probing } }).
+	self assert: { { name. #instance } } equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: { { name. #class } } equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ] }' comment: nil newVersion: true methods: { { #instance. 'pmIndexOther ^ a'. #probing } }).
+	self assert: { { name. #instance } } equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: { { name. #instance } } equals: (PackageManager implementorsOf: #pmIndexOther) asArray.
+	self assert: #classChanged equals: (PackageManager apply: (ClassUpdate className: name definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ] }' comment: 'changed')) kind.
+	self assert: { { name. #class } } equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
+	PackageManager apply: (ClassRemoval className: name).
+	self assert: #() equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: #() equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
+	self assert: builds = PackageManager selectorIndexBuilds description: 'a change of the manager walked the image again'.
+	self assert: (self walkedImplementorsOf: #pmIndexProbe) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray ]
+		ensure: [
+			{ PackageManagerFixture. PackageManagerFixture class } do: [ :each |
+				(each includesSelector: #pmIndexProbe) ifTrue: [ PackageManager apply: (MethodRemoval behavior: each selector: #pmIndexProbe) ifRefused: [ :refusal | nil ] ] ].
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			package isNil ifFalse: [ PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ] ]
+]
+
 { #category : #tests }
 PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	"The CodeChange hierarchy, CodeChangeResult and CodeChangeRefusal are values that cross the manager's boundary as data (the method changes and the refusals reference-free, ADR-016 §2); their arguments are checked before anything is sent."

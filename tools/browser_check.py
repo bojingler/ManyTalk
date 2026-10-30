@@ -182,7 +182,22 @@ grip and, the window PANES_TALLER pixels taller and back, fills the space while 
 its height right under it, as far from the window's bottom (lone_editor_steps, assess_lone_editor),
 and every text area's grip is TEXT_AREA_GRIPS' (the package pane's comment the only one with a
 grip). (4) The second tab saves a new body, and the
-first — showing the method, unmodified — reloads it and marks it "changed elsewhere". (5) Remove
+first — showing the method, unmodified — reloads it and marks it "changed elsewhere". (4b) The
+method menu (ADR-022 J row 7, slice WS-E9.1; `edit.references`): a method of the run's class sending
+the leg's selector from a block (edit_caller_source) and a class-side method of the selector are
+saved; a real click on Method ▾ shows the menu (role menu, the entries Implementors and Senders, the
+focus on the first, the button's aria-expanded true); Implementors lists the instance side and the
+class side, the instance side first (reference_label, references_heading mirror the page), and a
+click on the class side's row browses it — the side switched, the method's source shown —, the list
+staying open with the row selected; ArrowDown on the button opens the menu, ArrowDown and Enter
+choose Senders, which lists the sending method, found through its block's literals, the focus back
+on the button; Enter in the list browses it; a right click on PackageManager >> printOn: in the
+selectors list opens the menu as the selector's context menu, Implementors answers a page of
+REFERENCES_PAGE methods with More, More the next page, and a click on a method of another package
+browses it there (<name>-references.png); Close closes the list. The leg's two methods are removed
+again, and the first tab shows browserCheck<n> as before. The second tab's derived method (step 6)
+has the menu too, a read-only method's.
+(5) Remove
 method… (the confirmation accepted): both lists lose it. (6) The second tab opens
 ClassSideFormsFixture class >> initializeDeclaredBindings, which the class header generates: shown
 derived, read-only, without Save, Remove method… off. (7) The workspace's Inspect it keeps an
@@ -425,7 +440,7 @@ def browser_pane(cdp):
                                              : pre.textContent,
                                        kind: pre.dataset.kind,
                                        status: b.querySelector('.mt-browser-status').textContent,
-                                       counts: [...b.querySelectorAll('.mt-list')].map(l => Number(l.dataset.count || 0)) }); })()
+                                       counts: [...b.querySelectorAll('.mt-list[data-list]')].map(l => Number(l.dataset.count || 0)) }); })()
     """))
 
 SHOWN_HEADER = ("(() => { const pane = document.querySelector('mt-browser .mt-browser-classpane'); "
@@ -2563,6 +2578,220 @@ def text_area_grips(cdp):
     return json.loads(cdp.evaluate("JSON.stringify(Object.fromEntries(Object.entries(%s).map(([name, selector]) => "
                                    "[name, getComputedStyle(document.querySelector(selector)).resize])))" % json.dumps(TEXT_AREAS)))
 
+# --edit's method menu (ADR-022 J row 7; slice WS-E9.1): Implementors and Senders ---------------
+
+METHOD_MENU = "Method ▾"
+REFERENCE_ENTRIES = ["Implementors", "Senders"]
+REFERENCES_PAGE = 100  # ToolSession methodListLimit: an Implementors or Senders list's page
+MENU_KERNEL_PACKAGE, MENU_KERNEL_CLASS, MENU_KERNEL_PROTOCOL, MENU_KERNEL_SELECTOR = (
+    "System", "PackageManager", "printing", "printOn:")
+
+def reference_label(row):
+    """One method of an Implementors or Senders list (mt-browser.js's referenceLabel; slice
+    WS-E9.1): its label `Class >> selector` (`Class class >> selector` on the class side) and its
+    detail `package · protocol`, what the browser navigates by."""
+    side = " class" if row.get("side") == "class" else ""
+    parts = [part for part in (row.get("package"), row.get("protocol")) if isinstance(part, str) and part]
+    return {"label": f"{row.get('class')}{side} >> {row.get('selector')}", "detail": " · ".join(parts)}
+
+def references_heading(operation, answer, shown):
+    """The heading of an Implementors or Senders list (mt-browser.js's referencesHeading): what it
+    lists, the selector, and how many of the answer's total methods it shows."""
+    total = answer.get("total")
+    total = total if isinstance(total, int) and not isinstance(total, bool) else shown
+    what = "Senders" if operation == "code.senders" else "Implementors"
+    count = f"{total} method{'' if total == 1 else 's'}" if shown >= total else f"{shown} of {total} methods"
+    return f"{what} of #{answer.get('selector')}  ·  {count}"
+
+def edit_caller_source(suffix):
+    """The method the menu's step saves into the leg's class: it sends the leg's selector from a
+    block, so that Senders finds it through the block's literals (a CompiledBlock's frame)."""
+    return f"browserCaller{suffix}\n\t\"sends the checked selector from a block\"\n\t^ #(1) collect: [ :each | self browserCheck{suffix} ]"
+
+def edit_class_side_source(suffix):
+    """The class side's method of the leg's selector, a second implementor."""
+    return f"browserCheck{suffix}\n\t^ #classSide"
+
+def references_state(cdp):
+    """The browser's method menu and its Implementors or Senders list as the page shows them."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const pane = b.querySelector('.mt-browser-references');
+               const menu = b.querySelector('.mt-browser-methodmenu');
+               const button = [...b.querySelectorAll('.mt-browser-column[data-list="selectors"] button')].find((each) => each.textContent === %s);
+               const more = [...pane.querySelectorAll('button')].find((each) => each.textContent === 'More');
+               const note = pane.querySelector('.mt-browser-references-note');
+               const active = document.activeElement;
+               const side = b.querySelector('.mt-side-button[aria-pressed="true"]');
+               return JSON.stringify({
+                 references: b.references, paneShown: !pane.hidden,
+                 heading: pane.querySelector('.mt-browser-references-heading').textContent,
+                 note: note.hidden ? null : note.textContent, moreShown: !more.hidden,
+                 rows: [...pane.querySelectorAll('.mt-list-item')].map((li) => ({
+                   label: li.querySelector('.mt-list-label').textContent,
+                   detail: (li.querySelector('.mt-list-detail') || {}).textContent ?? '',
+                   selected: li.getAttribute('aria-selected') === 'true' })),
+                 listRole: pane.querySelector('.mt-list').getAttribute('role'),
+                 menuShown: !menu.hidden, menuRole: menu.getAttribute('role'),
+                 entries: [...menu.querySelectorAll('[role="menuitem"]')].map((li) => li.textContent),
+                 buttonDisabled: button.disabled, expanded: button.getAttribute('aria-expanded'),
+                 hasPopup: button.getAttribute('aria-haspopup'),
+                 focus: !active ? null : active.getAttribute('role') === 'menuitem' ? `menuitem ${active.textContent}`
+                        : active === button ? 'button' : active.classList.contains('mt-browser-references-list') ? 'list'
+                        : active.tagName.toLowerCase(),
+                 sideShown: side ? side.dataset.side : null,
+                 selection: b.selection, editing: b.editing,
+                 status: b.querySelector('.mt-browser-status').textContent }); })()
+    """ % json.dumps(METHOD_MENU)))
+
+def menu_entry(label):
+    """The method menu's entry labelled `label`, as a JavaScript expression."""
+    return f"[...document.querySelectorAll('mt-browser .mt-browser-methodmenu [role=\"menuitem\"]')].find((li) => li.textContent === {json.dumps(label)})"
+
+def reference_row(index):
+    """The Implementors or Senders list's method at `index` (0-based), as a JavaScript expression."""
+    return f"document.querySelectorAll('mt-browser .mt-browser-references .mt-list-item')[{int(index)}]"
+
+def right_click_element(cdp, selector_js):
+    """A click of the right button at the centre of the element the JavaScript expression answers
+    (the page's contextmenu event), through input events; answers the point."""
+    rect = json.loads(cdp.evaluate(f"""
+      (() => {{ const el = {selector_js}; if (!el) return 'null';
+               el.scrollIntoView({{block: 'nearest'}});
+               const r = el.getBoundingClientRect();
+               return JSON.stringify({{x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width}}); }})()
+    """))
+    if rect is None or rect["w"] == 0:
+        raise RuntimeError(f"nothing to right-click for {selector_js}")
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", type=kind, x=rect["x"], y=rect["y"], button="right", buttons=2 if kind == "mousePressed" else 0, clickCount=1)
+    return rect
+
+def references_idle(cdp, operation, selector, shown=None, seconds=15.0):
+    """Waits until the list of `operation` for `selector` is shown (with `shown` methods when given)
+    and the browser is not busy."""
+    count = "" if shown is None else f" && r.rows.length === {int(shown)}"
+    return browser_idle(cdp, f"(() => {{ const r = document.querySelector('mt-browser').references; return r !== null && r.operation === {json.dumps(operation)} && r.selector === {json.dumps(selector)}{count}; }})()", seconds)
+
+def references_steps(first, package, klass, selector, suffix, shot_path):
+    """The method menu (ADR-022 J row 7, slice WS-E9.1) on the --edit leg's class, its method
+    browserCheck<n> selected and unmodified: see the module documentation, step (4b); the list of
+    printOn:'s implementors in a screenshot (shot_path). Answers the checks; leaves the first tab
+    showing browserCheck<n> again, the leg's two other methods removed."""
+    result = {}
+    caller = f"browserCaller{suffix}"
+    def own(side, chosen, protocol=EDIT_PROTOCOL):
+        return reference_label({"class": klass, "side": side, "selector": chosen, "package": package, "protocol": protocol})
+    result["saved"] = {"caller": save_through_client(first, klass, edit_caller_source(suffix), EDIT_PROTOCOL),
+                       "class_side": request_through_client(first, "code.save", {"class": klass, "side": "class",
+                                                                                 "source": edit_class_side_source(suffix), "category": EDIT_PROTOCOL})}
+    browser_idle(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(selector)}", 10.0)
+    # (a) Method ▾, a real click: the menu with its two entries, the focus on the first
+    before = references_state(first)
+    click_element(first, browser_button(METHOD_MENU, "selectors"))
+    wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    state = references_state(first)
+    result["menu"] = {"entries": state["entries"], "focus": state["focus"], "expanded": state["expanded"],
+                      "ok": not before["buttonDisabled"] and before["hasPopup"] == "menu" and before["expanded"] == "false"
+                            and state["menuShown"] and state["menuRole"] == "menu" and state["entries"] == REFERENCE_ENTRIES
+                            and state["focus"] == "menuitem Implementors" and state["expanded"] == "true"}
+    # (b) Implementors, a real click: the instance side and the class side, the instance side first
+    click_element(first, menu_entry("Implementors"))
+    references_idle(first, "code.implementors", selector)
+    state = references_state(first)
+    rows = [own("instance", selector), own("class", selector)]
+    result["implementors"] = {"heading": state["heading"], "rows": state["rows"],
+                              "ok": state["paneShown"] and not state["menuShown"] and state["expanded"] == "false"
+                                    and state["listRole"] == "listbox" and state["note"] is None and not state["moreShown"]
+                                    and state["heading"] == references_heading("code.implementors", {"selector": selector, "total": 2}, 2)
+                                    and [(row["label"], row["detail"]) for row in state["rows"]] == [(row["label"], row["detail"]) for row in rows]}
+    # (c) the class side's row, a real click: the browser on the class side's method, the list open
+    click_element(first, reference_row(1))
+    browser_idle(first, f"document.querySelector('mt-browser').editing?.side === 'class' && document.querySelector('mt-browser').editing?.selector === {json.dumps(selector)}", 15.0)
+    state = references_state(first)
+    result["browse_class_side"] = {"selection": state["selection"], "side": state["sideShown"],
+                                   "ok": state["selection"]["side"] == "class" and state["sideShown"] == "class"
+                                         and state["selection"]["klass"] == klass and state["selection"]["package"] == package
+                                         and state["selection"]["protocol"] == EDIT_PROTOCOL and state["selection"]["selector"] == selector
+                                         and (state["editing"] or {}).get("source") == edit_class_side_source(suffix)
+                                         and state["paneShown"] and [row["selected"] for row in state["rows"]] == [False, True]}
+    # (d) by the keyboard: ArrowDown on Method ▾ opens the menu, ArrowDown and Enter choose Senders —
+    #     the caller, found through its block's literals —, the focus back on the button
+    first.evaluate(f"{browser_button(METHOD_MENU, 'selectors')}.focus(); 'focused'")
+    press_key(first, "ArrowDown", "ArrowDown", 40, modifiers=0)
+    wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    press_key(first, "ArrowDown", "ArrowDown", 40, modifiers=0)
+    moved = references_state(first)["focus"]
+    press_key(first, "Enter", "Enter", 13, modifiers=0)
+    references_idle(first, "code.senders", selector)
+    state = references_state(first)
+    result["senders"] = {"heading": state["heading"], "rows": state["rows"], "moved_to": moved, "focus": state["focus"],
+                         "ok": moved == "menuitem Senders" and state["focus"] == "button" and not state["menuShown"]
+                               and state["heading"] == references_heading("code.senders", {"selector": selector, "total": 1}, 1)
+                               and [(row["label"], row["detail"]) for row in state["rows"]] == [(own("instance", caller)["label"], own("instance", caller)["detail"])]
+                               and state["note"] is None}
+    # (e) Enter in the list: the caller, on the instance side again
+    first.evaluate("document.querySelector('mt-browser .mt-browser-references-list').focus(); 'focused'")
+    press_key(first, "Enter", "Enter", 13, modifiers=0)
+    browser_idle(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(caller)}", 15.0)
+    state = references_state(first)
+    result["browse_sender"] = {"selection": state["selection"],
+                               "ok": state["selection"]["side"] == "instance" and state["sideShown"] == "instance"
+                                     and state["selection"]["klass"] == klass and state["selection"]["selector"] == caller
+                                     and (state["editing"] or {}).get("source") == edit_caller_source(suffix)
+                                     and state["paneShown"] and state["rows"] and state["rows"][0]["selected"]}
+    # (f) a kernel method's context menu (the right button on the selector): Implementors of
+    #     printOn:, a page and More, then a method of another package browsed; Close
+    open_browser_on(first, MENU_KERNEL_PACKAGE, MENU_KERNEL_CLASS, MENU_KERNEL_PROTOCOL)
+    select_in_browser(first, "selectors", MENU_KERNEL_SELECTOR)
+    right_click_element(first, f"document.querySelector('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item[data-value=\"{MENU_KERNEL_SELECTOR}\"]')")
+    shown = wait_until(first, "!document.querySelector('mt-browser .mt-browser-methodmenu').hidden", 5.0)
+    focus = references_state(first)["focus"]
+    click_element(first, menu_entry("Implementors"))
+    references_idle(first, "code.implementors", MENU_KERNEL_SELECTOR)
+    page = references_state(first)
+    total = (page["references"] or {}).get("total") or 0
+    if page["moreShown"]:
+        click_element(first, f"[...document.querySelectorAll('mt-browser .mt-browser-references button')].find((b) => b.textContent === 'More')")
+        references_idle(first, "code.implementors", MENU_KERNEL_SELECTOR, min(total, 2 * REFERENCES_PAGE))
+    paged = references_state(first)
+    other = next((index for index, row in enumerate(paged["rows"]) if not row["detail"].startswith(MENU_KERNEL_PACKAGE + " ")), None)
+    target = (paged["references"] or {}).get("rows", [])[other] if other is not None else {}
+    if other is not None:
+        click_element(first, reference_row(other))
+        browser_idle(first, f"document.querySelector('mt-browser').selection.klass === {json.dumps(target.get('class'))} && document.querySelector('mt-browser').editing?.selector === {json.dumps(MENU_KERNEL_SELECTOR)}", 15.0)
+    state = references_state(first)
+    screenshot(first, shot_path)
+    result["screenshot"] = shot_path
+    result["context_menu"] = {"menu_shown": bool(shown), "focus": focus, "total": total, "first_page": len(page["rows"]),
+                              "after_more": len(paged["rows"]), "browsed": target, "selection": state["selection"],
+                              "ok": bool(shown) and focus == "menuitem Implementors" and total > REFERENCES_PAGE
+                                    and len(page["rows"]) == REFERENCES_PAGE and page["moreShown"]
+                                    and page["heading"] == references_heading("code.implementors", {"selector": MENU_KERNEL_SELECTOR, "total": total}, REFERENCES_PAGE)
+                                    and len(paged["rows"]) == min(total, 2 * REFERENCES_PAGE)
+                                    and paged["moreShown"] == (total > 2 * REFERENCES_PAGE)
+                                    and other is not None and state["selection"]["package"] == target.get("package")
+                                    and state["selection"]["klass"] == target.get("class")
+                                    and state["selection"]["side"] == target.get("side")
+                                    and state["selection"]["protocol"] == target.get("protocol")
+                                    and state["selection"]["selector"] == MENU_KERNEL_SELECTOR
+                                    and state["paneShown"] and state["rows"][other]["selected"]}
+    click_element(first, f"[...document.querySelectorAll('mt-browser .mt-browser-references button')].find((b) => b.textContent === 'Close')")
+    closed = wait_until(first, "document.querySelector('mt-browser .mt-browser-references').hidden && document.querySelector('mt-browser').references === null", 5.0)
+    result["closed"] = bool(closed)
+    # back to the leg's method, the leg's two other methods removed
+    for args in ({"class": klass, "side": "instance", "selector": caller}, {"class": klass, "side": "class", "selector": selector}):
+        result.setdefault("removed", []).append(request_through_client(first, "code.removeMethod", args).get("result") is not None)
+    open_browser_on(first, package, klass)
+    click_element(first, "document.querySelector('mt-browser .mt-side-button[data-side=\"instance\"]')")
+    browser_idle(first, f"{has_item('protocols', EDIT_PROTOCOL)}", 10.0)
+    select_in_browser(first, "protocols", EDIT_PROTOCOL)
+    select_in_browser(first, "selectors", selector)
+    browser_idle(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(selector)}", 10.0)
+    result["ok"] = (all(result[key]["ok"] for key in ("menu", "implementors", "browse_class_side", "senders", "browse_sender", "context_menu"))
+                    and result["closed"] and result["removed"] == [True, True])
+    return result
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -2687,6 +2916,9 @@ def edit(page_url, shot_path):
                                              and "reloaded" in state["status"] and state["statusKind"] == "changed"
                                              and state["editing"]["epoch"] == changed.get("epoch")}
 
+        # 4b. the method menu (slice WS-E9.1): Implementors and Senders, the list browsing each method
+        result["references"] = references_steps(first, package, klass, selector, suffix, f"{stem}-references{ext or '.png'}")
+
         # 5. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
         first.evaluate("window.confirm = () => true; 'confirmations accepted'")
         second.evaluate("window.confirm = () => true; 'confirmations accepted'")
@@ -2708,10 +2940,12 @@ def edit(page_url, shot_path):
         select_in_browser(second, "selectors", "initializeDeclaredBindings")
         browser_idle(second, "document.querySelector('mt-browser').editing?.selector === 'initializeDeclaredBindings'", 10.0)
         state = editor_state(second)
+        menu_enabled = not references_state(second)["buttonDisabled"]
         result["derived"] = {"heading": state["heading"], "note": state["note"], "readOnly": state["readOnly"],
+                             "menu_enabled": menu_enabled,
                              "ok": state["readOnly"] and not state["saveShown"] and "derived" in state["heading"]
                                    and (state["note"] or "").startswith("Derived") and not state["removeMethodEnabled"]
-                                   and state["source"].startswith("initializeDeclaredBindings")}
+                                   and state["source"].startswith("initializeDeclaredBindings") and menu_enabled}
 
         # 7. an old instance, kept by the Inspector, before the header changes
         status, view = inspect_it(first, f"{klass} fromFields: #(1)")
@@ -2803,7 +3037,7 @@ def edit(page_url, shot_path):
         result["export_package"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
                                     "ok": state["exportShown"] and state["exportText"].startswith('"A point the browser check defines."')
                                           and state["heading"] == f"Tonel of {package}  ·  1 file"}
-        click_element(first, browser_button("Close"))
+        click_element(first, pane_button("export", "Close"))
         wait_until(first, "document.querySelector('mt-browser .mt-browser-export').hidden")
 
         # 11. Remove… the class (confirmed): unbound, both versions listed retired; then Remove… the
@@ -2826,8 +3060,9 @@ def edit(page_url, shot_path):
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
             "package", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
-            "changed_elsewhere", "remove_method", "derived", "classified", "classification_rendering", "new_version",
-            "retired_view", "descriptors", "export_class", "export_package", "remove_class", "remove_package")))
+            "changed_elsewhere", "references", "remove_method", "derived", "classified", "classification_rendering",
+            "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
+            "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
@@ -2839,6 +3074,8 @@ def edit(page_url, shot_path):
         # what the leg made is removed whatever happened (a throw-away server all the same)
         try:
             for op, args in (("code.removeMethod", {"class": klass, "side": "instance", "selector": selector}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserCaller{suffix}"}),
+                             ("code.removeMethod", {"class": klass, "side": "class", "selector": selector}),
                              ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package})):
                 request_through_client(first, op, args)
         except Exception:

@@ -110,6 +110,32 @@ requires. packageNames, packageNamed:, includesPackage:, classNamesInPackage:, v
 appliedCount are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
 parcels are M10's).
 
+The selector index (ADR-022 J row 7; slice WS-E9.1). implementorsOf: aSymbol answers the classes
+bound to their names whose own method dictionary holds aSymbol, as { className. side } pairs (side
+#instance for the class, #class for its metaclass), and sendersOf: aSymbol the methods whose literal
+frame, or a block's, holds it, as { className. side. selector } triples — both requests, read-only
+Arrays of read-only Arrays of Symbols, sorted by name, side and selector. The index is two
+IdentityDictionaries, one a side, from a selector to the Array of the names of the classes defining
+it (most of one name; an Array is walked faster than a set): keys and elements are Symbols, values,
+so nothing in it is weak or needs to be (ADR-023 E.1's verdict). It is built at the first query of
+a session, not at boot: the code-modification epoch that tells whether it is exact (§28.3) starts
+again in every session, so an index the boot left in the image could not be checked against it; the
+image stays as it was; and a session no tool asks pays nothing. The first query walks the classes
+bound to their names (the global table, as classesInPackage: reads it), a walk the epoch brackets
+and repeats when a modification came between (walkAttempts). I maintain it in place at every change
+I apply, which is how the one writer keeps it exact: a method saved or removed enters or withdraws
+one name, a class definition or a new version enters the new class's selectors under its name (the
+old version's withdrawn first), a header change enters the class's own again (a regenerated
+initializeDeclaredBindings), a class removal withdraws them. Every code-modification primitive
+advances the epoch once, so a change of mine advances it by a number I know — 1 for a method saved
+or removed, a header change or a class removal, 2 plus the methods for a definition or a new
+version —; the index stays exact, at the epoch after the change, when it was exact before and the
+epoch moved by exactly that number. Any other advance — a test fixture's direct
+addSelector:withMethod:, Smalltalk at:put:, a class-side initialize that changes code — leaves the
+index to be built again by the next query (index:afterAdvancing:from:, validIndex). So every answer
+is exact at the turn that gives it: an index whose epoch is the current one has seen every
+modification. selectorIndexBuilds answers how many walks built it in the session.
+
 Every refusal leaves the image as it was (D.2); apply: answers the result or signals
 CodeChangeRefused with the refusal value, apply:ifRefused: answers the result or the value of its
 block with the CodeChangeRefusal (compileFailed, stale, refused, unavailable, notFound) — the web
@@ -125,7 +151,7 @@ role ('PackageManager')."
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied', 'versions' ],
+	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -278,6 +304,52 @@ PackageManager class >> includesPackage: aSymbol [
 PackageManager class >> appliedCount [
 	"How many changes the manager has applied since it was spawned (a request)."
 	^ self request: #applied
+]
+
+{ #category : #'selector index' }
+PackageManager class >> implementorsOf: aSymbol [
+	"The classes bound to their names whose own method dictionary holds the selector aSymbol, as a
+	read-only Array of read-only { className. side } pairs — side #instance for the class, #class for
+	its metaclass —, sorted by name, the instance side first (ADR-022 J row 7; slice WS-E9.1): a
+	request answered from the selector index, exact at the turn that answers it (the class comment).
+	A retired class — a former version, a removed class — implements nothing here: its name finds
+	another class or none. InvalidArgument for anything but a Symbol; refused before effect inside a
+	transaction, as every request (TransactionEffectError, ADR-019 H.4)."
+	aSymbol isSymbol ifFalse: [ ^ InvalidArgument signal: 'implementorsOf: takes a selector, a Symbol' ].
+	^ self request: #implementorsOf: with: aSymbol
+]
+
+{ #category : #'selector index' }
+PackageManager class >> sendersOf: aSymbol [
+	"The methods of the classes bound to their names whose literal frame, or the literal frame of one
+	of their blocks (nested ones included), holds the Symbol aSymbol — a selector they send, or the
+	Symbol they push, perform: #foo, which the frame does not tell apart —, as a read-only Array of
+	read-only { className. side. selector } triples sorted by name, side and selector (ADR-022 J row
+	7; slice WS-E9.1): a request, the index's methods walked in the turn that answers it
+	(CompiledMethod >> literals, ADR-021 B.2). A Symbol inside a literal Array (#(#a #b)) is data and
+	not looked into; a send the compiler inlines (ifTrue: with a literal block) or makes with the
+	instruction sendSpecial (+, =, ==, ...) names no literal, so its senders are not found here —
+	ToolSession >> selectorKindOf: names those selectors. InvalidArgument for anything but a Symbol;
+	refused before effect inside a transaction."
+	aSymbol isSymbol ifFalse: [ ^ InvalidArgument signal: 'sendersOf: takes a selector, a Symbol' ].
+	^ self request: #sendersOf: with: aSymbol
+]
+
+{ #category : #'selector index' }
+PackageManager class >> selectorIndexBuilds [
+	"How many walks of the image have built the selector index in this session (a request): the
+	first query's, and one after every modification the manager did not make itself or could not
+	account for (the class comment). For the tests, which tell an index maintained in place from one
+	built again, and for the notes."
+	^ self request: #selectorIndexBuilds
+]
+
+{ #category : #constants }
+PackageManager class >> walkAttempts [
+	"How many times a walk of the image — the index's build, a senders walk — is repeated when the
+	code-modification epoch moved during it: the third that meets a modification answers what it
+	read, the index left to be built again by the next query."
+	^ 3
 ]
 
 { #category : #private }
@@ -579,10 +651,11 @@ PackageManager class >> sourcesOf: aClass [
 { #category : #initialization }
 PackageManager >> initialize [
 	"The init turn (ADR-017 E.1): an empty registry filled with the packages the image was built
-	from, nothing applied, no class versioned."
+	from, nothing applied, no class versioned, no selector index yet (the first query builds it)."
 	packages := Dictionary new.
 	applied := 0.
 	versions := IdentityDictionary new.
+	indexBuilds := 0.
 	self bootPackageRecords do: [ :each | packages at: each name put: each ]
 ]
 
@@ -610,8 +683,9 @@ PackageManager >> apply: aCodeChange [
 { #category : #applying }
 PackageManager >> applyMethodSave: aMethodSave [
 	"ADR-021 C.2's sequence: compile, the staleness check, install (the protected selectors
-	refused by the primitive), the notification (addSelector:withMethod:'s), the reply."
-	| behavior method selector kind epoch |
+	refused by the primitive), the notification (addSelector:withMethod:'s), the selector index
+	(one name entered: the install advances the epoch once), the reply."
+	| behavior method selector kind before epoch |
 	behavior := self behaviorNamed: aMethodSave className side: aMethodSave side.
 	behavior isNil ifTrue: [ ^ self noClassNamed: aMethodSave className ].
 	method := Compiler compile: aMethodSave source in: behavior classified: (self categorySymbolOf: aMethodSave category).
@@ -619,10 +693,15 @@ PackageManager >> applyMethodSave: aMethodSave [
 	selector := method selector.
 	(self staleRefusalFor: aMethodSave selector: selector) ifNotNil: [ :refusal | ^ refusal ].
 	kind := (behavior includesSelector: selector) ifTrue: [ #methodChanged ] ifFalse: [ #methodAdded ].
+	before := RuntimeDiagnostics codeModificationEpoch.
 	[ behavior addSelector: selector withMethod: method ]
 		on: Error
 		do: [ :e | ^ self refusalFor: e concerning: selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self
+		index: [ self enter: aMethodSave className under: selector in: (self indexOfSide: aMethodSave side) ]
+		afterAdvancing: 1
+		from: before.
 	applied := applied + 1.
 	^ CodeChangeResult
 		kind: kind
@@ -636,17 +715,23 @@ PackageManager >> applyMethodSave: aMethodSave [
 
 { #category : #applying }
 PackageManager >> applyMethodRemoval: aMethodRemoval [
-	"ADR-021 C.2: removeSelector: removes the method and publishes #methodRemoved; a selector the
-	side does not define is notFound."
-	| behavior epoch |
+	"ADR-021 C.2: removeSelector: removes the method and publishes #methodRemoved, and the
+	selector index loses the name (the removal advances the epoch once); a selector the side does
+	not define is notFound."
+	| behavior before epoch |
 	behavior := self behaviorNamed: aMethodRemoval className side: aMethodRemoval side.
 	behavior isNil ifTrue: [ ^ self noClassNamed: aMethodRemoval className ].
 	(behavior includesSelector: aMethodRemoval selector)
 		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: behavior name, ' does not define ', aMethodRemoval selector printString ].
+	before := RuntimeDiagnostics codeModificationEpoch.
 	[ behavior removeSelector: aMethodRemoval selector ]
 		on: Error
 		do: [ :e | ^ self refusalFor: e concerning: aMethodRemoval selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self
+		index: [ self withdraw: aMethodRemoval className under: aMethodRemoval selector in: (self indexOfSide: aMethodRemoval side) ]
+		afterAdvancing: 1
+		from: before.
 	applied := applied + 1.
 	^ CodeChangeResult
 		kind: #methodRemoved
@@ -724,8 +809,10 @@ PackageManager >> applyClassSave: aClassSave [
 PackageManager >> applyClassUpdate: aClassUpdate [
 	"ADR-021 C.4: classify first — #noChange answers without a change record, #ordinary is applied
 	in place through Class >> primUpdate: and published as #classChanged, a descriptor-changing or
-	refused header is answered as refused with the classification and nothing changes."
-	| class definition classification update |
+	refused header is answered as refused with the classification and nothing changes. The update
+	advances the epoch once and may regenerate the class side's initializeDeclaredBindings (a class
+	variable added with a form), so the selector index enters the class's own selectors again."
+	| class definition classification update before |
 	class := self boundClassNamed: aClassUpdate className.
 	class isNil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
@@ -735,7 +822,9 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 		^ CodeChangeResult kind: #noChange className: class name asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) package: class package epoch: RuntimeDiagnostics codeModificationEpoch ].
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
+	before := RuntimeDiagnostics codeModificationEpoch.
 	class primUpdate: update.
+	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
 	^ self publishClass: #classChanged of: class
 ]
@@ -744,9 +833,10 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 PackageManager >> applyClassRemoval: aClassRemoval [
 	"ADR-021 C.6: a class of the kernel's packages, or one with subclasses bound to their names, is
 	refused; otherwise Smalltalk removeKey: unbinds the name — the binding object keeps its value
-	for the compiled code that holds it, the epoch advances, #classRemoved is published — and the
-	class object is left to reachability, retired (§28.6.6)."
-	| class subclasses version |
+	for the compiled code that holds it, the epoch advances once, #classRemoved is published, the
+	selector index loses the class's selectors — and the class object is left to reachability,
+	retired (§28.6.6)."
+	| class subclasses version before |
 	class := self boundClassNamed: aClassRemoval className.
 	class isNil ifTrue: [ ^ self noClassNamed: aClassRemoval className ].
 	(self class isKernelPackage: class package)
@@ -755,7 +845,9 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 	subclasses isEmpty
 		ifFalse: [ ^ self refused: class name, ' has subclasses (', (self listOf: subclasses), '): remove them first' properties: subclasses ].
 	version := self versionOf: class.
+	before := RuntimeDiagnostics codeModificationEpoch.
 	Smalltalk removeKey: class name asSymbol.
+	self index: [ self withdrawClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
 	^ CodeChangeResult kind: #classRemoved className: class name asSymbol classKind: (self class kindOf: class) version: version package: class package epoch: RuntimeDiagnostics codeModificationEpoch
 ]
@@ -765,7 +857,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
 	failure refuses before effect —, then primDefine:, the methods, the class-side initialize,
 	privateSealDefined, primBind, #classDefined."
-	| bound superclass triples models class |
+	| bound superclass triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound isNil ifFalse: [
 		^ bound isClass
@@ -783,8 +875,9 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
+	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classDefined version: 1
+	^ self complete: class with: models sources: triples kind: #classDefined version: 1 from: before replacing: nil
 ]
 
 { #category : #defining }
@@ -796,7 +889,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	before any effect; then classDefine under the bound name, the methods, the class-side
 	initialize, privateSealDefined, primBind rebinding the name, #classVersioned; the old class
 	retired."
-	| old classification superclass triples models class |
+	| old classification superclass triples models before class |
 	old := self boundClassNamed: aDefinition name.
 	old isNil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
 	classification := self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: old.
@@ -807,18 +900,23 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
+	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1
+	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old
 ]
 
 { #category : #defining }
-PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger [
+PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger from: anEpoch replacing: anOldClassOrNil [
 	"C.3's sequence after primDefine:: the methods installed by the install primitive (the class's
 	own change record covers them), the class-side initialize when the class side defines one —
 	its failure abandons the definition: refused with the exception's text, C.8's sentence added
 	for ADR-011 E.3's BoundaryViolation, the class left unbound —, privateSealDefined, primBind
-	(binding the name, or rebinding it for a new version, whose old class is retired), the change
-	record."
+	(binding the name, or rebinding it for a new version, whose old class is retired), the selector
+	index, the change record. anEpoch is the code-modification epoch read before primDefine:, which
+	advanced it once, as each install and primBind do and privateSealDefined does not: the index
+	enters the class's selectors under its name, after the old version's left (anOldClassOrNil),
+	when the epoch moved by exactly that many — a class-side initialize that changed code leaves the
+	index to the next query's walk, as an abandoned definition does."
 	models with: triples do: [ :model :triple |
 		| behavior method |
 		behavior := (triple at: 1) == #class ifTrue: [ aClass class ] ifFalse: [ aClass ].
@@ -828,6 +926,12 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e ] ].
 	aClass privateSealDefined.
 	aClass primBind.
+	self
+		index: [
+			anOldClassOrNil isNil ifFalse: [ self withdrawClass: anOldClassOrNil ].
+			self enterClass: aClass ]
+		afterAdvancing: models size + 2
+		from: anEpoch.
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
 	^ self publishClass: aKind of: aClass
@@ -1328,6 +1432,185 @@ PackageManager >> publishClass: aKind of: aClass [
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aClass name asSymbol).
 	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: aClass package epoch: change epoch
+]
+
+{ #category : #'selector index' }
+PackageManager >> implementorsOf: aSymbol [
+	"A request (ADR-022 J row 7): the { className. side } pairs of the classes bound to their names
+	whose own method dictionary holds aSymbol, from the index made exact first (validIndex), sorted
+	by name, the instance side first, read-only."
+	| pairs |
+	self validIndex.
+	pairs := OrderedCollection new.
+	(instanceImplementors at: aSymbol ifAbsent: [ #() ]) do: [ :name | pairs add: (Array with: name with: #instance) asReadOnlyCopy ].
+	(classImplementors at: aSymbol ifAbsent: [ #() ]) do: [ :name | pairs add: (Array with: name with: #class) asReadOnlyCopy ].
+	^ self sortedEntries: pairs
+]
+
+{ #category : #'selector index' }
+PackageManager >> sendersOf: aSymbol [
+	"A request (ADR-022 J row 7): the { className. side. selector } triples of the methods whose
+	literal frame or a block's holds aSymbol, sorted, read-only — every method the index holds read
+	once (literalsOf:include:), the walk bracketed by the epoch and repeated when a modification
+	came between, at most walkAttempts times, so that the answer is one moment's."
+	| var answer |
+	answer := #().
+	1 to: self class walkAttempts do: [ :attempt |
+		| epoch triples |
+		self validIndex.
+		epoch := indexEpoch.
+		triples := OrderedCollection new.
+		self senders: aSymbol on: #instance in: instanceImplementors into: triples.
+		self senders: aSymbol on: #class in: classImplementors into: triples.
+		answer := self sortedEntries: triples.
+		(epoch notNil and: [ epoch = RuntimeDiagnostics codeModificationEpoch ]) ifTrue: [ ^ answer ] ].
+	^ answer
+]
+
+{ #category : #'selector index' }
+PackageManager >> selectorIndexBuilds [
+	"A request: how many walks built the selector index in this session."
+	^ indexBuilds
+]
+
+{ #category : #'selector index' }
+PackageManager >> senders: aSymbol on: aSide in: anIndex into: triples [
+	"Add to triples the { className. side. selector } of every method of anIndex — the index of
+	aSide — whose literal frame or a block's holds aSymbol; a name or a method that went meanwhile
+	is passed over (the walk's epoch tells)."
+	| absent |
+	absent := [ nil ].
+	anIndex keysAndValuesDo: [ :selector :names |
+		names do: [ :name |
+			| behavior method |
+			behavior := self behaviorNamed: name side: aSide.
+			method := behavior isNil ifTrue: [ nil ] ifFalse: [ behavior compiledMethodAt: selector ifAbsent: absent ].
+			(method notNil and: [ self literalsOf: method include: aSymbol ]) ifTrue: [
+				triples add: (Array with: name with: aSide with: selector) asReadOnlyCopy ] ] ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> literalsOf: aCompiledCode include: aSymbol [
+	"Whether the literal frame of aCompiledCode — a CompiledMethod or a CompiledBlock —, or of one
+	of its blocks, nested ones included, holds aSymbol (CompiledMethod >> literals, a fresh copy of
+	the frame, ADR-021 B.2: immediates, values, binding objects, the CompiledBlocks, literal Arrays,
+	which are data and not looked into)."
+	aCompiledCode literals do: [ :each |
+		each == aSymbol ifTrue: [ ^ true ].
+		(each class == CompiledBlock and: [ self literalsOf: each include: aSymbol ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #'selector index' }
+PackageManager >> sortedEntries: aCollection [
+	"The index's entries — { className. side } pairs or { className. side. selector } triples — as
+	a read-only Array sorted by name, the instance side first, then by selector."
+	^ (aCollection asArray sorted: [ :a :b | self entry: a precedes: b ]) asReadOnlyCopy
+]
+
+{ #category : #'selector index' }
+PackageManager >> entry: anEntry precedes: anotherEntry [
+	| name other |
+	name := (anEntry at: 1) asString.
+	other := (anotherEntry at: 1) asString.
+	name = other ifFalse: [ ^ name < other ].
+	(anEntry at: 2) == (anotherEntry at: 2) ifFalse: [ ^ (anEntry at: 2) == #instance ].
+	anEntry size < 3 ifTrue: [ ^ true ].
+	^ (anEntry at: 3) asString <= (anotherEntry at: 3) asString
+]
+
+{ #category : #'selector index' }
+PackageManager >> validIndex [
+	"Make the selector index exact now: kept when its epoch is the code-modification epoch — no
+	modification since it was last exact —, built again by a walk otherwise (buildIndex)."
+	(indexEpoch notNil and: [ indexEpoch = RuntimeDiagnostics codeModificationEpoch ]) ifTrue: [ ^ self ].
+	self buildIndex
+]
+
+{ #category : #'selector index' }
+PackageManager >> buildIndex [
+	"Build the selector index by a walk of the classes bound to their names — the global table, as
+	classesInPackage: reads it, a name's value that is a class of that name —, entering each side's
+	own selectors under the name. The walk is bracketed by the code-modification epoch: the index is
+	exact at that epoch when it did not move meanwhile; otherwise the walk is repeated, at most
+	walkAttempts times, and the last leaves the index without an epoch, to be built again by the next
+	query."
+	1 to: self class walkAttempts do: [ :attempt |
+		| before absent |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		instanceImplementors := IdentityDictionary new.
+		classImplementors := IdentityDictionary new.
+		absent := [ nil ].
+		Smalltalk keys do: [ :key |
+			| value |
+			value := Smalltalk at: key ifAbsent: absent.
+			(value notNil and: [ value isClass and: [ value name == key ] ]) ifTrue: [ self enterClass: value ] ].
+		indexBuilds := indexBuilds + 1.
+		before = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ indexEpoch := before ] ].
+	indexEpoch := nil
+]
+
+{ #category : #'selector index' }
+PackageManager >> index: aBlock afterAdvancing: anInteger from: anEpoch [
+	"Maintain the selector index after a change of mine whose primitives advanced the
+	code-modification epoch anInteger times from anEpoch, read before the first of them (§28.3: an
+	installation, a removal, a definition, a binding, an update each advance it once). When the
+	index was exact at anEpoch and the epoch is now exactly anInteger later — no other writer's
+	modification came between —, aBlock enters the change and the index is exact at the epoch now;
+	otherwise it keeps its old epoch, and the next query builds it again (validIndex). Nothing
+	before the first query."
+	| now |
+	indexEpoch isNil ifTrue: [ ^ self ].
+	now := RuntimeDiagnostics codeModificationEpoch.
+	(indexEpoch = anEpoch and: [ now = (anEpoch + anInteger) ]) ifFalse: [ ^ self ].
+	aBlock value.
+	indexEpoch := now
+]
+
+{ #category : #'selector index' }
+PackageManager >> indexOfSide: aSide [
+	"The index of the class's own selectors (#instance) or of its metaclass's (#class)."
+	^ aSide == #class ifTrue: [ classImplementors ] ifFalse: [ instanceImplementors ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> enterClass: aClass [
+	"Enter the selectors of aClass and of its metaclass under the class's name (their method
+	dictionaries' snapshots, Behavior >> methodDictionary)."
+	| name |
+	name := aClass name asSymbol.
+	aClass methodDictionary keysDo: [ :each | self enter: name under: each in: instanceImplementors ].
+	aClass class methodDictionary keysDo: [ :each | self enter: name under: each in: classImplementors ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> withdrawClass: aClass [
+	"Take the class's name out from under the selectors of aClass and of its metaclass: a removed
+	class, a version a new one replaced."
+	| name |
+	name := aClass name asSymbol.
+	aClass methodDictionary keysDo: [ :each | self withdraw: name under: each in: instanceImplementors ].
+	aClass class methodDictionary keysDo: [ :each | self withdraw: name under: each in: classImplementors ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> enter: aName under: aSelector in: anIndex [
+	"Enter aName under aSelector: the names of a selector are an Array, most of them of one name,
+	which a walk reads faster than a set (sendersOf:)."
+	| names |
+	names := anIndex at: aSelector ifAbsent: [ nil ].
+	names isNil ifTrue: [ ^ anIndex at: aSelector put: (Array with: aName) ].
+	(names includes: aName) ifFalse: [ anIndex at: aSelector put: (names copyWith: aName) ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> withdraw: aName under: aSelector in: anIndex [
+	"Take aName out from under aSelector; a selector no name defines any more leaves the index."
+	| names rest |
+	names := anIndex at: aSelector ifAbsent: [ ^ self ].
+	rest := names reject: [ :each | each == aName ].
+	rest isEmpty ifTrue: [ ^ anIndex removeKey: aSelector ].
+	anIndex at: aSelector put: rest
 ]
 
 { #category : #printing }

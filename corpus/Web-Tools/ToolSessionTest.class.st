@@ -2483,3 +2483,212 @@ ToolSessionTest >> testCancelsAnotherSessionsEvaluationThroughTheListener [
 	self assert: 'evaluationCancelled' equals: (((self reply: 1 on: connection) at: 'error') at: 'tag').
 	self assert: 'pong' equals: ((self reply: 2 on: connection) at: 'result')
 ]
+
+{ #category : #'support - references' }
+ToolSessionTest >> referencesRequest: anOperation selector: aSelectorOrNil with: anArray [
+	"The JSON text of a code.implementors or code.senders request for aSelectorOrNil (no selector when nil), with the further arguments { key. value ... } of anArray."
+	| args |
+	args := self args: anArray.
+	aSelectorOrNil isNil ifFalse: [ args at: 'selector' put: aSelectorOrNil ].
+	^ Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: anOperation; at: 'args' put: args; yourself)
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> references: anOperation of: aSelector [
+	"The result of code.implementors or code.senders for aSelector with every method on one page (the largest limit)."
+	^ (self replyTo: (self referencesRequest: anOperation selector: aSelector with: { 'limit'. ToolSession methodListLimitMaximum })) at: 'result'
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> addressesIn: aResult [
+	"The methods of a code.implementors or code.senders result as 'Class side selector' Strings, in their order."
+	^ ((aResult at: 'methods') collect: [ :row | (row at: 'class') , ' ' , (row at: 'side') , ' ' , (row at: 'selector') ]) asArray
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> literalFramesOf: aCompiledCode include: aSymbol [
+	"Whether the literal frame of aCompiledCode or of one of its blocks, nested ones included, holds aSymbol."
+	aCompiledCode literals do: [ :each |
+		each == aSymbol ifTrue: [ ^ true ].
+		(each class == CompiledBlock and: [ self literalFramesOf: each include: aSymbol ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testAnswersTheImplementorsOfASelectorPaged [
+	"code.implementors (ADR-022 J row 7; slice WS-E9.1): the classes bound to their names that define printOn: themselves — PackageManager implementorsOf:, the manager's selector index —, sorted by class and side, each the browser's address of the method { class, side, selector, package, protocol } read through reflection; total counts them all, methods holds at most limit of them (methodListLimit by default) from the 1-based position from on, nothing past the last; a class-side implementor; a selector nothing defines: total 0, no method, kind ordinary, no note; badRequest for a missing or empty selector and a from or a limit out of range."
+	| result rows names all manager page tail none |
+	result := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: #())) at: 'result'.
+	self assert: #('from' 'kind' 'limit' 'methods' 'note' 'selector' 'total') equals: (self keysOf: result).
+	self assert: 'printOn:' equals: (result at: 'selector').
+	self assert: 'ordinary' equals: (result at: 'kind').
+	self assert: (result at: 'note') isNil.
+	self assert: (PackageManager implementorsOf: #printOn:) size equals: (result at: 'total').
+	self assert: (result at: 'total') > ToolSession methodListLimit.
+	self assert: 1 equals: (result at: 'from').
+	self assert: ToolSession methodListLimit equals: (result at: 'limit').
+	rows := result at: 'methods'.
+	self assert: ToolSession methodListLimit equals: rows size.
+	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') and: [ (row at: 'selector') = 'printOn:' ] ]).
+	names := (rows collect: [ :row | row at: 'class' ]) asArray.
+	2 to: names size do: [ :index | self assert: (names at: index - 1) <= (names at: index) ].
+	all := (self references: 'code.implementors' of: 'printOn:') at: 'methods'.
+	self assert: (result at: 'total') equals: all size.
+	manager := all detect: [ :row | (row at: 'class') = 'PackageManager' ] ifNone: [ nil ].
+	self assert: manager notNil.
+	self assert: 'instance' equals: (manager at: 'side').
+	self assert: 'System' equals: (manager at: 'package').
+	self assert: 'printing' equals: (manager at: 'protocol').
+	page := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'from'. ToolSession methodListLimit + 1. 'limit'. 20 })) at: 'result'.
+	self assert: ToolSession methodListLimit + 1 equals: (page at: 'from').
+	self assert: 20 equals: (page at: 'limit').
+	self assert: ((page at: 'total') - ToolSession methodListLimit min: 20) equals: (page at: 'methods') size.
+	self assert: (all at: ToolSession methodListLimit + 1) equals: ((page at: 'methods') at: 1).
+	tail := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'from'. (result at: 'total') + 1 })) at: 'result'.
+	self assert: #() equals: (tail at: 'methods').
+	self assert: (result at: 'total') equals: (tail at: 'total').
+	self assert: ((self addressesIn: (self references: 'code.implementors' of: 'new')) includes: 'OrderedCollection class new').
+	none := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'toolNoSuchSelectorAnywhere' with: #())) at: 'result'.
+	self assert: 0 equals: (none at: 'total').
+	self assert: #() equals: (none at: 'methods').
+	self assert: 'ordinary' equals: (none at: 'kind').
+	{ self referencesRequest: 'code.implementors' selector: nil with: #().
+	  self referencesRequest: 'code.implementors' selector: '' with: #().
+	  self referencesRequest: 'code.senders' selector: 'printOn:' with: #('from' 0).
+	  self referencesRequest: 'code.implementors' selector: 'printOn:' with: #('from' 'one').
+	  self referencesRequest: 'code.senders' selector: 'printOn:' with: #('limit' 0).
+	  self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'limit'. ToolSession methodListLimitMaximum + 1 } } do: [ :request |
+		self assert: 'badRequest' equals: (((self replyTo: request) at: 'error') at: 'tag') ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testTheImplementorsAreExactAfterEveryInstallationAndRemoval [
+	"ADR-022 J row 7 (slice WS-E9.1), the index live: a method installed and removed — through code.save and code.removeMethod, the manager's own changes, which it enters in place without a walk (PackageManager selectorIndexBuilds unchanged), and behind every session's back, a direct addSelector:withMethod: and removeSelector: on the class side, which the next query's walk finds (one walk each) — and code.implementors exact after each: the instance side before the class side, the package and the protocol of the method."
+	| var result var builds |
+	[ self assert: 0 equals: ((self references: 'code.implementors' of: 'toolIndexed') at: 'total').
+	builds := PackageManager selectorIndexBuilds.
+	self replyTo: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolIndexed ^ 1' category: 'checks' epoch: nil).
+	result := self references: 'code.implementors' of: 'toolIndexed'.
+	self assert: #('ToolSessionEditFixture instance toolIndexed') equals: (self addressesIn: result).
+	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
+	self assert: 'Web-Tools' equals: (((result at: 'methods') at: 1) at: 'package').
+	self assert: builds equals: PackageManager selectorIndexBuilds.
+	self install: 'toolIndexed ^ 2' in: ToolSessionEditFixture class.
+	self assert: #('ToolSessionEditFixture instance toolIndexed' 'ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: builds + 1 equals: PackageManager selectorIndexBuilds.
+	builds := PackageManager selectorIndexBuilds.
+	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolIndexed"}}'.
+	self assert: #('ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: builds equals: PackageManager selectorIndexBuilds.
+	ToolSessionEditFixture class removeSelector: #toolIndexed.
+	result := self references: 'code.implementors' of: 'toolIndexed'.
+	self assert: 0 equals: (result at: 'total').
+	self assert: #() equals: (result at: 'methods').
+	self assert: builds + 1 equals: PackageManager selectorIndexBuilds ]
+		ensure: [
+			self removeSelector: #toolIndexed from: ToolSessionEditFixture.
+			self removeSelector: #toolIndexed from: ToolSessionEditFixture class ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testAnswersTheSendersOfASelectorThroughItsBlocks [
+	"code.senders (ADR-022 J row 7; slice WS-E9.1): the methods whose literal frame, or one of their blocks', holds the selector — PackageManager sendersOf: —, sorted by class, side and selector: a method sending it from a block (its CompiledBlock's literals, not the method's own) and one sending it from its own frame are found, a class-side one too, and one holding the Symbol only inside a literal Array is not (data); installed and removed while the index is live, the answer is exact after each. The test spells the selector as a String it makes a Symbol of, so that its own frame holds none."
+	| sent var result |
+	sent := ('toolIndexed' , 'Sent') asSymbol.
+	[ self install: 'toolSenderInBlock ^ #(1 2) collect: [ :each | each toolIndexedSent ]' in: ToolSessionEditFixture.
+	self install: 'toolSenderInFrame ^ self toolIndexedSent' in: ToolSessionEditFixture.
+	self install: 'toolSenderOnClassSide ^ self new toolIndexedSent' in: ToolSessionEditFixture class.
+	self install: 'toolSenderInArray ^ #(#toolIndexedSent)' in: ToolSessionEditFixture.
+	self assert: (self literalFramesOf: (ToolSessionEditFixture >> #toolSenderInBlock) include: sent).
+	self deny: ((ToolSessionEditFixture >> #toolSenderInBlock) literals includes: sent).
+	result := self references: 'code.senders' of: 'toolIndexedSent'.
+	self assert: #('ToolSessionEditFixture instance toolSenderInBlock' 'ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: result).
+	self assert: 'ordinary' equals: (result at: 'kind').
+	self assert: (result at: 'note') isNil.
+	self assert: 3 equals: (result at: 'total').
+	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
+	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolSenderInBlock"}}'.
+	self assert: #('ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: (self references: 'code.senders' of: 'toolIndexedSent')) ]
+		ensure: [
+			#(#toolSenderInBlock #toolSenderInFrame #toolSenderInArray) do: [ :each | self removeSelector: each from: ToolSessionEditFixture ].
+			self removeSelector: #toolSenderOnClassSide from: ToolSessionEditFixture class ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testNamesTheSpecialAndTheInlinedSelectors [
+	"code.senders and code.implementors name a selector the compiler does not send through a literal (ADR-022 J row 7; slice WS-E9.1): kind special for one of the fourteen the instruction sendSpecial sends (Bytecodes specialSelectors), inlined for one it compiles inline where a literal block is its receiver or argument (ToolSession inlinedSelectors), each with its note; ifTrue:'s implementors are True's and False's all the same. A request the manager cannot be asked — inside a transaction — is refused with TransactionEffectError."
+	| var result session replies |
+	result := self references: 'code.senders' of: 'ifTrue:'.
+	self assert: 'inlined' equals: (result at: 'kind').
+	self assert: ((result at: 'note') includesSubstring: 'inlines #ifTrue:').
+	result := self references: 'code.implementors' of: 'ifTrue:'.
+	self assert: 'inlined' equals: (result at: 'kind').
+	self assert: ((self addressesIn: result) includes: 'True instance ifTrue:').
+	self assert: ((self addressesIn: result) includes: 'False instance ifTrue:').
+	result := self references: 'code.senders' of: '=='.
+	self assert: 'special' equals: (result at: 'kind').
+	self assert: ((result at: 'note') includesSubstring: 'sendSpecial').
+	self assert: 'special' equals: ((self references: 'code.implementors' of: '+') at: 'kind').
+	self assert: 'ordinary' equals: ((self references: 'code.implementors' of: 'printString') at: 'kind').
+	connection := RecordingConnection new.
+	session := ToolSession on: connection.
+	connection queue: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: #()).
+	connection queue: (self referencesRequest: 'code.senders' selector: 'printOn:' with: #()).
+	Transaction atomic: [ session step; step ].
+	replies := connection sentObjects.
+	self assert: 2 equals: replies size.
+	replies do: [ :reply |
+		self assert: 'refused' equals: ((reply at: 'error') at: 'tag').
+		self assert: 'TransactionEffectError' equals: ((reply at: 'error') at: 'reason') ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
+	"ToolSession inlinedSelectors is the code generator's list (slice WS-E9.1): each selector's inline form — a literal block where the form takes one —, compiled in the image (Compiler compile:in:classified:, nothing installed), leaves no literal of it in the method's frame or its blocks', where the same selector sent to a variable is in the frame; and the special selectors are the fourteen of sendSpecial."
+	| inline sent |
+	inline := Dictionary new.
+	inline
+		at: #ifTrue: put: 'p: x ^ x ifTrue: [ 1 ]';
+		at: #ifFalse: put: 'p: x ^ x ifFalse: [ 1 ]';
+		at: #ifTrue:ifFalse: put: 'p: x ^ x ifTrue: [ 1 ] ifFalse: [ 2 ]';
+		at: #ifFalse:ifTrue: put: 'p: x ^ x ifFalse: [ 1 ] ifTrue: [ 2 ]';
+		at: #and: put: 'p: x ^ x and: [ true ]';
+		at: #or: put: 'p: x ^ x or: [ false ]';
+		at: #whileTrue: put: 'p: x | var n | n := 0. [ n < x ] whileTrue: [ n := n + 1 ]. ^ n';
+		at: #whileFalse: put: 'p: x | var n | n := 0. [ n >= x ] whileFalse: [ n := n + 1 ]. ^ n';
+		at: #whileTrue put: 'p: x | var n | n := 0. [ n := n + 1. n < x ] whileTrue. ^ n';
+		at: #whileFalse put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ] whileFalse. ^ n';
+		at: #repeat put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ifTrue: [ ^ n ] ] repeat';
+		at: #to:do: put: 'p: x | var n | n := 0. 1 to: x do: [ :i | n := n + i ]. ^ n';
+		at: #value put: 'p: x ^ [ x ] value';
+		at: #value: put: 'p: x ^ [ :a | a ] value: x';
+		at: #value:value: put: 'p: x ^ [ :a :b | a ] value: x value: x';
+		at: #value:value:value: put: 'p: x ^ [ :a :b :c | a ] value: x value: x value: x';
+		at: #value:value:value:value: put: 'p: x ^ [ :a :b :c :d | a ] value: x value: x value: x value: x';
+		at: #valueWithArguments: put: 'p: x ^ [ :a :b | a ] valueWithArguments: #(1 2)'.
+	sent := Dictionary new.
+	sent
+		at: #ifTrue: put: 'p: x q: y ^ x ifTrue: y';
+		at: #ifFalse: put: 'p: x q: y ^ x ifFalse: y';
+		at: #ifTrue:ifFalse: put: 'p: x q: y ^ x ifTrue: y ifFalse: y';
+		at: #ifFalse:ifTrue: put: 'p: x q: y ^ x ifFalse: y ifTrue: y';
+		at: #and: put: 'p: x q: y ^ x and: y';
+		at: #or: put: 'p: x q: y ^ x or: y';
+		at: #whileTrue: put: 'p: x q: y ^ x whileTrue: y';
+		at: #whileFalse: put: 'p: x q: y ^ x whileFalse: y';
+		at: #whileTrue put: 'p: x q: y ^ x whileTrue';
+		at: #whileFalse put: 'p: x q: y ^ x whileFalse';
+		at: #repeat put: 'p: x q: y ^ x repeat';
+		at: #to:do: put: 'p: x q: y ^ 1 to: x do: y';
+		at: #value put: 'p: x q: y ^ x value';
+		at: #value: put: 'p: x q: y ^ x value: y';
+		at: #value:value: put: 'p: x q: y ^ x value: y value: y';
+		at: #value:value:value: put: 'p: x q: y ^ x value: y value: y value: y';
+		at: #value:value:value:value: put: 'p: x q: y ^ x value: y value: y value: y value: y';
+		at: #valueWithArguments: put: 'p: x q: y ^ x valueWithArguments: y'.
+	self assert: (ToolSession inlinedSelectors asArray sorted: [ :a :b | a <= b ]) equals: (inline keys asArray sorted: [ :a :b | a <= b ]).
+	ToolSession inlinedSelectors do: [ :selector |
+		self deny: (self literalFramesOf: (Compiler compile: (inline at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' is sent where the compiler should inline it'.
+		self assert: (self literalFramesOf: (Compiler compile: (sent at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' sent to a variable is not in the frame' ].
+	self assert: #(#+ #- #* #/ #// #\\ #< #> #<= #>= #= #~= #== #~~) equals: Bytecodes specialSelectors
+]
