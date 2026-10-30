@@ -5087,8 +5087,8 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Hold 1 of seven is written up; the go/no-go
-table follows the last hold.*
+M8.0's base, where nothing speculated. *In progress: Holds 1 and 2 of seven are written up; the
+go/no-go table follows the last hold.*
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
 code: its `manytalk` is c4cf6df's runtime. The bench is this slice's `level0_costs`, rebuilt from
@@ -5133,6 +5133,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | hold | the lock | the first quiet reading | commands: their times, timed runs (repeated, kept marked) and readings | bench |
 |---|---|---|---|---|
 | 1 | 2026-10-30 19:03:38–19:43:50 (40.2 min) | 19:04:29, 2.6 % | `kernels --bodies 100` 19:04:32–19:23:50: 300 runs (35, 31), 1.1–21.3 %; `idle --idle-runs 7 --idle-rows plain,rejected,pure` 19:23:52–19:37:51: 126 runs (13, 9), 1.3–13.3 %; `thrash` 19:37:53–19:42:09: 60 runs (9, 8), 1.1–18.5 %; `attempt,handoff` 19:42:11–19:43:50: 30 runs (1, 1), 1.1–14.6 % | 5194744 |
+| 2 | 20:49:18–21:36:13 (46.9 min) | 20:49:20, 2.9 % | `kernels --bodies 100 --ways 8` 20:49:23–20:55:33: 100 runs (6, 5), 1.1–18.2 %; `attempt,handoff` on this tree, `nosupzo` and `fullfst` 20:55:38–21:00:11: 90 runs (7, 7), 1.1–15.3 %; `idle` on this tree and `fullfst`, all five rows 21:00:14–21:34:38: 300 runs (28, 24), 1.3–17.8 %; `collect` 21:34:47–21:36:13: 20 runs (1, 1), 1.9–6.6 % | b36407f |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
@@ -5195,7 +5196,34 @@ ideal 2×. Under the reference executor and on one worker nothing overlaps, and 
 suppresses most sends (H.2): 0.98–1.02×. On 4 workers one flag-off median (the class receivers'
 1 055 ms against the other executors' 955–997) is high in all five of its runs, so that row's 3.70×
 reads high. The 8-way rows of Hold 1 sent seven of their eight sends as attempts (the defect
-above) and read 3.13× and 3.12× on 15 workers; Hold 2 measures them again.
+above) and read 3.13× and 3.12× on 15 workers; Hold 2 measured them again.
+
+**The 8-way kernel with all eight sends attempted** (Hold 2, the bench of b36407f: `level0_costs
+--runs 5 --only kernels --bodies 100 --ways 8`, both receivers, every executor):
+
+| n | receiver | repetitions | executor | flag off, ms | flag on, ms | **speed-up** (paired runs) | attempts | accepted | helped | waited | suppressed |
+|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | class | 1 250 | reference | 1 061 | 1 014 | 1.05× (1.04–1.05) | 6 054 | 6 054 | 407 | 0 | 3 946 |
+| 8 | class | 1 250 | 1 worker | 1 056 | 980 | 1.08× (1.06–1.09) | 1 048 | 1 048 | 628 | 0 | 8 952 |
+| 8 | class | 1 250 | 4 workers | 1 049 | 314 | 3.34× (3.33–3.39) | 10 000 | 10 000 | 429 | 4 014 | 0 |
+| 8 | class | 1 250 | 8 workers | 963 | 181 | 5.32× (5.26–5.39) | 10 000 | 10 000 | 0 | 4 433 | 0 |
+| 8 | class | 1 250 | 15 workers | 1 044 | 191 | **5.47×** (5.44–5.55) | 10 000 | 10 000 | 7 | 4 906 | 0 |
+| 8 | ordinary | 1 250 | reference | 1 056 | 1 014 | 1.04× (1.03–1.06) | 6 054 | 6 054 | 407 | 0 | 3 946 |
+| 8 | ordinary | 1 250 | 1 worker | 1 051 | 979 | 1.07× (1.07–1.09) | 1 048 | 1 048 | 628 | 0 | 8 952 |
+| 8 | ordinary | 1 250 | 4 workers | 964 | 313 | 3.08× (3.00–3.14) | 10 000 | 10 000 | 433 | 3 886 | 0 |
+| 8 | ordinary | 1 250 | 8 workers | 1 039 | 179 | 5.80× (5.06–5.93) | 10 000 | 10 000 | 0 | 4 278 | 0 |
+| 8 | ordinary | 1 250 | 15 workers | 955 | 194 | **4.92×** (4.23–5.09) | 10 000 | 10 000 | 5 | 4 976 | 0 |
+
+The flag-off loop's time falls in two groups by row — 955–964 ms (four rows here, nearly every row
+of Hold 1) or 1 039–1 061 ms —, every run of a row in its row's group (every run of the two
+15-worker rows quiet, 1.8–4.4 %): a layout's, not a moment's (E.2's trap: the doit's text and
+arguments place the process's stack; Hold 2's doit defines its class inside a block, Hold 1's did
+not). Against a flag-off loop of 955 ms the class receiver's 191 ms is 5.00×. Either way **the
+8-way kernel of 100 µs bodies runs about five times faster with the flag on 15 workers: G.5's rule
+(i) asks 3×** — the eighth send, inline in Hold 1, was 100 µs of every call's critical path. One
+worker overlaps nothing, so the reference executor's and one worker's 1.04–1.08× here and
+0.95–0.99× in Hold 1 are that layout's spread on a ratio of 1.0. Hold 4 measures the decisive rows
+over three environment sizes, the bench taking `--pads` for `kernels` since 435385f.
 
 ### The idle cost (G.1 `idle`, G.5 rule ii)
 
@@ -5236,6 +5264,41 @@ epoch moves (H.2); `OrderedCollection >> roomFor:` passes the cost hint (four se
 ordinary receiver, so every one of its sends is refused at the receiver's test after the
 predictor's lookup and the process's checks, for ever. Every row of the table counts them: 47 512
 candidates, 11 attempts, 2 046 suppressed a run. Their cost is inside the medians above.
+
+**Five rows, this tree against `fullfst`** (Hold 2, the bench of b36407f: `level0_costs --runs 5
+--only idle` with `--build` this tree and `fullfst`, the builds in turn, the flag alternating within
+each, medians of 5 at 0, 1 280 and 2 560 bytes). Beside G.1's rows, two the mechanism makes
+idle: a candidate the predictor suppresses (`looped:`, a loop of one iteration observed at once,
+sent from `loopedVia:` so that each send has a frame of its own — attempted four times a back-off,
+then suppressed until the epoch moves: 55 attempts and 4 092 suppressed a run), and **the same
+candidate sent from the loop's own frame**: its eight acceptances fill the table — an accepted slot
+stays `Resolved` until its frame returns (D.5) —, and each of the loop's later million sends then
+takes the whole candidacy test and runs inline (1 090 911 candidates a run).
+
+| row | build | flag off, ms: median of the sizes (range) | flag on, ms | **the idle cost**: median of the sizes (range) |
+|---|---|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | this tree | 3 060 (3 053–3 407) | 3 034 (3 033–3 077) | **−0.62 %** (−10.98 to 0.56 %) |
+| | `fullfst` | 3 070 (3 042–3 400) | 3 031 (3 028–3 045) | −0.81 % (−10.94 to −0.36 %) |
+| the same loop over `rejected:` | this tree | 3 229 (3 207–3 241) | 3 208 (3 187–3 230) | **−0.62 %** (−1.02 to 0.03 %) |
+| | `fullfst` | 3 216 (3 202–3 228) | 3 212 (3 202–3 246) | 0.00 % (−0.12 to 0.56 %) |
+| the same loop over `pure:` | this tree | 3 197 (3 185–3 500) | 3 194 (3 180–3 223) | **−0.16 %** (−7.91 to −0.09 %) |
+| | `fullfst` | 3 192 (3 161–3 225) | 3 181 (3 160–3 188) | −0.34 % (−2.02 to 0.85 %) |
+| … over a candidate the predictor suppresses (`loopedVia:`) | this tree | 3 651 (3 609–3 653) | 3 622 (3 602–3 635) | **−0.49 %** (−1.34 to 0.36 %) |
+| | `fullfst` | 3 630 (3 617–3 641) | 3 601 (3 591–3 641) | −0.80 % (−1.37 to 0.66 %) |
+| … over a candidate sent from the loop's own frame: the full table (`looped:`) | this tree | 3 526 (3 486–3 530) | 3 612 (3 603–3 637) | **+3.03 %** (2.18 to 3.61 %) |
+| | `fullfst` | 3 506 (3 479–3 528) | 3 566 (3 554–3 572) | **+1.37 %** (1.25 to 2.50 %) |
+
+**G.1's two rows cost nothing measurable again — −0.62 % over the rejected method, −0.16 % over
+the pure one, the verbatim loop −0.62 % —, and so does a suppressed callee (−0.49 %). The full
+table costs 3.03 % of the loop on this tree, about 86 ns a send, beyond the 2 % of G.5's rule
+(ii)**, which names G.1's two rows, not this one; WS-L1.3's try 2 (`fullfst`) brings it to 1.37 %,
+about 60 ns — the 90 and 60 ns of L1.3's `attempt` rows. Its paths of equal length show
+`fullfst`'s flag-off loops within −0.6 to +0.3 % of this tree's (the full table's 3 506 against
+3 526 ms, the verbatim loop's 3 070 against 3 060): the flag-off path, which never runs the change,
+reads its own time, and L1.3's +16 ms between builds at different paths is not seen. At 1 280 bytes
+the flag-off verbatim loop runs 11 % slower on both builds in all five pairs — where in Hold 1 the
+loops over `rejected:` and `pure:` ran 7 % slower and the verbatim one did not: E.2's trap, moved by
+the doit's new text (the class's definition inside a block), which the median of the sizes absorbs.
 
 ### Fallback progress: thrash (G.1 `thrash`, G.5 rule iii)
 
@@ -5288,6 +5351,49 @@ attempts itself and waits for 7: an entry it observes at once is still `Issued` 
 worker's predictor learns on its own, 44 attempts each before the suppression lasts: `one:`'s 86
 attempts on 15 workers are two workers' lessons, `zero:`'s 194 four or five, the continuation
 moving to another worker after a wait.
+
+**What an attempt costs** (Hold 2, the bench of b36407f: `level0_costs --runs 5 --only
+attempt,handoff` with `--build` this tree, `nosupzo` and `fullfst`, the builds in turn, the flag
+alternating within each): on the scratch build `nosupzo` (the zero-overlap lesson off, never
+merged) every send is attempted, so (on − off) / attempts is an attempt's own cost — the snapshot,
+the shell, the deque push and the wake, the claim or the help, the acceptance and the relabel (G.1).
+
+| row | executor | build | flag off, ms | flag on, ms | candidates | attempts | helped | waited | **µs per attempt** | ns a send, (on − off) / 200 000 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `one:` from `oneVia:` | 1 worker | this tree | 302 | 303 | 2 090 | 44 | 44 | 0 | — | 5 |
+| | | `nosupzo` | 298 | 470 | 200 000 | 200 000 | 200 000 | 0 | **0.86** | 860 |
+| | | `fullfst` | 299 | 304 | 2 090 | 44 | 44 | 0 | — | 25 |
+| `one:` from `oneVia:` | 15 workers | this tree | 299 | 295 | 2 552 | 130 | 127 | 2 | — | −20 |
+| | | `nosupzo` | 298 | 572 | 200 000 | 200 000 | 199 972 | 21 | **1.37** | 1 370 |
+| | | `fullfst` | 296 | 299 | 3 334 | 168 | 166 | 3 | — | 15 |
+| `zero:` from `zeroVia:` | 15 workers | this tree | 98 | 99 | 3 689 | 261 | 252 | 6 | — | 5 |
+| | | `nosupzo` | 99 | 570 | 200 000 | 200 000 | 199 799 | 90 | **2.35** | 2 355 |
+| | | `fullfst` | 99 | 99 | 6 818 | 343 | 333 | 9 | — | 0 |
+
+**An attempt costs 0.86 µs on one worker, where the continuation runs it itself, and 1.37 µs on 15
+workers; the round trip of a 0 µs send costs 2.35 µs** — but on 15 workers the continuation, which
+observes at once, finds the entry still `Issued` and helps 99.9 % of them (H.1), so a round trip
+through a woken helper is nearly never taken. What the 15 workers add to an attempt is most likely
+the issue's wake of an idle worker, whose token then fails its claim (H10) — a reading of the
+counts, not measured apart. Both rows' flag-on time on 15 workers is about 2.85 µs a send whatever
+the body (570 and 572 ms), the 1 µs body of `one:` hidden beside that wake. The stream defaults
+keep these sends suppressed — 5 to 25 ns a send on this tree and on `fullfst` alike, whose change
+these rows never reach (each send has a frame of its own).
+
+### `collect:` (G.1 `collect`, D.5)
+
+`level0_costs --runs 5 --only collect` (Hold 2, the bench of b36407f): 10 × `(1 to: 1000) collect:
+[ :x | bench body: x ]`, a 100 µs body a block, on 1 and 15 workers.
+
+| executor | flag off, ms | flag on, ms | **speed-up** (paired runs) | candidates | attempts | accepted | helped | suppressed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 worker | 980 | 986 | **0.99×** (0.99–0.99) | 2 030 | 56 | 56 | 56 | 1 964 |
+| 15 workers | 976 | 973 | **1.00×** (0.97–1.01) | 2 030 | 56 | 56 | 55 | 1 964 |
+
+**No gain, as D.5 has it**: each block's frame issues its send and returns its deferred reference,
+and a frame's return resolves its live slots first, so the continuation helps every attempt at once
+and the predictor suppresses `body:` after 56 attempts (zero overlap, H.2) — measured to say so, and
+as M9's baseline.
 
 ## Commands
 
