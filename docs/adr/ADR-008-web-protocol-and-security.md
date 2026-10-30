@@ -1230,5 +1230,6 @@ the stream had to make:
 - **Verification.** `ToolSessionTest` (8 new, 2 adapted) under both executors; the browser checks
   `--cancel` (another session's task cancelled from the Processes view, its tab reconnecting to a
   new session) and `--workers` (the column under `serve --parallel`, which `tools/browser_legs.py`
-  starts for that leg), `--inspect`'s pages and `--attempts`' Level 0 rendering, beside every
+  starts for that leg), `--inspect`'s pages and `--attempts`' Level 0 steps (its server under
+  `serve --level0`: an attempt held at its completion listed from a second tab), beside every
   earlier leg.

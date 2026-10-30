@@ -4,7 +4,8 @@ every leg of ``tools/browser_check.py``, each against a throw-away ``manytalk se
 
 Every leg's server is the release binary over the gate's fresh image, started with ``--port 0``
 (and the options ``SERVER_OPTIONS`` names for its flag: ``--parallel`` for ``--workers``, the
-Workers column's leg of slice WS-E9.2, D43)
+Workers column's leg of slice WS-E9.2, D43, and ``--level0`` for ``--attempts``, whose step
+``attempts.level0`` holds a speculative attempt of restricted Level 0, ADR-022 N.3)
 and a pipe as standard input in a process group of its own, so that no leg meets what another left
 behind — `--actor-cycle`'s deadlocked actors, `--regions`' bound shared region, `--inspect`'s keeper
 actor — and no verdict depends on the legs' order; its URL is read from its ``serving
@@ -52,8 +53,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER_CHECK = ROOT / "tools" / "browser_check.py"
 # The options a leg's throw-away server takes beyond ``serve --image IMAGE --port 0`` (slice
-# WS-E9.2): the Workers column's leg needs the parallel executor (the owner's decision D43).
-SERVER_OPTIONS = {"--workers": ("--parallel",)}
+# WS-E9.2): the Workers column's leg needs the parallel executor (the owner's decision D43), the
+# attempts leg restricted Level 0 for its step attempts.level0 (ADR-022 N.3; every other step of
+# it runs under the flag too).
+SERVER_OPTIONS = {"--workers": ("--parallel",), "--attempts": ("--level0",)}
 SERVING = re.compile(r"^serving (http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+))\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>\\]+")
 

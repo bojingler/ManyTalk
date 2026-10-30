@@ -3925,8 +3925,12 @@ What landed, with the exact names:
   second tab's Processes view, its tab reconnecting to a new session) and `--workers` (the column
   under `serve --parallel`, `assess_workers`), `--inspect`'s sixth step (the pages,
   `assess_elements_pages`), `--attempts`' fifth step `attempts.level0_rendering` (stubbed answers
-  with the flag and without, `assess_level0_rendering`); `browser_legs.py`'s `SERVER_OPTIONS` starts
-  `--workers`' server with `--parallel`.
+  with the flag and without, `assess_level0_rendering`) and its sixth, N.3's `attempts.level0` — a
+  future's `Level0Fixture sumTo: 1000` held at `#level0Completed` (a `ScheduleScript` bound to the
+  owner's name, F.4) in one tab, listed from the other (`level0_held_doit`, `assess_level0_held`),
+  skipped with its reason and the leg incomplete against a server without the flag;
+  `browser_legs.py`'s `SERVER_OPTIONS` starts `--workers`' server with `--parallel` and
+  `--attempts`' with `--level0`.
 
 **Departures**, each decided conservatively:
 

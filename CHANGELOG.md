@@ -154,7 +154,8 @@ from 0.1.0 on.
   the method's class and selector — with the badge *Level 0* and a line of the session's counts
   (`diag.levelZero`; ADR-022 N.3): counts and names, never a value. `tools/browser_check.py`
   gains `--cancel` (another session's task cancelled from the Processes view), `--workers` (the
-  column under `serve --parallel`) and `--attempts`' Level 0 rendering
+  column under `serve --parallel`) and `--attempts`' Level 0 steps (an attempt held at its
+  completion, listed from a second tab, under `serve --level0`)
   ([docs/web-tools.md](docs/web-tools.md),
   [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
 

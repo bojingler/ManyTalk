@@ -1923,7 +1923,6 @@ python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-li
 python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' build/two-tabs.png
 python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
 python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
-python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=…' build/attempts.png
 python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=…' build/edit.png
 python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=…' build/inspect.png
 python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=…' build/reload.png
@@ -1935,6 +1934,11 @@ kill %1
 # the Workers column's leg wants the parallel executor (the owner's decision D43):
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
 python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=…' build/workers.png
+kill %1
+# the attempts leg's Level 0 step wants restricted Level 0 (ADR-022 N.3); its other steps run
+# under the flag too:
+target/release/manytalk serve --level0 --port 8789 > build/serve-level0.log 2>&1 < /dev/null &
+python3 tools/browser_check.py --attempts 'http://127.0.0.1:8789/?token=…' build/attempts.png
 kill %1
 ```
 
@@ -2148,4 +2152,16 @@ attempts, the session's counts — and the check finds the badge *Level 0* besid
 line of the session's counts, the totals line with the transaction and the two Level 0 attempts
 apart, and each attempt's row marked *Level 0* in the **Kind** column with its method
 (`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
-no badge, no line, the transaction alone.
+no badge, no line, the transaction alone. Its sixth step, `attempts.level0`, wants a server under
+restricted Level 0 (`manytalk serve --level0`; `tools/browser_legs.py` starts the attempts leg's
+server so, `SERVER_OPTIONS`, and every other step of the leg runs under the flag too): the first
+tab starts a doit whose future, named `level0 <n>`, sends `Level0Fixture sumTo: 1000`, its attempt
+held at its completion (`#level0Completed`, a `ScheduleScript` bound to the owner's name) until a
+second checkpoint has been arrived at; the second tab refreshes until the attempt is listed
+`issued` with its owner waiting on `level0`, and finds its record — the owner's pid and name, the
+method's class and selector, its slot, the counts 0 —, its row marked *Level 0*, the badge beside
+*diagnostics*, the session's counts (an attempt issued, one live) and the totals line counting it,
+while `lifecycle.self` and `lifecycle.regions` answer nothing of it (`build/attempts-level0.png`);
+it releases the hold from its own workspace, the doit answers `'answered 500500'` and the record
+is gone. Against a server without the flag the step is skipped with its reason and
+`attempts.complete` is false.

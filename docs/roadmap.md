@@ -1944,8 +1944,8 @@ runs with its name and steps; `diag.workers` (counts only); `lifecycle.actors` w
 `lifecycle.closeActor` (the session's evaluator, the listener and the actors its evaluations
 answered, one row each with its current turn's pid); `inspect.elements`' pages; `diag.levelZero`
 and restricted Level 0's attempts under *Provisional attempts* with the badge *Level 0* (N.3); the
-browser checks `--cancel`, `--workers` and `--attempts`' Level 0 rendering (ADR-022 "Implementation
-notes of slice E9.2").
+browser checks `--cancel`, `--workers` and `--attempts`' Level 0 steps (`attempts.level0` under
+`serve --level0`; ADR-022 "Implementation notes of slice E9.2").
 
 ### After the first outcome
 

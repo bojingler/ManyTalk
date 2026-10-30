@@ -962,6 +962,73 @@ class Level0RenderingAssessmentTest(unittest.TestCase):
         self.assertIn("['droppedByGuard', 'by a guard'],", source)
 
 
+LEVEL0_OWNER = "level0 7"
+
+
+def level0_held_view() -> dict:
+    """A processes view as processes_view answers it while the live Level 0 leg holds its attempt
+    (ADR-022 N.3; slice WS-E9.2)."""
+    record = {"pid": 61, "name": LEVEL0_OWNER, "retries": 0, "state": "issued", "waitKind": None, "reads": 0,
+              "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+              "member": None, "outcome": None, "reexecutions": None, "family": None, "kind": "level0",
+              "class": "Level0Fixture class", "selector": "sumTo:", "slot": 0, "depth": 0, "cycle": False}
+    return {
+        "attempts": [record],
+        "processes": [{"pid": 61, "name": LEVEL0_OWNER, "state": "waiting", "waitKind": "level0",
+                       "inTransaction": False},
+                      {"pid": 12, "name": "session 1", "state": "running", "waitKind": None, "inTransaction": False}],
+        "level0Rows": [{"name": LEVEL0_OWNER, "pid": 61, "state": "issued",
+                        "kindText": "Level 0 Level0Fixture class>>sumTo:, slot 0", "badges": ["Level 0"]}],
+        "levelZero": {"mode": "restricted", "candidates": 3, "attempts": 2, "accepted": 1, "dropped": 0,
+                      "liveAttempts": 1, "badge": True,
+                      "text": "Restricted Level 0 (serve --level0): 3 candidate sends, 2 attempts issued, …"},
+        "attemptTotals": {"total": 1, "level0": 1, "level0ByState": {"issued": 1}},
+    }
+
+
+class Level0HeldAssessmentTest(unittest.TestCase):
+    """The live Level 0 leg, attempts.level0 (ADR-022 N.3; slice WS-E9.2)."""
+
+    def test_a_held_attempt_passes(self):
+        view = level0_held_view()
+        self.assertTrue(bc.level0_held_seen(view, LEVEL0_OWNER))
+        ok, checks = bc.assess_level0_held(view, LEVEL0_OWNER)
+        self.assertTrue(ok, checks)
+
+    def test_each_departure_fails_its_own_check(self):
+        cases = {
+            "record": lambda v: v["attempts"][0].update(selector="fibonacci:"),
+            "owner": lambda v: v["processes"][0].update(pid=62),
+            "row": lambda v: v["level0Rows"][0].update(badges=[]),
+            "badge": lambda v: v["levelZero"].update(badge=False),
+            "counts": lambda v: v["levelZero"].update(liveAttempts=0),
+            "totals": lambda v: v["attemptTotals"].update(level0ByState={"running": 1}),
+        }
+        for check, depart in cases.items():
+            view = level0_held_view()
+            depart(view)
+            ok, checks = bc.assess_level0_held(view, LEVEL0_OWNER)
+            self.assertFalse(ok, check)
+            self.assertEqual([name for name, passed in checks.items() if not passed], [check])
+
+    def test_a_running_attempt_is_not_held_yet(self):
+        # Under the parallel executor a helper may still run the attempt while its owner waits.
+        view = level0_held_view()
+        view["attempts"][0]["state"] = "running"
+        self.assertFalse(bc.level0_held_seen(view, LEVEL0_OWNER))
+        view = level0_held_view()
+        view["attempts"][0]["kind"] = None
+        self.assertFalse(bc.level0_held_seen(view, LEVEL0_OWNER))
+
+    def test_the_doit_binds_the_hold_to_its_owner(self):
+        doit = bc.level0_held_doit("7")
+        self.assertEqual(doit.count("["), doit.count("]"))
+        self.assertIn("script checkpoint: #level0Completed for: 'level0 7' occurrence: 1. ", doit)
+        self.assertIn("script order: #level0Released7 before: #level0Completed. ", doit)
+        self.assertIn("[ Array new: 1. Processor activeProcess name: 'level0 7'. Level0Fixture sumTo: 1000 ] future", doit)
+        self.assertIn("ensure: [ script uninstall ]", doit)
+
+
 class CutLegsTest(unittest.TestCase):
     """The --cancel and --workers legs are offered (slice WS-E9.2) and their summaries' sections
     are the ones browser_legs.py reads."""
@@ -973,6 +1040,7 @@ class CutLegsTest(unittest.TestCase):
         self.assertTrue({"--cancel", "--workers", "--cancel-evaluation"} <= offered, offered)
         self.assertEqual(browser_legs.section_key("--workers"), "workers")
         self.assertEqual(browser_legs.SERVER_OPTIONS.get("--workers"), ("--parallel",))
+        self.assertEqual(browser_legs.SERVER_OPTIONS.get("--attempts"), ("--level0",))
         self.assertEqual(browser_legs.SERVER_OPTIONS.get("--cancel", ()), ())
 
     def test_session_rows_are_named_after_the_number(self):

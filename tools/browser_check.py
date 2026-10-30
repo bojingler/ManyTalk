@@ -164,7 +164,19 @@ session's counts — and finds the badge *Level 0* beside *diagnostics* in the h
 the session's counts (LEVEL0_LINE), the count line with the transaction and the two Level 0
 attempts apart, each attempt's row marked *Level 0* in the Kind column with its method
 (`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
-no badge, no line, the transaction alone (assess_level0_rendering).
+no badge, no line, the transaction alone (assess_level0_rendering). (6) The live Level 0 leg
+(`attempts.level0`; ADR-022 N.3, F.4): against a server under `serve --level0` (which
+`tools/browser_legs.py` starts for `--attempts`, `SERVER_OPTIONS`) the owner starts a doit whose
+future, named `level0 <suffix>`, sends `Level0Fixture sumTo: 1000`, its attempt held at its
+completion (`#level0Completed`, a ScheduleScript bound to the owner's name) until
+`#level0Released<suffix>` has been arrived at; the observer refreshes until the attempt is listed
+`issued` with its owner waiting on `level0`, and finds its record (the owner's pid and name, the
+method's class and selector, a slot, the counts 0), its row marked *Level 0* in the Kind column,
+the badge *Level 0* beside *diagnostics*, the session's counts (an attempt issued, one live) and
+the totals line counting it, while lifecycle.self and lifecycle.regions answer nothing of it
+(assess_level0_held); then a screenshot (<name>-level0.png), the release from the observer's
+workspace, the owner's doit answering 'answered 500500' and the record gone. Against a server
+without the flag the leg is skipped with its reason and `attempts.complete` is false.
 
 Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
 WS-E8.2): two tabs, every step through real clicks on the page's buttons and list items. (1) New
@@ -1446,6 +1458,8 @@ def processes_view(cdp, refresh=False):
                                              chainTexts: [...p.querySelectorAll('.mt-chain')].map((c) => c.textContent),
                                              accessEdgeTexts: [...p.querySelectorAll('.mt-chain-edge[data-wait-kind="access"]')].map((e) => e.textContent),
                                              highlightedChains: p.querySelectorAll('.mt-chain[data-cycle="true"]').length,
+                                             levelZero: p.levelZero,
+                                             level0Rows: [...p.querySelectorAll('.mt-attempts-table tr.mt-level0-row')].map((tr) => ({ name: tr.dataset.name, pid: Number(tr.dataset.pid), state: tr.dataset.state, kindText: (tr.querySelector('.mt-table-kind') || {}).textContent ?? null, badges: [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent) })),
                                              markedProcesses: p.querySelectorAll('.mt-table-rows tr[data-transaction="true"]').length }); })()
     """ % ("true" if refresh else "false"), await_promise=True))
 
@@ -1721,6 +1735,148 @@ def assess_level0_rendering(shown):
                 and (disabled.get("levelZero") or {}).get("badge") is False),
     }
     return all(checks.values()), checks
+
+
+# How long the observer waits for the Level 0 leg's held attempt to be listed (ADR-022 N.3).
+LEVEL0_WAIT_S = 20.0
+
+
+def level0_held_doit(suffix):
+    """A speculative attempt of restricted Level 0 held at its completion (ADR-022 N.3's browser
+    leg, F.4's helper checkpoint), as Level0DiagnosticsTest holds one: a ScheduleScript binds the
+    first arrival at `#level0Completed` to the process named `level0 <suffix>` — a shell runs in
+    its owner's name (C.2) — and orders `#level0Released<suffix>` before it. The future named so
+    allocates first (a process issues attempts once its home region exists, C.1 item 3) and then
+    sends `Level0Fixture sumTo: 1000`, a candidate on a fresh server (the predictor suppresses a
+    send it saw overlap nothing four times, H.2): the attempt completes and is held there, the
+    owner waiting on it (`level0`), until some process arrives at `#level0Released<suffix>` (the
+    observer's workspace); then it is accepted and the future answers 500500. The doit waits for
+    the future on the monotonic clock and, after a minute, uninstalls the script, which releases
+    the hold."""
+    return ("| script task until waited | "
+            f"script := ScheduleScript named: #heldLevel0{suffix}. "
+            f"script checkpoint: #level0Completed for: 'level0 {suffix}' occurrence: 1. "
+            f"script checkpoint: #level0Released{suffix}. "
+            f"script order: #level0Released{suffix} before: #level0Completed. "
+            "script install. "
+            f"task := [ Array new: 1. Processor activeProcess name: 'level0 {suffix}'. "
+            "Level0Fixture sumTo: 1000 ] future. "
+            "until := SystemClock monotonicMillis + 60000. "
+            "waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] "
+            "whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] "
+            "ensure: [ script uninstall ]. "
+            "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'answered ', task value printString")
+
+
+def level0_record(view, name):
+    """The record of kind level0 the processes view lists under the owner's name, or None."""
+    return next((row for row in view.get("attempts") or []
+                 if row.get("name") == name and row.get("kind") == "level0"), None)
+
+
+def level0_held_seen(view, name):
+    """Whether the processes view shows the Level 0 leg's attempt held: its record listed issued (a
+    held attempt is), its owner's row waiting on level0."""
+    record = level0_record(view, name) or {}
+    row = named(view.get("processes") or [], name) or {}
+    return record.get("state") == "issued" and row.get("waitKind") == "level0"
+
+
+def assess_level0_held(view, name):
+    """Whether one processes view shows the Level 0 leg's held attempt as ADR-022 N.1 and N.3 have
+    it, and each check by name: its record — the owner's pid and name, the state issued, the
+    method Level0Fixture's sumTo: and a slot, no retry, the counts 0, no member part or family —;
+    the owner's row waiting on level0 under the record's pid, not in a transaction; its row in the
+    table marked Level 0 in the Kind column with its method; the badge Level 0 beside diagnostics;
+    the session's counts under the mode restricted, an attempt issued and one live; the totals
+    counting it among the Level 0 attempts."""
+    record = level0_record(view, name) or {}
+    row = named(view.get("processes") or [], name) or {}
+    level_zero = view.get("levelZero") or {}
+    totals = view.get("attemptTotals") or {}
+    table_row = named(view.get("level0Rows") or [], name) or {}
+    kind_text = table_row.get("kindText") or ""
+    checks = {
+        "record": (record.get("state") == "issued" and record.get("selector") == "sumTo:"
+                   and record.get("class") in ("Level0Fixture class", "Level0Fixture")
+                   and isinstance(record.get("slot"), int) and isinstance(record.get("pid"), int)
+                   and record.get("retries") == 0 and record.get("reads") == 0 and record.get("redo") == 0
+                   and record.get("undo") == 0 and record.get("member") is None and record.get("family") is None),
+        "owner": (row.get("waitKind") == "level0" and row.get("pid") == record.get("pid")
+                  and row.get("inTransaction") is False),
+        "row": (table_row.get("badges") == ["Level 0"] and kind_text.startswith("Level 0 Level0Fixture")
+                and ">>sumTo:, slot " in kind_text),
+        "badge": level_zero.get("badge") is True,
+        "counts": (level_zero.get("mode") == "restricted" and (level_zero.get("attempts") or 0) >= 1
+                   and (level_zero.get("liveAttempts") or 0) >= 1
+                   and (level_zero.get("text") or "").startswith("Restricted Level 0 (serve --level0): ")),
+        "totals": ((totals.get("level0") or 0) >= 1
+                   and (totals.get("level0ByState") or {}).get("issued", 0) >= 1),
+    }
+    return all(checks.values()), checks
+
+
+def level0_leg(owner, observer, suffix, shot_path):
+    """(6) The live Level 0 leg (`attempts.level0`; ADR-022 N.3): see the module documentation.
+    Answers its result — `skipped`, with the reason, against a server that does not run restricted
+    Level 0."""
+    stem, ext = os.path.splitext(shot_path)
+    level0_shot = f"{stem}-level0{ext or '.png'}"
+    name = f"level0 {suffix}"
+    leg = {"name": name}
+    mode = (processes_view(observer, refresh=True).get("levelZero") or {}).get("mode")
+    leg["mode"] = mode
+    if mode != "restricted":
+        leg["skipped"] = f"the server does not run restricted Level 0 (the mode {mode}): serve --level0"
+        leg["ok"] = None
+        return leg
+    show_workspace(owner)
+    start_doit(owner, level0_held_doit(suffix))
+    released = False
+    try:
+        refresh_processes(observer)
+        view, seen = poll_processes(observer, lambda v: level0_held_seen(v, name)
+                                    or workspace_status(owner)["kind"] != "busy", LEVEL0_WAIT_S)
+        seen = level0_held_seen(view, name)
+        leg["seen"] = seen
+        leg["record"] = level0_record(view, name)
+        leg["owner_row"] = named(view["processes"], name)
+        leg["levelZero"] = view.get("levelZero")
+        leg["totals"] = view.get("attemptTotals")
+        leg["note"] = view.get("attemptsNote")
+        leg["table_row"] = named(view.get("level0Rows") or [], name)
+        leg["lifecycle_keys"] = lifecycle_keys(observer)
+        leg["lifecycle_text"] = view["lifecycle"]
+        ok, checks = assess_level0_held(view, name) if seen else (False, {})
+        leg["checks"] = checks
+        if not seen:
+            answered = workspace_status(owner)
+            leg["reason"] = (f"the held attempt was not listed within {LEVEL0_WAIT_S:.0f} s"
+                             if answered["kind"] == "busy" else
+                             f"the owner's doit answered before its attempt was listed ({answered['result']})")
+        elif not ok:
+            leg["reason"] = "the held attempt was listed, but these checks failed: " + ", ".join(
+                check for check, passed in checks.items() if not passed)
+        observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
+        screenshot(observer, level0_shot)
+        leg["screenshot"] = level0_shot
+        leg["release"] = release_from_workspace(observer, f"level0Released{suffix}")
+        released = True
+        wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+        leg["doIt"] = workspace_status(owner)
+        view, gone = poll_processes(observer, lambda v: level0_record(v, name) is None, 10.0)
+        leg["gone_after_acceptance"] = gone
+        keys = leg["lifecycle_keys"]
+        leg["ok"] = bool(ok and keys["self"] == ["name", "priority"] and keys["regions"] == ["kept", "limit", "regions"]
+                         and "attempt" not in (leg["lifecycle_text"] or "")
+                         and leg["release"]["kind"] == "result" and leg["release"]["result"] == "'released'"
+                         and leg["doIt"]["kind"] == "result" and leg["doIt"]["result"] == "'answered 500500'"
+                         and gone)
+    finally:
+        if not released:
+            release(observer, f"level0Released{suffix}")
+            wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 70.0)
+    return leg
 
 
 # The family leg (ADR-020 N.2; WS-E7.1) --------------------------------------------------------
@@ -2191,9 +2347,15 @@ def attempts(page_url, shot_path):
         # 5. restricted Level 0 (ADR-022 N.3; slice WS-E9.2): the badge, the session's counts and
         #    the speculative attempts' rows, rendered from stubbed answers with the flag and without
         result["level0_rendering"] = synthetic_level0_rendering(observer)
+        # 6. a speculative attempt held at its completion, listed from the second tab (serve
+        #    --level0; skipped, and the leg incomplete, against a server without the flag)
+        result["level0"] = level0_leg(owner, observer, suffix, shot_path)
+        level0_ran = "skipped" not in result["level0"]
+        result["complete"] = bool(result.get("complete")) and level0_ran
         result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"]
                             and result["families_rendering"]["ok"] and result["families"]["ok"]
-                            and result["level0_rendering"]["ok"])
+                            and result["level0_rendering"]["ok"]
+                            and (result["level0"]["ok"] if level0_ran else True))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
