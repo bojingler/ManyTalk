@@ -40,11 +40,14 @@
 //!   `#classic`), `#classVariables` (the package policy of ADR-014 §6,
 //!   [`ClassVariablesPolicy`]: `#immutable`, the default, or `#classic`), `#comment`
 //!   (alternative to the leading comment). Unknown keys are kept in [`PackageHeader::extra`].
-//! - `Class` keys: `#name` and `#superclass` (required; `nil` for the root), `#category`,
+//! - `Class` keys: `#name` and `#superclass` (required; `nil` for the root; never `WeakArray` or
+//!   `Ephemeron`, which take no subclass in M8, [`UNSUBCLASSABLE_CLASSES`]), `#category`,
 //!   `#kind` (`#identity` — the default —, `#value` or `#abstract`), `#type` (an instance
 //!   shape: `#normal`, `#variable`, `#bytes` (also written `#variableByte`), `#words` (also
 //!   `#variableWord`), `#weak`, `#immediate`, `#ephemeron` or `#compiledMethod`; default
-//!   `#normal`), `#instVars`, `#classVars`, `#classInstVars`
+//!   `#normal`; `#weak` and `#ephemeron` are read and refused for every class until the
+//!   collector handles them, [`unhandled_shape_message`]), `#instVars`, `#classVars`,
+//!   `#classInstVars`
 //!   (identity classes; an entry of the two class-side lists is a class-side declaration, see
 //!   below, read into [`ClassDef::class_side`] with its file position), `#fields`,
 //!   `#equalityKey` (default: all fields), `#constraints`
@@ -838,6 +841,53 @@ pub enum InstanceShape {
     Ephemeron,
     /// Compiled-method shape (literals then bytecodes).
     CompiledMethod,
+}
+
+/// The classes that take no subclass in M8, recognised by their sealed global names (ADR-023
+/// A.6; slice WS-W1.1): `#type` is per class, so a subclass declared while `WeakArray` is
+/// `#variable` and `Ephemeron` of the normal shape would keep a strong shape when theirs turn
+/// `#weak` (slice WS-W2.1) and `#ephemeron` (WS-W2.2), or carry named slots that a weak object
+/// makes weak. Every reader refuses such a class with [`unsubclassable_message`]'s text: this one,
+/// the boot planner (`mt_boot::plan`), the in-image `ClassDefinitionReader`
+/// (`corpus/Kernel-Compiler`) and the run-time definition (`classDefine`'s `parse_definition` in
+/// `mt-interp`, which keeps its own copy of the two names). The shells over them,
+/// `WeakIdentitySet` and `WeakIdentityKeyDictionary`, may be subclassed.
+pub const UNSUBCLASSABLE_CLASSES: [&str; 2] = ["WeakArray", "Ephemeron"];
+
+/// ADR-023 A.6's refusal of a class whose superclass is named `superclass`, or `None` when the
+/// superclass takes subclasses ([`UNSUBCLASSABLE_CLASSES`]).
+pub fn unsubclassable_message(superclass: &str) -> Option<String> {
+    let (shape, slice, shell, held) = match superclass {
+        "WeakArray" => ("#weak", "WS-W2.1", "WeakIdentitySet", "a WeakArray"),
+        "Ephemeron" => (
+            "#ephemeron",
+            "WS-W2.2",
+            "WeakIdentityKeyDictionary",
+            "Ephemerons",
+        ),
+        _ => return None,
+    };
+    Some(format!(
+        "{superclass} takes no subclass in M8 (ADR-023 A.6): its shape turns {shape} with slice {slice}, which a subclass would not follow; keep {held} in an instance variable, as {shell} does"
+    ))
+}
+
+/// ADR-023 A.6's refusal of an instance shape the collector does not handle yet, or `None` for
+/// a shape it does: `#weak` until slice WS-W2.1 gives the collector its weak policy, and
+/// `#ephemeron` until WS-W2.2 gives the heap its ephemeron format, so that no class gets either
+/// shape before then (the heap's `Format::Weak` clears by allocation alone, values and shared
+/// storage included). The reader refuses them for an identity class with this text and for a
+/// value class as before; the boot planner refuses a planned class of either shape with it.
+pub fn unhandled_shape_message(shape: InstanceShape) -> Option<&'static str> {
+    match shape {
+        InstanceShape::Weak => Some(
+            "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary",
+        ),
+        InstanceShape::Ephemeron => Some(
+            "#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary",
+        ),
+        _ => None,
+    }
 }
 
 /// A declarative exception escape schema (§19.11.1).
@@ -1873,6 +1923,10 @@ fn class_header(
         None => return header.error("missing header key #superclass (write nil for the root)"),
         Some(_) => header.optional_name("superclass")?,
     };
+    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8.
+    if let Some(message) = superclass.as_deref().and_then(unsubclassable_message) {
+        return header.error(message);
+    }
     let kind = match header.optional_name("kind")?.as_deref() {
         None | Some("identity") => ClassKind::Identity,
         Some("value") => ClassKind::Value,
@@ -1930,6 +1984,11 @@ fn class_header(
                         "#{key} is only allowed with #kind : #value or #abstract"
                     ));
                 }
+            }
+            // ADR-023 A.6 (slice WS-W1.1): no class gets a weak or an ephemeron shape before the
+            // collector handles it; a value class meets the older refusal below.
+            if let Some(message) = unhandled_shape_message(shape) {
+                return header.error(message);
             }
             check_distinct(&header, "instVars", &inst_vars)?;
         }
@@ -2480,14 +2539,14 @@ Registry >> count [ ^ count ]
         assert_eq!(class.kind, ClassKind::Identity);
         assert_eq!(class.shape, InstanceShape::Variable);
         assert_eq!(class.source, text);
+        // `#weak` and `#ephemeron` are refused until slices WS-W2.1 and WS-W2.2 (ADR-023 A.6):
+        // `the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused`.
         for (word, shape) in [
             ("bytes", InstanceShape::Bytes),
             ("variableByte", InstanceShape::Bytes),
             ("words", InstanceShape::Words),
             ("variableWord", InstanceShape::Words),
-            ("weak", InstanceShape::Weak),
             ("immediate", InstanceShape::Immediate),
-            ("ephemeron", InstanceShape::Ephemeron),
             ("compiledMethod", InstanceShape::CompiledMethod),
         ] {
             let shaped = super::parse_class(
@@ -2513,6 +2572,87 @@ Registry >> count [ ^ count ]
         assert!(class.methods[0].class_side);
         assert_eq!(class.methods[0].selector, "default");
         assert!(!class.methods[1].class_side);
+    }
+
+    #[test]
+    fn the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused() {
+        // ADR-023 A.6 (slice WS-W1.1): `#weak` until WS-W2.1 and `#ephemeron` until WS-W2.2,
+        // for an identity class with A.6's text and for a value class with the older one; a
+        // subclass of `WeakArray` or of `Ephemeron`, whatever its shape and kind, with the text
+        // every reader gives. The error is the header's, as every header error is.
+        for (word, slice) in [("weak", "WS-W2.1"), ("ephemeron", "WS-W2.2")] {
+            let error = class_error(&format!(
+                "Class {{ #name : #A, #superclass : #IdentityObject, #type : #{word} }}"
+            ));
+            assert!(
+                error
+                    .message
+                    .starts_with(&format!("#type #{word} is refused until slice {slice}")),
+                "{error}"
+            );
+            assert!(error.message.contains("(ADR-023 A.6)"), "{error}");
+            assert_eq!((error.line, error.column), (1, 7), "{error}");
+            let value = class_error(&format!(
+                "Class {{ #name : #A, #superclass : #ValueObject, #kind : #value, #type : #{word} }}"
+            ));
+            assert!(
+                value
+                    .message
+                    .contains(&format!("a value class cannot have the #type {word}")),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            unhandled_shape_message(InstanceShape::Weak),
+            Some(
+                "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary"
+            )
+        );
+        for shape in [
+            InstanceShape::Normal,
+            InstanceShape::Variable,
+            InstanceShape::Bytes,
+            InstanceShape::Words,
+            InstanceShape::Immediate,
+            InstanceShape::CompiledMethod,
+        ] {
+            assert_eq!(unhandled_shape_message(shape), None, "{shape:?}");
+        }
+        for superclass in UNSUBCLASSABLE_CLASSES {
+            for rest in ["", ", #type : #variable", ", #instVars : [ 'extra' ]"] {
+                let error = class_error(&format!(
+                    "Class {{ #name : #Mine, #superclass : #{superclass}{rest} }}"
+                ));
+                assert_eq!(
+                    error.message,
+                    unsubclassable_message(superclass).unwrap(),
+                    "{superclass}{rest}"
+                );
+                assert_eq!(error.line, 1, "{error}");
+            }
+        }
+        assert_eq!(
+            unsubclassable_message("WeakArray").unwrap(),
+            "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does"
+        );
+        assert!(
+            unsubclassable_message("Ephemeron")
+                .unwrap()
+                .contains("turns #ephemeron with slice WS-W2.2")
+        );
+        // The shells over them are ordinary collections, and the two classes themselves read.
+        for (name, superclass) in [
+            ("MyWeakSet", "WeakIdentitySet"),
+            ("MyWeakTable", "WeakIdentityKeyDictionary"),
+            ("WeakArray", "ArrayedCollection"),
+            ("Ephemeron", "IdentityObject"),
+        ] {
+            let read = class(&format!(
+                "Class {{ #name : #{name}, #superclass : #{superclass} }}"
+            ));
+            assert_eq!(read.superclass.as_deref(), Some(superclass));
+            assert_eq!(unsubclassable_message(superclass), None);
+        }
     }
 
     #[test]

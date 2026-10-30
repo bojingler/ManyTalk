@@ -994,3 +994,155 @@ integrator applies the decisions to the slices' briefs.
 
 *Consequence*: round 2 starts with WS-W1.1 beside ADR-022's round-2 slices (its L.5); WS-W2.1
 follows WS-A12.3's merge.
+
+## Implementation notes of slice W1.1 (WS-W, round 2)
+
+Slice WS-W1.1 (G.2; A, E, F.2 with D47's question 2) on main cfc388f, 2026-10-30. Runtime layout
+9, image format 1 and bytecode 2 unchanged: W1 changes no layout.
+
+**What landed.**
+
+- *The four classes* (`corpus/Kernel-Collections`), A.2's protocols, A.3's entries and A.4's
+  contract — items 1 to 6, final from W1 on, and what M8's runtime does stated as no promise — in
+  their class comments, with the package's comment. `WeakArray` (`ArrayedCollection`, `#type :
+  #variable`; `at:`, `at:put:`, `indexOf:ifAbsent:` by `==`, through which `includes:` and
+  `indexOf:` answer, `species` `Array`; inherited: `new:`, `with:`…, `withAll:`, `size`, `do:`,
+  `copy`). `Ephemeron` (`IdentityObject`, the default normal shape, `#instVars : [ 'key', 'value'
+  ]`; `key:value:`, `key`, `value`, `value:`, `isCleared`; `new` refused with
+  `shouldNotImplement`). `WeakIdentitySet` and `WeakIdentityKeyDictionary` (`Collection`, A.2's
+  protocols, `species` `IdentitySet` and `IdentityDictionary`; the dictionary also `add:` of an
+  Association, as `Dictionary`'s, and `remove:ifAbsent:` refused, as `Dictionary`'s is).
+- *A.6's refusals in every reader*: `#weak` until WS-W2.1, `#ephemeron` until WS-W2.2, and a class
+  whose superclass is `WeakArray` or `Ephemeron` throughout M8. `mt_syntax::tonel`: the public
+  `UNSUBCLASSABLE_CLASSES`, `unsubclassable_message` and `unhandled_shape_message`; the superclass
+  checked right after `#superclass` is read, the shape in the identity arm (a value class keeps the
+  older "a value class cannot have the #type weak"). The boot planner: `BootErrorKind::Shape` from
+  `Planner::refuse_unhandled_shape`, the reader's texts prefixed with the class name, so that a
+  `ClassDef` built otherwise still fails the plan, the class planned as `Branch`'s is.
+  `ClassDefinitionReader`: `unhandledShapeMessageFor:` and `unsubclassableMessageFor:`, at the
+  points `tonel.rs` checks (a separate commit, WS-B8's file, with `ClassDefinitionReaderTest`). The
+  run-time definition, `parse_definition`: `#type -> #weak` and `#ephemeron` answered with the
+  reader's texts (no `type: ` prefix, the texts naming the key) and `superclass: ` before the
+  subclass text, the superclass recognised by the Symbol in its NAME slot — so a retired version of
+  either class, which keeps the name, is refused too, and no well-known index is spent —, the names
+  and texts `system.rs`'s own copies, `mt-interp` not depending on `mt-syntax`. `PackageManager
+  class >> definableTypesOf:` already lists neither shape; its comment says why (a separate commit,
+  WS-E9's file). The texts, identical in the four readers: "#type #weak is refused until slice
+  WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a
+  WeakIdentitySet or a WeakIdentityKeyDictionary"; "#type #ephemeron is refused until slice
+  WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a
+  WeakIdentityKeyDictionary"; "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns
+  #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance
+  variable, as WeakIdentitySet does", and `Ephemeron`'s the same with `#ephemeron`, WS-W2.2,
+  "Ephemerons" and `WeakIdentityKeyDictionary`.
+- *The store refusals* (D47, question 2), each before any change: `WeakArray >> at:put:` (and
+  through it `with:`… and `withAll:`) refuses every value but `nil`; `WeakIdentitySet >> add:` (and
+  `with:`, `withAll:`) refuses `nil` and every value; `Ephemeron key:value:` refuses both as the key
+  in `setKey:value:`, the one store of the key; `WeakIdentityKeyDictionary >> at:put:`,
+  `at:ifAbsentPut:` (before it evaluates its block) and `add:` refuse both as the key. Every
+  refusal is `InvalidArgument` — an `Error`, as `Set >> add: nil`'s is, and the kernel's class for
+  an argument outside a vocabulary —; its text is "WeakIdentitySet refuses a value (an instance of
+  String): a value has no lifetime to end (ADR-023 A.3, D47)", "… refuses a value as a key (…)" for
+  the dictionary and "… as its key (…)" for the ephemeron, the receiver's class name first (a
+  subclass's included), and for `nil` "nil cannot be an element of a WeakIdentitySet", "nil cannot
+  be a key of a WeakIdentityKeyDictionary" and "nil cannot be the key of an Ephemeron". A value is
+  what `isValue` answers true for: `nil`, the immediates, `true`, `false`, Strings, Symbols, every
+  completed value and construction storage. A lookup with a value answers at once as for one never
+  stored (`includes:`, `remove:ifAbsent:`, `at:ifAbsent:`, `at:ifPresent:`, `includesKey:`,
+  `removeKey:ifAbsent:`, and `KeyNotFound` from `at:` and `removeKey:`).
+- *A.7's representation, as refined here.* Both shells probe linearly from `identityHash \\
+  capacity + 1`. The empty marker is each shell's class variable `Empty`, bound by its class-side
+  `initialize` at boot to `self basicNew setCapacity: 0` — an instance of the shell without slots,
+  in region 0, sealed (`inspect`: 34 of 46 class variables sealed, the two `Empty`s among them),
+  never answered; `WriteOnce`'s precedent for its unbound marker —; `new:` fails loudly should it
+  run before the marker exists, as `WriteOnce rule:` does. The set's slots are a `WeakArray`, the
+  dictionary's a strong `Array` of `Ephemeron`s; `nil` is a tombstone in both, and in the
+  dictionary a cleared `Ephemeron` is one too; an insertion takes the first tombstone its probe
+  passed, else the empty slot it stopped at, the dictionary putting a new `Ephemeron` there (an
+  existing key's value changes in place, by `value:`). **A departure from A.7's parenthesis**:
+  `tally` counts the slots that are not empty — elements or entries, and tombstones —, not
+  "insertions less removals": a removal leaves a tombstone, so insertions less removals would not
+  bound the non-empty slots, and after enough churn a probe could meet no empty slot. It is still an
+  upper bound on the live entries that neither a removal nor a clear lowers, and it drives the
+  growth: past three quarters of the capacity a rehash into a fresh table drops the tombstones, of
+  twice the capacity when more than half of the slots held live entries and of the same capacity
+  otherwise. So at least a quarter of the slots stay empty, every probe ends, and adding and
+  removing over and over keeps the capacity bounded by the live entries (the churn tests: 200 live
+  entries and a thousand transient ones, the capacity 512).
+- *W2-safe code now* (B.1: W2 changes no protocol). `size` is `Collection`'s pass through `do:`,
+  `isEmpty` a pass that stops at the first live entry; the set's `asArray` and the dictionary's
+  `keys`, `values` (its `asArray`) and `associations` gather in one enumeration, so that an entry
+  vanishing between a count and a copy leaves no hole, where `Collection >> asArray` sizes first;
+  every enumeration hands its block the element, or the key held in a temporary with its value;
+  `Ephemeron >> value` and `value:` hold the key in a temporary while they read or write the value
+  part, and `value:` stores nothing into a cleared ephemeron (A.4 item 2); the dictionary's `copy`
+  gives the copy ephemerons of its own, so that a store into the copy never changes the original,
+  a cleared one becoming a tombstone; its `collect:` and `select:` answer `IdentityDictionary`s
+  from each live key, as A.4 item 4 says — unlike `Dictionary >> collect:`, which answers an
+  `OrderedCollection`.
+- *The tests* (F.2): 88 SUnit tests — `WeakArrayTest` (9), `WeakIdentitySetTest` (11),
+  `EphemeronTest` (6), `WeakIdentityKeyDictionaryTest` (13), the `IterableContractTest` fixtures
+  `WeakArrayIterableTest`, `WeakIdentitySetIterableTest` and
+  `WeakIdentityKeyDictionaryIterableTest` (16 each; their elements, or keys, `WeakElementFixture`s
+  each fixture makes in `setUp` and keeps), and `ClassDefinitionReaderTest >>
+  testTheWeakShapesAndSubclassesOfTheWeakClassesAreRefused` —, with the fixture
+  `WeakElementFixture` (an identity object with a number, sortable; on its class side
+  `valuesOfEveryKind` — 3, -7, `$a`, `true`, `false`, a String, a Symbol, a Fraction, a Float, a
+  large Integer, an Association, an Association embedding an `OrderedCollection` —,
+  `identityObjectsOfEveryKind` — a fixture, an `OrderedCollection`, a class, `Transcript`, a
+  `SharedReference`, a literal Array —, `collidingElements:modulo:` and `freshClassName:`). The
+  simulated clears run every probe path: on one probe chain of four elements or keys whose identity
+  hashes collide modulo 16 — a lookup passing a cleared slot and a removed one, an insertion reusing
+  the first tombstone, a rehash dropping them, asserted slot by slot — and over a whole table (the
+  enumerations, `size`, `isEmpty`, the snapshots, `copy`, a removal and insertions after clears,
+  every entry cleared). No test asserts that an entry nothing else holds survives: every element,
+  key and referent is held by its test, the cleared ones included. Rust: `tonel.rs`'s and
+  `plan.rs`'s `the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused` (the planner's over
+  `ClassDef`s edited after reading: four Shape errors, each class still planned), the shapes loop
+  of `reads_an_identity_class_with_variables_and_shape` without `#weak` and `#ephemeron`, and
+  `image_round_trip.rs`'s lowering test, whose `UnsupportedShape` guard for `#ephemeron` is now
+  reached by a planned class edited after planning. The run-time definition's refusals are tested
+  in the image (`WeakArrayTest`, `EphemeronTest`), as `ClassDefinitionTest` tests
+  `parse_definition`'s others.
+- *E.1's survey* stands: no corpus structure becomes weak. One table it did not name:
+  `ToolSession`'s kept regions (`regions`, the regions the session's evaluations answered, for
+  `lifecycle.regions`) — no: handles a tool hands out, bounded by `keptRegionsLimit` and ending
+  with the session, strong by E.2's rule as the session's inspected objects are. The kernel's and
+  the tools' other tables are made and dropped within one operation (the compiler's scopes, a
+  reply's dictionaries, a walk's seen-sets) or keyed by values.
+
+**Counts** (`manytalk test` on a fresh image): 1750 tests under each executor, 1663 passing and 87
+skipped (cfc388f: 1662, 1575 and 87; the 88 new tests pass); the fault-injection build 1707
+passing and 43 skipped (1619 and 43); the new tests under `--level0` on both executors as well
+(C.4). `manytalk inspect`: runtime layout version 9, 572 classes (560, the four kernel classes and
+eight test classes), 6715 methods (6573), `speculable methods: 5732 of 6715`. `manytalk lint
+corpus`: 6715 methods, no finding. `verify corpus --fixpoint --parallel`: 6715 methods, 7511
+blocks, 0 differences.
+
+**What W2.1 to W2.3 must know.**
+
+- *W2.1*: `WeakArray`'s header turns `#type : #weak`; lift `#weak`'s refusal in
+  `unhandled_shape_message` (the Tonel reader and the planner follow it), `ClassDefinitionReader
+  class >> unhandledShapeMessageFor:`, `parse_definition`'s `Some("weak")` arm
+  (`WEAK_SHAPE_REFUSED`; to `DefinedShape::Weak`) and `PackageManager class >>
+  definableTypesOf:` and `shapeOfType:`; the tests to turn are the two
+  `the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused`, the shapes loop of
+  `reads_an_identity_class_with_variables_and_shape`, `ClassDefinitionReaderTest`'s two shape
+  tests and the shape half of `WeakArrayTest >> testNoSubclassAndNoWeakShapeAreDefined`. The
+  subclass refusal stays in all four readers. The store primitives' refusal of a value on a `#weak`
+  object should decide by the referent's branch in its header, not by `isValue`, which any class
+  may redefine: W1's methods ask `isValue`, so a value class that redefines it would pass them. The
+  clearing legs belong to `WeakArrayTest` and `WeakIdentitySetTest`: after `collectGarbage` a
+  helper's referent gone and the held ones kept, the two simulated-clear tests as the templates for
+  the probe paths after a real clear, and B.2's strong cases (region 0, a shared region, a lent
+  region, a lease's storage, inside `Transaction atomic:`).
+- *Where the strong holds sit*: each shell's table — the set's `WeakArray`, the dictionary's strong
+  `Array` — is allocated by `setCapacity:` in the allocating domain of the process that makes or
+  grows the shell; the markers live in region 0, held by the sealed class variables; a shell made by
+  a class-side `initialize` would live in region 0 and hold strongly (no corpus class makes one).
+- *W2.2*: `Ephemeron`'s header turns `#type : #ephemeron` (its two named slots, the key first,
+  A.6); lift `#ephemeron`'s refusal as W2.1 lifts `#weak`'s; the store refusal of a value into an
+  `Ephemeron`'s key must admit `nil`, which the simulated clears write through `instVarAt:put:` and
+  the collector writes; `EphemeronTest` and `WeakIdentityKeyDictionaryTest` gain the clearing legs
+  (a value reaching its own key, chains, a key reached only through another ephemeron's value).
+- *W2.3*: nothing of W1.1's; `ActorReference`'s comment and the runner's close are untouched.
