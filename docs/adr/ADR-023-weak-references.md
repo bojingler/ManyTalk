@@ -1,18 +1,18 @@
 # ADR-023: Weak references — the corpus concept first (W1), the runtime that makes it weak (W2)
 
 Status: Proposed (2026-10-29; revised the same day after the independent review, its blocking and
-four major findings and every minor one accepted — "Review and revision" at the end). Its eleven
-questions are the owner's, and defaults apply until they are decided ("Open questions"). Written in
-a design round during milestone M8's round 1, beside its eight slices, none of which touches weak
-references, after the owner's decision D44 scheduled them for M8 (roadmap D44; ADR-022 L.5 as
-amended). It designs the corpus concept — weak arrays, weak identity sets, ephemerons and
-ephemeron-keyed identity dictionaries — with a contract final from the first step, the collector's
-weak policy, ephemerons as a heap format, the weak symbol table and the reclamation of unreachable
-idle actors, and it proposes the slices and their rounds.
-Date: 2026-10-29
-Spec: §28.4 (instance enumeration, weak references and finalization expose no provisional or
-discarded allocation; a legal reference explanation), §29 and §29.1 (one tracing domain; the roots;
-pauses), §32.6 (replay excludes weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is
+four major findings and every minor one accepted — "Review and revision" at the end); its eleven
+questions decided by the owner on 2026-10-30 (D47), nine as proposed and two otherwise: values are
+refused at the store, and the test runner's close of idle actors ends with W2.3 ("Owner decisions"
+at the end). Written in a design round during milestone M8's round 1, beside its eight slices, none
+of which touches weak references, after the owner's decision D44 scheduled them for M8 (roadmap D44;
+ADR-022 L.5 as amended). It designs the corpus concept — weak arrays, weak identity sets, ephemerons
+and ephemeron-keyed identity dictionaries — with a contract final from the first step, the
+collector's weak policy, ephemerons as a heap format, the weak symbol table and the reclamation of
+unreachable idle actors, and it proposes the slices and their rounds. Date: 2026-10-29 Spec: §28.4
+(instance enumeration, weak references and finalization expose no provisional or discarded
+allocation; a legal reference explanation), §29 and §29.1 (one tracing domain; the roots; pauses),
+§32.6 (replay excludes weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is
 representation identity; a value has no observable allocation identity; embedded references),
 §2.1–2.2 (IDs and hashes survive relocation), §3.3–3.4.1 (shared locations; instrumentation follows
 authority), §4.1 (a reference grants no access), §4.14–4.15 (shared storage; borrows), §15.7–15.8
@@ -166,14 +166,16 @@ the weak-valued ones (`WeakValueDictionary`, `WeakIdentityValueDictionary`),
   fail as `Set >> add:` does ("nil cannot be an element"), so an ephemeron `isCleared` exactly
   when its key is `nil`. A `WeakArray` slot may hold `nil`, and a cleared slot reads like one
   written `nil` (an array has positions, not a history).
-- **Values are held strongly**, by every class and in both steps: an immediate, `nil`, `true`,
-  `false`, a String, a Symbol, any completed value. A value has no allocation lifetime to end
-  (§1.2), and because `==` on values is representation identity, clearing one allocation while an
-  identical value lives would expose allocation identity — as would clearing a value the runtime
-  copied (§1.2: "A value and any copy the runtime makes of it, for transfer, failure export, image
-  save and restore, or physical coalescing, are `==`"). A value keeps the identity objects it
-  embeds (§1.4): a weak structure is keyed by the identity object itself, not by a value naming
-  it. An ephemeron whose key is a value is never cleared. (Refusing values instead: question 2.)
+- *Decided otherwise on 2026-10-30 (D47, question 2): every class refuses a value at the store, for
+  the reasons this bullet gives ("Owner decisions").* As proposed: **values are held strongly**, by
+  every class and in both steps: an immediate, `nil`, `true`, `false`, a String, a Symbol, any
+  completed value. A value has no allocation lifetime to end (§1.2), and because `==` on values is
+  representation identity, clearing one allocation while an identical value lives would expose
+  allocation identity — as would clearing a value the runtime copied (§1.2: "A value and any copy
+  the runtime makes of it, for transfer, failure export, image save and restore, or physical
+  coalescing, are `==`"). A value keeps the identity objects it embeds (§1.4): a weak structure is
+  keyed by the identity object itself, not by a value naming it. An ephemeron whose key is a value
+  is never cleared.
 - Every identity object is held weakly, whatever its region or kind: a process's or an actor's
   object, a region-0 object, a protocol object such as an `ActorReference` or a `SharedReference`.
 
@@ -485,10 +487,12 @@ layout 9 for M8 and made a change the owner's (question 3); the release's number
 - A spawn that finds the actor table full (`Ledger::reserve_actor`) collects once and tries again
   before it signals `ResourceExhausted` — only when the table holds idle, unheld records, a count
   the ledger keeps, so a table full of busy actors refuses at once as today.
-- `manytalk test`'s close stays (question 6): it is the runner's deterministic clean-up of each
-  test's idle actors, reachable ones included, and D18's decision; W2.3 measures the stage-3 soak
-  without it once, as data. `ActorReference`'s class comment states the new contract, and a long
-  `serve` no longer keeps the idle actors its evaluations dropped.
+- *Decided otherwise on 2026-10-30 (D47, question 6): the runner relies on weak references, and W2.3
+  ends the close ("Owner decisions").* As proposed: `manytalk test`'s close stays (question 6): it
+  is the runner's deterministic clean-up of each test's idle actors, reachable ones included, and
+  D18's decision; W2.3 measures the stage-3 soak without it once, as data. `ActorReference`'s class
+  comment states the new contract, and a long `serve` no longer keeps the idle actors its
+  evaluations dropped.
 - The interface, which W2.2 builds and W2.3 uses: a root holder may name ephemeron roots — per pair
   a key it does not trace and a value part traced only once the key is reached —, and after the
   fixpoint, the world still stopped, it is told which keys were not reached.
@@ -533,7 +537,7 @@ kernel:
 | WS-E9.1's selector index (round 2) | no | maintained exactly by the one writer at every installation and removal (ADR-022 J row 7); keyed by Symbols, which are values |
 | the symbol table | W2 (W2.3, D.3) | interning is unobservable, and a long session interns without end |
 | the actor table and `ActorReference`'s class comment | W2 (W2.3, D.4) | the wait ADR-017 recorded |
-| `manytalk test`'s close of idle actors | kept (question 6) | the runner's deterministic clean-up (D18) |
+| `manytalk test`'s close of idle actors | W2 (W2.3; question 6 as decided, D47) | the runner relies on weak references: W2.3's reclamation ends the close, D18's clean-up, which stays until then |
 | `World`'s two weak tables, `IdTable` | already weak | the runtime policy (B.2), unchanged |
 | `docs/compatibility-plan.md` | W1 (E.3) | no row covers weak collections, dependents or finalization |
 | `Examples-ProgrammingModel` | W2.1 | one example: a registry of identity objects that forgets them, its test forcing a collection |
@@ -558,19 +562,21 @@ where corpus reviews read P8–P11:
 > when the entry is a participant its registration keeps alive (a subscriber, a listener, a
 > session, a handle a tool hands out, pending work), when the protocol has an explicit removal, or
 > when the entry must live until a declared lifecycle step (a `close`, the end of a grace period).
-> Values are never held weakly, and nothing is finalized: an object that owns an external resource
-> closes it through its own lifecycle protocol, never because it became unreachable.
+> A weak structure refuses values, which have no lifetime to end (ADR-023 A.3, D47), and nothing
+> is finalized: an object that owns an external resource closes it through its own lifecycle
+> protocol, never because it became unreachable.
 
-**E.3 Compatibility rows.** W1 sends them for `docs/compatibility-plan.md` (ADR-022 L.7: `docs/*` is
-WS-H2's, every stream sending its rows):
+**E.3 Compatibility rows** (numbered 37 to 41 since 2026-10-30, when D47's note on values took row
+36). W1 sends them for `docs/compatibility-plan.md` (ADR-022 L.7: `docs/*` is WS-H2's, every stream
+sending its rows):
 
 | # | Area | Classic behaviour | ManyTalk behaviour | Bridge idea (compatibility parcel) | Status |
 |---|---|---|---|---|---|
-| 36 | Weak collections | `WeakArray`, `WeakSet`, `WeakIdentitySet`, `WeakKeyDictionary`, `WeakIdentityKeyDictionary`, `WeakValueDictionary`, `WeakOrderedCollection`; strong and weak slots mixed in one object (Pharo's layouts); weak classes subclassed freely | `WeakArray`, `WeakIdentitySet`, `WeakIdentityKeyDictionary` (ephemeron-keyed) and `Ephemeron` in the kernel; identity-compared only; values held strongly; a `#weak` class has no named slots; `WeakArray` and `Ephemeron` take no subclass in M8; derived collections strong (ADR-023) | the equality-keyed and weak-valued variants built on the kernel's | kernel; the variants deferred |
-| 37 | Finalization | `finalize`, `WeakRegistry`, `FinalizationRegistry`, `toFinalizeSend:to:with:`, executors: code runs when an object dies | no finalization (Companion §1.4); a resource is closed by its lifecycle protocol (`ensure:`, `close`) | none — intentional | none |
-| 38 | Dependents | `addDependent:`, `changed:`, `update:`, a global weak table of dependents (`DependentsFields`) | no dependents mechanism in the kernel; services publish to explicit subscribers (`ServiceSubscribers`); a global table cannot hold process-owned models (region 0 is boundary validated, ADR-011 E.3) | a per-model dependents protocol (a `Model` keeping its own list) | deferred |
-| 39 | Weak subscriptions | `WeakMessageSend`, an announcer's `weak` subscriptions | subscriptions are explicit and strong (`subscribe:`, `unsubscribe:`): a subscriber is a participant | none — a weak subscription would drop a live subscriber at a collection's moment | none |
-| 40 | The symbol table | `Symbol allSymbols`, `Symbol lookup:`, `findInterned:`; Symbols interned for good | interning is unobservable (Symbols are values); no enumeration or lookup; a Symbol nothing uses is dropped (ADR-023 D.3) | `Symbol lookup:` answering an interned Symbol or `nil`, if ever needed | deferred |
+| 37 | Weak collections | `WeakArray`, `WeakSet`, `WeakIdentitySet`, `WeakKeyDictionary`, `WeakIdentityKeyDictionary`, `WeakValueDictionary`, `WeakOrderedCollection`; strong and weak slots mixed in one object (Pharo's layouts); weak classes subclassed freely | `WeakArray`, `WeakIdentitySet`, `WeakIdentityKeyDictionary` (ephemeron-keyed) and `Ephemeron` in the kernel; identity-compared only; values refused at the store (D47); a `#weak` class has no named slots; `WeakArray` and `Ephemeron` take no subclass in M8; derived collections strong (ADR-023) | the equality-keyed and weak-valued variants built on the kernel's | kernel; the variants deferred |
+| 38 | Finalization | `finalize`, `WeakRegistry`, `FinalizationRegistry`, `toFinalizeSend:to:with:`, executors: code runs when an object dies | no finalization (Companion §1.4); a resource is closed by its lifecycle protocol (`ensure:`, `close`) | none — intentional | none |
+| 39 | Dependents | `addDependent:`, `changed:`, `update:`, a global weak table of dependents (`DependentsFields`) | no dependents mechanism in the kernel; services publish to explicit subscribers (`ServiceSubscribers`); a global table cannot hold process-owned models (region 0 is boundary validated, ADR-011 E.3) | a per-model dependents protocol (a `Model` keeping its own list) | deferred |
+| 40 | Weak subscriptions | `WeakMessageSend`, an announcer's `weak` subscriptions | subscriptions are explicit and strong (`subscribe:`, `unsubscribe:`): a subscriber is a participant | none — a weak subscription would drop a live subscriber at a collection's moment | none |
+| 41 | The symbol table | `Symbol allSymbols`, `Symbol lookup:`, `findInterned:`; Symbols interned for good | interning is unobservable (Symbols are values); no enumeration or lookup; a Symbol nothing uses is dropped (ADR-023 D.3) | `Symbol lookup:` answering an interned Symbol or `nil`, if ever needed | deferred |
 
 **E.4 The staged-conformance statement.** The statement of 0.1 does not mention weak references,
 and it need not list them: they are part of the reference language, not a facility left out. Its
@@ -912,3 +918,79 @@ WS-B8's `ClassDefinitionReader` among them. (4) D.1 and G.4 name the criterion's
 changes: ADR-022 M.1 and L.6's 0.1.1 branch, D45's conditional and WS-D8.2's version step. (6) The
 cross-references renumbered with the split, question 1's alternative bringing layout 10 into W1,
 and E.2's strong hold marked as M8's, not promised.
+
+## Owner decisions (D47, 2026-10-30)
+
+The owner decided the eleven questions on 2026-10-30 (D47), after this record was merged as Proposed
+(main b6ca973) and M8's round 1 had closed (main c75a80c): nine as the record proposed or
+recommended, questions 2 and 6 otherwise, in their words below; the corpus choices stand as written.
+The sections named read with these decisions: each slice amends the text it builds (G), and the
+integrator applies the decisions to the slices' briefs.
+
+1. **The two steps' split** (B.1). *Decided*: as proposed — W1 holds every entry strongly and adds
+   only A.6's refusals in Rust; W2 makes every part weak.
+2. **Values in weak structures** (A.3). *Decided otherwise: refused at the store.* The owner: "there
+   is no use in having weak references to values in ManyTalk. We should refuse them and take a note
+   for the compatibility package." No weak position ever holds a value. A store that would make a
+   value the referent of one fails before any change, as `add: nil` does (A.3; W1.1 words the
+   message): `WeakArray >> at:put:`, `with:`… and `withAll:` refuse every value but `nil`, a slot
+   written `nil` being empty as a cleared one reads; `WeakIdentitySet >> add:` and `withAll:` refuse
+   a value; `Ephemeron key:value:` refuses a value key, and `WeakIdentityKeyDictionary >> at:put:`
+   and `at:ifAbsentPut:` a value key. A value that embeds an identity object is refused like any
+   other: the structure holds the identity object itself. Those positions alone are weak: an
+   ephemeron's value part and a dictionary's values take any object, a value included, held while
+   the key lives. A lookup takes any object and answers as for one never stored (`includes: 3` is
+   false, `at: #a ifAbsent:` evaluates the block). In W1, where `WeakArray` and `Ephemeron` have
+   ordinary shapes, the classes' methods refuse; from W2.1 the store primitives on a `#weak` object,
+   and from W2.2 a store into an `Ephemeron`'s key, refuse a value as well, so that reflection
+   (`basicAt:put:`, `instVarAt:put:`) cannot place one either. B.2's "a value referent kept" and
+   D.1's key that is "an immediate, `nil` or a value" stay as the collector's defence and the
+   runtime tables' case, never reached through the corpus. Read with it: A.3's third bullet, refused
+   for the reasons it gives (a value has no allocation lifetime, and clearing one would expose
+   allocation identity, §1.2); A.2's protocols with the refusals; F.1's rows, `R-28.4-03` stating
+   that a store into a weak slot refuses a value and `R-28.4-04` that an ephemeron's key is never a
+   value; F.2's tests (each store and constructor refusing a value, `nil`'s two cases, an
+   ephemeron's value part and a dictionary's value of every kind accepted, the lookups); E.2's
+   paragraph, as amended; E.3's row 37. The note for the compatibility package is
+   `docs/compatibility-plan.md`'s row 36, written with this decision, so E.3's rows are numbered 37
+   to 41. The Alternatives' *Values refused* is the choice, holding values strongly the alternative
+   not taken.
+3. **Runtime layout version 10 in M8, and ephemerons** (D.1, D.2). *Decided*: as proposed — layout
+   10 with W2.1's policy, ephemerons, kind 5, with W2.2.
+4. **Weak structures in shared storage** (C.2). *Decided*: as proposed — in M8 they hold strongly,
+   which A.4 does not promise.
+5. **Transactions and lent regions** (C.3). *Decided*: as proposed — a weak structure holds strongly
+   while its owner is inside an attempt or its region is lent, computed once per collection, no
+   access path changed.
+6. **The runner's close of idle actors** (D.4). *Decided otherwise: the runner relies on weak
+   references.* The owner: "the test runner should use weak references here so that actors will be
+   collected once the weak feature is fully implemented." `manytalk test`'s close
+   (`Ledger::close_idle_actors_since` after each test, `crates/manytalk/src/test.rs`) stands in for
+   what its own comment says "needs weak references", and W2.3 ends it. From W2.3 on, a finished
+   test's idle actors that nothing reaches are reclaimed by collections (D.4), the soak's actor
+   records bounded by them, a spawn that finds the table full collecting once; an actor that
+   something still reaches lives on, as it would outside the runner. What the runner keeps about a
+   test's actors, J row 8's leftover-turn report of ADR-022 included, it keeps by serial or in a
+   weak structure, never as a strong reference. Until W2.3 merges the close stays: W1 holds
+   strongly, and without the close a soak would fill the actor table. W2.3 makes the change,
+   measures the stage-3 soak and the suite with it (where D.4 measured once without the close, as
+   data), amends ADR-017's runner departure and records the end of D18's clean-up; should the
+   collections cost a soak more than its budget, W2.3 reports it rather than restoring the close.
+   Read with it: D.4's fourth bullet; E.1's row for the close; G's slice W2.3.
+7. **The weak symbol table** (D.3). *Decided*: as proposed — in W2.3, the grower copying under the
+   lock.
+8. **Placement and the cut** (G.6, B.4). *Decided*: as proposed — WS-W1.1 opens round 2; WS-W2.1
+   follows WS-A12.3, then WS-W2.2 and WS-W2.3, in round 2; W2 gates only WS-P2.3 and the release
+   gate and moves to round 3 before P2.3 if late; a slice that cannot make the release cut leaves
+   the cut B.4 names, the statement saying what stays strong.
+9. **The stream letter** (G.1). *Decided*: `WS-W`.
+10. **The rows** (F.1). *Decided*: four hand-chosen rows at stage 1, three seeded by W2.1 and one by
+    W2.2.
+11. **The release's number** (G.8). *Decided*: **0.2.0 whether or not the Level 0 flag is kept**.
+    ADR-022 M.1 and L.6's branch for a removed flag end in 0.2.0, not 0.1.1; D45's case of a 0.1.1
+    no longer arises, so 0.2.x alone is supported after the cut; WS-D8.2's version step of the
+    release gate (ADR-022 K, step 8) expects 0.2.0 in both cases. ADR-022 carries the notes (its
+    "Owner decisions", K, L.6, M.1 and M.4).
+
+*Consequence*: round 2 starts with WS-W1.1 beside ADR-022's round-2 slices (its L.5); WS-W2.1
+follows WS-A12.3's merge.

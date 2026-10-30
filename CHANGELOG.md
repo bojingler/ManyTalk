@@ -94,6 +94,13 @@ from 0.1.0 on.
   W2, the runtime that makes it weak — the collector's weak policy at runtime layout version 10,
   ephemerons, the weak symbol table, the reclamation of unreachable idle actors. Documentation
   only.
+- ADR-023's eleven questions decided by the owner on 2026-10-30 (roadmap decision D47), the record
+  staying Proposed: nine as it proposed — the two steps, runtime layout 10 with the collector's
+  policy, ephemerons, strong holds in shared storage, in lent regions and inside transactions, the
+  weak symbol table, the slices' placement, the stream letter `WS-W`, four rows — and two otherwise:
+  a weak structure refuses a value at the store, which `docs/compatibility-plan.md` notes for the
+  compatibility package (row 36), and `manytalk test`'s close of idle actors ends once W2 reclaims
+  the idle actors nothing reaches. The release is 0.2.0 whether or not the Level 0 flag is kept.
 - Slice WS-B8.1 (ADR-022 J row 3, B.4): a literal `under:` plan is built once. The plan argument
   of an `under:` form written as a literal array of Symbols — `[ … ] futureUnder: #(total)`, the
   shortcut of `[ … ] futureUnder: (CapturePlan snapshotting: #(total))` — compiles in both
@@ -135,6 +142,9 @@ from 0.1.0 on.
   15 workers against the owner's 8×), and the forms that start every position as it becomes ready
   make the family's serial establishment dearer. The runtime is unchanged and the row's check stays
   at least 5× (D40).
+- The owner's 8× target for G.5's 10 µs bodies inside one transaction is closed for 0.2 (roadmap
+  decision D46, 2026-10-30): the row's check stays at least 5× in the cold shape on the release
+  machine, and the establishment's shared structures, which bound the row, are work for after M8.
 
 ## [0.1.0] - 2026-10-28
 

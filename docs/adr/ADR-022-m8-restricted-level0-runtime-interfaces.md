@@ -1318,7 +1318,8 @@ The release gate (`scripts/release-gate.sh`) gains **step 1b**, `scripts/stage7-
 the flag, its step 5 stays the flag-off baseline with `--with-benches`, and its step 8 reads the
 release's version (M); `tools/tests/test_stage7_gate.py` and `test_release_gate.py` check the
 scripts' steps, filters and limits as `test_stage6_gate.py` does. Should G.5 remove the flag, the
-stage-7 gate and step 1b go with it (A.4).
+stage-7 gate and step 1b go with it (A.4). *Amended on 2026-10-30 (D47):* step 8 expects `0.2.0`
+whether or not the flag is kept.
 
 **K.5 What runs in `scripts/check.sh`** (every slice, every merge): what runs today, plus — as cargo
 tests — `mt-bytecode`'s summary tests, `mt-interp`'s Level 0 unit tests and
@@ -1475,7 +1476,9 @@ ADR-017's D17 amendment left waiting —, with the slices' rounds proposed there
 flag is kept: P2.3 (the flag-off baseline on the candidate), `scripts/release-gate.sh --seeds 1000
 --with-benches` with step 1b, the version `0.2.0` and the CHANGELOG's section, the tag `v0.2.0`
 after the owner accepts this record as built; if not: L1.3 (the flag and its modes removed, the
-branch `m8-level0` kept), P2.3, the gate, `0.1.1`.
+branch `m8-level0` kept), P2.3, the gate, `0.1.1`. *Amended on 2026-10-30 (D47, ADR-023 question
+11):* that branch ends in `0.2.0` as well — L1.3, P2.3, the gate, the version `0.2.0` and its
+CHANGELOG section.
 
 **L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
 (M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
@@ -1541,6 +1544,10 @@ behind a flag is a minor version, and the statement changes —, **0.1.1** if it
 hand-overs (D38's levers, the plan literal, the `parks` index, the census, the cuts, the runner) are
 worth a maintenance release, and it exercises the release process. No release without the gate.
 
+*Amended on 2026-10-30 (D47, ADR-023 question 11):* the release is **0.2.0 whether or not the flag
+is kept**. Weak references (ADR-023) are a new facility with runtime layout 10, a minor version by
+this section's own reason; without the flag, 0.2.0 ships the hand-overs and weak references.
+
 **M.2 Versions.** Image format 1 unchanged (no image change: the summary lives in the method cache,
 no deferred reference reaches an image, no new segment); bytecode 2 unchanged (no opcode, no
 verifier change); **runtime layout 9 unchanged**: a new *use* of an oop tag reserved since layout
@@ -1558,7 +1565,9 @@ owner's question.
 *Added 2026-10-29 (D45):* only the current series is supported, as the owner decided when slice
 H2.1's documents' plan asked ("support only the current series"). When M8 ends with 0.2.0,
 `SECURITY.md`'s "Supported versions" names 0.2.x alone and 0.1.x leaves support; if it ends with
-0.1.1 (D40, question 3), 0.1.x stays the current series. H2.2 writes the table at the cut.
+0.1.1 (D40, question 3), 0.1.x stays the current series. H2.2 writes the table at the cut. *Amended
+on 2026-10-30 (D47):* M8 ends with 0.2.0 either way, so 0.2.x alone is supported after the cut and
+the case of a 0.1.1 no longer arises.
 
 ### N. Primitives, checkpoints and diagnostics
 
@@ -1625,7 +1634,8 @@ attempt (§4.16.7's second treatment, as ADR-019 N has it).
   borrowed storage under validation, speculation inside transactions, per-site prediction,
   cluster-aware helpers, segments and the irrevocable prefix.
 - The hand-overs land whatever the flag's fate; D38's row may move by A12.1, and the owner's 8×
-  stays its target by the number.
+  stays its target by the number. *Decided on 2026-10-30 (D46): the target closed for 0.2, the check
+  at least 5× cold.*
 - The costs: four interpreter mode instantiations instead of two (code size; the `Plain` loop
   measured at M8.0 and at every merge of WS-L), one bench, one gate script and a longer release
   gate.
@@ -1835,10 +1845,17 @@ briefs.
 2. **`--reference --level0` as the deterministic test form** (A.2, F.4). *Decided*: accepted; the
    flag-off reference executor stays the oracle (§34.2).
 3. **The release** (M.1, M.3). *Decided*: one release at M8's close through the extended gate —
-   0.2.0 if the flag is kept, 0.1.1 if not —, the 0.1.x cuts with it; no 0.1.1 before.
+   0.2.0 if the flag is kept, 0.1.1 if not —, the 0.1.x cuts with it; no 0.1.1 before. *Changed on
+   2026-10-30 (D47, ADR-023 question 11): 0.2.0 whether or not the flag is kept, weak references
+   alone being a new facility with a layout change; K, L.6, M.1 and M.4 carry the note.*
 4. **D38's row** (J rows 1 and 2). *Decided*: the check stays 5× on the release machine in the cold
    shape and the owner's 8× stays the target by the number; the owner re-decides the check's shape
-   and value when A12.1's and P2.1's numbers are in.
+   and value when A12.1's and P2.1's numbers are in. *Decided on 2026-10-30 (D46), with A12.1's and
+   P2.1's numbers in, as the integrator recommended: the check stays at least 5× in the cold shape
+   on the release machine (the warm shape reads the same 5.76×), and the owner's 8× target is closed
+   for 0.2; A12.1's three changes to the establishment's shared structures — the relabel without the
+   chunk table's lock, member starts off the acceptor's lines, parked wakes off its tenure — are
+   recorded for after M8.*
 5. **The hand-overs' placement** (J). *Decided*: as tabled — all nine slices in M8, the scheduler
    slices first, the census in round 2, the tool and runner slices beside Level 0.
 6. **The stream letter** (L.2). *Decided*: `WS-L`.
@@ -2151,6 +2168,8 @@ writes about a facility only after its slice's report, so that no document descr
 built), the sentence H2.2 writes and the gate. The sentences are written for a kept flag and the
 release 0.2.0 (M.1, D40 question 3); should G.5's rule remove the flag, the release is 0.1.1 and
 each row's last clause says what changes instead (A.4). ⟨…⟩ marks what a slice's numbers fill in.
+*Amended on 2026-10-30 (D47):* the release is 0.2.0 in both cases; a row's clause for a removed flag
+keeps what it says about the flag and reads 0.2.0 where it says 0.1.1.
 
 | Document | What changes | Facts from | The sentence H2.2 writes | Gate |
 |---|---|---|---|---|
