@@ -358,7 +358,10 @@ PackageManager class >> shapeOfType: aType [
 PackageManager class >> definableTypesOf: aKind [
 	"The #type values Behavior primDefine: accepts for a class of aKind (ADR-021's notes of slice
 	A11.1): #normal, #variable, #variableByte and #variableWord for an identity class, #normal for
-	a value class."
+	a value class. #weak and #ephemeron are refused at run time as by every reader until the slices
+	that give the collector their handling — WS-W2.1 the weak policy, WS-W2.2 ephemerons —, which
+	add them here; and a class whose superclass is WeakArray or Ephemeron is refused whatever its
+	type, neither taking a subclass in M8 (ADR-023 A.6; slice WS-W1.1)."
 	^ aKind == #identity
 		ifTrue: [ #(#normal #variable #variableByte #variableWord) ]
 		ifFalse: [ #(#normal) ]
