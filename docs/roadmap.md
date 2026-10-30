@@ -1874,11 +1874,19 @@ W2, the runtime that makes it weak — the collector's weak policy at runtime la
 ephemerons, the weak symbol table and the reclamation of unreachable idle actors —, as slices
 WS-W2.1 to WS-W2.3 in round 2 after WS-A12.3, gating only P2.3's baseline and the release gate.
 
-Round 1, WS-A12.2 (2026-10-29): the grant table's range index — range grants apart from a region's
+Slice WS-B8.1 (2026-10-29) builds a literal `under:` plan once: written as a literal Symbol array
+it compiles in both compilers to a capture-plan literal, the plan `CapturePlan snapshotting: #(…)`
+answers, held in the literal frame (no opcode, verifier, image-format or layout change; the
+fixpoint 0 differences over the whole corpus), a future under an empty plan 2.50 µs against 13.50
+(`childCreate` 1.50), eight names 3.75 against 199; `manytalk inspect` prints
+`speculable methods: 5607 of 6573` (ADR-022 "Implementation notes of slice B8.1").
+
+Slice WS-A12.2 (2026-10-29) indexes the grant table by slot: range grants apart from a region's
 subtree grants, an object's range parts ordered by first slot, the admission's pairwise check a
-sweep over sorted ranges — brings `parks`' cost a member at 10 000 members within the 2 000 members'
-(a park 1.3 µs against 1.0 on one worker, where the base's grows from 16.5 to 81.3; ADR-022
-"Implementation notes of slice A12.2").
+sweep over sorted ranges. `parks`' cost a member at 10 000 members stays within the 2 000
+members' (a park 1.3 µs against 1.0 on one worker, where main 698a839's grows from 16.0 to 81.3),
+and the rows that must not move hold within their spread (ADR-022 "Implementation notes of slice
+A12.2").
 
 ### After the first outcome
 

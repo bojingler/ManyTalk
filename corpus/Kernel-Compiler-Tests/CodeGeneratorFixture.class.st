@@ -15,8 +15,10 @@ initialised binding in an inlined block (reset on every entry) — the corpus is
 manytalk convert, which would mark the first three var, and compiles under #immutable to the
 bytecode of its classic form, which the fourth does not (crates/mt-boot/tests/temporaries.rs);
 CodeGeneratorTest's golden leg reproduces all four —; the
-primitive cases use the registered primitive basicAt and a neutral pragma. Never instantiated; its
-methods are never sent."
+primitive cases use the registered primitive basicAt and a neutral pragma. The literal plans of
+ADR-022 J row 3 (slice WS-B8.1) are plans:with:, the golden case with a block in a variable for
+its empty plan (manytalk lint reports an empty literal plan on a block literal as redundant), and
+pairPlan, RecompilerTest's planted plan. Never instantiated; its methods are never sent."
 Class {
 	#name : #CodeGeneratorFixture,
 	#superclass : #CodeGeneratorFixtureBase,
@@ -276,4 +278,21 @@ CodeGeneratorFixture >> sumSquaresTo: n [
 	sum := 0.
 	1 to: n do: [ :i | | t | t := i * i. sum := sum + t ].
 	^ sum
+]
+
+{ #category : #golden }
+CodeGeneratorFixture >> plans: r with: aBlock [
+	| var total var count |
+	total := 1.
+	count := 2.
+	Transcript fork: [ count ] under: #(count); fork: [ total ] under: #(total).
+	^ { [ total ] futureUnder: #(total). Task execute: [ count ] transferTo: r under: #(count count). [ total + count ] futureUnder: #(total count). (Generator on: [ :y | y yield: total ] under: #(total)) capacity: 2. aBlock futureUnder: #(). #(total) size. [ 7 ] privateSpawnUnder: #() transferTo: nil on: nil controlled: false }
+]
+
+{ #category : #golden }
+CodeGeneratorFixture >> pairPlan [
+	| var total var count |
+	total := 1.
+	count := 2.
+	^ [ total + count ] futureUnder: #(total count)
 ]

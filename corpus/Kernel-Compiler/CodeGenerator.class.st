@@ -22,9 +22,15 @@ resets its cells and bindings on every entry, a var cell (and every plain tempor
 is a #temporary slot written by the store instructions. Arithmetic and comparison selectors use
 sendSpecial, super sends superSend; globals and class variables are BindingReferences read and
 written with the global instructions; { a. b } is Array with:with: (up to six elements) or
-Array new: n with at:put:; #( ) is a read-only identity Array. Equal literals share one slot (the
+Array new: n with at:put:; #( ) is a read-only identity Array. The plan argument of an under: form
+(the last keyword under: after another, or one keyword <operation>Under:; planIndexOf:) written as
+a literal array of Symbols is a capture-plan literal (ADR-022 J row 3; slice WS-B8.1): the
+CapturePlan its standard form CapturePlan snapshotting: #( ... ) answers, built once, here
+(planLiteralOf:selector:index:, mt_compiler::codegen::plan_literal) — the standard form itself, a
+plan held in a variable and every other position keep their code. Equal literals share one slot (the
 key is the literal's kind and source text, so 16rFF and 255 are two literals as they are to the Rust
-compiler); blocks never. maxStack is the deepest operand stack any path reaches.
+compiler; a plan's key is its names); blocks never. maxStack is the deepest operand stack any path
+reaches.
 
 The ManyTalk policy on top of the permissive grammar (ADR-004) is enforced here at the points the
 Rust generator enforces it, with its messages: a statement after ^, a ^ in a brace array, a reserved
@@ -422,6 +428,46 @@ CodeGenerator >> literalIndexOf: aLiteral key: aKeyOrNil at: aNode [
 	scope literals add: aLiteral.
 	aKeyOrNil isNil ifFalse: [ scope literalKeys at: aKeyOrNil put: index ].
 	^ index
+]
+
+{ #category : #literals }
+CodeGenerator class >> planIndexOf: aSelector [
+	"The argument (from 1) that takes the plan of an under: form (plans::under_index, ADR-013 §1):
+	the last keyword under: after at least one other, or the one keyword <operation>Under:; nil
+	for any other selector — a unary or binary one, or a private one, which is no operation."
+	| keywords last |
+	(aSelector isEmpty or: [ aSelector asString last ~= $: ]) ifTrue: [ ^ nil ].
+	keywords := PragmaModel keywordPartsOf: aSelector.
+	(keywords first beginsWith: 'private') ifTrue: [ ^ nil ].
+	last := keywords size.
+	(last > 1 and: [ (keywords at: last) = 'under:' ]) ifTrue: [ ^ last ].
+	(last = 1 and: [ keywords first size > 'Under:' size and: [ keywords first endsWith: 'Under:' ] ]) ifTrue: [ ^ 1 ].
+	^ nil
+]
+
+{ #category : #literals }
+CodeGenerator >> planLiteralOf: aNode selector: aSelector index: anIndex [
+	"The capture-plan literal the argument anIndex (from 1) of a message aSelector compiles to
+	(codegen::plan_literal; ADR-022 J row 3), or nil: for the plan argument of an under: form
+	(planIndexOf:) written as a literal array of Symbols, the CapturePlan its standard form
+	CapturePlan snapshotting: #( ... ) answers — the names merged, first occurrence kept —,
+	built once, here; nil for any other argument, a literal array with an element that is not a
+	Symbol, and a plan that is not a literal (the standard form itself stays a send)."
+	(self class planIndexOf: aSelector) = anIndex ifFalse: [ ^ nil ].
+	aNode isLiteralArrayNode ifFalse: [ ^ nil ].
+	(aNode elements allSatisfy: [ :each | each isLiteralNode and: [ each kind == #symbol ] ]) ifFalse: [ ^ nil ].
+	^ CapturePlan snapshotting: aNode literalValue
+]
+
+{ #category : #literals }
+CodeGenerator >> keyOfPlan: aCapturePlan [
+	"The deduplication key of a capture-plan literal: its names in order, so equal plans of one
+	frame share a slot, as Literal::CapturePlan's Debug-keyed slot is shared."
+	^ [ :builder |
+		builder nextPutAll: 'plan('.
+		aCapturePlan snapshotting do: [ :each | builder nextPutAll: (self keyOfSymbol: each) ] separatedBy: [ builder space ].
+		builder nextPut: $).
+		builder contents ] value: StringBuilder new
 ]
 
 { #category : #literals }
@@ -922,11 +968,23 @@ CodeGenerator >> send: aSendNode [
 			self markSelfUse.
 			self emit: #pushSelf ]
 		ifFalse: [ (self receiver: aSendNode receiver bindsExtent: aSendNode selector == self class dynamicExtentSelector) == #diverges ifTrue: [ ^ #diverges ] ].
-	aSendNode arguments do: [ :each |
-		(self expression: each) == #diverges ifTrue: [
+	aSendNode arguments doWithIndex: [ :each :index |
+		(self argument: each of: aSendNode selector at: index) == #diverges ifTrue: [
 			self setDepth: depth.
 			^ #diverges ] ].
 	self emitSend: aSendNode selector arity: aSendNode arguments size super: isSuper at: aSendNode.
+	^ #value
+]
+
+{ #category : #expressions }
+CodeGenerator >> argument: aNode of: aSelector at: anIndex [
+	"Compile the argument anIndex (from 1) of a message aSelector (Compiler::argument): the plan
+	argument of an under: form written as a literal array of Symbols as its capture-plan literal
+	(ADR-022 J row 3; planLiteralOf:selector:index:), every other argument as the expression it is."
+	| plan |
+	plan := self planLiteralOf: aNode selector: aSelector index: anIndex.
+	plan isNil ifTrue: [ ^ self expression: aNode ].
+	self emit: #pushLiteral a: (self literalIndexOf: plan key: (self keyOfPlan: plan) at: aNode).
 	^ #value
 ]
 
@@ -948,8 +1006,8 @@ CodeGenerator >> cascade: aCascadeNode [
 		last := index = messages size.
 		self checkSelector: message selector kind: message kind at: message.
 		last ifFalse: [ self emit: #dup ].
-		message arguments do: [ :each |
-			(self expression: each) == #diverges ifTrue: [
+		message arguments doWithIndex: [ :each :argumentIndex |
+			(self argument: each of: message selector at: argumentIndex) == #diverges ifTrue: [
 				self setDepth: depth.
 				^ #diverges ] ].
 		self emitSend: message selector arity: message arguments size super: isSuper at: message.

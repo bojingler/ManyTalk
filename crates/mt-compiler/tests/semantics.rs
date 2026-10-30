@@ -379,6 +379,125 @@ fn literals_are_deduplicated_and_arrays_are_literals() {
     );
 }
 
+/// ADR-022 J row 3 (slice WS-B8.1): the plan argument of an `under:` form — the last keyword
+/// `under:` after another, or the one keyword `<operation>Under:` — written as a literal array of
+/// Symbols compiles to a capture-plan literal pushed by `pushLiteral`, its names merged in
+/// first-occurrence order and equal plans sharing a slot; a literal array elsewhere, one with an
+/// element that is not a Symbol, a private selector's, a plan that is not a literal and the
+/// standard form `CapturePlan snapshotting: #(…)` keep their code.
+#[test]
+fn literal_plans_are_capture_plan_literals() {
+    let plan = |names: &[&str]| Literal::CapturePlan(names.iter().map(|n| n.to_string()).collect());
+    let array = |names: &[&str]| {
+        Literal::Array(
+            names
+                .iter()
+                .map(|n| Literal::Symbol(n.to_string()))
+                .collect(),
+        )
+    };
+    let method = compile(
+        "foo: r | var a var b | a := 1. b := 2. ^ { [ a ] futureUnder: #(a). Task execute: [ b ] transferTo: r under: #(b b). [ a + b ] futureUnder: #(a b a). [ a ] futureUnder: #(a). [ 7 ] futureUnder: #() }",
+    );
+    let count = |literal: &Literal| method.literals.iter().filter(|l| *l == literal).count();
+    assert_eq!(count(&plan(&["a"])), 1, "equal plans share one slot");
+    assert_eq!(count(&plan(&["b"])), 1, "a repeated name merges");
+    assert_eq!(count(&plan(&["a", "b"])), 1);
+    assert_eq!(count(&plan(&[])), 1);
+    assert!(
+        !method
+            .literals
+            .iter()
+            .any(|l| matches!(l, Literal::Array(_))),
+        "{:?}",
+        method.literals
+    );
+    let pushed: Vec<&Literal> = instructions(&method.bytecodes)
+        .into_iter()
+        .filter_map(|i| match i {
+            Instruction::PushLiteral(k) => Some(&method.literals[usize::from(k)]),
+            _ => None,
+        })
+        .filter(|l| matches!(l, Literal::CapturePlan(_)))
+        .collect();
+    assert_eq!(
+        pushed,
+        [
+            &plan(&["a"]),
+            &plan(&["b"]),
+            &plan(&["a", "b"]),
+            &plan(&["a"]),
+            &plan(&[])
+        ]
+    );
+    let text = mt_compiler::disassemble_method(&method);
+    assert!(text.contains("; CapturePlan(#a #b)"), "{text}");
+    assert!(text.contains("; CapturePlan()"), "{text}");
+    // A cascade's messages are messages too; a super send is a send.
+    let method = compile(
+        "foo: s | var a | a := 1. s fork: [ a ] under: #(a); fork: [ a ] under: #(a). ^ super fooUnder: #(a)",
+    );
+    assert_eq!(
+        method
+            .literals
+            .iter()
+            .filter(|l| **l == plan(&["a"]))
+            .count(),
+        1
+    );
+    // Every other position keeps its literal array or its send.
+    for (source, kept) in [
+        ("foo ^ #(a) size", array(&["a"])),
+        ("foo ^ self foo: #(a) under: 1", array(&["a"])),
+        ("foo ^ self under: #(a)", array(&["a"])),
+        ("foo ^ self fooUnder: #(a) bar: 1", array(&["a"])),
+        (
+            "foo ^ [ 7 ] privateSpawnUnder: #(a) transferTo: nil on: nil controlled: false",
+            array(&["a"]),
+        ),
+        (
+            "foo ^ [ 7 ] futureUnder: #(1 #a)",
+            Literal::Array(vec![
+                Literal::Integer {
+                    text: "1".into(),
+                    value: Some(1),
+                },
+                Literal::Symbol("a".into()),
+            ]),
+        ),
+        (
+            "foo ^ [ 7 ] futureUnder: (CapturePlan snapshotting: #(a))",
+            array(&["a"]),
+        ),
+        ("foo ^ [ 7 ] futureUnder: #(a) asCapturePlan", array(&["a"])),
+        (
+            "foo ^ [ 7 ] futureUnder: #(#(a))",
+            Literal::Array(vec![array(&["a"])]),
+        ),
+    ] {
+        let method = compile(source);
+        assert!(
+            method.literals.contains(&kept),
+            "{source}: {:?}",
+            method.literals
+        );
+        assert!(
+            !method
+                .literals
+                .iter()
+                .any(|l| matches!(l, Literal::CapturePlan(_))),
+            "{source}: {:?}",
+            method.literals
+        );
+    }
+    let method = compile("foo ^ [ 7 ] futureUnder: (CapturePlan snapshotting: #(a))");
+    assert!(
+        method
+            .literals
+            .contains(&Literal::Symbol("snapshotting:".into()))
+    );
+}
+
 #[test]
 fn max_stack_is_tight() {
     // A deliberately deep expression: each nested send keeps its receiver on the stack.

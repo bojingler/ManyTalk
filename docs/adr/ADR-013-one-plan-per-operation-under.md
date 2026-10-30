@@ -495,6 +495,28 @@ names: #(…))` unchanged in meaning, the literal array its shortcut (D6); `asCa
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* nothing changed here;
 slice B8.1 builds it in both compilers.
 
+*As built by slice WS-B8.1 (2026-10-29; ADR-022 "Implementation notes of slice B8.1"):* the
+standard form is `[ … ] futureUnder: (CapturePlan snapshotting: #(total))` — this record's
+constructor, which the amendment's `names:` means; no `names:` was added — and its shortcut `[ … ]
+futureUnder: #(total)`. The plan argument of an `under:` form — the last keyword `under:` after
+another, or the one keyword `<operation>Under:`, the selector shape `manytalk lint` reads
+(`mt_compiler::plans`), a private selector no operation — written as a literal array of Symbols
+compiles, in `mt-compiler` and `Kernel-Compiler`'s `CodeGenerator` alike, to a capture-plan literal:
+the completed `CapturePlan` value the standard form answers, its names merged in first-occurrence
+order, its request facets empty, built once when the method is lowered and pushed by `pushLiteral`
+(`mt_bytecode::Literal::CapturePlan`; no opcode, verifier, image-format or layout change). A
+literal array anywhere else, one with an element that is not a Symbol, an Array held in a variable
+and the standard form itself are unchanged: they are evaluated when they run, since folding the
+send would hide a later code modification of `CapturePlan` (§28.3). `asCapturePlan` on a plan
+already answered itself; the façades now pay one send for it and one field read for
+`asIndependentPlan` (`requestKey` is `nil` exactly when a plan has no request, so `hasRequests`
+reads that field), and `asStructuredPlanFor:` answers a plan of snapshot names after the operation's
+check, so a literal plan reaches the primitive without any construction. The plan is the same
+value as before — equal to the standard form's, hashing and printing alike, a constant —, so the
+façades' behaviour is unchanged; a method of the program's own that takes an `under:` argument
+receives the plan, not the Array, for a literal there (ADR-013 §1: `under:` is the plan's keyword).
+The bootstrap fixpoint compares the two compilers' plans field by field (`Recompiler`).
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).
