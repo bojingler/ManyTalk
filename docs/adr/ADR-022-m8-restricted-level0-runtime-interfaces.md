@@ -3333,3 +3333,211 @@ these test for test as main fce6c08's own builds, its fault-injection build incl
 the four packages' 103 tests over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each
 executor; the release rows as above; and `scripts/check.sh` green, its step of
 `Conformance-LevelZero` under `--level0` included.
+
+## Implementation notes of slice A12.1 (WS-A12, round 1)
+
+Slice WS-A12.1 (J row 1, L.4, L.9's row A12.1; D38, D39, D40 question 4), 2026-10-29 and 30, on
+main 9e0b819 (slice M8.0), merged with main 366a70a, 6bc9e11 and 698a839 (D42, slices WS-H2.1,
+WS-D8.1 and WS-E9.0, D43 to D45), b6ca973 (ADR-023), eea7c16 (slice WS-B8.1), fce6c08 (slice
+WS-L1.1) and e5922af (slice WS-A12.2), and measured on e5922af. It built D38's three levers for the
+owner's target row — G.5's 10 µs bodies inside one transaction on 15 workers under the default
+window 16 — in J row 1's order, measured each by the rule (the row moves on 15 workers, medians of
+5, alternating; no row of `family_costs`, `tx_costs` or `sched_costs` slower beyond its spread),
+and **keeps none**: none moves the row beyond its spread, and the forms that start more members at
+once make it slower. Nothing of the runtime changes; D38's row stays at its check, at least 5×
+(D40), measured at 5.74× on e5922af. The levers' code stays outside main on the branch
+`a12.1-lever-switches` (f0dc5d6, the slice's tree merged with e5922af), as WS-A11.6's switches
+stayed on `a11.6-idle-switches`.
+
+**How it was measured.** Each lever was built behind an environment switch of one experimental
+build, so that every arm runs the same binary — E.2's placement effects, up to 9 %, cannot separate
+arms — and every arm's environment has the same size; main e5922af's own release binary ran beside
+them as the base, all over the image it built from its corpus. The switch build with every lever
+off read 173 ms against the base's 172 on 15 workers and 219 against 217 on 8. One hold of the
+measuring lock, 04:26 to 04:40 on 2026-10-30, its first quiet reading at 04:26 (4.8 %), on the
+machine the benches report as an Apple M4 Max with 16 hardware threads, 12 of them performance
+cores; the arms alternating run by run, each run bracketed by two readings of total CPU (user and
+sys in `top`'s second sample) and repeated once when a reading reached 5 % — 36 of 133 runs were,
+12 kept after their second try (the desktop's own load), the unmarked readings 2.7 to 4.9 % —;
+medians of 5, the window 32 of 3. No lever passed the rule's first half, so its second, the
+benches' rows, was run against none. Beside the medians, two scratch builds never committed explain
+them: a per-position timeline (each position stamped when made ready, claimed, started, handed in,
+established and settled; per-thread counters of the drivers' and the members' events), and the
+`profiling` build sampled by `/usr/bin/sample` for 3 s at a millisecond over twenty of the row's
+operations.
+
+**Where the time goes on the base.** In the timeline build with every lever off (187 and 189 ms an
+operation, its marks' own cost included), per position, medians over 98 000 of each operation's
+100 000: made ready to claimed 10.5 to 11.1 µs, claimed to started 0.2, started to handed in 14.7
+(the body, 9.9 µs in the inline loop, with the member's start, attempt and hand-in), handed in to
+established 2.0 to 2.2, established to settled 0.5; made ready to established 28 µs in the median
+and 32 on average — the window keeps 17 positions in flight, so 100 000 positions take 188 ms. A
+position waits 11 µs for a driver because the drivers are busy, not because workers lack: at an
+establishment's request the operation has 11.2 to 11.6 live drivers of 15 and about 8 positions
+ready (the request's count), while four workers sleep in the idle wait (27 % of the workers'
+samples). K.4's request adds a driver only while the ready count exceeds the live drivers, so the
+operation keeps the drivers its start leaves it — 63 to 103 drivers created in all for 100 000
+positions; slice A11.4's "about 11 live drivers" — and the backlog of ready positions is what lets
+every driver find work. 81 % of the members wait spinning for their
+establishment (`await_establishment`, 19 % of the samples), 98 % of them settle unparked, 0.3 % of
+all park; in the `profiling` build the acceptor's role costs 0.41 µs a position (2.7 % of the
+samples), a member's materialisation 0.33.
+
+**The numbers**, D38's row (`Transaction atomic: [ (1 to: 100000) parallelCollect: … ]`, 50
+iterations a body), elapsed ms, medians of 5 with their range, and the speed-up over the arm's own
+inline loop (975 to 991 ms):
+
+| arm | 15 workers | 8 workers |
+|---|---|---|
+| main e5922af | 172 (169–175), 5.74× | 217 (213–224), 4.53× |
+| the switch build, every lever off | 173 (171–178), 5.68× | 219 (218–222), 4.47× |
+| (a) drivers waiting, at most 2 an operation, 20 µs | 174 (172–192), 5.65× | 220 (218–223), 4.45× |
+| (a) as above, with (c) | 170 (168–186), 5.76× | 215 (214–221), 4.54× |
+| (a) 15 waiting, 200 µs, with (c) | 172 (166–224), 5.68× | 216 (215–220), 4.58× |
+| (a) supply raised while none waits, 15 waiting, 200 µs, with (c) | 268 (261–273), 3.65× | 218 (214–226), 4.45× |
+| (a) supply raised at every establishment, 15 waiting, 20 µs, with (c) | 339 (321–358), 2.89× | 217 (213–220), 4.55× |
+| (b) settled by the establisher, no wait spinning | 195 (193–198), 5.08× | 207 (204–208), 4.75× |
+| (b) settled by the establisher, the wait spinning kept | 172 (170–185), 5.67× | 221 (217–226), 4.45× |
+| (c) the claim word | 171 (166–184), 5.80× | 216 (214–226), 4.54× |
+
+Under the window 32 instead of 16, 15 workers, medians of 3: main 213 ms (4.57×), (c) 210, (a)'s
+supply raised while none waits 259 — a wider window is slower, as slice A11.4 found.
+
+**(a) The drivers' supply.** Built: a transactional operation's driver whose claim finds nothing
+ready waits on the operation (`Executor::claim_family_position`) — polling a ready count the
+ledger publishes beside the positions' states, without the scope slab's lock, through the
+worker's operation cache —, and claims as soon as a position is ready. What bounds the wait: its
+time (20 µs, 200 µs in a variant) from the first claim that found nothing; the number of an
+operation's drivers waiting at once (2, 4 or 15); anything else waiting for the worker
+(`Scheduler::may_run_on`: its deque, or the pool's injection queue with no idle worker — so no
+helper entry, H.4, and no woken member waits behind a waiting driver); the worker's attention word,
+a world stop acknowledged at the wait (a driver holds no oop but its interpreter's roots); and the
+operation's end, once no position is left unclaimed. An idle pool pays nothing: only a live
+operation's drivers wait, on their own workers. Beside it the supply: an establishment that makes
+a position ready requests the admission's supply, `min(window + 1, pool workers)` — 15 here —,
+instead of the ready count; or the same only while no driver of the operation waits. **Not kept.**
+With K.4's supply the waiting drivers change nothing: the live drivers stay busy, so a claim
+rarely finds nothing (50 to 66 waits in 100 000 positions) and the positions still wait for a busy
+driver. The supply raised at every establishment churns drivers — 54 546 and 67 988 created for
+100 000 positions, a waiting driver's wait ended 72 000 to 90 000 times by an entry queued for its
+worker — and the row takes twice as long. Raised only while none waits, with long waits, the
+operation keeps 15 drivers without churn and every position is claimed at once (made ready to
+claimed 0.5 µs), and the row is slower still than K.4's, 268 ms: with every member starting as its
+position becomes ready, the members' starts meet the acceptor's establishments on the family's
+shared structures. Per position, in the `profiling` build, the acceptor's work rises from 0.41
+to 1.45 µs — the relabel of the member's chunks from 0.06 to 0.35 (eight times the samples in the
+chunk table's lock, which every member's hand-in also takes to end its attempt, and its
+allocations to open chunks), the wakes of parked members from 0.03 to 0.31, the scope record's
+establishment from 0.05 to 0.13 — and a member's materialisation from 0.33 to 1.62 µs
+(`begin_member`: the member's record three times the samples, `start_running`, which reads the
+frontier under the member's slot stripe, nine times); an establishment comes every 2.8 µs on
+average instead of every 1.8, the members finishing ahead of the frontier wait out the 30 µs spin
+and park (90 000 of 100 000), and each waits 2 to 3 ms after its establishment for a worker to
+settle it. On 8 workers, where the pool's workers bind (8 live drivers of 8, made ready to claimed
+20 µs in both), no form moves the row.
+
+**(b) The members' wait.** Built: a member whose hand-in does not establish its own position parks
+at once, its slot marked parked, and the establishment that takes the mark settles it — after the
+acceptor's tenure (at most 32 a tenure, beyond which it is woken as before) or in the owner's step
+— without waking it: `Scheduler::take_waiting` moves its slot from `Waiting` to `Running` by a
+compare-and-swap (a wake that comes later is remembered as for any running process; one that came
+first wins, and the member settles itself), and the establisher finishes its boundary frame, makes
+its settlement as the executor makes a family member's, keeps its native process and forgets its
+slot. A variant kept the wait spinning and settled only the members that parked. **Not kept**: on
+15 workers the row is slower, 195 ms against 172 — the settlements, 4 to 6 µs after their
+establishment, run on the establishing member's worker, the driver of the next position, while the
+serial establishment binds —, and the variant leaves it where it was (172); on 8 workers, where
+the workers bind, a worker freed from its member's wait gains 4.6 % (207 against 217), which the
+rule, reading 15 workers, does not count. The model was not extended: the step's protocol — the
+establishment, the frontier, the turn flags, who is woken when — did not change, only which worker
+runs a parked member's settlement, which the model abstracts (a member waiting for its
+establishment is enabled once its slot is established); with nothing kept, `family_model` is
+main's.
+
+**(c) Lock-free claims.** Built: a transactional collection that no sequential lending chains is
+claimed through a claim word of its operation's shared states (`mt_ledger::MemberStates::claim`):
+`next`, the next position to claim, and `limit`, the window's end, on a cache line of their own; a
+claim moves `next` below `limit` by a compare-and-swap, then the position's state from `Ready` to
+`Running` by another, which a cancellation's own compare-and-swap to `Cancelled` either precedes
+(the position passed over as settled without running) or follows (the cancellation waking it as a
+running member); the window's opening raises `limit` after the states it makes `Ready`; positions
+are claimed in ascending order, as the ready stack gave them; reductions and chained collections
+kept the stack. Its stress test claimed with four drivers against the establisher opening the
+window one position at a time, the drivers retiring as `retire_driver` has them and a
+cancellation every third round, over 96 rounds of windows 0, 1, 3 and 16. **Not kept**: 171 ms
+against 172 and 216 against 217 on 8 workers, within the runs' spread — the slab's lock was never
+the bound (0.4 % of the workers' samples wait on any lock in the kernel) —, so ADR-015 §2 gains no
+hand-over.
+
+**The bound that remains.** The row is the window's 17 positions over each position's time in
+flight, about 30 µs, of which 11 are the wait for a free driver; every lever that shortens that
+wait starts the members sooner and makes the family's serial establishment dearer, because a
+member's start and the acceptor's establishment then contend on the family's shared structures —
+the chunk table's lock (the members' hand-ins and allocations, the established member's chunks
+relabelled into the parent's label), the slot stripes, the scope record, the wakes of the members
+that park when they run ahead. On K.4's supply the lag between a position's readiness and its
+claim keeps them apart; a wider window adds the same contention. The next lever is therefore not
+the supply but the establishment's own shared structures: the member's chunks relabelled without
+the chunk table's lock (a family's or a worker's own list), a member's start reading no line the
+acceptor writes, a parked member's wake off the acceptor's tenure.
+
+**A10.2's departure 1** (J row 11, recorded only: a sequential regrant that waits parks the
+materialised member at its start), on the slice's tree, whose runtime is main e5922af's, in two
+holds of the lock at 05:11 to 05:17, medians of 5: 2 000 members of one `parallelDo:` inside one
+transaction, each sequentially lent one `SharedStorage` (`BorrowRequest sequential:`) and writing
+it, take 25 ms on 15 workers (12.5 µs a member) and 8 ms on one (4 µs) alone, and 32 ms (16 µs)
+and 138 ms (69 µs) beside an ordinary task that loops writes to the same storage outside the
+transaction, whose pending write each regrant waits out, parking its member: on fifteen workers
+the departure costs 3.5 µs a member; on one, each park waits for the writer's turn on the only
+worker.
+
+**The cold and the warm shape** (three operations in one process, the first the cold one, the
+others warm; the same holds, medians of 5): on 15 workers the first operation takes 169 ms
+(166–173), 5.76× over the inline loop's 973, and the later ones 170.5 ms (163–182), 5.71×; on 8
+workers 214 ms (212–223), 4.61×, and 210 ms (201–217), 4.70×. On this tree the row's cold shape is
+its warm shape within the runs' spread.
+
+**The three checks** on the slice's tree, `family_costs --only scaling --workers 15`, two runs, each
+the median of 3 (the second marked by its last reading, 5.2 %, and agreeing): G.5's 10 µs bodies
+outside a transaction 9.93× and 10.40×, at least 8×; Q.2's 100 µs bodies inside one transaction
+8.90× and 9.03×, at least 7×; G.5's 10 µs bodies inside one transaction 5.60× and 5.61×, at least
+5× (D38) — the release tree's 10.26×, 8.81× and 5.72× (WS-P1.4).
+
+**Departures**, each decided conservatively:
+
+1. No lever is kept: the slice's tree changes no runtime crate (`git diff main -- crates/` is
+   empty); the levers' code is on `a12.1-lever-switches`, whose switches no commit on main keeps.
+2. The levers were measured as switches of one build, the base's own binary beside them, rather
+   than as one build a lever: the switch build with every lever off measured the base's row within
+   its spread, and the arms cannot differ by placement (E.2).
+3. J row 1's "raised from `min(window + 1, pool_workers)` toward the pool's workers": on the row,
+   `min(17, 15)` is the pool's 15, which the admission requests already; what A11.2's K.4 requests
+   at an establishment is the ready count, so the lever raised that to the admission's supply.
+4. (b) was built for both establishers, the members holding the acceptor's role and the owner: in
+   A11.2's family the members make nearly every establishment, and settling only in the owner's
+   step would leave the row's members as they were.
+5. The timeline and the counters come from an instrumented scratch build: under its marks the arm
+   of 15 waiting drivers and 200 µs claimed every position at once in each of its runs (280 and
+   284 ms), uninstrumented in one run of five (224 ms); the explanations above use the arm whose
+   claims are prompt in every run, raised while none waits.
+
+**For A12.3 and P2.2.** Nothing of the runtime changed: no table, no collector path, no hand-over,
+no driver function; A12.3 starts from main's tables and P2.2 reads its kernels on main's scheduler,
+whose drivers never wait. For P2.2's reading: on D38's row the operation's idle workers sleep in
+the idle wait (27 % of the samples), and a pool whose workers are all busy makes the family's
+serial establishment dearer, so a helper that takes an idle worker from a transactional
+operation's pool may cost the operation more than the worker's time.
+
+**Verification.** The slice's tree is main e5922af's code with these documents — `git diff main --
+crates/` is empty, so the suites, the fault-injection build, the seeds, the interleavings and
+`family_model` are main's, which the merge of slice WS-A12.2 verified —; `scripts/check.sh` green
+on it (06:24 to 06:41 on 2026-10-30), its step of `Conformance-LevelZero` under `--level0` and its
+documentation check included. The forms measured above were verified before they were measured,
+on the switch build merged with main 698a839 with every lever on: the SUnit suite under each
+executor, 1659 tests, 1572 passing and 87 skipped, test for test as main 698a839's own builds; the
+transaction and closed-children selection (`Conformance-ClosedChildren`,
+`Conformance-Transactions`, `Conformance-TransactionLocal`, examples 24 and 25) over parallel seeds
+1..100 with the supply raised, 15 waiting drivers and the claim word, 293 tests, 278 passing and 15
+skipped, and under `MANYTALK_GC_STRESS` with each executor, 109 tests, 105 passing and 4 skipped;
+the interleaving packages over reference seeds 1..100, 152 of 152; `mt-ledger`'s tests with the
+claim word's two, and `mt-sched`'s with `take_waiting`'s.

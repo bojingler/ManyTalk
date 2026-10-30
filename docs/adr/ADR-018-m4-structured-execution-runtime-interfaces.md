@@ -4603,6 +4603,19 @@ the drivers' arms stay WS-A12's (L.7) —; `Scheduler::is_driver` is true for a 
 both lie beyond the pid space, so an executor that dispatches on the id tests `is_helper` first
 (WS-L1.1); the deadlock report treats a live helper entry as progress, as it treats a live driver.
 
+*Measured in slice WS-A12.1 (2026-10-30; ADR-022 "Implementation notes of slice A12.1"):* G.1's
+drivers stay as built, and so does K.4's supply for families (ADR-020): a driver whose first claim
+of a step finds nothing ready retires, and an establishment's request adds drivers only while the
+ready positions outnumber the live ones. Both halves of J row 1's lever were built and measured
+and are not kept. A transactional operation's driver waiting on its operation for the next ready
+position, for a bounded time, while nothing else waits for its worker and acknowledging a world
+stop, moved nothing: on D38's row the operation keeps about 11 live drivers of 15, all busy, so a
+claim rarely finds nothing. The supply raised to the admission's, `min(window + 1, pool workers)`,
+at every establishment created a driver at every other establishment (about 55 000 to 68 000 for
+100 000 positions) and doubled the row's time; kept at 15 live drivers without churn, it claimed
+every position at once and made the family's serial establishment dearer (ADR-020's amendment by
+ADR-022, "Measured in slice WS-A12.1").
+
 ## Amendment (ADR-022 J row 4: the range index and the plan's pairwise check, 2026-10-29)
 
 ADR-022's hand-over 4 amends B.2 and B.3 step 1; built by slice WS-A12.2 (ADR-022 "Implementation

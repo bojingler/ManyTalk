@@ -1891,6 +1891,12 @@ members' (a park 1.3 µs against 1.0 on one worker, where main 698a839's grows f
 and the rows that must not move hold within their spread (ADR-022 "Implementation notes of slice
 A12.2").
 
+Slice WS-A12.1 (2026-10-30) built D38's three levers for the owner's target row — drivers waiting
+on their operation with the supply raised, members settled by their establisher, a lock-free claim
+word — and keeps none: none moves the row beyond its spread (5.74× on 15 workers, its check at
+least 5×), and starting every position as it becomes ready makes the family's serial establishment
+dearer (ADR-022 "Implementation notes of slice A12.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
