@@ -4819,20 +4819,39 @@ nothing but at a world stop. WS-L1.2: the tools name its records' four elements 
 them (`kind`, `class`, `selector`, `slot` after the seventeen) — a change of their order or number
 is a change of `ToolSession class >> attemptFieldNames` too.
 
-**Verification** (2026-10-30, on the slice merged with main 5c5bc52). `scripts/check.sh` green. The
-SUnit suite under each executor: 1759 tests, 1672 passing and 87 skipped — main's 1753, 1666 and 87
-with the slice's six `ToolSessionTest` legs (`diag.workers` counts only; the Workers counts of a
-`parallelCollect:` under both executors; `lifecycle.closeActor` on an idle actor with its refusals
-and on a busy one; a durable session's actors with its evaluator's turn; `inspect.elements` past
-one page) —; the fault-injection build 1716 passing and 43 skipped under each executor. Over 200
-parallel and 100 reference seeds the Workers leg and the actors' legs hold. Small changes to other
-streams' files, each in a commit of its own: WS-L's kernel table registers `workersSnapshot` with
-`RuntimeDiagnostics workers` and the `PRIMITIVES.md` rows; WS-D8's `StagedConformanceTest`
-(R-21.1-08) asks `inspect.elements` beside its siblings, notReadable over another principal's
-object, where it pinned the cut's `unavailable`, with the row's note and the statement's text;
-`mt-tx`'s test pin of the registry's size (253, 29 diagnostics). The browser checks against
-throw-away servers on `--port 0`: every leg passes — the default, `--two-tabs`, `--actor-cycle`,
-`--regions`, `--attempts`, `--edit`, `--inspect` with its pages, `--reload`, `--busy`,
-`--cancel-evaluation`, `--takeover`, and the new `--cancel` and `--workers` (under
-`serve --parallel`: "Workers: 15 of 15 busy", the evaluation's row 14, its 14 members named and
-running) —; the tool tests green.
+**Verification** (2026-10-30, on the slice merged with main 4af8938: WS-E9.1, WS-L1.2 and WS-A12.3
+on it). `scripts/check.sh` green. The SUnit suite: 1768 tests, 1681 passing and 87 skipped under
+each executor, 1721 passing and 47 skipped under `--level0` with each, the fault-injection build
+1725 passing and 43 skipped under each — main's 1760 tests with 1673, 1713 and 1717 passing, and the
+slice's eight `ToolSessionTest` legs (`diag.workers` counts only; the Workers counts of a
+`parallelCollect:`; `lifecycle.closeActor` on an idle actor with its refusals and on a busy one; a
+durable session's actors with its evaluator's turn; `inspect.elements` past one page;
+`diag.levelZero` with the flag and without; Level 0 records counted apart) —. Over 200 parallel,
+100 reference and 100 parallel `--level0` seeds the Workers leg and the actors' legs hold. Small
+changes to other streams' files, each in a commit of its own: WS-L's kernel table registers
+`workersSnapshot` with `RuntimeDiagnostics workers` and the `PRIMITIVES.md` rows; WS-D8's
+`StagedConformanceTest` (R-21.1-08) asks `inspect.elements` beside its siblings, notReadable over
+another principal's object, where it pinned the cut's `unavailable`, with the row's note and the
+statement's text; `mt-tx`'s test pin of the registry's size (253, 29 diagnostics). The browser
+checks against throw-away servers on `--port 0`: all thirteen legs pass — the default,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--attempts` (its server under `--level0`: the held
+transaction, the access cycle, the families, the Level 0 rendering and `attempts.level0`, an
+attempt of `Level0Fixture class>>sumTo:` in slot 0 listed `issued` with its owner waiting on
+`level0`, the badge, the session's counts with one attempt live, the doit answering 500500 once
+released), `--edit`, `--inspect` with its pages, `--reload`, `--busy`, `--cancel-evaluation`,
+`--takeover`, and the new `--cancel` and `--workers` (under `serve --parallel`: "Workers: 15 of 15
+busy", the evaluation's row 14, its 14 members named and running) —; the tool tests green.
+
+**Data, not a measurement** (the integrator's word: no quiet machine to wait for; each run between
+CPU readings, main 4af8938's release build beside the slice's merged with it). C.1's `Plain` loop
+(`tx_costs --only plain`, the builds alternating, medians of 7): 3079 ms per million iterations on
+main, 3100 on the slice (+0.7 %; the runs 3056–3108 and 3063–3108 overlap), at 8.2 % CPU before and
+10.0 % after. `sched_costs`' scheduling rows, main twice and the slice once (its run began at 86 %
+CPU): the overhead per future of 10 µs bodies 3.57 and 3.43 µs against 3.38 under the reference
+executor, 3.60 and 3.44 against 3.72 on one worker; the speed-ups on 15 workers 2.05× and 2.05×
+against 2.10× (10 µs bodies), 9.67× and 8.33× against 9.01× (100 µs), 10.65× and 9.08× against
+9.61× (1 ms); a future's round trip 2.04 and 2.06 µs against 2.30 (reference), 6.68 and 6.08
+against 6.20 (15 workers); the subdivisions' 8.95× and 8.44× against 9.04× on 15 workers, the
+allocating callbacks at 93.0 % and 92.7 % against 93.2 % of the compute-only ones. Main's two runs
+differ more than either differs from the slice's: the rows did not move, and no measuring window
+was asked for.
