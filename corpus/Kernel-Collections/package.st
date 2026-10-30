@@ -8,5 +8,15 @@ here; String, Symbol and ByteArray in Kernel-Text) and repeats the contract meth
 Streams, the other Iterable subtree, live in Kernel-Text. Generator (with GeneratorChannel and
 GeneratorYielder) is the consuming Iterable fed by a producer running in its own Task through a
 SharedQueue (ADR-011 H.7): it uses Kernel-Concurrency, Kernel-Shared and the lazy streams of
-Kernel-Text at run time, through late-bound globals, not at load time."
+Kernel-Text at run time, through late-bound globals, not at load time.
+
+The weak collections (ADR-023; spec §28.4; slice WS-W1.1 in M8) hold identity objects without
+keeping them alive: WeakArray, whose slots hold their referents weakly; WeakIdentitySet, a strong
+shell over a WeakArray; Ephemeron, a key and a value part, the value held while the key is reached
+from elsewhere; and WeakIdentityKeyDictionary, a strong shell over an Array of Ephemerons. They
+compare by identity, refuse values at the store (a value has no lifetime to end; the owner's
+decision D47), finalize nothing, and answer strong snapshots for their derived collections; their
+class comments state the contract, final from this first step on, in which every entry is still
+held strongly — the collector's weak policy and ephemerons come with slices WS-W2.1 and WS-W2.2.
+WeakArray and Ephemeron take no subclass in M8."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

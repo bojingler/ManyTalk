@@ -23,12 +23,19 @@ compiler rejects).
 
 I stream: next scans one token and answers its kind, leaving tokenKind, tokenStart and tokenEnd
 to read, so the Parser allocates nothing per token; tokenText decodes the covered text, currentToken
-materialises a Token value and tokensOf: answers a whole source's tokens for tests. A lexical error
-— an unterminated comment or string, a character expected after $, a literal expected after #, a
-malformed number, an unexpected character — is the token kind #error with the lexer's own message in
-problem and the error's span in tokenStart and tokenEnd; the Parser signals it as a ParseError when
-the error token is reached, as the Rust parser surfaces a lexical error in its lookahead. The
-class side holds the character classes the Parser and the header reader share."
+materialises a Token value and tokensOf: answers a whole source's tokens for tests. The values of
+the quoted literals come from the bytes too (unquotedFrom:to:, symbolBodyFrom:to:; slice WS-B8.2):
+a quote and a hash are bytes no multi-byte sequence contains, so the bytes between the quotes, one
+quote of each doubled pair dropped, decode once to the literal's characters, in time linear in its
+length whatever its characters — unquoting the decoded String by index was quadratic in the length
+of a literal holding a non-ASCII character, whose String indexes its characters in linear time
+(String >> at:, ADR-021 E.4 b).
+
+A lexical error — an unterminated comment or string, a character expected after $, a literal
+expected after #, a malformed number, an unexpected character — is the token kind #error with the
+lexer's own message in problem and the error's span in tokenStart and tokenEnd; the Parser signals
+it as a ParseError when the error token is reached, as the Rust parser surfaces a lexical error in
+its lookahead. The class side holds the character classes the Parser and the header reader share."
 Class {
 	#name : #Scanner,
 	#superclass : #IdentityObject,
@@ -251,6 +258,51 @@ Scanner >> tokenText [
 Scanner >> textFrom: aStart to: anEnd [
 	"The source text between two byte offsets (0-based, half-open)."
 	^ bytes decodeUtf8From: aStart + 1 to: anEnd
+]
+
+{ #category : #literals }
+Scanner >> unquotedFrom: aQuoteOffset to: anEnd [
+	"The text of the quoted literal whose opening quote is the byte at aQuoteOffset and whose
+	closing quote ends at anEnd (0-based, half-open, a token's span: a string, or a quoted symbol's
+	body), '' standing for one quote as parser::unquote resolves it. Without a doubled quote the
+	bytes between the quotes are decoded in place, once; with one they are copied once, unquoted
+	(unquotedBytesFrom:to:). Either way the time is linear in the literal's length, whatever its
+	characters (slice WS-B8.2)."
+	| limit first |
+	limit := anEnd - 1.
+	first := self indexOfByte: 39 from: aQuoteOffset + 1.
+	first = limit ifTrue: [ ^ bytes decodeUtf8From: aQuoteOffset + 2 to: limit ].
+	^ self unquotedBytesFrom: aQuoteOffset + 1 to: limit
+]
+
+{ #category : #literals }
+Scanner >> unquotedBytesFrom: aStart to: aLimit [
+	"The text of the bytes aStart..aLimit (0-based, half-open) inside a scanned quoted literal,
+	where every quote is the first of a doubled pair: the bytes copied once into a ByteBuffer with
+	the pair's second quote dropped, then decoded once. The loop sends basicAt: and basicAt:put:
+	itself, a third cheaper than at: and at:put:, which send them."
+	| buffer var count var index |
+	buffer := ByteBuffer new: aLimit - aStart.
+	count := 0.
+	index := aStart.
+	[ index < aLimit ] whileTrue: [
+		| byte |
+		byte := bytes basicAt: index + 1.
+		count := count + 1.
+		buffer basicAt: count put: byte.
+		index := byte = 39 ifTrue: [ index + 2 ] ifFalse: [ index + 1 ] ].
+	^ buffer decodeUtf8From: 1 to: count
+]
+
+{ #category : #literals }
+Scanner >> symbolBodyFrom: aStart to: anEnd [
+	"The name of the symbol token aStart..anEnd (#foo, ##foo, #at:put:, #+, #'quoted'): the leading
+	hashes dropped and a quoted body unquoted (unquotedFrom:to:), else the rest decoded once."
+	| var after |
+	after := aStart.
+	[ after < anEnd and: [ (bytes at: after + 1) = 35 ] ] whileTrue: [ after := after + 1 ].
+	(after < anEnd and: [ (bytes at: after + 1) = 39 ]) ifTrue: [ ^ self unquotedFrom: after to: anEnd ].
+	^ bytes decodeUtf8From: after + 1 to: anEnd
 ]
 
 { #category : #accessing }
