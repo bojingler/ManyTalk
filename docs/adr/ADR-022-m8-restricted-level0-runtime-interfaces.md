@@ -3054,6 +3054,60 @@ this one, the compare-and-swap making either safe.
     `a_rewind_restores_the_operands_pending_under_the_send`). `Level0Issue.temps` is the frame's
     region from its base to the send's receiver.
 
+**Verification** (2026-10-30, on the tree merged with eea7c16; release builds, the images built
+by their own binaries). `scripts/check.sh` green. The SUnit suite, under each executor: without the
+flag 1662 tests, 1575 passing and 87 skipped, main's counts, and after the whole suite
+`RuntimeDiagnostics levelZero` reads `#disabled` and fourteen zeros (a scratch test that runs last);
+under `--level0` 1607 passing, 55 skipped (the eleven of `Conformance-LevelZero` that wait for
+WS-L1.2 or WS-D8.2 among them), none failing — the reference run's record after the suite read
+71 593 attempts, 54 261 accepted, 17 332 dropped (15 700 by a guard, 119 by a signal, 96 by the
+epoch, 1 417 by a cancellation), 47 031 helped, 15 915 rewinds, nothing live. The fault-injection
+build: 1619 passing and 43 skipped without the flag, 1651 and 11 with it, under each executor. The
+interleaving packages (the stage-6 gate's selection) over reference seeds 1..100 without the flag:
+152 of 152 under each executor, identical per test against eea7c16. `MANYTALK_GC_STRESS=997` over
+the whole suite under the flag, both executors, and `MANYTALK_GC_STRESS=17` in a debug build over
+365 tests where attempts are issued, dropped and rewound most (`Conformance-LevelZero`,
+`Web-Server`, the iterable, ordered-collection, generator and context-reflection tests), both
+executors: green. `level0_model` at its full bound with every seeded defect: green. `manytalk
+inspect`: runtime layout 9, the primitives used 251 and implemented 249 as on main; `manytalk
+--version` unchanged.
+
+**Costs** (one hold of the measuring lock, 02:03–02:21 on 2026-10-30, on the release machine, an
+Apple M4 Max of 16 hardware threads; readings of total CPU 2.8 to 5.5 % around most runs, median
+3.9 %, 55 of 252 at 5 % or more — the runs after a parallel kernel most of them — and not repeated
+within the one hold; medians of 5, the builds alternating run by run):
+
+- The `Plain` loop of `plans/m5/bench` (the whole command), each build over its own image, at two
+  environment sizes (a variable of 1 byte and of 3 000): the slice 2883 and 2859 ms against
+  eea7c16's 2851 and 2808 (+1.1 and +1.8 %), 9e0b819's 2854 and 2840 (+1.0 and +0.7 %) and
+  48131c4's 2842 and 2816 (+1.4 and +1.5 %). `tx_costs --only plain` (timed inside the doit):
+  3082 ms against 3047 (eea7c16, +1.1 %), 3075 (9e0b819, +0.2 %) and 3022 (48131c4, +2.0 %).
+  Inside the runs' spread, as M8.0's +0.7 to +1.9 % were; the 48-byte `PrimitiveEntry` (M8.0's)
+  shows no cost of its own, so `fun_speculative` stays in the entry.
+- G.1's `idle` row, the slice alone, the flag off against on: the `Plain` loop (methods the summary
+  rejects) 2854 against 2851 ms (−0.1 %); a loop over a wrapper whose `MAY_SPECULATE` callee the
+  predictor suppresses after its zero-overlap attempts (a few dozen attempts, then every
+  candidacy suppressed) 373 against 383 ms (+2.7 %): the predictor's lookup per candidacy, which a
+  suppressed method still pays — the lever is a suppression bit in the cache byte.
+- The 4-way kernel (`four:` sending four pure Integer loops and storing their sum) on 15 workers,
+  `manytalk run --workers 15 --level0` against the same without the flag, 1 000 repetitions:
+  100 µs bodies 374 against 212 ms with a class receiver (1.76×) and 386 against 206 ms with an
+  instance receiver under `NO_RECEIVER_READ` (1.87×); 1 ms bodies 2.71×; 10 µs bodies 1.10×. The
+  record shows why the 100 µs kernel stays under 2×: of 4 000 candidacies 1 596 were suppressed —
+  the continuation waits at its first observation for the attempt it issued first, and H.2 counts
+  a wait as zero overlap though the other three attempts overlapped it; counting the attempt's
+  own run against the wait (D8.2's thrash workload checks the other side) is the predictor's
+  lever, WS-L1.2's policy and P2.2's numbers.
+- An attempt helped on one worker (the reference executor, the same kernel at 100 µs): 371 against
+  400 ms for 1 994 attempts, about 15 µs per attempt — the issue, the park, the help and the
+  acceptance —, P2.1's `attempt` and `handoff` rows to measure it apart.
+- The suite's wall time: 26.1 and 26.2 s without the flag against 29.4 and 29.1 s with it under
+  the reference executor (+12 %), 26.3 and 26.8 against 29.2 and 29.6 s under the parallel one
+  (+11 %). The interleaving selection over reference seeds 1..20 without the flag: 2384 ms against
+  eea7c16's 2487 (−4.1 %). `CorpusParseTest>>testParsesClassGroup16` without the flag under the
+  parallel executor: 2.12 to 2.14 s against eea7c16's 2.11 to 2.25 s (the 10 s limit's timeouts
+  seen earlier came from a loaded machine).
+
 **What the next slices need.** WS-L1.2: `withoutLevelZeroDo:` turns candidacy off at
 `Interpreter::level0_consider`'s head (a counter on the process); a hold at a Level 0 checkpoint is
 `Level0Table::hand_back(reference, shell, Held)` from `run_level0_attempt` at the helper's
