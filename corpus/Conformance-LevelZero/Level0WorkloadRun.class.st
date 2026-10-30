@@ -5,12 +5,12 @@ content, which Level0Workload's digest prints.
 I am an ordinary object of the process that runs me, and every method of mine reads one of my
 fields — each family records its own result in results —, so none of my sends is ever a candidate
 (ADR-022 C.1: an ordinary receiver is admitted only when the method never reads its slots) and
-every method runs inline in the continuation: the
-sends I make of Level0Kernels and Level0Fixture are the candidate sends, each family issuing all of
-its kernels before it observes any of their results — a return, a send's operand or a store
-resolves them (D.3) —, the n-way shape of G.1's kernels. My draws come first in every family
-(next: stores into my field state, a managed store, which is a barrier, E.1 row 10), so that no
-store of mine resolves a kernel before the family observes it.
+every method runs inline in the continuation: the sends I make of Level0Kernels and Level0Fixture
+are the candidate sends, each family issuing all of its kernels before it observes any of their
+results — a return, a send's operand or a store resolves them (D.3) —, the n-way shape of G.1's
+kernels. My draws come first in every family (next: stores into my field state, a managed store,
+which is a barrier, E.1 row 10), so that no store of mine resolves a kernel before the family
+observes it.
 
 The families (F.3), in this order:
 

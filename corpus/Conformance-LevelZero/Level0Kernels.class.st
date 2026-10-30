@@ -21,10 +21,11 @@ Class side — a class receiver, admitted (C.1) — the full set, by F.3's famil
   pairs it compares ((a hash = b hash) = (a = b), true for every equal pair by §2.4: the same in
   every execution), never a hash value; the identity-keyed structures are Level0Fixture
   hashedStructuresOf:, F-34.3-191's computation;
-- signals, each after a loop: quotientsTo:by: (ZeroDivide when the divisor is 0), element:afterSumTo:of:
-  (SubscriptOutOfBounds past the end) and unknownAfterSumTo: (a message no Integer understands,
-  MessageNotUnderstood) — inside an attempt a signal ends it (ADR-022 C.4: cause exception), and
-  the send re-executed inline signals into the issuing frame's handler (§25.4);
+- signals, each after a loop: quotientsTo:by: (ZeroDivide when the divisor is 0),
+  element:afterSumTo:of: (SubscriptOutOfBounds past the end) and unknownAfterSumTo: (a message no
+  Integer understands, MessageNotUnderstood) — inside an attempt a signal ends it (ADR-022 C.4:
+  cause exception), and the send re-executed inline signals into the issuing frame's handler
+  (§25.4);
 - guards after the work, C.7's scenario: sumTo:thenDatumOf:, an ordinary object's field read after
   the loop (owned mutable storage), and tallyAfterSumTo:, the shared cell Tally read after the loop
   — a var class variable, shared storage of region 0 —, each a guard inside an attempt: the attempt
