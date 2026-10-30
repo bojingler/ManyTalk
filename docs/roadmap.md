@@ -1917,6 +1917,14 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-B8.2 (2026-10-30) makes the in-image compiler's literals cost time linear in their length
+whatever their characters: a string's and a symbol's value is decoded once from the scanner's UTF-8
+bytes and a literal frame's sharing key written into a `StringBuilder`, where unquoting the decoded
+text and concatenating with `,` indexed a non-ASCII `String`, quadratic in its length. The values
+are unchanged and the fixpoint finds 0 differences; `WebAssets` parses in 0.25 s where it took
+1.8 s, and `CorpusParseTest`'s last group in 0.6 s where it took 2.2 s (ADR-022 "Implementation
+notes of slice B8.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
