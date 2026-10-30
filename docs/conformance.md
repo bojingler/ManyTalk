@@ -2747,10 +2747,11 @@ test case — and adds what speculation needs:
   levelZeroMode` is `#restricted`; `forgetPredictions` moves the code-modification epoch (a method
   installed into `Level0Fixture` and removed again), with which the predictor's per-method records
   are reset (H.2), so a send a test needs as an attempt is a candidate in every seed whatever an
-  earlier test or seed taught the predictor; since WS-D8.2 it then waits for `SystemChangeNotifier
-  flush`, so that the service's turns the two changes start — which speculate under the flag too —
-  have ended before the test goes on: the stage-7 gate's 300 reference seeds found such a turn's
-  attempt among a region's passes, ahead of the body's `#level0Issued`.
+  earlier test or seed taught the predictor; it then waits until every actor is idle
+  (`waitForIdleActors`, WS-L1.2's), so that the `SystemChangeNotifier`'s turns the two changes start
+  — which speculate under the flag too — have ended before the test goes on: WS-L1.2 and the
+  stage-7 gate's 300 reference seeds (WS-D8.2) each found such a turn's attempt among a region's
+  passes, ahead of the body's `#level0Issued`.
 - **The counts.** `RuntimeDiagnostics levelZero` is read directly around the measured operation — a
   diagnostics primitive, a barrier that resolves the reader's live attempts first — and
   `delta:from:to:` tells a count's growth by its field's name (N.1's order, `Level0Case class >>
@@ -2796,13 +2797,13 @@ package's 43 —, the fault-injection build 1606 passing and the 43 skipped. Aga
 `StagedConformanceTest`'s two flag legs differ: under `--level0` main's asserted `#disabled` and
 failed, the rewritten legs pass.
 
-**Round 2** (WS-D8.2, 2026-10-30; base main cfc388f). WS-L1.1 un-skipped the 32 tests that named
-it alone. WS-D8.2 filled the workloads, so the three tests that named it name WS-L1.2 alone now,
-and added `Level0WorkloadTest`'s four family tests, which wait for WS-L1.2's `withoutLevelZeroDo:`:
-47 tests, 32 running under `--level0` on both executors and 15 waiting for WS-L1.2 — the 8 of the
-table's second row, the 3 of its third and the 4 new ones. Under either executor without the flag
-the suite counts 1666 tests, 1575 passing and 91 skipped; with it 1607 passing and 59 skipped (on
-main 5c5bc52, with WS-B8.2 and WS-W1.1: 1757 tests, 1666 and 91, and 1698 and 59).
+**Round 2** (2026-10-30). WS-L1.1 un-skipped the 32 tests that named it alone, WS-L1.2 the 8 that
+named it too. WS-D8.2 filled the workloads and added `Level0WorkloadTest`'s four family tests, and
+once WS-L1.2's `withoutLevelZeroDo:` had merged removed the last seven lines — the table's third
+row and the four new tests —: all 47 tests run under `--level0` on both executors, 47 passing each.
+On main 4af8938 with WS-D8.2 the suite counts 1764 tests under either executor, 1673 passing and 91
+skipped without the flag and 1720 passing and 44 skipped with it; the fault-injection build 1717
+and 47, and with the flag 1764 passing.
 
 ### The workloads
 
@@ -2837,8 +2838,8 @@ a seed of both receiver shapes, and the families that show what they are for —
 suppressed after a guard's drop, the signalling kernels dropped with the cause exception, the
 guarded kernels rewinding the long prefix, the corpus methods over their four pairs of sites.
 `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` is the same comparison on one worker
-(the gate runs it under `--workers 1`). All of them skip until WS-L1.2 builds `withoutLevelZeroDo:`;
-across sessions, `tools/level0_diff.py workloads` compares the same digests now.
+(the gate runs it under `--workers 1`). They run since WS-L1.2's `withoutLevelZeroDo:` merged;
+across sessions, `tools/level0_diff.py workloads` compares the same digests.
 
 ### The differential check
 
@@ -2951,11 +2952,12 @@ ADR-022 G.5's rule remove the flag, the gate goes with it, and the release gate'
 **Slice D8.2's rehearsal** (2026-10-30; `--seeds 100`, 22 min 46 s on a machine other slices kept
 busy). Every step ran; the stage-6 gate inside passed every step of its own (stage gate 6, all 286
 rows). The gate failed on four steps: two found defects in tests — `forgetPredictions`'s
-`SystemChangeNotifier` turns speculating inside a region (the harness now flushes the service), and
-`TaskSchedulingTest`'s helper reading the processes' snapshot twice (one snapshot per look now) —,
-and two said that WS-L1.2 had not merged: the workload tests skip, so the required passes fail, and
-the rows' scripted legs skip, so the rows stay `planned`. The 65 traces compared were all equal, and
-the workloads' 400 runs answered the oracle's digests (ADR-022's notes of slice D8.2).
+`SystemChangeNotifier` turns speculating inside a region (the harness now waits for every actor to
+be idle, as WS-L1.2 had it wait too), and `TaskSchedulingTest`'s helper reading the processes'
+snapshot twice (one snapshot per look now) —, and two said that WS-L1.2 had not merged: the
+workload tests skip, so the required passes fail, and the rows' scripted legs skip, so the rows stay
+`planned`. The 65 traces compared were all equal, and the workloads' 400 runs answered the oracle's
+digests (ADR-022's notes of slice D8.2).
 
 ## The staged-conformance statement of ManyTalk 0.1
 

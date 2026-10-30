@@ -4715,8 +4715,9 @@ several of its tests need. What landed, with the exact names:
   `testTheCorpusMethodsAnswerTheOraclesResult` (seeds 1 to 8, all four pairs of sites), each
   comparing one family's result inside `withoutLevelZeroDo:` with the flagged run's and asserting
   that the flagged run attempted (`deltasOf:seed:`); they and D8.1's three that named WS-D8.2
-  (`Level0WorkloadTest`'s two, `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest`) skip
-  with `needs WS-L1.1, WS-L1.2 (ADR-022 L)` until WS-L1.2's `withoutLevelZeroDo:` merges.
+  (`Level0WorkloadTest`'s two, `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest`)
+  skipped with `needs WS-L1.1, WS-L1.2 (ADR-022 L)` until WS-L1.2's `withoutLevelZeroDo:` merged
+  (main 4af8938), and run since f0094ee: every one of the package's 47 tests runs under the flag.
 - **The runner (`crates/manytalk/src/test.rs`).** A passing test that completed a script keeps its
   pass trace (`script_status().trace`) in a single-seed run, and the results file writes
   `checkpoints` for any entry that has one (a failing entry's before); a passing soak keeps none.
@@ -4775,16 +4776,17 @@ several of its tests need. What landed, with the exact names:
   eleven steps (17 listed).
 - **The plans and the matrix.** `stage_plan.py --stage 7 --check` and `spec_matrix.py --check`
   green, both rows `planned` — no run of this slice ingests 1000 seeds; `test_stage_plan.py` counts
-  47 tests of the package, 32 running.
+  47 tests of the package, all 47 running (no skip line is left).
 
 **Departures**, each decided conservatively:
 
-1. *Every test of the slice waits for WS-L1.2*: the in-process differential form needs
-   `withoutLevelZeroDo:`, which WS-L1.2 builds; the comparison across sessions, which needs
-   nothing more, runs now (`level0_diff.py workloads`, the gate's step 4). A scratch image with a
-   stand-in `withoutLevelZeroDo:` (the block's value, the epoch moved after it, never committed)
-   ran the seven tests green over reference seeds 1..5, parallel seeds 1..100 and under
-   `MANYTALK_GC_STRESS=97` with both executors.
+1. *Every test of the slice waited for WS-L1.2*: the in-process differential form needs
+   `withoutLevelZeroDo:`, which WS-L1.2 built; the comparison across sessions, which needs
+   nothing more, ran from the start (`level0_diff.py workloads`, the gate's step 4). Before the
+   merge a scratch image with a stand-in `withoutLevelZeroDo:` (the block's value, the epoch moved
+   after it, never committed) ran the seven tests green over reference seeds 1..5, parallel seeds
+   1..100 and under `MANYTALK_GC_STRESS=97` with both executors; after it they run on the real
+   primitive (the final verification below).
 2. *The three skeletons' skip lines name WS-L1.2 alone* (`needs WS-L1.1, WS-L1.2`), D8.2's part
    being in; no test's name or row changed, `Level0Workload`'s protocol neither.
 3. *`run` and `digest` delegate to a driver.* A send from the continuation of a method with a loop
@@ -4827,8 +4829,9 @@ several of its tests need. What landed, with the exact names:
 
 **For WS-L1.2, WS-P2.2, WS-H2.2 and the integrator:**
 
-- *WS-L1.2*: the seven tests that wait for `withoutLevelZeroDo:` lose their first line when it
-  merges (this slice finishes them after the merge, as its brief says; L1.2 need not). D8.1's
+- *WS-L1.2* (merged first): the seven tests that waited for `withoutLevelZeroDo:` lost their first
+  line after its merge, here (f0094ee), and `forgetPredictions` keeps L1.2's `waitForIdleActors`,
+  which this slice's flush had anticipated for the same race (the merge, b7a8d1f). D8.1's
   `Level0Fixture class >> sumTo:thenDatumOf:` has no loop and two sends, so H.2's cost hint never
   admits it: on this tree `Level0ProgressTest class >> thrash:reading:` over 100 sends tries 25
   attempts — the inner `sumTo:`s, 24 accepted — and its one guard drop is `thrash:reading:` itself,
@@ -4879,8 +4882,10 @@ Two of the four were defects the gate exists to find, both in tests, both fixed:
 - *The harness* (65a1f97): `Level0Case >> forgetPredictions` installs and removes a method, and
   `SystemChangeNotifier`'s turns publishing the two changes speculate under the flag as any process
   does; the trace records names, not processes, so at a few of the 300 seeds such a turn's attempt
-  stood among a region's passes ahead of the body's `#level0Issued`. `forgetPredictions` now ends
-  with `SystemChangeNotifier flush`; the package passes over reference seeds 1..1000 under the flag.
+  stood among a region's passes ahead of the body's `#level0Issued`. `forgetPredictions` ended
+  with `SystemChangeNotifier flush`, and the package passed reference seeds 1..1000 under the flag;
+  WS-L1.2, which met the same race, had `forgetPredictions` wait for every actor to be idle
+  (`waitForIdleActors`), the stronger form, which the merge of main 4af8938 kept.
 - *`Kernel-Tests.TaskSchedulingTest >> waitUntilWaiting:`* (3ab72e5, a small change to WS-C's file):
   it read `RuntimeDiagnostics processes` twice, and a process another worker runs at the moment of
   a snapshot is listed without its name (§31), so the second read missed the process the first had
