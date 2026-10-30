@@ -5087,7 +5087,7 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Holds 1 and 2 of seven are written up; the
+M8.0's base, where nothing speculated. *In progress: Holds 1 to 3 of seven are written up; the
 go/no-go table follows the last hold.*
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
@@ -5134,6 +5134,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 |---|---|---|---|---|
 | 1 | 2026-10-30 19:03:38–19:43:50 (40.2 min) | 19:04:29, 2.6 % | `kernels --bodies 100` 19:04:32–19:23:50: 300 runs (35, 31), 1.1–21.3 %; `idle --idle-runs 7 --idle-rows plain,rejected,pure` 19:23:52–19:37:51: 126 runs (13, 9), 1.3–13.3 %; `thrash` 19:37:53–19:42:09: 60 runs (9, 8), 1.1–18.5 %; `attempt,handoff` 19:42:11–19:43:50: 30 runs (1, 1), 1.1–14.6 % | 5194744 |
 | 2 | 20:49:18–21:36:13 (46.9 min) | 20:49:20, 2.9 % | `kernels --bodies 100 --ways 8` 20:49:23–20:55:33: 100 runs (6, 5), 1.1–18.2 %; `attempt,handoff` on this tree, `nosupzo` and `fullfst` 20:55:38–21:00:11: 90 runs (7, 7), 1.1–15.3 %; `idle` on this tree and `fullfst`, all five rows 21:00:14–21:34:38: 300 runs (28, 24), 1.3–17.8 %; `collect` 21:34:47–21:36:13: 20 runs (1, 1), 1.9–6.6 % | b36407f |
+| 3 | 22:17:03–23:02:50 (45.8 min) | 22:33:56, 3.3 %, after 17 minutes of another slice's workspace test run, begun at 22:17:00 while the lock was free | `corpus` 22:33:58–23:02:50: the commands 40 runs (4, 4), 2.0–15.1 %; the workloads 20 runs (1, 1), 2.1–8.0 % | b36407f |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
@@ -5394,6 +5395,54 @@ these rows never reach (each send has a frame of its own).
 and a frame's return resolves its live slots first, so the continuation helps every attempt at once
 and the predictor suppresses `body:` after 56 attempts (zero overlap, H.2) — measured to say so, and
 as M9's baseline.
+
+### The corpus under the flag (G.1 `corpus`)
+
+`level0_costs --runs 5 --only corpus` (Hold 3, the bench of b36407f, this tree's `manytalk` over
+its image): each command's process timed whole, the flag off and on alternating run by run, medians
+of 5 — the suite under each executor, the whole-corpus fixpoint, and the stage-6 soak's selection
+over parallel seeds 1..20 (`scripts/stage6-gate.sh`'s eight filters).
+
+| command | flag off, s | flag on, s | on / off (paired runs) | the last run, flag off | the last run, flag on |
+|---|---:|---:|---:|---|---|
+| the suite, reference executor | 28.96 | 32.29 | **1.11×** (1.11–1.12) | 1 772 tests: 1 681 passed, 91 skipped | 1 772 tests: 1 728 passed, 44 skipped |
+| the suite, parallel executor (15 workers) | 29.17 | 33.13 | **1.14×** (1.12–1.14) | 1 681 passed, 91 skipped | 1 728 passed, 44 skipped |
+| the fixpoint, `verify corpus --fixpoint --parallel` | 17.44 | 17.67 | **1.01×** (0.98–1.03) | 6 847 methods, 7 668 blocks, 0 differences | the same |
+| the soak's selection, parallel seeds 1..20 | 37.81 | 52.12 | **1.38×** (1.37–1.40) | 980 tests: 889 passed, 91 skipped | 980 tests: 936 passed, 44 skipped |
+
+**The fixpoint, whose compiler mutates, neither gains nor loses beyond its spread (1.01×): what G.1
+asks of it.** The suite runs 11 % and 14 % longer under the flag and the soak's selection 38 %
+longer — but those ratios are not one work against itself: under the flag 47 tests run that skip
+without it (`Conformance-LevelZero`'s, "needs manytalk --level0"; the soak's `Conformance-` filter
+takes them in), so each flag-on time holds their own work too. Hold 5 separates them by the tests'
+durations (the results files of `--coverage`). Every outcome under the flag is the flag off's or a
+flagged test's pass (F.2; the differential check is WS-D8.2's gate step 4).
+
+**How much the corpus speculates** — the soak's selection composed once under `--level0` on 15
+workers (one `manytalk run` per test class, every selected test a `Task`, the counts read around
+the class's tests): 118 classes, 974 tests, **2 257 287 candidacies, 31 374 attempts (1.4 %)**:
+17 950 accepted, 13 163 dropped — 11 866 by a guard, 1 139 by a cancellation, 184 by a signal, 9 by
+the code epoch —, 11 997 rewinds, 22 952 helped, 4 698 waited for, 107 494 candidacies suppressed,
+and 100 attempts live at the pass's end. The candidacies neither attempted nor suppressed — about
+2.1 million — are sends the candidacy test refused past the predictor: a full table, an
+inadmissible operand, a receiver that is never admissible (the `idle` section's two paths). The
+drops are the corpus's own pure-looking methods reading mutable storage; each is suppressed after
+its first drop and tried again after every back-off, so a method that always drops costs a worker
+eleven attempts and eleven rewinds before its suppression lasts.
+
+**The seeded workloads** (`Conformance-LevelZero`'s `Level0Workload`, WS-D8.2's eight families:
+numeric, sequences, strings, hashes, signals, the long prefix, thrash and the corpus's own pure
+methods), every seed's `digest` from 1 to 100 in one doit, the flag on against off (their digests'
+equality is `Level0WorkloadTest`'s and `tools/level0_diff.py`'s):
+
+| executor | flag off, ms | flag on, ms | on / off (paired runs) | candidates | attempts | accepted | dropped: a guard, a signal, a cancellation | rewinds | helped | waited | suppressed |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| reference | 520 | 539 | 1.04× (1.02–1.04) | 68 750 | 1 479 | 1 292 | 187: 160, 19, 8 | 179 | 1 082 | 0 | 27 535 |
+| 15 workers | 520 | 493 | **0.95×** (0.94–0.97) | 61 845 | 4 335 | 3 104 | 1 231: 1 009, 123, 97 | 1 132 | 2 931 | 540 | 21 560 |
+
+The workloads, built to produce every outcome an attempt has, run 4 % slower under the reference
+executor and 5 % faster on 15 workers: their multi-way numeric families gain about what their
+guarded, signalling and thrashing families lose.
 
 ## Commands
 
