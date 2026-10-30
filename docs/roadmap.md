@@ -1884,6 +1884,13 @@ fixpoint 0 differences over the whole corpus), a future under an empty plan 2.50
 (`childCreate` 1.50), eight names 3.75 against 199; `manytalk inspect` prints
 `speculable methods: 5607 of 6573` (ADR-022 "Implementation notes of slice B8.1").
 
+Slice WS-A12.2 (2026-10-29) indexes the grant table by slot: range grants apart from a region's
+subtree grants, an object's range parts ordered by first slot, the admission's pairwise check a
+sweep over sorted ranges. `parks`' cost a member at 10 000 members stays within the 2 000
+members' (a park 1.3 µs against 1.0 on one worker, where main 698a839's grows from 16.0 to 81.3),
+and the rows that must not move hold within their spread (ADR-022 "Implementation notes of slice
+A12.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

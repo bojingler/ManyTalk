@@ -3126,6 +3126,214 @@ and a frame issues at most eight attempts in its lifetime — an accepted slot s
 its frame returns (D.4, D.5) —, so a workload's candidate sends belong in a method of their own,
 as G.1's kernel has them, and a loop in one frame speculates eight times and then runs inline.
 
+## Implementation notes of slice A12.2 (WS-A12, round 1)
+
+Slice WS-A12.2 (J row 4, L.4, L.9's row A12.2; ADR-021's notes of slice P1.2, "Named for M8"),
+2026-10-29, on main 9e0b819 (slice M8.0), brought to main 366a70a (D42's documents) before its first
+commit, merged with main 6bc9e11 (slice WS-H2.1's documents) and 698a839 (slices WS-D8.1 and
+WS-E9.0, no runtime crate) before it was measured, with b6ca973 (ADR-023, documents only) after,
+and with eea7c16 (slice WS-B8.1) and fce6c08 (slice WS-L1.1, restricted Level 0's mechanism)
+before its final verification. It indexes the grant table so that an access finds the grants over
+its own slots without walking the rest; nothing outside `mt-authority` changes. What landed, in
+`crates/mt-authority/src/grants.rs` (the grant table), its new module `grants/range_index.rs` and
+the call sites in `fresh.rs`:
+
+- **The range index** (`grants::range_index::RangeIndex`). One treap per identity hash of a range's
+  target, keyed by `(first slot, lease, part)` — `part` the range's ordinal among its grant's range
+  parts, in `for_each_range`'s order —, each node's priority a hash of its key (splitmix64's
+  finaliser: a tree's shape depends on its keys alone, so every run builds the same trees) and each
+  node keeping its subtree's greatest end, which makes it an interval tree. The live ranges of one
+  object overlap where read-only grants do and where a sub-lease lies inside the lease it is
+  delegated from (§4.15.2), so a query cannot stop at the neighbours of its first slot as A11.1's
+  registration index does (an object's valid registrations are disjoint): it prunes every subtree
+  that ends at or before its slots or begins at or after their end. `visit_overlapping(hash, a, b,
+  f)` and `visit_from(hash, lo, f)` (the named slots, from `NAMED_SLOTS` on) visit in key order
+  until the visitor breaks, O(log n + m); a zero-length part is indexed — it counts for its
+  subdivision, B.4 step 4 — and never reported. The nodes of every tree live in one arena, a freed
+  node chained through its `left` link: `reserve_tree(hash)` and `reserve(parts)` at step 2 make
+  `insert` at the acceptance allocation-free, and `remove` at a return never allocates. A node
+  names its grant by lease and part and holds no oop — the grant table confirms its target against
+  the grant's coverage (`part_targets`) —, so the index is no root, adds nothing to a collection's
+  root count and needs no tracing.
+- **The grant table** (`GrantTable`). `by_region` keeps only the grants with a part that is not a
+  range (`Coverage::only_ranges`: a range, or a non-empty union of ranges only, is in no list),
+  read through `subtrees_of`; every range part of every live grant, a listed union's included, is
+  in the index; `ranged` counts per region its grants of ranges only, which `region_has_grants`
+  reads and which tells the rare paths below whether to look for them. The queries are
+  `visit_ranges_over(probe, f)` — `range_overlaps`' rule, a positive part meeting the slots or, for
+  an access to the named slots, any part over them —, `any_range_over`, `find_range_over` and
+  `names_object`; `ranges_of` and `of_region` are gone.
+- **The barrier's slow path.** `decide`'s two walks over the object's range grants — the sub-leases
+  that suspend the context's range lease, the ranges that suspend the access — are index queries; a
+  refusal's classification runs `decide` twice more over the same queries, and `local_exclusion`
+  reads the region's list, then the index over the slots touched. `subtree_verdict` and
+  `shared_region_verdict` read the region's list, to which a grant of ranges only never mattered:
+  it covers no subdivision.
+- **Structural operations and diagnostics.** `storage_lent_by` reads the region's list over the
+  subdivision and the index over the object, a `LentBy` accumulator feeding `Lent`'s verdict;
+  `footprint_is_lent` and `footprint_lent_by` (an unregistration, a temporary footprint's release)
+  read the region's list and, while the region has grants of ranges only, every grant for them;
+  `grants_of_region` (`regionGrants`) lists the region's list, then the grants of ranges only by
+  lease.
+- **The admission** (B.3 step 1; ADR-018's amendment). `validate_grants` decides the plan's
+  pairwise check once, `first_plan_overlap`: a plan of at most `PAIRWISE_DIRECT` (16) requests pair
+  by pair as before, a larger one by `first_overlap_swept`, which sorts the plan's ranges of
+  positive length by object and first slot and sweeps each object — a range meets exactly the
+  ranges entered before it that end past its first slot, and the earliest of them by request, of
+  every one for an exclusive range and of the exclusive ones for a read-only one, is kept in
+  min-heaps whose passed tops leave for good —, the pairs with a part that is not a range compared
+  by `coverages_overlap` as before. Its answer is the request M4's loop refused, the least `i` that
+  clashes with an earlier `j` where they overlap, checked where the loop checked it (after `i`'s
+  issuer and footprint, before its live grants). A request's compatibility with the live grants
+  reads its region's list by the overlap rule, the index over its ranges and, for a request with a
+  part that is not a range while the region has grants of ranges only, those by the rule
+  (`visit_overlapping_live`). `install_grants` validates again in the table's scratch, which
+  `reserve_grants` secures with the index's trees and nodes, so the acceptance allocates nothing.
+- **The holders' lists** (departure 4). M4 reserved the plan's length in every holder's list
+  (`reserve_grants`, and `reserve_entries` for allocation leases) and kept every holder's list for
+  the session: a family of k members holding one grant each reserved k² entries — the address
+  space of 800 MB at 10 000 members — and left k lists behind. `reserve_holders` reserves each
+  holder's list by the grants it takes, the plan's pids sorted in the scratch's room so that the
+  acceptance's top-up allocates nothing, and `remove_grant` drops a holder's list with its last
+  grant (a deallocation: the return still allocates nothing).
+- **`fresh.rs`'s call sites.** The two checks of a whole-region grant read the region's list,
+  `completes_in_own_fresh_storage` asks `names_object` and `check_temporaries` the index once per
+  span; `coverage_names` and `for_each_range_of` are gone.
+- **Tests.** `range_index`'s four: the trees against a walk over a model through 4 000 random
+  inserts and removals over colliding hashes and overlapping, nested, zero-length and named ranges;
+  a visit stopping where its visitor breaks; insertion after reservation and removal under the
+  allocation guard; `parks`' shape at 10 000 parts in logarithmic depth. `grants`' five: the sweep
+  against M4's loop over 600 random plans of 17 to 64 requests (ranges of two objects of one hash
+  and of a third, zero-length ranges, unions, subtrees, read-only and exclusive; both answers
+  drawn); a large plan refused where the loop refuses it; a family of 2 000 transaction-local unit
+  ranges over a shared region's Array, accepted and returned under the allocation guard, a member's
+  own slot admitted, its neighbours' `OwnershipError` decided by their positions, an external
+  execution coordinating, an unlent slot open, each holder's list reserved by its one grant and gone
+  with it; a union of a subtree and a range listed and indexed; two objects of one identity hash
+  keeping their grants apart.
+
+**The numbers** (the machine the benches report as an Apple M4 Max with 16 cores and 128 GB,
+macOS 27.2 26B123, `rustc 1.99.1`; release builds of exports of 9e0b819 and of main 698a839 and of
+the slice's tree merged with 698a839, each over the image it built from its own corpus — 698a839
+changed no runtime crate since 9e0b819, only `manytalk`'s runner and the corpus, 560 classes and
+6 560 methods against 547 and 6 325, so it is the slice's base runtime over the slice's own corpus
+—; the measuring lock held from 23:19 on 2026-10-29 to 00:14, its first quiet reading at 23:36, and
+from 02:23 to 02:32 on 2026-10-30, its first at 02:24; every run after a quiet reading, total CPU
+below 5 % in `top`'s second sample, and repeated while the bench's own readings before or after it
+reached 5 % — 21 of `parks`' tries and 9 of `contexts`' were, and are left out —; medians of 5).
+**`parks`**, `family_costs --runs 1 --only parks --parks-members 2000,10000`, the three builds
+alternating run by run, each cell 9e0b819, 698a839 and the slice, µs a member (the doit's clock
+counts milliseconds, half a microsecond a member at 2 000 and a tenth at 10 000):
+
+| members | workers | a park | the predecessor's slot denied, window 0 | the successor's slot denied, window 0 |
+|---:|---:|---|---|---|
+| 2 000 | 1 | 16.5, 16.0, **1.0** | 20.5, 20.0, **9.5** | 32.0, 31.0, **10.5** |
+| 2 000 | 15 | 19.0, 15.5, **6.0** | 28.0, 27.0, **17.5** | 39.0, 37.5, **18.5** |
+| 10 000 | 1 | 81.3, 81.3, **1.3** | 58.3, 57.3, **9.9** | 113.6, 112.8, **10.9** |
+| 10 000 | 15 | 97.5, 91.4, **5.7** | 68.9, 68.1, **17.6** | 123.0, 122.2, **18.7** |
+
+J row 4's rule holds on the slice's tree: a member at 10 000 costs what it costs at 2 000 — a park
+1.3 against 1.0 µs on one worker and 5.7 against 6.0 on fifteen, the denials 9.9 against 9.5, 10.9
+against 10.5, 17.6 against 17.5 and 18.7 against 18.5, within the clock's half microsecond at
+2 000 —, where on both bases a park grows about five times from 2 000 to 10 000 members (16.5 to
+81.3 µs on one worker, 19.0 to 97.5 on fifteen) and the denials three to four times. The whole
+operation of 10 000 members on one worker, the predecessor's slot under window 16, takes 107 ms
+against 1 391 on 9e0b819 and 1 379 on 698a839; of 2 000, 21 ms against 73 and 71.
+
+**The rows that must not move**, main 698a839 against the slice, the two builds alternating. What
+the index costs a range grant's registration and return lies inside `parks`' park, 1.0 µs a member
+at 2 000 and 1.3 at 10 000 with all of the member's work. `sched_costs --only contexts`, µs an
+establishment, medians of 5: a structured fork under a read-only borrow of a whole region — a
+subtree grant admitted, listed in its region's list and returned, its holder's list reserved by the
+slice's rule — 44.10 against 44.40 (its runs 43.70–45.40 and 44.00–45.20); the read-only borrow's
+plan alone 31.80 against 32.60 (31.10–32.30 and 32.10–33.00), a plan the corpus builds without
+reaching a grant table; a plain future 1.70 against 1.75 and the primitive alone 1.45 against 1.55,
+one and two milliseconds of about 30 on the doit's clock, on paths the slice does not change; every
+other row within 1.4 %. `tx_costs --only rollback,detection --runs 5`, inside an attempt: the owned
+rows — the first and the repeated owned write, the owned read — 980 against 987, 950 against 965 and
+849 against 858 ms (+0.7 to +1.6 %), the empty transaction 872.5 against 852.5 ns an attempt; the
+shared rows −1.3 to +3.3 %, the largest the `SharedStorage` write, 668 against 690 ms, and the `var`
+class variable write, 650 against 670, neither reaching a grant table — within the runs' spread, 2
+to 6 % within one build, that M8.0's notes recorded. The three checks, `family_costs --only scaling`
+on fifteen workers, two runs each: G.5's 10 µs bodies outside a transaction 9.95× and 9.89× on
+698a839, 10.40× and 10.26× on the slice, at least 8×; Q.2's 100 µs bodies inside one transaction
+8.52× and 8.39×, 8.57× and 8.48×, at least 7×; G.5's 10 µs bodies inside one transaction 5.55× and
+5.38×, 5.70× and 5.53×, at least 5× (D38).
+
+**Departures**, each decided conservatively:
+
+1. **A module of its own**, `grants/range_index.rs` beside `grants/access_queues.rs`: the tree and
+   its tests are self-contained, and `grants.rs` keeps the rules.
+2. **Treaps with a subtree's greatest end, not A11.1's `BTreeMap`**: the live ranges of one object
+   may overlap, so the neighbours of a first slot do not suffice, and a `BTreeMap` allocates its
+   nodes at insertion, where the acceptance must not allocate after step 2 (B.3; the tests install
+   under the allocation guard).
+3. **The index is keyed by identity hash across regions**, as M4's lists per hash were, not per
+   region as A11.1's registration index is: every caller knows the target's hash, and the target
+   confirms the region, since every range of a live grant lies in its grant's region
+   (`footprint_valid_for`).
+4. **The holders' lists** are beyond J row 4's words: their reservation was the admission's growth
+   with the family in memory — k² entries — and part of what the brief asks a registration and a
+   return to cost; reserved exactly and dropped at the last return.
+5. **A grant of ranges only is in no region's list**, so the paths that need every grant of a
+   region walk every grant for them, while the region has any (`ranged`): a request with a part
+   that is not a range (a subtree lent beside lent ranges), an unregistration and a temporary
+   footprint's release (`footprint_is_lent`, `footprint_lent_by`) and the diagnostics
+   (`grants_of_region`, whose order is now the region's list, then the grants of ranges only by
+   lease; no test pins the order). The access path never walks.
+6. **Which grant a coordination or a family's refusal names** when several exclude an access: the
+   first of the region's list, else the first in the index's order (the lowest first slot), where M4
+   named the first of the region's list in installation order up to removals. Each is a grant that
+   excludes the access: a waiter re-validates at the return (§4.16.6), and a family refusal's
+   decider is one of the excluding positions, whose verdict holds while any of them is live (D.3).
+7. **`PAIRWISE_DIRECT`, 16**: a plan of at most 16 requests keeps the pairwise loop, which costs
+   less than the sweep's sorting there and leaves every small plan's path as it was.
+8. **Found, not changed**: the acceptance clones a union's coverage into its grant
+   (`install_grants`, WS-A6's), which allocates, so a plan lending a union has never been
+   allocation-free at its acceptance; no test installed one under the guard (this slice's union
+   test installs outside it). And a family of k subregion grants in one region still walks its k
+   grants per access through the region's list, its admission comparing subtree requests in pairs:
+   J row 4 names range grants; an index of subtree grants by root subdivision (an access walking its
+   subdivision's ancestors) would serve such families.
+
+**For A12.3** (the census and the reissue, `tables.rs`): the range index holds no tag and no oop,
+so the census needs nothing from it; the grants' coverages name subdivisions (`Subtree`, `Fresh`,
+`Range { sub }`) that live while the grant does — a region a grant names never retires, and a
+subdivision with live range grants counts them —, so no reissued tag is named by a live grant.
+`Subdivision.range_grants` counts the range parts installed over the subdivision, zero-length ones
+included, through `subdivision_entry` (which promotes a batched record) at the acceptance and the
+return, so a reissued tag's fresh record starts at 0. The registration index in `tables.rs`
+(A11.1's `ranges`) is untouched. `tx_grants`' alias tests on a reissued tag meet the grant table as
+before: a range grant is confirmed by its target's identity, a verdict by tag reads the tag's
+subdivision record.
+
+**Verification** (on the slice's tree merged with main 698a839; every run after the machine's
+restart of 2026-10-29 22:13, the earlier runs, stopped with the spend limit, repeated):
+`scripts/check.sh` green; the SUnit suite under each executor 1659 tests, 1572 passing and 87
+skipped, main 698a839's counts and every test's outcome equal to its own — the slice adds no SUnit
+test; its tests are `mt-authority`'s nine above —; the fault-injection build's 1659 under each
+executor, 1616 passing, the 43 skipped D8.1's Level 0 skeletons ("needs WS-L1.1 (ADR-022 L)" and
+its kin); `Conformance-Borrowing`, `Conformance-Allocation`, `Conformance-TransactionLocal` and
+`Conformance-ClosedChildren`, 103 tests, over parallel seeds 1..100 and under
+`MANYTALK_GC_STRESS=7` with each executor; the interleaving packages of the stage-6 gate, 152 tests,
+over reference seeds 1..100, test for test as on 698a839; `tx_grants` (18), `tx_families` (8),
+`lease_rows` (1) and `tx_stress` (26) in release, `tx_grants` and `tx_families` also under
+`MANYTALK_GC_STRESS=7`. Again on the tree merged with main eea7c16 (slice WS-B8.1), after the
+measurements, from 02:37 on 2026-10-30: `scripts/check.sh` green; the suite under each executor 1662
+tests, 1575 passing and 87 skipped, test for test as on eea7c16; the fault-injection build's 1662
+under each executor, 1619 passing, the same 43 skipped; the four packages' 103 tests over parallel
+seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each executor; the interleaving packages' 152
+tests over reference seeds 1..100, test for test as on eea7c16; the release rows as above. Last on
+the tree merged with main fce6c08 (slice WS-L1.1), from 03:05: the suite under each executor 1662
+tests, 1575 passing and 87 skipped, and under `--level0` 1607 passing and 55 skipped (44 needing
+the fault-injection build, 11 of `Conformance-LevelZero` WS-L1.2's or WS-D8.2's); the
+fault-injection build's 1662 under each executor, 1619 passing and 43 skipped (32 needing
+`--level0`, those 11); the interleaving packages' 152 tests over reference seeds 1..100 — each of
+these test for test as main fce6c08's own builds, its fault-injection build included, answer it —;
+the four packages' 103 tests over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each
+executor; the release rows as above; and `scripts/check.sh` green, its step of
+`Conformance-LevelZero` under `--level0` included.
+
 ## Implementation notes of slice P2.1 (WS-P2, round 1)
 
 Slice WS-P2.1 (L.4; G.1–G.4, J row 2, L.9's row P2.1; D40 question 4) on main 9e0b819, the merge

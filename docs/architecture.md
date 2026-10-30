@@ -157,9 +157,11 @@ header and slot accessors a shared read crosses crates for are `#[inline]` (ADR-
 would have it, and the release profile keeps `lto = false`. A per-method flag that skips the
 barrier for an owned receiver's slots was measured and dropped (what it saves on dispatch-bound
 code its activation check costs elsewhere). A subdivision with a live range grant is decided per
-access, and that decision walks the region's grants and the object's range grants, so a family of
-thousands of members each holding a range grant over one object pays a walk as long as the family
-at every access (`family_costs`' `parks`; an index for M8).
+access; since slice WS-A12.2 (ADR-022 J row 4) that decision reads the grant table's range index —
+the range parts of the live grants per target identity hash, ordered by first slot, apart from a
+region's subtree grants — and finds the grants over the slots it touches in O(log n), where it
+walked every grant of the region and of the object, as long as the family when each member holds a
+range of one object (`family_costs`' `parks`).
 
 Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
 grant is marked pending, every worker executing an affected principal flushes its authority
