@@ -5,9 +5,11 @@
 //! the drop and the rewind for every cause (C.7) — a guard, a signal —, the resolution points
 //! (D.3: a send's operands, a special send's slow path, a return, a block's creation,
 //! `thisContext`), the full table (C.2), the counters (N.3), the flag off (A.4), the seeded replay
-//! (F.4) and collections with attempts live (D.7, I). Every answer is the inline execution's: each
-//! doit runs with the flag and without it, and the two answers' `printString`s are equal. The
-//! image is built once per test binary.
+//! (F.4) and collections with attempts live (D.7, I); since slice WS-L1.2 `withoutLevelZeroDo:`'s
+//! extent (N.1, F.2) and a method the predictor suppresses until the epoch moves (H.2's
+//! suppression bit). Every answer is the inline execution's: each doit runs with the flag and
+//! without it, and the two answers' `printString`s are equal. The image is built once per test
+//! binary.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -468,6 +470,63 @@ fn a_full_table_runs_the_next_send_inline() {
     let (_, counts) = both(1, source);
     assert!(counts.attempts <= 8, "{counts:?}");
     assert!(counts.candidates > counts.attempts, "{counts:?}");
+}
+
+#[test]
+fn without_level_zero_do_turns_candidacy_off_for_its_extent_on_every_exit() {
+    // ADR-022 N.1, F.2 (slice WS-L1.2): no candidate inside the extent — nested extents
+    // included —, and the extent ends however the block ends: after a normal return and after an
+    // exception's unwinding through it the process's sends are candidates again (counted under the
+    // flag; nothing is counted without it, so the answers agree).
+    let source = "| inside before after again | \
+                  before := RuntimeDiagnostics levelZero. \
+                  RuntimeDiagnostics withoutLevelZeroDo: [ \
+                      RuntimeDiagnostics withoutLevelZeroDo: [ 30 factorial ]. 31 factorial ]. \
+                  [ RuntimeDiagnostics withoutLevelZeroDo: [ 32 factorial. Error signal: 'out' ] ] \
+                      on: Error do: [ :e | e return: nil ]. \
+                  after := RuntimeDiagnostics levelZero. \
+                  inside := (after at: 2) - (before at: 2). \
+                  33 factorial. \
+                  again := (RuntimeDiagnostics levelZero at: 2) - (after at: 2). \
+                  { inside. again > 0 or: [ RuntimeDiagnostics levelZeroMode == #disabled ] }";
+    for seed in 1..=3 {
+        let (answer, counts) = both(seed, source);
+        assert_eq!(answer, "#(0 true)", "seed {seed}: {counts:?}");
+        assert_eq!(counts.live, 0);
+    }
+    // A block that takes an argument is refused before effect.
+    let (answer, _) = both(
+        1,
+        "[ RuntimeDiagnostics withoutLevelZeroDo: [ :x | x ] ] on: InvalidArgument \
+         do: [ :e | e return: #refused ]",
+    );
+    assert_eq!(answer, "#refused");
+}
+
+#[test]
+fn a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more() {
+    // ADR-022 H.2 (slice WS-L1.2): a method whose every attempt a guard drops is suppressed after
+    // each drop for 2, 4, … 1024 candidacies — counted down on its cache entry's suppression bit,
+    // each a candidacy the predictor suppressed —, then until the epoch moves, when its byte has
+    // neither bit and its sends count nothing: about eleven guard drops teach the eleven lessons
+    // (the attempts issued before a lesson arrives are abandoned by its rewind), the suppressed
+    // candidacies are the back-off's 2 + 4 + … + 1024, and fewer than 3000 sends were candidates.
+    let source = "| s | s := StringBuilder new. \
+                  1 to: 3000 do: [ :i | 7 printOn: s base: 10 ]. s size";
+    let (answer, counts) = both(1, source);
+    assert_eq!(answer, "3000");
+    assert!((10..=14).contains(&counts.by_guard), "{counts:?}");
+    assert_eq!(
+        counts.dropped,
+        counts.by_guard + counts.by_cancellation,
+        "{counts:?}"
+    );
+    assert!(counts.suppressed >= 2000, "{counts:?}");
+    assert!(
+        counts.candidates < 3000,
+        "the suppressed method stops counting: {counts:?}"
+    );
+    assert_eq!(counts.live, 0);
 }
 
 #[test]

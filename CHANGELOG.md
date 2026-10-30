@@ -147,6 +147,26 @@ from 0.1.0 on.
   shows; `PackageManager implementorsOf:` and `sendersOf:` answer them from a selector index the
   manager builds at the first query of a session and maintains at every change it applies, built
   again after any other code modification, so that every answer is exact.
+- Slice WS-L1.2, restricted Level 0's policy and its deterministic form behind `--level0` (ADR-022
+  H.2, F.4, N.1–N.3): the predictor credits an attempt's overlap for what it ran while its owner
+  was busy — an owner's wait shared with a later attempt in flight, or after the attempt ran
+  30 µs beside it, is no zero overlap, so an n-way kernel's first observation no longer
+  suppresses its method, while attempts observed at once and attempts a guard drops stay
+  suppressed —; a method the predictor suppresses carries a suppression bit in its method cache
+  byte, counted down without the predictor's lookup, and is no candidate at all once suppressed
+  until the code changes; `RuntimeDiagnostics withoutLevelZeroDo: aBlock` evaluates a block with
+  candidacy off in the calling process (its primitive built with it); `RuntimeDiagnostics
+  attempts` lists the live speculative attempts beside the transactions, each record going on
+  `{ … kind. class. selector. slot }` with `#level0`; and a script's hold at a Level 0
+  checkpoint holds — `#level0Started` and `#level0Completed` hold the helper's attempt, whose
+  entry the hold list keeps and the release re-offers, model-checked first in `level0_model.rs`
+  with four new seeded defects —, so every test of `Conformance-LevelZero` runs under the flag but
+  the three that wait for slice WS-D8.2. A held attempt never outlives its owner: an owner's
+  abandonment drops it at once, and a hand-back looks at the drop request again (GC stress found a
+  held shell read after its owner had ended, the model's new property (O) records it). A Level 0
+  wait delivers a cancellation requested while its process was queued instead of parking (the
+  reference soak found an owner waiting for ever on an attempt held until its own cancellation's
+  outcome). With the flag off nothing changes.
 
 ### Changed
 

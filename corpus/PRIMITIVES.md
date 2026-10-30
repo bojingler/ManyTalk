@@ -67,10 +67,11 @@ Conventions:
   rule that every row is used, and refuses a corpus method that declares one while the row still
   carries the mark: the stream that builds the primitive removes the mark with the method (slice
   WS-A11.1 removed the ten system rows' marks; the six compiled-code rows are WS-B6.2's). Slice
-  M8.0 (ADR-022 L.3) marks one more, `level0WithoutDo`, whose façade `RuntimeDiagnostics class >>
-  withoutLevelZeroDo:` arrives with the primitive (WS-L1.2): a façade over an always-failing
-  primitive would make the image use a primitive this binary does not implement, which
-  `crates/manytalk/tests/statement.rs` refuses (R-21.1-04).
+  M8.0 (ADR-022 L.3) marked one more, `level0WithoutDo`, whose façade
+  `RuntimeDiagnostics class >> withoutLevelZeroDo:` arrived with the primitive (WS-L1.2, which
+  removed the mark): a façade over an always-failing primitive would make the image use a
+  primitive this binary does not implement, which `crates/manytalk/tests/statement.rs` refuses
+  (R-21.1-04).
 - Every row has a transaction class (slice M5.0; ADR-019 H.1–H.2, `mt_interp::TxClass`), which
   an attempt's send applies before effect since WS-T1.3 (the effect gate) — ordinary execution
   tests nothing:
@@ -657,7 +658,9 @@ class *diagnostic*, a *guard* inside a speculative attempt. **Slice M8.0** regis
 rows: `level0Mode` built, so that `RuntimeDiagnostics levelZeroMode` answers the session's mode
 and `StagedConformance current` reads it (A.3); `level0Stats` built over the session's counters,
 which slice WS-L1.1's attempts move; and `level0WithoutDo` a **Placeholder** without its façade
-until slice WS-L1.2 builds the primitive (see the placeholder convention above).
+until slice WS-L1.2 built the primitive with its façade `RuntimeDiagnostics withoutLevelZeroDo:`
+(the placeholder mark removed). Slice WS-L1.2 also lists Level 0 attempts in `attemptsSnapshot`
+(below, N.1).
 
 **Inside a speculative attempt (slice WS-L1.1; ADR-022 B.2, C.4).** A primitive runs there only
 through its row's third function (`fun_speculative`); a row without one is a guard — the attempt
@@ -711,4 +714,4 @@ other), and the send re-executes inline. Every row's third column is one of thre
 |---|---|---|---|---|
 | `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | A.3, N.1 (slice M8.0): the session's Level 0 mode as a Symbol — `#restricted` when the session runs restricted Level 0 (`--level0`, `--level0=restricted`), `#disabled` otherwise — read from the session's switch (`World::level0`); the one fact of the staged-conformance statement that is the session's, which `StagedConformance current` reads. Diagnostic. | never | diagnostics |
 | `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location. **As built (WS-L1.1):** each worker counts into a padded record of its own, relaxed, and the read sums them (the live gauge's parts wrap, their sum is exact); a candidate is a send whose method's summary byte says it may speculate and whose cost hint holds, counted before the predictor's say, so `suppressed` ≤ `candidates`; `dropped` is the sum of the five causes, `droppedByCancellation` including the later slots a rewind abandons and a terminated owner's; `helped` and `waited` count an attempt once at most; a session without `--level0` counts nothing. Diagnostic. | never | diagnostics |
-| `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` (WS-L1.2) | **Placeholder** (slice M8.0; WS-L1.2 builds it, F.2, N.1): candidacy off for the block's extent in the calling process — a counter on the process, restored by a runtime cleanup frame —, answering the block's value; both runs of a workload, with and without it, are reference-equivalent, so it changes no reference semantics. Registered as the always-failing entry; no corpus method declares it yet, since a façade over it would make the image use a primitive the binary does not implement (R-21.1-04, `crates/manytalk/tests/statement.rs`). | `InvalidArgument` (not a niladic block) | diagnostics |
+| `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` | F.2, N.1 (slice M8.0 registered it as a placeholder; **built by WS-L1.2** with its façade): evaluates `aBlock`, a block without arguments, with candidacy off for its extent in the calling process, and answers its value. The process's count `Process.level0_off` is raised and a `Level0Without` native frame (`RuntimeCleanup`) pushed over the receiver and argument, the block evaluated above it; the count is tested at the head of a candidate send's consideration (`Interpreter::level0_consider`), before anything is counted, and the frame's drop hook lowers it on every exit — the block's return into the frame, a non-local return, an exception's unwinding, a cancellation. A barrier of the `Level0` mode (E.1 row 12): the caller's live attempts are resolved before it runs. Other processes, the block's children included, keep their candidacy. Both runs of a workload, with and without it, are reference executions, so it changes no reference semantics; without `--level0` it evaluates the block all the same. | anything but a block without arguments fails into the body, which signals `InvalidArgument` before effect | diagnostics |

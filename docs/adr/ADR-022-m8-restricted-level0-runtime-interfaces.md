@@ -4029,3 +4029,352 @@ At the integrator's request, beside the slice, its own commit 45a520d: `web/EMBE
 in `web/embed.py` and the `join:` comment it generates into `WebAssets` no longer say the image's
 parser is quadratic in a long literal (ADR-022's notes of slice B8.2, departure 3); the 8 KB cut
 stays, and `WebAssets` is regenerated (`web/embed.py --check` green).
+
+## Implementation notes of slice L1.2 (WS-L, round 2)
+
+Slice WS-L1.2 (L.5's round 2, the critical path) on main cfc388f (round 1 complete, D46 and D47
+recorded), merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1) before its verification and its
+measurements: restricted Level 0's policy, its suppression bit, `withoutLevelZeroDo:`, Level 0
+attempts in `RuntimeDiagnostics attempts` and the deterministic form's holds, on L1.1's mechanism.
+What landed, crate by crate, with the exact names:
+
+- **The predictor's policy (`mt-interp::level0`; H.2).** An attempt's overlap is credited for what
+  it ran while its owner was busy: `zero_overlap(reference, issue, started, done)`, called by
+  `Interpreter::level0_zero_overlap` at every acceptance. Under the reference executor nothing
+  changes — an attempt the owner helped or waited for is zero overlap, no clock read (F.4). Under
+  the parallel executor an attempt whose duration from its issue to its completion is under
+  `LEVEL0_FLOOR_NS` is zero overlap whatever its owner did (H.2's "issued_ns to Done", where L1.1
+  measured the issue to the observation); one its owner neither helped nor waited for is overlap;
+  and one it helped or waited for is overlap when that wait was **shared** — a later attempt of the
+  owner, issued after this one, was `Issued`, `Preempted` or `Running` (in flight, or claimable by
+  another worker) or already `Done` (run beside it) when the wait or the help began
+  (`Executor::level0_shared`, with more than one worker): the speculation let the continuation issue
+  it before this one's result — or when the attempt had run on a helper for at least the new
+  `LEVEL0_CREDIT_NS` before the owner came to wait for it. So the n-way kernel's first observation,
+  whose wait the other attempts overlap and after which they are found done, is no zero overlap any
+  more, nor is its last observation's short wait at the end of a long run beside the owner; the
+  thrash workload's attempts observed at once, alone, stay zero overlap, and its attempts a guard
+  drops are suppressed at the first drop as before. The owner's facts are the issue record's:
+  `helped`, `waited`, the new `shared` and `wait_ns` (`Executor::level0_note_wait`), the slot's
+  `note_started`/`note_done` words (`Level0Table::timing`). The lesson is learnt on the worker that
+  observes: the issue record keeps the send's keys (`class_key`, `selector_hash`) and the method
+  cache's index of its entry (`cache_index`), replacing L1.1's index into the issuing worker's
+  predictor, and `Interpreter::level0_learn` finds the method's record there by them, or places one.
+- **The suppression bit (`mt-interp::send`, `level0`; B.1, H.2).** The cache byte's packing, in
+  `MethodCache`'s rustdoc (a table): bit 7 `SUMMARY_KNOWN`, bit 0 `SUMMARY_CANDIDATE`, bit 1
+  `SUMMARY_NO_RECEIVER_READ`, and the new bit 2 `SUMMARY_SUPPRESSED`; bits 3–6 unused. A method the
+  predictor suppresses for a count of candidacies has `SUPPRESSED` and not `CANDIDATE`, and the
+  method cache's new parallel array (`MethodCache.level0_record`) names its record: the send tests
+  `SUMMARY_CONSIDER` (the two bits) once, and `Interpreter::level0_candidacy` — out of line — counts
+  the candidacy down on that record (`level0_countdown`: counted as a candidate and as suppressed),
+  the countdown's end setting `CANDIDATE` again (`MethodCache::level0_unsuppress`, H.2's "the bit
+  cleared at the back-off's end"). A suppressed record never yields its way (it has a history), so
+  the index stays its method's while the entry lives. A lesson that suppresses sets the bit of the
+  method's entry on the learning worker when the entry is still the method's
+  (`MethodCache::level0_follow`); a classification reads the record's suppression into the byte
+  (`level0_classify`). A method suppressed until the epoch moves has neither bit: its send costs one
+  test of the byte, as a method the summary rejects, and counts as no candidate.
+- **`withoutLevelZeroDo:` (`mt-interp`, `mt-process`, the corpus; N.1, F.2).** The primitive
+  `level0WithoutDo` (`level0::prim_level0_without_do`, M8.0's placeholder built) raises the new
+  `Process.level0_off` count, pushes a `NativeKind::Level0Without` frame (`RuntimeCleanup`) over
+  its receiver and argument and evaluates the block above it; the frame's step answers the
+  block's value (`Interpreter::step_level0_without`), and its drop hook (`Process::run_drop_hook`)
+  lowers the count on every exit — the return, a non-local return, an unwinding, a cancellation.
+  `Interpreter::level0_consider` and `level0_countdown` test the count first, before anything is
+  counted. A block with an argument, or anything but a block, fails into the façade's body,
+  `RuntimeDiagnostics class >> withoutLevelZeroDo:`, which signals `InvalidArgument`. The image
+  gains two methods, the façade and `Level0Case >> waitForIdleActors` (departure 10): 6728 where
+  main 5c5bc52 has 6726, its 572 classes unchanged.
+- **Level 0 attempts in `attempts` (`mt-interp::transactions`; N.1, N.3; §21.6).**
+  `prim_attempts_snapshot` takes each process's `Process.level0` under its slot lock (the calling
+  process's own directly; never a shell's stack), reads every live slot afterwards
+  (`level0_rows`: the state, the attempt id, the method) and lists it as a `Level0Row` among the
+  transactions' rows, ordered by the attempt id (the world's counter the transactions' ages come
+  from), then by pid, the limit counting both. A Level 0 record has `LEVEL0_ATTEMPT_FIELDS` (21)
+  elements: the seventeen of a transaction's with their meaning — the owner's pid and name,
+  retries 0, the state (`#issued` for an issued, preempted or held attempt, `#running`, `#done`,
+  `#dropped`: `Level0State::name`), `waitKind` nil, the counts 0, the family's six and the family
+  nil — then `kind` `#level0`, `class` the name of the method's class as a String (`Foo`,
+  `Foo class`; `compiled_code::behavior_name`), `selector` the method's selector and `slot` the
+  slot of the owner's table. A transaction's record keeps its seventeen (`ATTEMPT_FIELDS`), which
+  `FamilyDiagnosticsTest` and `ToolSessionTest` pin. `RuntimeDiagnostics processes` already named
+  the owner's wait `#level0` (M8.0's `WaitReason::Level0` kind); nothing changed there.
+- **The holds (`mt-sched`, `mt-interp`, `mt-process`; F.4, N.2, H10 steps 2–3).** F.4's reading,
+  modelled first: a held attempt has one token, its hold's. A helper checkpoint's arrival,
+  `Interpreter::level0_arrive_helper`, goes through `Scheduler::reach_level0`, whose hold makes a
+  **hold's entry** under the checkpoint lock — a `SlotKind::Helper` slot of the attempt's reference
+  marked `level0_hold`, `Running`, in the owner's band and pool, live and a live helper entry — and
+  lists it in the hold list in the owner's place (`Level0Reach::Hold(entry)`). The runner — a
+  helper, or the owner helping — hands the shell back `Running → Held` (`Level0Table::hand_back`),
+  its boundary frame's phase recording the checkpoint (`Level0Phase::HeldStarted`, before the label
+  is attached; `HeldCompleted`, the result kept as the shell's operand), takes a **second look** at
+  the drop request — an owner that abandoned the attempt while it ran gets it dropped there, `Held →
+  Dropped`, whoever wins discarding (C.8's Dekker pair, as the publication's; departure 3) —, and
+  parks the entry (`Scheduler::park_level0_hold`): it joins `Scheduler.held_helpers`, the held
+  entries the deadlock report counts as no progress, unless a release came meanwhile (its
+  `wake_pending`), when it is queued at once. The runner's own token is retired (`Level0End::Held`).
+  The owner's abandonment drops a `Held` slot at once (`Level0Table::abandon` takes `Held` beside
+  `Issued`, `Preempted` and `Done`), as does its look at an abandoned slot. The release (the
+  script's, or its uninstall) wakes the entry; its claim takes `Held → Running`
+  (`Scheduler::claim_level0` passes the slot's `level0_hold` as `from_hold`), and the run arrives at
+  the checkpoint again (`rearrival`), the holder's re-arrival, which passes: into the body, or to
+  the publication of the kept result (`Executor::level0_completed`). An ordinary token of a held
+  attempt is dropped by the pick (`drop_stale_token`), which keeps a `Held` slot's token only for a
+  hold's entry. The holder of a helper checkpoint's name is the owner's pid, as in L1.1 (D8.1's
+  scripts bind the issuing process's role); the runner says whether it arrives again, so that
+  another attempt of the owner arriving at a name the owner holds is a new arrival — counted by an
+  occurrence binding, held with an entry of its own under a plain one. The deadlock report names a
+  held attempt by its owner ("an attempt of process N held at #level0Completed waiting for #x"). The
+  continuation's own checkpoints hold its process: `#level0Resolving`, `#level0Accepted` and
+  `#level0Dropped` are arrived at before their effects (`Resolution::Hold`), so the observing
+  instruction parks under a `ReExecute` frame (`ReExecuteWait::Level0Checkpoint`,
+  `Exec::Level0Hold`, or the barrier's `Resend` frame) and executes again, arriving there again;
+  `#level0Issued` and `#level0Rewound`, after theirs, park the process under a
+  `NativeKind::Level0Checkpoint` frame (`Interpreter::level0_hold_after`, `step_level0_checkpoint`),
+  which arrives again and pops; the cancellation's `#level0Dropped` and `#level0Rewound` are passes
+  that never hold (`Interpreter::level0_pass`, `Scheduler::pass`), the delivery being under way.
+- **Tests.** `level0_model.rs` (below); `mt-sched`'s
+  `a_held_helper_checkpoint_parks_the_attempts_entry_and_its_release_reoffers_it` and
+  `a_release_before_the_hold_entry_parks_is_remembered`; `mt-interp`'s
+  `an_attempts_overlap_is_credited_for_what_it_ran_while_its_owner_was_busy`,
+  `a_records_suppression_is_what_its_entrys_byte_shows`,
+  `a_level0_park_delivers_a_due_cancellation_instead_of_parking` and
+  `the_summary_byte_follows_the_predictors_suppression`; `mt-interp/tests/level0.rs`'s
+  `without_level_zero_do_turns_candidacy_off_for_its_extent_on_every_exit` and
+  `a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more`; `level0_rows.rs`'s
+  `a_held_shell_keeps_its_result_through_collections_until_its_hold_is_released`. In the corpus,
+  the skip line removed from the eight tests of `Conformance-LevelZero` that named WS-L1.1 and
+  WS-L1.2 alone — `LevelZeroHashTest`'s legs (b) and (d), `LevelZeroRevocationTest`'s (a) and
+  (c), `Level0BarrierTest`'s row 13, `Level0ProgressTest`'s thrash workload,
+  `Level0DiagnosticsTest`'s attempts listing and `withoutLevelZeroDo:` —; the three that name
+  WS-D8.2 too stay skipped: `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` and
+  `Level0WorkloadTest`'s two.
+
+**The model** (`level0_model.rs`, K.3), extended before the code: the hold in three steps —
+listed with its entry, the shell still out and its chunks closed (`Helper::Holding`); the
+hand-back, `Running → Held`, the helper's token retired; then the second look
+(`Helper::Looking`), which drops an attempt whose drop request is there, and the entry parked,
+or, released meanwhile, its token offered at once —, the owner's help reaching a hold
+(`HelpHolds`, `HelpHandBack`), the owner's abandonment and its look again dropping a `Held` slot,
+and the release offering the hold's token to a parked entry or remembering it for the hand-back.
+A new property, **(O)** no held attempt outlives its owner: once the owner has ended, no slot is
+`Held` but one whose runner has still to take its second look (a step no collection comes
+between), since a held shell lies in its slot, which only the owner's process traces (D.7). Four
+seeded defects: `ReleaseWithoutHoldToken` (the release re-offers an ordinary token, which never
+claims `Held`: the brief's "a release that claims without the hold's token") and
+`ReleaseLostBeforeHandBack` (a release between the listing and the hand-back lost), each breaking
+(W); `AbandonLeavesHeld` (the first reading, departure 3) and `NoHoldLook` (the hand-back without
+its second look), each breaking (O). The properties hold: the bounded configuration 2 290 479
+states, the full bound 9 806 599, 69 of 80 kinds of step reached in each — every kind but the
+eleven defects' own —, all thirteen seeded defects found. L1.1's three facts stand: (T)
+admits an abandoned attempt left `Dropped` by an owner that ended, an older generation's helper may
+wake a newer owner harmlessly, and (H) holds by the claim's compare-and-swap; the one token makes
+the second token of L1.1's reading unnecessary.
+
+**Departures**, each decided conservatively:
+
+1. *F.4's reading, with a fresh entry.* The hold's entry is made at the hold rather than the
+   runner's token moved to the hold list: one code path for a helper's hold and the owner's help's,
+   which has no token. The entry is made under the checkpoint lock, so a release always finds it.
+2. *The holder is the owner's pid, the re-arrival the runner's say* (above).
+3. *A held attempt never outlives its owner* (C.8, D.7): the owner's abandonment drops a `Held`
+   slot at once — its shell is back in the slot, no runner has it —, and the runner's hand-back
+   takes a second look at the drop request, so that an attempt abandoned while it ran is dropped
+   once handed back; the hold's entry, released later, finds its token stale and retires. The
+   first reading left a held attempt to its hold's token (L1.1's model: the drop request stored,
+   the token honouring it once the release let it run), and `MANYTALK_GC_STRESS=7` found it
+   wanting: in F-34.3-192's leg (a) the borrower ends while its attempt is held until the
+   scope's outcome, the held shell lies in a slot only its owner's process traced, and the
+   hold's token, once released, read the owner's `Process` object through a stale oop (an
+   invalid header). The model's property (O) and its defects `AbandonLeavesHeld` and
+   `NoHoldLook` record the finding. A hold never released is released by the script's
+   uninstall, which wakes every held entry.
+4. *The cancellation's arrivals never hold*: C.8's `#level0Dropped` and `#level0Rewound` come
+   during the delivery, which cannot park; they are `Scheduler::pass`es (recorded and released, no
+   seeded draw). The continuation's other arrivals hold as above.
+5. *`#level0Accepted` is arrived at before the commit and the substitution* (L1.1: after
+   `Level0Table::resolve`), and a stale epoch's `#level0Dropped` before the owner's drop: a hold
+   there finds the slot as it was, for the instruction's next execution.
+6. *The floor's duration is H.2's, issue to completion*, not L1.1's issue to observation, and the
+   two credit rules and `LEVEL0_CREDIT_NS` are new.
+7. *The lesson is learnt on the observing worker* by the send's keys (above).
+8. *A method suppressed until the epoch moves counts nothing*: neither `candidates` nor
+   `suppressed` (L1.1's departure 9 counted every candidacy): its byte says it is no candidate.
+9. *A Level 0 record has 21 elements, a transaction's keeps 17* (above).
+10. *Five tests of `Conformance-LevelZero` adjusted where the skeletons assumed a mechanism built
+    otherwise*, nothing else of them touched: `Level0DiagnosticsTest class >> heldAs:` allocates an
+    Array first — a process issues an attempt only once its home region exists (C.1 item 3), a
+    fresh task's first allocation creating it, and the role, a literal String, is a completed
+    value whose copy allocates nothing —; `LevelZeroRevocationTest`'s leg (a) gives its borrower
+    private allocation beside its borrow (`, AllocationRequest private`): a structured child under
+    the default allocation lease has no home region and is never a candidate, so a borrow holder
+    speculates only with private allocation (F.5's boundary holds the stronger for it) — and
+    orders the attempt's held arrival at `#level0Completed` before the sibling's failure, since an
+    attempt the borrower helps may be preempted and the cancellation then abandon it before it
+    completes; `Level0BarrierTest`'s row 13 awaits the hold before it cancels, and the attempts
+    listing waits until `diag0` waits on its attempt, for the parallel executor; and
+    `Level0Case >> forgetPredictions` waits for the image's actors to be idle
+    (`waitForIdleActors`): the `SystemChangeNotifier`'s turns that its code change starts
+    consider candidate sends and issue attempts of their own, which made five of L1.1's tests fail
+    at some of 200 reference seeds on main cfc388f too (`Level0BarrierTest`'s spawning,
+    synchronisation, transaction entry and managed store at seeds 88 and 182,
+    `Level0OperandTest`'s outer-temporary store at seed 53) and made the `withoutLevelZeroDo:`
+    test count six candidates of the notifier's.
+11. *A Level 0 park is a cancellation point that looks* (`park_or_deliver`, C.5, C.8): the parks
+    of an observation, a barrier and a continuation's hold push their frame and, when a
+    cancellation is due (requested, unmasked, not accepted yet), answer `Continue` instead of
+    parking, so that the frame's step delivers it. The reference soak (seeds 1 to 300) found the
+    window at seed 269 of leg (a): a `ReExecute` frame's step — its safepoint — ended the owner's
+    quantum; the sibling failed, and the scope's cancellation found the owner runnable, its wake
+    moot and cleared (ADR-011 B.2); the observation executed again in the next quantum, met no
+    safepoint and parked on the attempt held until the scope's outcome. L1.1's waits had the same
+    window, harmless there: a running attempt's publication wakes its owner, whose next step then
+    delivers. A `ReExecute` frame of another wait whose instruction executes in the next step
+    (ADR-019 F.3's access waits) has the same window; whether a wake still follows there is that
+    protocol's question, not changed here.
+
+**What the next slices need.** WS-D8.2: `RuntimeDiagnostics withoutLevelZeroDo:` for the oracle's
+digest in `Level0WorkloadTest` (both runs in one process); `Level0Case >> waitForIdleActors`, which
+`forgetPredictions` now calls; a borrow holder speculates only with private allocation; the
+cancellation's `#level0Dropped` and `#level0Rewound` never hold; `conformance/stage7-plan.toml`'s
+assertion for F-34.3-192 (a) may name the borrower's private allocation and the added order; the
+three tests that still skip are D8.2's to un-skip. WS-E9.2: the Level 0 record's elements 18 to 21
+(`kind` `#level0`, `class` a String, `selector` a Symbol, `slot` an Integer), its state names, its
+first seventeen as a transaction's; a process another worker runs at the snapshot is not listed (a
+test lists once its owner waits); the view's badge reads element 18. WS-P2.2: the constants, all
+in `mt_interp::level0` but the first two, are `LEVEL0_SLOTS` (8, `mt_process`),
+`LEVEL0_CHUNK_WORDS` (256, `mt_heap`), `LEVEL0_FLOOR_NS` (30 µs), `LEVEL0_CREDIT_NS` (30 µs),
+`LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
+`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2).
+
+**Measurements** (G.1, G.5). One hold: the lock taken at 14:33:46 and released at 15:17:47,
+44 minutes. The first quiet reading, 4 %, came at 14:46:38 after a 13-minute wait; the desktop
+alone sat at 5–9 % meanwhile. Section (d) ran in a window of its own (below). The bench was
+this tree's `level0_costs`, with `--build l12=` this tree's release binary and image (head 818edce)
+and `--build main=` main 5c5bc52's, built in the scratch directory. Within each build the flag
+was off and on alternately, run by run; each row had a warm-up and the median of five runs. Each
+section's CPU brackets stand beside its numbers. The bench marked thrash and kernels for repeat,
+their brackets being above 5 %. By the integrator's decision they stand as data, the effects
+being far larger than the background; WS-P2.2 measures every G.1 row again for the go/no-go
+table, in its own holds.
+
+- **Kernels** (`--only kernels --workers 15`; CPU 7.7 % before, 8.7 % after). The speed-up is
+  flag-off time over flag-on time, the class receiver / the ordinary one:
+
+  | body | n | 15 workers, this tree | 15 workers, main | reference, this tree | reference, main |
+  |---|---:|---:|---:|---:|---:|
+  | 10 µs | 2 | 0.99× / 1.00× | 0.98× / 1.02× | 0.98× / 0.98× | 0.97× / 0.98× |
+  | 10 µs | 4 | 0.98× / 1.00× | 0.99× / 0.99× | 1.00× / 1.00× | 1.00× / 0.98× |
+  | 10 µs | 8 | 0.99× / 1.04× | 0.99× / 1.04× | 0.91× / 0.92× | 0.89× / 0.84× |
+  | 100 µs | 2 | 1.76× / 1.75× | 0.98× / 1.00× | 1.00× / 1.00× | 1.00× / 0.99× |
+  | 100 µs | 4 | **3.09× / 3.26×** | 1.08× / 1.06× | 0.95× / 0.98× | 0.98× / 0.97× |
+  | 100 µs | 8 | **3.14× / 3.11×** | 1.61× / 1.47× | 0.94× / 0.96× | 0.96× / 0.95× |
+  | 1 000 µs | 2 | 1.87× / 1.86× | 1.08× / 1.04× | 1.00× / 0.98× | 0.99× / 1.00× |
+  | 1 000 µs | 4 | 3.46× / 3.47× | 1.86× / 1.80× | 0.98× / 0.96× | 0.95× / 0.97× |
+  | 1 000 µs | 8 | 3.57× / 3.58× | 3.14× / 2.97× | 0.97× / 0.96× | 0.96× / 0.96× |
+
+  On 15 workers the 100 µs four-way kernel's every send is attempted and accepted: 10 000 of
+  10 000, where main attempts 2 028 and its first observation suppresses the method. The
+  credit's effect, the n-way kernel's first observation no zero overlap any more, is the slice's
+  claim. The reference executor gains nothing, as the deterministic form is built to.
+- **Thrash** (`--only thrash`, 15 workers; CPU 6.3 % before, 7.0 % after). The numbers come from
+  the bench's own methods, not from `Level0Fixture class >> sumTo:thenDatumOf:`: WS-D8.2's
+  report found that the cost hint never admits that one and that its inner `sumTo:` is what is
+  attempted. The methods are `Level0Bench class >> guarded:`, a loop of 250 iterations and then a
+  read of the class-side `var` slot `hits`, a shared cell, so that a guard drops every attempt,
+  sent 20 000 times with a short prefix and 2 000 times with a long one (500 µs of pure work
+  between the send and the barrier); and `Level0Bench class >> pure50:`, 50 µs, observed at
+  once, sent 20 000 times. Flag on over flag off, this tree / main: 1.01× / 1.00× (short), 1.00×
+  / 1.00× (long), 1.01× / 1.00× (`pure50:`), so G.5 (iii)'s 1.5× holds. With the short prefix
+  13 attempts are made and 12 dropped by the guard on both builds. `suppressed` counts 2 047
+  against main's 19 991 and `candidates` 2 074 against 20 018: departure 8, where L1.1 counted
+  every candidacy. With the long prefix, 25 attempts and 24 drops (main 28 and 27); `pure50:`, 9
+  attempts and 8 accepted on both.
+- **Attempt and handoff** (CPU 4.7 / 3.9 % and 4.5 / 4.3 %). `one:` (1 µs, observed at once),
+  flag on over off: 1.07× on one worker (main 1.06×), 1.07× on 15 (main 1.04×). `zero:` on 15:
+  1.18× on both. Both builds issue 9 attempts per row, 8 accepted, and then none. The rows
+  therefore measure the flag's per-send cost on a method whose attempts have stopped — about
+  100 ns a send here and 65–90 on main, a difference within the rows' resolution (20 ms of a
+  300 ms loop) — and not an attempt's round trip, which needs the suppression off (P2.2's).
+- **Idle** (`--only idle`, the reference executor; CPU 4.6 % before, 4.5 % after), per pad of
+  0 / 1 280 / 2 560 bytes:
+
+  | loop | build | flag off, ms | flag on, ms | cost, % of flag off (median) |
+  |---|---|---|---|---|
+  | `Plain` | this tree | 3126 / 3073 / 3110 | 3119 / 3137 / 3176 | −0.22 / 2.08 / 2.12 (**2.08**) |
+  | `Plain` | main | 3096 / 3072 / 3105 | 3126 / 3097 / 3083 | 0.97 / 0.81 / −0.71 (0.81) |
+  | `rejected:` | this tree | 3290 / 3257 / 3287 | 3324 / 3285 / 3253 | 1.03 / 0.86 / −1.03 (0.86) |
+  | `rejected:` | main | 3239 / 3241 / 3260 | 3228 / 3219 / 3228 | −0.34 / −0.68 / −0.98 (−0.68) |
+  | `pure:` | this tree | 3244 / 3221 / 3244 | 3254 / 3247 / 3260 | 0.31 / 0.81 / 0.49 (0.49) |
+  | `pure:` | main | 3210 / 3219 / 3236 | 3197 / 3275 / 3211 | −0.40 / 1.74 / −0.77 (−0.40) |
+
+  The flag-off `Plain` loop is within noise of main: 3110 against 3096 ms, the medians of the
+  sizes, +0.45 %. **Its cost under the flag, 2.08 %, is just above G.5 (ii)'s 2 %** (main
+  0.81 %; P2.1 0.69 % on M8.0's base): the one go/no-go criterion at risk.
+
+  Three things in this slice touch that loop's sends:
+  - The send's test of its byte is still one test, of `SUMMARY_CONSIDER` (two bits) where L1.1
+    tested one.
+  - The record-index array (`MethodCache.level0_record`, two bytes an entry) is written at a
+    classification and read only by a send whose byte has a CONSIDER bit; the countdown runs only
+    there. The `Plain` loop makes 47 518 candidacies against main's 90 927 (departure 8), and
+    12 attempts on both.
+  - The Level0 mode's `step` and `send` gained the hold's arms (`Exec::Level0Hold`,
+    `Resolution::Hold`, the barrier gate's choice of `WaitReason`), never taken there.
+
+  A barrier's or observation's resolution is unchanged while no slot lives (`table.live() == 0`,
+  after the same `Arc` clone as L1.1's). Nothing on the loop's path does more work. Within one
+  build the cost moves with the pad: −0.22 % at 0 bytes, 2.1 % at 1 280 and at 2 560. So I read
+  it as code and stack layout (E.2's trap), not as instructions; (d) measures a suppressed callee
+  directly. The lever, should P2.2's table confirm the cost: keep the hold's arms out of the
+  Level0 mode's hot `step` and `send`. That means `Exec::Level0Hold` folded into `Exec::Control`,
+  built by the cold `level0_resolution`, and the barrier gate's `WaitReason` chosen inside the
+  cold `level0_park_send`, so that the hot loop's code is L1.1's again. It is not built here: the
+  mechanism's cost is WS-L's, and the integrator plans the follow-up.
+- **A suppressed callee** (section (d)): not measured. It ran twice and produced nothing:
+  - as the first hold's last section, where its doit did not compile (a temporary assigned
+    inside a block needs `var`, ADR-012 §2);
+  - in a window of its own from 15:57:04 to 15:58:24 (the lock taken and released by my
+    script; a quiet reading of 4 % at 15:57:20; CPU 6.1 % before and 5.0 % after), where its
+    3 M sends of `Level0Fixture sumTo: 3` exceeded `manytalk run`'s step budget.
+
+  The nearest rows: the idle section's `pure:` loop, a `MAY_SPECULATE` callee under the floor,
+  0.49 % under the flag against main's −0.40 %; and the thrash section's `guarded:`, suppressed
+  until the epoch moves after 13 attempts, 1.01× against 1.00×. WS-P2.2's table measures a
+  suppressed callee's own row.
+
+The constants stay as they were, P2.2's starting point, which it sets by its numbers:
+- `LEVEL0_FLOOR_NS`: 30 µs.
+- `LEVEL0_CREDIT_NS`: 30 µs, new. It equals the floor by construction: a wait that comes after
+  the attempt ran as long as the floor overlapped what a wake costs. The kernels' rows show its
+  effect at that value.
+- `LEVEL0_ZERO_OVERLAP`: 4.
+- `LEVEL0_BACKOFF_MAX`: 10.
+- `LEVEL0_ELIGIBLE_SENDS`: 4.
+- `PREDICTOR_ENTRIES`: 1024; `PREDICTOR_WAYS`: 2.
+- `LEVEL0_SLOTS`: 8; `LEVEL0_CHUNK_WORDS`: 256.
+
+**Verification** (on the branch merged with main 5c5bc52, head 818edce):
+- **The suite**, 1753 tests under each executor: 1666 passing and 87 skipped without the flag,
+  as on main; 1706 and 47 with it (main 1698 and 55). The fault-injection build: 1710 and 43
+  without the flag, 1750 and 3 with it.
+- **`Conformance-LevelZero` under `--level0`**: 40 passing and 3 skipped under each executor, over
+  reference seeds 1 to 300 and parallel seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the
+  debug build the same with each executor; the parallel run needs `--timeout 300`, the 10 s
+  default being too short for a debug build that collects at every seventh allocation.
+- **The interleaving packages** (the stage-6 gate's 152 tests) over reference seeds 1 to 100
+  without the flag: as on main 5c5bc52.
+- **The model and the rows**: `level0_model` at its full bound with every seeded defect;
+  `level0_rows`.
+- **The counts**: after the whole suite without the flag, every count of `RuntimeDiagnostics
+  levelZero` is 0 (a scratch package's last test).
+- **The image and the version**: 572 classes and 6728 methods, runtime layout 9; `manytalk
+  --version` unchanged (0.1.0).
+- **`scripts/check.sh`**: green on the branch before the merge and after it (14:13–14:30).
+
+My heavy jobs met two other slices' holds:
+- a 21-second parallel soak during WS-B8.2's hold (11:37–12:14);
+- the suites and the GC stress runs from 13:03 to 13:07:58, during WS-A12.3's Hold A, reported
+  at once, and A12.3 repeated its runs from that window.
+
+Nothing of the slice runs, and the measuring lock is free.

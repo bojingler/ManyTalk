@@ -8,7 +8,9 @@ use mt_bytecode::layout::method;
 use mt_core::Oop;
 use mt_core::layout::{class_object, method_dictionary, well_known_classes};
 use mt_heap::Heap;
-use mt_process::{FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait};
+use mt_process::{
+    FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
+};
 
 use mt_authority::Plain;
 
@@ -52,7 +54,26 @@ const CACHE_SIZE: usize = 1024;
 /// `SUMMARY_UNKNOWN` when its entry is filled and emptied with the cache, so that
 /// a flag-off session's fill pays one test of an empty vector on the miss path and nothing else.
 /// The `Level0` mode reads the byte after its lookup: the common send — a method that may never
-/// speculate — costs one bit test (D.6, G.1's `idle` row).
+/// speculate — costs one bit test (D.6, G.1's `idle` row). Since slice WS-L1.2 a second parallel
+/// array names each classified entry's record in the worker's predictor, so that a send of a
+/// method the predictor suppresses counts its back-off down on that record without the
+/// predictor's lookup, and a method suppressed until the epoch moves is no candidate at all.
+///
+/// **The byte's packing** (B.1, H.2; slices WS-L1.1 and WS-L1.2; the constants are
+/// `mt_interp::level0`'s, crate-private):
+///
+/// | Bit | Name | Meaning |
+/// |---|---|---|
+/// | — | `SUMMARY_UNKNOWN` (0) | not classified yet: set at every fill and when the cache is emptied |
+/// | 7 | `SUMMARY_KNOWN` | the entry was classified |
+/// | 0 | `SUMMARY_CANDIDATE` | worth trying: the summary says `MAY_SPECULATE`, the cost hint holds, and the predictor neither suppresses the method nor has lost its record |
+/// | 1 | `SUMMARY_NO_RECEIVER_READ` | B.3's bit: an ordinary receiver is admitted (C.1) |
+/// | 2 | `SUMMARY_SUPPRESSED` | the predictor suppresses the method for a count of candidacies (H.2's back-off), `CANDIDATE` clear meanwhile; the countdown is the record's, which the parallel array of record indices names |
+/// | 3–6 | — | unused, 0 |
+///
+/// A send of the `Level0` mode tests `SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED` once; a method the
+/// predictor suppresses until the epoch moves has neither bit, and costs what a method the
+/// summary rejects costs.
 pub struct MethodCache {
     entries: Vec<Option<CacheEntry>>,
     /// Hits and misses since creation (diagnostics).
@@ -61,6 +82,9 @@ pub struct MethodCache {
     pub misses: u64,
     /// The summary byte of each entry for the `Level0` mode (empty until the first one).
     level0: Vec<u8>,
+    /// The index of each classified entry's record in the worker's predictor (slice WS-L1.2;
+    /// allocated with `level0`), meaningful while the entry's byte is known.
+    level0_record: Vec<u16>,
 }
 
 impl Default for MethodCache {
@@ -77,10 +101,13 @@ impl MethodCache {
             hits: 0,
             misses: 0,
             level0: Vec::new(),
+            level0_record: Vec::new(),
         }
     }
 
-    fn index(class: u32, selector: Oop) -> usize {
+    /// The entry index of `(class, selector)`: where the entry, its summary byte and its record's
+    /// index live (the predictor's lessons find the byte by it, slice WS-L1.2).
+    pub(crate) fn index(class: u32, selector: Oop) -> usize {
         let h = u64::from(class)
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(selector.raw() >> 3)
@@ -119,21 +146,78 @@ impl MethodCache {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
     }
 
-    /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel array
+    /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
     /// allocated at the first call.
     #[inline]
     pub(crate) fn level0_byte(&mut self, index: usize) -> u8 {
         if self.level0.is_empty() {
             self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SIZE];
+            self.level0_record = vec![0; CACHE_SIZE];
         }
         self.level0[index]
     }
 
-    /// Records the summary byte of entry `index`.
+    /// Records the summary byte of entry `index` and the index of its record in the worker's
+    /// predictor (slice WS-L1.2).
     #[inline]
-    pub(crate) fn set_level0_byte(&mut self, index: usize, byte: u8) {
+    pub(crate) fn set_level0_byte(&mut self, index: usize, byte: u8, record: usize) {
         if let Some(b) = self.level0.get_mut(index) {
             *b = byte;
+            self.level0_record[index] = record as u16;
+        }
+    }
+
+    /// The index of entry `index`'s record in the worker's predictor (slice WS-L1.2), named when
+    /// the entry was classified or suppressed.
+    #[inline]
+    pub(crate) fn level0_record(&self, index: usize) -> usize {
+        usize::from(self.level0_record[index])
+    }
+
+    /// A lesson of the predictor about `method` under `epoch` (ADR-022 H.2; slice WS-L1.2), on the
+    /// worker that learnt it: when entry `index` is still the method's under that epoch and
+    /// classified a candidate, its byte follows the record at `record` — suppressed for a count
+    /// of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`], `CANDIDATE` clear), until the epoch
+    /// moves (`forever`: neither bit), or a candidate again. Anything else — the entry another
+    /// method's, refilled or never classified — is left alone: its next classification reads the
+    /// record.
+    pub(crate) fn level0_follow(
+        &mut self,
+        index: usize,
+        method: Oop,
+        epoch: u64,
+        record: usize,
+        suppressed: Option<bool>,
+    ) {
+        use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_KNOWN, SUMMARY_SUPPRESSED};
+        let Some(Some(entry)) = self.entries.get(index) else {
+            return;
+        };
+        if entry.method != method || entry.epoch != epoch {
+            return;
+        }
+        let Some(byte) = self.level0.get_mut(index) else {
+            return;
+        };
+        if *byte & SUMMARY_KNOWN == 0 || *byte & (SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED) == 0 {
+            return;
+        }
+        *byte &= !(SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
+        *byte |= match suppressed {
+            None => SUMMARY_CANDIDATE,
+            Some(false) => SUMMARY_SUPPRESSED,
+            Some(true) => 0,
+        };
+        self.level0_record[index] = record as u16;
+    }
+
+    /// Ends entry `index`'s countdown (slice WS-L1.2): `SUMMARY_SUPPRESSED` cleared and
+    /// `SUMMARY_CANDIDATE` set again — the predictor's back-off is over.
+    #[inline]
+    pub(crate) fn level0_unsuppress(&mut self, index: usize) {
+        use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_SUPPRESSED};
+        if let Some(byte) = self.level0.get_mut(index) {
+            *byte = (*byte & !SUMMARY_SUPPRESSED) | SUMMARY_CANDIDATE;
         }
     }
 }
@@ -387,8 +471,10 @@ impl Interpreter {
                 return self.does_not_understand::<M>(heap, process, selector, arity);
             };
             // ADR-022 C.1 (slice WS-L1.1): the candidacy of a `Send` or `SuperSend` resolved to a
-            // compiled method without a primitive, in the `Level0` mode alone — one bit test of
-            // the entry's summary byte for a method that may never speculate.
+            // compiled method without a primitive, in the `Level0` mode alone — one test of the
+            // entry's summary byte for a method that may never speculate, and since slice
+            // WS-L1.2 for one the predictor suppresses until the epoch moves; a method it
+            // suppresses for a count of candidacies counts one down (`level0_candidacy`).
             if let Some(site) = site
                 && resolved == Resolved::Body
             {
@@ -396,9 +482,10 @@ impl Interpreter {
                 if byte == crate::level0::SUMMARY_UNKNOWN {
                     byte = self.level0_classify(heap, method, selector, key, index);
                 }
-                if byte & crate::level0::SUMMARY_CANDIDATE != 0
-                    && let Some(step) = self
-                        .level0_consider(heap, process, site, method, selector, key, arity, byte)
+                if byte & crate::level0::SUMMARY_CONSIDER != 0
+                    && let Some(step) = self.level0_candidacy(
+                        heap, process, site, method, selector, key, index, arity, byte,
+                    )
                 {
                     return step;
                 }
@@ -432,19 +519,23 @@ impl Interpreter {
                     && process.level0.as_ref().is_some_and(|t| t.live() != 0)
                     && crate::level0::level0_barrier(entry)
                 {
-                    match self.level0_resolve(heap, process, 0) {
-                        crate::level0::Resolution::Proceed => {}
+                    let wait = match self.level0_resolve(heap, process, 0) {
+                        crate::level0::Resolution::Proceed => None,
                         crate::level0::Resolution::Rewound => return Step::Continue,
-                        crate::level0::Resolution::Wait(slot) => {
-                            return self.level0_park_send(
-                                process,
-                                selector,
-                                arity,
-                                lookup_class,
-                                method,
-                                slot,
-                            );
-                        }
+                        crate::level0::Resolution::Wait(slot) => Some(WaitReason::Level0(slot)),
+                        // F.4 (slice WS-L1.2): held at a checkpoint the barrier arrives at
+                        // before its effect; the re-issued send arrives there again.
+                        crate::level0::Resolution::Hold(id) => Some(WaitReason::Checkpoint(id)),
+                    };
+                    if let Some(wait) = wait {
+                        return self.level0_park_send(
+                            process,
+                            selector,
+                            arity,
+                            lookup_class,
+                            method,
+                            wait,
+                        );
                     }
                 }
                 // H.1: refused while an attempt runs (its record exists). Without a record — the
@@ -665,5 +756,62 @@ impl Interpreter {
         process.stack.push(message);
         let dnu = self.selectors.does_not_understand;
         self.send_in::<M>(heap, process, dnu, 1, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level0::{
+        SUMMARY_CANDIDATE, SUMMARY_KNOWN, SUMMARY_NO_RECEIVER_READ, SUMMARY_SUPPRESSED,
+        SUMMARY_UNKNOWN,
+    };
+
+    fn int(v: i64) -> Oop {
+        Oop::small_integer(v).unwrap()
+    }
+
+    #[test]
+    fn the_summary_byte_follows_the_predictors_suppression() {
+        // ADR-022 B.1, H.2 (slice WS-L1.2): a lesson sets the suppression bit of the entry that is
+        // still the method's — a countdown (`SUPPRESSED`, `CANDIDATE` clear) or until the epoch
+        // moves (neither) —, the countdown's end restores `CANDIDATE`, and an entry of another
+        // method, of another epoch or never a candidate is left alone; a fill resets the byte.
+        let mut cache = MethodCache::new();
+        let (class, selector, method) = (7, int(11), int(13));
+        cache.put(class, selector, method, Resolved::Body, 1);
+        let index = MethodCache::index(class, selector);
+        assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
+        let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE | SUMMARY_NO_RECEIVER_READ;
+        cache.set_level0_byte(index, candidate, 5);
+        assert_eq!(cache.level0_record(index), 5);
+        cache.level0_follow(index, method, 1, 9, Some(false));
+        let suppressed = SUMMARY_KNOWN | SUMMARY_SUPPRESSED | SUMMARY_NO_RECEIVER_READ;
+        assert_eq!(cache.level0_byte(index), suppressed);
+        assert_eq!(cache.level0_record(index), 9, "the record that counts down");
+        cache.level0_unsuppress(index);
+        assert_eq!(cache.level0_byte(index), candidate);
+        cache.level0_follow(index, method, 1, 9, Some(true));
+        assert_eq!(
+            cache.level0_byte(index),
+            SUMMARY_KNOWN | SUMMARY_NO_RECEIVER_READ,
+            "until the epoch moves: no candidate"
+        );
+        // Another method's entry, or another epoch's, is left alone.
+        cache.set_level0_byte(index, candidate, 5);
+        cache.level0_follow(index, int(15), 1, 9, Some(false));
+        cache.level0_follow(index, method, 2, 9, Some(false));
+        assert_eq!(cache.level0_byte(index), candidate);
+        // A method the summary rejects never gains a bit.
+        cache.set_level0_byte(index, SUMMARY_KNOWN, 5);
+        cache.level0_follow(index, method, 1, 9, Some(false));
+        assert_eq!(cache.level0_byte(index), SUMMARY_KNOWN);
+        // A fill resets the byte; emptying the cache too.
+        cache.set_level0_byte(index, suppressed, 9);
+        cache.put(class, selector, method, Resolved::Body, 2);
+        assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
+        cache.set_level0_byte(index, suppressed, 9);
+        cache.clear();
+        assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
     }
 }
