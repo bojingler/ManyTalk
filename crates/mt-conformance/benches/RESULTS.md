@@ -4310,6 +4310,20 @@ release tree 10.06–10.20×), 100 µs bodies inside one transaction 7.93–8.53
 bodies inside one transaction 5.19–5.58× (5.18–5.78×); warm, operations 2 and 3 of three in one
 process, 9.59–10.38×, 8.00–8.41× and 5.31–5.54× on M8.0.
 
+**The checks, cold and warm, quiet** (the second session, hold AB, 2026-10-30 03:57–04:00; the same
+doits through `manytalk run --workers 15`, M8.0 and the release tree alternating run by run, one
+warm-up each, medians of 5; each row bracketed by readings and repeated from a quiet reading when
+one was 5 % or more — two rows needed a second try): the cold rows the scaling section's doit, the
+warm rows `family_costs`' `g5_warm` (the inline loop, then three operations at the doit's top
+level; the speed-up over the median of operations 2 and 3 of every run, the first operation's
+beside it).
+
+| check | M8.0: cold | the release tree: cold | M8.0: warm (the first operation) | the release tree: warm (the first operation) | readings, % (cold; warm) |
+|---|---:|---:|---:|---:|---|
+| G.5's 10 µs bodies outside a transaction | **9.97×** (967 / 97 ms) | 10.22× (991 / 97) | **10.76×** (9.92×) | 10.76× (10.00×) | 4.1 / 4.9; 3.4 / 3.5 |
+| Q.2's 100 µs bodies inside one transaction, window 16 | **8.66×** (953 / 110) | 8.71× (975 / 112) | **8.53×** (8.53×) | 8.68× (8.45×) | 3.0 / 3.2; 3.8 / 3.4 |
+| G.5's 10 µs bodies inside one transaction, window 16 | **5.76×** (967 / 168) | 5.90× (992 / 168) | **5.75×** (5.72×) | 6.09× (5.88×) | 4.5 / 4.1; 3.6 / 3.0 |
+
 **An internal retry** (`tx_costs --only retry`, in-process): three runs, each marked at one reading,
 read the same every time, µs: rollback 0.12 with 1 undo entry, 0.38 with 101, 2.42 with 1 001, 22.96
 with 10 001, 0.12 whatever was allocated (8 KiB to 1 MiB), 0.25 with 1 000 cells read and written;
