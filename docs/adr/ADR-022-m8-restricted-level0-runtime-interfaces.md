@@ -3855,7 +3855,8 @@ literalsSourceOf:`, `keysSourceOf:`, `literalText:first:`, `symbolText:`,
 ## Implementation notes of slice L1.2 (WS-L, round 2)
 
 Slice WS-L1.2 (L.5's round 2, the critical path) on main cfc388f (round 1 complete, D46 and D47
-recorded): restricted Level 0's policy, its suppression bit, `withoutLevelZeroDo:`, Level 0
+recorded), merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1) before its verification and its
+measurements: restricted Level 0's policy, its suppression bit, `withoutLevelZeroDo:`, Level 0
 attempts in `RuntimeDiagnostics attempts` and the deterministic form's holds, on L1.1's mechanism.
 What landed, crate by crate, with the exact names:
 
@@ -3904,7 +3905,8 @@ What landed, crate by crate, with the exact names:
   `Interpreter::level0_consider` and `level0_countdown` test the count first, before anything is
   counted. A block with an argument, or anything but a block, fails into the façade's body,
   `RuntimeDiagnostics class >> withoutLevelZeroDo:`, which signals `InvalidArgument`. The image
-  gains the one method: 6574.
+  gains two methods, the façade and `Level0Case >> waitForIdleActors` (departure 10): 6728 where
+  main 5c5bc52 has 6726, its 572 classes unchanged.
 - **Level 0 attempts in `attempts` (`mt-interp::transactions`; N.1, N.3; §21.6).**
   `prim_attempts_snapshot` takes each process's `Process.level0` under its slot lock (the calling
   process's own directly; never a shell's stack), reads every live slot afterwards
@@ -3919,37 +3921,40 @@ What landed, crate by crate, with the exact names:
   slot of the owner's table. A transaction's record keeps its seventeen (`ATTEMPT_FIELDS`), which
   `FamilyDiagnosticsTest` and `ToolSessionTest` pin. `RuntimeDiagnostics processes` already named
   the owner's wait `#level0` (M8.0's `WaitReason::Level0` kind); nothing changed there.
-- **The holds (`mt-sched`, `mt-interp`, `mt-process`; F.4, N.2, H10 steps 2–3).** F.4's
-  reading, modelled first: a held attempt has one token, its hold's. A helper checkpoint's
-  arrival, `Interpreter::level0_arrive_helper`, goes through `Scheduler::reach_level0`, whose
-  hold makes a **hold's entry** under the checkpoint lock — a `SlotKind::Helper` slot of the
-  attempt's reference marked `level0_hold`, `Running`, in the owner's band and pool, live and a
-  live helper entry — and lists it in the hold list in the owner's place
-  (`Level0Reach::Hold(entry)`). The runner — a helper, or the owner helping — hands the shell back
-  `Running → Held` (`Level0Table::hand_back`), its boundary frame's phase recording the
-  checkpoint (`Level0Phase::HeldStarted`, before the label is attached; `HeldCompleted`, the
-  result kept as the shell's operand), and parks the entry (`Scheduler::park_level0_hold`): it
-  joins `Scheduler.held_helpers`, the held entries the deadlock report counts as no progress,
-  unless a release came meanwhile (its `wake_pending`), when it is queued at once. The runner's
-  own token is retired (`Level0End::Held`). The release (the script's, or its uninstall) wakes
-  the entry; its claim takes `Held → Running` (`Scheduler::claim_level0` passes the slot's
-  `level0_hold` as `from_hold`), and the run arrives at the checkpoint again (`rearrival`), the
-  holder's re-arrival, which passes: into the body, or to the publication of the kept result
-  (`Executor::level0_completed`). An ordinary token of a held attempt is dropped by the pick
-  (`drop_stale_token`), which keeps a `Held` slot's token only for a hold's entry. The holder of a
-  helper checkpoint's name is the owner's pid, as in L1.1 (D8.1's scripts bind the issuing
-  process's role); the runner says whether it arrives again, so that another attempt of the owner
-  arriving at a name the owner holds is a new arrival — counted by an occurrence binding, held
-  with an entry of its own under a plain one. The deadlock report names a held attempt by its
-  owner ("an attempt of process N held at #level0Completed waiting for #x"). The continuation's
-  own checkpoints hold its process: `#level0Resolving`, `#level0Accepted` and `#level0Dropped`
-  are arrived at before their effects (`Resolution::Hold`), so the observing instruction parks
-  under a `ReExecute` frame (`ReExecuteWait::Level0Checkpoint`, `Exec::Level0Hold`, or the
-  barrier's `Resend` frame) and executes again, arriving there again; `#level0Issued` and
-  `#level0Rewound`, after theirs, park the process under a `NativeKind::Level0Checkpoint` frame
-  (`Interpreter::level0_hold_after`, `step_level0_checkpoint`), which arrives again and pops; the
-  cancellation's `#level0Dropped` and `#level0Rewound` are passes that never hold
-  (`Interpreter::level0_pass`, `Scheduler::pass`), the delivery being under way.
+- **The holds (`mt-sched`, `mt-interp`, `mt-process`; F.4, N.2, H10 steps 2–3).** F.4's reading,
+  modelled first: a held attempt has one token, its hold's. A helper checkpoint's arrival,
+  `Interpreter::level0_arrive_helper`, goes through `Scheduler::reach_level0`, whose hold makes a
+  **hold's entry** under the checkpoint lock — a `SlotKind::Helper` slot of the attempt's reference
+  marked `level0_hold`, `Running`, in the owner's band and pool, live and a live helper entry — and
+  lists it in the hold list in the owner's place (`Level0Reach::Hold(entry)`). The runner — a
+  helper, or the owner helping — hands the shell back `Running → Held` (`Level0Table::hand_back`),
+  its boundary frame's phase recording the checkpoint (`Level0Phase::HeldStarted`, before the label
+  is attached; `HeldCompleted`, the result kept as the shell's operand), takes a **second look** at
+  the drop request — an owner that abandoned the attempt while it ran gets it dropped there, `Held →
+  Dropped`, whoever wins discarding (C.8's Dekker pair, as the publication's; departure 3) —, and
+  parks the entry (`Scheduler::park_level0_hold`): it joins `Scheduler.held_helpers`, the held
+  entries the deadlock report counts as no progress, unless a release came meanwhile (its
+  `wake_pending`), when it is queued at once. The runner's own token is retired (`Level0End::Held`).
+  The owner's abandonment drops a `Held` slot at once (`Level0Table::abandon` takes `Held` beside
+  `Issued`, `Preempted` and `Done`), as does its look at an abandoned slot. The release (the
+  script's, or its uninstall) wakes the entry; its claim takes `Held → Running`
+  (`Scheduler::claim_level0` passes the slot's `level0_hold` as `from_hold`), and the run arrives at
+  the checkpoint again (`rearrival`), the holder's re-arrival, which passes: into the body, or to
+  the publication of the kept result (`Executor::level0_completed`). An ordinary token of a held
+  attempt is dropped by the pick (`drop_stale_token`), which keeps a `Held` slot's token only for a
+  hold's entry. The holder of a helper checkpoint's name is the owner's pid, as in L1.1 (D8.1's
+  scripts bind the issuing process's role); the runner says whether it arrives again, so that
+  another attempt of the owner arriving at a name the owner holds is a new arrival — counted by an
+  occurrence binding, held with an entry of its own under a plain one. The deadlock report names a
+  held attempt by its owner ("an attempt of process N held at #level0Completed waiting for #x"). The
+  continuation's own checkpoints hold its process: `#level0Resolving`, `#level0Accepted` and
+  `#level0Dropped` are arrived at before their effects (`Resolution::Hold`), so the observing
+  instruction parks under a `ReExecute` frame (`ReExecuteWait::Level0Checkpoint`,
+  `Exec::Level0Hold`, or the barrier's `Resend` frame) and executes again, arriving there again;
+  `#level0Issued` and `#level0Rewound`, after theirs, park the process under a
+  `NativeKind::Level0Checkpoint` frame (`Interpreter::level0_hold_after`, `step_level0_checkpoint`),
+  which arrives again and pops; the cancellation's `#level0Dropped` and `#level0Rewound` are passes
+  that never hold (`Interpreter::level0_pass`, `Scheduler::pass`), the delivery being under way.
 - **Tests.** `level0_model.rs` (below); `mt-sched`'s
   `a_held_helper_checkpoint_parks_the_attempts_entry_and_its_release_reoffers_it` and
   `a_release_before_the_hold_entry_parks_is_remembered`; `mt-interp`'s
@@ -3967,17 +3972,23 @@ What landed, crate by crate, with the exact names:
   WS-D8.2 too stay skipped: `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` and
   `Level0WorkloadTest`'s two.
 
-**The model** (`level0_model.rs`, K.3), extended before the code: the hold in two steps —
-listed with its entry, the shell still out and its chunks closed (`Helper::Holding`); then the
-hand-back, `Running → Held`, the helper's token retired and the entry parked, or, released
-meanwhile, its token offered at once —, the owner's help reaching a hold (`HelpHolds`,
-`HelpHandBack`), and the release offering the hold's token to a parked entry or remembering it
-for the hand-back. Two seeded defects, each breaking (W): `ReleaseWithoutHoldToken` (the release
-re-offers an ordinary token, which never claims `Held`: the brief's "a release that claims
-without the hold's token") and `ReleaseLostBeforeHandBack` (a release between the listing and the
-hand-back lost). The properties hold: the bounded configuration 2 066 898 states, the full bound
-7 007 343 (fewer than L1.1's, the requeued token gone), 65 of 74 kinds of step reached — every
-kind but the nine defects' own —, all eleven seeded defects found. L1.1's three facts stand: (T)
+**The model** (`level0_model.rs`, K.3), extended before the code: the hold in three steps —
+listed with its entry, the shell still out and its chunks closed (`Helper::Holding`); the
+hand-back, `Running → Held`, the helper's token retired; then the second look
+(`Helper::Looking`), which drops an attempt whose drop request is there, and the entry parked,
+or, released meanwhile, its token offered at once —, the owner's help reaching a hold
+(`HelpHolds`, `HelpHandBack`), the owner's abandonment and its look again dropping a `Held` slot,
+and the release offering the hold's token to a parked entry or remembering it for the hand-back.
+A new property, **(O)** no held attempt outlives its owner: once the owner has ended, no slot is
+`Held` but one whose runner has still to take its second look (a step no collection comes
+between), since a held shell lies in its slot, which only the owner's process traces (D.7). Four
+seeded defects: `ReleaseWithoutHoldToken` (the release re-offers an ordinary token, which never
+claims `Held`: the brief's "a release that claims without the hold's token") and
+`ReleaseLostBeforeHandBack` (a release between the listing and the hand-back lost), each breaking
+(W); `AbandonLeavesHeld` (the first reading, departure 3) and `NoHoldLook` (the hand-back without
+its second look), each breaking (O). The properties hold: the bounded configuration 2 290 479
+states, the full bound 9 806 599, 69 of 80 kinds of step reached in each — every kind but the
+eleven defects' own —, all thirteen seeded defects found. L1.1's three facts stand: (T)
 admits an abandoned attempt left `Dropped` by an owner that ended, an older generation's helper may
 wake a newer owner harmlessly, and (H) holds by the claim's compare-and-swap; the one token makes
 the second token of L1.1's reading unnecessary.
@@ -3988,11 +3999,18 @@ the second token of L1.1's reading unnecessary.
    runner's token moved to the hold list: one code path for a helper's hold and the owner's help's,
    which has no token. The entry is made under the checkpoint lock, so a release always finds it.
 2. *The holder is the owner's pid, the re-arrival the runner's say* (above).
-3. *The owner's abandonment leaves a held attempt to its hold's token* (L1.1's model): the drop
-   request stored first, the token honours it once the release lets it run — the next safepoint
-   for a hold at `#level0Started`, the first look for one at `#level0Completed`. A hold never
-   released is released by the script's uninstall, which wakes every held entry, so a held
-   attempt's chunks are always decided.
+3. *A held attempt never outlives its owner* (C.8, D.7): the owner's abandonment drops a `Held`
+   slot at once — its shell is back in the slot, no runner has it —, and the runner's hand-back
+   takes a second look at the drop request, so that an attempt abandoned while it ran is dropped
+   once handed back; the hold's entry, released later, finds its token stale and retires. The
+   first reading left a held attempt to its hold's token (L1.1's model: the drop request stored,
+   the token honouring it once the release let it run), and `MANYTALK_GC_STRESS=7` found it
+   wanting: in F-34.3-192's leg (a) the borrower ends while its attempt is held until the
+   scope's outcome, the held shell lies in a slot only its owner's process traced, and the
+   hold's token, once released, read the owner's `Process` object through a stale oop (an
+   invalid header). The model's property (O) and its defects `AbandonLeavesHeld` and
+   `NoHoldLook` record the finding. A hold never released is released by the script's
+   uninstall, which wakes every held entry.
 4. *The cancellation's arrivals never hold*: C.8's `#level0Dropped` and `#level0Rewound` come
    during the delivery, which cannot park; they are `Scheduler::pass`es (recorded and released, no
    seeded draw). The continuation's other arrivals hold as above.

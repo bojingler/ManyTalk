@@ -1307,7 +1307,8 @@ impl Interpreter {
     /// - under the reference executor, which reads no clock (F.4) and whose one worker overlaps
     ///   nothing, an attempt the owner helped or waited for — L1.1's rule, unchanged;
     /// - under the parallel executor, an attempt whose duration from its issue to its completion
-    ///   is under [`LEVEL0_FLOOR_NS`] (H.2's floor: it cannot repay a wake), whatever its owner did;
+    ///   is under [`LEVEL0_FLOOR_NS`] (H.2's floor: it cannot repay a wake), whatever its owner
+    ///   did;
     /// - otherwise an attempt the owner neither helped nor waited for is overlap;
     /// - and one it helped or waited for is overlap when that wait was **shared** — a later
     ///   attempt of the owner was in flight on another worker when it began to wait, or done
@@ -1420,14 +1421,18 @@ impl Interpreter {
     }
 
     /// The owner's look at an abandoned `slot` (C.8: "freed after the last hand-back"): dropped
-    /// by its helper — freed; done, preempted or issued after all — dropped now, its chunks
-    /// discarded, freed; still running or held — left for a later look.
+    /// by its helper — freed; done, preempted, issued or held after all — dropped now, its chunks
+    /// discarded, freed (a held one handed back since the abandonment, its runner's second look
+    /// not yet taken; slice WS-L1.2); still running — left for a later look.
     fn level0_settle_abandoned(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
         match table.state(slot) {
             Level0State::Dropped => {
                 table.free(slot);
             }
-            Level0State::Done | Level0State::Preempted | Level0State::Issued => {
+            Level0State::Done
+            | Level0State::Preempted
+            | Level0State::Issued
+            | Level0State::Held => {
                 let attempt = table.with_issue(slot, |issue| issue.attempt);
                 if table.abandon(slot, DropCause::Cancelled) {
                     table.empty_shell(slot);
@@ -2270,7 +2275,8 @@ mod tests {
 
     #[test]
     fn a_records_suppression_is_what_its_entrys_byte_shows() {
-        // H.2's back-off on the record (slice WS-L1.2): none, a countdown, or until the epoch moves.
+        // H.2's back-off on the record (slice WS-L1.2): none, a countdown, or until the epoch
+        // moves.
         let mut record = PredictorRecord::default();
         assert_eq!(record.suppression(), None);
         record.back_off();

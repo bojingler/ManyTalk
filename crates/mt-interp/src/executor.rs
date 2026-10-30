@@ -1041,9 +1041,17 @@ impl<'vm> Executor<'vm> {
 
     /// A hold at a helper checkpoint (ADR-022 F.4, H10 step 3; slice WS-L1.2), its arrival
     /// having listed the hold's `entry`: the shell back `Running → Held` — its label detached,
-    /// its phase recording the checkpoint —, then the entry parked in the hold list
-    /// (`Scheduler::park_level0_hold`; a release that came meanwhile queues it at once). The
-    /// runner's own token, if any, is spent.
+    /// its phase recording the checkpoint —, then the **second look** at the drop request, and
+    /// the entry parked in the hold list (`Scheduler::park_level0_hold`; a release that came
+    /// meanwhile queues it at once). The runner's own token, if any, is spent.
+    ///
+    /// The second look is C.8's Dekker pair, as the publication's: an owner that abandoned the
+    /// attempt while it ran stored its drop request before its compare-and-swap, which found the
+    /// slot `Running`; after the hand-back this look finds the request and drops the attempt —
+    /// `Held → Dropped`, whoever wins discards, the owner's look at an abandoned slot or its
+    /// abandonment the other party. So no held attempt outlives its owner: a held shell lies in
+    /// its slot, which only the owner's process traces (D.7), and an owner that ended traces
+    /// nothing. The entry is parked either way; released, it finds its token stale and retires.
     fn level0_hold(
         &mut self,
         table: &Arc<Level0Table>,
@@ -1052,7 +1060,16 @@ impl<'vm> Executor<'vm> {
         entry: Pid,
         ran: u64,
     ) -> (Level0End, u64) {
+        let id = shell.attempt.as_ref().map(|attempt| attempt.id);
         table.hand_back(reference, shell, Level0State::Held);
+        if let Some(cause) = table.drop_requested(reference.slot)
+            && table.abandon(reference.slot, cause)
+        {
+            table.empty_shell(reference.slot);
+            if let Some(id) = id {
+                let _ = self.heap.discard_attempt(id);
+            }
+        }
         let _ = self.sched.park_level0_hold(entry);
         (Level0End::Held, ran)
     }

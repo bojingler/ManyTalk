@@ -150,10 +150,13 @@ from 0.1.0 on.
   `{ … kind. class. selector. slot }` with `#level0`; and a script's hold at a Level 0
   checkpoint holds — `#level0Started` and `#level0Completed` hold the helper's attempt, whose
   entry the hold list keeps and the release re-offers, model-checked first in `level0_model.rs`
-  with two new seeded defects —, so every test of `Conformance-LevelZero` runs under the flag but
-  the three that wait for slice WS-D8.2. A Level 0 wait delivers a cancellation requested while
-  its process was queued instead of parking (the reference soak found an owner waiting for ever
-  on an attempt held until its own cancellation's outcome). With the flag off nothing changes.
+  with four new seeded defects —, so every test of `Conformance-LevelZero` runs under the flag but
+  the three that wait for slice WS-D8.2. A held attempt never outlives its owner: an owner's
+  abandonment drops it at once, and a hand-back looks at the drop request again (GC stress found a
+  held shell read after its owner had ended, the model's new property (O) records it). A Level 0
+  wait delivers a cancellation requested while its process was queued instead of parking (the
+  reference soak found an owner waiting for ever on an attempt held until its own cancellation's
+  outcome). With the flag off nothing changes.
 
 ### Changed
 

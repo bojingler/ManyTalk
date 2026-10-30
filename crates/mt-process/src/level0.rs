@@ -612,12 +612,14 @@ impl Level0Table {
     }
 
     /// The owner drops an attempt no worker runs (C.7's rewind of the later slots, C.8's
-    /// cancellation): `Issued`, `Preempted` or `Done` → `Dropped` with `cause`, the shell still in
-    /// the slot; a token still queued fails its claim. `false` when the slot is in another state
-    /// — `Running` or `Held`, where the helper honours the drop request, which the owner stores
-    /// **before** this call ([`request_drop`](Self::request_drop); C.8's order, the Dekker pair
-    /// of the helper's `Running → Done` and its second look), and the generation protects the
-    /// shell until its hand-back.
+    /// cancellation): `Issued`, `Preempted`, `Done` or `Held` → `Dropped` with `cause`, the shell
+    /// still in the slot; a token still queued fails its claim — a held attempt's one token, its
+    /// hold's (F.4), included. `false` when the slot is in another state — `Running`, where the
+    /// helper honours the drop request, which the owner stores **before** this call
+    /// ([`request_drop`](Self::request_drop); C.8's order, the Dekker pair of the helper's
+    /// `Running → Done` or `Running → Held` and its second look), and the generation protects
+    /// the shell until its hand-back. `Held` since slice WS-L1.2: a held shell lies in its slot,
+    /// which only the owner's process traces, so a held attempt may not outlive its owner.
     pub fn abandon(&self, slot: u8, cause: DropCause) -> bool {
         debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         let s = self.slot(slot);
@@ -625,6 +627,7 @@ impl Level0Table {
             Level0State::Issued,
             Level0State::Preempted,
             Level0State::Done,
+            Level0State::Held,
         ] {
             if s.transition_current(from, Level0State::Dropped) {
                 s.cause.store(cause as u8, Ordering::SeqCst);
