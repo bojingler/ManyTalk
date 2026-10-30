@@ -3976,12 +3976,13 @@ open batches' unused ones, where main holds every one.
 D37 question 10): *An image lineage holds at most 2³² − 3 region tags at once: since M8 every full
 collection returns the retired tags no live object carries, and they are issued again before the
 lineage's high-water mark grows (ADR-022 J row 5). A workload exhausts the budget only by spending
-it between two full collections — parallel callbacks that each allocate spend one tag each, about
-1.3 hours of them on 15 workers without a collection (14 on one), while such a workload collects
-about every half second; compute-only callbacks and futures spend none, the stage-6 soak about
-8 500 tags a seed.* (`sched_costs --only horizon` on the merged tree, Hold A below: 884 956 tags a
-second on 15 workers, 84 531 on one, the soak's 8 475 a pass; the collection interval from the
-sustained probe: two collections in 1 000 000 allocating callbacks, 1.1 s on 15 workers. The bench
+it between two full collections — a parallel callback or a future that allocates spends one tag,
+about 1.3 hours of such callbacks on 15 workers without a collection (14 on one), while such a
+workload collects about every half second; compute-only callbacks and futures spend none, the
+stage-6 soak about 8 500 tags a seed.* (`sched_costs --only horizon` on the merged tree, Hold A
+below: 884 956 tags a second on 15 workers, 84 531 on one, the soak's 8 475 a pass; the collection
+interval from the sustained probe: two collections in 1 000 000 allocating callbacks, 1.1 s on 15
+workers; an allocating future's tag from Hold B's count of `gc_costs`' futures. The bench
 reads the same number on main, 1.3 hours: before the slice it was the lineage's lifetime, now it is
 the longest interval between two collections the budget allows.) The slice brought WS-H2.1's
 documents to the same facts in a commit of its own: the glossary's *tag budget* and *tag budget's
@@ -4036,9 +4037,57 @@ horizon's number does not move — the tags a workload spends a second are the s
 does (above). C.1's loop reads 1.2 and 1.3 % slower in both runs, inside the 2–6 % spread M8.0's
 notes recorded within one build: the slice changes no dispatch or access path, and no collection
 of that doit censuses anything (no retirement batch registers the hooks), so it is the binary's
-placement (E.2) — stated, not removed. **Hold B** — `gc_costs --only heap` and `--only rate`, the
-pauses over live heaps and the collections against allocating callbacks, where the census runs —
-awaits its window.
+placement (E.2) — stated, not removed.
+
+**Hold B**, 2026-10-30 15:19:12 to 15:54:25 (35.2 minutes, in the window after WS-L1.2's first
+hold): `gc_costs --runs 1 --only heap,rate` ten times, the builds alternating run by run (base,
+mine, mine, base, …), both sections in one invocation so that the bench's two settling waits were
+paid once a run; the first quiet reading at 15:20:00 (4.7 %). The machine's idle level stood at the
+line again — the window server and an interactive application busy beside the runs —, so the
+driver (`holdb.py`) ran each invocation once and then repeated the marked ones once while the hold
+allowed: of the nineteen runs, base's first and the repeat of base's fourth read under 5 % before
+and after, every other one 5.1 to 17.1 % in at least one of its readings. Each value below is the
+median of five runs per build — a run's unmarked try where it had one, else its first —, and its
+timings are data, as Hold A's.
+
+| `gc_costs --only heap`: the runtime's pause per collection, ms | 1 worker: base, mine | 4 workers | 15 workers |
+|---|---:|---:|---:|
+| 10 MB graph (22.5 MB live after), 20 collections a run | 7.18, 7.01 | 7.22, 7.13 | 7.34, 7.24 |
+| 100 MB (117.5 MB live), 10 collections | 40.22, 39.40 | 40.64, 39.72 | 39.67, 39.71 |
+| 1 GB (1068 MB live), 5 collections | 353.05, 352.84 | 373.95, 361.94 | 363.54, 364.59 |
+
+| `gc_costs --only rate`, 100 000 bodies each allocating 16 Arrays of 16 slots | base: ms; collections; pauses' share | mine |
+|---|---:|---:|
+| allocating callbacks (`parallelCollect:`), 1 worker | 1483; 7; 1.8 % | 1480; 7; 1.8 % |
+| … 2 workers | 771; 7; 3.6 % | 774; 7; 3.5 % |
+| … 4 workers | 410; 7; 6.8 % | 411; 7; 6.8 % |
+| … 8 workers | 235; 6; 10.5 % | 235; 6; 10.4 % |
+| … 15 workers | 158; 4; 10.9 % | 158; 4; 10.8 % |
+| allocating futures (batches of 10 000), 1 worker | 1734; 9; 1.9 % | 1731; 9; 2.0 % |
+| … 2 workers | 936; 9; 3.6 % | 931; 9; 3.6 % |
+| … 4 workers | 551; 15; 10.0 % | 550; 15; 10.1 % |
+| … 8 workers | 469; 8; 6.5 % | 470; 9; 7.4 % |
+| … 15 workers | 508; 9; 6.5 % | 513; 9; 6.8 % |
+
+What they say. The heap section's doit retires nothing, so none of its collections takes a census:
+its rows show what every collection pays for a copy that notes tags over an empty range, and that is
+nothing measurable — mine reads at most 0.3 % slower (100 MB and 1 GB on 15 workers) and up to 3.2 %
+faster elsewhere, 0.31 to 0.35 ms of pause per MB live on both builds. The rate section's operations
+do take censuses: untimed probes of the same operations on mine after the hold
+(`RuntimeDiagnostics tagBudget` and `collections` around one operation) count 4 collections and
+90 305 of the 100 000 tags issued returned during the callbacks' operation on 15 workers (7 and
+97 025 on one worker), and 8 and 90 909 during the futures' — 11 000 to 23 000 tags a census on
+average —, where base returns none. The elapsed times stay within 1 %. The pause per collection (the
+share times the elapsed time over the collections) stays within 0.1 ms for the callbacks on every
+worker count (3.8 to 4.3 ms on both builds) and for the futures on 2, 4 and 8 workers — the 8
+workers' 6.5 against 7.4 % is the count of collections, 8 against 9, which varies run by run on both
+builds —; for the futures on 1 and 15 workers it reads about 0.2 ms higher on mine (3.66 against
+3.85 and 3.67 against 3.88 ms; on 15 workers base's runs of nine collections 3.71 to 3.75, mine's
+3.86 to 3.92), about 5 %, the share's rounding to a tenth of a per cent included. The likely cause,
+not measured apart, is what a census does when it frees tags: the reissue over the awaiting runs and
+the flush of every process the scheduler holds, the batch's 10 000 futures among them, where a
+`parallelCollect:` materialises its invocations lazily. A lever if it ever matters (none of this
+slice's): flush only the processes whose caches can name a freed tag.
 
 **Departures**, each decided conservatively:
 
@@ -4074,6 +4123,10 @@ awaits its window.
     have spent the window on the horizon's two runs of 8 to 13 minutes; it was replaced under the
     same lock by one that repeats a timed comparison once while the window allows and the horizon
     not at all. Every run stayed marked; its timings are data.
+13. **Hold B's procedure**: `heap` and `rate` in one invocation — ten invocations, not twenty —,
+    so that the bench's settling waits (up to 60 s twice an invocation) fit the window; the marked
+    runs repeated once after the first pass, not at once, so that every build's five runs came
+    first; the censuses' counts from untimed probes after the hold.
 
 **Verification.** On the slice's tree before the merge: `cargo test --workspace` green (82 test
 runs, the crates' doc-tests among them); the SUnit suite 1663 tests, 1576 passing and 87 skipped
