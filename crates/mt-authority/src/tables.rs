@@ -1763,6 +1763,50 @@ impl AuthorityTables {
         (!self.awaiting.is_empty() || self.has_spent_batches()).then_some(self.next_tag)
     }
 
+    /// The weak policy's treatment of the weak objects tagged `tag` at a collection (ADR-023 B.2,
+    /// C.2, C.3; slice WS-W2.1), asked by its leader with the world stopped (the hooks'
+    /// `weak_policy`, `mt_authority::TagReissue`): the reserved tags as the heap gives them
+    /// ([`mt_heap::reserved_treatment`]: tag 0, the runtime's tables, allocation-weak; tag 1 and
+    /// region 0's strong); a shared region's subdivision strong, since its readers validate
+    /// against orecs that a clear would not bump (C.2); a process's or an actor's region strong
+    /// while a live grant or a structured operation's default allocation lease names it — a
+    /// borrow, an allocation lease's fresh storage, a transaction-local grant
+    /// ([`region_has_grants`](Self::region_has_grants), A12.2's index; C.3 b) — or while its
+    /// domain is one `inside_attempt` answers for, an owner inside a transaction attempt at the
+    /// stop (C.3 a), and application-weak otherwise; an escrowed or discarded region's, and a
+    /// tag no live record carries — retired, free or never issued —, application-weak: no
+    /// execution reads them until a claim, which takes the slots as they are (Companion §1.2,
+    /// §4.20.1). Reads the tables only; computed afresh at every collection, so no access path
+    /// changes.
+    pub fn weak_treatment(
+        &self,
+        tag: Tag,
+        inside_attempt: &mut dyn FnMut(Domain) -> bool,
+    ) -> mt_heap::WeakTreatment {
+        use mt_heap::WeakTreatment::{Application, Strong};
+        if let Some(treatment) = mt_heap::reserved_treatment(tag.0) {
+            return treatment;
+        }
+        let Some(region) = self.subdivision(tag).map(|sub| sub.region) else {
+            return Application;
+        };
+        let Some(entry) = self.regions.get(&region.0) else {
+            return Application;
+        };
+        match entry.region.domain {
+            // `Runtime` names no region the tables create; strong is the safe reading.
+            Domain::Shared | Domain::Runtime => Strong,
+            Domain::Escrow | Domain::Discarded => Application,
+            domain @ (Domain::Process(_) | Domain::Actor(_)) => {
+                if self.region_has_grants(region) || inside_attempt(domain) {
+                    Strong
+                } else {
+                    Application
+                }
+            }
+        }
+    }
+
     /// The reissue of retired tags (ADR-022 J rows 5 and 6; slice WS-A12.3), with the world stopped
     /// after a full collection's census: `absent(word)` answers, as the bit mask of the tags
     /// `64 * word ..= 64 * word + 63`, which of them the census proved that no live object carries
@@ -3875,6 +3919,74 @@ mod reissue_tests {
             t.tag_budget().reserved,
             3 + 4,
             "the open batches' unused tags, the third's and the fifth's"
+        );
+    }
+
+    #[test]
+    fn the_weak_policy_follows_the_tables() {
+        // ADR-023 B.2, C.2, C.3 (slice WS-W2.1): the reserved tags as the heap gives them; a
+        // shared region strong; a process's or an actor's region application-weak unless its
+        // domain is inside an attempt or a lend names it; a subregion follows its region; a
+        // retired, a discarded and a never-issued tag application-weak.
+        use mt_heap::WeakTreatment::{Allocation, Application, Strong};
+        let mut t = AuthorityTables::new();
+        let mut none = |_: Domain| false;
+        let mut every = |_: Domain| true;
+        assert_eq!(t.weak_treatment(Tag::RUNTIME, &mut every), Allocation);
+        assert_eq!(t.weak_treatment(Tag::VALUE, &mut none), Strong);
+        assert_eq!(t.weak_treatment(Tag(IMAGE_SHARED_TAG), &mut none), Strong);
+        let process = t.create_region(Domain::Process(3));
+        let other = t.create_region(Domain::Process(4));
+        let turn = t.create_region(Domain::Actor(ActorId::new(1, 0)));
+        let shared = t.try_create_shared_region(Principal::process(3)).unwrap();
+        let (pt, ot, at, st) = (
+            t.root_tag(process),
+            t.root_tag(other),
+            t.root_tag(turn),
+            t.root_tag(shared),
+        );
+        for tag in [pt, ot, at] {
+            assert_eq!(t.weak_treatment(tag, &mut none), Application, "{tag:?}");
+        }
+        assert_eq!(t.weak_treatment(st, &mut none), Strong, "C.2");
+        let mut inside = |domain: Domain| {
+            domain == Domain::Process(3) || domain == Domain::Actor(ActorId::new(1, 0))
+        };
+        assert_eq!(
+            t.weak_treatment(pt, &mut inside),
+            Strong,
+            "C.3 a: a process inside an attempt"
+        );
+        assert_eq!(
+            t.weak_treatment(at, &mut inside),
+            Strong,
+            "C.3 a: a turn's actor"
+        );
+        assert_eq!(
+            t.weak_treatment(ot, &mut inside),
+            Application,
+            "another process"
+        );
+        // C.3 b: a structured child's default allocation lease names its destination — fresh
+        // storage lent while the lease lives.
+        assert!(t.add_default_leases(other, 1));
+        assert_eq!(t.weak_treatment(ot, &mut none), Strong);
+        t.end_default_lease_of(other);
+        assert_eq!(t.weak_treatment(ot, &mut none), Application);
+        // A registered subregion's tag is its region's.
+        let (sub, _) = t
+            .register_subregion(Principal::process(3), SubdivisionId(pt.0))
+            .expect("the owner registers a subregion");
+        let sub_tag = sub.tag();
+        assert_ne!(sub_tag, pt);
+        assert_eq!(t.weak_treatment(sub_tag, &mut none), Application);
+        assert_eq!(t.weak_treatment(sub_tag, &mut inside), Strong);
+        // Retired and never issued: nobody reads them.
+        assert!(t.retire_region(other));
+        assert_eq!(t.weak_treatment(ot, &mut every), Application);
+        assert_eq!(
+            t.weak_treatment(Tag(t.next_tag() + 7), &mut every),
+            Application
         );
     }
 }

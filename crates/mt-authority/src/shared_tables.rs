@@ -655,8 +655,11 @@ impl SharedTables {
 
 /// The authority tables' part in every full collection (ADR-022 J row 5; slice WS-A12.3): the
 /// heap's [`mt_heap::CollectionHooks`], registered once per session
-/// (`mt_heap::SharedHeap::set_collection_hooks`; `mt_interp`'s retirement registers it before its
-/// first retirement batch). Both calls run inside the collection's round, the world stopped:
+/// (`mt_heap::SharedHeap::set_collection_hooks`; `mt_interp`'s `install_tag_census`, which the
+/// session calls before anything runs since slice WS-W2.1, and the retirement before its first
+/// batch otherwise). Since slice WS-W2.1 it also answers each collection's weak policy (ADR-023
+/// B.2, C.2, C.3): [`SessionWeakPolicy`], the tables' [`AuthorityTables::weak_treatment`] of each
+/// weak object's tag. The census's calls run inside the collection's round, the world stopped:
 /// [`census_limit`](mt_heap::CollectionHooks::census_limit) asks for a census of the issued range
 /// while a retired tag awaits a proof; [`census_taken`](mt_heap::CollectionHooks::census_taken)
 /// frees every awaiting tag the census proves absent ([`AuthorityTables::reissue_absent`]) and,
@@ -700,6 +703,100 @@ impl mt_heap::CollectionHooks for TagReissue {
             self.tables.advance_shared_epoch();
             self.flush.quiesce(&[]);
         }
+    }
+
+    fn weak_policy<'a>(
+        &'a self,
+        inside_attempts: &'a [mt_heap::AttemptOwner],
+    ) -> Box<dyn mt_heap::WeakPolicy + 'a> {
+        Box::new(SessionWeakPolicy::new(&self.tables, inside_attempts))
+    }
+}
+
+/// The session's weak policy for one collection (ADR-023 B.2, C.2, C.3; slice WS-W2.1), what
+/// [`TagReissue`]'s `weak_policy` answers: [`AuthorityTables::weak_treatment`] of each tag, with
+/// the domains of the owners the traced processes reported inside transaction attempts — a
+/// process's own regions' and its turn's actor's —, computed once per collection. The tables'
+/// read lock is taken at the first tag that needs them (every tag but the reserved ones) and held
+/// until the copy drops the policy, before the census's hooks run: the world is stopped and the
+/// roots' tracing, which takes the write lock, is over, so no writer waits on it. The owners are
+/// looked through as reported while they are few, and through a set built at the first lookup
+/// when they are many — a transaction-compatible operation's members are each inside an attempt.
+pub struct SessionWeakPolicy<'a> {
+    tables: &'a SharedTables,
+    read: Option<RwLockReadGuard<'a, AuthorityTables>>,
+    owners: &'a [mt_heap::AttemptOwner],
+    /// The owners' domains, built at the first lookup when there are more than
+    /// [`SessionWeakPolicy::SCANNED`] owners.
+    domains: Option<std::collections::HashSet<Domain>>,
+}
+
+impl<'a> SessionWeakPolicy<'a> {
+    /// The owners looked through one by one; a set beyond.
+    const SCANNED: usize = 16;
+
+    /// The policy over `tables` for the owners `inside_attempts`.
+    pub fn new(
+        tables: &'a SharedTables,
+        inside_attempts: &'a [mt_heap::AttemptOwner],
+    ) -> SessionWeakPolicy<'a> {
+        SessionWeakPolicy {
+            tables,
+            read: None,
+            owners: inside_attempts,
+            domains: None,
+        }
+    }
+
+    /// Whether `domain` is an owner's inside an attempt: a process's own domain or its turn's
+    /// actor's.
+    fn is_inside(
+        owners: &[mt_heap::AttemptOwner],
+        domains: &mut Option<std::collections::HashSet<Domain>>,
+        domain: Domain,
+    ) -> bool {
+        if owners.len() <= Self::SCANNED {
+            return owners.iter().any(|owner| {
+                domain == Domain::Process(owner.pid)
+                    || owner
+                        .actor
+                        .is_some_and(|actor| domain == Domain::Actor(actor))
+            });
+        }
+        domains
+            .get_or_insert_with(|| {
+                owners
+                    .iter()
+                    .flat_map(|owner| {
+                        std::iter::once(Domain::Process(owner.pid))
+                            .chain(owner.actor.map(Domain::Actor))
+                    })
+                    .collect()
+            })
+            .contains(&domain)
+    }
+}
+
+impl std::fmt::Debug for SessionWeakPolicy<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionWeakPolicy")
+            .field("owners", &self.owners)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> mt_heap::WeakPolicy for SessionWeakPolicy<'a> {
+    fn treatment(&mut self, tag: u32) -> mt_heap::WeakTreatment {
+        if let Some(treatment) = mt_heap::reserved_treatment(tag) {
+            return treatment;
+        }
+        let shared: &'a SharedTables = self.tables;
+        let owners = self.owners;
+        let domains = &mut self.domains;
+        let tables = self.read.get_or_insert_with(|| shared.read());
+        tables.weak_treatment(Tag(tag), &mut |domain| {
+            Self::is_inside(owners, domains, domain)
+        })
     }
 }
 
@@ -974,5 +1071,140 @@ mod tests {
         heap.collect(&mut [&mut roots]);
         assert_eq!(heap.stats().censuses, 3);
         assert_eq!(flushes.0.load(Ordering::Acquire), 2);
+    }
+
+    /// A process's roots that report it inside a transaction attempt while a collection traces
+    /// them, as `mt_process::Process` does (ADR-023 C.3 a).
+    struct InsideAttempt {
+        pid: u64,
+        roots: mt_heap::RootSet,
+    }
+
+    impl mt_heap::Roots for InsideAttempt {
+        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+            mt_heap::note_inside_attempt(mt_heap::AttemptOwner {
+                pid: self.pid,
+                actor: None,
+            });
+            self.roots.trace(visitor);
+        }
+    }
+
+    #[test]
+    fn the_session_weak_policy_reads_the_tables_and_the_owners_inside_attempts() {
+        // ADR-023 B.2, C.2, C.3 (slice WS-W2.1) through a real heap: `TagReissue`'s weak policy
+        // holds a shared region's weak object strongly, a process's private one application-weak
+        // — its unreached referent cleared — unless the traced roots report the process inside an
+        // attempt, and a lent region's (a default allocation lease's destination) strongly while
+        // the lease lives.
+        use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet};
+        let tables = Arc::new(SharedTables::new());
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: mt_core::Format::Pointers,
+                branch: mt_core::Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let hooks = TagReissue::new(Arc::clone(&tables), Arc::new(Flushes::default()) as _);
+        assert!(heap.set_collection_hooks(Arc::new(hooks)));
+        let private = tables.create_region(Domain::Process(5));
+        let lent = tables.create_region(Domain::Process(6));
+        let shared = tables
+            .write()
+            .try_create_shared_region(Principal::process(5))
+            .unwrap();
+        let tags = [
+            tables.root_tag(private),
+            tables.root_tag(lent),
+            tables.root_tag(shared),
+        ];
+        // roots: one weak object per tag, each holding one referent nothing else reaches.
+        let mut roots = RootSet::new();
+        for tag in tags {
+            let weak = heap
+                .alloc(
+                    heap.worker(),
+                    &mut roots,
+                    AllocRequest::new(class, mt_core::Format::Weak, 1).with_tag(tag),
+                )
+                .unwrap();
+            roots.push(weak);
+            let referent = heap
+                .alloc(heap.worker(), &mut roots, AllocRequest::pointers(class, 0))
+                .unwrap();
+            let weak = *roots.last().unwrap();
+            heap.set_slot(weak, 0, referent);
+        }
+        let referents = |heap: &Heap, roots: &RootSet| -> Vec<bool> {
+            roots
+                .iter()
+                .map(|&w| heap.slot(w, 0) != heap.nil())
+                .collect()
+        };
+        // Process 5 inside an attempt and process 6's region lent: all three strong.
+        assert!(tables.read().add_default_leases(lent, 1));
+        let mut inside = InsideAttempt {
+            pid: 5,
+            roots: RootSet::new(),
+        };
+        heap.collect(&mut [&mut roots, &mut inside]);
+        assert_eq!(referents(&heap, &roots), [true, true, true]);
+        assert_eq!(heap.stats().weak_held_strongly, 3);
+        // The attempt over: process 5's region is private again; the lease still lends 6's.
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(referents(&heap, &roots), [false, true, true]);
+        // The lease returned: only the shared region holds strongly.
+        tables.read().end_default_lease_of(lent);
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(referents(&heap, &roots), [false, false, true]);
+        assert_eq!(heap.stats().weak_refs_cleared, 2);
+        // Many owners inside attempts — a transaction-compatible operation's members — are
+        // looked up through a set: process 6's region is strong for the policy that names it,
+        // through its pid or through its turn's actor.
+        use mt_heap::WeakPolicy;
+        let turn = tables.create_region(Domain::Actor(ActorId::new(2, 0)));
+        let owners: Vec<mt_heap::AttemptOwner> = (100..140)
+            .map(|pid| mt_heap::AttemptOwner { pid, actor: None })
+            .chain([mt_heap::AttemptOwner {
+                pid: 6,
+                actor: Some(ActorId::new(2, 0)),
+            }])
+            .collect();
+        let mut policy = SessionWeakPolicy::new(&tables, &owners);
+        assert!(format!("{policy:?}").contains("Actor"));
+        assert_eq!(
+            policy.treatment(tables.root_tag(lent).0),
+            mt_heap::WeakTreatment::Strong
+        );
+        assert_eq!(
+            policy.treatment(tables.root_tag(turn).0),
+            mt_heap::WeakTreatment::Strong
+        );
+        assert_eq!(
+            policy.treatment(tables.root_tag(private).0),
+            mt_heap::WeakTreatment::Application
+        );
+        assert_eq!(policy.treatment(0), mt_heap::WeakTreatment::Allocation);
+        drop(policy);
+        let few = [mt_heap::AttemptOwner {
+            pid: 5,
+            actor: None,
+        }];
+        let mut policy = SessionWeakPolicy::new(&tables, &few);
+        assert_eq!(
+            policy.treatment(tables.root_tag(private).0),
+            mt_heap::WeakTreatment::Strong
+        );
     }
 }
