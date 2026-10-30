@@ -15,7 +15,7 @@ use mt_authority::Plain;
 use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
-use crate::transactions::{InAttempt, Mode};
+use crate::transactions::{InAttempt, Level0, Mode, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// What a method's `PRIMITIVE` header resolved to.
@@ -45,12 +45,22 @@ const CACHE_SIZE: usize = 1024;
 /// The global method cache: direct-mapped by `(ClassIndex, selector oop)`, every entry stamped
 /// with the code-modification epoch it was filled under (ADR-006 hook 8, §28.3). Emptied on
 /// every collection because selectors and methods are oops.
+///
+/// **Restricted Level 0's summary byte** (ADR-022 B.1, C.1; slice WS-L1.1): B.1's parallel
+/// `[u8; 1024]` beside the entries rather than a field of `CacheEntry`, whose 32 bytes stay as
+/// they are — allocated at the worker's first `Level0` consideration, empty otherwise, reset to
+/// `SUMMARY_UNKNOWN` when its entry is filled and emptied with the cache, so that
+/// a flag-off session's fill pays one test of an empty vector on the miss path and nothing else.
+/// The `Level0` mode reads the byte after its lookup: the common send — a method that may never
+/// speculate — costs one bit test (D.6, G.1's `idle` row).
 pub struct MethodCache {
     entries: Vec<Option<CacheEntry>>,
     /// Hits and misses since creation (diagnostics).
     pub hits: u64,
     /// Misses since creation.
     pub misses: u64,
+    /// The summary byte of each entry for the `Level0` mode (empty until the first one).
+    level0: Vec<u8>,
 }
 
 impl Default for MethodCache {
@@ -66,6 +76,7 @@ impl MethodCache {
             entries: vec![None; CACHE_SIZE],
             hits: 0,
             misses: 0,
+            level0: Vec::new(),
         }
     }
 
@@ -89,18 +100,41 @@ impl MethodCache {
 
     fn put(&mut self, class: u32, selector: Oop, method: Oop, resolved: Resolved, epoch: u64) {
         self.misses += 1;
-        self.entries[Self::index(class, selector)] = Some(CacheEntry {
+        let index = Self::index(class, selector);
+        self.entries[index] = Some(CacheEntry {
             class,
             selector,
             method,
             resolved,
             epoch,
         });
+        if !self.level0.is_empty() {
+            self.level0[index] = crate::level0::SUMMARY_UNKNOWN;
+        }
     }
 
     /// Empties the cache.
     pub fn clear(&mut self) {
         self.entries.iter_mut().for_each(|e| *e = None);
+        self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
+    }
+
+    /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel array
+    /// allocated at the first call.
+    #[inline]
+    pub(crate) fn level0_byte(&mut self, index: usize) -> u8 {
+        if self.level0.is_empty() {
+            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SIZE];
+        }
+        self.level0[index]
+    }
+
+    /// Records the summary byte of entry `index`.
+    #[inline]
+    pub(crate) fn set_level0_byte(&mut self, index: usize, byte: u8) {
+        if let Some(b) = self.level0.get_mut(index) {
+            *b = byte;
+        }
     }
 }
 
@@ -189,6 +223,29 @@ impl Interpreter {
         Ok(None)
     }
 
+    /// [`lookup_cached`](Self::lookup_cached) for the `Level0` mode (ADR-022 B.1, C.1): also the
+    /// class index of `class` and the entry's index in the method cache, where the summary byte
+    /// lives.
+    pub(crate) fn lookup_cached_at(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<Option<(Oop, Resolved, u32, usize)>, VmError> {
+        let key = self.class_index_of_class(heap, class)?.get();
+        let index = MethodCache::index(key, selector);
+        let epoch = self.code_epoch();
+        if let Some((method, resolved)) = self.cache.get(key, selector, epoch) {
+            return Ok(Some((method, resolved, key, index)));
+        }
+        let Some(method) = self.lookup_method(heap, class, selector)? else {
+            return Ok(None);
+        };
+        let resolved = self.resolve_primitive(heap, method)?;
+        self.cache.put(key, selector, method, resolved, epoch);
+        Ok(Some((method, resolved, key, index)))
+    }
+
     /// Cached lookup: the method and its resolved primitive.
     pub(crate) fn lookup_cached(
         &mut self,
@@ -241,8 +298,15 @@ impl Interpreter {
         arity: usize,
         lookup_class: Option<Oop>,
     ) -> Step {
-        if process.txn.is_some() {
+        // ADR-022 C.4 (slice WS-L1.1): `run_for`'s order. A shell's re-dispatched send — a
+        // signal's `signal`, `perform:` — runs under the guards, and a continuation's under the
+        // `Level0` gate, so that no primitive is reached past them.
+        if process.kind.is_shell() {
+            self.send_in::<Speculative>(heap, process, selector, arity, lookup_class)
+        } else if process.txn.is_some() {
             self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
+        } else if self.world.level0() {
+            self.send_in::<Level0>(heap, process, selector, arity, lookup_class)
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
         }
@@ -264,6 +328,7 @@ impl Interpreter {
     ///   receiver and arguments dropped and untouched, whatever it would have done — an
     ///   already-terminal producer, an empty collection, a closed actor (F-34.3-111) —, so that
     ///   refusal never depends on state; a `Staged` one names the staging.
+    #[inline]
     pub(crate) fn send_in<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -272,7 +337,36 @@ impl Interpreter {
         arity: usize,
         lookup_class: Option<Oop>,
     ) -> Step {
+        self.send_at::<M>(heap, process, selector, arity, lookup_class, None)
+    }
+
+    /// [`send_in`](Self::send_in) of a `Send` or `SuperSend` instruction at `site` (ADR-022
+    /// C.1; slice WS-L1.1): in the `Level0` mode a send resolved to a compiled method without a
+    /// primitive is considered for a speculative attempt there (`Interpreter::level0_consider`);
+    /// every other mode, and a send a native frame or a primitive makes (`site` `None`), runs
+    /// it as `send_in` does. Since slice WS-L1.1 the two Level 0 modes' gates live here too:
+    ///
+    /// - **`Speculative`** (B.2, C.4): a moved code epoch drops the attempt (`Epoch`) instead of
+    ///   retrying it; a primitive runs only through its `fun_speculative` when its row is
+    ///   `L0Class::Admitted`, and every other row drops the attempt before it runs (`Guard`, a
+    ///   signal's rows `Exception`); `doesNotUnderstand:` drops it (`Exception`); a primitive's
+    ///   fatal error drops it (`Pressure`).
+    /// - **`Level0`** (E.1): a barrier primitive ([`crate::level0::level0_barrier`]) resolves
+    ///   every live slot first — waiting under a `Resend` frame, or abandoned by a rewind — and
+    ///   then runs as ordinary execution's.
+    pub(crate) fn send_at<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+        site: Option<crate::level0::SendSite>,
+    ) -> Step {
         if M::IN_ATTEMPT && self.code_changed(process) {
+            if M::SPECULATIVE {
+                return self.level0_drop(heap, process, mt_process::DropCause::Epoch);
+            }
             return self.retry_attempt(heap, process, RetryWait::None);
         }
         let base = process.stack.len() - arity;
@@ -284,24 +378,82 @@ impl Interpreter {
                 Err(e) => return Step::Error(e),
             },
         };
-        let found = match self.lookup_cached(heap, class, selector) {
-            Ok(f) => f,
-            Err(e) => return Step::Error(e),
-        };
-        let Some((method, resolved)) = found else {
-            return self.does_not_understand::<M>(heap, process, selector, arity);
+        let (method, resolved) = if M::LEVEL0 {
+            let found = match self.lookup_cached_at(heap, class, selector) {
+                Ok(f) => f,
+                Err(e) => return Step::Error(e),
+            };
+            let Some((method, resolved, key, index)) = found else {
+                return self.does_not_understand::<M>(heap, process, selector, arity);
+            };
+            // ADR-022 C.1 (slice WS-L1.1): the candidacy of a `Send` or `SuperSend` resolved to a
+            // compiled method without a primitive, in the `Level0` mode alone — one bit test of
+            // the entry's summary byte for a method that may never speculate.
+            if let Some(site) = site
+                && resolved == Resolved::Body
+            {
+                let mut byte = self.cache.level0_byte(index);
+                if byte == crate::level0::SUMMARY_UNKNOWN {
+                    byte = self.level0_classify(heap, method, selector, key, index);
+                }
+                if byte & crate::level0::SUMMARY_CANDIDATE != 0
+                    && let Some(step) = self
+                        .level0_consider(heap, process, site, method, selector, key, arity, byte)
+                {
+                    return step;
+                }
+            }
+            (method, resolved)
+        } else {
+            let found = match self.lookup_cached(heap, class, selector) {
+                Ok(f) => f,
+                Err(e) => return Step::Error(e),
+            };
+            let Some((method, resolved)) = found else {
+                return self.does_not_understand::<M>(heap, process, selector, arity);
+            };
+            (method, resolved)
         };
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
                 let entry = self.registry.entry(id);
+                // ADR-022 C.4, B.2 (slice WS-L1.1): inside a speculative attempt a primitive runs
+                // only through its third column, and only when its row is admitted; any other
+                // ends the attempt before it runs.
+                if M::SPECULATIVE && crate::L0Class::of_entry(entry) != crate::L0Class::Admitted {
+                    let cause = crate::level0::level0_guard_cause(entry);
+                    return self.level0_drop(heap, process, cause);
+                }
+                // ADR-022 E.1 (slice WS-L1.1): a barrier of the continuation resolves every live
+                // slot first (one load while none lives).
+                if M::LEVEL0
+                    && process.level0.as_ref().is_some_and(|t| t.live() != 0)
+                    && crate::level0::level0_barrier(entry)
+                {
+                    match self.level0_resolve(heap, process, 0) {
+                        crate::level0::Resolution::Proceed => {}
+                        crate::level0::Resolution::Rewound => return Step::Continue,
+                        crate::level0::Resolution::Wait(slot) => {
+                            return self.level0_park_send(
+                                process,
+                                selector,
+                                arity,
+                                lookup_class,
+                                method,
+                                slot,
+                            );
+                        }
+                    }
+                }
                 // H.1: refused while an attempt runs (its record exists). Without a record — the
                 // rest of the step that ended the attempt, a step whose `Process.txn` a test set
                 // by hand — the send is ordinary execution's: an `Error` there finds no boundary
                 // to cross, and refusing its default action's `unhandledException` would signal
                 // again for ever.
                 if M::IN_ATTEMPT
+                    && !M::SPECULATIVE
                     && matches!(entry.tx, TxClass::Forbidden | TxClass::Staged)
                     && process.attempt.is_some()
                 {
@@ -320,7 +472,9 @@ impl Interpreter {
                     arity,
                 };
                 let frames = process.frames.len();
-                let fun = if M::IN_ATTEMPT {
+                let fun = if M::SPECULATIVE {
+                    entry.fun_speculative.unwrap_or(entry.fun)
+                } else if M::IN_ATTEMPT {
                     entry.fun_in_attempt.unwrap_or(entry.fun)
                 } else {
                     entry.fun
@@ -331,6 +485,16 @@ impl Interpreter {
                     Ok(r) => r,
                     Err(e) => {
                         self.scratch.truncate(mark);
+                        // ADR-022 C.4: inside a speculative attempt a primitive's error (an
+                        // allocation the chunks could not serve, a broken layout) ends the attempt;
+                        // the inline send meets it again at its position.
+                        if M::SPECULATIVE {
+                            return self.level0_drop(
+                                heap,
+                                process,
+                                mt_process::DropCause::Pressure,
+                            );
+                        }
                         // An exhaustion under a lease or a refused fill of fresh storage is an
                         // exception of this process, not a fatal error (ADR-018 C.3, C.6).
                         return self.primitive_error(heap, process, base, frames, e);
@@ -338,6 +502,12 @@ impl Interpreter {
                 };
                 if !matches!(result, PrimResult::Park(_)) {
                     self.scratch.truncate(mark);
+                }
+                // ADR-022 B.2: an attempt never parks (a suspension is a guard before it registers
+                // a waiter); a primitive that would is a guard too.
+                if M::SPECULATIVE && matches!(result, PrimResult::Park(_)) {
+                    self.scratch.truncate(mark);
+                    return self.level0_drop(heap, process, mt_process::DropCause::Guard);
                 }
                 match result {
                     PrimResult::Return(value) => {
@@ -438,6 +608,12 @@ impl Interpreter {
         selector: Oop,
         arity: usize,
     ) -> Step {
+        // ADR-022 B.2 (slice WS-L1.1): `doesNotUnderstand:` inside a speculative attempt is a
+        // signal before any handler search: the attempt is dropped, and the inline send signals it
+        // at its position into the continuation's handlers.
+        if M::SPECULATIVE {
+            return self.level0_drop(heap, process, mt_process::DropCause::Exception);
+        }
         let dnu = match require(self.selectors.does_not_understand, "doesNotUnderstand:") {
             Ok(s) => s,
             Err(e) => return Step::Error(e),

@@ -725,6 +725,21 @@ untouched (a test mode with `GUARDED` true shows it). The admission of the attem
 WS-L1.1's, with the `Speculative` mode's access. No mode is guarded in slice M8.0: the `Level0` and
 `Speculative` modes are skeletons whose access is `Plain`.
 
+*As built in slice WS-L1.1 (2026-10-29; ADR-022 "Implementation notes of slice L1.1"):* the
+`Speculative` mode's access, `mt_interp::transactions::SpeculativeAccess`, is the one guarded mode:
+`GUARDED` true, and `AccessMode::guarded_owns` — a default method answering `false` for every
+unguarded mode — the range test over the shell's `Attempt.chunks`. `dispatch_guarded` admits a
+tag-1 read, then an object whose tag is not `Tag::RUNTIME` and which lies in the attempt's chunks
+(reads and writes in place), and answers `Guard` for everything else; an access checked by tag
+alone has no object to test and is refused. The mode's `read_shared`, `write_shared`, unit hooks
+and `write_owned` answer `Guard`, so a `var` binding or a shared cell read through `read_binding`
+is a guard, while a sealed binding (tag 1) is read plainly. A shell's `AuthorityContext` is
+`AuthorityContext::new(SHELL_PRINCIPAL, home region, home subdivision)` — the owner's home tag for
+its allocations, a principal beyond the pid space owning nothing —, so a primitive whose access
+reaches the slow path in `Plain`'s mode from inside an attempt finds no authority and faults, and
+the fault drops the attempt. The `Plain` loop's numbers with the guarded branch are in ADR-022's
+notes.
+
 ## Amendment (ADR-022 J row 4: the grant tree's range index, 2026-10-29)
 
 ADR-022's hand-over 4 (ADR-021's notes of slice P1.2, which located `parks`' growth with the

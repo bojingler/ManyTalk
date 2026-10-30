@@ -424,6 +424,20 @@ state and generation one word, so that every transition is one compare-and-swap 
 `Process.level0` (`None` for every process; an `Arc`, traced with the process); `run_for`'s dispatch
 in C.4's order. Everything is called by nothing and tested in isolation.
 
+*As built in slice WS-L1.1 (2026-10-29; ADR-022 "Implementation notes of slice L1.1"):* under
+`--level0` a candidate send's issue offers the helper entry (`offer_level0`), a worker that picks it
+claims the shell and runs it in the `Speculative` mode for its quanta (`Executor::run_helper`,
+`run_level0_attempt`), handing it back preempted, done or dropped; the continuation that observes
+an unclaimed attempt helps — the owner's claim, the shell run on its own worker with the owner lent
+to the handshake — and one that observes a running or held attempt parks on `WaitReason::Level0`
+(`park_level0`), woken by the helper's publication (`wake_level0`). The executor's arm tests
+`is_helper` before `is_driver`. A shell is a `Process` of kind `ProcessKind::Shell { owner, slot }`
+whose object slot is the owner's `Process` object (a departure from C.2's `Oop::NULL`: the contexts
+the attempt materialises name it) and whose pid is the owner's; it is never admitted as a process,
+holds no ledger record and is traced by the owner's table or the worker that runs it. A terminating
+process drops its live attempts (`Executor::settle` calls `Interpreter::level0_end`); a cancellation
+drops them before its delivery (C.8, the `unwind` hook). Without the flag nothing of it runs.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

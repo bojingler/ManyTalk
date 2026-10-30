@@ -33,10 +33,10 @@
 //!   attempt's, a constant the barrier's dispatch tests before everything else — a guarded mode
 //!   admits tag-1 reads and the attempt's own chunks and answers [`ModeFault::Guard`] for every
 //!   other tag, reaching no probe and no slow path; `Plain` and the attempt's mode are not
-//!   guarded, and the compiler removes the branch from them. The `Speculative` mode WS-L1.1
-//!   builds is the one guarded mode; its `read_shared`, `write_shared`, the unit hooks and
-//!   `write_owned` answer `Guard` themselves, since `read_binding` and `write_binding` reach the
-//!   mode without the dispatch.
+//!   guarded, and the compiler removes the branch from them. `mt-interp`'s `Speculative` mode
+//!   (slice WS-L1.1) is the one guarded mode; its `read_shared`, `write_shared`, the unit hooks
+//!   and `write_owned` answer `Guard` themselves, since `read_binding` and `write_binding` reach
+//!   the mode without the dispatch.
 //!
 //! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
 //!
@@ -95,8 +95,7 @@ pub enum ModeFault {
     /// `Speculative` mode answers it, through a guarded dispatch ([`AccessMode::GUARDED`]) and its
     /// own hooks; never an application exception: the helper ends the attempt as dropped (cause
     /// `Guard`), nothing of it observable, and the continuation re-executes the send inline at its
-    /// own position (C.7). Answered by nothing in slice M8.0 (no mode is guarded yet; WS-L1.1
-    /// builds the mode).
+    /// own position (C.7). Declared by slice M8.0, answered since WS-L1.1.
     Guard,
 }
 
@@ -107,14 +106,26 @@ pub trait AccessMode {
     /// Whether the mode is a speculative attempt's (ADR-022 C.4; ADR-002 and ADR-015 §1 as
     /// amended; slice M8.0): a constant the barrier's `dispatch` tests **first** — before the
     /// region-0 branch and the cache probe —, so that a guarded mode admits a completed value's
-    /// or read-only identity object's read (tag 1) and, once WS-L1.1 hands the mode the attempt's
-    /// chunk ranges, the attempt's own allocations for reads and writes, and answers
+    /// or read-only identity object's read (tag 1) and — through the range test over the
+    /// attempt's chunks ([`guarded_owns`](Self::guarded_owns)) — the attempt's own allocations for
+    /// reads and writes, and answers
     /// [`ModeFault::Guard`] for every other tag — `Tag::RUNTIME`, region 0, every subdivision tag,
     /// the owner's own included —, never reaching the probe, the slow path or the caches, which
     /// stay empty. `false` for [`Plain`] and the attempt's mode, where the compiler removes the
     /// branch (the `Plain` loop is measured at M8.0 and at every merge of WS-L); `true` for the
-    /// `Speculative` mode WS-L1.1 builds.
+    /// `Speculative` mode (slice WS-L1.1).
     const GUARDED: bool;
+
+    /// Whether `oop` lies in the speculative attempt's own chunks (ADR-022 C.4, B.2; slice
+    /// WS-L1.1): the range test over `Attempt.chunks` by which a guarded dispatch admits the
+    /// attempt's own allocations for reads and writes. Asked by the guarded dispatch only, after
+    /// the `Tag::VALUE` test; `false` — this default — for every unguarded mode, which never
+    /// asks.
+    #[inline(always)]
+    fn guarded_owns(&mut self, heap: &Heap, oop: Oop) -> bool {
+        let _ = (heap, oop);
+        false
+    }
 
     /// Owner-only storage at `location` is about to be written: the barrier admitted the write
     /// under the authority it was checked under, and stores after this hook answers `Ok` (C.2).

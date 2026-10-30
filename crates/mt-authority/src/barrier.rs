@@ -175,8 +175,7 @@ pub enum AccessFault {
     /// Never signalled and never cached: the helper that meets it ends the attempt as dropped,
     /// discarding its chunks, and the continuation re-executes the send inline (C.7). Only a
     /// guarded mode's dispatch answers it (the barrier's `dispatch_guarded`) and the hooks of
-    /// such a mode, which no mode of slice M8.0 is; WS-L1.1 builds the `Speculative` mode and its
-    /// drop.
+    /// such a mode: the `Speculative` mode of `mt-interp`, whose drop slice WS-L1.1 built.
     Guard,
 }
 
@@ -306,7 +305,7 @@ fn dispatch<M: AccessMode>(
     at: Option<At<'_>>,
 ) -> Result<Admit, Denied> {
     if M::GUARDED {
-        return dispatch_guarded(tag, op);
+        return dispatch_guarded(mode, tag, op, at);
     }
     if tag == Tag::VALUE {
         stat!(count(pick(op, Counter::ValueRead, Counter::ValueWrite)));
@@ -335,21 +334,38 @@ fn dispatch<M: AccessMode>(
 }
 
 /// The dispatch of a guarded mode (ADR-022 C.4, B.2; ADR-015 §1's plain-load row as amended;
-/// slice M8.0): a speculative attempt reads completed values and read-only identity objects
-/// (`Tag::VALUE`) plainly — a write of one is the `Immutable` fault it is everywhere — and answers
-/// [`AccessFault::Guard`] for every other tag: `Tag::RUNTIME`, region 0, every subdivision tag,
-/// the owner's own included. The one admission still to come is the attempt's own allocations,
-/// read and written in place by the range test over `Attempt.chunks`, which needs the mode to
-/// carry the attempt's ranges — WS-L1.1's, with the `Speculative` mode itself; until then no mode
-/// is guarded and nothing reaches here. Out of line: the guarded path is never a fast path.
+/// slices M8.0 and WS-L1.1): a speculative attempt reads completed values and read-only identity
+/// objects (`Tag::VALUE`) plainly — a write of one is the `Immutable` fault it is everywhere —,
+/// reads and writes its own allocations in place — an object inside `Attempt.chunks`, the range
+/// test the mode answers ([`AccessMode::guarded_owns`]; an access checked by tag alone, `at`
+/// `None`, has no object to test and is refused) — and answers [`AccessFault::Guard`] for every
+/// other tag: `Tag::RUNTIME`, region 0, every subdivision tag, the owner's own included. Neither
+/// the region-0 branch, the probe, the miss path nor the caches are reached, so the shell's
+/// caches stay empty and no verdict is recorded. Out of line: the guarded path is never a fast
+/// path, and only the guarded mode instantiates it.
 #[cold]
 #[inline(never)]
-fn dispatch_guarded(tag: Tag, op: Access) -> Result<Admit, Denied> {
+fn dispatch_guarded<M: AccessMode>(
+    mode: &mut M,
+    tag: Tag,
+    op: Access,
+    at: Option<At<'_>>,
+) -> Result<Admit, Denied> {
     if tag == Tag::VALUE {
         return match op {
             Access::Read => Ok(Admit::Owned),
             Access::Write => Err(Denied::Fault(AccessFault::Immutable)),
         };
+    }
+    // A runtime-protected object the attempt allocated — a `Context` it materialised, a
+    // `SafeCallable` — is protected inside the attempt as outside it, where the access faults
+    // (`OwnershipError`): tested before the range test, so the attempt never computes what the
+    // inline send would not.
+    if tag != Tag::RUNTIME
+        && let Some(at) = at
+        && mode.guarded_owns(at.heap, at.oop)
+    {
+        return Ok(Admit::Owned);
     }
     Err(Denied::Fault(AccessFault::Guard))
 }
@@ -663,6 +679,21 @@ pub fn resolve_object_in<M: AccessMode>(
         return Ok(Resolution::Plain);
     }
     let tag = heap.tag(oop);
+    // ADR-022 C.4 (slice WS-L1.1): a guarded mode decides by the object — a tag-1 read, the
+    // attempt's own allocation — and never reaches the tables.
+    if M::GUARDED {
+        let at = At {
+            heap,
+            oop,
+            index: None,
+            value: None,
+        };
+        return match dispatch_guarded(mode, tag, op, Some(at)) {
+            Ok(_) => Ok(Resolution::Plain),
+            Err(Denied::Fault(f)) => Err(f),
+            Err(_) => Err(AccessFault::Guard),
+        };
+    }
     if !is_dynamic(tag) || ctx.permits(tag, op) {
         return match dispatch(mode, tables, ctx, tag, op, None) {
             Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
@@ -776,8 +807,8 @@ fn denied(fault: ModeFault) -> Denied {
         // A cell is no slot: the barrier never names one.
         ModeFault::Cell(_) => Denied::Fault(AccessFault::NoSuchSlot),
         ModeFault::Conflict(conflict) => Denied::Fault(AccessFault::Conflict(conflict)),
-        // ADR-022 C.4 (slice M8.0): a speculative attempt's guard, answered by the hooks of the
-        // `Speculative` mode WS-L1.1 builds; no mode of this slice answers it.
+        // ADR-022 C.4 (slices M8.0, WS-L1.1): a speculative attempt's guard, answered by the
+        // hooks of the `Speculative` mode.
         ModeFault::Guard => Denied::Fault(AccessFault::Guard),
     }
 }
@@ -2442,9 +2473,9 @@ mod tests {
         );
     }
 
-    /// A guarded mode (ADR-022 C.4), as the `Speculative` mode WS-L1.1 builds will be: every hook
-    /// answers the guard itself, since `read_binding` and `write_binding` reach the mode without
-    /// the dispatch.
+    /// A guarded mode (ADR-022 C.4), as `mt-interp`'s `Speculative` mode is: every hook answers
+    /// the guard itself, since `read_binding` and `write_binding` reach the mode without the
+    /// dispatch.
     struct Guarded;
 
     impl AccessMode for Guarded {
@@ -2505,8 +2536,8 @@ mod tests {
         // a completed value's slots (tag 1) plainly and writes none (`Immutable`, as everywhere);
         // every other tag — runtime-protected, region 0, the process's own home tag — answers
         // `AccessFault::Guard` without reaching the region-0 branch, the cache probe or the slow
-        // path, so the context's caches stay empty. The attempt's own chunks are admitted by
-        // WS-L1.1's range test. `Plain` keeps the release's dispatch.
+        // path, so the context's caches stay empty. The attempt's own chunks are admitted by the
+        // range test (WS-L1.1), tested below. `Plain` keeps the release's dispatch.
         let (tables, mut ca, _) = world();
         let mut heap = heap();
         let mut roots = RootSet::new();
@@ -2564,6 +2595,131 @@ mod tests {
         assert!(ca.permits(ca.home_tag(), Access::Read));
         assert!(read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0).is_ok());
         const { assert!(!<Plain as AccessMode>::GUARDED && <Guarded as AccessMode>::GUARDED) };
+    }
+
+    /// A guarded mode whose attempt allocated `own` (ADR-022 C.4; slice WS-L1.1): its range test
+    /// admits that object, and its owned-write hook admits a store into it alone.
+    struct GuardedOwning {
+        own: Oop,
+    }
+
+    impl AccessMode for GuardedOwning {
+        const GUARDED: bool = true;
+
+        fn guarded_owns(&mut self, _: &Heap, oop: Oop) -> bool {
+            oop == self.own
+        }
+
+        fn write_owned(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            location: Location,
+        ) -> Result<(), ModeFault> {
+            if location.object() == self.own {
+                Ok(())
+            } else {
+                Err(ModeFault::Guard)
+            }
+        }
+
+        fn read_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<Oop, ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn write_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: Oop,
+        ) -> Result<(), ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<u64, ModeFault> {
+            Err(ModeFault::Guard)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: u64,
+            _: u64,
+        ) -> Result<(), ModeFault> {
+            Err(ModeFault::Guard)
+        }
+    }
+
+    #[test]
+    fn a_guarded_mode_reads_and_writes_its_own_allocations_and_nothing_else_of_its_owner() {
+        // ADR-022 C.4, B.2 (slice WS-L1.1): the guarded dispatch admits the attempt's own
+        // allocation — the mode's range test — for reads and writes, in place, its owned-write
+        // hook told first; an object of the same home tag the attempt did not allocate is a
+        // guard. A bulk resolution decides by the object too; a check by tag alone, which has
+        // no object to test, refuses. Nothing is cached.
+        let (tables, mut ca, _) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let one = Oop::small_integer(1).unwrap();
+        let own = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 2);
+        let other = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 2);
+        let value = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 1);
+        let mut mode = GuardedOwning { own };
+        assert_eq!(
+            write_slot(&mut mode, &tables, &mut ca, &heap, own, 1, one),
+            Ok(())
+        );
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut ca, &heap, own, 1),
+            Ok(one)
+        );
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut ca, &heap, other, 0),
+            Err(Denied::Fault(AccessFault::Guard))
+        );
+        assert_eq!(
+            write_slot(&mut mode, &tables, &mut ca, &heap, other, 0, one),
+            Err(Denied::Fault(AccessFault::Guard))
+        );
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut ca, &heap, own, Access::Write),
+            Ok(Resolution::Plain)
+        );
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut ca, &heap, value, Access::Read),
+            Ok(Resolution::Plain)
+        );
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut ca, &heap, value, Access::Write),
+            Err(AccessFault::Immutable)
+        );
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut ca, &heap, other, Access::Read),
+            Err(AccessFault::Guard)
+        );
+        let home = ca.home_tag();
+        assert_eq!(
+            resolve_in(&mut mode, &tables, &mut ca, home, Access::Read),
+            Err(AccessFault::Guard),
+            "by tag alone there is no object to test"
+        );
+        assert!(
+            !ca.permits(ca.home_tag(), Access::Read) && !ca.permits(ca.home_tag(), Access::Write),
+            "no verdict was cached"
+        );
     }
 
     #[test]

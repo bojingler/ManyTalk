@@ -181,8 +181,8 @@ impl Oop {
     }
 
     /// `true` for the deferred-reference pattern (§25; ADR-022 D.1): the word
-    /// [`Oop::deferred`] encodes, which only the interpreter's `Level0` mode produces (nothing
-    /// produces one before WS-L1.1; slice M8.0 declares the encoding). A deferred word in a heap
+    /// [`Oop::deferred`] encodes, which only the interpreter's `Level0` mode produces (slice
+    /// WS-L1.1; slice M8.0 declared the encoding). A deferred word in a heap
     /// slot, an image or a value is a defect the heap, the loader and completion refuse (D.2).
     #[inline]
     pub const fn is_deferred(self) -> bool {
@@ -199,9 +199,9 @@ impl Oop {
     /// address: it names a slot of the issuing process's `Level0Table` and the generation that
     /// slot had, which only that process can resolve ([`Oop::deferred_slot`],
     /// [`Oop::deferred_generation`]); a stale generation resolves to nothing. A deferred oop is
-    /// not an object: no class, no ID, no allocation identity, no protocol. Produced by nothing
-    /// in slice M8.0 (WS-L1.1 produces one at a candidate send's hand-off, C.3); a generation
-    /// past 2⁵³ − 1 is truncated to its low bits, which no session's table reaches.
+    /// not an object: no class, no ID, no allocation identity, no protocol. Produced at a
+    /// candidate send's hand-off (C.3; slice WS-L1.1); a generation past 2⁵³ − 1 is truncated to
+    /// its low bits, which no session's table reaches.
     #[inline]
     pub const fn deferred(slot: u8, generation: u64) -> Oop {
         let generation = generation & ((1u64 << Self::DEFERRED_GENERATION_BITS) - 1);
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn deferred_references_encode_a_slot_and_a_generation_and_never_an_address() {
         // ADR-022 D.1 (slice M8.0): `(generation << 11) | (slot << 3) | TAG_DEFERRED`, the
-        // generation's low 53 bits and the slot's 8, produced by nothing before WS-L1.1.
+        // generation's low 53 bits and the slot's 8.
         for (slot, generation) in [
             (0u8, 0u64),
             (7, 1),

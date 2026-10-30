@@ -102,8 +102,9 @@ Conventions:
   storage-free rows as they are and the storage-touching ones through the guarded barrier — or a
   *guard*, which drops the attempt before the primitive runs: every other category, `objectId`
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
-  function. No row has it before slice WS-L1.1, which classifies those rows one by one, so every
-  row is a guard; ordinary execution and a transaction's attempt read no such class.
+  function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
+  third function, listed with its form under "Restricted Level 0" below; every other row of every
+  table is a guard. Ordinary execution and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -655,12 +656,59 @@ implementation observations outside the Level 0 refinement guarantee (§21.6, §
 class *diagnostic*, a *guard* inside a speculative attempt. **Slice M8.0** registers the three
 rows: `level0Mode` built, so that `RuntimeDiagnostics levelZeroMode` answers the session's mode
 and `StagedConformance current` reads it (A.3); `level0Stats` built over the session's counters,
-which nothing moves before slice WS-L1.1, so every count is 0; and `level0WithoutDo` a
-**Placeholder** without its façade until slice WS-L1.2 builds the primitive (see the placeholder
-convention above).
+which slice WS-L1.1's attempts move; and `level0WithoutDo` a **Placeholder** without its façade
+until slice WS-L1.2 builds the primitive (see the placeholder convention above).
+
+**Inside a speculative attempt (slice WS-L1.1; ADR-022 B.2, C.4).** A primitive runs there only
+through its row's third function (`fun_speculative`); a row without one is a guard — the attempt
+is dropped before the primitive runs (cause `Exception` for the signal rows, `Guard` for every
+other), and the send re-executes inline. Every row's third column is one of three:
+
+- **shared** — the row's own function serves: storage-free, or reading only immediates, completed
+  values, headers and runtime metadata that only code modification changes (a moved epoch drops
+  the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
+  string rows read their bytes through the guarded barrier. The 33 rows: `basicSize`,
+  `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
+  `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
+  `floatCompare`, `floatFunction`, `floatPrintString`, `floatTruncated`, `globalIncludesKey`,
+  `globalKeys`, `identityEqual`, `identityHash`, `integerArithmetic`, `integerAsFloat`,
+  `integerCompare`, `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`,
+  `semanticEqual`, `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
+  `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `valueIsCompleted`. The three block rows,
+  of category *(that of the block)*, run the block or the send in the attempt's own mode, under
+  its guards (B.2: blocks whose home is an attempt frame are evaluated there).
+- **built** — a function of its own: the `Speculative` instantiation of a row generic over the
+  access mode, whose accesses go through the guarded barrier (tag-1 objects and the attempt's own
+  chunks admitted, every other target a guard), or a function of
+  `mt_interp::primitives::speculative` that checks its receiver first (`Tag::RUNTIME` and its kind:
+  a class or metaclass, a compiled method or block). The 37 rows: `basicAt`, `basicAtPut`,
+  `basicNew`, `basicNewSize`, `behaviorCategory`, `behaviorComment`, `behaviorInstVarNames`,
+  `behaviorInstanceShape`, `behaviorIsAbstract`, `behaviorMethodAt`, `behaviorName`,
+  `behaviorPackage`, `behaviorSubclasses`, `behaviorSuperclass`, `classVariableNames`,
+  `compiledBlockManifest`, `compiledBlockMethod`, `compiledBlockNumArgs`, `globalAt`,
+  `instVarAt`, `instVarAtPut`, `metaclassSoleInstance`, `methodBytecodes`, `methodCategory`,
+  `methodClass`, `methodHeader`, `methodLiterals`, `methodNumArgs`, `methodPrimitiveName`,
+  `methodSelector`, `methodSource`, `methodTemps`, `primitiveEffect`, `stringBuilderNextPut`,
+  `stringBuilderNextPutAll`, `valueComplete` (the attempt's own construction storage alone),
+  `valueDescriptor`.
+- **none** — a guard: every row of the eight other categories, of the facilities' table and of
+  the transactions' table, and these rows of the three admitted categories, whose reach the
+  guarded barrier does not cover — process state behind an *immutable read* row, authority-table
+  state, shared cells, reflective frames, re-entering rows: `basicResize`,
+  `behaviorMethodDictionary`, `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
+  `contextTempAtPut`, `escapeSchemaFor`, `exportProjectionFor`, `footprintIsValid`,
+  `footprintUnion`, `globalBinding`, `handlerMarker`,
+  `methodDisassemble`, `methodPragmas`, `objectId` (an explicit deny, §2.5), `processName`,
+  `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
+  `safeCallableCaptureNames`, `safeCallableCreate`, `safeCallableNumArgs`, `shallowCopy`,
+  `unwindMarker`, `valueFromFields`; of the facilities' table `actorName`,
+  `arrayAsReadOnlyCopy`, `failureEncode`, `failureReconstruct`, `sharedAt` (a bound `WriteOnce`
+  is read through it: B.2's acquire load waits for K.1's `writeOnceValue`), `sharedAtPut`,
+  `sharedControlReference`, `sharedMode`, `sharedReadOnly`, `sharedSize`, `sharedStorageCreate`
+  and `transferResultCreate`. A guard is always sound: it costs the attempt, never an answer.
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
 | `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | A.3, N.1 (slice M8.0): the session's Level 0 mode as a Symbol — `#restricted` when the session runs restricted Level 0 (`--level0`, `--level0=restricted`), `#disabled` otherwise — read from the session's switch (`World::level0`); the one fact of the staged-conformance statement that is the session's, which `StagedConformance current` reads. Diagnostic. | never | diagnostics |
-| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location; every count 0 until slice WS-L1.1 counts. Diagnostic. | never | diagnostics |
+| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location. **As built (WS-L1.1):** each worker counts into a padded record of its own, relaxed, and the read sums them (the live gauge's parts wrap, their sum is exact); a candidate is a send whose method's summary byte says it may speculate and whose cost hint holds, counted before the predictor's say, so `suppressed` ≤ `candidates`; `dropped` is the sum of the five causes, `droppedByCancellation` including the later slots a rewind abandons and a terminated owner's; `helped` and `waited` count an attempt once at most; a session without `--level0` counts nothing. Diagnostic. | never | diagnostics |
 | `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` (WS-L1.2) | **Placeholder** (slice M8.0; WS-L1.2 builds it, F.2, N.1): candidacy off for the block's extent in the calling process — a counter on the process, restored by a runtime cleanup frame —, answering the block's value; both runs of a workload, with and without it, are reference-equivalent, so it changes no reference semantics. Registered as the always-failing entry; no corpus method declares it yet, since a façade over it would make the image use a primitive the binary does not implement (R-21.1-04, `crates/manytalk/tests/statement.rs`). | `InvalidArgument` (not a niladic block) | diagnostics |

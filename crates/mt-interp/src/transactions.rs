@@ -491,6 +491,17 @@ pub trait Mode: Copy + 'static {
     /// (the logging of older contexts' stores, the staged refusals, `fun_in_attempt`) compile
     /// away in `Plain`.
     const IN_ATTEMPT: bool;
+    /// Whether this is restricted Level 0's continuation mode (ADR-022 C.1, D.3, E; slice
+    /// WS-L1.1): the candidacy of a `Send` or `SuperSend`, the deferred references' resolution
+    /// points and the barriers of E.1 run in it alone — constants, so that `Plain`, `InAttempt`
+    /// and `Speculative` carry none of it. `false` by default.
+    const LEVEL0: bool = false;
+    /// Whether this is a speculative attempt's mode (ADR-022 B.2, C.4; slice WS-L1.1): the effect
+    /// gate runs a primitive only through its `fun_speculative`, every signal, guard, moved
+    /// epoch and drop request ends the attempt as dropped (`Interpreter::level0_drop`) instead of
+    /// signalling or retrying, and the safepoints poll the owner's drop request. `false` by
+    /// default.
+    const SPECULATIVE: bool = false;
     /// The barrier's mode for one access.
     type Access<'a>: AccessMode;
     /// The access over the process's record (`Process.attempt`), borrowed for one access.
@@ -525,17 +536,19 @@ impl Mode for InAttempt {
 }
 
 /// The mode of a continuation that may issue speculative attempts of restricted Level 0
-/// (ADR-022 C.1, C.3, D.3, E; slice M8.0's skeleton): `Interpreter::run_for` runs a logical
+/// (ADR-022 C.1, C.3, D.3, E; slices M8.0 and WS-L1.1): `Interpreter::run_for` runs a logical
 /// process outside a transaction in it while the session runs with `--level0`
-/// (`World::level0`). WS-L1.1 gives it candidacy at a `Send` or `SuperSend`, the deferred
-/// reference's resolution points and the barriers of E.1, each in code this mode instantiates so
-/// that `Plain` carries none of it. In slice M8.0 its access is `Plain`'s and its steps are
-/// `Plain`'s, so under the flag every send runs inline exactly as without it.
+/// (`World::level0`). Its access is `Plain`'s — the continuation's own accesses are ordinary
+/// execution's — and its steps are `Plain`'s but for what [`Mode::LEVEL0`] adds in code this mode
+/// alone instantiates (`crate::level0`): the candidacy of a `Send` or `SuperSend` and the issue
+/// of an attempt (C.1, C.3), the resolution of a deferred operand at every observation (D.3),
+/// the barriers of E.1 (resolve first, then proceed), the drop and the rewind (C.7, C.8).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Level0;
 
 impl Mode for Level0 {
     const IN_ATTEMPT: bool = false;
+    const LEVEL0: bool = true;
     type Access<'a> = Plain;
 
     #[inline(always)]
@@ -544,24 +557,111 @@ impl Mode for Level0 {
     }
 }
 
-/// The mode of a speculative attempt's shell on a helper worker (ADR-022 C.4, B.2; slice
-/// M8.0's skeleton): `Interpreter::run_for` runs a process of kind `ProcessKind::Shell` in it,
+/// The mode of a speculative attempt's shell on a helper worker (ADR-022 C.4, B.2; slices M8.0
+/// and WS-L1.1): `Interpreter::run_for` runs a process of kind `ProcessKind::Shell` in it,
 /// first of its tests. `IN_ATTEMPT` is true for the code epoch's poll at its safepoints (I, as
-/// [`InAttempt`] polls it). WS-L1.1 gives it its guarded access — `GUARDED` true, the barrier
-/// admitting tag-1 reads and the attempt's own chunks and answering `ModeFault::Guard` for
-/// everything else, every hook of the mode answering `Guard` itself — and its effect gate, which
-/// runs a primitive only through `PrimitiveEntry::fun_speculative` (`L0Class`). In slice M8.0
-/// its access is `Plain`'s (`GUARDED` false) and nothing runs in it: no process is a shell.
+/// [`InAttempt`] polls it), which drops the attempt instead of retrying it. Its access is
+/// [`SpeculativeAccess`] — `GUARDED` true: the barrier admits tag-1 reads and the attempt's own
+/// chunks and answers `ModeFault::Guard` for everything else, and every hook of the mode answers
+/// `Guard` itself — and its effect gate runs a primitive only through
+/// `PrimitiveEntry::fun_speculative` (`L0Class::of_entry`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Speculative;
 
 impl Mode for Speculative {
     const IN_ATTEMPT: bool = true;
-    type Access<'a> = Plain;
+    const SPECULATIVE: bool = true;
+    type Access<'a> = SpeculativeAccess<'a>;
 
-    #[inline(always)]
-    fn access(_: &mut Option<Box<Attempt>>) -> Plain {
-        Plain
+    #[inline]
+    fn access(attempt: &mut Option<Box<Attempt>>) -> SpeculativeAccess<'_> {
+        SpeculativeAccess {
+            attempt: attempt.as_deref_mut(),
+        }
+    }
+}
+
+/// The barrier's mode inside a speculative attempt (ADR-022 B.2, C.4; ADR-015 §1's plain-load row
+/// as amended; slice WS-L1.1): the one guarded mode. The barrier's dispatch admits a tag-1 read
+/// and, by the range test over the attempt's chunks ([`AccessMode::guarded_owns`]:
+/// `Attempt::owns`, the ranges read again after a collection or a new chunk), a read or write of
+/// the attempt's own allocations, in place; every other access answers `ModeFault::Guard`. The
+/// hooks around the dispatch — `read_shared` and `write_shared`, which `read_binding` and
+/// `write_binding` call for a `var` binding without the dispatch, the unit hooks — answer `Guard`
+/// themselves (B.2: `var` bindings and every shared cell are out), and `write_owned` admits a
+/// store into the attempt's own allocation alone (the trusted owned stores reach it without the
+/// dispatch: `StoreOuterTemporary` into an older `Context`, `begin_signal`'s field). No verdict
+/// is ever recorded, no cache filled.
+pub struct SpeculativeAccess<'a> {
+    attempt: Option<&'a mut Attempt>,
+}
+
+impl SpeculativeAccess<'_> {
+    fn owns(&mut self, heap: &Heap, oop: Oop) -> bool {
+        self.attempt
+            .as_deref_mut()
+            .is_some_and(|attempt| attempt.owns(heap, oop))
+    }
+}
+
+impl AccessMode for SpeculativeAccess<'_> {
+    const GUARDED: bool = true;
+
+    #[inline]
+    fn guarded_owns(&mut self, heap: &Heap, oop: Oop) -> bool {
+        self.owns(heap, oop)
+    }
+
+    fn write_owned(
+        &mut self,
+        _tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<(), ModeFault> {
+        if self.owns(heap, location.object()) {
+            Ok(())
+        } else {
+            Err(ModeFault::Guard)
+        }
+    }
+
+    fn read_shared(
+        &mut self,
+        _tables: &SharedTables,
+        _heap: &Heap,
+        _location: Location,
+    ) -> Result<Oop, ModeFault> {
+        Err(ModeFault::Guard)
+    }
+
+    fn write_shared(
+        &mut self,
+        _tables: &SharedTables,
+        _heap: &Heap,
+        _location: Location,
+        _value: Oop,
+    ) -> Result<(), ModeFault> {
+        Err(ModeFault::Guard)
+    }
+
+    fn read_shared_unit(
+        &mut self,
+        _tables: &SharedTables,
+        _heap: &Heap,
+        _location: Location,
+    ) -> Result<u64, ModeFault> {
+        Err(ModeFault::Guard)
+    }
+
+    fn write_shared_unit(
+        &mut self,
+        _tables: &SharedTables,
+        _heap: &Heap,
+        _location: Location,
+        _mask: u64,
+        _bits: u64,
+    ) -> Result<(), ModeFault> {
+        Err(ModeFault::Guard)
     }
 }
 
@@ -2637,6 +2737,12 @@ impl Interpreter {
         wait: RetryWait,
         conflict: Option<tm::Conflict>,
     ) -> Step {
+        // ADR-022 C.4, I (slice WS-L1.1): a speculative attempt is never retried — whatever asks
+        // for a retry inside one (a moved code epoch) drops it.
+        if process.kind.is_shell() {
+            let _ = (wait, conflict);
+            return self.level0_drop(heap, process, mt_process::DropCause::Epoch);
+        }
         if process
             .attempt
             .as_deref()

@@ -248,7 +248,9 @@ mod tests {
         // slice WS-A11.3 added `valueIsAscii`, the ASCII kind's diagnostic (ADR-021 E.4 b).
         // ADR-022 N.1 (slice M8.0): three diagnostics of restricted Level 0 join the kernel table —
         // `level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder —, each a guard
-        // inside a speculative attempt (`L0Class`), as no row has a `fun_speculative` yet.
+        // inside a speculative attempt (`L0Class`). Since slice WS-L1.1 (C.4) 70 rows of the
+        // kernel table have a `fun_speculative` and are admitted there; no row of this crate's
+        // table (or of the facilities') has one.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -331,11 +333,19 @@ mod tests {
         for name in ["level0Mode", "level0Stats", "level0WithoutDo"] {
             assert_eq!(class(name), D, "{name}");
         }
+        let admitted: Vec<&str> = entries
+            .iter()
+            .filter(|e| mt_interp::L0Class::of_entry(e) == mt_interp::L0Class::Admitted)
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            admitted.len(),
+            70,
+            "the kernel table's third column (WS-L1.1)"
+        );
         assert!(
-            entries
-                .iter()
-                .all(|e| mt_interp::L0Class::of_entry(e) == mt_interp::L0Class::Guard),
-            "no row has a speculative instantiation before WS-L1.1"
+            PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),
+            "a transaction's row is a guard inside a speculative attempt (WS-L1.1: no column)"
         );
         let with_second: Vec<&str> = entries
             .iter()

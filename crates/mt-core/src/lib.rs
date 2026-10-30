@@ -32,8 +32,9 @@
 //!   Character, the reserved SmallFloat pattern, or a deferred reference (§25; ADR-022 D.1): the
 //!   slot and generation of the issuing process's attempt table, never an address, encoded by
 //!   [`Oop::deferred`] and read by [`Oop::deferred_slot`] and [`Oop::deferred_generation`].
-//!   Only `mt-interp`'s `Level0` mode produces one, through that constructor (nothing does
-//!   before WS-L1.1); a deferred word never lives in a heap slot, an image or a value (D.2).
+//!   Only `mt-interp`'s `Level0` mode produces one, through that constructor, at a candidate
+//!   send's issue (slice WS-L1.1); a deferred word never lives in a heap slot, an image or a
+//!   value (D.2).
 //! - An [`ObjectId`] is a 48-bit counter value plus 16 reserved high bits that are stored and
 //!   returned verbatim and never interpreted (decision D5).
 //! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`], [`ActorId::pack`],

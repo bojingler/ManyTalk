@@ -155,9 +155,22 @@ pub fn resolve_object_of(
     oop: Oop,
     op: mt_authority::Access,
 ) -> Result<mt_authority::Resolution, mt_authority::AccessFault> {
+    // ADR-022 C.4 (slice WS-L1.1): a speculative attempt's shell resolves through the guarded
+    // dispatch — tag 1 and its own chunks —, never the tables' slow path.
+    let shell = process.kind.is_shell();
     let Process {
         attempt, authority, ..
     } = process;
+    if shell {
+        return mt_authority::resolve_object_in(
+            &mut <crate::transactions::Speculative as Mode>::access(attempt),
+            &interp.authority,
+            authority,
+            heap,
+            oop,
+            op,
+        );
+    }
     mt_authority::resolve_object_in(
         &mut <crate::transactions::InAttempt as Mode>::access(attempt),
         &interp.authority,

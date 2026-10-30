@@ -120,7 +120,10 @@ use mt_ledger::{
     ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
-use mt_process::{Process, Termination, WaitReason};
+use mt_process::{
+    DropCause, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind, Process,
+    Termination, WaitReason,
+};
 use mt_sched::{Reach, Scheduler, SlotState};
 
 use crate::runtime::{rt_set_slot, small};
@@ -237,6 +240,33 @@ enum Progress {
     Deadlock(String),
     /// No live process.
     Quiescent,
+}
+
+/// How a speculative attempt's run on a worker ended (ADR-022 C.4; slice WS-L1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level0End {
+    /// Its quantum ended: the shell is back in its slot, `Preempted`.
+    Preempted,
+    /// Completed or dropped: the outcome is published.
+    Finished,
+}
+
+/// Counts an observation that helped (ADR-022 N.3).
+fn bump_helped(world: &crate::World, worker: WorkerId) {
+    world
+        .level0_counters()
+        .worker(worker)
+        .helped
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts an observation that waited (ADR-022 N.3).
+fn bump_waited(world: &crate::World, worker: WorkerId) {
+    world
+        .level0_counters()
+        .worker(worker)
+        .waited
+        .fetch_add(1, Ordering::Relaxed);
 }
 
 /// The executor over one interpreter and heap (ADR-011 A.1, A.2): the host's loop in reference
@@ -598,6 +628,11 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        // ADR-022 C.3, C.4 (slice WS-L1.1): a helper entry's id lies beyond the drivers' too, so
+        // it is told first.
+        if Scheduler::is_helper(pid) {
+            return self.run_helper(pid);
+        }
         if Scheduler::is_driver(pid) {
             return self.run_driver(pid);
         }
@@ -679,6 +714,9 @@ impl<'vm> Executor<'vm> {
             // `run_for` absorbs a mode switch (ADR-019 C.1); were one to reach here, the process
             // would go on from its next instruction like after a yield.
             Step::Continue | Step::Yield | Step::ModeSwitch => self.sched.requeue(pid, process),
+            // ADR-022 C.5 (slice WS-L1.1): an observation of the `Level0` mode waits for an
+            // attempt — helped when no worker runs it, waited for under the slot's protocol.
+            Step::Parked(WaitReason::Level0(slot)) => self.level0_wait(pid, process, slot),
             Step::Parked(reason) => {
                 // Helping (B.5): run the awaited producer next when it is runnable.
                 let ledger = Arc::clone(&self.interp.ledger);
@@ -693,6 +731,195 @@ impl<'vm> Executor<'vm> {
             raw @ (Step::Done(_) | Step::Terminated(_) | Step::Error(_)) => {
                 self.settle(pid, process, raw);
             }
+        }
+    }
+
+    /// A helper entry `id` picked (ADR-022 C.3, C.4, H10 steps 2–4; slice WS-L1.1): the claim's
+    /// compare-and-swap through its token — a stale token is dropped on the floor and its entry
+    /// retired —, the attempt run on this worker in the `Speculative` mode for its quanta
+    /// ([`run_level0_attempt`](Self::run_level0_attempt)), then the token requeued after a
+    /// preemption or retired at the attempt's end.
+    fn run_helper(&mut self, id: Pid) -> Progress {
+        let Some(claim) = self.sched.claim_level0(id) else {
+            return Progress::Ran(0);
+        };
+        let mt_sched::Level0Claim {
+            table,
+            reference,
+            shell,
+        } = claim;
+        let (end, ran) = self.run_level0_attempt(&table, reference, shell);
+        match end {
+            Level0End::Preempted => self.sched.requeue_level0(id),
+            Level0End::Finished => self.sched.retire_level0(id),
+        }
+        Progress::Ran(ran)
+    }
+
+    /// The owner `pid`'s wait for the attempt in `slot` of its table (ADR-022 C.5, H.1; slice
+    /// WS-L1.1), its observing instruction parked under a `ReExecute` or `Resend` frame: an
+    /// attempt no worker runs (`Issued`, `Preempted`) is **helped** — the owner's claim (H10 step
+    /// 5), the shell run on this worker for its quanta with the owner lent to the handshake
+    /// (`Interpreter::park`), and the owner requeued, its instruction resolving what it finds; a
+    /// running or held one is waited for under the slot's protocol (`Scheduler::park_level0`:
+    /// `waiting` set and the state re-read before the park, the helper waking the owner after its
+    /// publication); an attempt with an outcome lets the owner go on at once.
+    fn level0_wait(&mut self, pid: Pid, process: Box<Process>, slot: u8) {
+        let Some(table) = process.level0.clone() else {
+            self.sched.requeue(pid, process);
+            return;
+        };
+        loop {
+            match table.state(slot) {
+                Level0State::Issued | Level0State::Preempted => {
+                    let reference = table.reference(slot);
+                    let Some(shell) = table.claim(reference, false) else {
+                        // A worker claimed it meanwhile: look again.
+                        continue;
+                    };
+                    // Counted once per attempt, however many quanta the help takes (N.3).
+                    if table.with_issue(slot, |issue| !std::mem::replace(&mut issue.helped, true)) {
+                        bump_helped(&self.interp.world, self.worker);
+                    }
+                    // The owner is no running process of this worker while its attempt runs here:
+                    // the interpreter's roots carry it through every collection.
+                    self.interp.park(*process);
+                    let _ = self.run_level0_attempt(&table, reference, shell);
+                    let Some(owner) = self.interp.unpark(pid.0) else {
+                        return;
+                    };
+                    self.sched.requeue(pid, Box::new(owner));
+                    return;
+                }
+                Level0State::Running | Level0State::Held => {
+                    if table.with_issue(slot, |issue| !std::mem::replace(&mut issue.waited, true)) {
+                        bump_waited(&self.interp.world, self.worker);
+                    }
+                    let _ = self.sched.park_level0(pid, process, slot);
+                    return;
+                }
+                _ => {
+                    self.sched.requeue(pid, process);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Runs the claimed attempt `reference` of `table` — its shell — on this worker (ADR-022 C.4,
+    /// H10 steps 2–4, I; slice WS-L1.1): its label attached (`Heap::begin_level0_attempt`),
+    /// `#level0Started` at its first run (the `Level0Boundary` frame's phase), its quanta run in
+    /// the `Speculative` mode as a process's are (the handshake reached at every send and
+    /// backward jump, the shell lent as this worker's running process), the label detached
+    /// whatever the end; then **preempted** — the shell back under `Running → Preempted` —,
+    /// **completed** — `#level0Completed`, the result published unless the owner asked for a
+    /// drop meanwhile, which a second look after the publication honours (whoever wins the
+    /// `Done → Dropped` compare-and-swap discards) —, or **dropped** — the shell emptied, the
+    /// chunks discarded, `Dropped(cause)` published. The owner is woken when it waits. Answers
+    /// how the run ended and the steps it ran.
+    fn run_level0_attempt(
+        &mut self,
+        table: &Arc<Level0Table>,
+        reference: Level0Ref,
+        mut shell: Box<Process>,
+    ) -> (Level0End, u64) {
+        let worker = self.worker;
+        let slot = reference.slot;
+        let Some(id) = shell.attempt.as_ref().map(|attempt| attempt.id) else {
+            // A shell without its record is a broken hand-over: dropped.
+            let waiting = table.drop_attempt(reference, shell, DropCause::Guard);
+            if waiting {
+                self.sched.wake(Pid(table.pid()));
+            }
+            return (Level0End::Finished, 0);
+        };
+        shell.level0 = Some(Arc::clone(table));
+        self.heap.begin_level0_attempt(worker, id);
+        if let Some(frame) = shell.frames.first_mut()
+            && let FrameKind::Native(NativeKind::Level0Boundary {
+                slot: boundary_slot,
+                phase: Level0Phase::Start,
+            }) = frame.kind
+        {
+            frame.kind = FrameKind::Native(NativeKind::Level0Boundary {
+                slot: boundary_slot,
+                phase: Level0Phase::Body,
+            });
+            let _ = self
+                .interp
+                .level0_arrive(self.heap, &shell, crate::level0::STARTED);
+        }
+        let before = shell.steps;
+        let step = self.run_quanta(&mut shell, RUN_ON_QUANTA);
+        let ran = shell.steps.saturating_sub(before);
+        let _ = self.heap.end_attempt(worker, id);
+        shell.level0 = None;
+        match step {
+            Step::Continue | Step::Yield | Step::ModeSwitch => {
+                table.hand_back(reference, shell, Level0State::Preempted);
+                (Level0End::Preempted, ran)
+            }
+            Step::Done(value) => {
+                let _ = self
+                    .interp
+                    .level0_arrive(self.heap, &shell, crate::level0::COMPLETED);
+                shell.frames.clear();
+                shell.stack.clear();
+                if let Some(cause) = table.drop_requested(slot) {
+                    self.level0_publish_drop(table, reference, shell, id, cause);
+                } else {
+                    let waiting = table.complete(reference, shell, value);
+                    // The second look (H10 step 6 against step 4): a drop the owner requested
+                    // after the first look — its request stored before its own compare-and-swap
+                    // (C.8's order), so that this look or the owner's drops the attempt; whoever
+                    // wins `Done → Dropped` discards.
+                    if let Some(cause) = table.drop_requested(slot)
+                        && table.abandon(slot, cause)
+                    {
+                        table.empty_shell(slot);
+                        let _ = self.heap.discard_attempt(id);
+                    }
+                    if waiting {
+                        self.sched.wake(Pid(table.pid()));
+                    }
+                }
+                (Level0End::Finished, ran)
+            }
+            other => {
+                let cause = match other {
+                    Step::Terminated(_) => match shell.frames.first().map(|f| f.kind) {
+                        Some(FrameKind::Native(NativeKind::Level0Boundary {
+                            phase: Level0Phase::Dropped(cause),
+                            ..
+                        })) => cause,
+                        _ => DropCause::Guard,
+                    },
+                    Step::Error(VmError::Allocation(_)) => DropCause::Pressure,
+                    _ => DropCause::Guard,
+                };
+                self.level0_publish_drop(table, reference, shell, id, cause);
+                (Level0End::Finished, ran)
+            }
+        }
+    }
+
+    /// Publishes a drop of the attempt `id` (ADR-022 C.4, H10 step 4): the shell emptied — no
+    /// root may keep a reference into the chunks the discard takes away (ADR-019 B.7's check) —,
+    /// the chunks discarded (the label is detached), the shell back under `Running → Dropped`,
+    /// the owner woken when it waits.
+    fn level0_publish_drop(
+        &mut self,
+        table: &Arc<Level0Table>,
+        reference: Level0Ref,
+        mut shell: Box<Process>,
+        id: mt_core::AttemptId,
+        cause: DropCause,
+    ) {
+        shell.frames.clear();
+        shell.stack.clear();
+        let _ = self.heap.discard_attempt(id);
+        if table.drop_attempt(reference, shell, cause) {
+            self.sched.wake(Pid(table.pid()));
         }
     }
 
@@ -899,6 +1126,9 @@ impl<'vm> Executor<'vm> {
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);
+        // ADR-022 C.8 (slice WS-L1.1): a process that ends with live speculative attempts drops
+        // them; its table goes with it after the last helper's hand-back.
+        self.interp.level0_end(self.heap, &mut process);
         process.cancel.mask_depth += 1;
         // A process that ends while it waits for mailbox capacity, or holds a slot handed to
         // it, gives both up (ADR-017 B.5): the slot passes to the next waiting sender. One

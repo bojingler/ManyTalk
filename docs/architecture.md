@@ -202,10 +202,10 @@ transaction's attempt (M5; ADR-019 C.1). Since slice M8.0 two more exist, `Level
 continuation's mode in a session under `--level0`, and `Speculative`, the mode of a helper
 running a speculative attempt (section 7), and the barrier's `dispatch` tests the access mode's
 constant `AccessMode::GUARDED` first: false for `Plain` and `InAttempt`, whose instantiations the
-compiler keeps as they were, and true for the access WS-L1.1 gives the `Speculative` mode, whose
+compiler keeps as they were, and true for the access WS-L1.1 gave the `Speculative` mode, whose
 reads reach only what any process reads plainly — completed values, read-only identity objects,
-sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking nothing (in progress: in
-M8.0 both new modes are skeletons with `Plain`'s access).
+sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking nothing (in M8.0 both
+new modes were skeletons with `Plain`'s access).
 
 ## 4. Processes, scheduler, ledger (ADR-003)
 
@@ -1547,8 +1547,9 @@ it is a reference execution, as in 0.1, and the flag stays only with a measured 
 Broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback beyond
 suppression — is M9's; ADR-022 spends ADR-006's hooks. Level 0 has words of its own and never the
 closed children's *candidate*, *window* or *promotion* (section 4, "Ahead of their turn"; A.5;
-`docs/glossary.md`). Slice M8.0 (2026-10-29) built the vocabulary, nothing of which speculates;
-each paragraph below names the slice that builds its part, *in progress* until it merges.
+`docs/glossary.md`). Slice M8.0 (2026-10-29) built the vocabulary, nothing of which speculates,
+and slice WS-L1.1 the mechanism (ADR-022 "Implementation notes of slice L1.1"); each paragraph
+below names the slice that builds its part, *in progress* until it merges.
 
 **The flag and the modes** (A.1–A.2, C.4; slice M8.0). `--level0` (`--level0=restricted`, no other
 form) is accepted by `run`, `test`, `serve` (every connection's doit) and `verify --fixpoint` and
@@ -1558,25 +1559,27 @@ process inside a transaction in `InAttempt`, any other process of a flagged sess
 the rest in `Plain`, whose code is the release's but for the barrier's `GUARDED` test, a constant
 false. Under the reference executor the flag gives the **deterministic form**, each attempt one
 more entry the seed interleaves: a test form, never the oracle, which stays `--reference` without
-the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1 and WS-L1.2,
-*in progress*). M8.0's two new modes are skeletons with `Plain`'s access; WS-L1.1 fills them
-(*in progress*).
+the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1, the scripted
+holds WS-L1.2's, *in progress*). M8.0's two new modes were skeletons with `Plain`'s access; WS-L1.1
+filled them: `Level0` the continuation's, `Speculative` the shell's, its access guarded.
 
-**The candidate send** (B, C.1; slice WS-L1.1, *in progress*). Soundness rests on guards, never on
-an analysis: the static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored
-nowhere, so no compiler, bytecode or image changes) only says whether a send is worth trying — no
-managed store, no `thisContext`, an admissible primitive of the method's own, whether its code
-reads the receiver's slots, a loop and its send count as cost hints. In the `Level0` mode a `Send`
-or `SuperSend` to a compiled method is a candidate send when that summary, cached in the worker's
-method-cache entry, may speculate, its operands are resolved and admissible (immediates, values,
-read-only objects, classes, any receiver of a method that never reads its slots, blocks capturing
-only immutable bindings), the process is outside a transaction and unmasked, the predictor agrees
-and a slot of the process's attempt table is free; otherwise the send runs inline, as without the
-flag. `manytalk inspect` counts the speculable methods (B.4; slice WS-B8.1): `speculable methods:
-N of M (by their bytecode, ADR-022 B.3)`, the summary over every method of the image read back
-from the heap — 5607 of 6573 on the kernel image.
+**The candidate send** (B, C.1; slice WS-L1.1). Soundness rests on guards, never on an analysis:
+the static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored nowhere, so no
+compiler, bytecode or image changes) only says whether a send is worth trying — no managed store,
+no `thisContext`, an admissible primitive of the method's own, whether its code reads the
+receiver's slots, a loop and its send count as cost hints. In the `Level0` mode a `Send` or
+`SuperSend` to a compiled method is a candidate send when that summary — computed once per worker
+and method, its decision packed into a byte beside the method-cache entry, so that a method that
+may never speculate costs one bit test — may speculate, its operands are resolved and admissible
+(immediates, values, read-only objects, classes, an object of the process's own home under a
+method that never reads its receiver's slots, blocks capturing only immutable bindings), the
+process is outside a transaction and unmasked, the predictor agrees and a slot of the process's
+attempt table is free; otherwise the send runs inline, as without the flag. `manytalk inspect`
+counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their
+bytecode, ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5607
+of 6573 on the kernel image.
 
-**The speculative attempt** (C.2–C.4; slice WS-L1.1, *in progress*; the types since M8.0). The
+**The speculative attempt** (C.2–C.4; slice WS-L1.1; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's
 state and generation one word), snapshots the issuing frame, moves the receiver and arguments into
 the slot's **shell** — a `Process` without logical identity, `ProcessKind::Shell` —, offers a token
@@ -1592,7 +1595,7 @@ access, `objectId`, `thisContext`, a signal, a non-local return out of it or a m
 drops it before any effect. Nothing inside an attempt runs a handler, delivers a cancellation,
 parks or issues an attempt.
 
-**The deferred reference** (D; slice WS-L1.1, *in progress*; the encoding since M8.0).
+**The deferred reference** (D; slice WS-L1.1; the encoding since M8.0).
 `Oop::deferred(slot, generation)` is the reserved tag with a slot of the issuing process's table
 and its generation, never an address. It lives only on the issuing frame's operand stack and
 temporaries — the heap's assertions, the image loader and value completion refuse it as before,
@@ -1603,19 +1606,20 @@ capture, a return or unwind, `thisContext`, reflection, a conditional jump —, 
 slots that hold its reference: no identity created or exchanged, nothing copied or published
 (§25.2–25.3). Only the `Level0` mode pays for the tests (D.6).
 
-**Acceptance and the rewind** (C.5–C.8; slice WS-L1.1, *in progress*). A completed attempt is
+**Acceptance and the rewind** (C.5–C.8; slice WS-L1.1). A completed attempt is
 **accepted** after one validation, the code epoch's — there is no read set to check —: its chunks
 join the committed state, an identity result keeping the hash it got at allocation (§2.2). One
 that no worker runs at the moment is run by the continuation itself, *helping*; a running or held
 one is waited for with a managed `#level0` wait, a cancellation point. A **dropped** one
 **rewinds** the issuing frame to the send — the frames above it dropped without cleanups, the
-program counter, the operand stack and the temporaries restored from the snapshot, every later
+program counter, the temporaries and the operands pending under the send restored from the
+snapshot, every later
 attempt dropped — and the send runs inline at its own position, binding its result or signalling
 into the continuation's handlers where the reference execution would (§23.2, §25.4); a drop costs
 the prefix's work once. A cancellation accepted with live attempts drops them all and is delivered
 at the earliest one's send after the rewind.
 
-**Barriers** (E; slice WS-L1.1, *in progress*). An operation of the continuation that publishes,
+**Barriers** (E; slice WS-L1.1). An operation of the continuation that publishes,
 observes or controls — spawning and actor sends, observing a future or a lifecycle, cancellation
 and process control, synchronisation, authority and grants, transaction entry, external effects,
 reflection, signals, non-local returns and unwinding, managed stores, a block's capture of a
@@ -1623,13 +1627,13 @@ deferred reference, diagnostics, a turn's end, `objectId` — resolves first, th
 only the `Level0` mode instantiates. Reads are not barriers: every drop rewinds the prefix that made
 them before anything incorporated their values (§23.7.4).
 
-**Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1, *in progress*). A helper
-entry is ordinary runnable work on
-the idle workers the closed children's drivers draw on too (whose supply WS-A12.1 changes, *in
-progress*). The **predictor** suppresses a method after its first drop or four observations
-without overlap (§26.3; slice WS-L1.2, *in progress*): fallback is inline execution, never
-displaced. No attempt exists inside a transaction — `Transaction atomic:` resolves the live ones
-first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and collections whose
+**Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1). A helper entry is ordinary
+runnable work on the idle workers the closed children's drivers draw on too (whose supply WS-A12.1
+changes, *in progress*). The **predictor** suppresses a method after its first drop or four
+observations without overlap (§26.3; slice WS-L1.1; its policy WS-L1.2's and its defaults P2.2's,
+*in progress*): fallback is inline execution, never displaced. No attempt exists inside a
+transaction — `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy
+code gains nothing in M8, nor do loops and collections whose
 block frame returns the deferred reference at once (D.5): the gain expected is on several
 independent pure sends of 100 µs or more inside one method (G.3). The table's snapshots, results
 and shells are its process's roots, a running shell its helper's; no deferred reference reaches a

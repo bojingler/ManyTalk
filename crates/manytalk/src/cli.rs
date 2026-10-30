@@ -97,8 +97,8 @@ Runtime options (before or after the command; ADR-011 A):
   --level0                  run restricted Level 0, off by default (ADR-022; spec stage 7): a
                             send of a pure method may run as a speculative attempt on a helper
                             worker (`run`, `test`, `serve`, `verify --fixpoint`; not `build`);
-                            also `--level0=restricted`, no other form. In this build the switch
-                            is read and nothing speculates yet
+                            also `--level0=restricted`, no other form; the answers are the
+                            flag-off answers, `RuntimeDiagnostics levelZero` counts the attempts
 ";
 
 /// Help of `manytalk build`.
@@ -162,7 +162,7 @@ Options:
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
   --package <name>           recompile this package only (requires --fixpoint)
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
-                             off by default; nothing speculates yet in this build
+                             off by default
 ";
 
 /// Help of `manytalk run`.
@@ -185,7 +185,7 @@ Options:
   --image <image>            the image to load
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default; nothing speculates yet in this build
+                             by default
 ";
 
 /// Help of `manytalk test`.
@@ -225,7 +225,7 @@ Options:
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default; nothing speculates yet in this build
+                             by default
 ";
 
 /// Help of `manytalk serve`.
@@ -266,8 +266,7 @@ Options:
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
-                             also --level0=restricted), off by default; nothing speculates yet
-                             in this build
+                             also --level0=restricted), off by default
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
