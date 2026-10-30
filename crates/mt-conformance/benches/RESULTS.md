@@ -5062,7 +5062,7 @@ reading, 5.3 %) and `level0_costs --quick --only kernels,corpus` (05:57, its sec
 3.4 / 3.7 %; the first marked at `corpus`'s closing reading, 8.6 %), M8.0's binary over its image.
 Every candidate, attempt and suppression count is 0, and every section says so under its table:
 
-| section | rows | flag on / flag off |
+| section | rows | the time, flag on / flag off (`kernels` and `collect`: the speed-up, off / on) |
 |---|---|---:|
 | `attempt` | 200 000 sends of `one:` (about 1 µs, `MAY_SPECULATE`, a candidate by H.2) observed at once, on 1 and 15 workers | 0.99×, 0.99× (283 against 287 ms, 284 against 288) |
 | `handoff` | 200 000 sends of `zero:` (a loop of no iteration) observed at once, 15 workers | 1.01× (81 against 80 ms) |

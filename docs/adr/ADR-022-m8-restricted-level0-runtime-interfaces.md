@@ -3429,11 +3429,19 @@ not move, within 1.5 % of the release tree's at three sizes: `run_for`'s test an
 `GUARDED` constant cost the dispatch nothing measurable. (3) A member inside a transaction costs
 about 0.05 µs more (6 % of its overhead) where M4's invocation costs the same: once a member, not
 located. (4) The round trips' and the publications' drift against P1.3, 4 to 8 %, is the session's:
-beside the release tree in one hold they read the same within 0.3 µs. (5) Everything else reads P1.3's
-or the release tree's within its noise; the parks keep their growth with the family's size, which
-slice A12.2 removes.
+beside the release tree in one hold they read the same within 0.3 µs. (5) Everything else reads
+P1.3's or the release tree's within its noise; the parks keep their growth with the family's size,
+which slice A12.2 removes.
 
-**`tools/baseline_check.py` on the section**: BASELINE-VERDICT
+**`tools/baseline_check.py` on the section**: green where the section's tree is — on a temporary
+branch at 9e0b819 carrying this branch's `RESULTS.md` and tool, "the §34.4 baseline is present,
+measured on this tree, every check holds": the commit an ancestor of `HEAD` with nothing measured
+changed since, the release machine's paragraph, all nine categories, the checks 9.99×, 8.41× and
+5.76× passing with the warm 10.73×, 8.57× and 5.76× reported beside them. WITH-BENCHES On this
+branch, and on main after the merge, the same run answers "re-measure": the slices merged after
+9e0b819 (WS-L1.1, WS-A12.2, WS-B8.1, WS-D8.1, WS-E9.0) changed 108 files under `*.rs`, `Cargo.*`,
+`corpus/` and `web/`, as the tool's contract item 2 means it to — the release's own pass (P2.3)
+measures the tree it releases.
 
 **Departures.** (1) The pass's first day lost its scratch directory to the machine's restart; its
 quiet rows were already in `RESULTS.md` and are kept with their times, the rest measured again.
