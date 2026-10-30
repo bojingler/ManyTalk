@@ -1560,7 +1560,8 @@ the rest in `Plain`, whose code is the release's but for the barrier's `GUARDED`
 false. Under the reference executor the flag gives the **deterministic form**, each attempt one
 more entry the seed interleaves: a test form, never the oracle, which stays `--reference` without
 the flag (§34.2; D40, question 2; `docs/conformance.md`, "Reference mode"; WS-L1.1, the scripted
-holds WS-L1.2's, *in progress*). M8.0's two new modes were skeletons with `Plain`'s access; WS-L1.1
+holds since WS-L1.2: a hold on a helper's checkpoint parks the attempt's entry). M8.0's two new
+modes were skeletons with `Plain`'s access; WS-L1.1
 filled them: `Level0` the continuation's, `Speculative` the shell's, its access guarded.
 
 **The candidate send** (B, C.1; slice WS-L1.1). Soundness rests on guards, never on an analysis:
@@ -1630,7 +1631,9 @@ them before anything incorporated their values (§23.7.4).
 **Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1). A helper entry is ordinary
 runnable work on the idle workers the closed children's drivers draw on too (whose supply WS-A12.1
 changes, *in progress*). The **predictor** suppresses a method after its first drop or four
-observations without overlap (§26.3; slice WS-L1.1; its policy WS-L1.2's and its defaults P2.2's,
+observations without overlap (§26.3; slice WS-L1.1), an attempt's overlap credited since slice
+WS-L1.2 for what it ran while its owner was busy — a wait shared with a later attempt is no zero
+overlap — and a suppressed method's send one test of its method cache byte (its defaults P2.2's,
 *in progress*): fallback is inline execution, never displaced. No attempt exists inside a
 transaction — `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy
 code gains nothing in M8, nor do loops and collections whose
