@@ -3132,10 +3132,11 @@ Slice WS-A12.2 (J row 4, L.4, L.9's row A12.2; ADR-021's notes of slice P1.2, "N
 2026-10-29, on main 9e0b819 (slice M8.0), brought to main 366a70a (D42's documents) before its first
 commit, merged with main 6bc9e11 (slice WS-H2.1's documents) and 698a839 (slices WS-D8.1 and
 WS-E9.0, no runtime crate) before it was measured, with b6ca973 (ADR-023, documents only) after,
-and with eea7c16 (slice WS-B8.1) before its final verification. It indexes the grant table so that
-an access finds the grants over its own slots without walking the rest; nothing outside
-`mt-authority` changes. What landed, in `crates/mt-authority/src/grants.rs` (the grant table), its
-new module `grants/range_index.rs` and the call sites in `fresh.rs`:
+and with eea7c16 (slice WS-B8.1) and fce6c08 (slice WS-L1.1, restricted Level 0's mechanism)
+before its final verification. It indexes the grant table so that an access finds the grants over
+its own slots without walking the rest; nothing outside `mt-authority` changes. What landed, in
+`crates/mt-authority/src/grants.rs` (the grant table), its new module `grants/range_index.rs` and
+the call sites in `fresh.rs`:
 
 - **The range index** (`grants::range_index::RangeIndex`). One treap per identity hash of a range's
   target, keyed by `(first slot, lease, part)` — `part` the range's ordinal among its grant's range
@@ -3322,4 +3323,13 @@ measurements, from 02:37 on 2026-10-30: `scripts/check.sh` green; the suite unde
 tests, 1575 passing and 87 skipped, test for test as on eea7c16; the fault-injection build's 1662
 under each executor, 1619 passing, the same 43 skipped; the four packages' 103 tests over parallel
 seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each executor; the interleaving packages' 152
-tests over reference seeds 1..100, test for test as on eea7c16; the release rows as above. TBD
+tests over reference seeds 1..100, test for test as on eea7c16; the release rows as above. Last on
+the tree merged with main fce6c08 (slice WS-L1.1), from 03:05: the suite under each executor 1662
+tests, 1575 passing and 87 skipped, and under `--level0` 1607 passing and 55 skipped (44 needing
+the fault-injection build, 11 of `Conformance-LevelZero` WS-L1.2's or WS-D8.2's); the
+fault-injection build's 1662 under each executor, 1619 passing and 43 skipped (32 needing
+`--level0`, those 11); the interleaving packages' 152 tests over reference seeds 1..100 — each of
+these test for test as main fce6c08's own builds, its fault-injection build included, answer it —;
+the four packages' 103 tests over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each
+executor; the release rows as above; and `scripts/check.sh` green, its step of
+`Conformance-LevelZero` under `--level0` included.
