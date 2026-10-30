@@ -4065,6 +4065,43 @@ The other two are the gate saying that WS-L1.2 has not merged: the workload test
 `planned`. `level0_diff.py` named each disagreement once per flagged file then; since 7f363a2 it
 names a required test once.
 
-**Verification** (on cfc388f with this slice; release builds over images built by their own
-binaries, the machine busy with other slices' runs, so no time here is a measurement):
-PENDING-VERIFICATION
+**Verification** (release builds over images built by their own binaries, the machine busy with
+other slices' runs, so no time here is a measurement):
+
+- *On cfc388f with the slice.* The suite under each executor, without the flag and with it: 1666
+  tests, 1575 passing and 91 skipped, and 1607 and 59; the fault-injection build 1619 and 47, and
+  1651 and 15 — cfc388f's counts and the four new tests, which skip until WS-L1.2. The second
+  rehearsal (12:20–12:44, 24 min 20 s; the tree at 08dff14, both fixes in): every step passed but
+  the two that wait for WS-L1.2 — `differential`, the six `Level0WorkloadTest`s skipped, and
+  `gate-stage7`, stage gate 7 at 286 of 288 rows with the mode and soak gates passed —: the stage-6
+  gate inside in 987 s (stage gate 6, all 286 rows), the flagged soak's 979 tests (920 passed, 59
+  skipped) in 294 s, the package over reference seeds 1..300, on one worker and under GC stress
+  with both executors (32 passed, 15 skipped each), 3094 outcomes and 65 traces the oracle's, the
+  workloads' 400 runs every digest the oracle's, the exit tests and the model check at its full
+  bound.
+- *After merging main 5c5bc52* (c0b8e32; WS-B8.2 and WS-W1.1): the suite under each executor 1757
+  tests, 1666 passing and 91 skipped without the flag, 1698 and 59 with it; the fault-injection
+  build 1710 and 47, and 1742 and 15 — main's counts and the four. `scripts/check.sh` green
+  (13:44–14:05): fmt, build, the workspace's tests (the runner's new unit test among them),
+  clippy, doc, the corpus's lint, `Conformance-LevelZero` under `--level0` with both executors (32
+  passed, 15 skipped each), the matrix, the documents' links, the embedded assets and the tools'
+  285 tests. The third rehearsal (14:06–14:28, 22 min 8 s, the lock free throughout) as the second:
+  every step passed but `differential` (the six `Level0WorkloadTest`s skipped; 3185 outcomes and
+  65 traces the oracle's) and `gate-stage7` (286 of 288 rows; the mode and soak gates passed) — the
+  stage-6 gate inside in 897 s (stage gates 5 and 6, all 236 and all 286 rows), the reference runs'
+  1757 tests (1666 and 91 without the flag, 1698 and 59 with it), the flagged soak's 979 tests (920
+  passed, 59 skipped) in 260 s, the workloads' 400 runs every digest the oracle's.
+- The tools' 285 tests (`test_level0_diff.py` 12 over the fixture, `test_stage7_gate.py` 8,
+  `test_release_gate.py`'s new legs); `stage_plan.py --stage 7 --check`, `spec_matrix.py --check`
+  and `docs_check.py` green; `release-gate.sh --dry-run --seeds 1000` lists the eleven steps (17
+  lines) — 1b without `--dry-run` at 1000 seeds, step 3's two flagged legs, step 4's four E9.0
+  legs, step 8 expecting 0.2.0 —; `manytalk --version` prints 0.1.0 (the version is round 3's).
+- *The lock.* No §34.4 measurement is the slice's. Its heavy jobs met other slices' holds twice:
+  the first rehearsal, begun at 11:27 with the lock free, ran into a hold taken at 11:37, and four
+  short test runs between 11:45 and 11:53 started inside that hold without a fresh look; `check.sh`,
+  begun at 12:52 with the lock free, was stopped at 13:08 inside WS-A12.3's hold (from 13:03) and
+  run again after it. Every later heavy job looked in the foreground first and started through a
+  wrapper that exits while the lock exists.
+- *After WS-L1.2's merge*, the slice's last step: the seven tests' first lines removed and
+  everything run again — the suite's counts, `check.sh`, the gate over 100 seeds, where
+  `differential` and `gate-stage7` are then expected to pass with the rows' scripted legs.

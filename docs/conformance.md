@@ -2797,7 +2797,8 @@ it alone. WS-D8.2 filled the workloads, so the three tests that named it name WS
 and added `Level0WorkloadTest`'s four family tests, which wait for WS-L1.2's `withoutLevelZeroDo:`:
 47 tests, 32 running under `--level0` on both executors and 15 waiting for WS-L1.2 — the 8 of the
 table's second row, the 3 of its third and the 4 new ones. Under either executor without the flag
-the suite counts 1666 tests, 1575 passing and 91 skipped; with it 1607 passing and 59 skipped.
+the suite counts 1666 tests, 1575 passing and 91 skipped; with it 1607 passing and 59 skipped (on
+main 5c5bc52, with WS-B8.2 and WS-W1.1: 1757 tests, 1666 and 91, and 1698 and 59).
 
 ### The workloads
 
