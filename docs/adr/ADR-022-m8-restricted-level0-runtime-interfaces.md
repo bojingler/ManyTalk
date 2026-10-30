@@ -3851,3 +3851,181 @@ receiver. The new selectors: `Scanner >> unquotedFrom:to:`, `unquotedBytesFrom:t
 literalsSourceOf:`, `keysSourceOf:`, `literalText:first:`, `symbolText:`,
 `millisecondsWithoutPausesToRun:` and `bestOf:large:small:`. Removed: `Parser >> unquote:` and
 `symbolBodyOf:`.
+
+## Implementation notes of slice E9.1 (WS-E9, round 2)
+
+Slice WS-E9.1 (J row 7; L.5, L.7 and L.9's row E9.1; D40 question 7, E9.1 as tabled) on main
+cfc388f, merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1) before its final verification:
+`inspect`'s registry built once, the selector index `PackageManager` maintains, the tool operations
+`code.implementors` and `code.senders` and the browser's method menu. No primitive, no runtime
+crate, no layout, bytecode or image-format change; nothing of it speculates. What landed, with the
+exact names:
+
+- **`inspect`'s registry once — and where its time was.** `crates/manytalk/src/cli.rs` (the
+  integrator's file, its own commit 582ab20): `primitive_is_implemented(registry, name)` takes the
+  registry, which `inspect` builds once (`session::primitive_registry`) instead of once a name.
+  Measured first, as the brief asked: that alone saves some 40 ms of a debug build's 12.5 s — a
+  registry costs about 0.17 ms to build —, because the time was elsewhere:
+  `mt_boot::ImageView::primitive_names` (`crates/mt-boot/src/inspect.rs`, WS-B's file, its own
+  commit 8e8d4ef) looked every selector of every method dictionary up again by its text
+  (`method_at`, which searches the symbol table through `find_symbol`, a `Vec` of its 9 414 symbols
+  built per call), a walk of the table a method; a sample of the run showed nothing else. It now
+  pairs each dictionary's selectors with its methods (`ImageView::methods`). The output is byte for
+  byte main's (`cmp` against cfc388f's binary on one fresh image), and `statement.rs`' check of the
+  names against the registry is unchanged. The numbers below.
+- **The index** (`corpus/System/PackageManager.class.st`, its class comment's paragraph "The
+  selector index"). Two `IdentityDictionary`s, `instanceImplementors` and `classImplementors`, from
+  a selector to the Array of the names of the classes bound to their names whose own method
+  dictionary (the class's, the metaclass's) holds it — Symbols both, values, so no weak structure
+  (ADR-023 E.1's verdict); an Array rather than a set, since most selectors have one implementor
+  and the senders' walk reads them all (an `IdentitySet` a selector walked four times slower) —,
+  `indexEpoch`, the code-modification epoch at which the index is exact (nil before the first
+  query), and `indexBuilds`, the walks that built it. **Built at the first query, not at boot**:
+  the epoch that tells whether the index is exact (§28.3, the session's counter) starts again in
+  every session, so an index the boot left in the image could not be checked against it; the image
+  stays as it was (no state in the boot's `PackageManager`, the image's size and the boot
+  unchanged); and a session no tool asks pays nothing. The build (`buildIndex`) walks the global
+  table as `classesInPackage:` reads it — a name's value that is a class of that name, so a retired
+  class (a former version, a removed class, one declared and never bound) implements nothing — and
+  enters each side's selectors from its `methodDictionary` snapshot; the epoch brackets the walk,
+  which is repeated when a modification came between (`walkAttempts`, 3; a third walk that meets
+  one answers what it read and leaves the index without an epoch). **Maintained by the one
+  writer**: every change `PackageManager` applies is entered in place by
+  `index:afterAdvancing:from:` — a method saved or removed enters or withdraws one name
+  (`enter:under:in:`, `withdraw:under:in:`), a class definition enters the class's selectors under
+  its name (`enterClass:`) and a new version withdraws the old version's first (`withdrawClass:`), a
+  header change enters the class's own again (`classUpdate` may regenerate the class side's
+  `initializeDeclaredBindings`), a class removal withdraws them. Each code-modification primitive
+  advances the epoch exactly once (`behaviorInstallMethod`, `behaviorRemoveSelector`,
+  `classDefine`, `classBind`, `classUpdate`, `globalRemove`; `classSeal` not at all), so a change of
+  the manager advances it by a number it knows — 1 for a method saved or removed, a header change
+  and a class removal, the methods plus 2 for a definition or a new version
+  (`complete:with:sources:kind:version:from:replacing:`, which `applyNewClass:definition:` and
+  `applyNewVersion:definition:` now call with the epoch read before `primDefine:`) —; the index
+  stays exact, at the epoch after the change, when it was exact at the epoch read before the first
+  primitive and the epoch moved by exactly that number. Any other advance — a test fixture's direct
+  `addSelector:withMethod:`, `Smalltalk at:put:`, a class-side `initialize` that changes code, an
+  abandoned definition — leaves the index at its old epoch, and the next query walks
+  (`validIndex`): correctness never depends on the maintenance, which only keeps the index from
+  being walked again. **Exact at every moment its readers can observe**: a reader observes it only
+  in a manager's turn, which first compares the index's epoch with the current one; equal, no
+  method dictionary changed since it was exact (every installation and removal advances the epoch
+  under its world stop), so the answer is the image's at that read.
+- **The requests.** `PackageManager implementorsOf: aSymbol` — `{ className. side }` pairs, side
+  `#instance` or `#class`, sorted by name, the instance side first —, `sendersOf: aSymbol` —
+  `{ className. side. selector }` triples, the methods whose literal frame or a block's (nested
+  ones included; `CompiledMethod >> literals`, ADR-021 B.2) holds the Symbol, every method of the
+  index read once in the turn (`literalsOf:include:`), the walk bracketed by the epoch as the build
+  is — and `selectorIndexBuilds`; read-only Arrays of read-only Arrays of Symbols, values that
+  cross the actor boundary; `InvalidArgument` for anything but a Symbol; refused inside a
+  transaction as every request (ADR-019 H.4).
+- **The operations** (`corpus/Web-Tools/ToolSession.class.st`, its class comment's paragraph
+  "Implementors and senders"; the front process's, ADR-008's split as D42 amended it):
+  `code.implementors` and `code.senders { selector, from?, limit? }` answer `{ selector, kind,
+  note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }` —
+  `references:id:operation:`, `methodListOf:selector:operation:from:limit:`,
+  `methodRowOf:selector:` —, every row the browser's address of the method, its package
+  (`packageNameOf:`) and protocol (`Behavior >> protocolOf:`) read through reflection, `null` for a
+  method that went since the manager answered; bounded as the diagnostics are and paged as
+  `inspect.elements` is designed — `limit` 1 to `methodListLimitMaximum` (1 000), `methodListLimit`
+  (100) when absent, `from` the 1-based position of the first row, `total` all of them —;
+  `badRequest` for a missing or empty selector or a mistyped `from` or `limit`, `refused { reason,
+  properties }` inside a transaction. `kind` (`selectorKindOf:`) is `special` for the fourteen
+  selectors `sendSpecial` sends (`Bytecodes specialSelectors`, mt_bytecode's `SpecialSelector`),
+  `inlined` for `ToolSession class >> inlinedSelectors` — the eighteen selectors mt_compiler's
+  `inline_shape` and `CodeGenerator >> inlineShapeOf:` compile inline where a literal block is
+  their receiver or argument —, `ordinary` otherwise, with `note` (`selectorNoteOf:operation:`)
+  the browser's sentence for the first two.
+- **The menu** (`web/mt-browser.js`, `web/style.css`, the embedded `WebAssets` regenerated):
+  **Method ▾** in the selectors' tool bar and a selector's context menu (the right button,
+  Shift+F10, the context-menu key) open the method menu, the WAI-ARIA menu button (`role="menu"`,
+  its entries `menuitem`s; Enter, Space or Down on the button, Up, Down, Home, End, Enter and Space
+  in it, Escape back to where it was opened, Tab or a click elsewhere closing it), enabled whenever
+  a selector is selected — a retired version's or a derived method too: it reads. **Implementors**
+  and **Senders** (`openReferences`) open the list above the source pane (`referencesHeading`, a
+  `listbox` of `referenceLabel`s, the note, **More** — `moreReferences`, the next page appended —,
+  **Close**); choosing a method (`openReference`) selects its package, class, side, protocol and
+  selector in the four lists, as a reload's restore does, and shows its source, the list staying
+  open with the method marked; every method or class change event asks for the list again,
+  keeping the marked method while it is listed. The selectors' tool bar wraps inside its column
+  now that it holds three buttons, and the source pane's heading no longer shrinks when the list
+  makes the pane scroll.
+
+**The numbers** (data, not §34.4 measurements: the brief asked for no hold). `manytalk inspect` of
+one fresh image of cfc388f's corpus (251 primitive names), debug builds of four trees alternating
+run by run, medians of five: cfc388f 12.52 s (49.9 ms a name); the registry built once alone
+(582ab20) 12.50 s (49.8 ms); `primitive_names` alone 0.339 s (1.35 ms); both, the merged branch's
+binary, 0.297 s (1.18 ms) — the brief's bound, 10 ms a primitive name, met eight times over, every
+output the same bytes. No quiet reading came in 25 minutes of the afternoon's load, so every round
+read 17 to 62 %; the morning's runs at 8 to 15 % agree within 2 % (12.27, 12.21, 0.330, 0.295 s).
+The index in a release build, one doit under the reference executor at 17 to 20 %, three runs over
+6 766 methods: the first query, its build included, 180 to 185 ms; a query of a valid index 2 to 3
+ms; a senders walk 159 to 185 ms. `PackageManagerTest`'s new test costs 52 ms a seed over 100
+parallel seeds (5.2 s), its first seed's build included — every change of the test goes through the
+manager, so the index is exact behind it and the soak's later seeds walk nothing (the stage-6
+gate's soak runs `PackageManagerTest`: a test walking at every seed would add some four minutes
+over 1 000 seeds).
+
+**Departures.** (1) *The registry was not `inspect`'s time.* The brief's item 1, measured, saved
+some 40 ms of the debug run's 12.5 s; the 12 s were `ImageView::primitive_names`', fixed in WS-B's
+`crates/mt-boot/src/inspect.rs` by a separate commit, so that the bound the brief set holds. (2)
+*Senders by a walk over the index's methods, not a second index.* The brief names one map, selector
+to implementors; a senders map would hold every literal Symbol of every method (some 84 000
+literals) and need each replaced method's old literals at every save. The walk reads the methods
+the index enumerates without the class hierarchy — what ADR-021's K7 notes asked the index for — in
+the manager's turn, so its answer is one moment's too. (3) *The special and the inlined selectors
+are named, not found.* A `sendSpecial` names no literal; finding its senders would decode every
+method's bytecodes in the image (`Bytecodes decode:at:`, some 500 KB of them per query). The answer
+names the kind and says so, as the brief's "named as such" reads; a `perform: #=` or a send the
+compiler could not inline is still found by its literal. (4) *The inlined selectors are listed in
+`ToolSession`*, Kernel-Compiler having no list of them (WS-B8.2's files);
+`ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms` compiles each one's inline form
+in the image and finds no literal of it, and the same selector sent to a variable in the frame, so
+the list cannot drift from the compiler unseen. (5) *A Symbol inside a literal Array is not a
+sender*: data, where Pharo counts it; a pushed Symbol is, the frame not telling it from a sent one.
+(6) *`PackageManagerTest` checks the maintenance in place, `ToolSessionTest` the walk after a change
+behind the manager's back* (both through the operations as well): the soak runs the former over
+1 000 seeds. (7) *`tools/browser_check.py`*: `browser_pane`'s list counts read the four lists only
+(`.mt-list[data-list]`), the references list being a list too, and step 10 finds the export pane's
+**Close** in its pane (`pane_button`), the list's **Close** coming first in the page. (8)
+`complete:with:sources:kind:version:` became `complete:with:sources:kind:version:from:replacing:`;
+ADR-023 G.7's later small changes in `PackageManager` (`definableTypesOf:`, `shapeOfType:`) do not
+touch it.
+
+**For the other slices.** WS-E9.2 (beside it in `ToolSession`, `web/`, `browser_check.py`,
+`docs/web-tools.md`): the new names — `ToolSession >> implementors:id:`, `senders:id:`,
+`references:id:operation:`, `methodListOf:selector:operation:from:limit:`, `methodRowOf:selector:`,
+`selectorKindOf:`, `selectorNoteOf:operation:`, `ToolSession class >> methodListLimit`,
+`methodListLimitMaximum`, `inlinedSelectors`, the dispatch lines after `code.export`; in the page
+`#buildMethodMenu`, `#buildReferencesPane`, the `references` getter and `openReferences`,
+`moreReferences`, `closeReferences`, `openReference`, the exports `referenceLabel` and
+`referencesHeading`, the pane above the source pane's heading; in `browser_check.py`
+`references_steps` (the `--edit` leg's step 4b, `edit.references`), `references_state`,
+`reference_label`, `references_heading`, `right_click_element`. `inspect.elements`' paging, E9.2's,
+might take the same `{ from, limit }` words. WS-B8.2: `BoundaryRules >> tableFromImageFor:` still
+walks the class hierarchy for the classes that define a selector (K7's hand-over); `PackageManager
+implementorsOf:` answers that, but as a request, which a compile running in one of the manager's
+own turns could not make (§15.9.1). WS-W2.1 and WS-W2.2: the index holds Symbols only and needs no
+weak treatment.
+
+**Verification** on the branch merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1), its release
+and fault-injection binaries and a fresh image: the suite under each executor 1759 tests, 1672
+passing and 87 skipped — main's 1753, 1666 and 87 and the six new tests —, the fault-injection
+build 1716 passing and 43 skipped under each executor (1710 and 43, and the six);
+`PackageManagerTest` (17 tests) over parallel seeds 1..100, every one passing (22.5 s);
+`PackageManagerTest` and `ToolSessionTest` under `--level0` with each executor, 107 passing; the
+whole-corpus fixpoint (`verify --fixpoint --parallel`) 6766 methods, 7577 blocks, 0 differences
+(24.2 s on 15 workers); `manytalk convert corpus` changing nothing and `cargo test -p mt-boot
+--test temporaries` green (ADR-012's converted form); `tools/browser_check.py` on throw-away
+servers (`serve --port 0`, stopped by their stop line; DevTools on port 9351) — `--edit` with
+`edit.ok`, `edit.complete` and `edit.references` true and no console problem, the default leg,
+and before the merge `--reload`, `--busy` and `--two-tabs` —; the tools' tests (268, the five new
+mirrors' among them); `scripts/check.sh` green on the merged branch (2026-10-30 13:44 to 14:03; a
+run started at 12:53 was stopped when slice WS-A12.3 took the measuring lock at 13:03, and run
+again after its hold). Nothing of the slice runs, and it took no measuring lock (its brief asked for
+no hold).
+
+At the integrator's request, beside the slice, its own commit 45a520d: `web/EMBED.md`, the comment
+in `web/embed.py` and the `join:` comment it generates into `WebAssets` no longer say the image's
+parser is quadratic in a long literal (ADR-022's notes of slice B8.2, departure 3); the 8 KB cut
+stays, and `WebAssets` is regenerated (`web/embed.py --check` green).
