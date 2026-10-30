@@ -2851,7 +2851,9 @@ inside 967 against 977 ms; repeated writes 925 and 908, 945 and 951 ms; reads 80
 
 Slice WS-A12.2 (J row 4, L.4, L.9's row A12.2; ADR-021's notes of slice P1.2, "Named for M8"),
 2026-10-29, on main 9e0b819 (slice M8.0), brought to main 366a70a (D42's documents) before its first
-commit and merged with main TBD before its final verification. It indexes the grant table so that
+commit, merged with main 6bc9e11 (slice WS-H2.1's documents) and 698a839 (slices WS-D8.1 and
+WS-E9.0, no runtime crate) before it was measured, with b6ca973 (ADR-023, documents only) after,
+and with eea7c16 (slice WS-B8.1) before its final verification. It indexes the grant table so that
 an access finds the grants over its own slots without walking the rest; nothing outside
 `mt-authority` changes. What landed, in `crates/mt-authority/src/grants.rs` (the grant table), its
 new module `grants/range_index.rs` and the call sites in `fresh.rs`:
@@ -2936,12 +2938,12 @@ the slice's tree merged with 698a839, each over the image it built from its own 
 changed no runtime crate since 9e0b819, only `manytalk`'s runner and the corpus, 560 classes and
 6 560 methods against 547 and 6 325, so it is the slice's base runtime over the slice's own corpus
 —; the measuring lock held from 23:19 on 2026-10-29 to 00:14, its first quiet reading at 23:36, and
-TBD; every run after a quiet reading, total CPU below 5 % in `top`'s second sample, and repeated
-while the bench's own readings before or after it reached 5 % — 21 of `parks`' tries and 9 of
-`contexts`' were, and are left out —; medians of 5). **`parks`**, `family_costs --runs 1 --only
-parks --parks-members 2000,10000`, the three builds alternating run by run, each cell 9e0b819,
-698a839 and the slice, µs a member (the doit's clock counts milliseconds, half a microsecond a
-member at 2 000 and a tenth at 10 000):
+from 02:23 to 02:32 on 2026-10-30, its first at 02:24; every run after a quiet reading, total CPU
+below 5 % in `top`'s second sample, and repeated while the bench's own readings before or after it
+reached 5 % — 21 of `parks`' tries and 9 of `contexts`' were, and are left out —; medians of 5).
+**`parks`**, `family_costs --runs 1 --only parks --parks-members 2000,10000`, the three builds
+alternating run by run, each cell 9e0b819, 698a839 and the slice, µs a member (the doit's clock
+counts milliseconds, half a microsecond a member at 2 000 and a tenth at 10 000):
 
 | members | workers | a park | the predecessor's slot denied, window 0 | the successor's slot denied, window 0 |
 |---:|---:|---|---|---|
@@ -2957,6 +2959,26 @@ against 10.5, 17.6 against 17.5 and 18.7 against 18.5, within the clock's half m
 81.3 µs on one worker, 19.0 to 97.5 on fifteen) and the denials three to four times. The whole
 operation of 10 000 members on one worker, the predecessor's slot under window 16, takes 107 ms
 against 1 391 on 9e0b819 and 1 379 on 698a839; of 2 000, 21 ms against 73 and 71.
+
+**The rows that must not move**, main 698a839 against the slice, the two builds alternating. What
+the index costs a range grant's registration and return lies inside `parks`' park, 1.0 µs a member
+at 2 000 and 1.3 at 10 000 with all of the member's work. `sched_costs --only contexts`, µs an
+establishment, medians of 5: a structured fork under a read-only borrow of a whole region — a
+subtree grant admitted, listed in its region's list and returned, its holder's list reserved by the
+slice's rule — 44.10 against 44.40 (its runs 43.70–45.40 and 44.00–45.20); the read-only borrow's
+plan alone 31.80 against 32.60 (31.10–32.30 and 32.10–33.00), a plan the corpus builds without
+reaching a grant table; a plain future 1.70 against 1.75 and the primitive alone 1.45 against 1.55,
+one and two milliseconds of about 30 on the doit's clock, on paths the slice does not change; every
+other row within 1.4 %. `tx_costs --only rollback,detection --runs 5`, inside an attempt: the owned
+rows — the first and the repeated owned write, the owned read — 980 against 987, 950 against 965 and
+849 against 858 ms (+0.7 to +1.6 %), the empty transaction 872.5 against 852.5 ns an attempt; the
+shared rows −1.3 to +3.3 %, the largest the `SharedStorage` write, 668 against 690 ms, and the `var`
+class variable write, 650 against 670, neither reaching a grant table — within the runs' spread, 2
+to 6 % within one build, that M8.0's notes recorded. The three checks, `family_costs --only scaling`
+on fifteen workers, two runs each: G.5's 10 µs bodies outside a transaction 9.95× and 9.89× on
+698a839, 10.40× and 10.26× on the slice, at least 8×; Q.2's 100 µs bodies inside one transaction
+8.52× and 8.39×, 8.57× and 8.48×, at least 7×; G.5's 10 µs bodies inside one transaction 5.55× and
+5.38×, 5.70× and 5.53×, at least 5× (D38).
 
 **Departures**, each decided conservatively:
 
@@ -3016,4 +3038,9 @@ its kin); `Conformance-Borrowing`, `Conformance-Allocation`, `Conformance-Transa
 `MANYTALK_GC_STRESS=7` with each executor; the interleaving packages of the stage-6 gate, 152 tests,
 over reference seeds 1..100, test for test as on 698a839; `tx_grants` (18), `tx_families` (8),
 `lease_rows` (1) and `tx_stress` (26) in release, `tx_grants` and `tx_families` also under
-`MANYTALK_GC_STRESS=7`. TBD
+`MANYTALK_GC_STRESS=7`. Again on the tree merged with main eea7c16 (slice WS-B8.1), after the
+measurements, from 02:37 on 2026-10-30: `scripts/check.sh` green; the suite under each executor 1662
+tests, 1575 passing and 87 skipped, test for test as on eea7c16; the fault-injection build's 1662
+under each executor, 1619 passing, the same 43 skipped; the four packages' 103 tests over parallel
+seeds 1..100 and under `MANYTALK_GC_STRESS=7` with each executor; the interleaving packages' 152
+tests over reference seeds 1..100, test for test as on eea7c16; the release rows as above. TBD
