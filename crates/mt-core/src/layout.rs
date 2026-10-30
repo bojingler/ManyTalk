@@ -96,7 +96,11 @@ use crate::Format;
 /// weak object of an application's, no corpus class having had the shape —, but `manytalk verify`
 /// refuses it (layout mismatch) and `manytalk build` rebuilds it; a server's binary is swapped
 /// only with a fresh image. No slot index, object size, header bit or well-known class changed;
-/// the image format (1) and bytecode (2) versions are unchanged.
+/// the image format (1) and bytecode (2) versions are unchanged. Slice WS-W2.2 adds the format
+/// kind 5, the ephemeron (`crate::Format::Ephemeron`, ADR-023 D.1), at the same version (D.2:
+/// no binary of layout 10 had been released when it merged; images are rebuilt across the window,
+/// as at every layout change in a milestone): `Ephemeron` is the corpus's first class of the
+/// shape, which a binary of layout 10 without the kind would read as a corrupt header.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 10;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
@@ -2013,6 +2017,15 @@ mod tests {
         assert_eq!(Format::Weak as u8, 4);
         assert!(Format::Weak.holds_oops());
         assert_eq!(Format::from_kind(4), Some(Format::Weak));
+        // ADR-023 D.1, D.2 (slice WS-W2.2): kind 5, the ephemeron, shares the version; a class's
+        // FORMAT slot records it as it records the others.
+        assert_eq!(Format::Ephemeron as u8, 5);
+        assert!(Format::Ephemeron.holds_oops());
+        assert_eq!(Format::from_kind(5), Some(Format::Ephemeron));
+        assert_eq!(
+            class_object::decode(class_object::encode(Format::Ephemeron, 2)),
+            Some((Format::Ephemeron, 2))
+        );
         assert_eq!(class_object::SLOT_COUNT, 16);
         assert_eq!(well_known_classes::COUNT, 76);
     }

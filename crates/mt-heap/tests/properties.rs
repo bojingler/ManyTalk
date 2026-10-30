@@ -3,7 +3,10 @@
 //! stability (§2.1, §2.2), the Feistel bijection, ID exhaustion, order-free IDs, per-attempt
 //! chunks (ADR-006 hook 11), `Roots` rewriting, weak slots — since slice WS-W2.1 under the weak
 //! policy (ADR-023 B.2, D.6): the policy table under a policy function standing for the tables,
-//! the owners traced inside attempts, the load's strong treatment —, value completion, gc_stress
+//! the owners traced inside attempts, the load's strong treatment —, ephemerons since slice
+//! WS-W2.2 (ADR-023 D.1, D.4, D.6: the cases of the fixpoint, a chain deferred and released once
+//! per link, the fixpoint against a model of reachability over random graphs, the ephemeron roots'
+//! interface under a stand-in holder, kind 5 through save and load), value completion, gc_stress
 //! and image corruption (ADR-005).
 
 use std::collections::{HashMap, HashSet};
@@ -1546,6 +1549,658 @@ fn weak_objects_keep_their_format_and_live_referents_through_save_and_load() {
     );
     assert_eq!(h.format(referent), Format::Pointers);
     assert_eq!(h.tag(lent), Tag(6));
+}
+
+/// An ephemeron of `tag` (ADR-023 D.1, format kind 5) with a key slot and `values` value-part
+/// slots, all `nil`; pushed onto `roots`.
+fn ephemeron(heap: &mut Heap, roots: &mut RootSet, tag: u32, values: usize) -> Oop {
+    let e = heap
+        .alloc(
+            W0,
+            roots,
+            AllocRequest::new(class(15), Format::Ephemeron, 1 + values).with_tag(Tag(tag)),
+        )
+        .unwrap();
+    roots.push(e);
+    e
+}
+
+/// A plain identity object with `slots` slots, pushed onto `roots`.
+fn plain(heap: &mut Heap, roots: &mut RootSet, slots: usize) -> Oop {
+    let o = heap
+        .alloc(W0, roots, AllocRequest::pointers(class(12), slots))
+        .unwrap();
+    roots.push(o);
+    o
+}
+
+#[test]
+fn an_ephemeron_keeps_its_value_part_only_while_its_key_is_reached_from_elsewhere() {
+    // ADR-023 D.1 (slice WS-W2.2) on a heap without hooks — tag 5 a private region's, so
+    // application-weak, tag 2 region 0's, strong (B.2) —, the roots holding the ephemerons and
+    // only what each case says: (a) a key the roots reach keeps key and value part; (c) a key
+    // reached only through a surviving ephemeron's value part is kept; (b) a key only its own
+    // value part reaches is not — key and value part cleared together, the value part's objects
+    // gone —, and (d) neither is a key reached only through a cleared ephemeron's value part; (e)
+    // an immediate key and (f) a completed value as the key never clear (the collector's defence:
+    // D47 refuses a value key at the store); (g) region 0's ephemeron holds strongly; (h) a key in
+    // a discarded chunk clears it at once (§28.4); and a weak slot keeps what a surviving
+    // ephemeron's value part keeps — the weak pass runs after the fixpoint — and loses what a
+    // cleared one held.
+    let mut heap = heap(51, 1);
+    let mut r = RootSet::new();
+    let a = ephemeron(&mut heap, &mut r, 5, 1);
+    let a_key = plain(&mut heap, &mut r, 0);
+    let b = ephemeron(&mut heap, &mut r, 5, 1);
+    let b_key = plain(&mut heap, &mut r, 0);
+    let b_value = plain(&mut heap, &mut r, 2);
+    let c = ephemeron(&mut heap, &mut r, 5, 1);
+    let c_key = plain(&mut heap, &mut r, 0);
+    let c_value = plain(&mut heap, &mut r, 0);
+    let d = ephemeron(&mut heap, &mut r, 5, 1);
+    let d_key = plain(&mut heap, &mut r, 0);
+    let d_value = plain(&mut heap, &mut r, 0);
+    let e = ephemeron(&mut heap, &mut r, 5, 1);
+    let e_value = plain(&mut heap, &mut r, 0);
+    let f = ephemeron(&mut heap, &mut r, 5, 1);
+    let f_key = heap
+        .alloc(
+            W0,
+            &mut r,
+            AllocRequest::pointers(class(13), 0).in_branch(Branch::Value),
+        )
+        .unwrap();
+    r.push(f_key);
+    let f_value = plain(&mut heap, &mut r, 0);
+    let g = ephemeron(&mut heap, &mut r, 2, 1);
+    let g_key = plain(&mut heap, &mut r, 0);
+    let g_value = plain(&mut heap, &mut r, 0);
+    let h = ephemeron(&mut heap, &mut r, 5, 1);
+    let h_value = plain(&mut heap, &mut r, 0);
+    let weak = heap
+        .alloc(
+            W0,
+            &mut r,
+            AllocRequest::new(class(11), Format::Weak, 3).with_tag(Tag(5)),
+        )
+        .unwrap();
+    r.push(weak);
+    heap.begin_attempt(W0, AttemptId(9));
+    let h_key = plain(&mut heap, &mut r, 0);
+    heap.end_attempt(W0, AttemptId(9)).unwrap();
+    // No allocation from here on: the oops stay where they are.
+    heap.complete_value(f_key, 0xE7E7).unwrap();
+    let pairs = [
+        (a, a_key, c_key),
+        (b, b_key, b_value),
+        (c, c_key, c_value),
+        (d, d_key, d_value),
+        (e, Oop::small_integer(7).unwrap(), e_value),
+        (f, f_key, f_value),
+        (g, g_key, g_value),
+        (h, h_key, h_value),
+    ];
+    for (eph, key, value) in pairs {
+        heap.set_slot(eph, 0, key);
+        heap.set_slot(eph, 1, value);
+    }
+    heap.set_slot(b_value, 0, b_key);
+    heap.set_slot(b_value, 1, d_key);
+    heap.set_slot(weak, 0, c_key);
+    heap.set_slot(weak, 1, b_key);
+    heap.set_slot(weak, 2, b_value);
+    r.oops = vec![a, a_key, b, c, d, e, f, g, h, weak];
+    heap.discard_attempt(AttemptId(9)).unwrap();
+    let before = heap.stats();
+    heap.collect(&mut [&mut r]);
+    let after = heap.stats();
+    let nil = heap.nil();
+    let [a, a_key, b, c, d, e, f, g, h, weak] = <[Oop; 10]>::try_from(&r[..]).unwrap();
+    for eph in [a, b, c, d, e, f, g, h] {
+        assert_eq!(heap.format(eph), Format::Ephemeron, "kind 5 is kept");
+    }
+    assert_eq!(heap.slot(a, 0), a_key, "(a) its key is a root");
+    let c_key = heap.slot(a, 1);
+    assert_ne!(c_key, nil, "(a) its value part is kept");
+    assert_eq!(heap.slot(c, 0), c_key, "(c) reached through a's value part");
+    assert_ne!(heap.slot(c, 1), nil, "(c) its value part is kept");
+    assert_eq!([heap.slot(b, 0), heap.slot(b, 1)], [nil; 2], "(b) cleared");
+    assert_eq!([heap.slot(d, 0), heap.slot(d, 1)], [nil; 2], "(d) cleared");
+    assert_eq!(heap.slot(e, 0), Oop::small_integer(7).unwrap(), "(e)");
+    assert_ne!(heap.slot(e, 1), nil, "(e) never clears");
+    assert_eq!(heap.ident_hash(heap.slot(f, 0)), 0xE7E7, "(f)");
+    assert_ne!(heap.slot(f, 1), nil, "(f) never clears");
+    assert!(
+        heap.slot(g, 0) != nil && heap.slot(g, 1) != nil,
+        "(g) region 0 holds strongly"
+    );
+    assert_eq!([heap.slot(h, 0), heap.slot(h, 1)], [nil; 2], "(h) cleared");
+    assert_eq!(
+        heap.slot(weak, 0),
+        c_key,
+        "kept by a's surviving value part"
+    );
+    assert_eq!(
+        [heap.slot(weak, 1), heap.slot(weak, 2)],
+        [nil; 2],
+        "b's key and value part gone with b"
+    );
+    assert_eq!(
+        after.ephemerons_cleared - before.ephemerons_cleared,
+        3,
+        "b, d and h"
+    );
+    assert_eq!(after.weak_held_strongly - before.weak_held_strongly, 1, "g");
+}
+
+#[test]
+fn a_chain_of_ephemerons_defers_and_releases_each_once() {
+    // ADR-023 D.1: n ephemerons in a chain — each value part the next key —, copied and decided
+    // last link first, so that every link but the first waits for its key: the first key a root,
+    // n − 1 deferrals, each released once by the copy of its key, every link kept; the same chain
+    // without its first key rooted defers all n and clears all n.
+    for rooted in [true, false] {
+        let n = 1_000;
+        let mut heap = heap(52, 1);
+        let mut r = RootSet::new();
+        let links = plain(&mut heap, &mut r, n);
+        let mut keys = Vec::new();
+        for _ in 0..=n {
+            keys.push(plain(&mut heap, &mut r, 0));
+        }
+        let mut chain = Vec::new();
+        for _ in 0..n {
+            chain.push(ephemeron(&mut heap, &mut r, 5, 1));
+        }
+        // No allocation from here on.
+        for (k, &eph) in chain.iter().enumerate() {
+            heap.set_slot(eph, 0, keys[k]);
+            heap.set_slot(eph, 1, keys[k + 1]);
+            heap.set_slot(links, n - 1 - k, eph);
+        }
+        r.oops = vec![links];
+        if rooted {
+            r.push(keys[0]);
+        }
+        let before = heap.stats();
+        heap.collect(&mut [&mut r]);
+        let after = heap.stats();
+        let links = r[0];
+        let deferred = after.ephemerons_deferred - before.ephemerons_deferred;
+        let cleared = after.ephemerons_cleared - before.ephemerons_cleared;
+        if rooted {
+            assert_eq!((deferred, cleared), (n as u64 - 1, 0));
+            for k in 0..n {
+                let eph = heap.slot(links, n - 1 - k);
+                assert_ne!(heap.slot(eph, 0), heap.nil(), "link {k} kept");
+                if k + 1 < n {
+                    let next = heap.slot(links, n - 2 - k);
+                    assert_eq!(
+                        heap.slot(eph, 1),
+                        heap.slot(next, 0),
+                        "link {k} reaches the next"
+                    );
+                }
+            }
+        } else {
+            assert_eq!((deferred, cleared), (n as u64, n as u64));
+            for k in 0..n {
+                let eph = heap.slot(links, k);
+                assert_eq!([heap.slot(eph, 0), heap.slot(eph, 1)], [heap.nil(); 2]);
+            }
+        }
+    }
+}
+
+/// The model of one node of [`the_ephemeron_fixpoint_agrees_with_a_model_of_reachability`]'s
+/// graphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Node {
+    Plain,
+    /// An ephemeron; `true` for region 0's, which holds strongly.
+    Ephemeron(bool),
+    /// A weak object; `true` for region 0's.
+    Weak(bool),
+}
+
+/// A model slot: `None` nil, `Some(Err(n))` the SmallInteger `n`, `Some(Ok(i))` node `i`.
+type MSlot = Option<Result<usize, i64>>;
+
+#[test]
+fn the_ephemeron_fixpoint_agrees_with_a_model_of_reachability() {
+    // ADR-023 D.1 against a model: random graphs of plain objects, ephemerons and weak objects,
+    // private (tag 5, application-weak) and region 0's (strong), with immediates among their
+    // slots and keys; the model's survivors are the least fixpoint of the strong edges — a weak
+    // object's slots none unless it is strong, an ephemeron's slots once its key is an immediate
+    // or a survivor. After one collection every node survives exactly when the model says — read
+    // through an allocation-weak registry (tag 0), which keeps nothing —, every surviving
+    // ephemeron is whole or cleared and every surviving weak slot kept or cleared as the model
+    // says, and no ephemeron was deferred twice.
+    for seed in 0..40u64 {
+        let mut rng = Rng(seed * 7_919 + 3);
+        let n = 60 + rng.below(240) as usize;
+        let mut heap = heap(60 + seed, 1);
+        let mut all = RootSet::new();
+        let registry = heap
+            .alloc(
+                W0,
+                &mut all,
+                AllocRequest::new(class(11), Format::Weak, n).with_tag(Tag(0)),
+            )
+            .unwrap();
+        all.push(registry);
+        let mut nodes = Vec::with_capacity(n);
+        let mut slots: Vec<Vec<MSlot>> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let strong = rng.chance(15);
+            let node = match rng.below(10) {
+                0..=3 => Node::Plain,
+                4..=7 => Node::Ephemeron(strong),
+                _ => Node::Weak(strong),
+            };
+            let tag = |s: bool| if s { 2 } else { 5 };
+            let (format, len, tag) = match node {
+                Node::Plain => (Format::Pointers, rng.below(4) as usize, 5),
+                Node::Ephemeron(s) => (Format::Ephemeron, 1 + rng.below(3) as usize, tag(s)),
+                Node::Weak(s) => (Format::Weak, 1 + rng.below(3) as usize, tag(s)),
+            };
+            let o = heap
+                .alloc(
+                    W0,
+                    &mut all,
+                    AllocRequest::new(class(16), format, len).with_tag(Tag(tag)),
+                )
+                .unwrap();
+            all.push(o);
+            nodes.push(node);
+            slots.push(vec![None; len]);
+        }
+        // No allocation from here on.
+        for i in 0..n {
+            for k in 0..slots[i].len() {
+                let slot = match rng.below(10) {
+                    0 => None,
+                    1 => Some(Err(rng.below(100) as i64)),
+                    _ => Some(Ok(rng.below(n as u64) as usize)),
+                };
+                slots[i][k] = slot;
+                let oop = match slot {
+                    None => heap.nil(),
+                    Some(Err(v)) => Oop::small_integer(v).unwrap(),
+                    Some(Ok(j)) => all[1 + j],
+                };
+                heap.set_slot(all[1 + i], k, oop);
+            }
+            heap.set_slot(all[0], i, all[1 + i]);
+        }
+        let roots: Vec<usize> = (0..n).filter(|_| rng.chance(8)).collect();
+        // The model: the least fixpoint.
+        let mut live = vec![false; n];
+        for &i in &roots {
+            live[i] = true;
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                if !live[i] {
+                    continue;
+                }
+                let traced = match nodes[i] {
+                    Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => true,
+                    Node::Ephemeron(false) => match slots[i][0] {
+                        Some(Ok(key)) => live[key],
+                        _ => true,
+                    },
+                    Node::Weak(false) => false,
+                };
+                if traced {
+                    for slot in &slots[i] {
+                        if let Some(Ok(j)) = *slot
+                            && !live[j]
+                        {
+                            live[j] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut held = RootSet::new();
+        held.push(all[0]);
+        for &i in &roots {
+            held.push(all[1 + i]);
+        }
+        drop(all);
+        let before = heap.stats();
+        heap.collect(&mut [&mut held]);
+        let after = heap.stats();
+        let registry = held[0];
+        let nil = heap.nil();
+        let now = |i: usize| heap.slot(registry, i);
+        let expect = |slot: MSlot| match slot {
+            None => nil,
+            Some(Err(v)) => Oop::small_integer(v).unwrap(),
+            Some(Ok(j)) => now(j),
+        };
+        let mut cleared = 0;
+        let mut ephemerons = 0;
+        for i in 0..n {
+            assert_eq!(
+                now(i) != nil,
+                live[i],
+                "seed {seed}: node {i} ({:?})",
+                nodes[i]
+            );
+            if !live[i] {
+                continue;
+            }
+            let o = now(i);
+            let whole: Vec<Oop> = slots[i].iter().map(|&s| expect(s)).collect();
+            let actual: Vec<Oop> = (0..slots[i].len()).map(|k| heap.slot(o, k)).collect();
+            match nodes[i] {
+                Node::Plain | Node::Ephemeron(true) | Node::Weak(true) => {
+                    assert_eq!(actual, whole, "seed {seed}: node {i} whole")
+                }
+                Node::Ephemeron(false) => {
+                    ephemerons += 1;
+                    let reached = match slots[i][0] {
+                        Some(Ok(key)) => live[key],
+                        _ => true,
+                    };
+                    if reached {
+                        assert_eq!(actual, whole, "seed {seed}: ephemeron {i} kept");
+                    } else {
+                        cleared += 1;
+                        assert!(
+                            actual.iter().all(|&o| o == nil),
+                            "seed {seed}: ephemeron {i} cleared"
+                        );
+                    }
+                }
+                Node::Weak(false) => {
+                    for (k, &slot) in slots[i].iter().enumerate() {
+                        let kept = match slot {
+                            Some(Ok(j)) => live[j],
+                            _ => true,
+                        };
+                        let want = if kept { expect(slot) } else { nil };
+                        assert_eq!(actual[k], want, "seed {seed}: weak {i} slot {k}");
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            after.ephemerons_cleared - before.ephemerons_cleared,
+            cleared,
+            "seed {seed}"
+        );
+        assert!(
+            after.ephemerons_deferred - before.ephemerons_deferred <= ephemerons,
+            "seed {seed}: each ephemeron deferred at most once"
+        );
+    }
+}
+
+/// A root holder standing in for slice WS-W2.3's ledger (ADR-023 D.4): pairs `(tag, key, value
+/// part)` it names as ephemeron roots while a collection traces it — tracing them strongly at
+/// any other time —, and what it is told after each fixpoint: its reached pairs written back, its
+/// unreached ones dropped unread.
+struct StandInHolder {
+    pairs: std::sync::Mutex<Vec<(u64, Oop, Vec<Oop>)>>,
+    unreached: std::sync::Mutex<Vec<u64>>,
+}
+
+impl mt_heap::EphemeronRootHolder for StandInHolder {
+    fn settle(&self, settled: &[mt_heap::SettledEphemeronRoot<'_>]) {
+        let mut pairs = self.pairs.lock().unwrap();
+        for pair in settled {
+            let k = pairs.iter().position(|p| p.0 == pair.tag).unwrap();
+            match pair.key {
+                Some(key) => {
+                    pairs[k].1 = key;
+                    pairs[k].2 = pair.value_part.to_vec();
+                }
+                None => {
+                    assert!(pair.value_part.is_empty() && !pair.reached());
+                    pairs.remove(k);
+                    self.unreached.lock().unwrap().push(pair.tag);
+                }
+            }
+        }
+    }
+}
+
+/// The stand-in's root set: its holder, shared with the collection, and its strong roots.
+struct StandInRoots {
+    holder: std::sync::Arc<StandInHolder>,
+    strong: RootSet,
+}
+
+impl Roots for StandInRoots {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.strong.trace(visitor);
+        let holder: std::sync::Arc<dyn mt_heap::EphemeronRootHolder> = self.holder.clone();
+        let mut pairs = self.holder.pairs.lock().unwrap();
+        match mt_heap::EphemeronRoots::open(&holder) {
+            Some(mut roots) => {
+                for (tag, key, values) in pairs.iter() {
+                    roots.name(*tag, *key, values);
+                }
+            }
+            None => {
+                for (_, key, values) in pairs.iter_mut() {
+                    visitor(key);
+                    values.iter_mut().for_each(&mut *visitor);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_root_holder_names_ephemeron_roots_and_learns_which_keys_were_not_reached() {
+    // ADR-023 D.4 (slice WS-W2.2's interface, for WS-W2.3's idle actors): a stand-in holder names
+    // pairs — a key it does not trace, a value part traced only once the key is reached — and,
+    // after the fixpoint, learns which keys were not reached: (1) a key a strong root reaches,
+    // (2) a key only its own value part reaches, (3) a key reached only through a heap
+    // ephemeron's value part whose key is a root, (4) a key reached only through pair 1's value
+    // part, (5) a key reached only through its own value part and pair 2's (unreached with 2),
+    // (6) an immediate key, (7) a key in a discarded chunk. The reached pairs come back
+    // relocated, and the holder writes them back; a weak slot of an unreached key is cleared in
+    // the same collection. Outside a collection — an image save's enumeration of its persisted
+    // roots — the holder traces its pairs strongly, and they travel in the image.
+    let mut heap = heap(53, 1);
+    let mut r = RootSet::new();
+    let k1 = plain(&mut heap, &mut r, 0);
+    let v1 = plain(&mut heap, &mut r, 1);
+    let k2 = plain(&mut heap, &mut r, 0);
+    let v2 = plain(&mut heap, &mut r, 2);
+    let k3 = plain(&mut heap, &mut r, 0);
+    let v3 = plain(&mut heap, &mut r, 0);
+    let k4 = plain(&mut heap, &mut r, 0);
+    let k5 = plain(&mut heap, &mut r, 0);
+    let v6 = plain(&mut heap, &mut r, 0);
+    let heap_eph = ephemeron(&mut heap, &mut r, 5, 1);
+    let heap_key = plain(&mut heap, &mut r, 0);
+    let weak = heap
+        .alloc(
+            W0,
+            &mut r,
+            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(5)),
+        )
+        .unwrap();
+    r.push(weak);
+    heap.begin_attempt(W0, AttemptId(4));
+    let k7 = plain(&mut heap, &mut r, 0);
+    heap.end_attempt(W0, AttemptId(4)).unwrap();
+    // No allocation from here on.
+    heap.set_slot(v1, 0, k4);
+    heap.set_slot(v2, 0, k2);
+    heap.set_slot(v2, 1, k5);
+    heap.set_slot(heap_eph, 0, heap_key);
+    heap.set_slot(heap_eph, 1, k3);
+    heap.set_slot(weak, 0, k2);
+    heap.set_slot(weak, 1, k4);
+    let seven = Oop::small_integer(7).unwrap();
+    let holder = std::sync::Arc::new(StandInHolder {
+        pairs: std::sync::Mutex::new(vec![
+            (1, k1, vec![v1]),
+            (2, k2, vec![v2]),
+            (3, k3, vec![v3, seven]),
+            (4, k4, vec![]),
+            (5, k5, vec![k5]),
+            (6, seven, vec![v6]),
+            (7, k7, vec![v1]),
+        ]),
+        unreached: std::sync::Mutex::new(Vec::new()),
+    });
+    let mut stand_in = StandInRoots {
+        holder: holder.clone(),
+        strong: RootSet {
+            oops: vec![k1, heap_eph, heap_key, weak],
+        },
+    };
+    drop(r);
+    heap.discard_attempt(AttemptId(4)).unwrap();
+    heap.collect(&mut [&mut stand_in]);
+    let mut unreached = holder.unreached.lock().unwrap().clone();
+    unreached.sort_unstable();
+    assert_eq!(unreached, [2, 5, 7], "pairs 2, 5 and 7 were not reached");
+    let pairs = holder.pairs.lock().unwrap().clone();
+    let [k1, heap_eph, _, weak] = <[Oop; 4]>::try_from(&stand_in.strong[..]).unwrap();
+    let pair = |tag: u64| pairs.iter().find(|p| p.0 == tag).unwrap().clone();
+    assert_eq!(pair(1).1, k1, "pair 1's key relocated with the root");
+    let v1 = pair(1).2[0];
+    let k4 = heap.slot(v1, 0);
+    assert_eq!(pair(4).1, k4, "pair 4 reached through pair 1's value part");
+    assert_eq!(
+        pair(3).1,
+        heap.slot(heap_eph, 1),
+        "pair 3 reached through a heap ephemeron's value part"
+    );
+    assert_eq!(pair(3).2[1], seven);
+    assert_eq!(pair(6).1, seven, "an immediate key is reached");
+    assert!(heap.contains(pair(6).2[0]));
+    assert_eq!(
+        heap.slot(weak, 0),
+        heap.nil(),
+        "the unreached key's weak slot cleared"
+    );
+    assert_eq!(
+        heap.slot(weak, 1),
+        k4,
+        "a reached pair's key keeps its weak slot"
+    );
+    // A second collection: every pair left is reached again, nothing more is dropped.
+    heap.collect(&mut [&mut stand_in]);
+    assert_eq!(holder.unreached.lock().unwrap().len(), 3);
+    assert_eq!(holder.pairs.lock().unwrap().len(), 4);
+    // An image save: its collection names the pairs; its enumeration of the persisted roots,
+    // outside the collection's root tracing, traces them strongly, after the strong roots.
+    let image = heap
+        .save(&mut [&mut stand_in], &ImageMeta::default())
+        .unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+    let tags: Vec<u64> = holder.pairs.lock().unwrap().iter().map(|p| p.0).collect();
+    assert_eq!(tags, [1, 3, 4, 6]);
+    // The four strong roots, then each pair's key and value part: 1 (k1, v1), 3 (k3, v3, 7),
+    // 4 (k4) and 6 (7, v6).
+    let persisted = &loaded.roots;
+    assert_eq!(persisted.len(), 4 + 2 + 3 + 1 + 2);
+    assert_eq!(
+        persisted[4], persisted[0],
+        "pair 1's key is the strong root k1"
+    );
+    assert_eq!(
+        loaded.heap.slot(persisted[5], 0),
+        persisted[9],
+        "v1 reaches pair 4's key"
+    );
+    assert_eq!([persisted[8], persisted[10]], [seven; 2]);
+}
+
+#[test]
+fn ephemerons_keep_their_format_and_live_referents_through_save_and_load() {
+    // ADR-023 D.6 (slice WS-W2.2): kind 5 travels in the image; the save's collection applies the
+    // session's policy — a lent tag 6 strong, tag 5 application-weak —, so of two ephemerons
+    // whose key only their own value part reaches, the private one is cleared and the lent one
+    // kept; and the load holds every ephemeron strongly, so the kept one survives the relocation,
+    // where B.2's table without the tables would clear it — as the loaded heap's own collection
+    // then does. An ephemeron is never a value's: completion refuses it, and so does the loader.
+    let mut heap = heap(54, 1);
+    let hooks = std::sync::Arc::new(TablesStandIn {
+        lent: vec![6],
+        owners: Vec::new(),
+        reported: std::sync::Mutex::new(Vec::new()),
+    });
+    assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
+    let mut r = RootSet::new();
+    for tag in [5u32, 6] {
+        ephemeron(&mut heap, &mut r, tag, 1);
+        plain(&mut heap, &mut r, 0);
+        plain(&mut heap, &mut r, 1);
+        let [eph, key, value] = <[Oop; 3]>::try_from(&r[r.len() - 3..]).unwrap();
+        heap.set_slot(value, 0, key);
+        heap.set_slot(eph, 0, key);
+        heap.set_slot(eph, 1, value);
+        r.oops.truncate(r.len() - 2);
+    }
+    let image = heap.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    let (private, lent) = (r[0], r[1]);
+    assert_eq!(
+        [heap.slot(private, 0), heap.slot(private, 1)],
+        [heap.nil(); 2],
+        "the save cleared tag 5's"
+    );
+    assert_ne!(heap.slot(lent, 0), heap.nil(), "the save kept the lent one");
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+    let mut h = loaded.heap;
+    let (private, lent) = (loaded.roots[0], loaded.roots[1]);
+    assert_eq!(
+        [h.format(private), h.format(lent)],
+        [Format::Ephemeron; 2],
+        "kind 5 restored"
+    );
+    assert_eq!(h.slot(private, 0), h.nil());
+    let key = h.slot(lent, 0);
+    assert_ne!(key, h.nil(), "the load holds the ephemeron strongly (D.6)");
+    assert_eq!(
+        h.slot(h.slot(lent, 1), 0),
+        key,
+        "its value part reaches its key"
+    );
+    assert_eq!(h.tag(lent), Tag(6));
+    let mut held = RootSet {
+        oops: loaded.roots.clone(),
+    };
+    h.collect(&mut [&mut held]);
+    assert_eq!(
+        h.slot(held[1], 0),
+        h.nil(),
+        "without hooks tag 6 is private: cleared by the loaded heap's collection"
+    );
+    let mut r = RootSet::new();
+    let value_eph = h
+        .alloc(
+            W0,
+            &mut r,
+            AllocRequest::new(class(15), Format::Ephemeron, 2).in_branch(Branch::Value),
+        )
+        .unwrap();
+    assert_eq!(
+        h.complete_value(value_eph, 1),
+        Err(mt_heap::CompletionError::Ephemeron)
+    );
+    assert!(!h.is_completed(value_eph));
+    r.push(value_eph);
+    let forged = h.save(&mut [&mut r], &ImageMeta::default()).unwrap();
+    assert_eq!(
+        Heap::load_with(&forged, BASE_A, 1 << 20).err(),
+        Some(ImageError::Corrupt("an ephemeron in the value branch"))
+    );
 }
 
 #[test]

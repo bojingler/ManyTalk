@@ -12,14 +12,14 @@ pub enum Branch {
 
 /// Object format: how the body words are interpreted (H0 bits 8–13).
 ///
-/// The element count in H0's SIZE field is in the unit of the format: oops for the three
+/// The element count in H0's SIZE field is in the unit of the format: oops for the four
 /// reference formats, 64-bit words for `Words`, bytes for `Bytes`. The two high bits of the
 /// format byte are modifiers, never part of the format value: bit 14
 /// (`Header0::REFERENCE_FREE`, ADR-016 §2) marks a completed value without identity references,
 /// and bit 15 (`Header0::OVERFLOW_LENGTH`) an object whose element count did not fit the 24-bit
 /// SIZE field and is stored in a length word that follows the header.
 ///
-/// Bits 8–13 hold the **format kind**: the five formats' own values, and one kind more,
+/// Bits 8–13 hold the **format kind**: the six formats' own values, and one kind more,
 /// [`Format::BYTES_ASCII_KIND`] (`variableByteAscii`, 33: the `Bytes` kind with the kind's high
 /// bit, FORMAT bit 13, set; ADR-021 E.4 b and the ADR-001 amendment of slice WS-A11.3) — a
 /// completed byte value whose bytes are all ASCII, written by completion alone.
@@ -46,16 +46,28 @@ pub enum Format {
     /// transaction attempt strong for the collection, every other region application-weak — its
     /// identity referents cleared, its values kept (`mt_heap::weak`).
     Weak = 4,
+    /// An **ephemeron** (ADR-023 D.1; spec §28.4, §29; slice WS-W2.2, at runtime layout version
+    /// 10 beside the weak policy, D.2): every body word is an oop, the first the **key** and the
+    /// rest the **value part**, which the object keeps only while its key is reached from
+    /// elsewhere than ephemerons' value parts — key and value part cleared to `nil` together once
+    /// nothing else reaches the key, so a value that reaches its own key does not keep it. The
+    /// collector decides it by its H1 tag as the weak policy decides a weak object (strong in
+    /// region 0, a shared region, lent storage and for an owner inside a transaction attempt) and
+    /// runs the indexed fixpoint over the others (`mt_heap`'s copier: deferred by its key,
+    /// released when the key is copied). Never a value's — completion refuses it — and never
+    /// reference-free; no header bit marks it (bits 6–7 stay reserved, ADR-006 hook 2).
+    Ephemeron = 5,
 }
 
 impl Format {
     /// Every format, in numeric order.
-    pub const ALL: [Format; 5] = [
+    pub const ALL: [Format; 6] = [
         Format::Pointers,
         Format::Bytes,
         Format::Words,
         Format::CompiledCode,
         Format::Weak,
+        Format::Ephemeron,
     ];
 
     /// The format kind `variableByteAscii` (ADR-021 E.4 b; the ADR-001 amendment of slice
@@ -76,12 +88,13 @@ impl Format {
             2 => Some(Format::Words),
             3 => Some(Format::CompiledCode),
             4 => Some(Format::Weak),
+            5 => Some(Format::Ephemeron),
             _ => None,
         }
     }
 
     /// The format of the format kind `kind` (FORMAT bits 8–13): its own format for the kinds
-    /// 0–4, `Bytes` for [`Format::BYTES_ASCII_KIND`] (33), `None` for every other, unassigned,
+    /// 0–5, `Bytes` for [`Format::BYTES_ASCII_KIND`] (33), `None` for every other, unassigned,
     /// kind (a corrupt header).
     #[inline]
     pub const fn from_kind(kind: u8) -> Option<Format> {
@@ -93,10 +106,14 @@ impl Format {
     }
 
     /// `true` when the body words are oops that the collector must scan (`Pointers`,
-    /// `CompiledCode`, `Weak`).
+    /// `CompiledCode`, `Weak`, `Ephemeron`) — the weak and ephemeron ones as their policy and
+    /// the fixpoint decide (ADR-023 B.2, D.1).
     #[inline]
     pub const fn holds_oops(self) -> bool {
-        matches!(self, Format::Pointers | Format::CompiledCode | Format::Weak)
+        matches!(
+            self,
+            Format::Pointers | Format::CompiledCode | Format::Weak | Format::Ephemeron
+        )
     }
 }
 
@@ -243,8 +260,9 @@ impl Header0 {
     /// Largest element count the SIZE field holds.
     pub const MAX_SIZE: u32 = 0xFF_FFFF;
     const FORMAT_SHIFT: u32 = 8;
-    /// The format kind: bits 8–13 (64 kinds, six used — the five formats and the ASCII kind of
-    /// ADR-021 E.4 b; ADR-001's amendments of ADR-016 and of slice WS-A11.3).
+    /// The format kind: bits 8–13 (64 kinds, seven used — the six formats, the ephemeron's kind 5
+    /// among them since slice WS-W2.2, and the ASCII kind of ADR-021 E.4 b; ADR-001's amendments of
+    /// ADR-016, of slice WS-A11.3 and of slice WS-W2.2).
     const FORMAT_MASK: u64 = 0x3F << Self::FORMAT_SHIFT;
     const CLASS_SHIFT: u32 = 16;
     const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
@@ -373,14 +391,16 @@ impl Header0 {
     /// `Bytes` with exactly the code the five formats alone decoded with (ADR-021 E.4 b: mapping
     /// a sixth kind value onto `Bytes` instead cost every slot access's decode some five
     /// instructions, C.1's `Plain` loop 3 %). The same answer as `format` for every assigned
-    /// kind and `None` for the kinds 5–31; the unassigned kinds 32 and 34–36, which no header of
-    /// a heap holds, would read as their low bits' format — `format` refuses them.
+    /// kind and `None` for the kinds 6–31 — the ephemeron's kind 5 (ADR-023 D.1) is a format of
+    /// its own, so its decode is the same bounds test with a bound one higher —; the unassigned
+    /// kinds 32 and 34–37, which no header of a heap holds, would read as their low bits' format
+    /// — `format` refuses them.
     #[inline]
     pub const fn live_format(self) -> Option<Format> {
         Format::from_u8(((self.0 >> Self::FORMAT_SHIFT) & 0x1F) as u8)
     }
 
-    /// The format kind, FORMAT bits 8–13 (0–4 the formats, [`Format::BYTES_ASCII_KIND`] 33, the
+    /// The format kind, FORMAT bits 8–13 (0–5 the formats, [`Format::BYTES_ASCII_KIND`] 33, the
     /// rest unassigned).
     #[inline]
     pub const fn kind(self) -> u8 {
@@ -654,7 +674,13 @@ mod tests {
         );
         assert_eq!(Header0::MAX_SIZE, ClassIndex::MAX);
         assert_eq!(ClassIndex::new(ClassIndex::MAX + 1), None);
-        assert_eq!(Format::from_u8(5), None);
+        // ADR-023 D.1 (slice WS-W2.2): kind 5 is the ephemeron's; 6 is the first unassigned.
+        assert_eq!(Format::from_u8(5), Some(Format::Ephemeron));
+        assert_eq!(
+            Header0::new(zero, Format::Ephemeron, Branch::Identity, 0).raw(),
+            5 << 8
+        );
+        assert_eq!(Format::from_u8(6), None);
         assert_eq!(Format::from_u8(0x7F), None);
         assert_eq!(
             Header0::from_raw(0x7F << 8).format(),
@@ -670,6 +696,7 @@ mod tests {
             Format::Pointers.holds_oops()
                 && Format::CompiledCode.holds_oops()
                 && Format::Weak.holds_oops()
+                && Format::Ephemeron.holds_oops()
         );
         assert!(!Format::Bytes.holds_oops() && !Format::Words.holds_oops());
     }
@@ -703,10 +730,12 @@ mod tests {
             assert_eq!(marked.with_gc_mark(true).without_gc_bits(), marked);
             assert!(format!("{marked:?}").contains("reference-free"));
         }
-        // Kind values 5..=63 but 33 are unassigned: corrupt, whatever the modifiers say (33 is the
-        // ASCII kind, `the_ascii_kind_reads_as_bytes_and_is_told_apart`).
+        // Kind values 6..=63 but 33 are unassigned: corrupt, whatever the modifiers say (33 is the
+        // ASCII kind, `the_ascii_kind_reads_as_bytes_and_is_told_apart`; 5 the ephemeron's since
+        // slice WS-W2.2).
         assert_eq!(Header0::from_raw(0x3F << 8).format(), None);
-        assert_eq!(Header0::from_raw(5 << 8).format(), None);
+        assert_eq!(Header0::from_raw(6 << 8).format(), None);
+        assert_eq!(Header0::from_raw(5 << 8).format(), Some(Format::Ephemeron));
         assert_eq!(
             Header0::from_raw((0x20 << 8) | Header0::REFERENCE_FREE).format(),
             None
@@ -733,20 +762,21 @@ mod tests {
             assert_eq!(Format::from_kind(format as u8), Some(format));
         }
         assert!(
-            (5..=63)
+            (6..=63)
                 .filter(|&kind| kind != 33)
                 .all(|kind| Format::from_kind(kind).is_none())
         );
         // The runtime's decode answers what `format` answers for every assigned kind, whatever
-        // the modifiers, and refuses the unassigned kinds 5–31.
-        for kind in [0u8, 1, 2, 3, 4, 33] {
+        // the modifiers, and refuses the unassigned kinds 6–31 (5 is the ephemeron's, ADR-023
+        // D.1).
+        for kind in [0u8, 1, 2, 3, 4, 5, 33] {
             for modifiers in [0, Header0::REFERENCE_FREE, Header0::OVERFLOW_LENGTH] {
                 let h = Header0::from_raw((u64::from(kind) << 8) | modifiers | (7 << 40));
                 assert_eq!(h.live_format(), h.format(), "kind {kind}");
                 assert!(h.format().is_some());
             }
         }
-        assert!((5..=31).all(|kind| Header0::from_raw(kind << 8).live_format().is_none()));
+        assert!((6..=31).all(|kind| Header0::from_raw(kind << 8).live_format().is_none()));
         let class = ClassIndex::new(0xABCDEF).unwrap();
         let bytes = Header0::new(class, Format::Bytes, Branch::Value, 0x1234)
             .with_completed(true)
@@ -784,6 +814,7 @@ mod tests {
             Format::Words,
             Format::CompiledCode,
             Format::Weak,
+            Format::Ephemeron,
         ] {
             assert!(!Header0::new(class, format, Branch::Value, 1).ascii());
         }

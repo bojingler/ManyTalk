@@ -198,6 +198,21 @@ pub fn inst_var_at_put<M: Mode>(
     if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
         return Ok(PrimResult::Fail);
     }
+    // D47 (ADR-023 A.3, D.1; slice WS-W2.2): an ephemeron's key, its first named slot, refuses a
+    // value before any change, as a weak slot does — the reflective store of the key, which
+    // `Ephemeron >> setKey:value:` makes itself; the value part takes any object.
+    if index == 1
+        && heap.format(receiver) == Format::Ephemeron
+        && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value, " as its key")
+    {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            &refusal,
+        );
+    }
     let written = write_slot_resolving(
         &mut M::access(&mut process.attempt),
         &interp.authority,
@@ -215,20 +230,23 @@ pub fn inst_var_at_put<M: Mode>(
 }
 
 /// The refusal of a store of `value` into a slot of the weak object `receiver` (the owner's
-/// decision D47 on ADR-023's question 2, A.3; slice WS-W2.1; row `R-28.4-03`), or `None` when the
-/// slot takes it: `nil` — a slot written `nil` is empty, as a cleared one reads — and every
-/// identity object, a read-only one included. Every value is refused, decided by the referent's
-/// header branch and never by `isValue`, which a class may redefine: an immediate, `true`,
-/// `false`, a String, a Symbol, construction storage and every completed value, one embedding
-/// identity objects included. A deferred reference, which only a speculative attempt holds, is
-/// refused too: the signal drops the attempt, and the inline send decides on the resolved value
-/// (ADR-022 B.2). The text is `WeakArray >> at:put:`'s, so that `basicAt:put:` refuses as the
+/// decision D47 on ADR-023's question 2, A.3; slice WS-W2.1; row `R-28.4-03`) — since slice
+/// WS-W2.2 into an ephemeron's key too (D.1; row `R-28.4-04`) —, or `None` when the slot takes
+/// it: `nil` — a slot written `nil` is empty, as a cleared one reads, and the collector clears an
+/// ephemeron's key to `nil` — and every identity object, a read-only one included. Every value is
+/// refused, decided by the referent's header branch and never by `isValue`, which a class may
+/// redefine: an immediate, `true`, `false`, a String, a Symbol, construction storage and every
+/// completed value, one embedding identity objects included. A deferred reference, which only a
+/// speculative attempt holds, is refused too: the signal drops the attempt, and the inline send
+/// decides on the resolved value (ADR-022 B.2). The text is `WeakArray >> at:put:`'s — with
+/// `what` " as its key", `Ephemeron >> setKey:value:`'s —, so that reflection refuses as the
 /// corpus's own store does. The caller tests the receiver's format first.
 fn weak_store_refusal(
     interp: &Interpreter,
     heap: &Heap,
     receiver: Oop,
     value: Oop,
+    what: &str,
 ) -> Option<String> {
     let refused = match value.kind() {
         mt_core::OopKind::Reference => value != interp.nil && heap.branch(value) == Branch::Value,
@@ -236,7 +254,7 @@ fn weak_store_refusal(
     };
     refused.then(|| {
         format!(
-            "{} refuses a value (an instance of {}): a value has no lifetime to end (ADR-023 A.3, D47)",
+            "{} refuses a value{what} (an instance of {}): a value has no lifetime to end (ADR-023 A.3, D47)",
             interp.class_name_of(heap, receiver),
             interp.class_name_of(heap, value)
         )
@@ -346,9 +364,11 @@ pub fn basic_at_put<M: Mode>(
     }
     let i = index as usize - 1;
     let format = heap.format(receiver);
-    // D47 (ADR-023 A.3; slice WS-W2.1): a weak slot refuses a value, before any change.
+    // D47 (ADR-023 A.3; slice WS-W2.1): a weak slot refuses a value, before any change. An
+    // ephemeron has no indexed part (A.6: named instance variables only), so the bound above
+    // fails every index of one and this never writes its key (slice WS-W2.2).
     if format == Format::Weak
-        && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value)
+        && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value, "")
     {
         return interp.signal_from_primitive(
             heap,
@@ -689,8 +709,9 @@ pub fn behavior_inst_var_names(
 /// `Behavior >> instanceShape` (slice WS-E8.4; ADR-021 D.6's file writes and D.1's export): the
 /// shape of the receiver's instances as far as the runtime records it, as the Symbol a class
 /// header's `#type` names it — `#immediate` for the class of an immediate kind (`SmallInteger`,
-/// `Character`), else by the instances' heap format `#bytes`, `#words`, `#weak` or
-/// `#compiledMethod`, and `#pointers` for instances of named and indexed slots alike: `#normal` and
+/// `Character`), else by the instances' heap format `#bytes`, `#words`, `#weak`, `#ephemeron`
+/// (since slice WS-W2.2, ADR-023 D.1) or `#compiledMethod`, and `#pointers` for instances of
+/// named and indexed slots alike: `#normal` and
 /// `#variable` lower to the one format (`mt_boot::heap_format`), and nothing records which of the
 /// two a header declared. A metaclass answers its class side's shape, `#pointers`. An immutable
 /// read of runtime metadata; fails for a receiver that is not a class or metaclass object.
@@ -730,6 +751,7 @@ pub fn behavior_instance_shape(
             Format::Bytes => b"bytes",
             Format::Words => b"words",
             Format::Weak => b"weak",
+            Format::Ephemeron => b"ephemeron",
             Format::CompiledCode => b"compiledMethod",
         }
     };
