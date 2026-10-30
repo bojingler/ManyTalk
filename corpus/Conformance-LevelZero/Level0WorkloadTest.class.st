@@ -1,16 +1,21 @@
 "The differential form (spec §21.4, §21.5, §34.2; ADR-022 F.2, F.3, K.1's form differential, K.3):
-in one process, a seeded Level0Workload runs twice — once under the session's flag, once inside
-RuntimeDiagnostics withoutLevelZeroDo:, which turns candidacy off for the block's extent in this
-process, both runs reference-equivalent — and the two digests are equal: the committed projection's
-visible content of a pure workload (its results' printStrings, the hash facts of the pairs it
-compares, never a hash value, which the two runs draw differently, and the classes of the
-exceptions it handled; F.1, F.3). The counters show that the flagged run attempted (accepted +
-dropped > 0), so the comparison is never vacuous. Both executors, over seeds, under
-MANYTALK_GC_STRESS (the stage-7 gate); the second level of the comparison, every test's outcome
-across sessions with and without the flag, is tools/level0_diff.py's (WS-D8.2). These are the
-stage-7 gate's checks beside the matrix (K.3), no rows. Written by WS-D8.1 as skeletons with the
-form's shape; each skips until WS-L1.1 (the attempts), WS-L1.2 (withoutLevelZeroDo:) and WS-D8.2
-(F.3's workloads in Level0Workload) have merged."
+in one process, a seeded Level0Workload — or one family of its run — runs twice, once under the
+session's flag and once inside RuntimeDiagnostics withoutLevelZeroDo:, which turns candidacy off
+for the block's extent in this process, both runs reference-equivalent, and the two digests are
+equal: the committed projection's visible content of a pure workload (its results' printStrings,
+the hash facts of the pairs it compares, never a hash value, which the two runs draw differently,
+and the classes of the exceptions it handled; F.1, F.3). The counters show that the flagged run
+attempted (accepted + dropped > 0), so the comparison is never vacuous, and each family's test
+shows what the family is for: the thrash workload's method suppressed after its guard's drop
+(H.2), the signalling kernels dropped with the cause exception and their handlers run in the
+issuing frame (§25.4), the guarded kernels' drops rewinding the long prefix (C.7), the corpus's
+own methods answering as without the flag. Both executors, over seeds, under MANYTALK_GC_STRESS
+(the stage-7 gate, scripts/stage7-gate.sh); the second level of the comparison — every test's
+outcome across sessions with and without the flag, and every workload's digest under manytalk run
+— is tools/level0_diff.py's. These are the stage-7 gate's checks beside the matrix (K.3), no
+rows. WS-D8.1 wrote the first two as skeletons with the form's shape (round 1); WS-D8.2 filled
+F.3's workloads and wrote the four family tests (round 2), and every one runs since WS-L1.2's
+withoutLevelZeroDo: merged."
 Class {
 	#name : #Level0WorkloadTest,
 	#superclass : #Level0Case,
@@ -30,11 +35,26 @@ Level0WorkloadTest >> assertDigestOfSeed: anInteger [
 	self assert: (self delta: #accepted from: before to: after) + (self delta: #dropped from: before to: after) > 0
 ]
 
+{ #category : #running }
+Level0WorkloadTest >> deltasOf: aFamily seed: anInteger [
+	"The differential comparison of one family of seed anInteger's run (F.2): the family's result
+	inside withoutLevelZeroDo: and under the flag are equal by their printStrings, and the flagged
+	run attempted; answers the counts' growth over the flagged run as { before. after }."
+	| workload oracle before flagged after |
+	workload := Level0Workload seed: anInteger.
+	oracle := RuntimeDiagnostics withoutLevelZeroDo: [ (Level0WorkloadRun on: workload) perform: aFamily ].
+	before := RuntimeDiagnostics levelZero.
+	flagged := (Level0WorkloadRun on: workload) perform: aFamily.
+	after := RuntimeDiagnostics levelZero.
+	self assert: oracle printString equals: flagged printString.
+	self assert: (self delta: #accepted from: before to: after) + (self delta: #dropped from: before to: after) > 0.
+	^ Array with: before with: after
+]
+
 { #category : #tests }
 Level0WorkloadTest >> testEverySeedsDigestUnderTheFlagIsTheOraclesDigest [
 	"ADR-022 F.2's first level over the workload's own seeds 1 to 8 (the runner's seeds vary the
 	schedule): every seed's digest under the flag is the oracle's, and every flagged run attempted."
-	self skip: 'needs WS-L1.1, WS-L1.2, WS-D8.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	1 to: 8 do: [ :seed | self assertDigestOfSeed: seed ]
@@ -46,9 +66,63 @@ Level0WorkloadTest >> testBothReceiverShapesAnswerTheOraclesDigest [
 	instance-side sends of an ordinary object whose methods never read its slots
 	(NO_RECEIVER_READ); a seed whose kernels take both shapes answers the oracle's digest, and its
 	flagged run attempted."
-	self skip: 'needs WS-L1.1, WS-L1.2, WS-D8.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	self assert: ((Level0Workload seed: 191) run size) >= 2.
 	self assertDigestOfSeed: 191
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheThrashWorkloadIsSuppressedAndAnswersTheOraclesResult [
+	"ADR-022 F.6 'progress', H.2 (§26.3, §27.5): the thrash family — twelve sends whose every
+	attempt a guard drops, each observed at once — answers the oracle's total under the flag; the
+	predictor suppressed the method after a guard's drop, so the flagged run counted a guard's drop
+	and a suppression."
+	self requireLevelZero.
+	1 to: 4 do: [ :seed |
+		| counts |
+		self forgetPredictions.
+		counts := self deltasOf: #thrash seed: seed.
+		self assert: (self delta: #droppedByGuard from: counts first to: counts last) >= 1.
+		self assert: (self delta: #suppressed from: counts first to: counts last) >= 1 ]
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheSignallingKernelsDropAndTheirHandlersAnswer [
+	"ADR-022 F.3, C.4, C.7 (§25.4): the signals family's kernels signal ZeroDivide,
+	SubscriptOutOfBounds and MessageNotUnderstood after their loops; under the flag each attempt
+	that met its signal was dropped with the cause exception and the send re-executed inline,
+	where the issuing frame's handler answered the exception's class name — the oracle's result."
+	self requireLevelZero.
+	1 to: 4 do: [ :seed |
+		| counts |
+		self forgetPredictions.
+		counts := self deltasOf: #signals seed: seed.
+		self assert: (self delta: #droppedByException from: counts first to: counts last) >= 1 ]
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheGuardedKernelsRewindTheLongPrefix [
+	"ADR-022 C.7 (§23.7.4): the prefix family issues two sends whose attempts a guard drops after
+	their loops, then reads an ordinary object's datum and a shared cell and computes before its
+	observation; under the flag the drops rewound the frame to the send — the prefix's reads
+	discarded and read again by the replay — and the family answers the oracle's result."
+	self requireLevelZero.
+	1 to: 4 do: [ :seed |
+		| counts |
+		self forgetPredictions.
+		counts := self deltasOf: #prefix seed: seed.
+		self assert: (self delta: #droppedByGuard from: counts first to: counts last) >= 1.
+		self assert: (self delta: #rewinds from: counts first to: counts last) >= 1 ]
+]
+
+{ #category : #tests }
+Level0WorkloadTest >> testTheCorpusMethodsAnswerTheOraclesResult [
+	"ADR-022 F.3: the corpus family sends the corpus's own pure methods sampled by their selectors
+	— each of the four pairs of sites drawn over the seeds 1 to 8 — and answers the oracle's result
+	under the flag, its flagged runs attempting."
+	self requireLevelZero.
+	1 to: 8 do: [ :seed |
+		self forgetPredictions.
+		self deltasOf: #corpus seed: seed ]
 ]

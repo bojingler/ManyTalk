@@ -188,6 +188,24 @@ from 0.1.0 on.
   completion, listed from a second tab, under `serve --level0`)
   ([docs/web-tools.md](docs/web-tools.md),
   [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
+- Slice WS-D8.2, the stage-7 gate (ADR-022 F.2–F.4, K.3, K.4): `scripts/stage7-gate.sh`, every row
+  of stages 1 to 6 with the flag off, the suite and the stage-6 soak's selection with `--level0`
+  under both executors, the two stage-7 rows, `Conformance-LevelZero` on one worker and under GC
+  stress, the exit tests of restricted Level 0 and the model check of its slot protocol at its
+  full bound; `tools/level0_diff.py`, the differential check across sessions — every test's outcome
+  and failure message under the flag against the reference executor's without it, the oracle; the
+  pass traces of the scripted tests whose scripts fix every arrival
+  (`conformance/level0-trace-tests.toml`), flag on against off; the workloads' digests under
+  `manytalk run`; a disagreement fails the gate —; and F.3's seeded pure workloads in
+  `Conformance-LevelZero` (`Level0Workload`, `Level0WorkloadRun`, `Level0Kernels`): numeric kernels
+  in two- to eight-way independent sends, sequence pipelines, string building, hashed structures,
+  signals handled in the issuing frame, guarded sends before a long prefix, the thrash workload and
+  the corpus's own pure methods, whose digests under the flag equal the oracle's. `manytalk test
+  --coverage` writes the pass trace of a passing scripted test in a single-seed run. The gate's
+  first rehearsal found two races in tests, both fixed: `Level0Case`'s helper let the
+  `SystemChangeNotifier` turns it had started speculate inside a test's region, and
+  `TaskSchedulingTest`'s read the processes' snapshot twice where a process another worker runs is
+  listed without its name.
 
 ### Changed
 
@@ -233,6 +251,12 @@ from 0.1.0 on.
   tagBudget` answers a fifth field, `reissued`, the tags the session's collections returned, and
   its `issued` counts a reissued tag at each issue. The image format and the runtime layout are
   unchanged.
+- The release gate admits M8's release (ADR-022 K.4, M; slice WS-D8.2): its step 1b runs the
+  stage-7 gate on step 1's results, step 3 runs the statement's tests with and without `--level0`
+  under both executors, step 4 runs the durable sessions' four browser legs of slice WS-E9.0, and
+  step 8 expects the release's version, 0.2.0 whether or not the flag is kept (the owner's
+  decision D47), of `Cargo.toml`, `manytalk --version` and the CHANGELOG — failing until round 3
+  sets it, as the gate intends.
 
 ### Fixed
 

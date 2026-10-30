@@ -4855,3 +4855,280 @@ against 6.20 (15 workers); the subdivisions' 8.95× and 8.44× against 9.04× on
 allocating callbacks at 93.0 % and 92.7 % against 93.2 % of the compute-only ones. Main's two runs
 differ more than either differs from the slice's: the rows did not move, and no measuring window
 was asked for.
+
+## Implementation notes of slice D8.2 (WS-D8, round 2)
+
+Slice WS-D8.2 (L.5's round 2; L.9's row D8.2; F.2–F.6, K.3–K.5, M as D47 amends it) on main
+cfc388f (D46 and D47), the conformance side of round 2 beside WS-L1.2, which builds the mechanisms
+several of its tests need. What landed, with the exact names:
+
+- **The workloads (F.3; `corpus/Conformance-LevelZero`).** `Level0Workload` keeps D8.1's shape —
+  `seed:`, `seed`, `sizes`, `run`, `digest` — and runs through **`Level0WorkloadRun`** (new), the
+  driver: an ordinary object with the fields `workload`, `state`, `fixture`, `cell`, `kernels` and
+  `results`, every method of which reads one of its fields, so that none of its sends is ever a
+  candidate (C.1: an ordinary receiver is admitted only under `NO_RECEIVER_READ`), every method
+  runs inline in the continuation, and each family issues all its kernels before it observes any
+  (`next:`, the seeded draws, stores into `state`, a barrier, so the draws come first). Its eight
+  families, `run` sending them as a cascade and each recording its result in `results`: `numeric`
+  (two to eight independent sends, the width drawn, of `sumTo:`, `harmonic:`,
+  `digitSumOfFactorial:`, `gcdSumTo:`, `floatSeries:` and `collatzLongestBelow:`, class-side and
+  instance-side), `sequences` (`pipeline:` and `map:over:` over an Interval and a read-only Array,
+  `map:over:`'s block capturing nothing, a plain binding, or a `var` cell — refused at candidacy),
+  `strings` (`numbersJoined:`, `shout:times:`, `symbolFor:suffix:`, whose `asSymbol` is a guard),
+  `hashes` (`Level0Fixture hashedStructuresOf:` and `Level0Kernels valueFactsOf:`: facts only),
+  `signals` (`ZeroDivide`, `SubscriptOutOfBounds`, `MessageNotUnderstood` after loops, handled in
+  the issuing frame), `prefix` (C.7: two guarded sends, a long prefix reading `fixture`'s datum and
+  `cell`, a `SharedStorage`, a pure send, then the observation), `thrash` (twelve guarded sends
+  observed at once) and `corpus` (one of four pairs of the corpus's own pure methods by the draw).
+  **`Level0Kernels`** (new) holds the kernels: class-side the full set, instance-side `sumTo:`,
+  `harmonic:` and `digitSumOfFactorial:` (the ordinary receiver), and the class variable `var
+  Tally`, a shared cell of region 0 that only the boot's `initialize` writes, read by
+  `tallyAfterSumTo:` (B.2: `read_shared` answers `Guard`). A digest costs about 5 ms without the
+  flag (data, a busy machine).
+- **`Level0WorkloadTest`** keeps D8.1's two tests and gains four, one per kind the brief names:
+  `testTheThrashWorkloadIsSuppressedAndAnswersTheOraclesResult` (a guard's drop and a suppression
+  over seeds 1 to 4), `testTheSignallingKernelsDropAndTheirHandlersAnswer` (a drop with the cause
+  exception), `testTheGuardedKernelsRewindTheLongPrefix` (a guard's drop and a rewind) and
+  `testTheCorpusMethodsAnswerTheOraclesResult` (seeds 1 to 8, all four pairs of sites), each
+  comparing one family's result inside `withoutLevelZeroDo:` with the flagged run's and asserting
+  that the flagged run attempted (`deltasOf:seed:`); they and D8.1's three that named WS-D8.2
+  (`Level0WorkloadTest`'s two, `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest`)
+  skipped with `needs WS-L1.1, WS-L1.2 (ADR-022 L)` until WS-L1.2's `withoutLevelZeroDo:` merged
+  (main 4af8938), and run since f0094ee: every one of the package's 47 tests runs under the flag.
+- **The runner (`crates/manytalk/src/test.rs`).** A passing test that completed a script keeps its
+  pass trace (`script_status().trace`) in a single-seed run, and the results file writes
+  `checkpoints` for any entry that has one (a failing entry's before); a passing soak keeps none.
+  `a_passing_single_seed_scripted_test_keeps_its_pass_trace` covers it.
+- **`tools/level0_diff.py`** (new; F.2–F.4, K.4): `results --pair ORACLE[,…] FLAGGED[,…]` (repeated)
+  `[--traces] [--trace-tests FILE] [--require-passing TEXT]…`, `tests` (a selection under the
+  oracle, `--reference --level0` and `--parallel --level0`, each `--coverage` into `--out`) and
+  `workloads` (`(Level0Workload seed: N) digest` under `manytalk run` per seed: the oracle,
+  `--reference --level0`, and `--workers N --level0` for each `--workers`, 1 and the default count
+  by default). Its rules: a flagged test's status and message (the seed prefix dropped) are the
+  oracle's worst outcome's; the oracle's skips "needs manytalk --level0" and "needs feature
+  fault-injection" do not bind, the flagged outcome then passing or skipping; a flagged test the
+  oracle never ran is reported; `--require-passing` over every flagged file, a pattern no file
+  matched reported; `--traces` between single-seed runs of one executor and seed, the `level0…`
+  names left out; the workloads' digests equal, every flagged run attempting, the oracle
+  considering no candidate. Exit 0, 1 (a disagreement, printed `level0_diff: DISAGREEMENT …`) or 2.
+  `conformance/level0-trace-tests.toml` (new) lists the traced tests in `[[group]]`s with a
+  `reason`: 65 scripted tests. `tools/tests/test_level0_diff.py` (11 tests) runs it over
+  `tools/tests/fixtures/level0_diff` — `oracle.json`, `flagged.json` with six seeded
+  disagreements (an outcome, a message, a flag-only test erring, a test the oracle never ran, a
+  reordered trace among level0 names, a workload test skipped) and two agreements a careless check
+  would flag (a trace equal once the level0 names go, a multi-process test reordered and unlisted),
+  `agreeing.json` (a soak naming other seeds), `trace-tests.toml` — and over stand-in binaries, one
+  answering another digest under the flag at seed 3.
+- **`scripts/stage7-gate.sh`** (new; K.4) `[--seeds N] [--out DIR] [--dry-run] [--no-build]
+  [--skip-stage6] [--stage6-out DIR]`, its steps as K.4 numbers them: 0 the binaries and an image;
+  1 `stage6-gate.sh --seeds N --out DIR/stage6 --no-build` (`--dry-run` below 1000 seeds), or with
+  `--skip-stage6` a check that the stage-6 gate's five results files are in `--stage6-out`; 2
+  `reference-level0` (the suite at seed 1), `reference-fi-level0`, `interleavings-level0`
+  (`Conformance-LevelZero` over reference seeds 1..300) and `gc-stress-level0`
+  (`MANYTALK_GC_STRESS=97`, seeds 1..10); 3 `soak-level0` (the stage-6 soak's selection verbatim,
+  `--parallel --level0 --seeds 1..N --test-budget 100`), `soak-fi-level0`, `one-worker-level0`
+  (`--workers 1`, seeds 1..min(N, 100)) and `gc-stress-parallel-level0`; 4 `differential`
+  (`level0_diff.py results --traces --require-passing Level0WorkloadTest`, every flagged file
+  paired with the stage-6 gate's `results.json`, the fault-injection runs with its `results-fi.json`
+  too) and `workloads` (`level0_diff.py workloads --seeds 1..min(N, 100)`); 5 `exit-tests`
+  (`MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows --test
+  level0_model --test tx_grants`) and `model-check` (`level0_model -- --include-ignored`); 6 the
+  plans 7 to 2, `conformance_sync.py --check`, `spec_matrix.py --check`, `gate-stage6` (a dry run)
+  and `gate-stage7` (`--stage 7 --require-mode reference,parallel --require-soak N` over the
+  stage-6 gate's five files and the eight flagged ones; a dry run below 1000 seeds, with
+  `--dry-run` or after a failed step). `tools/tests/test_stage7_gate.py` (8 tests) keeps the
+  soak's and the fault-injection selections equal to the stage-6 gate's, the package filter
+  selecting exactly `Conformance-LevelZero`, every flagged run carrying `--level0` and writing a
+  file the differential check pairs and the ingestion reads, K.4's order, every step's limit, the
+  help and the refusals.
+- **The release gate** (K.4, M as D47 amends it): step **1b** `scripts/stage7-gate.sh --seeds N
+  --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` (with `--dry-run` below 1000
+  seeds, the limit 3600 + 18·N s); step 3's legs `statement-reference-level0` and
+  `statement-parallel-level0`; step 4's leg list gains `--reload`, `--busy`, `--cancel-evaluation`
+  and `--takeover` (WS-E9.0's, D42); step 8 expects `release_version=0.2.0` of `Cargo.toml`'s
+  workspace version, the version line and the CHANGELOG's heading — failing until round 3 sets the
+  version, as J.1 intends; the summary repeats the stage-7 gate's verdict and the differential
+  check's lines. `test_release_gate.py` gains step 1b's order and directory, step 3's legs and step
+  8's shell run against stand-ins (passing on 0.2.0, failing on each of the three wrong), and the
+  eleven steps (17 listed).
+- **The plans and the matrix.** `stage_plan.py --stage 7 --check` and `spec_matrix.py --check`
+  green, both rows `planned` — no run of this slice ingests 1000 seeds; `test_stage_plan.py` counts
+  47 tests of the package, all 47 running (no skip line is left).
+
+**Departures**, each decided conservatively:
+
+1. *Every test of the slice waited for WS-L1.2*: the in-process differential form needs
+   `withoutLevelZeroDo:`, which WS-L1.2 built; the comparison across sessions, which needs
+   nothing more, ran from the start (`level0_diff.py workloads`, the gate's step 4). Before the
+   merge a scratch image with a stand-in `withoutLevelZeroDo:` (the block's value, the epoch moved
+   after it, never committed) ran the seven tests green over reference seeds 1..5, parallel seeds
+   1..100 and under `MANYTALK_GC_STRESS=97` with both executors; after it they run on the real
+   primitive (the final verification below).
+2. *The three skeletons' skip lines name WS-L1.2 alone* (`needs WS-L1.1, WS-L1.2`), D8.2's part
+   being in; no test's name or row changed, `Level0Workload`'s protocol neither.
+3. *`run` and `digest` delegate to a driver.* A send from the continuation of a method with a loop
+   or four sends is itself a candidate and runs whole as one attempt, its callees inline in the
+   `Speculative` mode (C.4: depth one): D8.1's `digest` was one attempt from the test and its `run`
+   issued nothing. The driver's field reads keep every one of its methods inline (C.1), and the
+   workload's two messages are under the cost hint.
+4. *Four tests beyond the skeletons'*, one per kind the brief names (above), in the class F.2's
+   form gives them.
+5. *The runner keeps a passing scripted test's trace* (single-seed runs): F.2 reads the trace and
+   the script's roles from the results file, which recorded a trace for failing entries only and
+   no role at all (`run.schedules` is a boolean; the trace names checkpoints, never processes).
+6. *Every traced test is in the explicit list*, F.2's recognition by roles being unbuildable from
+   the results file (5). The list is empirical: 65 of 187 scripted tests held one status and one
+   trace over 120 survey runs (the scripted tests alone over reference seeds 1..40 and the whole
+   suite over 1..20, each flag off and on); the whole suite's runs dropped four the filtered runs
+   kept (`ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransactionAborts`,
+   `ConformanceLocalGrantTest >> testADelayedWriteLandsAfterAnAbort` and two `ToolSessionTest`
+   legs), a whole suite's earlier tests changing the session the later ones run in. The gate
+   compares the whole suite's runs at seed 1. The list's comment says how an entry leaves it.
+7. *K.4's trace invariance against the release's binary is not built*: the `v0.1.0` binary's
+   results files carry no pass trace of a passing test (5), and the gate builds no second binary.
+   The flag off's invariance stands on the stage-6 gate's outcomes on this tree, every row of
+   stages 1 to 6 under both executors; `level0_diff.py results --pair <a 0.1.0 run> <a flag-off
+   run>` compares outcomes should the integrator want the release's binary read.
+8. *`--stage6-out DIR`*, beyond K.4's options: `--skip-stage6` must read the stage-6 gate's
+   results (K.4 step 6, "over steps 1 to 3's files"), so the release gate names its step 1's
+   directory.
+9. *Steps beyond K.4's text*, from the plan's `blocked_by` ("under MANYTALK_GC_STRESS") and F.6:
+   the package under GC stress with both executors, on one worker, and the fault-injection build's
+   reference selection under the flag (stage 6's pairing).
+10. *The flagged runs' oracle is the reference executor's run without the flag* (F.2), the parallel
+    soaks' included; the fault-injection runs' adds the fault-injection build's reference run.
+11. *The interleaving step runs the whole package over 300 reference seeds*, not the rows' tests
+    alone: every scripted test of the package, at little cost.
+12. *Step 8 reads the version three times* — `Cargo.toml`'s, the binary's, the CHANGELOG's —, its
+    messages without an apostrophe so that its shell can be tested as written.
+13. *`--cancel` stays out of step 4's list*: D37 cut it until WS-E9.2 ships it; E9.2's report or
+    the integrator adds it (one word in `browser_flags` and in `test_release_gate.py`'s `FLAGS`).
+    *Added by the integrator at this slice's merge (2026-10-30), with E9.2's `--workers` leg; the
+    test's check that no code line names `--cancel` went with it.*
+
+**For WS-L1.2, WS-P2.2, WS-H2.2 and the integrator:**
+
+- *WS-L1.2* (merged first): the seven tests that waited for `withoutLevelZeroDo:` lost their first
+  line after its merge, here (f0094ee), and `forgetPredictions` keeps L1.2's `waitForIdleActors`,
+  which this slice's flush had anticipated for the same race (the merge, b7a8d1f). D8.1's
+  `Level0Fixture class >> sumTo:thenDatumOf:` has no loop and two sends, so H.2's cost hint never
+  admits it: on this tree `Level0ProgressTest class >> thrash:reading:` over 100 sends tries 25
+  attempts — the inner `sumTo:`s, 24 accepted — and its one guard drop is `thrash:reading:` itself,
+  first sent as a candidate; `Level0Kernels class >> sumTo:thenDatumOf:` carries the loop inline (6
+  attempts, 6 guard drops, 95 suppressions over 100 sends). The skeleton's assertions hold either
+  way.
+- *WS-P2.2*: the families are a ready corpus of every attempt outcome (seed 3 under the reference
+  executor: 80 attempts, 43 accepted, 37 dropped — 30 by a guard, 3 by a signal, 4 by a rewind —,
+  33 rewinds, 146 suppressions; under the parallel one 106 attempts, 61 dropped, 6 waits); and
+  `level0_diff.py workloads` times nothing.
+- *WS-H2.2*: `docs/conformance.md` has "The workloads", "The differential check" and "The stage-7
+  gate" and the release gate's step 1b; `docs/development.md` the rows of `stage7-gate.sh` and
+  `level0_diff.py` and the map's lines; CONTRIBUTING's sentence on the stage-7 gate (the plan's
+  row) may name `--skip-stage6 --stage6-out` for the release gate's use.
+- *The integrator*: should G.5 remove the flag (A.4, L1.3), the removal touches
+  `scripts/stage7-gate.sh` and `tools/tests/test_stage7_gate.py`, the release gate's step 1b (its
+  `run_step`, help, `STEPS` and the dry run's 17 listed steps in `test_release_gate.py`, the
+  summary pattern's `stage-[67]`) and step 3's two `--level0` legs, `tools/level0_diff.py` with its
+  tests, fixtures and `conformance/level0-trace-tests.toml`, `Conformance-LevelZero` with the
+  workloads, and `docs/conformance.md`'s and `docs/development.md`'s stage-7 parts; step 8 keeps
+  `0.2.0` (D47), and the runner's pass trace may stay, harmless and useful to any scripted test.
+
+**The rehearsal** (`scripts/stage7-gate.sh --seeds 100 --out <scratch>`, 2026-10-30 11:27–11:50,
+22 min 46 s; the slice's tree at 531f462; another slice took the measuring lock at 11:37 and other
+slices' runs kept the machine busy: every time is data). Every step ran; the gate failed, on four
+steps, each understood:
+
+| Step | Result | s | Peak |
+|---|---|---:|---:|
+| build-release, build-fi, image | passed | 1 | 138 MB |
+| stage6-gate (100 seeds, a dry run) | passed — every step of it: the reference run 1575 passed and 91 skipped, the soak's 979 tests (888 passed, 91 skipped), stage gate 6 all 286 rows | 925 | 64.5 GB |
+| reference-level0 | passed — 1666 tests, 1607 passed, 59 skipped | 30 | 130 MB |
+| reference-fi-level0 | passed — 27 tests | 0 | 43 MB |
+| interleavings-level0 (seeds 1..300) | **FAILED** — 26 passed, 6 failed (Level0BarrierTest's three, Level0OperandTest's three: the harness, below) | 35 | 127 MB |
+| gc-stress-level0 (`MANYTALK_GC_STRESS=97`, seeds 1..10) | passed — 32 passed, 15 skipped | 11 | 57 MB |
+| soak-level0 (seeds 1..100) | **FAILED** — 979 tests, 919 passed, 59 skipped, 1 error (TaskSchedulingTest's helper, below) | 263 | 277 MB |
+| soak-fi-level0 | passed — 234 tests | 26 | 173 MB |
+| one-worker-level0 (seeds 1..100) | passed — 32 passed, 15 skipped | 11 | 126 MB |
+| gc-stress-parallel-level0 | passed — 32 passed, 15 skipped | 12 | 62 MB |
+| differential | **FAILED** — 3094 outcomes, 65 traces (all equal): the 6 and the 1 above, and the six `Level0WorkloadTest`s skipped (WS-L1.2) | 1 | 30 MB |
+| workloads (seeds 1..100) | passed — 400 runs, every digest the oracle's | 9 | 46 MB |
+| exit-tests, model-check | passed — under GC stress `level0_rows` 5, `level0_model` 2 (1 ignored) and `tx_grants` 18; then `level0_model`'s 3 with its full bound, 2.5 s | 27 | 66.6 GB |
+| plan-stage7..2, conformance-sync, statement-matrix, gate-stage6 | passed | 1 | 27 MB |
+| gate-stage7 (a dry run) | **FAILED** — stage gate 7: 286 of 288 rows, both stage-7 rows `planned` (four of their seven tests wait for WS-L1.2); mode gate and soak gate passed | 0 | 27 MB |
+
+Two of the four were defects the gate exists to find, both in tests, both fixed:
+
+- *The harness* (65a1f97): `Level0Case >> forgetPredictions` installs and removes a method, and
+  `SystemChangeNotifier`'s turns publishing the two changes speculate under the flag as any process
+  does; the trace records names, not processes, so at a few of the 300 seeds such a turn's attempt
+  stood among a region's passes ahead of the body's `#level0Issued`. `forgetPredictions` ended
+  with `SystemChangeNotifier flush`, and the package passed reference seeds 1..1000 under the flag;
+  WS-L1.2, which met the same race, had `forgetPredictions` wait for every actor to be idle
+  (`waitForIdleActors`), the stronger form, which the merge of main 4af8938 kept.
+- *`Kernel-Tests.TaskSchedulingTest >> waitUntilWaiting:`* (3ab72e5, a small change to WS-C's file):
+  it read `RuntimeDiagnostics processes` twice, and a process another worker runs at the moment of
+  a snapshot is listed without its name (§31), so the second read missed the process the first had
+  found — `nil at: 4` at one parallel seed under the flag. A race of the helper's, outside the
+  refinement guarantee (§21.6), whose window the flag's latency widened; one snapshot per look now.
+
+The other two are the gate saying that WS-L1.2 has not merged: the workload tests skip, so
+`--require-passing Level0WorkloadTest` fails, and the rows' scripted legs skip, so the rows stay
+`planned`. `level0_diff.py` named each disagreement once per flagged file then; since 7f363a2 it
+names a required test once.
+
+**Verification** (release builds over images built by their own binaries, the machine busy with
+other slices' runs, so no time here is a measurement):
+
+- *On cfc388f with the slice.* The suite under each executor, without the flag and with it: 1666
+  tests, 1575 passing and 91 skipped, and 1607 and 59; the fault-injection build 1619 and 47, and
+  1651 and 15 — cfc388f's counts and the four new tests, which skip until WS-L1.2. The second
+  rehearsal (12:20–12:44, 24 min 20 s; the tree at 08dff14, both fixes in): every step passed but
+  the two that wait for WS-L1.2 — `differential`, the six `Level0WorkloadTest`s skipped, and
+  `gate-stage7`, stage gate 7 at 286 of 288 rows with the mode and soak gates passed —: the stage-6
+  gate inside in 987 s (stage gate 6, all 286 rows), the flagged soak's 979 tests (920 passed, 59
+  skipped) in 294 s, the package over reference seeds 1..300, on one worker and under GC stress
+  with both executors (32 passed, 15 skipped each), 3094 outcomes and 65 traces the oracle's, the
+  workloads' 400 runs every digest the oracle's, the exit tests and the model check at its full
+  bound.
+- *After merging main 5c5bc52* (c0b8e32; WS-B8.2 and WS-W1.1): the suite under each executor 1757
+  tests, 1666 passing and 91 skipped without the flag, 1698 and 59 with it; the fault-injection
+  build 1710 and 47, and 1742 and 15 — main's counts and the four. `scripts/check.sh` green
+  (13:44–14:05): fmt, build, the workspace's tests (the runner's new unit test among them),
+  clippy, doc, the corpus's lint, `Conformance-LevelZero` under `--level0` with both executors (32
+  passed, 15 skipped each), the matrix, the documents' links, the embedded assets and the tools'
+  285 tests. The third rehearsal (14:06–14:28, 22 min 8 s, the lock free throughout) as the second:
+  every step passed but `differential` (the six `Level0WorkloadTest`s skipped; 3185 outcomes and
+  65 traces the oracle's) and `gate-stage7` (286 of 288 rows; the mode and soak gates passed) — the
+  stage-6 gate inside in 897 s (stage gates 5 and 6, all 236 and all 286 rows), the reference runs'
+  1757 tests (1666 and 91 without the flag, 1698 and 59 with it), the flagged soak's 979 tests (920
+  passed, 59 skipped) in 260 s, the workloads' 400 runs every digest the oracle's.
+- The tools' 285 tests (`test_level0_diff.py` 12 over the fixture, `test_stage7_gate.py` 8,
+  `test_release_gate.py`'s new legs); `stage_plan.py --stage 7 --check`, `spec_matrix.py --check`
+  and `docs_check.py` green; `release-gate.sh --dry-run --seeds 1000` lists the eleven steps (17
+  lines) — 1b without `--dry-run` at 1000 seeds, step 3's two flagged legs, step 4's four E9.0
+  legs, step 8 expecting 0.2.0 —; `manytalk --version` prints 0.1.0 (the version is round 3's).
+- *The lock.* No §34.4 measurement is the slice's. Its heavy jobs met other slices' holds twice:
+  the first rehearsal, begun at 11:27 with the lock free, ran into a hold taken at 11:37, and four
+  short test runs between 11:45 and 11:53 started inside that hold without a fresh look; `check.sh`,
+  begun at 12:52 with the lock free, was stopped at 13:08 inside WS-A12.3's hold (from 13:03) and
+  run again after it. Every later heavy job looked in the foreground first and started through a
+  wrapper that exits while the lock exists.
+- *After WS-L1.2's merge*, the slice's last step (main 4af8938 — WS-E9.1, WS-L1.2, WS-A12.3 —
+  merged as b7a8d1f; the seven tests' first lines removed in f0094ee): the suite under each
+  executor 1764 tests, 1673 passing and 91 skipped without the flag and 1720 and 44 with it; the
+  fault-injection build 1717 and 47, and with the flag all 1764 passing — main's counts and the
+  slice's tests (the four new skipping without the flag, all seven passing with it);
+  `Conformance-LevelZero` under `--level0` 47 passing under each executor; `scripts/check.sh` green
+  (17:19–17:36, the tools' 290 tests among it; begun with the lock free, it ran into WS-L1.3's
+  second hold from 17:25 and was let finish). **The stage-7 gate passed over 100 seeds** (17:49 to
+  18:14, 25 min 23 s, the lock free throughout), every step: the stage-6 gate inside in 910 s
+  (stage gates 5 and 6, all 236 and all 286 rows; its reference run 1764 tests, 1673 passed, its
+  soak's 980 tests, 889 passed); the suite under `--reference --level0` 1764 tests, 1720 passed and
+  44 skipped; `Conformance-LevelZero` 47 of 47 over reference seeds 1..300 (105 s), on one worker
+  over seeds 1..100 and under `MANYTALK_GC_STRESS=97` with both executors; the flagged soak's 980
+  tests over parallel seeds 1..100, 936 passed and 44 skipped (275 s), the fault-injection soak's
+  234 passed; `differential` 3193 outcomes and 65 traces the oracle's, the 36 results of the six
+  `Level0WorkloadTest`s passing; the workloads' 400 runs every digest the oracle's; the exit tests
+  and the model check at its full bound (3 tests, 4.4 s); and `gate-stage7` — a dry run below 1000
+  seeds — stage gate 7 with all 288 rows passing, both stage-7 rows `planned` → `passing`, the
+  mode and soak gates passed. Nothing was written: the gate over 1000 seeds records the rows.

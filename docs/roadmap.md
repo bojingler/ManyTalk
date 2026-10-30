@@ -1981,6 +1981,19 @@ and restricted Level 0's attempts under *Provisional attempts* with the badge *L
 browser checks `--cancel`, `--workers` and `--attempts`' Level 0 steps (`attempts.level0` under
 `serve --level0`; ADR-022 "Implementation notes of slice E9.2").
 
+Slice WS-D8.2 (2026-10-30) built the stage-7 gate's half of conformance: F.3's seeded pure
+workloads — `Level0Workload`'s run through a driver whose every method runs inline, sending eight
+families of kernels as candidate sends (numeric kernels two- to eight-way, sequence pipelines with
+admissible and inadmissible block manifests, strings, hashed structures, signals, guarded sends
+before a long prefix, the thrash workload, the corpus's own methods) — with four more of
+`Level0WorkloadTest`'s differential tests, so that with WS-L1.2's `withoutLevelZeroDo:` every
+one of the package's 47 tests runs under the flag;
+`tools/level0_diff.py`, the differential check across sessions (outcomes, the workload tests, the
+pass traces of 65 scripted tests whose scripts fix every arrival, flag on against off, and the
+workloads' digests under `manytalk run`); `scripts/stage7-gate.sh` (K.4) and the release gate's
+step 1b, step 3's legs with the flag, E9.0's four browser legs and step 8's 0.2.0 (D47); and the
+runner's pass trace of a passing scripted test (ADR-022 "Implementation notes of slice D8.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
