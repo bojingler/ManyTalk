@@ -1298,6 +1298,42 @@ windows (and departure 10's).
 1692 passing and 87 skipped (main 4af8938: 1760, 1673 and 87; the 19 new tests pass); with
 `--level0` 1732 passing and 47 skipped under each executor (main 1713 and 47).
 
+**Verification before the merge** (the slice's tree on main 4af8938). The weak suites with the
+iterable contract's weak fixtures, 123 tests, over seeds 1..50 under each executor, and the weak
+suites under `--level0` over seeds 1..50 under each executor (107 tests): every test passing.
+`MANYTALK_GC_STRESS=1` under the reference executor over the weak suites, `Conformance-Execution`
+and the actor suites: 185 tests, 184 passing, one skipped (a fault-injection test).
+`MANYTALK_GC_STRESS=3` under the parallel executor over seeds 1..3, the same selection: 180
+passing, one skipped, and four tests stopped by the runner's 10 s limit — two of
+`Conformance-Execution.ObjectBranchesTest`, one each of `ActorMailboxTest` and `ActorTest`, none
+of them weak —, which pass with `--timeout 120` (29 to 110 s over the three seeds); main
+4af8938's build over the same selection stops the same four and a fifth (`ActorMailboxTest >>
+testAcceptanceBeforeCancellationKeepsTheAcceptedMessage`) at 10 s, so the limit, not the slice,
+stops them under stress.
+
+**Verification on the tree merged with main c4cf6df** (slices WS-E9.2, WS-D8.2 and WS-L1.3; the
+merge c97d591, 2026-10-30 19:44 to 20:48). `manytalk --version` prints `manytalk 0.1.0 (image
+format 1, bytecode 2, runtime layout 10)`, `inspect` reads `layout version:   10`, 579 classes
+and 6907 methods (main's 574 and 6847 and the slice's five classes), 254 primitives used by the
+image and 252 implemented; `verify` green; two builds of the image byte-identical, and identical to
+the suites' image. The SUnit suite 1791 tests, 1700 passing and 91 skipped under each executor
+(main's 1772, 1681 and 91 and the slice's 19); under `--level0` 1747 passing and 44 skipped under
+each executor (main's 1728 and 44); the fault-injection build's 1744 passing and 47 skipped under
+each executor (main's 1725 and 47). The weak suites with the iterable contract's weak fixtures under
+`--level0` over seeds 1..20, 123 of 123 under each executor; the transaction selection (`--filter
+Transaction`, `Conformance-ClosedChildren`, `Conformance-TransactionLocal`, examples 24 and 25,
+the family classes and the weak suites) over parallel seeds 1..100, 331 tests, 316 passing and 15
+skipped; `MANYTALK_GC_STRESS=1` under the reference executor and `=3` under the parallel one over
+seeds 1..3 (`--timeout 120`), the selection above, 184 passing and one skipped each. **The stage-7
+gate over 100 seeds** (`scripts/stage7-gate.sh --seeds 100 --dry-run --no-build`, 20:24 to 20:48,
+the lock free throughout) passed every step, the stage-6 gate inside it in 854 s: stage gate 5,
+stage gate 6 with all 289 rows passing — `R-28.4-01` to `R-28.4-03` among them —, its reference
+run 1791 tests, 1700 passing, its soak's 987 tests over parallel seeds 1..100, 896 passing and 91
+skipped (D8.2's 980 and the slice's seven), the fault-injection soak's 234; the suite under
+`--reference --level0` 1747 passing and 44 skipped, the flagged soak's 987 tests over parallel
+seeds 1..100, 943 passing and 44 skipped, the differential check and the workloads passing, and
+stage gate 7 with all 291 rows passing. Nothing was written: a dry run below 1000 seeds.
+
 **The numbers.** (Filled in after the slice's hold in the integrator's window.)
 
 **Departures**, each decided conservatively:
