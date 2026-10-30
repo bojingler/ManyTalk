@@ -3,6 +3,9 @@
 every leg of ``tools/browser_check.py``, each against a throw-away ``manytalk serve`` of its own.
 
 Every leg's server is the release binary over the gate's fresh image, started with ``--port 0``
+(and the options ``SERVER_OPTIONS`` names for its flag: ``--parallel`` for ``--workers``, the
+Workers column's leg of slice WS-E9.2, D43, and ``--level0`` for ``--attempts``, whose step
+``attempts.level0`` holds a speculative attempt of restricted Level 0, ADR-022 N.3)
 and a pipe as standard input in a process group of its own, so that no leg meets what another left
 behind — `--actor-cycle`'s deadlocked actors, `--regions`' bound shared region, `--inspect`'s keeper
 actor — and no verdict depends on the legs' order; its URL is read from its ``serving
@@ -49,6 +52,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER_CHECK = ROOT / "tools" / "browser_check.py"
+# The options a leg's throw-away server takes beyond ``serve --image IMAGE --port 0`` (slice
+# WS-E9.2): the Workers column's leg needs the parallel executor (the owner's decision D43), the
+# attempts leg restricted Level 0 for its step attempts.level0 (ADR-022 N.3; every other step of
+# it runs under the flag too).
+SERVER_OPTIONS = {"--workers": ("--parallel",), "--attempts": ("--level0",)}
 SERVING = re.compile(r"^serving (http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+))\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>\\]+")
 
@@ -265,7 +273,8 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
     name = section_key(flag) if flag else "default"
     err_path = out / f"serve-{name}.err"
     with open(err_path, "wb") as err:
-        server = subprocess.Popen([args.manytalk, "serve", "--image", args.image, "--port", "0"], cwd=ROOT,
+        server = subprocess.Popen([args.manytalk, "serve", "--image", args.image, "--port", "0",
+                                   *SERVER_OPTIONS.get(flag, ())], cwd=ROOT,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
     running.append(server)
     token = None
@@ -276,8 +285,9 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
         else:
             match = SERVING.match(f"serving {url}")
             token = match.group(3)
-            say(f"browser leg {leg_name(flag)}: a throw-away server, pid {server.pid}, on 127.0.0.1:{match.group(2)} "
-                "(the URL and its token are not shown)")
+            options = " ".join(SERVER_OPTIONS.get(flag, ()))
+            say(f"browser leg {leg_name(flag)}: a throw-away server{' (' + options + ')' if options else ''}, pid {server.pid}, "
+                f"on 127.0.0.1:{match.group(2)} (the URL and its token are not shown)")
             problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check)
     finally:
         if server.poll() is None:

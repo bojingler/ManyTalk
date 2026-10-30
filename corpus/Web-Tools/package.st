@@ -28,7 +28,12 @@ sessions: a tab's session has an id that reattaches a reload to it, a front proc
 serving the socket and every tool, and an evaluator actor (ToolEvaluator) whose turns run the
 evaluations and hold the inspector's objects and the kept regions, the front process forwarding
 those requests (EvaluatorRequest) and cancelling an evaluation from a Processes view
-(server.cancelEvaluation); RecordingConnection is its
+(server.cancelEvaluation), and since slice WS-E9.2 (ADR-022 J row 9, the owner's decision D43) the
+cuts to 0.1.x — diag.workers (the executor's workers, counts only), lifecycle.actors with
+lifecycle.closeActor (the session's actors, one row each with its current turn's pid, closed
+through a control the session's process is the principal of) and inspect.elements' pages — and
+the processes tool's Workers column (the workers running a process, its speculative attempts and
+its structured operations' members); RecordingConnection is its
 test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks."

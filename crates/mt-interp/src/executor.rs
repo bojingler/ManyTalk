@@ -679,8 +679,15 @@ impl<'vm> Executor<'vm> {
     /// budget and deadline, a pool worker's stop bit) still come round. The attention word ends
     /// a quantum (ADR-011 A.2): the worker parks at the handshake with the process's caches
     /// flushed, then steps the same process on with what is left of its quantum; the executor's
-    /// stop request ends the run like a yield.
+    /// stop request ends the run like a yield. For the diagnostics only (ADR-022 L.5 as amended
+    /// by D43; slice WS-E9.2) the worker publishes the process it runs for the run's extent — a
+    /// speculative attempt's shell under its owner's pid, marked — and, while it parks at the
+    /// handshake, the process's object and steps (`Scheduler::publish_run`, `publish_parked`):
+    /// every run of a process passes here, a driver's inline invocations and a helper's or a
+    /// helping owner's shells included.
     fn run_quanta(&mut self, process: &mut Box<Process>, quanta: u32) -> Step {
+        let shell = process.kind.is_shell();
+        self.sched.publish_run(self.worker, process.pid, shell);
         let mut ran = 0u32;
         loop {
             let quantum = self.sched.next_quantum();
@@ -690,9 +697,12 @@ impl<'vm> Executor<'vm> {
                 let step = self.interp.run_for(self.heap, process, budget);
                 if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
                     process.authority.flush();
+                    self.sched
+                        .publish_parked(self.worker, process.object, process.steps, shell);
                     let interp: &mut Interpreter = self.interp;
                     let mut roots: [&mut dyn Roots; 2] = [&mut **process, interp];
                     self.heap.safepoint(&mut roots);
+                    self.sched.clear_parked(self.worker);
                     let used = process.steps.saturating_sub(start) as u32;
                     if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {
                         budget = quantum - used;
@@ -709,6 +719,7 @@ impl<'vm> Executor<'vm> {
             {
                 continue;
             }
+            self.sched.clear_run(self.worker);
             return step;
         }
     }

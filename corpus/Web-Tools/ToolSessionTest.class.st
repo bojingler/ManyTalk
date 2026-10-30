@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the owner's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the owner's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. Since slice WS-E9.2 (ADR-022 J row 9, the owner's decision D43) the 0.1.x cuts and the Workers column: diag.workers answering counts only, which sum over the pools; diag.processes counting the workers of a future whose parallelCollect: has three spinning members — this test's process one worker of its own, the waiting collector each running member, each running member listed with its name and steps under the parallel executor, none counted under the reference executor —; lifecycle.actors listing the actors evaluations answered (an ActorControl, kept with its reference, and an ActorReference handed over) and lifecycle.closeActor closing the idle one, terminated at once, refusing the reference-only one, an unknown and a missing ref; a busy actor, its turn waiting on a held future, closed — closing or terminated, then terminated once the turn settled —; a durable session's lifecycle.actors answered by the front process while an evaluation runs, its evaluator with that evaluation's turn's pid, the listener, and an actor an earlier evaluation spawned listed and not closable (OwnershipError); and inspect.elements' pages over 300 elements, an element with state with a handle, a protocol object's none, the badRequests and notFound; and restricted Level 0 in the tools (ADR-022 N.1, N.3): diag.levelZero answering RuntimeDiagnostics levelZero under its fifteen names, the mode as levelZeroMode answers it and counts only, and diag.attempts reading a speculative attempt's record — slice WS-L1.2's four elements past a transaction's seventeen — beside a transaction's, counted apart. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -270,28 +270,18 @@ ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
 	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answered
 	unavailable, not unknownOperation, until its slice landed — the five WS-E8.1 built, the five
 	of the inspector WS-E8.3 built, the two WS-E8.4 built and the five of class and package
-	editing WS-E8.2 built are no longer among them, and inspect.elements, the inspector's paged
-	elements the owner cut from 0.1, is the one left —; the names the owner cut from 0.1 without
-	declaring them (D37, question 6) stay unknown."
-	#('code.save' 'code.removeMethod' 'code.export' 'code.subscribe' 'code.unsubscribe') do: [ :op |
-		self deny: (ToolSession unavailableOperations includes: op) ].
-	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
-		self deny: (ToolSession unavailableOperations includes: op) ].
-	#('diag.collections' 'server.cancelConnection') do: [ :op |
-		self deny: (ToolSession unavailableOperations includes: op) ].
-	#('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage') do: [ :op |
-		self deny: (ToolSession unavailableOperations includes: op) ].
-	self assert: #('inspect.elements') equals: ToolSession unavailableOperations asArray.
-	ToolSession unavailableOperations doWithIndex: [ :op :i |
-		| reply |
+	editing WS-E8.2 built —; and slice WS-E9.2 (ADR-022 J row 9) shipped the owner's cuts to 0.1.x
+	(D37, question 6): inspect.elements, the last unavailable name, and diag.workers,
+	lifecycle.actors and lifecycle.closeActor, which were unknown until then. None is unavailable
+	or unknown now."
+	self assert: #() equals: ToolSession unavailableOperations asArray.
+	#('inspect.elements' 'diag.workers' 'lifecycle.actors' 'lifecycle.closeActor') doWithIndex: [ :op :i |
+		| reply tag |
 		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
 		self assert: (reply at: 'id') equals: i.
-		self assert: ((reply at: 'error') at: 'tag') equals: 'unavailable'.
-		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
-	#('diag.workers' 'lifecycle.actors' 'lifecycle.closeActor') do: [ :op |
-		| reply |
-		reply := self replyTo: '{"id": 1, "op": "', op, '", "args": {}}'.
-		self assert: ((reply at: 'error') at: 'tag') equals: 'unknownOperation' ]
+		tag := (reply at: 'error' ifAbsent: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ].
+		self deny: tag = 'unavailable'.
+		self deny: tag = 'unknownOperation' ]
 ]
 
 { #category : #tests }
@@ -318,7 +308,7 @@ ToolSessionTest >> testListsProcessesAsDiagnostics [
 	self assert: 'default' equals: (mine at: 'pool').
 	self assert: (mine includesKey: 'name').
 	self assert: false equals: (mine at: 'inTransaction').
-	self assert: 8 equals: mine size.
+	self assert: 10 equals: mine size.
 	ledger := result at: 'ledger'.
 	self assert: ledger size equals: 10.
 	self assert: (ledger at: 'children') >= 1.
@@ -2691,4 +2681,284 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		self deny: (self literalFramesOf: (Compiler compile: (inline at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' is sent where the compiler should inline it'.
 		self assert: (self literalFramesOf: (Compiler compile: (sent at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' sent to a variable is not in the frame' ].
 	self assert: #(#+ #- #* #/ #// #\\ #< #> #<= #>= #= #~= #== #~~) equals: Bytecodes specialSelectors
+]
+
+{ #category : #'support - cuts' }
+ToolSessionTest >> spawnSource: aName [
+	"The source of an evaluation that spawns a ToolSessionActorFixture named aName and answers its ActorControl (Actor spawn:'s answer)."
+	^ 'Actor spawn: ToolSessionActorFixture with: (ActorSpec build: [ :spec | spec name: ''', aName, '''; arguments: (SharedStorage size: 2 initial: 0) ])'
+]
+
+{ #category : #'support - cuts' }
+ToolSessionTest >> actorRowNamed: aName in: aResult [
+	"The row of the lifecycle.actors result aResult whose actor is named aName, or nil."
+	^ (aResult at: 'actors') detect: [ :each | (each at: 'name') = aName ] ifNone: [ nil ]
+]
+
+{ #category : #'support - cuts' }
+ToolSessionTest >> actorRecordNamed: aName [
+	"The RuntimeDiagnostics actors record of the actor named aName, or nil."
+	^ RuntimeDiagnostics actors detect: [ :row | (row at: 1) = aName ] ifNone: [ nil ]
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testAnswersTheWorkersAsCountsOnly [
+	"diag.workers (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2; section 31): RuntimeDiagnostics workers under its names — the executor, its worker threads, the busy ones (this test's own process among them: it runs while it asks), those running a speculative attempt, the idle ones polling and asleep, and the same counts per pool —, counts only: every value but the executor's and the pools' names an Integer, no pid, no worker identity; the pools' counts sum to the totals."
+	| result pools |
+	result := (self replyTo: '{"id": 1, "op": "diag.workers", "args": {}}') at: 'result'.
+	self assert: #('attempts' 'busy' 'executor' 'pools' 'sleeping' 'spinning' 'total') equals: (self keysOf: result).
+	self assert: (#('reference' 'parallel') includes: (result at: 'executor')).
+	self assert: (result at: 'total') >= 1.
+	self assert: ((result at: 'busy') between: 1 and: (result at: 'total')).
+	self assert: (result at: 'attempts') <= (result at: 'busy').
+	(result at: 'executor') = 'reference' ifTrue: [ self assert: 1 equals: (result at: 'total') ].
+	pools := result at: 'pools'.
+	self assert: 'default' equals: (pools first at: 'pool').
+	pools do: [ :each |
+		self assert: #('attempts' 'busy' 'pool' 'sleeping' 'spinning' 'workers') equals: (self keysOf: each).
+		#('attempts' 'busy' 'sleeping' 'spinning' 'workers') do: [ :key | self assert: (each at: key) isInteger ] ].
+	#('total' 'busy' 'attempts' 'sleeping') with: #('workers' 'busy' 'attempts' 'sleeping') do: [ :total :key |
+		self assert: (result at: total) equals: (pools inject: 0 into: [ :sum :each | sum + (each at: key) ]) ]
+]
+
+{ #category : #'tests - level 0' }
+ToolSessionTest >> testAnswersLevelZeroAsCountsOnly [
+	"diag.levelZero (ADR-022 N.1, N.3; slice WS-E9.2; section 31, section 21.6): RuntimeDiagnostics levelZero under its fifteen names — the session's mode as levelZeroMode answers it (restricted under manytalk --level0, disabled otherwise), then fourteen counts, each a non-negative Integer —, the drops by cause summing to the drops, the attempts accepted or dropped at most the attempts issued; a session without the flag counts nothing."
+	| result counts |
+	result := (self replyTo: '{"id": 1, "op": "diag.levelZero", "args": {}}') at: 'result'.
+	self
+		assert: #('accepted' 'attempts' 'candidates' 'dropped' 'droppedByCancellation' 'droppedByEpoch' 'droppedByException' 'droppedByGuard' 'droppedByPressure' 'helped' 'liveAttempts' 'mode' 'rewinds' 'suppressed' 'waited')
+		equals: (self keysOf: result).
+	self assert: RuntimeDiagnostics levelZeroMode asString equals: (result at: 'mode').
+	counts := ToolSession levelZeroFieldNames allButFirst collect: [ :key | result at: key ].
+	self assert: (counts allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]).
+	self
+		assert: (result at: 'dropped')
+		equals: (#('droppedByGuard' 'droppedByException' 'droppedByEpoch' 'droppedByCancellation' 'droppedByPressure')
+			inject: 0
+			into: [ :sum :key | sum + (result at: key) ]).
+	self assert: (result at: 'accepted') + (result at: 'dropped') <= (result at: 'attempts').
+	(result at: 'mode') = 'disabled' ifTrue: [ self assert: (counts allSatisfy: [ :each | each = 0 ]) ]
+]
+
+{ #category : #'tests - level 0' }
+ToolSessionTest >> testCountsTheLevelZeroAttemptsApart [
+	"ADR-022 N.1, N.3 (slice WS-E9.2; describeAttempt:, attemptsAnswerOver:limitedTo:): a speculative attempt's record of RuntimeDiagnostics attempts — a transaction's seventeen elements, then kind, class, selector and slot, as slice WS-L1.2 lists them — is read under attemptFieldNames beside a transaction's, which has no kind; the answer counts the Level 0 attempts apart (level0, level0ByState), byState and retries counting the transaction alone, total every record, and the bound applies to them all in the tree's order."
+	| session records answer transaction level0 |
+	session := ToolSession on: connection.
+	records := session treeOf: ({
+		{ 40. 'held'. 1. #parked. #checkpoint. 1. 1. 2. 0. 0. nil. nil. nil. nil. nil. nil. nil }.
+		{ 41. 'issuer'. 0. #issued. nil. 0. 0. 0. 0. 0. nil. nil. nil. nil. nil. nil. nil. #level0. 'Level0Fixture'. #sumTo:. 0 }.
+		{ 41. 'issuer'. 0. #running. nil. 0. 0. 0. 0. 0. nil. nil. nil. nil. nil. nil. nil. #level0. 'Level0Fixture class'. #fixture. 1 } }
+			collect: [ :each | session describeAttempt: each ]).
+	answer := session attemptsAnswerOver: records limitedTo: 2.
+	self assert: { 3. 2. 1. 0. 0 } equals: { answer at: 'total'. answer at: 'level0'. answer at: 'retries'. answer at: 'families'. answer at: 'members' }.
+	self assert: #('parked') equals: (self keysOf: (answer at: 'byState')).
+	self assert: #('issued' 'running') equals: (self keysOf: (answer at: 'level0ByState')).
+	self assert: #(1 1) equals: (#('issued' 'running') collect: [ :key | (answer at: 'level0ByState') at: key ]).
+	self assert: #('held' 'issuer') equals: ((answer at: 'attempts') collect: [ :each | each at: 'name' ]).
+	transaction := (answer at: 'attempts') first.
+	self deny: (transaction includesKey: 'kind').
+	self deny: (session isLevelZeroAttempt: transaction).
+	level0 := (answer at: 'attempts') last.
+	self assert: (session isLevelZeroAttempt: level0).
+	self assert: 22 equals: level0 size.
+	self assert: { 41. 'issued'. 'level0'. 'Level0Fixture'. 'sumTo:'. 0. 0 }
+		equals: { level0 at: 'pid'. level0 at: 'state'. level0 at: 'kind'. level0 at: 'class'. level0 at: 'selector'. level0 at: 'slot'. level0 at: 'depth' }.
+	self assert: (#('waitKind' 'parent' 'member' 'family') allSatisfy: [ :key | (level0 at: key) isNil ]).
+	self assert: 'Level0Fixture class' equals: (records last at: 'class')
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testCountsTheWorkersOfAParallelCollect [
+	"The Workers column (the owner's decision D43; ADR-022 L.5 as amended; slice WS-E9.2): diag.processes counts, for each process, the workers running it, its speculative attempts and the members of its structured operations — here a future named toolCollector whose parallelCollect: has three members spinning until the test lets them go —, workers the sum of workerParts { running, attempts, members }. This test's process is running and counts one worker of its own. Under the parallel executor with workers to spare the members run while the test asks: the collector, waiting on its operation, counts each running member, every running member counts its own worker and is listed with its name and steps although its worker holds it; under the reference executor only the asking process runs, and no member is counted."
+	| flag task var own var collector var members parallel |
+	flag := SharedStorage size: 1 initial: 0.
+	task := [ Processor activeProcess name: 'toolCollector'.
+		(1 to: 3) parallelCollect: [ :i |
+			Processor activeProcess name: 'toolMember ', i printString.
+			[ (flag at: 1) = 0 ] whileTrue: [ ].
+			i ].
+		#collected ] future.
+	parallel := (RuntimeDiagnostics workers at: 1) == #parallel and: [ (RuntimeDiagnostics workers at: 2) >= 4 ].
+	[ 1 to: 2000 do: [ :attempt | | result counted named |
+		result := ((self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+		own := result first.
+		collector := result detect: [ :row | (row at: 'name') = 'toolCollector' ] ifNone: [ nil ].
+		members := result select: [ :row | ((row at: 'name') ifNil: [ '' ]) beginsWith: 'toolMember' ].
+		result do: [ :row | | parts |
+			parts := row at: 'workerParts'.
+			self assert: (row at: 'workers') equals: (parts at: 'running') + (parts at: 'attempts') + (parts at: 'members') ].
+		counted := collector isNil ifTrue: [ 0 ] ifFalse: [ (collector at: 'workerParts') at: 'members' ].
+		named := (members select: [ :row | (row at: 'state') = 'running' and: [ (row at: 'workers') = 1 ] ]) size.
+		"Under the parallel executor a reading in which the collector counts members and every member
+		counted has named itself — a member counts from its first instruction, its name a little later
+		—; under the reference executor one in which the three members exist."
+		(collector notNil and: [ parallel
+				ifTrue: [ counted >= 1 and: [ named = counted ] ]
+				ifFalse: [ members size = 3 ] ])
+			ifTrue: [ ^ self assertCollector: collector members: members own: own parallel: parallel flag: flag task: task ].
+		Processor yield ] ]
+		ensure: [ flag at: 1 put: 1 ].
+	self fail: 'the collector''s members were never seen'
+]
+
+{ #category : #'support - cuts' }
+ToolSessionTest >> assertCollector: aCollectorRow members: someMemberRows own: anOwnRowOrNil parallel: aBoolean flag: aFlag task: aTask [
+	"The checks of testCountsTheWorkersOfAParallelCollect on one diag.processes answer; the members are released and the collection's answer awaited."
+	| running |
+	running := someMemberRows select: [ :row | (row at: 'state') = 'running' and: [ (row at: 'workers') = 1 ] ].
+	aFlag at: 1 put: 1.
+	self assert: #collected equals: aTask value.
+	self assert: anOwnRowOrNil notNil.
+	self assert: 'running' equals: (anOwnRowOrNil at: 'state').
+	self assert: 1 equals: ((anOwnRowOrNil at: 'workerParts') at: 'running').
+	self assert: 0 equals: ((aCollectorRow at: 'workerParts') at: 'running').
+	aBoolean
+		ifTrue: [
+			self assert: running notEmpty.
+			self assert: running size equals: ((aCollectorRow at: 'workerParts') at: 'members').
+			running do: [ :row |
+				self assert: 1 equals: (row at: 'workers').
+				self assert: ((row at: 'name') beginsWith: 'toolMember').
+				self assert: (row at: 'steps') > 0 ] ]
+		ifFalse: [
+			self assert: 0 equals: (aCollectorRow at: 'workers').
+			self assert: running isEmpty ]
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testListsTheActorsItsEvaluationsAnswerAndClosesAnIdleOne [
+	"lifecycle.actors and lifecycle.closeActor (ADR-021 D.7 as ADR-022 J row 9 ships it; slice WS-E9.2; section 15.7): a session keeps the actors its evaluations answer — Actor spawn:'s ActorControl, its reference taken in the evaluating process, the control's principal, and an ActorReference it is handed (the Transcript service's) — and lists them newest first as their holders see them: name, role kept, state, no turn while idle, whether it holds the control and may close it, and why not. lifecycle.closeActor closes the idle actor through its control — terminated at once, the row saying so afterwards, a second close refused (ActorUnavailable) — and refuses before any effect the actor it holds only a reference to (OwnershipError: the Transcript service goes on), an unknown ref (notFound) and a missing one (badRequest)."
+	| session result var idle transcript closed again refused |
+	session := ToolSession on: connection.
+	self assert: 'ActorControl' equals: ((self evaluate: (self spawnSource: 'toolKeptIdle') in: session) at: 'className').
+	self assert: 'ActorReference' equals: ((self evaluate: 'Transcript service' in: session) at: 'className').
+	self waitUntil: [ ((self actorRecordNamed: 'toolKeptIdle') at: 3) isNil ].
+	result := (self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result'.
+	self assert: #('actors' 'kept' 'limit') equals: (self keysOf: result).
+	self assert: { 2. ToolSession keptActorsLimit } equals: { result at: 'kept'. result at: 'limit' }.
+	self assert: #('Transcript' 'toolKeptIdle') equals: ((result at: 'actors') collect: [ :each | each at: 'name' ]).
+	idle := self actorRowNamed: 'toolKeptIdle' in: result.
+	self assert: #('closable' 'control' 'name' 'reason' 'ref' 'role' 'state' 'turn') equals: (self keysOf: idle).
+	self assert: { 'kept'. 'accepting'. nil. true. true. nil }
+		equals: { idle at: 'role'. idle at: 'state'. idle at: 'turn'. idle at: 'control'. idle at: 'closable'. idle at: 'reason' }.
+	transcript := self actorRowNamed: 'Transcript' in: result.
+	self assert: { false. false } equals: { transcript at: 'control'. transcript at: 'closable' }.
+	self assert: ((transcript at: 'reason') includesSubstring: 'only the process that spawned it').
+	refused := self ask: session op: 'lifecycle.closeActor' args: (self args: { 'ref'. transcript at: 'ref' }).
+	self assert: { 'refused'. 'OwnershipError' } equals: { (refused at: 'error') at: 'tag'. (refused at: 'error') at: 'reason' }.
+	self assert: Transcript service isAccepting.
+	closed := (self ask: session op: 'lifecycle.closeActor' args: (self args: { 'ref'. idle at: 'ref' })) at: 'result'.
+	self assert: { idle at: 'ref'. 'terminated' } equals: { closed at: 'ref'. closed at: 'state' }.
+	again := self ask: session op: 'lifecycle.closeActor' args: (self args: { 'ref'. idle at: 'ref' }).
+	self assert: { 'refused'. 'ActorUnavailable' } equals: { (again at: 'error') at: 'tag'. (again at: 'error') at: 'reason' }.
+	idle := self actorRowNamed: 'toolKeptIdle' in: ((self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result').
+	self assert: { 'terminated'. false } equals: { idle at: 'state'. idle at: 'closable' }.
+	self assert: 'notFound' equals: (((self ask: session op: 'lifecycle.closeActor' args: (self args: #('ref' 999))) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self ask: session op: 'lifecycle.closeActor' args: Dictionary new) at: 'error') at: 'tag')
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testClosesABusyActorWhoseTurnThenSettles [
+	"lifecycle.closeActor of a busy actor (section 15.7, ADR-017 E.2; slice WS-E9.2): the actor an evaluation spawned runs a turn that waits — on a future held at a checkpoint —, so lifecycle.actors names that turn's pid; closing it answers closing — or terminated, when the turn has settled meanwhile —, the active turn's cancellation requested, and the actor terminates once the turn has settled; lifecycle.actors then lists it terminated, not closable."
+	| session var row var closed var reference var turn |
+	session := ToolSession on: connection.
+	self runSchedule: (self holding: #toolBusyActorHeld until: #toolBusyActorNever) during: [
+		self evaluate: (self spawnSource: 'toolKeptBusy') in: session.
+		reference := (session keptActors detect: [ :each | (each at: 2) name = 'toolKeptBusy' ]) at: 2.
+		reference send: #waitOn: with: [ Checkpoint reach: #toolBusyActorHeld. #released ] future.
+		self waitUntil: [ ((self actorRecordNamed: 'toolKeptBusy') at: 3) notNil ].
+		turn := (self actorRecordNamed: 'toolKeptBusy') at: 3.
+		row := self actorRowNamed: 'toolKeptBusy' in: ((self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result').
+		closed := (self ask: session op: 'lifecycle.closeActor' args: (self args: { 'ref'. row at: 'ref' })) at: 'result'.
+		self waitUntil: [ reference isTerminated ].
+		Checkpoint reach: #toolBusyActorNever ].
+	self assert: { 'accepting'. true } equals: { row at: 'state'. row at: 'closable' }.
+	self assert: turn isInteger.
+	self assert: turn equals: (row at: 'turn').
+	"closing while the turn settles; terminated when it settled before the close answered (the
+	close's checkpoints are seeded yield points of the reference executor)."
+	self assert: (#('closing' 'terminated') includes: (closed at: 'state')).
+	row := self actorRowNamed: 'toolKeptBusy' in: ((self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result').
+	self assert: { 'terminated'. nil. false } equals: { row at: 'state'. row at: 'turn'. row at: 'closable' }
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testListsADurableSessionsActorsAndTheTurnsTheyRun [
+	"lifecycle.actors of a durable session (slice WS-E9.2; E9.0's note: one actor row with its current turn's pid): the front process answers it while an evaluation runs, listing the session's evaluator actor — its control the front process's, closable never: it closes with its session —, with the pid of the turn its running evaluation is (the pid server.evaluations names), the listener actor by its reference — here a fixture's —, and the actor an earlier evaluation spawned, whose reference the evaluator handed the front process: an evaluation runs in a turn of its own, the control's principal, so no later process may close that actor (section 15.7; ADR-017 E.2) — listed, not closable, and lifecycle.closeActor refuses it (OwnershipError)."
+	| session listener var result evaluator var kept var listed var refused |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	listener := self fixtureOn: self newLog named: 'toolListenerStandIn'.
+	session listener: listener.
+	[ self runSchedule: (self holding: #toolDurableActorsHeld until: #toolDurableActorsReleased) during: [
+		session announce: false.
+		connection queue: (Json render: (Dictionary new
+			at: 'id' put: 1;
+			at: 'op' put: 'eval.evaluate';
+			at: 'args' put: (Dictionary new at: 'source' put: (self spawnSource: 'toolDurableKept'); yourself);
+			yourself)).
+		self serve: session until: [ (self reply: 1 on: connection) notNil ].
+		self serve: session until: [ session keptActors notEmpty ].
+		connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #toolDurableActorsHeld. 1"}}'.
+		self serve: session until: [ session evaluationPid notNil ].
+		connection queue: '{"id": 3, "op": "lifecycle.actors", "args": {}}'.
+		self serve: session until: [ (self reply: 3 on: connection) notNil ].
+		result := (self reply: 3 on: connection) at: 'result'.
+		listed := session evaluationPid.
+		kept := self actorRowNamed: 'toolDurableKept' in: result.
+		connection queue: (Json render: (Dictionary new
+			at: 'id' put: 4;
+			at: 'op' put: 'lifecycle.closeActor';
+			at: 'args' put: (Dictionary new at: 'ref' put: (kept at: 'ref'); yourself);
+			yourself)).
+		self serve: session until: [ (self reply: 4 on: connection) notNil ].
+		refused := (self reply: 4 on: connection) at: 'error'.
+		Checkpoint reach: #toolDurableActorsReleased.
+		self serve: session until: [ (self reply: 2 on: connection) notNil ] ] ]
+		ensure: [ session finish ].
+	evaluator := self actorRowNamed: session evaluatorName in: result.
+	self assert: { 'evaluator'. 'accepting'. true. false. nil }
+		equals: { evaluator at: 'role'. evaluator at: 'state'. evaluator at: 'control'. evaluator at: 'closable'. evaluator at: 'ref' }.
+	self assert: listed equals: (evaluator at: 'turn').
+	self assert: { 'listener'. false } equals: { (self actorRowNamed: 'toolListenerStandIn' in: result) at: 'role'. (self actorRowNamed: 'toolListenerStandIn' in: result) at: 'closable' }.
+	self assert: { 'kept'. false. false. 'accepting' }
+		equals: { kept at: 'role'. kept at: 'control'. kept at: 'closable'. kept at: 'state' }.
+	self assert: ((kept at: 'reason') includesSubstring: 'evaluations run in turns of its evaluator').
+	self assert: { 'refused'. 'OwnershipError' } equals: { refused at: 'tag'. refused at: 'reason' }.
+	self assert: (kept at: 'ref') isInteger
+]
+
+{ #category : #'tests - cuts' }
+ToolSessionTest >> testPagesTheIndexedElements [
+	"inspect.elements { ref, from?, limit? } (ADR-021 D.3; slice WS-E9.2, the paging the owner cut from 0.1): the indexed elements of an inspected object a page at a time through basicSize and basicAt:, under the session's authority — the first page (elementsPageDefault elements from 1), a page past it (from 257: the 44 left of 300), none past the end —, each element described as a field is, an element with state with a handle of its own, an immediate without; a protocol object and an object without indexed slots answer size 0; the refusals — from below 1, a limit beyond elementsPageMaximum — are badRequests, an unknown ref notFound."
+	| session ref first later beyond nested element var future |
+	session := ToolSession on: connection.
+	ref := (self evaluate: '(1 to: 300) asArray' in: session) at: 'object'.
+	first := (self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref })) at: 'result'.
+	self assert: #('elements' 'from' 'limit' 'ref' 'size') equals: (self keysOf: first).
+	self assert: { ref. 300. 1. ToolSession elementsPageDefault. ToolSession elementsPageDefault }
+		equals: { first at: 'ref'. first at: 'size'. first at: 'from'. first at: 'limit'. (first at: 'elements') size }.
+	self assert: { 1. '1'. 'SmallInteger'. true. '1' }
+		equals: { (first at: 'elements') first at: 'index'. (first at: 'elements') first at: 'printString'. (first at: 'elements') first at: 'className'. (first at: 'elements') first at: 'readable'. (first at: 'elements') first at: 'name' }.
+	self deny: ((first at: 'elements') first includesKey: 'ref').
+	later := (self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref. 'from'. 257. 'limit'. 50 })) at: 'result'.
+	self assert: 44 equals: (later at: 'elements') size.
+	self assert: { 257. 300 } equals: { (later at: 'elements') first at: 'index'. (later at: 'elements') last at: 'index' }.
+	self assert: '300' equals: ((later at: 'elements') last at: 'printString').
+	beyond := (self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref. 'from'. 301 })) at: 'result'.
+	self assert: #() equals: (beyond at: 'elements').
+	nested := (self evaluate: '{ OrderedCollection new. 7 }' in: session) at: 'object'.
+	element := ((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. nested })) at: 'result') at: 'elements'.
+	self assert: 2 equals: element size.
+	self assert: 'OrderedCollection' equals: (element first at: 'className').
+	self assert: (element first at: 'ref') isInteger.
+	self assert: 'OrderedCollection' equals: (((self ask: session op: 'inspect.object' ref: (element first at: 'ref')) at: 'result') at: 'className').
+	self deny: (element last includesKey: 'ref').
+	future := (self evaluate: '[ 3 ] future' in: session) at: 'object'.
+	self assert: 0 equals: (((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. future })) at: 'result') at: 'size').
+	self assert: 'badRequest' equals: (((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref. 'from'. 0 })) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref. 'limit'. ToolSession elementsPageMaximum + 1 })) at: 'error') at: 'tag').
+	self assert: 'notFound' equals: (((self ask: session op: 'inspect.elements' args: (self args: #('ref' 9999))) at: 'error') at: 'tag')
 ]

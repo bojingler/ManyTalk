@@ -4678,3 +4678,180 @@ bound, its 5 tests in 359 s. `scripts/check.sh` on the final tree (a607ccc, thes
 sentence apart) passed every gate, 2026-10-30 15:58 to 16:15, its `Conformance-LevelZero` under
 `--level0` 43 tests, 32 passing and 11 skipped under each executor; two earlier runs were stopped
 by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring lock (14:33, 15:57).
+
+## Implementation notes of slice E9.2 (WS-E9, round 2)
+
+Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the owner's cuts to 0.1.x (D37,
+question 6) — and the processes tool's Workers column (L.5 as amended by the owner's decision D43),
+in `corpus/Web-Tools`, `corpus/Web-Server`, `web/`, `tools/browser_check.py` with
+`tools/browser_legs.py` and their tests, over a small runtime change; ADR-008's notes "M8, the 0.1.x
+cuts and the Workers column" record it in the protocol's terms, `docs/web-tools.md` the shapes.
+What landed, with the exact names:
+
+- **The scheduler's word** (`mt-sched`, a section of its own in `scheduler.rs`; none of WS-A12's
+  driver functions or WS-L's helper-entry functions touched). One `WorkerRun` record per worker
+  thread (`Scheduler.runs`, sized by `new` and `with_secondary_pool`), alone on its 128-byte line:
+  `word`, 0 or the pid the worker runs with `RUN_SHELL` (bit 63) set for a speculative attempt's
+  shell, which runs under its owner's pid (L1.1's notes); and `object`, `steps` and
+  `parked_shell`, published only while the worker parks at a safepoint with the process. The
+  functions: `publish_run(worker, pid, shell)` and `clear_run(worker)` (relaxed stores, the run's
+  start and end), `publish_parked(worker, object, steps, shell)` and `clear_parked(worker)`,
+  `worker_runs() -> Vec<WorkerRunInfo>`, `others_running(worker)` and `worker_counts() ->
+  Vec<PoolWorkers>` (per pool: the threads, the busy ones, those running a shell, and the idle
+  bookkeeping's spinning and sleeping counts). `mt-interp`'s executor publishes in `run_quanta`,
+  which every run of a process passes — `run_one`'s, a driver's inline invocations (`run_claimed`,
+  `run_family_driver`), a helper's shells and an owner's help (`run_level0_attempt`) —: two relaxed
+  stores per run, the parked pair only when the attention word stops the world.
+- **The Workers column** (D43). `processesSnapshot`'s records gain `workers` and `workerParts {
+  running. attempts. members }`: the worker running the process, those running its attempts'
+  shells, and those running a member of its structured operations at any depth, read through
+  `Ledger::structured_ancestry` (ADR-019 I.2's: a fork's parent is its scope's owner, an
+  invocation's its operation's). Under the parallel executor the snapshot is read inside a world
+  stop (`Interpreter::stop_world`, a quiescence round) whenever another worker publishes a run, so
+  that a process another worker holds is named from the object its worker published as it parked,
+  with its steps — where before the slice its row showed neither —; the caller's own row comes
+  first.
+  `RuntimeDiagnostics workers` (the new primitive `workersSnapshot`, WS-L's table) answers `{
+  executor. total. busy. attempts. spinning. sleeping. pools }`, counts only. In the tools:
+  `diag.workers`, the rows' two keys, the **Workers** column after **Steps** (blank for none, its
+  title the parts), the line above the table ("Workers: 15 of 15 busy · …"); the members' names and
+  steps under `serve --parallel`. A shell's attempt counts for its owner (`attempts`), a member's
+  run for the member and each structured ancestor (`members`). Data: an evaluation's
+  `parallelCollect:` over 14 busy members on 15 workers reads 14 on its row and "15 of 15 busy";
+  under `--level0` an owner with two attempts running reads `{ running 0. attempts 2. members 0 }`
+  (it was helping one itself).
+- **The cuts.** `diag.workers` (above). `lifecycle.actors`: the actors the session holds a handle
+  for — its evaluator (the front process's control), the listener, the sources writer, and every
+  `ActorControl` or `ActorReference` an evaluation answers (`ToolSession >> keepIfActor:`,
+  `keepActor:control:`, at most `keptActorsLimit`, 16), a control's reference taken in the
+  evaluating process, its principal — each `{ ref, name, role, state, turn, control, closable,
+  reason }`, `turn` the pid of its current turn (`RuntimeDiagnostics actors`' `activeTurn`, matched
+  by the reference's identity hash): the listener and each session's evaluator one row whose turn
+  changes (E9.0's note). In a durable session the front process answers it, an evaluation running
+  or not: its evaluator hands it the references (`ToolEvaluator >> shareActorsThrough:`, its first
+  message after the init turn, then `shareActor:`; `ToolSession >> takeSharedActors` every slice).
+  `lifecycle.closeActor { ref }` closes through the control (`ActorControl >> close`, §15.7) when
+  the session's process is its principal, refusing otherwise (`closeRefusalFor:role:state:`,
+  `mayClose:`). `inspect.elements { ref, from, limit }` (`inspectElements:id:`): the indexed
+  elements a page at a time, `elementsPageDefault` 64, `elementsPageMaximum` 256;
+  `unavailableOperations` is empty. The page: "This session's actors" (badge *lifecycle*) with
+  **Close…**, the Inspector's **Elements** with **Previous** and **Next**.
+- **Restricted Level 0 in the tools** (N.1, N.3; ADR-008's amendment). `diag.levelZero` answers
+  `RuntimeDiagnostics levelZero` under `ToolSession class >> levelZeroFieldNames`
+  (`levelZeroDiagnostics`), counts only. `diag.attempts` names the four elements a Level 0
+  attempt's record appends (L1.2's `LEVEL0_ATTEMPT_FIELDS`: `kind`, `class`, `selector`, `slot`,
+  in `attemptFieldNames`) and counts those records apart (`attemptsAnswerOver:limitedTo:`,
+  `isLevelZeroAttempt:`): `level0` and `level0ByState`, while `byState`, `retries`, `families`,
+  `members` and `byMember` count the transactions alone and `total` every record. The page: the
+  badge *Level 0* beside *diagnostics* in the heading while the mode is `restricted` or a Level 0
+  record is listed, a line of the session's counts (`describeLevelZero`), the totals line with the
+  Level 0 attempts apart, and a **Kind** column after **Name** — `transaction`, or the badge
+  *Level 0* with the method (`Class>>selector`) and the slot (`describeAttemptKind`,
+  `#markLevelZero`).
+- **The legs.** `browser_check.py --cancel` (the first tab's front process cancelled from the
+  second tab's Processes view, its tab reconnecting to a new session) and `--workers` (the column
+  under `serve --parallel`, `assess_workers`), `--inspect`'s sixth step (the pages,
+  `assess_elements_pages`), `--attempts`' fifth step `attempts.level0_rendering` (stubbed answers
+  with the flag and without, `assess_level0_rendering`) and its sixth, N.3's `attempts.level0` — a
+  future's `Level0Fixture sumTo: 1000` held at `#level0Completed` (a `ScheduleScript` bound to the
+  owner's name, F.4) in one tab, listed from the other (`level0_held_doit`, `assess_level0_held`),
+  skipped with its reason and the leg incomplete against a server without the flag;
+  `browser_legs.py`'s `SERVER_OPTIONS` starts `--workers`' server with `--parallel` and
+  `--attempts`' with `--level0`.
+
+**Departures**, each decided conservatively:
+
+1. **An actor an earlier evaluation of a durable session spawned is listed, not closable.** D.7
+   meant `lifecycle.closeActor` for "the actors the session's own evaluations spawned and kept";
+   E9.0 moved the evaluations into turns of the evaluator actor, each a fresh process, and an
+   `ActorControl` speaks for its principal, the spawning process, or for a turn of the actor itself
+   (ADR-017 E.2, `Interpreter::spawner_holds`). So in the browser such an actor can be closed only
+   by the evaluation that spawned it or by its own turns; the row says so and the close refuses
+   (`OwnershipError`). A session evaluating in its own process (a test's) closes its evaluations'
+   actors. Letting a later turn of the spawning turn's actor speak for the control — the actor
+   being the turn's principal for its regions already (ADR-017 A.3) — would change ADR-017's
+   authorization rule, not the tools; it is a question for the owner, not built.
+2. **Two more words beside the per-worker word**: the parked object and steps, written only at a
+   safepoint's park. Naming a running process needs its object, which only its worker holds; a
+   world stop orders the worker's stores before the leader's reads, and no collection moves an
+   object inside a quiescence round, so neither the collector nor the word need change.
+3. **`processesSnapshot` stops the world** under the parallel executor whenever another worker
+   runs anything (once per Processes view refresh, as `waitChainsSnapshot` already did); a quiet
+   image takes no stop. A process another worker holds at another kind of safepoint (one waiting
+   to lead a round of its own) keeps its row without name or steps, as before.
+4. **The count is inclusive**: an evaluation's row counts its members' workers and each member's row
+   its own, so the column answers D43's question per process; the line above the table counts the
+   busy workers once.
+5. **`diag.workers`' busy is the published word** (the asking session's worker always): a worker
+   between two runs — a driver claiming positions, a settlement — counts idle for that moment.
+6. **A shell parked at a safepoint names its owner** (its object is the owner's, L1.1's departure 1)
+   without steps: an owner helping its own attempt is parked in its worker's interpreter meanwhile.
+7. **The caller's own row comes first** in `RuntimeDiagnostics processes`, since
+   `ConnectionTask class >> activeProcessPid` finds it by its name and state and other running rows
+   have names now.
+8. **`diag.levelZero` is the slice's** although its brief names only the view's badge and leg: N.3
+   and ADR-008's amendment give the operation to E9.2, and the view shows its record while the mode
+   is `restricted`. A transaction's record keeps its seventeen elements and no `kind` (the page
+   says `transaction`), and `byState` counts the transactions alone, so that a transaction's
+   `running` and an attempt's are never tallied together; `total` stays every record, which
+   `limit` cuts.
+9. **The attempts leg runs under `--level0`.** `attempts.level0` needs restricted Level 0, so
+   `tools/browser_legs.py` starts `--attempts`' server with `--level0` (`SERVER_OPTIONS`) and every
+   step of the leg runs under the flag — the held transaction, the access cycle and the families
+   pass there as without it, as they did on main c50e1e6 before L1.2's merge, where the Level 0
+   step alone failed (no hold yet) —; against a server without the flag the step is skipped with
+   its reason and `attempts.complete` is false. The hold is L1.2's (F.4: `#level0Completed` bound
+   to the owner's name), built after L1.2 was on main as the brief ordered; the leg forgets no
+   prediction — a fresh server's predictor has seen nothing of `Level0Fixture class >> sumTo:`,
+   and moving the code epoch would install a method into the served image.
+
+**For the slices beside it.** WS-D8.2: the release gate's step 4 may add `--cancel` and `--workers`
+(D37's cut is shipped; `test_release_gate.py`'s check that no code line names `--cancel` goes with
+it: one word in `browser_flags` and in `FLAGS`), `browser_legs.py` starting `--workers`' server
+with `--parallel` and `--attempts`' with `--level0` (`SERVER_OPTIONS`; without the flag the leg's
+`complete` is false). WS-H2.2:
+`SECURITY.md`'s diagnostics bullet gains `diag.workers` (counts), the Workers column (a count per
+process, no worker identity), `lifecycle.actors` with `lifecycle.closeActor` (the session's own
+actors, closed only by their principal) and `inspect.elements` (under the task's authority);
+`docs/architecture.md`'s section 9 the Workers column among the diagnostics. WS-P2.2 and WS-A12:
+the run word costs two relaxed stores per run of a process (`run_quanta`); the parked pair costs
+nothing but at a world stop. WS-L1.2: the tools name its records' four elements as its branch has
+them (`kind`, `class`, `selector`, `slot` after the seventeen) — a change of their order or number
+is a change of `ToolSession class >> attemptFieldNames` too.
+
+**Verification** (2026-10-30, on the slice merged with main 4af8938: WS-E9.1, WS-L1.2 and WS-A12.3
+on it). `scripts/check.sh` green. The SUnit suite: 1768 tests, 1681 passing and 87 skipped under
+each executor, 1721 passing and 47 skipped under `--level0` with each, the fault-injection build
+1725 passing and 43 skipped under each — main's 1760 tests with 1673, 1713 and 1717 passing, and the
+slice's eight `ToolSessionTest` legs (`diag.workers` counts only; the Workers counts of a
+`parallelCollect:`; `lifecycle.closeActor` on an idle actor with its refusals and on a busy one; a
+durable session's actors with its evaluator's turn; `inspect.elements` past one page;
+`diag.levelZero` with the flag and without; Level 0 records counted apart) —. Over 200 parallel,
+100 reference and 100 parallel `--level0` seeds the Workers leg and the actors' legs hold. Small
+changes to other streams' files, each in a commit of its own: WS-L's kernel table registers
+`workersSnapshot` with `RuntimeDiagnostics workers` and the `PRIMITIVES.md` rows; WS-D8's
+`StagedConformanceTest` (R-21.1-08) asks `inspect.elements` beside its siblings, notReadable over
+another principal's object, where it pinned the cut's `unavailable`, with the row's note and the
+statement's text; `mt-tx`'s test pin of the registry's size (253, 29 diagnostics). The browser
+checks against throw-away servers on `--port 0`: all thirteen legs pass — the default,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--attempts` (its server under `--level0`: the held
+transaction, the access cycle, the families, the Level 0 rendering and `attempts.level0`, an
+attempt of `Level0Fixture class>>sumTo:` in slot 0 listed `issued` with its owner waiting on
+`level0`, the badge, the session's counts with one attempt live, the doit answering 500500 once
+released), `--edit`, `--inspect` with its pages, `--reload`, `--busy`, `--cancel-evaluation`,
+`--takeover`, and the new `--cancel` and `--workers` (under `serve --parallel`: "Workers: 15 of 15
+busy", the evaluation's row 14, its 14 members named and running) —; the tool tests green.
+
+**Data, not a measurement** (the integrator's word: no quiet machine to wait for; each run between
+CPU readings, main 4af8938's release build beside the slice's merged with it). C.1's `Plain` loop
+(`tx_costs --only plain`, the builds alternating, medians of 7): 3079 ms per million iterations on
+main, 3100 on the slice (+0.7 %; the runs 3056–3108 and 3063–3108 overlap), at 8.2 % CPU before and
+10.0 % after. `sched_costs`' scheduling rows, main twice and the slice once (its run began at 86 %
+CPU): the overhead per future of 10 µs bodies 3.57 and 3.43 µs against 3.38 under the reference
+executor, 3.60 and 3.44 against 3.72 on one worker; the speed-ups on 15 workers 2.05× and 2.05×
+against 2.10× (10 µs bodies), 9.67× and 8.33× against 9.01× (100 µs), 10.65× and 9.08× against
+9.61× (1 ms); a future's round trip 2.04 and 2.06 µs against 2.30 (reference), 6.68 and 6.08
+against 6.20 (15 workers); the subdivisions' 8.95× and 8.44× against 9.04× on 15 workers, the
+allocating callbacks at 93.0 % and 92.7 % against 93.2 % of the compute-only ones. Main's two runs
+differ more than either differs from the slice's: the rows did not move, and no measuring window
+was asked for.
