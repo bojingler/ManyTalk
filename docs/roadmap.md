@@ -1917,6 +1917,14 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-E9.1 (2026-10-30) gave the browser a method menu: Implementors and Senders of a method's
+selector open a list above the source pane that browses each method, over the tool operations
+`code.implementors` and `code.senders` and a selector index `PackageManager` builds at a session's
+first query and maintains at every change it applies — built again after any other modification, so
+that every answer is exact —; and `manytalk inspect` takes 0.3 s in a debug build instead of 12, the
+primitive names read with each method dictionary once and the registry built once (ADR-022
+"Implementation notes of slice E9.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
