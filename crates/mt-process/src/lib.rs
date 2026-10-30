@@ -579,6 +579,12 @@ pub struct Process {
     /// the last hand-back (C.8).
     /// Its snapshots, results and the shells in its slots are traced with the process (D.7).
     pub level0: Option<Arc<level0::Level0Table>>,
+    /// How many `RuntimeDiagnostics withoutLevelZeroDo:` extents the process is in (ADR-022 N.1,
+    /// F.2; slice WS-L1.2): candidacy is off while it is not 0, tested at the head of a candidate
+    /// send's consideration. Raised by the primitive `level0WithoutDo` when it pushes its
+    /// [`NativeKind::Level0Without`] frame, lowered by that frame's drop hook on every exit of
+    /// the block — its return, a non-local return, an unwind, a cancellation.
+    pub level0_off: u16,
     generation: u64,
 }
 
@@ -617,6 +623,7 @@ impl Process {
             access_exit: None,
             pending: None,
             level0: None,
+            level0_off: 0,
             generation: 0,
         }
     }
@@ -663,6 +670,7 @@ impl Process {
             access_exit,
             pending,
             level0,
+            level0_off,
             generation: _,
         } = self;
         *own_pid = pid;
@@ -689,6 +697,7 @@ impl Process {
         *access_exit = None;
         *pending = None;
         *level0 = None;
+        *level0_off = 0;
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
@@ -814,6 +823,11 @@ impl Process {
                 NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
                 // The governor `faultInject` installed is removed on every exit of its block.
                 NativeKind::FaultScope => mt_ledger::clear_governor(),
+                // ADR-022 N.1 (slice WS-L1.2): `withoutLevelZeroDo:`'s extent ends, whatever ends
+                // it — the block's return, a non-local return, an unwind, a cancellation.
+                NativeKind::Level0Without => {
+                    self.level0_off = self.level0_off.saturating_sub(1);
+                }
                 NativeKind::AccessWait { queue, ticket } => {
                     if let Some(exit) = &self.access_exit {
                         exit.leave(queue, ticket);

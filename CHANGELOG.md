@@ -147,6 +147,26 @@ from 0.1.0 on.
   shows; `PackageManager implementorsOf:` and `sendersOf:` answer them from a selector index the
   manager builds at the first query of a session and maintains at every change it applies, built
   again after any other code modification, so that every answer is exact.
+- Slice WS-L1.2, restricted Level 0's policy and its deterministic form behind `--level0` (ADR-022
+  H.2, F.4, N.1–N.3): the predictor credits an attempt's overlap for what it ran while its owner
+  was busy — an owner's wait shared with a later attempt in flight, or after the attempt ran
+  30 µs beside it, is no zero overlap, so an n-way kernel's first observation no longer
+  suppresses its method, while attempts observed at once and attempts a guard drops stay
+  suppressed —; a method the predictor suppresses carries a suppression bit in its method cache
+  byte, counted down without the predictor's lookup, and is no candidate at all once suppressed
+  until the code changes; `RuntimeDiagnostics withoutLevelZeroDo: aBlock` evaluates a block with
+  candidacy off in the calling process (its primitive built with it); `RuntimeDiagnostics
+  attempts` lists the live speculative attempts beside the transactions, each record going on
+  `{ … kind. class. selector. slot }` with `#level0`; and a script's hold at a Level 0
+  checkpoint holds — `#level0Started` and `#level0Completed` hold the helper's attempt, whose
+  entry the hold list keeps and the release re-offers, model-checked first in `level0_model.rs`
+  with four new seeded defects —, so every test of `Conformance-LevelZero` runs under the flag but
+  the three that wait for slice WS-D8.2. A held attempt never outlives its owner: an owner's
+  abandonment drops it at once, and a hand-back looks at the drop request again (GC stress found a
+  held shell read after its owner had ended, the model's new property (O) records it). A Level 0
+  wait delivers a cancellation requested while its process was queued instead of parking (the
+  reference soak found an owner waiting for ever on an attempt held until its own cancellation's
+  outcome). With the flag off nothing changes.
 - Slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43): the web tools' cuts to 0.1.x and
   the Workers column. The Processes view's table counts, for each process, the workers active for
   it — the one running it, those running its speculative attempts and those running the members
@@ -196,6 +216,23 @@ from 0.1.0 on.
   unchanged (slice WS-E9.1, ADR-022 J row 7): the primitive names the image uses are read with
   each method dictionary once, where every selector was looked up again through the symbol table,
   and the binary's primitive registry is built once rather than once a name.
+- Retired region tags are issued again once a full collection proves that no live object carries
+  them (ADR-022 J row 5, slice WS-A12.3; ADR-018 G.3's open question 6): while a retired tag awaits
+  a proof, a collection notes the tag of every object it keeps in a census over the issued range,
+  and inside its round the authority tables free the retired tags none carries, every authority
+  cache flushed; a free tag goes to the next region, registration, lease or worker's batch, with a
+  fresh record, before the lineage's high-water mark grows. A tag a live object carries — a
+  retained alias's — stays retired, so the alias keeps failing with `OwnershipError`. The tag
+  budget's limit, 2³² − 3, now bounds the tags held at once: 0.1.0's known limit, a lineage spent
+  after about an hour and a quarter of allocating callbacks on 15 workers, becomes the interval
+  between two full collections such a workload may not exceed — about 1.3 hours, where it collects
+  about every half second (ten operations of 100 000 such callbacks collect twice, and their
+  censuses return 57 % of the tags they spent). A collection's pause over live heaps of 10 MB to
+  1 GB is unchanged; where a census returns tags it adds about 0.2 ms to a collection of
+  allocating futures on 1 and 15 workers and nothing measurable elsewhere. `RuntimeDiagnostics
+  tagBudget` answers a fifth field, `reissued`, the tags the session's collections returned, and
+  its `issued` counts a reissued tag at each issue. The image format and the runtime layout are
+  unchanged.
 
 ### Fixed
 

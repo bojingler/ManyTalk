@@ -269,15 +269,18 @@ in ADR-021 K, "Shared files and the order of integration").
   different pass trace of a multi-process test is legal, the attempts shifting the seeded draws
   (§21.4, §21.5; F.2). The runtime-internal checkpoints `#level0Issued` to `#level0Rewound` (N.2)
   are arrived at since WS-L1.1, every arrival recorded in the trace; a script orders an attempt
-  against its continuation through them, a hold on a helper's checkpoint
-  holding the attempt's entry, not a process (F.4; the holds WS-L1.2's, in progress).
+  against its continuation through them, a hold on a helper's checkpoint — `#level0Started`,
+  `#level0Completed` — holding the attempt's entry in the hold list, not a process, which the
+  release re-offers, and a hold on the continuation's own parking its process (F.4; slice
+  WS-L1.2; the cancellation's `#level0Dropped` and `#level0Rewound` pass and never hold).
   `waitChains` shows a continuation waiting for its own attempt as a known `#level0` edge, never
   a cycle (H.1; the edge since M8.0, the wait itself WS-L1.1's). These readers are diagnostics
   (§21.6):
   an application that reads them, or turns candidacy off with `RuntimeDiagnostics
-  withoutLevelZeroDo:` once WS-L1.2 adds it (in progress), is outside the whole-execution
-  refinement guarantee, and no decision of it meant to have reference semantics may depend on
-  them.
+  withoutLevelZeroDo:` (slice WS-L1.2), is outside the whole-execution refinement guarantee, and
+  no decision of it meant to have reference semantics may depend on them. `RuntimeDiagnostics
+  attempts` lists the live speculative attempts of the processes in their slots beside the
+  transactions (kind `#level0`, slice WS-L1.2).
 - **GC stress.** `MANYTALK_GC_STRESS=N manytalk test ...` collects at every N-th allocation of
   each worker, in either mode, with a full world stop each time (`N=1`: at every allocation). In
   a debug build `SharedHeap::set_slot` asserts that a stored reference lies in the active space,

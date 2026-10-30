@@ -240,6 +240,12 @@ pub struct ProcessSlot {
     /// may be running on another worker. Set when the entry is offered and never changed; `None`
     /// for a process and a driver.
     level0: Option<Arc<Level0Table>>,
+    /// Whether the entry is a **hold's** (ADR-022 F.4, H10 step 2; slice WS-L1.2): the entry a
+    /// held helper checkpoint lists in the hold list ([`Scheduler::reach_level0`]), parked there
+    /// until the hold's release wakes it — its token, the one that claims `Held → Running`
+    /// ([`Scheduler::claim_level0`]). Set when the entry is made and never changed; `false` for
+    /// every other slot.
+    level0_hold: bool,
 }
 
 impl ProcessSlot {
@@ -263,6 +269,7 @@ impl ProcessSlot {
             s.queue_at.store(AT_NONE, Ordering::Relaxed);
             s.counted.store(true, Ordering::Relaxed);
             s.level0 = None;
+            s.level0_hold = false;
             return slot;
         }
         Arc::new(ProcessSlot::new(band, pool))
@@ -296,6 +303,7 @@ impl ProcessSlot {
             queue_at: AtomicU32::new(AT_NONE),
             counted: AtomicBool::new(true),
             level0: None,
+            level0_hold: false,
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS); the first lock of this one must not be the wake inside a settlement.
@@ -1020,9 +1028,15 @@ pub struct Scheduler {
     /// The next helper entry's id, counted from [`HELPER_IDS`] up, beyond every driver id
     /// (ADR-022 C.3).
     next_helper: Padded<AtomicU64>,
-    /// The live helper entries — queued, picked or running a shell (ADR-022 C.3): while one
-    /// lives, progress is possible and the deadlock report says nothing. 0 in slice M8.0.
+    /// The live helper entries — queued, picked or running a shell, or a hold's entry (ADR-022
+    /// C.3, F.4): while one lives that no hold parks, progress is possible and the deadlock report
+    /// says nothing. 0 without `--level0`.
     helpers: AtomicUsize,
+    /// Of [`helpers`](Self::helpers), the holds' entries parked in the hold list (ADR-022 F.4;
+    /// slice WS-L1.2), which only a release moves: they are no progress, as a process held at a
+    /// checkpoint is none. Raised before the entry's park publishes `Waiting`, lowered by
+    /// whichever of the park and the release's wake moves it back to `Runnable`.
+    held_helpers: AtomicUsize,
     picks: Padded<AtomicU64>,
     steals: Padded<AtomicU64>,
     /// What each worker publishes about the process it runs (ADR-022 L.5 as amended by D43;
@@ -1046,6 +1060,31 @@ pub struct Level0Claim {
     pub reference: Level0Ref,
     /// The attempt's shell, out of its slot while the taker runs it (D.7: the taker's root).
     pub shell: Box<Process>,
+}
+
+/// What a helper checkpoint's arrival makes its hold's entry of, should it hold (ADR-022 F.4;
+/// [`Scheduler::reach_level0`]): the owner's table and the attempt's reference — the entry's
+/// token —, the owner's band, whether the runner arrives again after its hold's release, and
+/// the entry made, if any.
+struct HoldEntry<'a> {
+    table: &'a Arc<Level0Table>,
+    reference: Level0Ref,
+    band: u8,
+    rearrival: bool,
+    made: std::cell::Cell<Option<Pid>>,
+}
+
+/// What a helper checkpoint's arrival answers its runner (ADR-022 F.4, N.2;
+/// [`Scheduler::reach_level0`]; slice WS-L1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level0Reach {
+    /// The attempt goes on. A helper never yields at its checkpoints, and a script error there
+    /// is dropped, as a settlement checkpoint drops one (the attempt is no process to signal in).
+    Proceed,
+    /// The checkpoint is held: the hold's entry `Pid` is listed in the hold list, `Running`. The
+    /// runner hands the shell back `Held` and parks the entry
+    /// ([`Scheduler::park_level0_hold`]); the release wakes it.
+    Hold(Pid),
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -1113,6 +1152,7 @@ impl Scheduler {
             next_driver: Padded(AtomicU64::new(Pid::LIMIT)),
             next_helper: Padded(AtomicU64::new(HELPER_IDS)),
             helpers: AtomicUsize::new(0),
+            held_helpers: AtomicUsize::new(0),
             picks: Padded(AtomicU64::new(0)),
             steals: Padded(AtomicU64::new(0)),
             runs: Self::runs_for(match mode {
@@ -1968,6 +2008,11 @@ impl Scheduler {
             if let Some(p) = lock(&slot.process).as_mut() {
                 p.last_wait = p.wait_edge.take();
             }
+            // ADR-022 F.4 (slice WS-L1.2): a hold's entry, parked in the hold list, is released —
+            // the hold's token re-offered — and is progress again.
+            if Self::is_helper(pid) {
+                self.held_helpers.fetch_sub(1, Ordering::AcqRel);
+            }
             self.push_slot(pid, &slot, true);
             return true;
         }
@@ -2291,15 +2336,17 @@ impl Scheduler {
     /// ([`requeue_level0`](Self::requeue_level0)) or retires it at the attempt's end
     /// ([`retire_level0`](Self::retire_level0)). A token whose claim fails — the owner claimed
     /// first, the slot's generation moved, the attempt was abandoned — is dropped on the floor:
-    /// the entry is retired and `None` answered. A released hold's re-offer, the one token that
-    /// claims `Held → Running` (F.4), is WS-L1.2's. Called by nothing in slice M8.0.
+    /// the entry is retired and `None` answered. A hold's entry, which only its release queues,
+    /// is the one token that claims `Held → Running` as well (F.4; slice WS-L1.2:
+    /// `Level0Table::claim(reference, true)`).
     pub fn claim_level0(&self, id: Pid) -> Option<Level0Claim> {
         let slot = self.slot(id)?;
         let (SlotKind::Helper(reference), Some(table)) = (slot.kind(), slot.level0.clone()) else {
             return None;
         };
+        let from_hold = slot.level0_hold;
         drop(slot);
-        match table.claim(reference, false) {
+        match table.claim(reference, from_hold) {
             Some(shell) => Some(Level0Claim {
                 table,
                 reference,
@@ -2351,11 +2398,68 @@ impl Scheduler {
         }
     }
 
+    /// Makes the entry of the hold `hold` describes (ADR-022 F.4; slice WS-L1.2), under the
+    /// checkpoint lock of [`reach_level0`](Self::reach_level0)'s hold: a [`SlotKind::Helper`]
+    /// slot for the held attempt's reference, a hold's (`level0_hold`), in the owner's band and
+    /// pool (the default pool for an owner without a slot), `Running` — its runner still has the
+    /// shell — and neither queued nor offered: the runner parks it once the shell is back
+    /// ([`park_level0_hold`](Self::park_level0_hold)), the release wakes it. It is live and a live
+    /// helper entry, as an offer's is. Answers its id.
+    fn new_level0_hold(&self, hold: &HoldEntry<'_>) -> Pid {
+        let pool = self
+            .slot(Pid(hold.reference.pid))
+            .map_or(PoolId::DEFAULT, |owner| owner.pool());
+        let id = Pid(self.next_helper.fetch_add(1, Ordering::Relaxed));
+        let mut entry =
+            ProcessSlot::of_kind(SlotKind::Helper(hold.reference), hold.band.min(2), pool);
+        entry.level0 = Some(Arc::clone(hold.table));
+        entry.level0_hold = true;
+        self.slots
+            .shard(id.0)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .insert(id.0, Arc::new(entry));
+        self.helpers.fetch_add(1, Ordering::AcqRel);
+        let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
+        self.reserve_injection(live);
+        hold.made.set(Some(id));
+        id
+    }
+
+    /// Parks the hold's entry `id` in the hold list once its runner has handed the held attempt's
+    /// shell back `Held` (ADR-022 F.4, H10 step 3; slice WS-L1.2), as [`park`](Self::park) parks
+    /// a process: the entry counted among the held ones, then `Waiting` published; a release that
+    /// came since the hold was listed — its wake remembered in the entry's `wake_pending`, the
+    /// entry still `Running` — makes it `Runnable` and queues it at once, the hold's token
+    /// re-offered. Allocation-free (the injection queues are reserved for every live entry).
+    /// Answers [`Parked::Waiting`] or [`Parked::WokenMeanwhile`].
+    pub fn park_level0_hold(&self, id: Pid) -> Parked {
+        let Some(slot) = self.slot(id) else {
+            return Parked::Waiting;
+        };
+        debug_assert!(
+            slot.level0_hold,
+            "only a hold's entry parks in the hold list"
+        );
+        self.held_helpers.fetch_add(1, Ordering::AcqRel);
+        slot.set_state(SlotState::Waiting);
+        if slot.wake_pending.swap(false, Ordering::AcqRel)
+            && slot.transition(SlotState::Waiting, SlotState::Runnable)
+        {
+            self.held_helpers.fetch_sub(1, Ordering::AcqRel);
+            self.push_slot(id, &slot, true);
+            return Parked::WokenMeanwhile;
+        }
+        Parked::Waiting
+    }
+
     /// The `Helper` arm of [`pick`](Self::pick): `true` when helper entry `id`, just picked,
     /// carries a token nobody can claim any more — its slot freed or re-issued under another
     /// generation, or the attempt running, done, dropped or resolved — and has been retired;
-    /// `false` for a token the executor may claim. A token of a `Held` slot stays: a released
-    /// hold's re-offer claims from `Held` (F.4).
+    /// `false` for a token the executor may claim. A token of a `Held` slot stays only when it is
+    /// the hold's entry, which its release queued (F.4; slice WS-L1.2): an ordinary token there —
+    /// the one an owner's help left queued — can never claim the held attempt and is dropped.
     fn drop_stale_token(&self, id: Pid) -> bool {
         let Some(slot) = self.slot(id) else {
             return true;
@@ -2363,10 +2467,11 @@ impl Scheduler {
         let claimable = match (slot.kind(), &slot.level0) {
             (SlotKind::Helper(reference), Some(table)) => {
                 table.is_current(reference)
-                    && matches!(
-                        table.state(reference.slot),
-                        Level0State::Issued | Level0State::Preempted | Level0State::Held
-                    )
+                    && match table.state(reference.slot) {
+                        Level0State::Issued | Level0State::Preempted => true,
+                        Level0State::Held => slot.level0_hold,
+                        _ => false,
+                    }
             }
             _ => false,
         };
@@ -3051,6 +3156,63 @@ impl Scheduler {
         process_name: Option<&str>,
         context: &FrameContext,
     ) -> Reach {
+        self.reach_as(pid, name, process_name, context, None)
+    }
+
+    /// A helper checkpoint of restricted Level 0 — `#level0Started`, `#level0Completed` — reached
+    /// by the attempt `reference` of `table`, whose shell runs under its owner's pid and name
+    /// (ADR-022 C.2, F.4, N.2; slice WS-L1.2): arrived at as [`reach`](Self::reach) arrives, the
+    /// owner's pid the holder of a declared name, but a hold parks the attempt's **entry**, not a
+    /// process — a hold's entry ([`ProcessSlot`]'s `level0_hold`) made under the checkpoint lock
+    /// in the owner's band and pool and listed in the hold list, so that the release wakes it,
+    /// re-offering the hold's token, the one that claims `Held → Running` (H10 step 2). The entry
+    /// is made `Running`: its runner, which still has the shell, hands it back `Held` and then
+    /// parks the entry ([`park_level0_hold`](Self::park_level0_hold)), and a release that comes
+    /// in between is remembered by the entry's `wake_pending` (the window `level0_model.rs`
+    /// checks). `rearrival` says that the runner arrives again after its hold's release — the
+    /// holder's re-arrival, which passes —; any other arrival is a new one, which an
+    /// occurrence-qualified binding counts even while the owner holds the name (a second attempt
+    /// of the role is another arrival of it, ADR-018 I) and which, held under a plain binding the
+    /// owner already holds, lists an entry of its own. Answers [`Level0Reach::Hold`] with the
+    /// entry listed: the caller hands the shell back and parks the entry. An owner without a slot
+    /// (it ended) gives the entry the default pool.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reach_level0(
+        &self,
+        name: &str,
+        process_name: Option<&str>,
+        context: &FrameContext,
+        table: &Arc<Level0Table>,
+        reference: Level0Ref,
+        band: u8,
+        rearrival: bool,
+    ) -> Level0Reach {
+        let hold = HoldEntry {
+            table,
+            reference,
+            band,
+            rearrival,
+            made: std::cell::Cell::new(None),
+        };
+        let reach = self.reach_as(Pid(reference.pid), name, process_name, context, Some(&hold));
+        match (reach, hold.made.get()) {
+            (Reach::Hold(_), Some(entry)) => Level0Reach::Hold(entry),
+            _ => Level0Reach::Proceed,
+        }
+    }
+
+    /// [`reach`](Self::reach)'s body: `entry` `None` for a process's arrival — a hold lists
+    /// `pid` —, `Some` for a helper checkpoint's ([`reach_level0`](Self::reach_level0)).
+    fn reach_as(
+        &self,
+        pid: Pid,
+        name: &str,
+        process_name: Option<&str>,
+        context: &FrameContext,
+        entry: Option<&HoldEntry<'_>>,
+    ) -> Reach {
+        // A process's re-arrival is told by the holder's pid; a helper checkpoint's by its runner.
+        let rearrival = entry.is_none_or(|e| e.rearrival);
         // Parallel mode without a script (ADR-011 A.1: an unscripted checkpoint is a no-op
         // there, save the bookkeeping): the arrival and the pass go to this worker's own log.
         // The arrival is recorded before the awaiters are counted and `await:` counts itself
@@ -3078,11 +3240,13 @@ impl Scheduler {
         });
         // An occurrence-qualified binding (ADR-018 I) binds one arrival of its role: the holding
         // process's re-arrival (a re-executed primitive) is not a new one, every other arrival
-        // of the role is counted, and only the n-th is bound — the others are unconstrained.
+        // of the role is counted, and only the n-th is bound — the others are unconstrained. A
+        // helper checkpoint's arrival is a re-arrival only when its runner says so: another
+        // attempt of the owner arriving while the owner holds the name is a new arrival.
         let state_ref = &mut *state;
         let declared = declared.filter(|&(_, _, counted)| {
             !counted
-                || state_ref.holders.get(name) == Some(&pid)
+                || (rearrival && state_ref.holders.get(name) == Some(&pid))
                 || state_ref
                     .script
                     .as_mut()
@@ -3125,6 +3289,14 @@ impl Scheduler {
                     self.record_pass(&mut state, name);
                     Reach::Proceed
                 } else {
+                    // A held process re-arrives listed already; another attempt of an owner
+                    // whose earlier attempt holds the name is held too, under an entry of its
+                    // own (ADR-022 F.4) — as is a helper's re-arrival that finds the name held
+                    // again, whose earlier entry the release took off the list.
+                    if let Some(hold) = entry {
+                        let made = self.new_level0_hold(hold);
+                        state.held.push((made, name.to_owned()));
+                    }
                     Reach::Hold(id)
                 }
             }
@@ -3150,7 +3322,13 @@ impl Scheduler {
                     }
                     Ok(Arrival { proceed: false }) => {
                         state.holders.insert(name.to_owned(), pid);
-                        state.held.push((pid, name.to_owned()));
+                        // ADR-022 F.4 (slice WS-L1.2): a held helper checkpoint lists the
+                        // attempt's hold entry, which the release wakes, not the owner.
+                        let held = match entry {
+                            Some(hold) => self.new_level0_hold(hold),
+                            None => pid,
+                        };
+                        state.held.push((held, name.to_owned()));
                         self.release(&mut state, name);
                         Reach::Hold(id)
                     }
@@ -3585,8 +3763,9 @@ impl Scheduler {
         }
         // A live helper entry of restricted Level 0 (ADR-022 C.3, H.1) is queued, or a worker
         // runs its attempt's shell, for which its owner may wait on `#level0`: progress is
-        // possible while one lives (none without `--level0`).
-        if self.helpers.load(Ordering::Acquire) > 0 {
+        // possible while one lives (none without `--level0`) — but for a hold's entry parked in
+        // the hold list, which only a release moves, as a held process is (F.4; slice WS-L1.2).
+        if self.helpers.load(Ordering::Acquire) > self.held_helpers.load(Ordering::Acquire) {
             return None;
         }
         // Parallel mode: a worker on its way into or out of a queue is not visible in the
@@ -3651,6 +3830,26 @@ impl Scheduler {
         }
         if parts.is_empty() {
             return None;
+        }
+        // ADR-022 F.4 (slice WS-L1.2): the attempts held at a helper checkpoint, by their owners —
+        // what an owner waiting on `#level0` waits for.
+        for (entry, name) in state.held.iter().filter(|(id, _)| Self::is_helper(*id)) {
+            let Some(owner) = self.helper_of(*entry).map(|reference| reference.pid) else {
+                continue;
+            };
+            let pending = state
+                .script
+                .as_ref()
+                .map(|s| s.progress.pending_predecessors(name))
+                .unwrap_or_default();
+            parts.push(if pending.is_empty() {
+                format!("an attempt of process {owner} held at #{name}")
+            } else {
+                format!(
+                    "an attempt of process {owner} held at #{name} waiting for #{}",
+                    pending.join(", #")
+                )
+            });
         }
         let mut report = format!("deadlock: {}", parts.join("; "));
         if let Some(installed) = &state.script
@@ -5083,6 +5282,155 @@ mod tests {
         assert!(!sched.offer_level0(&table, r2, 1, PoolId::SECONDARY));
         assert!(!sched.offer_level0(&table, Level0Ref { pid: 99, ..r2 }, 1, PoolId::DEFAULT));
         assert_eq!((sched.helper_count(), sched.runnable_count()), (0, 1));
+    }
+
+    #[test]
+    fn a_held_helper_checkpoint_parks_the_attempts_entry_and_its_release_reoffers_it() {
+        // ADR-022 F.4, H10 steps 2–3 (slice WS-L1.2): a helper checkpoint's held arrival lists a
+        // hold's entry — not the owner — which the runner parks once the shell is back `Held`; a
+        // parked entry is no progress (the deadlock report names the held attempt); an ordinary
+        // token never claims `Held`; the release re-offers the entry, whose claim takes `Held →
+        // Running`, and the runner's re-arrival passes. Another attempt of the owner arriving
+        // meanwhile is another arrival, which the occurrence-qualified binding leaves free.
+        let sched = reference(7);
+        let owner = spawn_n(&sched, 1, 1)[0];
+        let table = Arc::new(Level0Table::new(owner.0));
+        let nth = |n| std::num::NonZeroU32::new(n).unwrap();
+        let script = ScheduleScript::new()
+            .checkpoint_for_occurrence("level0Completed", Some("A".into()), nth(1))
+            .checkpoint("release")
+            .order("release", "level0Completed")
+            .validate()
+            .unwrap();
+        sched.install_script("held", script).unwrap();
+        let ctx = FrameContext::none();
+        assert_eq!(sched.pick(WorkerId(0)), Some(owner));
+        let mut owner_box = sched.take(owner).unwrap();
+        owner_box.level0 = Some(Arc::clone(&table));
+        // The owner helps its attempt (no token) and the help reaches #level0Completed: held.
+        let r = issued_attempt(&table, 0);
+        let shell = table.claim(r, false).expect("the owner's help");
+        let entry =
+            match sched.reach_level0("level0Completed", Some("A"), &ctx, &table, r, 1, false) {
+                Level0Reach::Hold(entry) => entry,
+                other => panic!("the bound arrival holds: {other:?}"),
+            };
+        assert!(Scheduler::is_helper(entry));
+        assert_eq!(sched.helper_of(entry), Some(r));
+        assert_eq!(sched.slot(entry).unwrap().state(), SlotState::Running);
+        assert_eq!(sched.helper_count(), 1);
+        // A second attempt of the owner: a new arrival of the role, the second, free.
+        let r1 = issued_attempt(&table, 1);
+        assert_eq!(
+            sched.reach_level0("level0Completed", Some("A"), &ctx, &table, r1, 1, false),
+            Level0Reach::Proceed
+        );
+        // The hand-back, then the park: the entry waits in the hold list, the owner on `Held`.
+        table.hand_back(r, shell, Level0State::Held);
+        assert_eq!(sched.park_level0_hold(entry), Parked::Waiting);
+        assert_eq!(sched.park_level0(owner, owner_box, 0), Parked::Waiting);
+        let report = sched
+            .deadlock_report()
+            .expect("a held attempt is no progress");
+        assert!(
+            report.contains(&format!(
+                "an attempt of process {} held at #level0Completed waiting for #release",
+                owner.0
+            )),
+            "{report}"
+        );
+        // An ordinary token of the held attempt is dropped on the floor by the pick.
+        assert!(sched.offer_level0(&table, r, 1, PoolId::DEFAULT));
+        assert_eq!(
+            sched.pick(WorkerId(0)),
+            None,
+            "an ordinary token never claims Held"
+        );
+        assert_eq!(sched.helper_count(), 1, "the hold's entry stays");
+        // The release re-offers the entry: queued, its claim from `Held`.
+        let releaser = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.pick(WorkerId(0)), Some(releaser));
+        assert_eq!(sched.reach(releaser, "release", None, &ctx), Reach::Proceed);
+        assert_eq!(sched.slot(entry).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.deadlock_report(), None);
+        assert_eq!(sched.pick(WorkerId(0)), Some(entry));
+        let claim = sched
+            .claim_level0(entry)
+            .expect("the hold's token claims Held");
+        assert_eq!(table.state(0), Level0State::Running);
+        // The runner arrives again: the holder's re-arrival passes.
+        assert_eq!(
+            sched.reach_level0("level0Completed", Some("A"), &ctx, &table, r, 1, true),
+            Level0Reach::Proceed
+        );
+        assert!(table.complete(r, claim.shell, small(3)), "the owner waits");
+        assert!(sched.wake_level0(&table, 0));
+        sched.retire_level0(entry);
+        assert_eq!(sched.helper_count(), 0);
+        assert_eq!(sched.uninstall_script(), Some(true));
+    }
+
+    #[test]
+    fn a_release_before_the_hold_entry_parks_is_remembered() {
+        // The window `level0_model.rs` checks (slice WS-L1.2; its seeded defect
+        // `ReleaseLostBeforeHandBack`): the release comes between the hold's listing and the
+        // runner's hand-back; the entry, still `Running`, remembers the wake, and its park queues
+        // it at once — the hold's token offered. And an uninstalled script releases every hold.
+        let sched = reference(8);
+        let table = Arc::new(Level0Table::new(41));
+        let script = ScheduleScript::new()
+            .checkpoint("level0Started")
+            .checkpoint("go")
+            .order("go", "level0Started")
+            .validate()
+            .unwrap();
+        sched.install_script("early", script).unwrap();
+        let ctx = FrameContext::none();
+        let r = issued_attempt(&table, 0);
+        let shell = table.claim(r, false).unwrap();
+        let Level0Reach::Hold(entry) =
+            sched.reach_level0("level0Started", None, &ctx, &table, r, 1, false)
+        else {
+            panic!("held")
+        };
+        let releaser = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.pick(WorkerId(0)), Some(releaser));
+        assert_eq!(sched.reach(releaser, "go", None, &ctx), Reach::Proceed);
+        assert_eq!(
+            sched.slot(entry).unwrap().state(),
+            SlotState::Running,
+            "not parked yet"
+        );
+        table.hand_back(r, shell, Level0State::Held);
+        assert_eq!(sched.park_level0_hold(entry), Parked::WokenMeanwhile);
+        assert_eq!(sched.slot(entry).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.pick(WorkerId(0)), Some(entry));
+        let claim = sched.claim_level0(entry).expect("claimed from Held");
+        // A second hold of the attempt, parked, released by the script's uninstall.
+        table.hand_back(r, claim.shell, Level0State::Held);
+        sched.retire_level0(entry);
+        let script = ScheduleScript::new()
+            .checkpoint("level0Started")
+            .checkpoint("never")
+            .order("never", "level0Started")
+            .validate()
+            .unwrap();
+        assert_eq!(sched.uninstall_script(), Some(true));
+        sched.install_script("never", script).unwrap();
+        let shell = table
+            .claim(r, true)
+            .expect("from Held, as its next token would");
+        let Level0Reach::Hold(again) =
+            sched.reach_level0("level0Started", None, &ctx, &table, r, 1, false)
+        else {
+            panic!("held again")
+        };
+        table.hand_back(r, shell, Level0State::Held);
+        assert_eq!(sched.park_level0_hold(again), Parked::Waiting);
+        assert_eq!(sched.uninstall_script(), Some(false));
+        assert_eq!(sched.slot(again).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.pick(WorkerId(0)), Some(again));
+        assert!(sched.claim_level0(again).is_some());
     }
 
     #[test]

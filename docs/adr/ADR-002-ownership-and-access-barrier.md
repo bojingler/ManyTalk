@@ -763,6 +763,44 @@ live grants. The nodes live in one arena whose room the acceptance's step 2 rese
 acceptance's insertion and a return's removal allocate nothing; the index holds no oop and adds no
 root. The verdicts and the fast path are unchanged.
 
+## Amendment (ADR-022 J rows 5 and 6: retired tags reissued by proof, 2026-10-30)
+
+ADR-022's hand-overs 5 and 6 (ADR-018 G.3's open question 6) amend the tables' storage of the M4
+amendment above — "ids and tags are never reissued" — and of A11.5's batches; built by slice
+WS-A12.3 (ADR-022 "Implementation notes of slice A12.3"). **A retired tag is issued again once a
+full collection has proved that no live object carries it, never before.**
+
+- **Awaiting, free.** The tables keep every retired tag in a list of runs that **await a census**
+  (`AuthorityTables::census_limit`): a record leaving the map, a batch leaving the tables with its
+  retired, promoted-and-retired and unused slots, a restored image's gaps. The heap's collection,
+  while a tag awaits, notes every survivor's H1 tag in a bitmap over the issued range
+  (`mt_heap::census`); inside its round the tables' hooks (`mt_authority::TagReissue`) turn each
+  awaiting tag the census proves absent into a **free** tag (`AuthorityTables::reissue_absent`),
+  its kind and seal bits cleared. A tag a live object carries — a retained alias's — stays
+  awaiting, census after census, so the alias keeps failing with `OwnershipError`.
+- **Issued again, before the mark grows.** A record of the map takes the highest free tag, a
+  worker's batch a run of free tags (a run that holds the whole batch, else the high-water mark,
+  else the highest run's tags), each with a fresh record — no range grant, no child, its new
+  creation's parent, kind and region —; a free run reaching the mark lowers the mark, so the
+  census's range and a saved image's mark stay at the highest tag held. A restore still takes its
+  own root tags above the mark.
+- **Never a named tag.** Grants and leases name live subdivisions only (a region a grant names
+  never retires; a default subdivision retires with its forgotten holder, whose grants returned
+  first), a pending registration names a footprint or a storage, no tag; a tag inside a batch the
+  tables still hold waits until the batch leaves them — the batches' ranges stay disjoint for the
+  lookup by tag —; and the lists of children that retired children leave lazily (ADR-018 A9.1) are
+  compacted before a census frees a tag. Debug builds assert it over every grant, lease record and
+  record's parent.
+- **Caches.** When a census frees a tag, every cache of every process the scheduler holds is
+  flushed and the shared epoch advances inside the round (through `Quiescer`), as J.6's install
+  round does; a running process caches only tags it holds authority over, and none of those
+  retires while it lives. The fast path is unchanged.
+- **The budget** (ADR-018 D.2, G.3). `TagBudget` gains `free`, `reissued` (the tags returned so
+  far) and `held` (the tags below the mark that are not free); `issued` counts every issue — a
+  reissued tag again —, 64 bits wide; `available` is the limit less `held` and the credits, so the
+  limit bounds the tags held at once. A11.5's batches keep their retirement scan (a holder's
+  record leaves the tables when its holder is forgotten, census or none) and no index by holder.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

@@ -7,7 +7,9 @@ RuntimeDiagnostics ownerOf: names an object's owning domain as one of a fixed vo
 with the owner's pid or the actor's reference hash, never a tag, an address or a worker (§31).
 RuntimeDiagnostics collections counts every collection with the pauses, the live words and the
 roots of the last one, and RuntimeDiagnostics tagBudget the subdivision tags issued and retired, the
-credits held and the remainder (ADR-018 G.3; the census and the reissue are M8's, D37 question 10)."
+credits held, the remainder and, since slice WS-A12.3, the retired tags a full collection's census
+returned to the budget (ADR-018 G.3; ADR-022 J row 5): a census may raise the remainder by what it
+returned, so the tests bound the remainder by the tags reissued meanwhile."
 Class {
 	#name : #InspectorPrimitivesTest,
 	#superclass : #TestCase,
@@ -97,28 +99,31 @@ InspectorPrimitivesTest >> testCollectionsCountsEveryCollectionWithItsPausesLive
 
 { #category : #tests }
 InspectorPrimitivesTest >> testTagBudgetCountsIssuedRetiredCreditsAndRemaining [
-	"E.4 (h): { issued. retired. credits. remaining }, Integers, the retired tags among the
-	issued; a fresh region issues a subdivision tag and takes it from the remainder."
+	"E.4 (h): { issued. retired. credits. remaining. reissued }, Integers, the retired tags among
+	the issued; a fresh region issues a subdivision tag and takes it from the remainder, which a
+	full collection's census meanwhile may raise by the tags it returned (ADR-022 J row 5)."
 	| before after |
 	before := RuntimeDiagnostics tagBudget.
-	self assert: 4 equals: before size.
+	self assert: 5 equals: before size.
 	before do: [ :each | self assert: each isInteger. self assert: each >= 0 ].
 	self assert: (before at: 2) <= (before at: 1).
 	self assert: (before at: 4) > 0.
 	OwnedRegion create.
 	after := RuntimeDiagnostics tagBudget.
 	self assert: (after at: 1) >= ((before at: 1) + 1).
-	self assert: (after at: 4) <= ((before at: 4) - 1).
-	self assert: (after at: 2) <= (after at: 1)
+	self assert: (after at: 4) <= ((before at: 4) - 1 + ((after at: 5) - (before at: 5))).
+	self assert: (after at: 2) <= (after at: 1).
+	self assert: (after at: 5) >= (before at: 5)
 ]
 
 { #category : #tests }
 InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback [
 	"E.4 (h) and (f): every callback of a parallel collection that allocates takes one tag, its
 	default allocation lease's fresh subdivision — taken from its worker's batch of reserved
-	records since slice WS-A11.5 —, so issued grows by the callbacks exactly and the credits
-	the collection secured are all spent or handed back; remaining never grows (a batch's
-	unused tags are reserved, available to nothing else)."
+	records since slice WS-A11.5 —, so issued grows by the callbacks exactly, a reissued tag
+	counted as any other, and the credits the collection secured are all spent or handed back;
+	remaining grows by no more than a census returned meanwhile (a batch's unused tags are
+	reserved, available to nothing else; ADR-022 J row 5)."
 	| before after results |
 	before := RuntimeDiagnostics tagBudget.
 	results := (1 to: 40) parallelCollect: [ :i | (Array with: i) first ].
@@ -126,6 +131,32 @@ InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback [
 	self assert: (results inject: 0 into: [ :a :b | a + b ]) equals: 820.
 	self assert: (after at: 1) - (before at: 1) equals: 40.
 	self assert: (after at: 3) equals: (before at: 3).
-	self assert: (after at: 4) <= (before at: 4).
+	self assert: (after at: 4) <= ((before at: 4) + ((after at: 5) - (before at: 5))).
+	self assert: (after at: 2) <= (after at: 1)
+]
+
+{ #category : #tests }
+InspectorPrimitivesTest >> testTagBudgetReissuesRetiredTagsAfterAFullCollection [
+	"ADR-022 J row 5 (slice WS-A12.3): a full collection's census returns to the budget the retired
+	tags no live object carries, and reissued counts them. Rounds of allocating callbacks whose
+	objects are dropped at once — their fresh subdivisions retire with their retirement batches,
+	which run once a few hundred forgotten processes are pending — and a forced collection after
+	each, until reissued moves: it never falls, and remaining grows by no more than it returned.
+	A tag a live object carries stays out of reach: the callbacks' results are SmallIntegers."
+	| before var after var rounds |
+	before := RuntimeDiagnostics tagBudget.
+	after := before.
+	rounds := 0.
+	[ (after at: 5) = (before at: 5) and: [ rounds < 12 ] ] whileTrue: [
+		| results |
+		rounds := rounds + 1.
+		results := (1 to: 300) parallelCollect: [ :i | (Array with: i) first ].
+		self assert: (results inject: 0 into: [ :a :b | a + b ]) equals: 45150.
+		RuntimeDiagnostics collectGarbage.
+		after := RuntimeDiagnostics tagBudget ].
+	self assert: (after at: 5) > (before at: 5).
+	self assert: (after at: 1) - (before at: 1) equals: rounds * 300.
+	self assert: (after at: 3) equals: (before at: 3).
+	self assert: (after at: 4) <= ((before at: 4) + ((after at: 5) - (before at: 5))).
 	self assert: (after at: 2) <= (after at: 1)
 ]

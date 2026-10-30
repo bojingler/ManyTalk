@@ -395,6 +395,13 @@ impl Interpreter {
             NativeKind::Level0Boundary { phase, .. } => {
                 self.step_level0_boundary(process, index, phase)
             }
+            // ADR-022 N.1 (slice WS-L1.2): `withoutLevelZeroDo:`'s block returned its value here.
+            NativeKind::Level0Without => self.step_level0_without(process, index),
+            // ADR-022 N.2, F.4 (slice WS-L1.2): a continuation held at `#level0Issued` or
+            // `#level0Rewound` arrives there again.
+            NativeKind::Level0Checkpoint { checkpoint } => {
+                self.step_level0_checkpoint(heap, process, index, checkpoint)
+            }
         }
     }
 

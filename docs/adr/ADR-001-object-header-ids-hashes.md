@@ -335,6 +335,17 @@ before WS-L1.1 —, and the heap's debug assertions, the image loader's `ImageEr
 completion's `CompletionError::DeferredReference` are unchanged. `objectId`'s deny is
 `mt_interp::L0Class::of_entry`'s, not a recategorisation (N.1).
 
+*Built in slice WS-A12.3 (2026-10-30; ADR-022 J row 5, "Implementation notes of slice A12.3"):* a
+retired H1 tag is **reissued by proof**. The collector copies H1 verbatim, and since the slice it
+also notes the tag of every object it copies in a census (`mt_heap::census`, one bit per tag of the
+issued range from tag 3 on — tags 0, 1 and region 0's tag 2 are never noted); the authority tables
+issue a retired tag again only once a census has proved that no live object carries it, so a
+retained alias's object keeps its tag retired and its accesses failing, and nothing writes a
+retired tag into an object afterwards (allocation takes a live selection's tag, `set_tag` a live
+subdivision's, completion tag 1). This record's "tags are never reissued" now reads "never before
+such a proof". No header change: H1's layout, the hash stream and H0's bits are untouched, and the
+runtime layout version stays 9.
+
 ## Note (ADR-023, Proposed, 2026-10-29): ephemerons and the weak policy
 
 ADR-023 (weak references in M8, by the owner's decision D44) proposes, with its slice WS-W2.1, a

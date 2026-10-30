@@ -500,7 +500,8 @@ impl Heap {
                 slot.detach(*state);
             }
         }
-        // Relocation: the saved words are the from-space of one copy into the active space.
+        // Relocation: the saved words are the from-space of one copy into the active space, which
+        // takes no tag census (ADR-022 J row 5: the session's first collection takes one).
         let from = Space::over(saved_base, words);
         let collected = shared.copy(
             &from,
@@ -509,6 +510,7 @@ impl Heap {
             &ids,
             &mut [&mut persisted],
             &[],
+            &mut crate::census::TagCensus::new(),
         );
         lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
