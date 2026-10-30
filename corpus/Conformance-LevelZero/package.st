@@ -28,10 +28,15 @@ Level0WorkloadTest (the differential form, F.2: a seeded Level0Workload's digest
 equal to its digest inside RuntimeDiagnostics withoutLevelZeroDo:, the flagged run having
 attempted) and Level0DiagnosticsTest (§21.6, §31; N.1, N.3: the levelZero record, a Level 0
 attempt listed by attempts, withoutLevelZeroDo:). Level0Workload is the seeded value of F.3's
-pure workloads; Level0Case the shared harness (the flag's guard, the predictor forgotten, the
-record's fields, the trace, the issuing process isolated in a task named for its role);
-Level0Fixture the pure methods the tests send and the identity object whose field an attempt
-may not read.
+pure workloads, whose digest tools/level0_diff.py also compares between sessions (manytalk run
+under --reference without the flag, the oracle, against --level0 under either executor);
+Level0WorkloadRun the driver of one run, an ordinary object whose methods all run inline, sending
+F.3's families of kernels as candidate sends; Level0Kernels the kernels — numeric, sequence,
+string, hash, signalling and guarded pure methods, class-side and instance-side, and the shared
+cell Tally an attempt may not read —; Level0Case the shared harness (the flag's guard, the
+predictor forgotten, the record's fields, the trace, the issuing process isolated in a task named
+for its role); Level0Fixture the pure methods the tests send and the identity object whose field
+an attempt may not read.
 
 WS-D8.1 wrote every test in M8's round 1 as a skeleton (ADR-022 K.2; ADR-020 S's practice): each
 assertion written, and as its first statement a skip naming the slices it waits for — 'needs
@@ -39,7 +44,10 @@ WS-L1.1 (ADR-022 L)' for the mechanism of WS-L1.1 (candidacy, the attempt, accep
 and the rewind, the barriers, the counters), WS-L1.2 beside it where a test holds a helper's
 checkpoint, reads Level 0 attempts from attempts, needs withoutLevelZeroDo: or the predictor's
 suppression, WS-D8.2 where it needs the workloads —; the slice that merges the last of them
-removes the line without touching the test, and WS-D8.2 fills the workloads and runs the rows in
-the stage-7 gate. conformance_sync.py links the rows' tests, their pragmas <conforms:
+removes the line without touching the test. WS-D8.2 (round 2) filled the workloads
+(Level0Workload, Level0WorkloadRun, Level0Kernels) and Level0WorkloadTest's four family tests,
+and runs the rows and the package in the stage-7 gate, scripts/stage7-gate.sh, with the
+differential check tools/level0_diff.py (ADR-022 K.4). conformance_sync.py links the rows' tests,
+their pragmas <conforms:
 'F-34.3-191'> and <conforms: 'F-34.3-192'>; the other classes carry none, being no rows."
 Package { #name : #'Conformance-LevelZero', #requires : [ #SUnit, #System, #'Kernel-Collections', #'Kernel-Concurrency', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Exceptions', #'Web-Server' ] }

@@ -9,7 +9,7 @@ attempt helped) answers the oracle's digest. These are the stage-7 gate's checks
 (K.3), no rows; the thrash workload's time against the flag off is level0_costs' thrash row (G.1,
 G.5 (iii)), not a test's. Written by WS-D8.1 as skeletons with their assertions sketched; each
 skips until the slices it names have merged — WS-L1.1's attempts and helping path, WS-L1.2's
-predictor and withoutLevelZeroDo:, WS-D8.2's workloads."
+predictor and withoutLevelZeroDo: (WS-D8.2 filled the workloads in round 2)."
 Class {
 	#name : #Level0ProgressTest,
 	#superclass : #Level0Case,
@@ -83,7 +83,7 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest [
 	continuation's worker — and Level0Workload's digest under the flag is the oracle's, its run
 	inside withoutLevelZeroDo:. The stage-7 gate runs this test under --parallel --workers 1
 	--level0; under more workers it checks the same digests."
-	self skip: 'needs WS-L1.1, WS-L1.2, WS-D8.2 (ADR-022 L)'.
+	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	oracle := RuntimeDiagnostics withoutLevelZeroDo: [ (Level0Workload seed: 1) digest ].

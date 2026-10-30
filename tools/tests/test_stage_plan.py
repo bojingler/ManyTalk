@@ -257,7 +257,9 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # with its assertions and skips at its start, on one line, naming the slices it waits for —
         # WS-L1.1 always — with the ADR's section, until the slice that merges the last of them
         # removes the line. Slice WS-L1.1 merged: the 32 tests that named it alone run, and a line
-        # left names a slice still to come (WS-L1.2, WS-D8.2).
+        # left names a slice still to come (WS-L1.2, WS-D8.2). Slice WS-D8.2 filled the workloads —
+        # its three tests name WS-L1.2 alone now — and added Level0WorkloadTest's four family tests,
+        # which wait for WS-L1.2's withoutLevelZeroDo: (47 tests).
         package = REPO / "corpus" / "Conformance-LevelZero"
         tests = 0
         running = 0
@@ -278,7 +280,7 @@ class CommittedStage7PlanTests(unittest.TestCase):
                                  f"{path.name}: {header}")
                 self.assertNotEqual(statements[0], "self skip: 'needs WS-L1.1 (ADR-022 L)'.",
                                     f"{path.name}: {header} waits for merged slices alone")
-        self.assertEqual(tests, 43)
+        self.assertEqual(tests, 47)
         self.assertEqual(running, 32)
 
     def test_the_stage7_vocabulary(self):

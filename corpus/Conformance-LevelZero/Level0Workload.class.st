@@ -1,20 +1,31 @@
 "I am a seeded pure workload of restricted Level 0's differential oracle (ADR-022 F.2, F.3; spec
-§21.4): Level0Workload seed: anInteger is a value, run answers my kernels' results in order, and
-digest the String that is the committed projection's visible content of a run — the results'
-printStrings, space-separated —, which Level0WorkloadTest and Level0ProgressTest compare between a
-run under the session's flag and one inside RuntimeDiagnostics withoutLevelZeroDo:.
+§21.4, §21.5): Level0Workload seed: anInteger is a value, run answers my kernels' results in order,
+and digest the String that is the committed projection's visible content of a run — the results'
+printStrings, space-separated: values, the hash facts of the pairs a family compares (never a hash
+value, which two executions draw differently: §21.4 preserves observed hashes within an execution,
+not across executions) and the class names of the exceptions it handled —, which
+Level0WorkloadTest and Level0ProgressTest compare between a run under the session's flag and one
+inside RuntimeDiagnostics withoutLevelZeroDo:, and tools/level0_diff.py between sessions: the
+digest of manytalk run --eval '(Level0Workload seed: N) digest' under --reference without the flag,
+the oracle, against the same under --level0 with either executor (F.2's two levels).
 
-This is WS-D8.1's skeleton (ADR-022 K.2, round 1) with two kernels — the sum of a seeded range as
-a class-side send of Level0Fixture, a class receiver, and as an instance-side send of an ordinary
-Level0Fixture whose method never reads its slots (C.1's two receiver shapes) —, both issued before
-either result is observed, the n-way shape of G.1's kernels. WS-D8.2 fills F.3's workloads: the
-numeric kernels (Integer and LargeInteger arithmetic, gcd:, Fraction reduction, Float loops) in
-2- to 8-way independent sends of 10 to 1 000 µs; value-sequence pipelines over immutable
-sequences; string building; hash-dependent structures built from fresh identity keys inside a pure
-send (F-34.3-191's shape), whose digest carries the hash facts of the pairs it compares, never a
-hash value; sends that signal, handled in the issuing frame, and sends a guard drops after a long
-prefix; sends with block arguments of admissible and inadmissible manifests; the corpus's own pure
-methods sampled by their selectors."
+A run is a Level0WorkloadRun: the driver, an ordinary object whose every method runs inline, which
+draws the families' sizes from my seed and sends F.3's kernels — Level0Kernels' and Level0Fixture's
+pure methods, class-side and instance-side — as candidate sends: numeric kernels (Integer and
+LargeInteger arithmetic, gcd:, Fraction reduction, Float loops) in two- to eight-way independent
+sends of about 10 to 1 000 µs; value-sequence pipelines over immutable sequences with blocks of
+admissible and inadmissible manifests; string building with a new Symbol; hash-dependent structures
+from fresh identity keys (F-34.3-191's shape) and of values; sends that signal ZeroDivide,
+SubscriptOutOfBounds and MessageNotUnderstood, handled in the issuing frame; sends a guard drops
+after their work, followed by a long prefix of the continuation that reads owned slots and a shared
+cell, so that every rewind replays it (C.7); the thrash workload, twelve sends whose every attempt
+a guard drops, which the predictor must suppress (H.2); and the corpus's own pure methods sampled
+by their selectors. run and digest send two messages each and loop nowhere, so that neither is a
+candidate itself (H.2's cost hint): sent from a test, they run inline and every kernel's send is
+the candidate.
+
+WS-D8.1 wrote my skeleton (ADR-022 K.2, round 1) with two kernels; WS-D8.2 filled F.3's
+workloads (K.3, round 2)."
 Class {
 	#name : #Level0Workload,
 	#superclass : #ValueObject,
@@ -43,7 +54,8 @@ Level0Workload >> seed [
 
 { #category : #running }
 Level0Workload >> sizes [
-	"The seeded sizes of the kernels: two Integers between 100 and 299."
+	"Two seeded Integers between 100 and 299, the skeleton's sizes, kept for the tests that read
+	them; the families draw their own (Level0WorkloadRun >> next:)."
 	^ Array
 		with: 100 + (seed * 37 \\ 100)
 		with: 200 + (seed * 53 \\ 100)
@@ -51,19 +63,13 @@ Level0Workload >> sizes [
 
 { #category : #running }
 Level0Workload >> run [
-	"The kernels' results, in order: each a pure send, both issued before either result is
-	observed (WS-D8.2 adds F.3's kernels)."
-	| sizes first second |
-	sizes := self sizes.
-	first := Level0Fixture sumTo: (sizes at: 1).
-	second := Level0Fixture new sumTo: (sizes at: 2).
-	^ Array with: first with: second
+	"The kernels' results, in order: one Array per family of F.3, headed by the family's name, each
+	family's kernels issued before any of their results is observed (Level0WorkloadRun)."
+	^ (Level0WorkloadRun on: self) run
 ]
 
 { #category : #running }
 Level0Workload >> digest [
 	"A run's digest: its results' printStrings, space-separated (F.3)."
-	^ self run
-		inject: ''
-		into: [ :text :each | text isEmpty ifTrue: [ each printString ] ifFalse: [ text , ' ' , each printString ] ]
+	^ (Level0WorkloadRun on: self) digest
 ]
