@@ -170,7 +170,9 @@ from 0.1.0 on.
   retained alias's — stays retired, so the alias keeps failing with `OwnershipError`. The tag
   budget's limit, 2³² − 3, now bounds the tags held at once: 0.1.0's known limit, a lineage spent
   after about 1.4 hours of allocating callbacks on 15 workers, becomes the interval between two
-  full collections such a workload may not exceed. `RuntimeDiagnostics tagBudget` answers a fifth
+  full collections such a workload may not exceed — about 1.3 hours, where it collects about every
+  half second (ten operations of 100 000 such callbacks collect twice, and their censuses return
+  57 % of the tags they spent). `RuntimeDiagnostics tagBudget` answers a fifth
   field, `reissued`, the tags the session's collections returned, and its `issued` counts a
   reissued tag at each issue. The image format and the runtime layout are unchanged.
 
