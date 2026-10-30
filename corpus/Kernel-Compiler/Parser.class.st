@@ -37,8 +37,10 @@ operator is expected it is binary minus (3-4, x-1, 3 -4), as Pharo's scanner and
 I stream the Scanner's tokens with one token of lookahead (needed for identifier := and for
 fusing - with a number), keeping both as plain state so that parsing allocates nothing per token; a
 lexical error in the lookahead is signalled when the parser reaches that token, as the Rust parser
-holds it. Every error is a ParseError with the Rust parser's message and span, and never a panic:
-an unexpected token names what was expected and what was found."
+holds it. A string's or a symbol's value is decoded from the scanner's bytes, never unquoted from
+the token's decoded text by index, so that a literal costs time linear in its length whatever its
+characters (slice WS-B8.2). Every error is a ParseError with the Rust parser's message and span,
+and never a panic: an unexpected token names what was expected and what was found."
 Class {
 	#name : #Parser,
 	#superclass : #IdentityObject,
@@ -622,7 +624,9 @@ Parser >> braceArray [
 { #category : #literals }
 Parser >> literal [
 	"One literal: a number (negative numbers fused from a - and an adjacent number), a string, a
-	symbol, a character, a literal array, a byte array, or nil, true and false."
+	symbol, a character, a literal array, a byte array, or nil, true and false. A string's and a
+	symbol's value is the Scanner's, built from the source's bytes in time linear in the literal's
+	length (Scanner unquotedFrom:to:, symbolBodyFrom:to:; slice WS-B8.2)."
 	(kind == #integer or: [ kind == #float or: [ kind == #scaledDecimal ] ]) ifTrue: [
 		| text literalStart literalEnd |
 		text := self text.
@@ -638,13 +642,12 @@ Parser >> literal [
 		^ self numberLiteral: (scanner textFrom: minusStart to: lastEnd) start: minusStart end: lastEnd ].
 	kind == #string ifTrue: [
 		| node |
-		node := LiteralNode kind: #string value: (self unquote: self text) start: start end: end.
+		node := LiteralNode kind: #string value: (scanner unquotedFrom: start to: end) start: start end: end.
 		self advance.
 		^ node ].
 	kind == #symbol ifTrue: [
-		| body node |
-		body := self symbolBodyOf: self text.
-		node := LiteralNode kind: #symbol value: body asSymbol start: start end: end.
+		| node |
+		node := LiteralNode kind: #symbol value: (scanner symbolBodyFrom: start to: end) asSymbol start: start end: end.
 		self advance.
 		^ node ].
 	kind == #character ifTrue: [
@@ -678,34 +681,6 @@ Parser >> numberLiteral: aString start: aStart end: anEnd [
 	literalKind == #integer ifTrue: [ ^ LiteralNode kind: #integer value: parts integerValue text: aString start: aStart end: anEnd ].
 	literalKind == #float ifTrue: [ ^ LiteralNode kind: #float value: parts floatValue text: aString start: aStart end: anEnd ].
 	^ LiteralNode kind: #scaledDecimal value: nil text: aString start: aStart end: anEnd
-]
-
-{ #category : #literals }
-Parser >> unquote: aString [
-	"The content of a quoted string or symbol token, the quotes removed and '' resolved."
-	| inner |
-	inner := aString copyFrom: 2 to: aString size - 1.
-	(inner includesSubstring: '''''') ifFalse: [ ^ inner ].
-	^ [ :builder |
-		| var skip |
-		skip := false.
-		inner do: [ :each |
-			skip
-				ifTrue: [ skip := false ]
-				ifFalse: [
-					builder nextPut: each.
-					skip := each = $' ] ].
-		builder contents ] value: StringBuilder new
-]
-
-{ #category : #literals }
-Parser >> symbolBodyOf: aString [
-	"The name of a symbol token: the hashes dropped, a quoted body unquoted."
-	| var index |
-	index := 1.
-	[ index <= aString size and: [ (aString at: index) = $# ] ] whileTrue: [ index := index + 1 ].
-	^ [ :body | (body notEmpty and: [ body first = $' ]) ifTrue: [ self unquote: body ] ifFalse: [ body ] ]
-		value: (aString copyFrom: index to: aString size)
 ]
 
 { #category : #literals }

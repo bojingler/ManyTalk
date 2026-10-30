@@ -146,6 +146,19 @@ from 0.1.0 on.
   decision D46, 2026-10-30): the row's check stays at least 5× in the cold shape on the release
   machine, and the establishment's shared structures, which bound the row, are work for after M8.
 
+### Fixed
+
+- The in-image compiler took time quadratic in the length of a literal holding a non-ASCII
+  character (since M7): `Parser` unquoted a string's or a quoted symbol's decoded text and dropped
+  a symbol's hashes by index (`copyFrom:to:`, `includesSubstring:`, `do:`), and `CodeGenerator`
+  concatenated a literal into its sharing key with `,`, where a non-ASCII `String` indexes its
+  characters in linear time. The values are now decoded once from the scanner's UTF-8 bytes and the
+  keys written into a `StringBuilder`, in time linear in the literal's length whatever its
+  characters; the values are byte for byte the same, and the fixpoint finds 0 differences. A 64 KB
+  string literal beginning with é parses in 53 ms where it took 2.3 s, `WebAssets` in 0.25 s where
+  it took 1.8 s, `CorpusParseTest >> testParsesClassGroup16` in 0.6 s where it took 2.2 s (ADR-022
+  "Implementation notes of slice B8.2").
+
 ## [0.1.0] - 2026-10-28
 
 ManyTalk 0.1, the first outcome of the mission statement — a Smalltalk image corpus and a VM for
