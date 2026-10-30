@@ -224,6 +224,17 @@ WeakArrayTest >> storeTransientAt: index in: aWeakArray [
 ]
 
 { #category : #support }
+WeakArrayTest >> storeTransientAt: index in: aWeakArray heldBy: aHolder [
+	"Stores into slot index a fresh fixture that slot 1 of aHolder holds too, until the test lets
+	go of it: aWeakArray alone reaches it then. With candidacy off."
+	WeakArrayTest withoutSpeculation: [
+		| element |
+		element := WeakElementFixture number: 1000 + index.
+		aHolder at: 1 put: element.
+		aWeakArray at: index put: element ]
+]
+
+{ #category : #support }
 WeakArrayTest >> collectionHolding: anInteger [
 	"A fresh OrderedCollection holding a fresh fixture of number anInteger, which nothing else
 	reaches once the collection lets go of it; made with candidacy off."
@@ -269,8 +280,11 @@ WeakArrayTest >> testACollectionClearsAReferentNothingElseReaches [
 	of a referent that only the array reached, made by a helper whose frame has returned, and
 	keeps every referent something else reaches: the test's temporaries, a region-0 object, an
 	object a strong collection holds; the cleared slot reads nil, as one written nil does, through
-	every later collection until a store; RuntimeDiagnostics weakReferences counts the clear."
-	| held strongly array before |
+	every later collection until a store; RuntimeDiagnostics weakReferences counts the clear, read
+	before the referent exists, since a collection may fall anywhere after it (the parallel
+	executor, MANYTALK_GC_STRESS)."
+	| before held strongly array |
+	before := RuntimeDiagnostics weakReferences first.
 	held := WeakElementFixture number: 1.
 	strongly := self collectionHolding: 2.
 	array := WeakArray new: 5.
@@ -278,7 +292,6 @@ WeakArrayTest >> testACollectionClearsAReferentNothingElseReaches [
 	self storeTransientAt: 2 in: array.
 	array at: 3 put: Transcript.
 	array at: 4 put: strongly first.
-	before := RuntimeDiagnostics weakReferences first.
 	RuntimeDiagnostics collectGarbage.
 	self assert: (array at: 1) == held.
 	self assert: (array at: 2) isNil.
@@ -380,16 +393,21 @@ WeakArrayTest >> testASharedRegionHoldsStrongly [
 WeakArrayTest >> testALentRegionHoldsStronglyWhileItIsLent [
 	"C.3 b (ADR-023 B.2): while a borrow lends the region of a WeakArray, a forced collection keeps
 	a referent that nothing else reaches — the borrower's reads of lent storage are explained by
-	one state —; once the borrow has returned with its child, the next collection clears it."
-	| region array flag |
+	one state —; once the borrow has returned with its child, the next collection clears it. A
+	holder of the test's own keeps the referent until the borrow is in place, since a read-only
+	lend admits no store and a collection may fall anywhere before it (the parallel executor,
+	MANYTALK_GC_STRESS)."
+	| region array holder flag |
 	region := OwnedRegion create.
 	array := region allocateDuring: [ WeakArray new: 1 ].
-	self storeTransientAt: 1 in: array.
+	holder := Array new: 1.
+	self storeTransientAt: 1 in: array heldBy: holder.
 	flag := SharedStorage size: 1 initial: 0.
 	TaskScope run: [ :scope |
 		scope
 			fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #returned ]
 			under: (BorrowRequest readOnly: region control wholeRegionFootprint).
+		holder at: 1 put: nil.
 		RuntimeDiagnostics collectGarbage.
 		self assert: (array at: 1) notNil.
 		flag at: 1 put: 1.

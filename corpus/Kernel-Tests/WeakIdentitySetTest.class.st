@@ -213,8 +213,10 @@ WeakIdentitySetTest >> testSimulatedClearsOnOneProbeChain [
 	consecutive slots from their home slot (A.7). A simulated clear of the second leaves a tombstone
 	that the probes of the third and fourth pass; a removal of the third another; adding the second
 	and the third again reuses the first tombstone each probe passed; a rehash drops the
-	tombstones and keeps every element."
-	| chain set slots home indices rehashed |
+	tombstones and keeps every element. The test holds every element it adds, the twenty that make
+	the set grow included: since slice WS-W2.1 a collection clears an element nothing else reaches,
+	and under the parallel executor and MANYTALK_GC_STRESS one may fall between two additions."
+	| chain set slots home indices extras rehashed |
 	chain := WeakElementFixture collidingElements: 4 modulo: 16.
 	set := WeakIdentitySet new: 8.
 	slots := self slotsOf: set.
@@ -240,11 +242,13 @@ WeakIdentitySetTest >> testSimulatedClearsOnOneProbeChain [
 	self assert: set size equals: 4.
 	slots at: (indices at: 1) put: nil.
 	self assert: ((chain allButFirst) allSatisfy: [ :each | set includes: each ]).
-	(1 to: 20) do: [ :index | set add: (WeakElementFixture number: 100 + index) ].
+	extras := (101 to: 120) asArray collect: [ :each | WeakElementFixture number: each ].
+	extras do: [ :each | set add: each ].
 	rehashed := self slotsOf: set.
 	self deny: rehashed == slots.
 	self assert: (rehashed count: [ :each | each isNil ]) equals: 0.
 	self assert: ((chain allButFirst) allSatisfy: [ :each | set includes: each ]).
+	self assert: (extras allSatisfy: [ :each | set includes: each ]).
 	self deny: (set includes: chain first)
 ]
 
@@ -300,6 +304,19 @@ WeakIdentitySetTest >> addTransientsNumbered: numbers to: aSet [
 ]
 
 { #category : #support }
+WeakIdentitySetTest >> addTransientsNumbered: numbers to: aSet heldBy: anArray [
+	"Adds to aSet a fresh fixture per number, which anArray holds at the number's position in
+	numbers until the test lets go of it — so that no collection falling between two additions (the
+	parallel executor, MANYTALK_GC_STRESS) clears one —, then aSet alone; with candidacy off."
+	WeakArrayTest withoutSpeculation: [
+		numbers doWithIndex: [ :each :index |
+			| element |
+			element := WeakElementFixture number: each.
+			anArray at: index put: element.
+			aSet add: element ] ]
+]
+
+{ #category : #support }
 WeakIdentitySetTest >> addChain: aCollection keeping: indices to: aSet [
 	"Adds the elements of aCollection to aSet and answers those at indices, as an Array; the others
 	are reached through aSet alone once this frame has returned."
@@ -350,9 +367,10 @@ WeakIdentitySetTest >> testEveryProbePathRunsAfterARealClearOnOneChain [
 	elements whose identity hashes collide modulo 16 occupy four consecutive slots from their home;
 	the test keeps the first and the third; a forced collection clears the second and the fourth,
 	whose slots become tombstones — nil — that the lookup of the third passes; an insertion reuses
-	the first tombstone its probe passed; a rehash drops the tombstones and keeps every live
-	element."
-	| set slots chain home kept indices added |
+	the first tombstone its probe passed; twenty more elements, held while they are added, make
+	the set grow, and its rehash drops the tombstones and keeps every live element; once the test
+	lets go of the twenty, the next collection clears them."
+	| set slots chain home kept indices added held |
 	set := WeakIdentitySet new: 8.
 	slots := self slotsOf: set.
 	self assert: slots size equals: 16.
@@ -377,10 +395,14 @@ WeakIdentitySetTest >> testEveryProbePathRunsAfterARealClearOnOneChain [
 	set add: added.
 	self assert: set size equals: 3.
 	self assert: (set includes: added).
-	self addTransientsNumbered: (101 to: 120) to: set.
+	held := Array new: 20.
+	self addTransientsNumbered: (101 to: 120) asArray to: set heldBy: held.
+	self deny: (self slotsOf: set) == slots description: 'the growth rehashed into a fresh table'.
+	self assert: ((self slotsOf: set) count: [ :each | each isNil ]) equals: 0.
+	self assert: set size equals: 23.
+	1 to: held size do: [ :index | held at: index put: nil ].
 	RuntimeDiagnostics collectGarbage.
 	self assert: set size equals: 3.
-	self deny: (self slotsOf: set) == slots description: 'the growth rehashed into a fresh table'.
 	self assert: ({ kept first. kept last. added } allSatisfy: [ :each | set includes: each ])
 ]
 

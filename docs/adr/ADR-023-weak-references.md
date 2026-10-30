@@ -1285,6 +1285,15 @@ layout 10), `tests/cli.rs` (the version line; an image whose flags say layout 9 
 — "layout version:   image 9, this build 10", "mismatch: runtime layout version" — and read by
 `inspect` with its note).
 
+**Wherever a collection falls.** Under the parallel executor and `MANYTALK_GC_STRESS` a collection
+may fall at any allocation, so every test holds what it asserts kept — from before the referent
+exists until after the assertion — and asserts a clear only after a forced collection: a lent
+region's referent stays in a holder of the test's own until the borrow is in place (a read-only
+lend admits no store, so it cannot be stored later), the twenty elements that make a set grow are
+held while they are added and let go of after the growth (`addTransientsNumbered:to:heldBy:`), and
+the clear counter is read before the referent exists. The slice's first stress runs found the three
+windows (and departure 10's).
+
 **Counts** (`manytalk test` on a fresh image of the slice's tree): 1779 tests under each executor,
 1692 passing and 87 skipped (main 4af8938: 1760, 1673 and 87; the 19 new tests pass); with
 `--level0` 1732 passing and 47 skipped under each executor (main 1713 and 47).
@@ -1320,17 +1329,25 @@ layout 10), `tests/cli.rs` (the version line; an image whose flags say layout 9 
    inherited — the Tonel reader sees a header's own, the planner, `define_class` and
    `parse_definition` the chain —, since the shape is admitted with this slice and every slot of a
    weak object is weak.
-7. **Under `--level0` a speculative attempt's result outlives its issuing frame** until its owner's
-   next candidate send (ADR-022 D.5's lazy sweep, `Interpreter::level0_sweep`), a root like any
-   other: a referent that only such a result reaches survives a forced collection — the contract
-   allows it (A.4 item 2 promises no moment) —, so the clearing legs make the objects whose clear
-   they assert in helpers run with candidacy off (`RuntimeDiagnostics withoutLevelZeroDo:`, through
-   `WeakArrayTest class >> withoutSpeculation:` and its twin in `WeakReferencesTest`), and the
-   example's test opens its documents so (`open:in:`). A note for WS-L: a sweep at a collection, or
-   at `collectGarbage`, would end it; no Level 0 file changed.
+7. **Under `--level0` a resolved attempt outlives its issuing frame** until its owner's next
+   candidate send after the frame returned (ADR-022 D.5's lazy sweep, `Interpreter::level0_sweep`),
+   and with it its result and its snapshot of the frame's temporaries (C.7), roots like any other:
+   a referent that only they reach survives a forced collection — the contract allows it (A.4 item
+   2 promises no moment) —, so the clearing legs make the objects whose clear they assert in
+   helpers run with candidacy off (`RuntimeDiagnostics withoutLevelZeroDo:`, through `WeakArrayTest
+   class >> withoutSpeculation:` and its twin in `WeakReferencesTest`), never keep one in a test's
+   temporary, and the example's test runs the example with candidacy off as a whole
+   (`forgetTheDocumentsNothingHolds`): it holds the draft in a temporary until it lets go of it,
+   and once the predictor has seen its sends — from a session's second run of it on, the seeds' and
+   the soak's case — a candidate send's snapshot kept the draft past the collection. A note for
+   WS-L: a sweep at a collection, or at `collectGarbage`, would end it; no Level 0 file changed.
 8. **`RuntimeDiagnostics weakReferences`' last three fields answer 0** until W2.2 and W2.3 count
    them; the record has its four fields from this slice on, so `diag`-readers need no change later.
 9. **`inspect` is unchanged**: its counts name no format (the `layout version:` line reads 10).
+10. **W1.1's `testSimulatedClearsOnOneProbeChain` holds the twenty elements that make its set
+   grow**: a real clear, which a collection under `MANYTALK_GC_STRESS` or the parallel executor
+   may make between two additions, took them and the rehash never came (the slice's stress runs);
+   no assertion of it changed, and one more checks that the twenty are elements after the rehash.
 
 **What W2.2 and W2.3 must know.**
 
