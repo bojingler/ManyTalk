@@ -8,7 +8,10 @@ code.changed events, the marker it shows for a compile error, the sources it sav
 and of the method editor alone above its tool bar, the text areas' grips in the style sheet) —, and
 the inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirrors (checked against
 web/mt-inspector.js), the doits it evaluates, its assessments of Inspector views and the synthetic
-answers it renders. The browser itself is not started here. Runs from the repository root as
+answers it renders, its indexed elements a page at a time (slice WS-E9.2) —, and the 0.1.x cuts'
+legs of slice WS-E9.2 — the --workers leg's assessment of a reading (the owner's decision D43),
+its doit, the page's wording it mirrors, and the flags --cancel and --workers offered. The browser
+itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -683,7 +686,7 @@ def value_view() -> dict:
         "fieldRows": [{"name": "numerator", "readable": "true", "ref": "", "cells": ["numerator", "SmallInteger", "3", ""], "button": False},
                       {"name": "denominator", "readable": "true", "ref": "", "cells": ["denominator", "SmallInteger", "4", ""], "button": False}],
         "owner": owner, "ownerText": bc.inspector_owner_sentence(owner),
-        "badges": ["lifecycle", "lifecycle", "diagnostics"],
+        "badges": list(bc.INSPECTOR_BADGES),
         "idLine": "Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good (§2.5).",
     }
 
@@ -765,6 +768,123 @@ class SyntheticInspectTest(unittest.TestCase):
         self.assertEqual(set(answers["diag.owner"]) - {"field5"}, {"domain", "pid", "actor", "referenceFree"})
         self.assertEqual(bc.SYNTHETIC_NOT_READABLE["tag"], "notReadable")
         self.assertIn("not readable from this session", bc.SYNTHETIC_NOT_READABLE["text"])
+
+
+def elements_view(start: int, stop: int, previous: bool, following: bool) -> dict:
+    """An Inspector view of browser_check.INSPECT_ELEMENTS showing the page start..stop."""
+    rows = [{"index": str(i), "readable": "true", "ref": "", "cells": [str(i), "SmallInteger", str(i), ""], "button": False}
+            for i in range(start, stop + 1)]
+    return {"elements": {"ref": 4, "size": 150, "from": start, "limit": bc.ELEMENTS_PAGE, "elements": []},
+            "elementRows": rows, "pager": {"previous": previous, "next": following},
+            "elementsNote": f"150 indexed elements; showing {start}–{stop}, 64 a page, read through basicAt: (§28.1)"}
+
+
+def nested_view() -> dict:
+    """An Inspector view of browser_check.INSPECT_NESTED."""
+    return {"elementRows": [{"index": "1", "readable": "true", "ref": "9", "cells": ["1", "OrderedCollection", "an OrderedCollection()", "Inspect"], "button": True},
+                            {"index": "2", "readable": "true", "ref": "", "cells": ["2", "SmallInteger", "7", ""], "button": False}]}
+
+
+class ElementsAssessmentTest(unittest.TestCase):
+    """The inspect leg's indexed elements (inspect.elements' paging; slice WS-E9.2)."""
+
+    def pages(self):
+        return (elements_view(1, 64, False, True), elements_view(65, 128, True, True), elements_view(129, 150, True, False),
+                elements_view(65, 128, True, True), nested_view())
+
+    def test_the_pages_pass(self):
+        ok, checks = bc.assess_elements_pages(*self.pages())
+        self.assertTrue(ok, checks)
+
+    def test_each_departure_fails_its_own_check(self):
+        first, second, third, back, nested = self.pages()
+        wrong_end = copy.deepcopy(third)
+        wrong_end["pager"]["next"] = True
+        self.assertFalse(bc.assess_elements_pages(first, second, wrong_end, back, nested)[1]["last"])
+        short = elements_view(1, 63, False, True)
+        self.assertFalse(bc.assess_elements_pages(short, second, third, back, nested)[1]["first"])
+        flat = copy.deepcopy(nested)
+        flat["elementRows"][0]["button"] = False
+        self.assertFalse(bc.assess_elements_pages(first, second, third, back, flat)[1]["nested"])
+
+    def test_the_page_is_the_inspectors(self):
+        source = (Path(__file__).resolve().parents[2] / "web" / "mt-inspector.js").read_text(encoding="utf-8")
+        self.assertIn(f"export const ELEMENTS_PAGE = {bc.ELEMENTS_PAGE};", source)
+        self.assertEqual(bc.INSPECTOR_BADGES, ["lifecycle", "lifecycle", "lifecycle", "diagnostics"])
+
+
+def workers_reading(count: int = 3, busy: int = 5) -> dict:
+    """A reading of the Workers leg (browser_check.workers_view) while three members run."""
+    members = [{"pid": 60 + i, "name": f"workers check {i}", "state": "running", "steps": 1000 * i, "workers": 1,
+                "workerParts": {"running": 1, "attempts": 0, "members": 0}, "self": False} for i in range(1, count + 1)]
+    evaluation = {"pid": 50, "name": "session 2 evaluations", "state": "waiting", "steps": 40, "workers": count,
+                  "workerParts": {"running": 0, "attempts": 0, "members": count}, "self": False}
+    own = {"pid": 7, "name": "session 1", "state": "running", "steps": 9, "workers": 1,
+           "workerParts": {"running": 1, "attempts": 0, "members": 0}, "self": True}
+    rows = [own, evaluation] + members
+    cells = [{"pid": row["pid"], "text": str(row["workers"]) if row["workers"] else "",
+              "title": "3 workers run members of its structured operations (diagnostics, §31)" if row is evaluation else "a worker runs it"}
+             for row in rows]
+    workers = {"executor": "parallel", "total": 15, "busy": busy, "attempts": 0, "spinning": 0, "sleeping": 10,
+               "pools": [{"pool": "default", "workers": 15, "busy": busy, "attempts": 0, "spinning": 0, "sleeping": 10}]}
+    return {"workers": workers, "processes": rows, "cells": cells,
+            "heads": ["Pid", "Name", "Band", "Pool", "State", "Wait", "Steps", "Workers", "Transaction", "Server control"],
+            "line": f"Workers: {busy} of 15 busy · 0 polling for work, 10 asleep · the parallel executor: default pool 15 workers, {busy} busy."}
+
+
+class WorkersAssessmentTest(unittest.TestCase):
+    """The Workers leg (the owner's decision D43; slice WS-E9.2)."""
+
+    def test_a_consistent_reading_passes(self):
+        ok, checks, count = bc.assess_workers(workers_reading(), "session 2 evaluations")
+        self.assertTrue(ok, checks)
+        self.assertEqual(count, 3)
+
+    def test_each_departure_fails_its_own_check(self):
+        reading = workers_reading()
+        reading["processes"][1]["workers"] = 4
+        self.assertFalse(bc.assess_workers(reading, "session 2 evaluations")[1]["evaluation"])
+        reference = workers_reading()
+        reference["workers"]["executor"] = "reference"
+        self.assertFalse(bc.assess_workers(reference, "session 2 evaluations")[1]["line"])
+        unnamed = workers_reading()
+        unnamed["processes"][2]["steps"] = 0
+        self.assertFalse(bc.assess_workers(unnamed, "session 2 evaluations")[1]["members"])
+        moved = workers_reading()
+        moved["heads"] = ["Pid", "Workers", "Name", "Band", "Pool", "State", "Wait", "Steps"]
+        self.assertFalse(bc.assess_workers(moved, "session 2 evaluations")[1]["column"])
+        self.assertFalse(bc.assess_workers(workers_reading(busy=3), "session 2 evaluations")[1]["busy"])
+
+    def test_the_doit_balances_and_names_its_members(self):
+        doit = bc.workers_doit(14, 8000)
+        self.assertEqual(doit.count("["), doit.count("]"))
+        self.assertIn("(1 to: 14) parallelCollect:", doit)
+        self.assertIn("'workers check '", doit)
+        self.assertIn("+ 8000", doit)
+
+    def test_the_line_is_the_pages(self):
+        source = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
+        self.assertIn("const parts = [`Workers: ${number('busy')} of ${workers.total} busy`];", source)
+        self.assertIn("['workers', 'Workers'],", source)
+
+
+class CutLegsTest(unittest.TestCase):
+    """The --cancel and --workers legs are offered (slice WS-E9.2) and their summaries' sections
+    are the ones browser_legs.py reads."""
+
+    def test_the_legs_are_offered(self):
+        import browser_legs
+        source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
+        offered = browser_legs.offered_flags(source)
+        self.assertTrue({"--cancel", "--workers", "--cancel-evaluation"} <= offered, offered)
+        self.assertEqual(browser_legs.section_key("--workers"), "workers")
+        self.assertEqual(browser_legs.SERVER_OPTIONS.get("--workers"), ("--parallel",))
+        self.assertEqual(browser_legs.SERVER_OPTIONS.get("--cancel", ()), ())
+
+    def test_session_rows_are_named_after_the_number(self):
+        reading = {"processes": [{"name": "session 3", "pid": 9}, {"name": "session 3 evaluations", "pid": 10},
+                                 {"name": "session 30", "pid": 11}]}
+        self.assertEqual([row["pid"] for row in bc.session_rows(reading, 3)], [9])
 
 
 if __name__ == "__main__":

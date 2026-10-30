@@ -2950,6 +2950,11 @@ def inspect_view(cdp):
                                        idLine: text('.mt-inspector-id'),
                                        fieldRows: [...i.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
                                        fieldsNote: text('.mt-inspector-fields-note'),
+                                       elements: i.elements,
+                                       elementRows: [...i.querySelectorAll('.mt-inspector-elements tbody tr')].map((tr) => ({ index: tr.dataset.index, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                                       elementsNote: text('.mt-inspector-elements-note'),
+                                       pager: { previous: !(i.querySelector('.mt-inspector-previous') || { disabled: true }).disabled,
+                                                next: !(i.querySelector('.mt-inspector-next') || { disabled: true }).disabled },
                                        ownerText: text('.mt-inspector-owner-text'),
                                        ownerList: pairs('.mt-inspector-owner-list'),
                                        badges: [...i.querySelectorAll('.mt-inspector-section > .mt-processes-heading .mt-kind')].map((b) => b.dataset.kind),
@@ -2992,6 +2997,44 @@ def inspector_button(label):
     """The Inspector's tool-bar button labelled `label`, as a JavaScript expression."""
     return f"[...document.querySelectorAll('mt-inspector .mt-toolbar button')].find((b) => b.textContent === {json.dumps(label)})"
 
+# The badges of the Inspector's sections in their order: Object, Fields, Elements (since slice
+# WS-E9.2) and Owner.
+INSPECTOR_BADGES = ["lifecycle", "lifecycle", "lifecycle", "diagnostics"]
+
+# The indexed elements leg (inspect.elements' paging, slice WS-E9.2): an Array of more elements
+# than two pages hold, and a brace Array whose first element has state.
+INSPECT_ELEMENTS = "(1 to: 150) asArray"
+INSPECT_NESTED = "{ OrderedCollection new. 7 }"
+ELEMENTS_PAGE = 64
+
+def element_indices(view):
+    """The indices of the elements table's rows in a view, as Integers."""
+    return [int(row.get("index") or 0) for row in view.get("elementRows", [])]
+
+def assess_elements_pages(first, second, third, back, nested):
+    """The elements leg's checks (slice WS-E9.2) over the Inspector's views of INSPECT_ELEMENTS —
+    its first page, Next, Next again (the last, short page) and Previous — and of INSPECT_NESTED:
+    the pages' indices, the notes, the pager's buttons on and off at the ends, the elements'
+    printStrings, and an element with state with its Inspect button and handle. Answers (ok,
+    checks)."""
+    def page(view, start, stop):
+        rows = view.get("elementRows", [])
+        return (element_indices(view) == list(range(start, stop + 1))
+                and all(row.get("cells", [None] * 3)[2] == str(row.get("index")) for row in rows)
+                and (view.get("elements") or {}).get("size") == 150)
+    nested_rows = nested.get("elementRows", [])
+    checks = {
+        "first": (page(first, 1, ELEMENTS_PAGE) and first.get("pager") == {"previous": False, "next": True}
+                  and "150 indexed elements; showing 1–64" in (first.get("elementsNote") or "")),
+        "next": page(second, 65, 128) and second.get("pager") == {"previous": True, "next": True},
+        "last": page(third, 129, 150) and third.get("pager") == {"previous": True, "next": False},
+        "previous": page(back, 65, 128),
+        "nested": (len(nested_rows) == 2 and nested_rows[0].get("button") is True and nested_rows[0].get("ref", "") != ""
+                   and nested_rows[0].get("cells", [None] * 2)[1] == "OrderedCollection"
+                   and nested_rows[1].get("button") is False and nested_rows[1].get("cells", [None] * 3)[2] == "7"),
+    }
+    return all(checks.values()), checks
+
 def field_row(view, name):
     """The fields table's row named `name` in a view, or {}."""
     return next((row for row in view.get("fieldRows", []) if row.get("name") == name), {})
@@ -3017,7 +3060,7 @@ def assess_value_view(view):
                    and [row.get("name") for row in rows] == ["numerator", "denominator"]
                    and all(row.get("readable") == "true" and not row.get("button") for row in rows)),
         "owner": owner.get("domain") == "value" and view.get("ownerText") == inspector_owner_sentence(owner),
-        "badges": view.get("badges") == ["lifecycle", "lifecycle", "diagnostics"],
+        "badges": view.get("badges") == INSPECTOR_BADGES,
         "no_id_unasked": "not observed" in (view.get("idLine") or ""),
     }
     return all(checks.values()), checks
@@ -3268,7 +3311,26 @@ def inspect(page_url, shot_path):
                              "ok": released["state"] == "released" and after.get("tag") == "notFound"
                                    and (released["buttons"] or {}).get("Release") is False}
 
-        # 6. rendering: synthetic answers through the component, then the collection again
+        # 6. the indexed elements a page at a time (inspect.elements, slice WS-E9.2): Next, Next,
+        #    Previous through real clicks; an element with state opens through its Inspect
+        status, first = inspect_it(cdp, INSPECT_ELEMENTS)
+        pages = [first]
+        for button in (".mt-inspector-next", ".mt-inspector-next", ".mt-inspector-previous"):
+            before = (pages[-1].get("elements") or {}).get("from")
+            click_element(cdp, f"document.querySelector('mt-inspector {button}')")
+            wait_until(cdp, f"(document.querySelector('mt-inspector').elements || {{}}).from !== {json.dumps(before)}", 10.0)
+            pages.append(inspect_view(cdp))
+        status, nested = inspect_it(cdp, INSPECT_NESTED)
+        ok, checks = assess_elements_pages(pages[0], pages[1], pages[2], pages[3], nested)
+        element_ref = int((nested.get("elementRows") or [{}])[0].get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-elements tr[data-index=\"1\"] button')")
+        opened = inspector_settled(cdp, ref=element_ref)
+        checks["element_opened"] = (opened["object"] or {}).get("className") == "OrderedCollection"
+        result["elements"] = {"workspace": status, "notes": [view.get("elementsNote") for view in pages],
+                              "indices": [element_indices(view)[:1] + element_indices(view)[-1:] for view in pages],
+                              "nested": nested.get("elementRows"), "checks": checks, "ok": ok and checks["element_opened"]}
+
+        # 7. rendering: synthetic answers through the component, then the collection again
         result["rendering"] = synthetic_inspect_rendering(cdp)
         cdp.evaluate("document.querySelector('mt-inspector').inspect(%d); 'reopened'" % collection_ref)
         inspector_settled(cdp, ref=collection_ref)
@@ -3277,7 +3339,8 @@ def inspect(page_url, shot_path):
         result["ok"] = bool(result["state"] == "connected" and result["menu"][-1:] == ["inspector"] and len(result["menu"]) == 6
                             and empty == {"state": "empty", "ref": None}
                             and result["value"]["ok"] and result["identity"]["ok"] and result["shared"]["ok"]
-                            and result["foreign"]["ok"] and result["release"]["ok"] and result["rendering"]["ok"])
+                            and result["foreign"]["ok"] and result["release"]["ok"] and result["elements"]["ok"]
+                            and result["rendering"]["ok"])
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
@@ -3765,6 +3828,203 @@ def takeover_leg(page_url, shot_path):
         pass
     return summary
 
+# The 0.1.x cuts and the Workers column (ADR-022 J row 9, L.5 as amended by D43; slice WS-E9.2) --
+
+def session_rows(view, number):
+    """The processes table's rows named `session <number>` in a view."""
+    return [row for row in view["processes"] if row.get("name") == f"session {number}"]
+
+def cancel_leg(page_url, shot_path):
+    """--cancel (ADR-021 D.5, D.9; D37 question 6's cut, shipped by slice WS-E9.2): another
+    session's task cancelled from the Processes view — server.cancelConnection on the row of the
+    first tab's front process, `session <n>`, its Cancel… clicked in the second tab (the
+    confirmation accepted and read) —: the first tab's session ends, the evaluation it was running
+    with it, and that tab reconnects to a new session, which answers; the second tab's session
+    goes on and lists `session <n>` no more."""
+    summary = {"cancel": {}}
+    result = summary["cancel"]
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        result["first"] = attach_wait(first)
+        result["second"] = attach_wait(second)
+        accept_confirmations(second)
+        number = (result["first"]["session"] or {}).get("number")
+        own = (result["second"]["session"] or {}).get("number")
+        show_workspace(first)
+        text = hold_doit(CANCELLED_HOLD_MS, "never answered")
+        set_workspace_text(first, text, 0, len(text))
+        start_selected_doit(first)
+        refresh_processes(second)
+        view, seen = poll_processes(second, lambda v: any(r.get("control") == "connection" for r in session_rows(v, number)), 10.0)
+        row = next((r for r in session_rows(view, number) if r.get("control") == "connection"), None)
+        result["row"] = row
+        if row is None:
+            raise RuntimeError(f"the second tab's Processes view lists no Cancel… on session {number}")
+        screenshot(second, shot_path)
+        click_cancel(second, row["pid"])
+        result["confirm"] = second.evaluate("window.mtLastConfirm ?? null")
+        result["status"] = second.evaluate("document.querySelector('mt-processes .mt-processes-status').textContent")
+        reattached = wait_until(first, f"(() => {{ const text = document.getElementById('status').textContent;"
+                                       f" return text.startsWith('Connected, session') && text !== 'Connected, session {number}'; }})()",
+                                30.0)
+        result["first_after"] = attach_wait(first)
+        result["first_workspace"] = workspace_busy(first)
+        result["first_next"] = run_doit(first, "3 + 4")
+        view, gone = poll_processes(second, lambda v: not session_rows(v, number), 10.0)
+        result["second_after"] = session_state(second)
+        after = result["first_after"]["session"] or {}
+        confirm = result["confirm"] or ""
+        checks = {
+            "cancel_offered": row.get("control") == "connection" and f"session {number}" in confirm,
+            "first_new_session": bool(reattached) and after.get("resumed") is False and after.get("number") not in (None, number, own),
+            "evaluation_ended": "new session" in result["first_workspace"]["status"] and assess_idle(result["first_workspace"]),
+            "first_answers": result["first_next"]["kind"] == "result" and result["first_next"]["result"] == "7",
+            "row_gone": gone,
+            "second_goes_on": ((result["second_after"]["session"] or {}).get("number") == own
+                               and result["second_after"]["state"] == "connected"),
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+# How long the Workers leg's members stay busy on the monotonic clock, each.
+WORKERS_BUSY_MS = 8000
+
+def workers_doit(members, millis):
+    """A parallelCollect: over `members` members (D43's leg), each naming itself
+    `workers check <i>` and busy on the monotonic clock for `millis` — a loop without a wait, so
+    that a worker runs it throughout —, answering 'workers done'."""
+    return ("| until | until := SystemClock monotonicMillis + %d. "
+            "(1 to: %d) parallelCollect: [ :i | Processor activeProcess name: 'workers check ', i printString. "
+            "[ SystemClock monotonicMillis < until ] whileTrue: [ ]. i ]. 'workers done'" % (millis, members))
+
+def workers_view(cdp):
+    """The Processes view's Workers line and rows: diag.workers' answer with the line's text, and
+    every row with its Workers cell's text and title."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const p = document.querySelector('mt-processes'); await p.refresh();
+                     const cells = [...p.querySelectorAll('.mt-table-rows tr[data-pid]')].map((tr) => ({ pid: Number(tr.dataset.pid),
+                        text: (tr.querySelector('.mt-table-workers') || {}).textContent ?? null,
+                        title: (tr.querySelector('.mt-table-workers') || {}).title ?? null }));
+                     const table = p.querySelector('.mt-processes-section[data-kind="diagnostics"] table.mt-table');
+                     return JSON.stringify({ workers: p.workers, processes: p.processes, cells,
+                                             heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+                                             line: (p.querySelector('.mt-workers-line') || {}).textContent ?? null }); })()
+    """, await_promise=True))
+
+def assess_workers(view, evaluator, members_name="workers check "):
+    """The Workers leg's checks over one reading (the owner's decision D43; slice WS-E9.2): the line
+    the busy workers of the total under the parallel executor; the evaluation's row — the turn of
+    the first tab's evaluator, waiting on its parallelCollect: — counting as many workers as members
+    of its operation run now, at least two, its parts members alone; each running member listed
+    with its name and steps (its worker holds it) and one worker of its own; the Workers column
+    after Steps, its cells the rows' counts. Answers (ok, checks, the evaluation's count)."""
+    workers = view.get("workers") or {}
+    rows = view.get("processes") or []
+    evaluation = next((row for row in rows if row.get("name") == evaluator), None)
+    running = [row for row in rows if (row.get("name") or "").startswith(members_name)
+               and row.get("state") == "running" and row.get("workers") == 1]
+    count = (evaluation or {}).get("workers", 0)
+    parts = (evaluation or {}).get("workerParts") or {}
+    cells = {cell["pid"]: cell for cell in view.get("cells", [])}
+    heads = view.get("heads") or []
+    checks = {
+        "line": (workers.get("executor") == "parallel" and isinstance(workers.get("total"), int) and workers["total"] >= 4
+                 and f"Workers: {workers.get('busy')} of {workers.get('total')} busy" in (view.get("line") or "")),
+        "column": "Workers" in heads and heads.index("Workers") == heads.index("Steps") + 1,
+        "evaluation": (evaluation is not None and count >= 2 and parts.get("members") == count
+                       and parts.get("running") == 0 and count == len(running)
+                       and (cells.get(evaluation.get("pid")) or {}).get("text") == str(count)
+                       and "members of its structured operations" in ((cells.get(evaluation.get("pid")) or {}).get("title") or "")),
+        "members": bool(running) and all(isinstance(row.get("steps"), int) and row["steps"] > 0
+                                         and (cells.get(row.get("pid")) or {}).get("text") == "1" for row in running),
+        "busy": isinstance(workers.get("busy"), int) and count < workers["busy"] <= workers["total"],
+    }
+    return all(checks.values()), checks, count
+
+def workers_leg(page_url, shot_path):
+    """--workers (the owner's decision D43; ADR-022 L.5 as amended; slice WS-E9.2), against a server
+    under the parallel executor (`manytalk serve --parallel`; tools/browser_legs.py starts this
+    leg's server so): the first tab evaluates a parallelCollect: over one member fewer than the
+    server's workers, each member busy for WORKERS_BUSY_MS; the second tab's Processes view, read
+    until a reading holds every check (assess_workers), shows the busy workers of the total above
+    the table, the evaluation's row counting the workers its members run, and the running members
+    with their names and steps; the screenshot; the evaluation answers. A server under the
+    reference executor makes the leg incomplete (`workers.complete` false, its note)."""
+    summary = {"workers": {}}
+    result = summary["workers"]
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        result["first"] = attach_wait(first)
+        result["second"] = attach_wait(second)
+        evaluator = (result["first"]["session"] or {}).get("evaluator")
+        refresh_processes(second)
+        before = workers_view(second)
+        total = (before.get("workers") or {}).get("total") or 0
+        result["before"] = {"workers": before.get("workers"), "line": before.get("line")}
+        if (before.get("workers") or {}).get("executor") != "parallel" or total < 4:
+            result["complete"] = False
+            result["note"] = "the server does not run the parallel executor with four workers or more (manytalk serve --parallel)"
+            result["ok"] = True
+        else:
+            members = total - 1
+            result["members"] = members
+            show_workspace(first)
+            start_doit(first, workers_doit(members, WORKERS_BUSY_MS))
+            best = None  # (ok, count, view, checks): an ok reading first, then the largest count
+            deadline = time.time() + WORKERS_BUSY_MS / 1000.0 - 1.0
+            while best is None or time.time() < deadline:
+                view = workers_view(second)
+                ok, checks, count = assess_workers(view, evaluator)
+                if best is None or (ok, count) > (best[0], best[1]):
+                    best = (ok, count, view, checks)
+                if ok and count >= members - 2:
+                    break
+                time.sleep(0.2)
+            _, best_count, view, checks = best
+            observer = processes_view(second)
+            second.evaluate("document.querySelector('mt-processes .mt-processes-section[data-kind=\"diagnostics\"]').scrollIntoView({block: 'start'})")
+            screenshot(second, shot_path)
+            wait_until(first, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 60.0)
+            result["doIt"] = workspace_status(first)
+            evaluation = next((row for row in view["processes"] if row.get("name") == evaluator), None)
+            result["evaluation"] = evaluation
+            result["line"] = view.get("line")
+            result["workers"] = view.get("workers")
+            result["running_members"] = sorted(row["name"] for row in view["processes"]
+                                               if (row.get("name") or "").startswith("workers check ") and row.get("workers") == 1)
+            result["best_count"] = best_count
+            checks["answered"] = result["doIt"]["kind"] == "result" and result["doIt"]["result"] == "'workers done'"
+            checks["self_counted"] = any(row.get("self") and row.get("workers") == 1 for row in observer["processes"])
+            result["checks"] = checks
+            result["complete"] = True
+            result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -3775,7 +4035,7 @@ def devtools_port_in_use():
 
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
-             "--reload", "--busy", "--cancel-evaluation", "--takeover"}
+             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -3787,6 +4047,10 @@ def main():
         mode = cancel_evaluation_leg
     elif "--takeover" in sys.argv[1:]:
         mode = takeover_leg
+    elif "--cancel" in sys.argv[1:]:
+        mode = cancel_leg
+    elif "--workers" in sys.argv[1:]:
+        mode = workers_leg
     elif "--actor-cycle" in sys.argv[1:]:
         mode = actor_cycle
     elif "--regions" in sys.argv[1:]:

@@ -939,8 +939,18 @@ mt-inspector[data-busy="true"] * {
 
 .mt-table-pid,
 .mt-table-band,
-.mt-table-steps {
+.mt-table-steps,
+.mt-table-workers {
   text-align: right;
+}
+
+/* The busy workers of the total above the processes table (diag.workers; D43, slice WS-E9.2). */
+.mt-workers-line {
+  font-family: var(--mt-mono);
+}
+
+.mt-close-actor {
+  color: var(--mt-error);
 }
 
 .mt-table-rows tr[data-self="true"] {
@@ -1315,9 +1325,19 @@ mt-inspector[data-busy="true"] * {
   text-overflow: ellipsis;
 }
 
-.mt-inspector-fields tr[data-readable="false"] .mt-inspector-field-value {
+.mt-inspector-fields tr[data-readable="false"] .mt-inspector-field-value,
+.mt-inspector-elements tr[data-readable="false"] .mt-inspector-field-value {
   color: var(--mt-error);
   font-style: italic;
+}
+
+/* inspect.elements' pages (slice WS-E9.2): the index right-aligned, the pager above the table. */
+.mt-inspector-element-index {
+  text-align: right;
+}
+
+.mt-inspector-pager {
+  margin: 4px 0;
 }
 
 @media (max-width: 900px) {

@@ -3426,7 +3426,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 58483 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-processes.js, 72830 bytes, in 9 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -3508,6 +3508,22 @@ WebAssets class >> mtProcessesJs [
 // unless "Show ended processes" is on; they stay in the table''s DOM, so `processes` reports them.
 // The pool column names the pool a process is eligible for (§6.6: "default", or "secondary" when
 // the image runs with `--secondary-pool N`; a logical association, never a worker).
+// The 0.1.x cuts and the Workers column (ADR-022 J row 9 and L.5 as amended by the owner''s
+// decision D43; slice WS-E9.2):
+//   diag.workers     {}  → { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool,
+//                             workers, busy, attempts, spinning, sleeping }] }   counts only
+//   lifecycle.actors {}  → { kept, limit, actors: [{ ref, name, role, state, turn, control,
+//                             closable, reason }] }
+//   lifecycle.closeActor { ref } → { ref, state }
+// diag.processes'' rows carry `workers` — the workers active for the process: the one running it,
+// those running its speculative attempts, those running the members of its structured operations —
+// and `workerParts { running, attempts, members }`; the Workers column shows the number (its title
+// the parts), the line above the table the busy workers of the total, and a process another worker
+'.
+		'// runs is listed with its name and steps. "This session''s actors" (badge lifecycle) lists the
+// session''s evaluator, the listener and the actors its evaluations answered, each one row with the
+// pid of its current turn, and Close… (lifecycle.closeActor, after a confirmation) where the
+// session may close it (§15.7: its spawning process or the actor itself, ADR-017 E.2).
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-processes-*, .mt-attempts-* and .mt-table*. No method of this class carries
@@ -3524,8 +3540,23 @@ const COLUMNS = [
   [''state'', ''State''],
   [''waitKind'', ''Wait''],
   [''steps'', ''Steps''],
+  [''workers'', ''Workers''],
   [''inTransaction'', ''Transaction''],
 ];
+// The columns of "This session''s actors" (lifecycle.actors; slice WS-E9.2).
+const SESSION_ACTOR_COLUMNS = [
+  [''name'', ''Name''],
+  [''role'', ''Role''],
+  [''state'', ''State''],
+  [''turn'', ''Current turn''],
+];
+// What each role of lifecycle.actors is, as the Role column words it.
+const ACTOR_ROLES = {
+  evaluator: ''this session\''s evaluator'',
+  listener: ''the server\''s listener'',
+  sourcesWriter: ''the sources writer'',
+  kept: ''answered by an evaluation'',
+};
 const LEDGER_LABELS = {
   children: ''children'',
   childrenCapacity: ''children capacity'',
@@ -3536,8 +3567,7 @@ const LEDGER_LABELS = {
   abandonedEndpoints: ''abandoned endpoints'',
   discardedUnits: ''discarded units'',
   regions: ''regions'',
-'.
-		'  sharedStorages: ''shared storages'',
+  sharedStorages: ''shared storages'',
 };
 const ACTOR_COLUMNS = [
   [''name'', ''Name''],
@@ -3647,6 +3677,49 @@ export function describeFamily(family) {
 }
 
 /**
+ * The line above the processes table (the owner''s decision D43; slice WS-E9.2): diag.workers''
+ * busy workers of the total, with those running speculative attempts, the idle ones and the
+ * pools — counts only, never which worker runs what.
+ */
+export function describeWorkers(workers) {
+  if (!workers || typeof workers !== ''object'' || !Number.isInteger(workers.total)) {
+    return ''Workers: not available.'';
+  }
+  const number = (key) => (Number.isInteger(workers[key]) ? workers[key] : 0);
+  const executor = workers.executor === ''parallel'' ? ''the parallel executor'' : ''the reference executor'';
+  const parts = [`Workers: ${number(''busy'')} of ${workers.total} busy`];
+  if (number(''attempts'') > 0) {
+    parts[0] += ` (${counted(number(''attempts''), ''running a speculative attempt'', ''running speculative attempts'')})`;
+  }
+  parts.push(`${number(''spinning'')} polling for work, ${number(''sleeping'')} asleep`);
+  const pools = Array.isArray(workers.pools) ? workers.pools : [];
+  const described = pools.map((pool) => `${pool.pool ?? ''a''} pool ${counted(Number.isInteger(pool.workers) ? pool.workers : 0, ''worker'')}, ${Number.isInteger(pool.busy) ? pool.busy : 0} busy`);
+  parts.push(`${executor}${described.length > 0 ? `: ${described.join(''; '')}` : ''''}`);
+  return `${parts.join('' · '')}.`;
+}
+
+/**
+ * A Workers cell''s title (slice WS-E9.2; ADR-022 L.5 as amended by D43): who the workers active
+ * for a process are — the one running it, those running its speculative attempts, those running
+ * the members of its structured operations.
+ */
+export function describeWorkerParts(parts) {
+  const number = (key) => (parts && Number.isInteger(parts[key]) ? parts[key] : 0);
+  const sentences = [];
+  if (number(''running'') > 0) {
+    sentences.push(''a worker runs it'');
+  }
+  if (number(''attempts'') > 0) {
+    sentences.push(`${counted(number(''attempts''), ''worker runs'', ''workers run'')} its speculative attempts`);
+  }
+  if (number(''members'') > 0) {
+    sentences.push(`${counted(number(''members''), ''worker runs'', ''workers run'')} members of its structured operations`);
+  }
+'.
+		'  return sentences.length === 0 ? ''No worker runs it, its attempts or its operations\'' members now'' : `${sentences.join(''; '')} (diagnostics, §31)`;
+}
+
+/**
  * One wait edge of diag.waitChains as a sentence (the terms of ADR-017 F.2 and ADR-019 I.4).
  * `context` may carry `names` (a Map from pid to the process name diag.processes shows), which
  * names the processes of an edge outside an actor''s turn, and `retrying` (the pids of the
@@ -3721,6 +3794,11 @@ class MtProcesses extends HTMLElement {
   #selfName = null;
   #evaluationData = [];
   #generation = 0;
+  #workersLine = null;
+  #workersData = null;
+  #sessionActorRows = null;
+  #sessionActorsNote = null;
+  #sessionActorData = [];
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -3756,8 +3834,7 @@ class MtProcesses extends HTMLElement {
 
   /** Whether the view refreshes itself every second. */
   get autoRefresh() {
-'.
-		'    return this.#autoBox !== null && this.#autoBox.checked;
+    return this.#autoBox !== null && this.#autoBox.checked;
   }
 
   set autoRefresh(on) {
@@ -3787,6 +3864,22 @@ class MtProcesses extends HTMLElement {
   /** The evaluations the last refresh learnt (server.evaluations): [{ pid, session, evaluator, own }]. */
   get evaluations() {
     return this.#evaluationData.map((row) => ({ ...row }));
+  }
+
+  /**
+   * The last diag.workers answer (slice WS-E9.2), with the line shown above the processes table:
+   * { executor, total, busy, attempts, spinning, sleeping, pools, text }, or null.
+   */
+  get workers() {
+    return this.#workersData === null ? null : { ...JSON.parse(JSON.stringify(this.#workersData)), text: this.#workersLine.textContent };
+  }
+
+  /**
+   * This session''s actors as the last lifecycle.actors answer listed them (slice WS-E9.2): [{ ref,
+   * name, role, state, turn, control, closable, reason }].
+   */
+  get sessionActors() {
+    return this.#sessionActorData.map((row) => ({ ...row }));
   }
 
   /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
@@ -3843,10 +3936,14 @@ class MtProcesses extends HTMLElement {
       state: tr.dataset.state,
       pool: tr.dataset.pool === '''' ? null : tr.dataset.pool,
       waitKind: tr.dataset.waitKind === '''' ? null : tr.dataset.waitKind,
+      steps: tr.dataset.steps === '''' ? null : Number(tr.dataset.steps),
+      workers: Number(tr.dataset.workers || ''0''),
+      workerParts: tr.dataset.workerParts ? JSON.parse(tr.dataset.workerParts) : null,
       inTransaction: tr.dataset.transaction === ''true'',
       cycle: tr.dataset.cycle === ''true'',
       self: tr.dataset.self === ''true'',
-      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
+'.
+		'      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
       control: tr.querySelector(''.mt-table-control button'')?.dataset.control ?? null,
     }));
   }
@@ -3857,7 +3954,7 @@ class MtProcesses extends HTMLElement {
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains, collections, evaluations] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections, evaluations, workers, sessionActors] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
         client.request(''diag.attempts'').catch(failed),
@@ -3865,6 +3962,8 @@ class MtProcesses extends HTMLElement {
         client.request(''diag.waitChains'').catch(failed),
         client.request(''diag.collections'').catch(failed),
         client.request(''server.evaluations'').catch(failed),
+        client.request(''diag.workers'').catch(failed),
+        client.request(''lifecycle.actors'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
@@ -3873,6 +3972,8 @@ class MtProcesses extends HTMLElement {
         ? evaluations.evaluations.filter((row) => row && Number.isInteger(row.pid))
         : [];
       this.#render(self, diagnostics);
+      this.#renderWorkers(workers);
+      this.#renderSessionActors(sessionActors);
       this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
       this.#renderCollections(collections);
@@ -3945,6 +4046,9 @@ class MtProcesses extends HTMLElement {
       tr.dataset.state = row.state ?? '''';
       tr.dataset.pool = row.pool ?? '''';
       tr.dataset.waitKind = row.waitKind ?? '''';
+      tr.dataset.steps = Number.isInteger(row.steps) ? String(row.steps) : '''';
+      tr.dataset.workers = String(Number.isInteger(row.workers) ? row.workers : 0);
+      tr.dataset.workerParts = row.workerParts && typeof row.workerParts === ''object'' ? JSON.stringify(row.workerParts) : '''';
       tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
       const evaluation = this.#evaluationOf(row.pid);
@@ -3961,6 +4065,12 @@ class MtProcesses extends HTMLElement {
           if (value === true) {
             td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
           }
+        } else if (key === ''workers'') {
+          // The owner''s decision D43 (slice WS-E9.2): the workers active for the process — the one
+          // running it, its speculative attempts'', its structured operations'' members'' —, blank
+          // when none.
+          td.textContent = Number.isInteger(value) && value > 0 ? String(value) : '''';
+          td.title = describeWorkerParts(row.workerParts);
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
@@ -3975,8 +4085,7 @@ class MtProcesses extends HTMLElement {
       this.#rows.append(tr);
     }
     this.#rows.dataset.count = String(processes.length);
-'.
-		'    this.#rows.dataset.transactions = String(processes.filter((row) => row.inTransaction === true).length);
+    this.#rows.dataset.transactions = String(processes.filter((row) => row.inTransaction === true).length);
     this.#applyEnded();
 
     const ledger = diagnostics && typeof diagnostics.ledger === ''object'' && diagnostics.ledger !== null ? diagnostics.ledger : {};
@@ -4020,7 +4129,8 @@ class MtProcesses extends HTMLElement {
       button.textContent = ''Cancel…'';
       button.title = `Cancel ${label} (server.cancelEvaluation): that evaluation alone ends; its session, its tab, its other tools and its inspector''s other objects go on — a control of the server, not a debugger`;
       button.dataset.pid = String(row.pid);
-      button.dataset.control = evaluation.own ? ''ownEvaluation'' : ''evaluation'';
+'.
+		'      button.dataset.control = evaluation.own ? ''ownEvaluation'' : ''evaluation'';
       button.addEventListener(''click'', () => this.cancelEvaluation(row.pid, evaluation));
       td.append(button);
       return td;
@@ -4093,6 +4203,102 @@ class MtProcesses extends HTMLElement {
     }
   }
 
+  /**
+   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
+   * after a confirmation unless confirmed is true; answers whether the image closed it.
+   */
+  async closeActor(ref, name = null, confirmed = false) {
+    const label = typeof name === ''string'' ? `the actor ''${name}''` : `the actor ${ref}`;
+    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled (§15.7).`)) {
+      return false;
+    }
+    this.#setStatus(`Closing ${label}`, ''busy'');
+    try {
+      const closed = await client.request(''lifecycle.closeActor'', { ref });
+      this.#setStatus(`Closed ${label}: ${closed.state}.`, ''idle'');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Closed ${label}: ${closed.state}.`, ''idle'');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      return false;
+    }
+  }
+
+  /** The line above the processes table over diag.workers (D43; slice WS-E9.2). */
+  #renderWorkers(workers) {
+    const failedAnswer = !workers || workers.error;
+    this.#workersData = failedAnswer ? null : { ...workers };
+    this.#workersLine.textContent = failedAnswer
+      ? `Workers: not available (${workers && workers.error ? (workers.error.message || workers.error) : ''no answer''}).`
+      : describeWorkers(workers);
+    this.#workersLine.dataset.busy = failedAnswer ? '''' : String(workers.busy ?? '''');
+    this.#workersLine.dataset.total = failedAnswer ? '''' : String(workers.total ?? '''');
+  }
+
+  /**
+   * "This session''s actors" over lifecycle.actors (ADR-021 D.7 as ADR-022 J row 9 ships it; E9.0''s
+   * note; slice WS-E9.2): the session''s evaluator, the server''s listener and the actors its
+   * evaluations answered, each one row whose current turn changes, Close… where the session may
+   * close it.
+   */
+  #renderSessionActors(answer) {
+    this.#sessionActorRows.replaceChildren();
+    const failedAnswer = !answer || answer.error;
+    const rows = !failedAnswer && Array.isArray(answer.actors) ? answer.actors : [];
+    this.#sessionActorData = rows.map((row) => ({ ...row }));
+    if (failedAnswer) {
+      this.#sessionActorsNote.textContent = `lifecycle.actors: ${answer && answer.error ? (answer.error.message || answer.error) : ''no answer''}`;
+    } else {
+      const kept = Number.isInteger(answer.kept) ? answer.kept : 0;
+      this.#sessionActorsNote.textContent = `${counted(kept, ''actor'')} kept of an evaluation''s answers (at most ${answer.limit ?? ''?''}, the oldest dropped).`;
+    }
+    for (const row of rows) {
+      const tr = document.createElement(''tr'');
+      tr.dataset.name = row.name ?? '''';
+      tr.dataset.role = row.role ?? '''';
+      tr.dataset.state = row.state ?? '''';
+      tr.dataset.turn = Number.isInteger(row.turn) ? String(row.turn) : '''';
+      tr.dataset.closable = String(row.closable === true);
+      for (const [key] of SESSION_ACTOR_COLUMNS) {
+        const td = document.createElement(''td'');
+        td.className = `mt-table-cell mt-table-${key}`;
+        const value = row[key];
+        if (key === ''role'') {
+          td.textContent = ACTOR_ROLES[value] ?? String(value ?? '''');
+        } else if (key === ''turn'') {
+          td.textContent = Number.isInteger(value) ? `process ${value}` : ''idle'';
+          td.title = ''The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\''s name above): §31.1\''s pid'';
+        } else {
+          td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
+        }
+        tr.append(td);
+      }
+      const control = document.createElement(''td'');
+      control.className = ''mt-table-cell mt-table-control'';
+      if (row.closable === true && Number.isInteger(row.ref)) {
+        const button = document.createElement(''button'');
+        button.type = ''button'';
+        button.className = ''mt-button mt-button-small mt-close-actor'';
+        button.textContent = ''Close…'';
+        button.title = ''Close this actor (lifecycle.closeActor): §15.7\''s authorized termination request, through the control this session holds as its principal'';
+        button.dataset.ref = String(row.ref);
+        button.addEventListener(''click'', () => this.closeActor(row.ref, row.name));
+        control.append(button);
+      } else if (typeof row.reason === ''string'') {
+        control.title = row.reason;
+        control.textContent = ''—'';
+      }
+      tr.append(control);
+      this.#sessionActorRows.append(tr);
+    }
+'.
+		'    this.#sessionActorRows.dataset.count = String(rows.length);
+  }
+
   /** The Collections section over diag.collections (ADR-021 E.1, D.7): the counters, labelled. */
   #renderCollections(collections) {
     this.#collections.replaceChildren();
@@ -4146,8 +4352,7 @@ class MtProcesses extends HTMLElement {
     const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
     const families = Number.isInteger(attempts.families) ? attempts.families : 0;
-'.
-		'    const members = Number.isInteger(attempts.members) ? attempts.members : 0;
+    const members = Number.isInteger(attempts.members) ? attempts.members : 0;
     this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
@@ -4267,7 +4472,8 @@ class MtProcesses extends HTMLElement {
     for (const chain of this.#chainData) {
       if (chain.cycle !== true) {
         continue;
-      }
+'.
+		'      }
       for (const edge of chain.edges ?? []) {
         if (edge.actor) {
           names.add(edge.actor);
@@ -4353,8 +4559,7 @@ class MtProcesses extends HTMLElement {
     this.#chainData = chainList;
     const inCycle = this.#cycleActors();
     // Both answers are bounded (a session may hold as many actors as the actor table admits at
-'.
-		'    // once): say so, with the totals — the reclaimed actors are counted, not listed (ADR-017).
+    // once): say so, with the totals — the reclaimed actors are counted, not listed (ADR-017).
     const notes = [];
     if (actors && Number.isInteger(actors.total)) {
       const count = (key) => (Number.isInteger(actors[key]) ? actors[key] : null);
@@ -4495,7 +4700,8 @@ class MtProcesses extends HTMLElement {
     wrapper.className = ''mt-check'';
     wrapper.title = title;
     const box = document.createElement(''input'');
-    box.type = ''checkbox'';
+'.
+		'    box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
     return [wrapper, box];
@@ -4545,17 +4751,58 @@ class MtProcesses extends HTMLElement {
     this.#self.className = ''mt-processes-self'';
     selfSection.append(selfHeading, this.#self);
 
+    // This session''s actors (lifecycle.actors; ADR-021 D.7 as ADR-022 J row 9 ships it, E9.0''s
+    // note; slice WS-E9.2): one row per actor, its current turn''s pid beside it.
+    const actorsOwnSection = document.createElement(''section'');
+    actorsOwnSection.className = ''mt-processes-section mt-session-actors'';
+    actorsOwnSection.dataset.kind = ''lifecycle'';
+    const actorsOwnHeading = document.createElement(''h3'');
+    actorsOwnHeading.className = ''mt-processes-heading'';
+    actorsOwnHeading.textContent = ''This session\''s actors'';
+    const actorsOwnKind = document.createElement(''span'');
+    actorsOwnKind.className = ''mt-kind'';
+    actorsOwnKind.dataset.kind = ''lifecycle'';
+    actorsOwnKind.textContent = ''lifecycle'';
+    actorsOwnKind.title = ''The actors this session holds a handle for, as their holders see them (lifecycle.actors): name and state, with the pid of the turn each runs now'';
+    actorsOwnHeading.append('' '', actorsOwnKind);
+    const actorsOwnNote = document.createElement(''p'');
+    actorsOwnNote.className = ''mt-processes-note'';
+    actorsOwnNote.textContent = ''The session\''s evaluator actor, the server\''s listener and the actors this session\''s evaluations answered (Actor spawn: answers the control), each one row: an actor\''s turns are fresh processes, so its current turn\''s pid changes from turn to turn — the processes table lists that turn under the actor\''s name. Close… is §15.7\''s authorized termination request, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it (ADR-017 E.2), and an evaluation runs in a turn of its own.'';
+    this.#sessionActorsNote = document.createElement(''p'');
+    this.#sessionActorsNote.className = ''mt-processes-note mt-session-actors-count'';
+    const actorsOwnTable = document.createElement(''table'');
+    actorsOwnTable.className = ''mt-table mt-session-actors-table'';
+    const actorsOwnHead = document.createElement(''thead'');
+    const actorsOwnHeadRow = document.createElement(''tr'');
+    for (const [key, title] of SESSION_ACTOR_COLUMNS) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = `mt-table-head mt-table-${key}`;
+      th.textContent = title;
+      actorsOwnHeadRow.append(th);
+    }
+    const actorsOwnControl = document.createElement(''th'');
+    actorsOwnControl.scope = ''col'';
+    actorsOwnControl.className = ''mt-table-head mt-table-control'';
+    actorsOwnControl.textContent = ''Close'';
+    actorsOwnHeadRow.append(actorsOwnControl);
+    actorsOwnHead.append(actorsOwnHeadRow);
+    this.#sessionActorRows = document.createElement(''tbody'');
+    this.#sessionActorRows.className = ''mt-session-actor-rows'';
+    this.#sessionActorRows.dataset.count = ''0'';
+    actorsOwnTable.append(actorsOwnHead, this.#sessionActorRows);
+    actorsOwnSection.append(actorsOwnHeading, actorsOwnNote, this.#sessionActorsNote, actorsOwnTable);
+
     const tableSection = document.createElement(''section'');
     tableSection.className = ''mt-processes-section'';
     tableSection.dataset.kind = ''diagnostics'';
     const tableHeading = document.createElement(''h3'');
-'.
-		'    tableHeading.className = ''mt-processes-heading'';
+    tableHeading.className = ''mt-processes-heading'';
     tableHeading.textContent = ''Processes of the scheduler'';
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
@@ -4575,10 +4822,15 @@ class MtProcesses extends HTMLElement {
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
-    this.#rows.className = ''mt-table-rows'';
+'.
+		'    this.#rows.className = ''mt-table-rows'';
     this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
-    tableSection.append(tableHeading, note, table);
+    // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
+    this.#workersLine = document.createElement(''p'');
+    this.#workersLine.className = ''mt-processes-note mt-workers-line'';
+    this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
+    tableSection.append(tableHeading, note, this.#workersLine, table);
 
     const attemptsSection = document.createElement(''section'');
     attemptsSection.className = ''mt-processes-section mt-attempts'';
@@ -4660,13 +4912,12 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
     collectionsNote.className = ''mt-processes-note'';
-'.
-		'    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.'';
+    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
-    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
+    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -5502,7 +5753,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 31616 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-inspector.js, 39099 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/web-tools.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
@@ -5511,6 +5762,9 @@ WebAssets class >> mtInspectorJs [
 //   inspect.object   { ref }     → { ref, className, printString, kind, identityHash, hash, isValue,
 //                                    retired, descriptor?: { version, fields, equalityKey, domain } }
 //   inspect.fields   { ref }     → [{ name, className, printString, readable, ref? }]
+//   inspect.elements { ref, from, limit } → { ref, size, from, limit, elements: [{ index, name,
+//                                    className, printString, readable, ref? }] }   a page of the
+//                                    indexed elements (slice WS-E9.2; at most 256 a request)
 //   inspect.id       { ref }     → { id }               the numeric object ID, on request only (§2.5)
 //   inspect.release  { ref }     → true
 //   diag.owner       { ref }     → { domain, pid, actor, referenceFree }   a diagnostic (§31)
@@ -5529,7 +5783,9 @@ WebAssets class >> mtInspectorJs [
 // The workspace''s Inspect it (Ctrl/Cmd-I) evaluates and dispatches an `mt-inspect` event on the
 // document with { ref, printString, className }; this element listens to it and opens the object.
 // Fields with state carry a handle of their own, so the fields table navigates (Inspect), and Back
-// returns along the trail. Observe ID asks inspect.id: the page never shows an ID unasked, since
+// returns along the trail. The indexed elements are shown a page of ELEMENTS_PAGE at a time
+// (inspect.elements, since slice WS-E9.2: the paging the owner cut from 0.1), Previous and Next
+// moving along them; an element with state has a handle of its own, as a field does. Observe ID asks inspect.id: the page never shows an ID unasked, since
 // observing one reserves it for good. Release gives the handle back.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
@@ -5561,6 +5817,8 @@ const OBJECT_ROWS = [
   { key: ''descriptor'', title: ''Descriptor'', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = [''domain'', ''pid'', ''actor'', ''referenceFree''];
+// How many indexed elements one page shows (inspect.elements'' limit; the image answers at most 256).
+export const ELEMENTS_PAGE = 64;
 // How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
 // name nothing any more.
 const TRAIL_LIMIT = 64;
@@ -5636,6 +5894,10 @@ class MtInspector extends HTMLElement {
   #idLine = null;
   #fieldsNote = null;
   #fieldsHost = null;
+  #elementsNote = null;
+  #elementsHost = null;
+  #previousPage = null;
+  #nextPage = null;
   #ownerText = null;
   #ownerList = null;
   #backButton = null;
@@ -5646,9 +5908,11 @@ class MtInspector extends HTMLElement {
   #generation = 0;
   #trail = [];
   #ref = null;
-  #state = ''empty'';
+'.
+		'  #state = ''empty'';
   #object = null;
   #fields = null;
+  #elements = null;
   #owner = null;
   #refusal = null;
   #observed = null;
@@ -5671,8 +5935,7 @@ class MtInspector extends HTMLElement {
     }
   }
 
-'.
-		'  /** Whether the inspector is busy: an evaluation of its session runs. */
+  /** Whether the inspector is busy: an evaluation of its session runs. */
   get busy() {
     return this.dataset.busy === ''true'';
   }
@@ -5774,6 +6037,42 @@ class MtInspector extends HTMLElement {
     return this.#fields === null ? null : JSON.parse(JSON.stringify(this.#fields));
   }
 
+  /**
+   * The page of indexed elements shown (inspect.elements'' last answer, slice WS-E9.2): { ref, size,
+   * from, limit, elements }, or null.
+   */
+  get elements() {
+    return this.#elements === null ? null : JSON.parse(JSON.stringify(this.#elements));
+  }
+
+  /**
+   * Shows the page of indexed elements from the index `from` on (inspect.elements, ELEMENTS_PAGE
+   * at a time; slice WS-E9.2); answers whether the image answered it.
+   */
+  async page(from) {
+    const ref = this.#ref;
+    if (ref === null || this.#state !== ''shown'' || !Number.isInteger(from) || from < 1) {
+      return false;
+    }
+    this.#setStatus(`Elements from ${from}`, ''busy'');
+    try {
+      const answer = await client.request(''inspect.elements'', { ref, from, limit: ELEMENTS_PAGE });
+      if (ref !== this.#ref) {
+        return false;
+      }
+      this.#elements = answer;
+      const shown = answer.elements.length === 0 ? ''none'' : `${from}–${from + answer.elements.length - 1}`;
+      this.#setStatus(`Elements ${shown} of ${answer.size}`, ''idle'');
+      this.#renderElements();
+      return true;
+    } catch (error) {
+      if (ref === this.#ref) {
+        this.#setStatus(`${error.message} [${error.tag}]`, ''error'');
+      }
+      return false;
+    }
+  }
+
   /** The last diag.owner answer, as a plain object, or null. */
   get owner() {
     return this.#owner === null ? null : { ...this.#owner };
@@ -5862,6 +6161,7 @@ class MtInspector extends HTMLElement {
       this.#trail = this.#trail.filter((each) => each !== ref);
       this.#object = null;
       this.#fields = null;
+      this.#elements = null;
       this.#owner = null;
       this.#state = ''released'';
       this.#setStatus(`Released handle ${ref}`, ''idle'');
@@ -5878,7 +6178,8 @@ class MtInspector extends HTMLElement {
   /** The handle Back returns to: the trail''s entry before the shown one (which a release removed), or null. */
   #previous() {
     const trail = this.#trail;
-    const end = trail[trail.length - 1] === this.#ref ? trail.length - 1 : trail.length;
+'.
+		'    const end = trail[trail.length - 1] === this.#ref ? trail.length - 1 : trail.length;
     return end > 0 ? trail[end - 1] : null;
   }
 
@@ -5894,6 +6195,7 @@ class MtInspector extends HTMLElement {
     this.#ref = null;
     this.#object = null;
     this.#fields = null;
+    this.#elements = null;
     this.#owner = null;
     this.#refusal = null;
     this.#observed = null;
@@ -5910,9 +6212,10 @@ class MtInspector extends HTMLElement {
     this.#setStatus(`Inspecting handle ${ref}`, ''busy'');
     this.#render();
     const failed = (error) => ({ error });
-    const [object, fields, owner] = await Promise.all([
+    const [object, fields, elements, owner] = await Promise.all([
       client.request(''inspect.object'', { ref }).catch(failed),
       client.request(''inspect.fields'', { ref }).catch(failed),
+      client.request(''inspect.elements'', { ref, from: 1, limit: ELEMENTS_PAGE }).catch(failed),
       client.request(''diag.owner'', { ref }).catch(failed),
     ]);
     if (generation !== this.#generation) {
@@ -5923,12 +6226,14 @@ class MtInspector extends HTMLElement {
       const error = object.error;
       this.#object = null;
       this.#fields = null;
+      this.#elements = null;
       this.#refusal = { tag: error.tag, text: error.message, reason: error.details?.reason ?? null, className: error.details?.className ?? null };
       this.#state = error.tag === ''notReadable'' ? ''notReadable'' : error.tag === ''notFound'' ? ''notFound'' : ''error'';
       this.#setStatus(error.tag === ''notReadable'' ? ''Not readable from this session'' : `${error.message} [${error.tag}]`, error.tag === ''notReadable'' ? ''idle'' : ''error'');
     } else {
       this.#object = object;
       this.#fields = Array.isArray(fields) ? fields : null;
+      this.#elements = elements && !elements.error && Array.isArray(elements.elements) ? elements : null;
       this.#refusal = null;
       this.#state = ''shown'';
       this.#setStatus(`Inspected ${new Date().toLocaleTimeString()}`, ''idle'');
@@ -5937,8 +6242,7 @@ class MtInspector extends HTMLElement {
   }
 
   #render() {
-'.
-		'    if (this.#heading === null) {
+    if (this.#heading === null) {
       return;
     }
     const state = this.#state;
@@ -5952,6 +6256,10 @@ class MtInspector extends HTMLElement {
     this.#keep();
     this.#summary.replaceChildren();
     this.#fieldsHost.replaceChildren();
+    this.#elementsHost.replaceChildren();
+    this.#elementsNote.textContent = '''';
+    this.#previousPage.disabled = true;
+    this.#nextPage.disabled = true;
     this.#idLine.textContent = '''';
     this.#heading.dataset.kind = '''';
     this.#lead.dataset.kind = '''';
@@ -6012,6 +6320,7 @@ class MtInspector extends HTMLElement {
     this.#renderSummary(object);
     this.#renderId();
     this.#renderFields();
+    this.#renderElements();
     this.#renderOwner();
   }
 
@@ -6064,7 +6373,8 @@ class MtInspector extends HTMLElement {
     } else {
       this.#idLine.textContent = `Object ID: none — ${observed.text}`;
       this.#idLine.dataset.kind = ''refused'';
-    }
+'.
+		'    }
   }
 
   #renderFields() {
@@ -6072,11 +6382,11 @@ class MtInspector extends HTMLElement {
     if (fields.length === 0) {
       this.#fieldsNote.textContent = this.#object && this.#object.kind === ''protocol''
         ? ''No named instance variables: a protocol object keeps its state behind its protocol (§28.2).''
-        : ''No named instance variables. (Indexed elements are not shown in this release.)'';
+        : ''No named instance variables.'';
       return;
     }
     const readable = fields.filter((field) => field.readable !== false).length;
-    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '''' : ''s''} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''''}; Inspect opens a field with state. (Indexed elements are not shown in this release.)`;
+    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '''' : ''s''} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''''}; Inspect opens a field with state.`;
     const table = document.createElement(''table'');
     table.className = ''mt-table mt-inspector-fields'';
     const head = document.createElement(''thead'');
@@ -6112,8 +6422,7 @@ class MtInspector extends HTMLElement {
         button.type = ''button'';
         button.className = ''mt-button mt-button-small'';
         button.textContent = ''Inspect'';
-'.
-		'        button.title = `Open the field ${field.name} (handle ${field.ref})`;
+        button.title = `Open the field ${field.name} (handle ${field.ref})`;
         button.addEventListener(''click'', () => this.inspect(field.ref));
         open.append(button);
       }
@@ -6123,6 +6432,83 @@ class MtInspector extends HTMLElement {
     body.dataset.count = String(fields.length);
     table.append(head, body);
     this.#fieldsHost.append(table);
+  }
+
+  /**
+   * The Elements section (inspect.elements, slice WS-E9.2): the page shown, Previous and Next along
+   * the indexed elements, an element with state with Inspect.
+   */
+  #renderElements() {
+    this.#elementsHost.replaceChildren();
+    const answer = this.#elements;
+    const busy = this.busy;
+    if (answer === null || !Number.isInteger(answer.size)) {
+      this.#elementsNote.textContent = this.#state === ''shown'' ? ''The image answered no indexed elements.'' : '''';
+      this.#previousPage.disabled = true;
+      this.#nextPage.disabled = true;
+      return;
+    }
+    const elements = Array.isArray(answer.elements) ? answer.elements : [];
+    const from = Number.isInteger(answer.from) ? answer.from : 1;
+    const last = from + elements.length - 1;
+    this.#previousPage.disabled = busy || from <= 1;
+    this.#nextPage.disabled = busy || last >= answer.size;
+    this.dataset.elementsFrom = String(from);
+    if (answer.size === 0) {
+      this.#elementsNote.textContent = this.#object && this.#object.kind === ''protocol''
+        ? ''No indexed elements shown: a protocol object keeps its state behind its protocol (§28.2).''
+        : ''No indexed elements.'';
+      return;
+    }
+    const plural = answer.size === 1 ? '''' : ''s'';
+    this.#elementsNote.textContent = elements.length === 0
+      ? `${answer.size} indexed element${plural}; none from ${from} on.`
+      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt: (§28.1); Inspect opens an element with state.`;
+    const table = document.createElement(''table'');
+    table.className = ''mt-table mt-inspector-elements'';
+    const head = document.createElement(''thead'');
+    const headRow = document.createElement(''tr'');
+    for (const title of [''Index'', ''Class'', ''Value'', '''']) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = ''mt-table-head'';
+      th.textContent = title;
+      headRow.append(th);
+    }
+    head.append(headRow);
+    const body = document.createElement(''tbody'');
+    body.className = ''mt-table-rows'';
+    for (const element of elements) {
+      const tr = document.createElement(''tr'');
+      tr.dataset.index = String(element.index ?? '''');
+      tr.dataset.readable = String(element.readable !== false);
+      tr.dataset.ref = Number.isInteger(element.ref) ? String(element.ref) : '''';
+      const index = document.createElement(''td'');
+      index.className = ''mt-table-cell mt-inspector-element-index'';
+      index.textContent = String(element.index ?? '''');
+      const className = document.createElement(''td'');
+      className.className = ''mt-table-cell'';
+      className.textContent = String(element.className ?? '''');
+      const value = document.createElement(''td'');
+      value.className = ''mt-table-cell mt-inspector-field-value'';
+      value.textContent = element.readable === false ? ''not readable from this session'' : String(element.printString ?? '''');
+      const open = document.createElement(''td'');
+      open.className = ''mt-table-cell'';
+      if (Number.isInteger(element.ref)) {
+        const button = document.createElement(''button'');
+        button.type = ''button'';
+        button.className = ''mt-button mt-button-small'';
+        button.textContent = ''Inspect'';
+        button.title = `Open the element ${element.index} (handle ${element.ref})`;
+        button.addEventListener(''click'', () => this.inspect(element.ref));
+        open.append(button);
+      }
+      tr.append(index, className, value, open);
+      body.append(tr);
+    }
+    body.dataset.count = String(elements.length);
+    table.append(head, body);
+    this.#elementsHost.append(table);
   }
 
   #renderOwner() {
@@ -6171,7 +6557,8 @@ class MtInspector extends HTMLElement {
       ? `What this connection''s task reads of the objects it holds, under its own authority (§28.1): ${operations}`
       : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
     heading.append('' '', badge);
-    const paragraph = document.createElement(''p'');
+'.
+		'    const paragraph = document.createElement(''p'');
     paragraph.className = ''mt-processes-note'';
     paragraph.textContent = note;
     section.append(heading, paragraph);
@@ -6223,6 +6610,23 @@ class MtInspector extends HTMLElement {
     this.#fieldsHost.className = ''mt-inspector-fields-host'';
     fieldsSection.append(this.#fieldsNote, this.#fieldsHost);
 
+    const elementsSection = this.#section(''lifecycle'', ''Elements'', ''inspect.elements'',
+      ''The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\''s task\''s authority (§28.1, §28.2); an element with state has a handle of its own.'');
+    elementsSection.classList.add(''mt-inspector-elements-section'');
+    this.#elementsNote = document.createElement(''p'');
+    this.#elementsNote.className = ''mt-processes-note mt-inspector-elements-note'';
+    const pager = document.createElement(''div'');
+    pager.className = ''mt-toolbar mt-inspector-pager'';
+    const pageFrom = (delta) => (this.#elements && Number.isInteger(this.#elements.from) ? this.#elements.from : 1) + delta;
+    this.#previousPage = this.#button(''Previous'', `The ${ELEMENTS_PAGE} elements before these`, () => this.page(Math.max(1, pageFrom(-ELEMENTS_PAGE))));
+    this.#previousPage.classList.add(''mt-inspector-previous'');
+    this.#nextPage = this.#button(''Next'', `The ${ELEMENTS_PAGE} elements after these`, () => this.page(pageFrom(ELEMENTS_PAGE)));
+    this.#nextPage.classList.add(''mt-inspector-next'');
+    pager.append(this.#previousPage, this.#nextPage);
+    this.#elementsHost = document.createElement(''div'');
+    this.#elementsHost.className = ''mt-inspector-elements-host'';
+    elementsSection.append(this.#elementsNote, pager, this.#elementsHost);
+
     const ownerSection = this.#section(''diagnostics'', ''Owner'', ''diag.owner'',
       ''Diagnostics (§31): the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.'');
     ownerSection.classList.add(''mt-inspector-owner'');
@@ -6232,7 +6636,7 @@ class MtInspector extends HTMLElement {
     this.#ownerList.className = ''mt-processes-ledger mt-inspector-owner-list'';
     ownerSection.append(this.#ownerText, this.#ownerList);
 
-    body.append(objectSection, fieldsSection, ownerSection);
+    body.append(objectSection, fieldsSection, elementsSection, ownerSection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -6276,7 +6680,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 26231 bytes, in 4 literals of at most 8192 bytes."
+	"web/style.css, 26719 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -7221,8 +7625,18 @@ mt-inspector[data-busy="true"] * {
 
 .mt-table-pid,
 .mt-table-band,
-.mt-table-steps {
+.mt-table-steps,
+.mt-table-workers {
   text-align: right;
+}
+
+/* The busy workers of the total above the processes table (diag.workers; D43, slice WS-E9.2). */
+.mt-workers-line {
+  font-family: var(--mt-mono);
+}
+
+.mt-close-actor {
+  color: var(--mt-error);
 }
 
 .mt-table-rows tr[data-self="true"] {
@@ -7512,7 +7926,8 @@ mt-inspector[data-busy="true"] * {
 .mt-table-parts,
 .mt-table-depth,
 .mt-table-positions,
-.mt-table-unsettled {
+'.
+		'.mt-table-unsettled {
   text-align: right;
 }
 
@@ -7528,8 +7943,7 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-error);
 }
 
-'.
-		'/* Inspector: one object at a time (ADR-021 D.3; shares the .mt-processes-* section, note, ledger
+/* Inspector: one object at a time (ADR-021 D.3; shares the .mt-processes-* section, note, ledger
    and status rules and the .mt-table rules) */
 
 .mt-inspector-heading {
@@ -7598,9 +8012,19 @@ mt-inspector[data-busy="true"] * {
   text-overflow: ellipsis;
 }
 
-.mt-inspector-fields tr[data-readable="false"] .mt-inspector-field-value {
+.mt-inspector-fields tr[data-readable="false"] .mt-inspector-field-value,
+.mt-inspector-elements tr[data-readable="false"] .mt-inspector-field-value {
   color: var(--mt-error);
   font-style: italic;
+}
+
+/* inspect.elements'' pages (slice WS-E9.2): the index right-aligned, the pager above the table. */
+.mt-inspector-element-index {
+  text-align: right;
+}
+
+.mt-inspector-pager {
+  margin: 4px 0;
 }
 
 @media (max-width: 900px) {
