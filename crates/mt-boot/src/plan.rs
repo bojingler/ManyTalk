@@ -15,7 +15,8 @@ use mt_syntax::Span;
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
     EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
-    TonelPackage, read_corpus, unhandled_shape_message, unsubclassable_message,
+    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, unhandled_shape_message,
+    unsubclassable_message,
 };
 
 use mt_core::layout::class_object;
@@ -249,11 +250,13 @@ pub enum BootErrorKind {
     /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class is a subclass of one of
     /// the two roots, never of `Object` itself.
     Branch,
-    /// An instance shape the collector does not handle yet — `#weak` until slice WS-W2.1,
-    /// `#ephemeron` until WS-W2.2 — or a subclass of `WeakArray` or `Ephemeron`, which take none
-    /// in M8 (ADR-023 A.6; slice WS-W1.1), with the Tonel reader's texts
+    /// An instance shape the collector does not handle yet — `#ephemeron` until WS-W2.2 (`#weak`
+    /// was refused until slice WS-W2.1) —, a subclass of `WeakArray` or `Ephemeron`, which take
+    /// none in M8 (ADR-023 A.6; slice WS-W1.1), or since slice WS-W2.1 a `#weak` class whose
+    /// layout names a slot, its own or an inherited one, with the Tonel reader's texts
     /// ([`mt_syntax::tonel::unhandled_shape_message`],
-    /// [`mt_syntax::tonel::unsubclassable_message`]).
+    /// [`mt_syntax::tonel::unsubclassable_message`],
+    /// [`mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED`]).
     Shape,
     /// A warning, not an error: a block literal sent to a boundary operation captures a `var`
     /// cell without a snapshot or a process-owned `self` (slice A13,
@@ -562,7 +565,8 @@ impl<'a> Planner<'a> {
         }
         for name in &names {
             if self.is_valid(name) {
-                self.instance_layout(name);
+                let layout = self.instance_layout(name);
+                self.refuse_named_weak_slots(name, &layout);
                 self.class_side_layout(name);
                 self.class_variables(name);
                 self.validate_escape_schema(name);
@@ -720,12 +724,12 @@ impl<'a> Planner<'a> {
     }
 
     /// Refuses, for ADR-023 A.6 (slice WS-W1.1), a class of an instance shape the collector does
-    /// not handle yet — `#weak` until slice WS-W2.1, `#ephemeron` until WS-W2.2 — and a subclass
-    /// of `WeakArray` or `Ephemeron`, which take none in M8 ([`BootErrorKind::Shape`]), so that no
-    /// class gets either shape before the collector handles it. The Tonel reader refuses both in
-    /// every header it reads; the planner refuses them in a `ClassDef` that reached it otherwise,
-    /// with the reader's texts. As with [`BootErrorKind::Branch`], the class stays planned and
-    /// the plan is not ok.
+    /// not handle yet — `#ephemeron` until WS-W2.2; `#weak` was refused until slice WS-W2.1 — and
+    /// a subclass of `WeakArray` or `Ephemeron`, which take none in M8 ([`BootErrorKind::Shape`]),
+    /// so that no class gets the shape before the collector handles it. The Tonel reader refuses
+    /// both in every header it reads; the planner refuses them in a `ClassDef` that reached it
+    /// otherwise, with the reader's texts. As with [`BootErrorKind::Branch`], the class stays
+    /// planned and the plan is not ok.
     fn refuse_unhandled_shape(&mut self, name: &'a str) {
         let def = self.def(name);
         if let Some(message) = def.superclass.as_deref().and_then(unsubclassable_message) {
@@ -740,6 +744,23 @@ impl<'a> Planner<'a> {
                 BootErrorKind::Shape,
                 &def.path,
                 format!("{name}: {message}"),
+            );
+        }
+    }
+
+    /// Refuses, for ADR-023 A.6 (slice WS-W2.1), a `#weak` class whose instance layout — its own
+    /// instance variables and every inherited one — names a slot ([`BootErrorKind::Shape`], the
+    /// Tonel reader's text [`mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED`]): every slot of a
+    /// weak object is weak, so a named one would be weak without saying so. The reader sees a
+    /// header's own `#instVars` only; the planner sees the chain. The class stays planned and the
+    /// plan is not ok.
+    fn refuse_named_weak_slots(&mut self, name: &'a str, layout: &[String]) {
+        let def = self.def(name);
+        if def.shape == InstanceShape::Weak && !layout.is_empty() {
+            self.error(
+                BootErrorKind::Shape,
+                &def.path,
+                format!("{name}: {WEAK_INSTANCE_VARIABLES_REFUSED}"),
             );
         }
     }
@@ -2224,12 +2245,14 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
     }
 
     #[test]
-    fn the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused() {
-        // ADR-023 A.6 (slice WS-W1.1): a class of `#weak` or `#ephemeron` shape and a subclass of
-        // `WeakArray` or `Ephemeron` are Shape errors with the Tonel reader's texts. The reader
-        // refuses them in a header, so the ClassDefs are edited after reading, as a ClassDef that
-        // reaches the planner otherwise would be; each class stays planned, the plan is not ok.
-        // The two classes themselves and a subclass of a shell plan without an error.
+    fn the_ephemeron_shape_named_weak_slots_and_subclasses_of_the_weak_classes_are_refused() {
+        // ADR-023 A.6: a class of `#ephemeron` shape (until WS-W2.2), a subclass of `WeakArray` or
+        // `Ephemeron`, and since slice WS-W2.1 a `#weak` class whose layout names a slot — its own
+        // or an inherited one — are Shape errors with the Tonel reader's texts. The reader refuses
+        // them in a header (but an inherited slot, which only the planner sees), so the ClassDefs
+        // are edited after reading, as a ClassDef that reaches the planner otherwise would be; each
+        // class stays planned, the plan is not ok. The two classes themselves, a subclass of a
+        // shell and a `#weak` class without named slots plan without an error (WS-W2.1).
         let classes = [
             "Class { #name : #Object, #superclass : nil }",
             "Class { #name : #IdentityObject, #superclass : #Object }",
@@ -2240,21 +2263,29 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             "Class { #name : #MyWeakSet, #superclass : #WeakIdentitySet }",
             "Class { #name : #Strong, #superclass : #IdentityObject, #type : #variable }",
             "Class { #name : #Pair, #superclass : #IdentityObject }",
-            "Class { #name : #Weakling, #superclass : #IdentityObject, #type : #variable }",
+            "Class { #name : #Weakling, #superclass : #IdentityObject, #type : #weak }",
             "Class { #name : #Ephemeral, #superclass : #IdentityObject, #instVars : [ 'k' ] }",
+            "Class { #name : #Laden, #superclass : #WeakIdentitySet, #type : #variable }",
+            "Class { #name : #Named, #superclass : #IdentityObject, #type : #variable, #instVars : [ 'strong' ] }",
         ];
         let conforming = BootPlan::build(
             &[package("Weak", &[], &[], &classes, &[])],
             &BootOptions::default(),
         );
         assert!(conforming.is_ok(), "{:#?}", conforming.errors);
+        let weakling = conforming.class("Weakling").expect("Weakling is planned");
+        assert_eq!(
+            weakling.shape,
+            InstanceShape::Weak,
+            "#weak plans the weak shape"
+        );
         let mut weak = package("Weak", &[], &[], &classes, &[]);
         for class in &mut weak.classes {
             match class.name.as_str() {
                 "Strong" => class.superclass = Some("WeakArray".into()),
                 "Pair" => class.superclass = Some("Ephemeron".into()),
-                "Weakling" => class.shape = InstanceShape::Weak,
                 "Ephemeral" => class.shape = InstanceShape::Ephemeron,
+                "Laden" | "Named" => class.shape = InstanceShape::Weak,
                 _ => {}
             }
         }
@@ -2286,11 +2317,12 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
                 format!("Strong: {}", unsubclassable_message("WeakArray").unwrap()),
             ),
             (
-                "Weakling.class.st",
-                format!(
-                    "Weakling: {}",
-                    unhandled_shape_message(InstanceShape::Weak).unwrap()
-                ),
+                "Laden.class.st",
+                format!("Laden: {WEAK_INSTANCE_VARIABLES_REFUSED}"),
+            ),
+            (
+                "Named.class.st",
+                format!("Named: {WEAK_INSTANCE_VARIABLES_REFUSED}"),
             ),
         ];
         assert_eq!(
@@ -2300,7 +2332,15 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
                 .map(|(file, message)| (*file, message.clone()))
                 .collect::<Vec<_>>()
         );
-        for name in ["Strong", "Pair", "Weakling", "Ephemeral", "MyWeakSet"] {
+        for name in [
+            "Strong",
+            "Pair",
+            "Weakling",
+            "Ephemeral",
+            "MyWeakSet",
+            "Laden",
+            "Named",
+        ] {
             assert!(plan.class(name).is_some(), "{name} is still planned");
         }
     }

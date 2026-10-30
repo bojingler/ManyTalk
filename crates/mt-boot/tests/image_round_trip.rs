@@ -1033,6 +1033,50 @@ fn lowering_errors_name_the_cause() {
     assert!(error.to_string().contains("Metaclass"));
     let _ = std::fs::remove_dir_all(&dir);
 
+    // ADR-023 A.6, D.2 (slice WS-W2.1, runtime layout version 10): a `#weak` class plans and
+    // lowers to the heap's weak format, its class record and FORMAT slot naming it, and the image
+    // of layout 10 travels with it.
+    let plan = plan_kernel(
+        "weak",
+        &[(
+            "Weakling",
+            "Class { #name : #Weakling, #superclass : #IdentityObject, #type : #weak }",
+        )],
+        "",
+    );
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+    assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+    assert_eq!(
+        image_flags::layout_version(loaded.meta.flags),
+        RUNTIME_LAYOUT_VERSION
+    );
+    let view = ImageView::new(&loaded.heap).unwrap();
+    let weakling = view.class_named("Weakling").unwrap();
+    let record = loaded
+        .heap
+        .classes()
+        .get(
+            mt_core::ClassIndex::new(
+                view.integer(view.slot(weakling, class_object::CLASS_INDEX).unwrap())
+                    .unwrap() as u32,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!((record.format, record.instance_size), (Format::Weak, 0));
+    assert_eq!(
+        view.integer(view.slot(weakling, class_object::FORMAT).unwrap())
+            .and_then(class_object::decode),
+        Some((Format::Weak, 0))
+    );
+
     // An ephemeron shape has no heap format: the lowering's guard, behind the Tonel reader's and
     // the planner's refusals of `#ephemeron` until slice WS-W2.2 (ADR-023 A.6), so the planned
     // class is edited after planning.
