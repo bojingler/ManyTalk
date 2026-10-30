@@ -4329,9 +4329,9 @@ number `tools/baseline_check.py` prints beside each check.
 **All three checks hold on M8.0**: 9.99× against 8×, 8.41× against 7× and D38's row 5.76× against
 5×, the release tree beside it in the same runs at 10.22×, 8.71× and 5.90×. **Warm, they read
 10.73×, 8.57× and 5.76×** in the bench (10.76×, 8.53× and 5.75× in the medians of 5): a warm
-operation of 10 µs bodies outside a transaction runs 7 to 8 % faster than the first operation of its
-process, as A11.6 found; inside a transaction the warm operations read within 3 % of the first
-(5.58× → 5.76×, 8.57× → 8.57×). M8.0 reads every check 1 to 2.5 % below the release tree in the
+operation of 10 µs bodies outside a transaction reads 5 to 8 % above the first operation of its
+process, as A11.6 found; inside a transaction the warm operations read within 3.5 % of the first
+(5.58× → 5.76×, 8.57× → 8.57×). M8.0 reads every check 0.6 to 2.4 % below the release tree in the
 alternating runs, and not by its operations, which take the release tree's milliseconds (97 and 97,
 110 and 112, 168 and 168 ms): **its inline loops run 2.3 to 2.5 % faster** (967 against 991 ms, 953
 / 975, 967 / 992), so the same operation is a smaller multiple of them — `scaling`'s 100 µs row
@@ -4354,8 +4354,7 @@ modes out of line (the binary 35 680 bytes larger), and in its layout G.5's arit
 faster while C.1's dispatch-bound loop runs as before ("Ownership checks"); not located further.
 D38's row, whose inline loop moved most (933 against 1 007 ms at 1 280 bytes), reads 0.14 to 0.55
 below the release tree's over the three sizes for that reason alone, and 0.52 to 0.76 above its
-check. An invocation on one worker costs 0.46 µs over 1 µs
-bodies (P1.4 0.45, P1.3 0.41).
+check. An invocation on one worker costs 0.46 µs over 1 µs bodies (P1.4 0.45, P1.3 0.41).
 
 **The bench's warm table at 8 and 15 workers** (the same run; ms, medians of 3; the scaling
 table's cold row beside it):
@@ -4662,10 +4661,9 @@ establishment 10.6 ns against 12.3, 16 reads' 181.0 against 164.7, 16 verdict en
 20.9, 256 undo entries' 631 against 577 (+9 %), and the in-order relabels at 1 000 and 10 000
 members, 42.8 and 39.8 ns against 30.9 and 28.7 — the row P1.3 met at 40 ns over two of its sizes
 and A11.5 at 31 and 43 ns in two sessions of one binary. The read path, through `manytalk run`, is
-P1.3's within 1.5 %. `parks` keeps the
-growth P1.2 located — a park and a denial cost time proportional to the family's size, every access
-walking the family's grants (slice A12.2's, ADR-022 J row 4) — and reads 1 to 6 % above P1.3's rows,
-the parks on 15 workers at 10 000 members 10 %.
+P1.3's within 1.5 %. `parks` keeps the growth P1.2 located — a park and a denial cost time
+proportional to the family's size, every access walking the family's grants (slice A12.2's, ADR-022
+J row 4) — and reads 1 to 6 % above P1.3's rows, the parks on 15 workers at 10 000 members 10 %.
 
 **A member's overhead beside the release tree** (`family_costs --runs 5 --only members`, the same
 bench with M8.0's binary and image and with the release tree's, alternating invocation by
@@ -4733,8 +4731,8 @@ attempts with the tick, on 64 cells 24.5 and 9.7 (P1.3 1.71 and 0.81, 24.8 and 9
 
 **Closed children** (`family_costs --runs 5 --only recovery` and `--only conflict` on M8.0, Hold 5,
 04:17 and 04:16, 4.4 / 4.5 and 4.7 / 3.3 %), against P1.3's candidate: under window 16 on the
-section's one worker, members of 0 and 16 redo entries never re-execute (20 000 executions for 20
-000 members); 256 redo entries re-execute 19 999 of 20 000 members, **86.4 µs a re-execution**
+section's one worker, members of 0 and 16 redo entries never re-execute (20 000 executions for
+20 000 members); 256 redo entries re-execute 19 999 of 20 000 members, **86.4 µs a re-execution**
 beyond window 0 (P1.3 85.8); a doom costs the work it discards and nothing measurable beyond it, −5
 to 19 ms with 0 and 64 redo entries (P1.3 −5 to 7). Under full conflict — 50 000 bodies of 10 µs
 each incrementing one counter, the inline loop 473–484 ms — window 0 runs at 0.83, 0.82, 0.83, 0.82
@@ -4810,9 +4808,9 @@ forced collection):
 | 100 MB | 729 000 | 38.7 (38.4) | 39.5 (38.9) | 39.5 (39.3) | 117.0 | 0.33–0.34 | |
 | 1 GB | 7 282 000 | 355.8 (351.8) | 361.6 (361.0) | 378.8 (363.4) | 1 067.5 | 0.33–0.35 | |
 
-**0.31 to 0.35 ms of pause per MB live**, the release tree's within 1.5 % but the 1 GB collection on
-15 workers (+4 %, a session's spread P1.4 met at 1.5 %); the same live heaps after the collections
-and the same roots visited: M8.0's image adds nothing a collection walks.
+**0.31 to 0.35 ms of pause per MB live**, within 1.5 % of the release tree's rows in P1.4's section
+but the 1 GB collection on 15 workers, +4 % across sessions; the same live heaps after the
+collections and the same roots visited.
 
 **Pauses against the root set** (`roots`, in-process on the booted image under the reference
 executor, each kind grown to a burst's peak and released; pauses the mean of 5 forced collections):
@@ -4982,11 +4980,11 @@ holds wherever a row moved across sessions:
 1. **G.5's inline loops run 2.3 to 7.3 % faster on M8.0** than on the release tree, over three
    sizes of the environment, and its operations take the release tree's milliseconds within 3; the
    futures demo's and the subdivisions' inline loops alike (2.5 to 6 %). So every speed-up over an
-   inline loop reads lower on M8.0 for its denominator alone: the checks 9.99×, 8.41× and 5.76×
-   against P1.4's 10.26×, 8.81× and 5.72× (the release tree beside them 10.22×, 8.71×, 5.90×), every
-   one holding with its margin. The move is the binary's code, not a stack offset (E.2): M8.0's
-   `run_for` keeps its `Plain` arm and adds the skeleton modes out of line (35 680 bytes more),
-   and in its layout G.5's arithmetic loop runs faster; not located further.
+   inline loop reads lower on M8.0 than on the release tree beside it, for its denominator alone:
+   the checks 9.99×, 8.41× and 5.76× against 10.22×, 8.71× and 5.90× (P1.4's section 10.26×, 8.81×
+   and 5.72×), every one holding with its margin. The move is the binary's code, not a stack offset
+   (E.2): M8.0's `run_for` keeps its `Plain` arm and adds the skeleton modes out of line
+   (35 680 bytes more), and in its layout G.5's arithmetic loop runs faster; not located further.
 2. **C.1's `Plain` loop does not move**: 0.9, 1.5 and −0.5 % against the release tree at 0, 1 280
    and 2 560 bytes, 11.0 to 11.6 % below e4b4bfb — M8.0's dispatch test and the barrier's `GUARDED`
    test cost the dispatch-bound loop nothing measurable, the image nothing at all (each binary over
@@ -4998,13 +4996,13 @@ holds wherever a row moved across sessions:
    member, not once an instruction; not located further. About 6 % of a member's overhead, 0.5 % of
    a 10 µs body: the checks' operations do not show it.
 4. **The round trips across sessions**: Hold 6 read the 15-worker round trips 4 to 7 % and the
-   publications' 4 to 8 % above P1.3's; beside the release tree in one hold both read the release
-   tree's within 0.3 µs — the session's, not M8.0's.
+   publications' 4 to 8 % above P1.3's; beside the release tree in the same holds both read the
+   release tree's within 0.3 µs — the session's, not M8.0's.
 5. **Unchanged**, within their noise of P1.3's or of the release tree's in the same runs: the
-   transaction's costs at the image level and on the real heap (`tx_costs`, `tm_costs`), the
-   retry, D.8's workload and its rule, the closed children's recovery and full conflict, the
-   establishment and the witness in-process (the bench binary's layout aside: the relabels), the
-   read path, the contexts, an exported failure, the ASCII kind (E.4 b), the subdivisions' batch
+   transaction's costs at the image level and on the real heap (`tx_costs`, `tm_costs`), the retry,
+   D.8's workload and its rule, the closed children's recovery and full conflict, the establishment
+   and the witness in-process (the bench binary's layout aside: the relabels and a few short rows),
+   the read path, the contexts, an exported failure, the ASCII kind (E.4 b), the subdivisions' batch
    (E.4 f), the class-side forms (F.4), the collector's pauses, roots and shares (the 1 GB
    collection on 15 workers +4 % across sessions), the tag budget's rates.
 6. **The parks** read 1 to 10 % above P1.3's rows across sessions, their growth with the family's
