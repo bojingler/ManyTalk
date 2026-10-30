@@ -10,7 +10,9 @@ operation captures the test case — and adds what speculation needs:
   installed into Level0Fixture and removed again —, with which every worker's method cache entry,
   and the predictor's record of the method beside its summary, is reset; a test that needs an
   attempt then does not depend on what an earlier test or seed taught the predictor (a drop
-  suppresses the method for the next candidacies, four zero-overlap observations too).
+  suppresses the method for the next candidacies, four zero-overlap observations too). It then
+  flushes SystemChangeNotifier, so that the service's turns the two changes start — which
+  speculate under the flag too — have ended before the test goes on (WS-D8.2).
 - The counts (N.1): the record RuntimeDiagnostics levelZero is read directly — a Diagnostics
   primitive, a barrier that resolves the reader's live attempts first (E.1 row 12) — around the
   operation a test measures, and delta:from:to: tells a count's growth by its field's name
@@ -98,7 +100,11 @@ Level0Case >> forgetPredictions [
 	so that every worker's method cache entries, and with them the predictor's records of the
 	methods beside their summaries, start over (ADR-022 H.2: reset with the entry and the epoch):
 	a send the test needs as an attempt is not suppressed by what an earlier test or seed taught
-	the predictor."
+	the predictor. Then wait until SystemChangeNotifier has handled the two changes (flush answers
+	once every message accepted before it has been handled): its turns speculate under the flag as
+	any process does, and the trace records names, not processes, so a turn still running when a
+	test's region begins would put its own attempt's arrivals among the region's passes (slice
+	WS-D8.2, the stage-7 gate's 300 reference seeds)."
 	| method |
 	method := Compiler
 		compile: 'level0EpochProbe
@@ -107,7 +113,8 @@ Level0Case >> forgetPredictions [
 		in: Level0Fixture
 		classified: #probing.
 	Level0Fixture addSelector: #level0EpochProbe withMethod: method.
-	Level0Fixture removeSelector: #level0EpochProbe
+	Level0Fixture removeSelector: #level0EpochProbe.
+	SystemChangeNotifier flush
 ]
 
 { #category : #counts }
