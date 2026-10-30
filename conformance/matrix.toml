@@ -2744,6 +2744,36 @@ status = "passing"
 notes = "ADR-021 A.2 (slice D7.1): the statement's row. Since slice WS-E8.3 inspect.object, inspect.fields, inspect.id and inspect.release read over the session's own task under its authority — another principal's object (the retained alias of a unit an actor took; a process holds no reference to another process's owned storage outside a borrow) answers notReadable with the reason OwnershipError, never its contents, which the test asserts for inspect.object, inspect.fields and inspect.id —; inspect.elements, cut from 0.1 (D37 question 6), answers unavailable (slice M7.0), which the test asserts; since slice WS-E8.4 server.cancelConnection is a control of the listener over the connection tasks' cancellation capabilities (no debug authority, ADR-015 §5): a session no listener serves answers unavailable, and the listener's table answers #notFound for a pid it does not hold — the test's own process's —, reading nothing of that process, which the test asserts."
 
 [[requirement]]
+id = "R-28.4-01"
+group = "reflection"
+text = "A weak slot never exposes a discarded allocation: after an attempt that stored its own allocation into one aborts or retries, the slot answers what it held before the attempt or nil, never the discarded object, before and after a collection"
+source = "spec/foundation_specification.md:7736"
+stage = 1
+tests = ["Conformance-Execution.WeakReferencesTest>>testARetriedAttemptsAllocationIsNeverExposed", "Conformance-Execution.WeakReferencesTest>>testAnAbortedAttemptsAllocationIsNeverExposed"]
+status = "passing"
+notes = "Hand-selected row of ADR-023 F.1 (slice WS-W2.1, 2026-10-30; the owner's decisions D47): stage 1, as R-1-01 is, its transactional legs using stage-5 facilities. Conformance-Execution.WeakReferencesTest: an aborted attempt's and a retried attempt's own allocations stored into weak slots are never exposed — the slots answer what they held before the attempt (an object, nil) before and after a forced collection, the retried attempt noting them at its start through checkpoints, which no rollback touches. Flipped to passing by WS-W2.1's run under both executors (2026-10-30)."
+
+[[requirement]]
+id = "R-28.4-02"
+group = "reflection"
+text = "A weak reference never exposes a provisional allocation, and no execution observes a clear its own view cannot explain: an attempt's reads of a weak slot, and a borrower's reads of lent storage, are explained by one state, and a slot that a validating reader may read is never cleared without that reader's validation seeing it"
+source = "spec/foundation_specification.md:7736"
+stage = 1
+tests = ["Conformance-Execution.WeakReferencesTest>>testABorrowersReadsOfLentStorageAreExplainedByOneState", "Conformance-Execution.WeakReferencesTest>>testAnAttemptsReadsOfAWeakSlotAreExplainedByOneState"]
+status = "passing"
+notes = "Hand-selected row of ADR-023 F.1 (slice WS-W2.1, 2026-10-30): stage 1. Conformance-Execution.WeakReferencesTest: an attempt's two reads of a weak slot around a forced collection agree and its own allocation in a weak slot is kept (C.3 a: an owner inside a transaction attempt holds its regions' weak objects strongly for the collection), and a borrower's two reads of lent storage around a forced collection agree (C.3 b: a lent region's weak objects hold strongly while it is lent); the validating readers of shared storage never meet a clear, since region 0 and the shared regions hold strongly in M8 (C.2). Flipped to passing by WS-W2.1's run under both executors (2026-10-30)."
+
+[[requirement]]
+id = "R-28.4-03"
+group = "reflection"
+text = "Weak-slot observations have a legal reference explanation: a weak slot is cleared only when nothing outside it reaches its referent; a store into a weak slot refuses a value; a cleared slot stays nil until a store"
+source = "spec/foundation_specification.md:7736"
+stage = 1
+tests = ["Conformance-Execution.WeakReferencesTest>>testASlotIsClearedOnlyWhenNothingElseReachesItsReferent", "Conformance-Execution.WeakReferencesTest>>testAStoreIntoAWeakSlotRefusesAValue"]
+status = "passing"
+notes = "Hand-selected row of ADR-023 F.1 as the owner's decision D47 words it (slice WS-W2.1, 2026-10-30): stage 1. Conformance-Execution.WeakReferencesTest: a weak slot keeps a referent the test's temporaries, a strong Array or a global reaches and loses one only weak slots reach, of one array or two, a cleared slot staying nil through later collections until a store; and a store into a weak slot — at:put:, basicAt:put:, the constructors, WeakIdentitySet >> add: — refuses every value with InvalidArgument before any change, decided by the value's header branch. Flipped to passing by WS-W2.1's run under both executors (2026-10-30)."
+
+[[requirement]]
 id = "F-34.3-095"
 group = "Delegated allocation"
 text = "unrelated child allocations retaining ordinary child ownership"

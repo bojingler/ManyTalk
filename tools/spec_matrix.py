@@ -149,6 +149,25 @@ SEEDED = [
      "No debugger: no debug authority, no context inspection or mutation of another process; the "
      "tools' inspect.* and server.cancelConnection reach no other process's context",
      r"^## 31\. "),
+    # ADR-023 F.1 (slice WS-W2.1, the owner's decisions D47): weak references' legal reference
+    # explanation — §28.4 is prose, so its rows are hand-selected, stage 1 as R-1-01's, their
+    # tests Conformance-Execution.WeakReferencesTest; R-28.4-04 (ephemerons) is WS-W2.2's.
+    ("R-28.4-01", "reflection",
+     "A weak slot never exposes a discarded allocation: after an attempt that stored its own "
+     "allocation into one aborts or retries, the slot answers what it held before the attempt or "
+     "nil, never the discarded object, before and after a collection",
+     r"^### 28\.4 "),
+    ("R-28.4-02", "reflection",
+     "A weak reference never exposes a provisional allocation, and no execution observes a clear its "
+     "own view cannot explain: an attempt's reads of a weak slot, and a borrower's reads of lent "
+     "storage, are explained by one state, and a slot that a validating reader may read is never "
+     "cleared without that reader's validation seeing it",
+     r"^### 28\.4 "),
+    ("R-28.4-03", "reflection",
+     "Weak-slot observations have a legal reference explanation: a weak slot is cleared only when "
+     "nothing outside it reaches its referent; a store into a weak slot refuses a value; a cleared "
+     "slot stays nil until a store",
+     r"^### 28\.4 "),
 ]
 
 # The staged-conformance statement of ManyTalk 0.1 in docs/conformance.md (ADR-021 A.2): its
