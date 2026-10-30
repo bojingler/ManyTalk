@@ -5446,3 +5446,12 @@ more had marked once the machine was quiet again. Since slice WS-P2.1 `family_co
   runs; the hand-off probe's pairs sat where macOS put them, a class counted only from the batches
   whose two threads stayed put. This machine's holds met the owner's video calls and macOS's media
   analysis between quiet readings; every table's row comes from runs whose readings were below 5 %.
+- **The M8.0 base's pass** (slice WS-P2.1): two days, eight holds shared with four slices measuring
+  beside it, the first day's scratch directory lost to the machine's restart and its unkept rows
+  measured again on the same trees built byte for byte. M8.0's binary runs G.5's inline loop 2 to
+  7 % faster than the release tree's at three environment sizes while their operations match, so a
+  ratio over an inline loop moves with a binary's code layout: compare builds in the same runs and
+  read a check's operation in milliseconds before believing its ratio's move. The rows compared
+  across sessions — P1.3's, P1.4's — carry the session's own spread (the 15-worker round trips, the
+  publications: 4 to 8 %, gone beside the release tree in the same holds). The counts ran under
+  the lock without quiet readings; the warm numbers are reported, not checked (D40, question 4).
