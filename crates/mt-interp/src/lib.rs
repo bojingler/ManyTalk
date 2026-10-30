@@ -122,10 +122,16 @@
 //!   dispatch in C.4's order (`Shell → Speculative`, `txn → InAttempt`, `World.level0 →
 //!   Level0`, else `Plain`) over the skeleton modes [`transactions::Level0`] and
 //!   [`transactions::Speculative`], whose access is `Plain`'s; the third column of the primitive
-//!   table ([`PrimitiveEntry::fun_speculative`], `None` on every row) with [`L0Class`] beside
-//!   [`TxClass`]; and the module [`level0`] — the counters, the checkpoint names of N.2 and the
-//!   primitives `level0Mode` and `level0Stats` (built) beside the placeholder `level0WithoutDo`.
-//!   WS-L1.1 builds the modes, the attempts and the barriers.
+//!   table ([`PrimitiveEntry::fun_speculative`]) with [`L0Class`] beside [`TxClass`]; and the
+//!   module [`level0`] — the counters, the checkpoint names of N.2 and the primitives
+//!   `level0Mode` and `level0Stats` (built) beside the placeholder `level0WithoutDo`.
+//! - **Restricted Level 0 speculates** (ADR-022 B–E, H.1–H.2, I, N.2; slice WS-L1.1): under
+//!   `--level0` the `Level0` mode makes a candidate send an attempt — the issue, a shell on a
+//!   helper worker, a deferred reference on the continuation's stack —, resolves it at the first
+//!   observation or barrier (accepted, its result substituted; or dropped and the frame rewound to
+//!   the send, which executes inline), and the `Speculative` mode runs the shell under its guards
+//!   (tag-1 reads and the attempt's own chunks, a primitive only through its row's third column;
+//!   [`level0`], `primitives::speculative`). Without the flag nothing of it runs.
 //!
 //! # Hosts
 //!
@@ -496,9 +502,10 @@ pub struct World {
     /// set. `RuntimeDiagnostics levelZeroMode` answers it (N.1). Slice M8.0: the mode is a
     /// skeleton, so under the switch every send runs inline as without it.
     level0: AtomicBool,
-    /// The session's counters of restricted Level 0 (ADR-022 N.1; [`level0::Level0Counters`]),
-    /// what `RuntimeDiagnostics levelZero` answers; zeros until WS-L1.1 counts.
-    level0_counters: level0::Level0Counters,
+    /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; [`level0::SessionCounters`]:
+    /// one record per worker on its own cache line since slice WS-L1.1), what `RuntimeDiagnostics
+    /// levelZero` answers summed.
+    level0_counters: level0::SessionCounters,
 }
 
 impl Default for World {
@@ -678,7 +685,7 @@ impl World {
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
             level0: AtomicBool::new(false),
-            level0_counters: level0::Level0Counters::default(),
+            level0_counters: level0::SessionCounters::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -728,9 +735,9 @@ impl World {
         self.level0.store(on, Ordering::Relaxed);
     }
 
-    /// The session's counters of restricted Level 0 (ADR-022 N.1; `RuntimeDiagnostics
-    /// levelZero`).
-    pub fn level0_counters(&self) -> &level0::Level0Counters {
+    /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; `RuntimeDiagnostics
+    /// levelZero`): per worker, summed by [`level0::SessionCounters::snapshot`].
+    pub fn level0_counters(&self) -> &level0::SessionCounters {
         &self.level0_counters
     }
 
@@ -964,6 +971,10 @@ pub struct Interpreter {
     /// cleared before the re-executed bytecode or primitive runs, set when it registers anew
     /// (`local_grants`). Left clear, the operation had its verdict, and the registration goes.
     pub(crate) pending_renewed: bool,
+    /// This worker's predictor of restricted Level 0 (ADR-022 H.2, B.1; slice WS-L1.1): the
+    /// static summaries and the histories of the methods its continuations considered, allocated
+    /// at the first consideration; `None` while the worker ran no `Level0` send. No oop.
+    pub(crate) level0: Option<Box<level0::Predictor>>,
     /// Whether this interpreter's trace covers the shared state — the authority tables, the
     /// scheduler's processes, the ledger's records and the [`World`] — besides its own roots:
     /// true for the interpreter a host creates, false for the siblings of the other workers, so
@@ -1100,6 +1111,7 @@ impl Interpreter {
             operations: invocations::OperationCache::default(),
             yield_requested: false,
             pending_renewed: false,
+            level0: None,
             traces_shared: false,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
@@ -1409,7 +1421,8 @@ impl Interpreter {
     /// Re-arms an idle process (finished, terminated or never started) with a new entry send:
     /// its stack is emptied, receiver and arguments are pushed and `selector` is sent through
     /// ordinary dispatch. The process keeps its identity, region, authority, dynamic bindings
-    /// and process-local state, so a driver can evaluate several expressions in one process.
+    /// and process-local state, so a driver can evaluate several expressions in one process; its
+    /// cancellation starts unmasked, the mask of its last settlement given up (slice WS-L1.1).
     pub fn start_send(
         &mut self,
         heap: &mut Heap,
@@ -1423,6 +1436,12 @@ impl Interpreter {
         process.stack.push(receiver);
         process.stack.extend_from_slice(args);
         process.last_wait = None;
+        // A settled process's settlement masked its cancellation (§8.4's mandatory settlement,
+        // `Executor::settle`); the mask belonged to the run that ended, and the new entry send
+        // starts unmasked, as a fresh process does. Slice WS-L1.1 found the leak: `manytalk
+        // test` re-arms the process that ran `selector:` for `runCase`, which therefore ran
+        // masked — never a Level 0 candidate (ADR-022 C.1 item 3), and deaf to a cancellation.
+        process.cancel.mask_depth = 0;
         match self.send(heap, process, selector, args.len(), None) {
             // An entry send that enters an attempt goes on in its mode at the next step
             // (ADR-019 C.1: `run_for` and `step` dispatch on `Process.txn`).
@@ -1468,7 +1487,8 @@ impl Interpreter {
     /// every other in `Plain` — one test each per dispatch, never per instruction. The two new
     /// modes are skeletons whose access and steps are `Plain`'s, run out of line so that the
     /// loop's `Plain` and `InAttempt` arms stay as they were; with the flag off no process runs in
-    /// them, and no process is a shell before WS-L1.1.
+    /// them, and no process is a shell. Since slice WS-L1.1 the two modes are restricted Level
+    /// 0's (the candidacy, the guards; [`level0`]).
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);
@@ -1501,7 +1521,7 @@ impl Interpreter {
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
-    /// out of line: `run_for`'s `Plain` arm keeps its code. Reached by no process before WS-L1.1.
+    /// out of line: `run_for`'s `Plain` arm keeps its code. Reached by shells alone (WS-L1.1).
     #[inline(never)]
     fn run_speculative(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         self.run_mode::<transactions::Speculative>(heap, process, left)
@@ -1539,8 +1559,14 @@ impl Interpreter {
     /// call and answers [`Step::Continue`] for a mode switch (ADR-019 C.1), which its callers
     /// never see.
     pub fn step(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
-        let step = if process.txn.is_some() {
+        // ADR-022 C.4 (slice WS-L1.1): `run_for`'s order, so that a host stepping a process meets
+        // the modes the executor runs it in.
+        let step = if process.kind.is_shell() {
+            exec::step::<transactions::Speculative>(self, heap, process)
+        } else if process.txn.is_some() {
             exec::step::<transactions::InAttempt>(self, heap, process)
+        } else if self.world.level0() {
+            exec::step::<transactions::Level0>(self, heap, process)
         } else {
             exec::step::<mt_authority::Plain>(self, heap, process)
         };

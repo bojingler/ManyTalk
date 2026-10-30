@@ -34,6 +34,7 @@ mod numbers;
 mod objects;
 mod ownership;
 mod processes;
+mod speculative;
 mod system;
 mod text;
 
@@ -46,7 +47,7 @@ use mt_core::Oop;
 use mt_heap::Heap;
 use mt_process::{FaultCompletion, Process, WaitReason};
 
-use crate::transactions::InAttempt;
+use crate::transactions::{InAttempt, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// The read-only record of the diagnostics primitives (tag 1, immediates and Symbols), shared
@@ -201,8 +202,8 @@ impl TxClass {
 }
 
 /// How a primitive is treated inside a speculative attempt of restricted Level 0 (ADR-022 C.4,
-/// B.2, N.1; §30.1–30.2; slice M8.0 declares it beside [`TxClass`]): the gate of the
-/// `Speculative` mode's send (WS-L1.1) runs a primitive only through its
+/// B.2, N.1; §30.1–30.2; slice M8.0 declared it beside [`TxClass`]): the gate of the
+/// `Speculative` mode's send (slice WS-L1.1) runs a primitive only through its
 /// [`fun_speculative`](PrimitiveEntry::fun_speculative), and only when the row's class is
 /// [`L0Class::Admitted`]; ordinary execution, a transaction's attempt and the `Level0`
 /// continuation read no class.
@@ -242,12 +243,20 @@ impl L0Class {
 
     /// The class of a row of the table (C.4): its category's ([`of`](Self::of)), but
     /// [`L0Class::Guard`] for `objectId` — an explicit deny, not a recategorisation (N.1) — and
-    /// for a row without a `fun_speculative`, which is merely never speculated through. Every row
-    /// of slice M8.0 is a guard: no row has the column yet (WS-L1.1 classifies the rows of the
-    /// three categories one by one).
+    /// for a row without a `fun_speculative`, which is merely never speculated through. Slice
+    /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
+    /// them; the module `speculative` says which function each runs) and to no row of the
+    /// facilities' or the transactions' tables.
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
+        } else if entry.effect == E::Unclassified {
+            // Slice WS-L1.1 (departure from C.4's three categories): the rows whose effect is
+            // "that of the block" — `blockValue`, `valueWithArguments:`, `perform:` — run the
+            // block or the send in the attempt's own mode, under its guards, which B.2 admits
+            // ("create blocks whose home is an attempt frame and evaluate them"); such a row is
+            // admitted when it declares the column, as no other row of the category does.
+            L0Class::Admitted
         } else {
             L0Class::of(entry.effect)
         }
@@ -283,8 +292,8 @@ pub struct PrimitiveEntry {
     /// without one is a guard there ([`L0Class::of_entry`]). A storage-free row of `Pure` or
     /// `ImmutableRead` declares its `fun` as it; a storage-touching row of the three categories
     /// a mode-generic instantiation whose heap accesses go through the guarded barrier, as
-    /// `fun_in_attempt` does for the attempt's mode. `None` for every row in slice M8.0; WS-L1.1
-    /// classifies the rows of the three categories one by one.
+    /// `fun_in_attempt` does for the attempt's mode, or a function of the module `speculative`
+    /// that checks its receiver first (slice WS-L1.1, which classified the rows one by one).
     pub fun_speculative: Option<PrimFn>,
 }
 
@@ -351,43 +360,50 @@ pub fn not_implemented(
 /// The table, in `corpus/PRIMITIVES.md` order, followed by the `Web-*` host primitives.
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Objects and reflection
-    entry("identityEqual", E::Pure, objects::identity_equal),
-    entry("semanticEqual", E::Pure, objects::semantic_equal),
-    entry("semanticHash", E::Pure, objects::semantic_hash),
-    entry("identityHash", E::Pure, objects::identity_hash),
-    entry("objectClass", E::ImmutableRead, objects::object_class),
+    entry("identityEqual", E::Pure, objects::identity_equal).speculative(objects::identity_equal),
+    entry("semanticEqual", E::Pure, objects::semantic_equal).speculative(objects::semantic_equal),
+    entry("semanticHash", E::Pure, objects::semantic_hash).speculative(objects::semantic_hash),
+    entry("identityHash", E::Pure, objects::identity_hash).speculative(objects::identity_hash),
+    entry("objectClass", E::ImmutableRead, objects::object_class)
+        .speculative(objects::object_class),
     entry(
         "objectIsReadOnly",
         E::ImmutableRead,
         objects::object_is_read_only,
-    ),
+    )
+    .speculative(objects::object_is_read_only),
     entry(
         "performWithArguments",
         E::Unclassified,
         objects::perform_with_arguments,
-    ),
+    )
+    .speculative(objects::perform_with_arguments),
     // Reflective reads see the attempt's view (ADR-019 C.5, C.11).
     entry(
         "instVarAt",
         E::ManagedReadWrite,
         objects::inst_var_at::<Plain>,
     )
-    .in_attempt(objects::inst_var_at::<InAttempt>),
+    .in_attempt(objects::inst_var_at::<InAttempt>)
+    .speculative(objects::inst_var_at::<Speculative>),
     entry(
         "instVarAtPut",
         E::ManagedReadWrite,
         objects::inst_var_at_put::<Plain>,
     )
-    .in_attempt(objects::inst_var_at_put::<InAttempt>),
+    .in_attempt(objects::inst_var_at_put::<InAttempt>)
+    .speculative(objects::inst_var_at_put::<Speculative>),
     entry("basicAt", E::ManagedReadWrite, objects::basic_at::<Plain>)
-        .in_attempt(objects::basic_at::<InAttempt>),
+        .in_attempt(objects::basic_at::<InAttempt>)
+        .speculative(objects::basic_at::<Speculative>),
     entry(
         "basicAtPut",
         E::ManagedReadWrite,
         objects::basic_at_put::<Plain>,
     )
-    .in_attempt(objects::basic_at_put::<InAttempt>),
-    entry("basicSize", E::ImmutableRead, objects::basic_size),
+    .in_attempt(objects::basic_at_put::<InAttempt>)
+    .speculative(objects::basic_at_put::<Speculative>),
+    entry("basicSize", E::ImmutableRead, objects::basic_size).speculative(objects::basic_size),
     // A structural change that invalidates registrations (ADR-019 H.2, C.2).
     entry_tx(
         "basicResize",
@@ -396,31 +412,37 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::basic_resize,
     ),
     entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy),
-    entry("basicNew", E::ManagedReadWrite, objects::basic_new),
-    entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size),
+    entry("basicNew", E::ManagedReadWrite, objects::basic_new).speculative(speculative::basic_new),
+    entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size)
+        .speculative(speculative::basic_new_size),
     entry(
         "behaviorSuperclass",
         E::ImmutableRead,
         objects::behavior_superclass,
-    ),
-    entry("behaviorName", E::ImmutableRead, objects::behavior_name),
+    )
+    .speculative(speculative::behavior_superclass),
+    entry("behaviorName", E::ImmutableRead, objects::behavior_name)
+        .speculative(speculative::behavior_name),
     entry(
         "behaviorInstVarNames",
         E::ImmutableRead,
         objects::behavior_inst_var_names,
-    ),
+    )
+    .speculative(speculative::behavior_inst_var_names),
     // ADR-021 D.1, D.6 (slice WS-E8.4): the instances' shape as the runtime records it, which
     // `code.export` and the file writes of `--sources-dir` render as the header's `#type`.
     entry(
         "behaviorInstanceShape",
         E::ImmutableRead,
         objects::behavior_instance_shape,
-    ),
+    )
+    .speculative(speculative::behavior_instance_shape),
     entry(
         "behaviorSubclasses",
         E::ManagedReadWrite,
         objects::behavior_subclasses,
-    ),
+    )
+    .speculative(speculative::behavior_subclasses),
     entry(
         "behaviorMethodDictionary",
         E::ManagedReadWrite,
@@ -430,7 +452,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorMethodAt",
         E::ManagedReadWrite,
         objects::behavior_method_at,
-    ),
+    )
+    .speculative(speculative::behavior_method_at),
     entry(
         "behaviorInstallMethod",
         E::ReflectiveModification,
@@ -445,39 +468,46 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorIsAbstract",
         E::ImmutableRead,
         objects::behavior_is_abstract,
-    ),
+    )
+    .speculative(speculative::behavior_is_abstract),
     entry(
         "behaviorCategory",
         E::ImmutableRead,
         objects::behavior_category,
-    ),
+    )
+    .speculative(speculative::behavior_category),
     entry(
         "behaviorComment",
         E::ImmutableRead,
         objects::behavior_comment,
-    ),
+    )
+    .speculative(speculative::behavior_comment),
     entry(
         "behaviorPackage",
         E::ImmutableRead,
         objects::behavior_package,
-    ),
+    )
+    .speculative(speculative::behavior_package),
     entry(
         "classVariableNames",
         E::ImmutableRead,
         objects::class_variable_names,
-    ),
+    )
+    .speculative(speculative::class_variable_names),
     // ADR-021 F.1, B.4 (slice WS-B6.3): the class side's declarations record read back, the
     // forms the in-image compiler desugars and the browser's header renders.
     entry(
         "classSideDeclarations",
         E::ImmutableRead,
         objects::class_side_declarations,
-    ),
+    )
+    .speculative(objects::class_side_declarations),
     entry(
         "metaclassSoleInstance",
         E::ImmutableRead,
         objects::metaclass_sole_instance,
-    ),
+    )
+    .speculative(speculative::metaclass_sole_instance),
     // ADR-021's reflection row declared by slice M7.0 as an always-failing placeholder: the
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
     // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
@@ -489,7 +519,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         objects::value_complete,
     )
-    .in_attempt(objects::value_complete_in_attempt),
+    .in_attempt(objects::value_complete_in_attempt)
+    .speculative(speculative::value_complete),
     entry(
         "valueFromFields",
         E::ManagedReadWrite,
@@ -499,66 +530,82 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "valueDescriptor",
         E::ImmutableRead,
         objects::value_descriptor,
-    ),
+    )
+    .speculative(speculative::value_descriptor),
     entry(
         "valueIsCompleted",
         E::ImmutableRead,
         objects::value_is_completed,
-    ),
+    )
+    .speculative(objects::value_is_completed),
     entry(
         "valueClassDeclare",
         E::ReflectiveModification,
         objects::value_class_declare,
     ),
     // Numbers
-    entry("integerArithmetic", E::Pure, numbers::integer_arithmetic),
-    entry("integerCompare", E::Pure, numbers::integer_compare),
-    entry("integerAsFloat", E::Pure, numbers::integer_as_float),
+    entry("integerArithmetic", E::Pure, numbers::integer_arithmetic)
+        .speculative(numbers::integer_arithmetic),
+    entry("integerCompare", E::Pure, numbers::integer_compare)
+        .speculative(numbers::integer_compare),
+    entry("integerAsFloat", E::Pure, numbers::integer_as_float)
+        .speculative(numbers::integer_as_float),
     entry(
         "smallIntegerMaxVal",
         E::Pure,
         numbers::small_integer_max_val,
-    ),
-    entry("floatArithmetic", E::Pure, numbers::float_arithmetic),
-    entry("floatCompare", E::Pure, numbers::float_compare),
-    entry("numberCompare", E::Pure, numbers::number_compare),
-    entry("floatFunction", E::Pure, numbers::float_function),
-    entry("floatTruncated", E::Pure, numbers::float_truncated),
-    entry("floatPrintString", E::Pure, numbers::float_print_string),
+    )
+    .speculative(numbers::small_integer_max_val),
+    entry("floatArithmetic", E::Pure, numbers::float_arithmetic)
+        .speculative(numbers::float_arithmetic),
+    entry("floatCompare", E::Pure, numbers::float_compare).speculative(numbers::float_compare),
+    entry("numberCompare", E::Pure, numbers::number_compare).speculative(numbers::number_compare),
+    entry("floatFunction", E::Pure, numbers::float_function).speculative(numbers::float_function),
+    entry("floatTruncated", E::Pure, numbers::float_truncated)
+        .speculative(numbers::float_truncated),
+    entry("floatPrintString", E::Pure, numbers::float_print_string)
+        .speculative(numbers::float_print_string),
     // Text, symbols, bytes, characters
     entry(
         "characterFromCodePoint",
         E::Pure,
         text::character_from_code_point,
-    ),
-    entry("characterCodePoint", E::Pure, text::character_code_point),
-    entry("stringAt", E::ImmutableRead, text::string_at),
-    entry("stringSize", E::ImmutableRead, text::string_size),
-    entry("stringAsSymbol", E::Pure, text::string_as_symbol),
-    entry("symbolAsString", E::Pure, text::symbol_as_string),
-    entry("stringEncodeUtf8", E::Pure, text::string_encode_utf8),
+    )
+    .speculative(text::character_from_code_point),
+    entry("characterCodePoint", E::Pure, text::character_code_point)
+        .speculative(text::character_code_point),
+    entry("stringAt", E::ImmutableRead, text::string_at).speculative(text::string_at),
+    entry("stringSize", E::ImmutableRead, text::string_size).speculative(text::string_size),
+    entry("stringAsSymbol", E::Pure, text::string_as_symbol).speculative(text::string_as_symbol),
+    entry("symbolAsString", E::Pure, text::symbol_as_string).speculative(text::symbol_as_string),
+    entry("stringEncodeUtf8", E::Pure, text::string_encode_utf8)
+        .speculative(text::string_encode_utf8),
     entry(
         "bytesDecodeUtf8",
         E::ManagedReadWrite,
         text::bytes_decode_utf8,
-    ),
+    )
+    .speculative(text::bytes_decode_utf8),
     entry(
         "byteBufferAsByteArray",
         E::ManagedReadWrite,
         text::byte_buffer_as_byte_array,
-    ),
+    )
+    .speculative(text::byte_buffer_as_byte_array),
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
         text::string_builder_next_put::<Plain>,
     )
-    .in_attempt(text::string_builder_next_put::<InAttempt>),
+    .in_attempt(text::string_builder_next_put::<InAttempt>)
+    .speculative(text::string_builder_next_put::<Speculative>),
     entry(
         "stringBuilderNextPutAll",
         E::ManagedReadWrite,
         text::string_builder_next_put_all::<Plain>,
     )
-    .in_attempt(text::string_builder_next_put_all::<InAttempt>),
+    .in_attempt(text::string_builder_next_put_all::<InAttempt>)
+    .speculative(text::string_builder_next_put_all::<Speculative>),
     // Processes, contexts, dynamic bindings, process-local state
     entry("activeProcess", E::ProcessState, processes::active_process),
     // Preemption and yields are scheduling points an attempt allows (ADR-019 B.8, H.2).
@@ -645,12 +692,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         processes::process_local_set,
     ),
     // Blocks, compiled code, safe callables
-    entry("blockValue", E::Unclassified, blocks::block_value),
+    entry("blockValue", E::Unclassified, blocks::block_value).speculative(blocks::block_value),
     entry(
         "blockValueWithArguments",
         E::Unclassified,
         blocks::block_value_with_arguments,
-    ),
+    )
+    .speculative(blocks::block_value_with_arguments),
     entry("blockNumArgs", E::ImmutableRead, blocks::block_num_args),
     entry(
         "blockCompiledBlock",
@@ -661,27 +709,36 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "compiledBlockNumArgs",
         E::ImmutableRead,
         blocks::compiled_block_num_args,
-    ),
+    )
+    .speculative(speculative::compiled_block_num_args),
     entry(
         "compiledBlockMethod",
         E::ImmutableRead,
         blocks::compiled_block_method,
-    ),
+    )
+    .speculative(speculative::compiled_block_method),
     entry(
         "compiledBlockManifest",
         E::ImmutableRead,
         blocks::compiled_block_manifest,
-    ),
-    entry("methodSelector", E::ImmutableRead, blocks::method_selector),
-    entry("methodClass", E::ImmutableRead, blocks::method_class),
-    entry("methodNumArgs", E::ImmutableRead, blocks::method_num_args),
-    entry("methodCategory", E::ImmutableRead, blocks::method_category),
-    entry("methodSource", E::ImmutableRead, blocks::method_source),
+    )
+    .speculative(speculative::compiled_block_manifest),
+    entry("methodSelector", E::ImmutableRead, blocks::method_selector)
+        .speculative(speculative::method_selector),
+    entry("methodClass", E::ImmutableRead, blocks::method_class)
+        .speculative(speculative::method_class),
+    entry("methodNumArgs", E::ImmutableRead, blocks::method_num_args)
+        .speculative(speculative::method_num_args),
+    entry("methodCategory", E::ImmutableRead, blocks::method_category)
+        .speculative(speculative::method_category),
+    entry("methodSource", E::ImmutableRead, blocks::method_source)
+        .speculative(speculative::method_source),
     entry(
         "methodPrimitiveName",
         E::ImmutableRead,
         blocks::method_primitive_name,
-    ),
+    )
+    .speculative(speculative::method_primitive_name),
     entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas),
     entry(
         "safeCallableCreate",
@@ -722,16 +779,21 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "methodBytecodes",
         E::ImmutableRead,
         objects::method_bytecodes,
-    ),
-    entry("methodLiterals", E::ImmutableRead, objects::method_literals),
-    entry("methodHeader", E::ImmutableRead, objects::method_header),
-    entry("methodTemps", E::ImmutableRead, objects::method_temps),
+    )
+    .speculative(speculative::method_bytecodes),
+    entry("methodLiterals", E::ImmutableRead, objects::method_literals)
+        .speculative(speculative::method_literals),
+    entry("methodHeader", E::ImmutableRead, objects::method_header)
+        .speculative(speculative::method_header),
+    entry("methodTemps", E::ImmutableRead, objects::method_temps)
+        .speculative(speculative::method_temps),
     entry(
         "methodDisassemble",
         E::ImmutableRead,
         objects::method_disassemble,
     ),
-    entry("primitiveEffect", E::Pure, objects::primitive_effect),
+    entry("primitiveEffect", E::Pure, objects::primitive_effect)
+        .speculative(speculative::primitive_effect),
     // Exceptions and unwinding
     entry("handlerMarker", E::Pure, not_implemented),
     entry("unwindMarker", E::Pure, not_implemented),
@@ -855,7 +917,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // System
     // A `var` binding's `VALUE` is a shared location, read through the mode (ADR-019 C.11).
     entry("globalAt", E::ManagedReadWrite, system::global_at::<Plain>)
-        .in_attempt(system::global_at::<InAttempt>),
+        .in_attempt(system::global_at::<InAttempt>)
+        .speculative(system::global_at::<Speculative>),
     entry(
         "globalAtPut",
         E::ReflectiveModification,
@@ -865,8 +928,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "globalIncludesKey",
         E::ManagedReadWrite,
         system::global_includes_key,
-    ),
-    entry("globalKeys", E::ManagedReadWrite, system::global_keys),
+    )
+    .speculative(system::global_includes_key),
+    entry("globalKeys", E::ManagedReadWrite, system::global_keys).speculative(system::global_keys),
     entry(
         "bindingsSeal",
         E::ReflectiveModification,
@@ -1274,11 +1338,26 @@ pub(crate) fn read_arguments(
     array: Oop,
     n: usize,
 ) -> Result<Vec<Oop>, AccessFault> {
+    // ADR-022 C.4 (slice WS-L1.1): a speculative attempt's shell reads through the guarded
+    // barrier — tag 1 and its own chunks —, never the attempt's TL2 view.
+    let shell = process.kind.is_shell();
     let Process {
         attempt, authority, ..
     } = process;
     (0..n)
         .map(|i| {
+            if shell {
+                return mt_authority::read_slot_resolving(
+                    &mut <crate::transactions::Speculative as crate::transactions::Mode>::access(
+                        attempt,
+                    ),
+                    &interp.authority,
+                    authority,
+                    heap,
+                    array,
+                    i,
+                );
+            }
             mt_authority::read_slot_resolving(
                 &mut <InAttempt as crate::transactions::Mode>::access(attempt),
                 &interp.authority,
@@ -1301,14 +1380,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_row_is_a_guard_inside_a_speculative_attempt_until_ws_l1_1() {
-        // ADR-022 C.4, N.1 (slice M8.0): no row has the third column yet, so `L0Class::of_entry`
-        // answers `Guard` for every one; by category the three of §30.1 are admitted and the
-        // eight others are guards, and `objectId` is denied whatever its column (§2.5).
+    fn a_row_is_admitted_inside_a_speculative_attempt_exactly_when_it_has_the_third_column() {
+        // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a
+        // `fun_speculative` and makes every other row a guard; only rows of the three categories
+        // of §30.1 and the block rows of `Unclassified` (blocks run in the attempt's own mode,
+        // B.2) have the column — 70 of the kernel table, as `corpus/PRIMITIVES.md` lists them —;
+        // by category the three are admitted and the eight others are guards, and `objectId` is
+        // denied whatever its column (§2.5).
+        let blocks = [
+            "blockValue",
+            "blockValueWithArguments",
+            "performWithArguments",
+        ];
+        let mut with_column = 0;
         for entry in PRIMITIVES {
-            assert!(entry.fun_speculative.is_none(), "{}", entry.name);
-            assert_eq!(L0Class::of_entry(entry), L0Class::Guard, "{}", entry.name);
+            let expected = if entry.fun_speculative.is_some() {
+                with_column += 1;
+                assert!(
+                    matches!(
+                        entry.effect,
+                        E::Pure | E::ImmutableRead | E::ManagedReadWrite
+                    ) || blocks.contains(&entry.name),
+                    "{}: {:?}",
+                    entry.name,
+                    entry.effect
+                );
+                L0Class::Admitted
+            } else {
+                L0Class::Guard
+            };
+            assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
+        assert_eq!(with_column, 70, "the third column of the kernel table");
+        let object_id = PRIMITIVES
+            .iter()
+            .find(|e| e.name == "objectId")
+            .expect("objectId");
+        assert!(object_id.fun_speculative.is_none(), "an explicit deny");
         let admitted = [E::Pure, E::ImmutableRead, E::ManagedReadWrite];
         for effect in [
             E::Pure,

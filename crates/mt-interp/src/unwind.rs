@@ -110,6 +110,23 @@ impl Interpreter {
         {
             return step;
         }
+        // ADR-022 C.8 (slice WS-L1.1): a cancellation accepted with live speculative attempts —
+        // at a safepoint, a park's `Resend` or `ReExecute` frame, a join — drops every one and
+        // rewinds the issuing frame to the earliest live send first, so that the unwind runs only
+        // the cleanups established before that send. Every other transfer is reached through a
+        // barrier, which resolved them (E.1 rows 9, 13). One load while no table lives.
+        if process
+            .level0
+            .as_ref()
+            .is_some_and(|table| table.live() != 0)
+            && !process.kind.is_shell()
+        {
+            debug_assert!(
+                matches!(pending, Pending::Terminate(Termination::Cancelled)),
+                "an unwind with live speculative attempts that no barrier resolved: {pending:?}"
+            );
+            self.level0_cancel(heap, process);
+        }
         let floor = match pending {
             Pending::Return { home, .. } => match process.live_index(home) {
                 Some(i) => i,
@@ -372,6 +389,11 @@ impl Interpreter {
             // re-executes, settles or abandons (`mt_interp::families`).
             NativeKind::ChildBoundary { phase } => {
                 self.step_child_boundary(heap, process, index, phase)
+            }
+            // ADR-022 C.4 (slice WS-L1.1): a speculative attempt's bottom frame — its method
+            // returned the result here, or a drop emptied the frames above (`mt_interp::level0`).
+            NativeKind::Level0Boundary { phase, .. } => {
+                self.step_level0_boundary(process, index, phase)
             }
         }
     }
@@ -755,6 +777,17 @@ impl Interpreter {
         fault: AccessFault,
         completion: FaultCompletion,
     ) -> Step {
+        // ADR-022 B.2, C.4 (slice WS-L1.1): inside a speculative attempt nothing is signalled — a
+        // guard ends it as `Guard`, every other fault, an exception the inline send would signal,
+        // as `Exception` (§25.4: no handler ever runs inside an attempt).
+        if process.kind.is_shell() {
+            let cause = if fault == AccessFault::Guard {
+                mt_process::DropCause::Guard
+            } else {
+                mt_process::DropCause::Exception
+            };
+            return self.level0_drop(heap, process, cause);
+        }
         let (position, message) = match fault {
             AccessFault::Ownership => (
                 well_known_classes::OWNERSHIP_ERROR,
@@ -821,12 +854,11 @@ impl Interpreter {
                     "a candidate's wait for its turn reached raise_fault (ADR-020 J.3: it waits, it is never signalled)",
                 ));
             }
-            // ADR-022 C.4 (slice M8.0): a speculative attempt's guard is never signalled either —
-            // the helper drops the attempt and the continuation re-executes the send inline (C.7),
-            // which WS-L1.1 builds in the `Speculative` mode; no mode answers it yet.
+            // ADR-022 C.4: a speculative attempt's guard is never signalled either — the shell's
+            // drop above ends the attempt; outside a shell a guard is a defect.
             AccessFault::Guard => {
                 return Step::Error(VmError::Layout(
-                    "a speculative attempt's guard reached raise_fault (ADR-022 C.4: the attempt is dropped, nothing is signalled)",
+                    "a speculative attempt's guard reached raise_fault outside a speculative attempt (ADR-022 C.4)",
                 ));
             }
         };
@@ -872,6 +904,11 @@ impl Interpreter {
         message: &str,
         completion: FaultCompletion,
     ) -> Step {
+        // ADR-022 B.2 (slice WS-L1.1): a signal inside a speculative attempt drops it before the
+        // exception exists; the inline send signals it at its position.
+        if process.kind.is_shell() {
+            return self.level0_drop(heap, process, mt_process::DropCause::Exception);
+        }
         let nil = self.nil;
         process.push_native_fresh(NativeKind::AfterFault(completion), Marker::None, nil);
         let exception = match self.new_exception(heap, process, class, message) {
@@ -897,6 +934,10 @@ impl Interpreter {
         exception: Oop,
         completion: FaultCompletion,
     ) -> Step {
+        if process.kind.is_shell() {
+            let _ = exception;
+            return self.level0_drop(heap, process, mt_process::DropCause::Exception);
+        }
         let nil = self.nil;
         process.push_native_fresh(NativeKind::AfterFault(completion), Marker::None, nil);
         process.stack.push(exception);

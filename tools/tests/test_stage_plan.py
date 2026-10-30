@@ -256,9 +256,11 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # ADR-022 K.2 (skeletons first, ADR-020 S's practice): every test of the package is written
         # with its assertions and skips at its start, on one line, naming the slices it waits for —
         # WS-L1.1 always — with the ADR's section, until the slice that merges the last of them
-        # removes the line.
+        # removes the line. Slice WS-L1.1 merged: the 32 tests that named it alone run, and a line
+        # left names a slice still to come (WS-L1.2, WS-D8.2).
         package = REPO / "corpus" / "Conformance-LevelZero"
         tests = 0
+        running = 0
         for path in sorted(package.glob("*Test.class.st")):
             text = path.read_text(encoding="utf-8")
             for method in re.split(r"\n\{ #category : #tests \}\n", text)[1:]:
@@ -268,10 +270,16 @@ class CommittedStage7PlanTests(unittest.TestCase):
                 statements = [line.strip() for line in code.splitlines()
                               if line.strip() and not line.strip().startswith(("<", "|"))]
                 self.assertTrue(statements, f"{path.name}: {header}")
+                if not statements[0].startswith("self skip:"):
+                    running += 1
+                    continue
                 self.assertRegex(statements[0],
                                  r"^self skip: 'needs WS-L1\.1(, WS-L1\.2)?(, WS-D8\.2)? \(ADR-022 L\)'\.$",
                                  f"{path.name}: {header}")
+                self.assertNotEqual(statements[0], "self skip: 'needs WS-L1.1 (ADR-022 L)'.",
+                                    f"{path.name}: {header} waits for merged slices alone")
         self.assertEqual(tests, 43)
+        self.assertEqual(running, 32)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the

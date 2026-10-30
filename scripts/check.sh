@@ -27,6 +27,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 step "manytalk lint corpus (capture plans and boundary captures)"
 ./target/debug/manytalk lint corpus
 
+step "Conformance-LevelZero under --level0, both executors (ADR-022 K.5; a fresh image)"
+./target/debug/manytalk build corpus -o target/check-level0/kernel.mtimage
+./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \
+    --filter Conformance-LevelZero
+./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
+    --filter Conformance-LevelZero
+
 step "conformance matrix check (with the staged-conformance statement's rows, ADR-021 A.2)"
 python3 tools/spec_matrix.py --check
 
