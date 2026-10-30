@@ -1373,11 +1373,37 @@ fn superclass_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<Oop, Str
     Err("superclass: not a class or the name of one".into())
 }
 
+/// The refusal of `#type : #weak` until slice WS-W2.1 gives the collector its weak policy
+/// (ADR-023 A.6; slice WS-W1.1): the text of `mt_syntax::tonel::unhandled_shape_message`, which
+/// this crate does not depend on; it names the key itself, so it takes no `type: ` prefix.
+const WEAK_SHAPE_REFUSED: &str = "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary";
+
+/// The refusal of `#type : #ephemeron` until slice WS-W2.2 gives the heap its ephemeron format
+/// (ADR-023 A.6), as [`WEAK_SHAPE_REFUSED`] is `#weak`'s.
+const EPHEMERON_SHAPE_REFUSED: &str = "#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary";
+
+/// The classes that take no subclass in M8, by their names, with their refusals (ADR-023 A.6;
+/// slice WS-W1.1): the twin of `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` and the texts of its
+/// `unsubclassable_message`, after `superclass: ` — the boot planner, the Tonel reader and the
+/// in-image `ClassDefinitionReader` refuse the same classes with the same texts.
+const UNSUBCLASSABLE_CLASSES: [(&str, &str); 2] = [
+    (
+        "WeakArray",
+        "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does",
+    ),
+    (
+        "Ephemeron",
+        "Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does",
+    ),
+];
+
 /// Parses and validates the shape of a `ClassDefinition` argument (ADR-021 C.3, the keys of the
 /// Tonel header): the problems the primitive decides before the host lowers anything — the
 /// kinds of every entry, `Object` as the superclass (§1, F.7), a privileged-domain superclass
-/// (§1.8), a bound name, an unknown key, a value given to a constant or `var` binding. The
-/// declarations' grammar and their rules are the host's (`mt_boot::runtime_declaration`).
+/// (§1.8), since slice WS-W1.1 a superclass that takes no subclass in M8 (`WeakArray`,
+/// `Ephemeron`) and the shapes `#weak` and `#ephemeron` with ADR-023 A.6's texts, a bound name,
+/// an unknown key, a value given to a constant or `var` binding. The declarations' grammar and
+/// their rules are the host's (`mt_boot::runtime_declaration`).
 fn parse_definition(
     interp: &Interpreter,
     heap: &Heap,
@@ -1430,6 +1456,11 @@ fn parse_definition(
                     Some("variable") => DefinedShape::Variable,
                     Some("variableByte" | "bytes") => DefinedShape::Bytes,
                     Some("variableWord" | "words") => DefinedShape::Words,
+                    // ADR-023 A.6 (slice WS-W1.1): the Tonel reader's texts, which name the key,
+                    // until the slices that admit the shapes (WS-W2.1 `#weak`, WS-W2.2
+                    // `#ephemeron`).
+                    Some("weak") => return Err(WEAK_SHAPE_REFUSED.into()),
+                    Some("ephemeron") => return Err(EPHEMERON_SHAPE_REFUSED.into()),
                     _ => {
                         return Err(
                             "type: one of #pointers, #variable, #variableByte or #variableWord"
@@ -1514,6 +1545,16 @@ fn parse_definition(
         return Err(
             "superclass: Object has exactly two direct subclasses, ValueObject and IdentityObject (§1; ADR-021 F.7): define the class under one of them".into(),
         );
+    }
+    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8. They are
+    // recognised by the name in the superclass's NAME slot — the kernel's class or a version of
+    // it, which keeps the name —, never by a well-known index, which would be a layout change.
+    if let Ok(superclass_name) = rt_slot(heap, spec.superclass, class_object::NAME)
+        && let Some((_, message)) = UNSUBCLASSABLE_CLASSES
+            .iter()
+            .find(|(name, _)| symbol_is(heap, superclass_name, name.as_bytes()))
+    {
+        return Err(format!("superclass: {message}"));
     }
     // §1.8: a privileged equality domain is never joined at run time.
     if rt_slot(heap, spec.superclass, class_object::DOMAIN).is_ok_and(|d| d != interp.nil) {

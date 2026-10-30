@@ -1917,6 +1917,16 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-W1.1 (2026-10-30) built weak references' corpus concept, W1: `WeakArray`,
+`WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary` in `Kernel-Collections`, their
+contract final in their class comments while every entry is still held strongly, identity only,
+values refused at the store (D47), the derived collections strong snapshots, open addressing with
+a sealed empty marker and tombstones; every reader — the Tonel reader, the boot planner,
+`ClassDefinitionReader` and the run-time definition — refuses `#weak` and `#ephemeron` until
+WS-W2.1 and WS-W2.2 and a subclass of `WeakArray` or `Ephemeron` in M8; 88 tests, simulated clears
+through every probe path among them, none asserting that an unheld entry survives; layout 9 kept
+(ADR-023 "Implementation notes of slice W1.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
