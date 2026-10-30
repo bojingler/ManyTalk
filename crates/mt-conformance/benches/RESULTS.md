@@ -5087,7 +5087,7 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Holds 1 to 3 of seven are written up; the
+M8.0's base, where nothing speculated. *In progress: Holds 1 to 4 of seven are written up; the
 go/no-go table follows the last hold.*
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
@@ -5135,6 +5135,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | 1 | 2026-10-30 19:03:38–19:43:50 (40.2 min) | 19:04:29, 2.6 % | `kernels --bodies 100` 19:04:32–19:23:50: 300 runs (35, 31), 1.1–21.3 %; `idle --idle-runs 7 --idle-rows plain,rejected,pure` 19:23:52–19:37:51: 126 runs (13, 9), 1.3–13.3 %; `thrash` 19:37:53–19:42:09: 60 runs (9, 8), 1.1–18.5 %; `attempt,handoff` 19:42:11–19:43:50: 30 runs (1, 1), 1.1–14.6 % | 5194744 |
 | 2 | 20:49:18–21:36:13 (46.9 min) | 20:49:20, 2.9 % | `kernels --bodies 100 --ways 8` 20:49:23–20:55:33: 100 runs (6, 5), 1.1–18.2 %; `attempt,handoff` on this tree, `nosupzo` and `fullfst` 20:55:38–21:00:11: 90 runs (7, 7), 1.1–15.3 %; `idle` on this tree and `fullfst`, all five rows 21:00:14–21:34:38: 300 runs (28, 24), 1.3–17.8 %; `collect` 21:34:47–21:36:13: 20 runs (1, 1), 1.9–6.6 % | b36407f |
 | 3 | 22:17:03–23:02:50 (45.8 min) | 22:33:56, 3.3 %, after 17 minutes of another slice's workspace test run, begun at 22:17:00 while the lock was free | `corpus` 22:33:58–23:02:50: the commands 40 runs (4, 4), 2.0–15.1 %; the workloads 20 runs (1, 1), 2.1–8.0 % | b36407f |
+| 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % | 435385f |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
@@ -5216,15 +5217,118 @@ above) and read 3.13× and 3.12× on 15 workers; Hold 2 measured them again.
 | 8 | ordinary | 1 250 | 15 workers | 955 | 194 | **4.92×** (4.23–5.09) | 10 000 | 10 000 | 5 | 4 976 | 0 |
 
 The flag-off loop's time falls in two groups by row — 955–964 ms (four rows here, nearly every row
-of Hold 1) or 1 039–1 061 ms —, every run of a row in its row's group (every run of the two
-15-worker rows quiet, 1.8–4.4 %): a layout's, not a moment's (E.2's trap: the doit's text and
+of Hold 1) or 1 039–1 061 ms —, the runs of a row in its row's group as a rule (every run of the
+two 15-worker rows quiet, 1.8–4.4 %): a layout's, not a moment's (E.2's trap: the doit's text and
 arguments place the process's stack; Hold 2's doit defines its class inside a block, Hold 1's did
 not). Against a flag-off loop of 955 ms the class receiver's 191 ms is 5.00×. Either way **the
 8-way kernel of 100 µs bodies runs about five times faster with the flag on 15 workers: G.5's rule
 (i) asks 3×** — the eighth send, inline in Hold 1, was 100 µs of every call's critical path. One
 worker overlaps nothing, so the reference executor's and one worker's 1.04–1.08× here and
-0.95–0.99× in Hold 1 are that layout's spread on a ratio of 1.0. Hold 4 measures the decisive rows
-over three environment sizes, the bench taking `--pads` for `kernels` since 435385f.
+0.95–0.99× in Hold 1 are that layout's spread on a ratio of 1.0.
+
+**The decisive rows over three environment sizes** (Hold 4, the bench of 435385f: `level0_costs
+--runs 5 --only kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560`), the speed-up
+at each size and their median:
+
+| n | receiver | 0 bytes: off / on, ms | 1 280 bytes | 2 560 bytes | speed-ups, size by size | **median of the sizes** (range) |
+|---:|---|---:|---:|---:|---|---:|
+| 4 | class | 1 057 / 304 | 1 052 / 305 | 1 046 / 307 | 3.48×, 3.45×, 3.41× | **3.45×** (3.41–3.48) |
+| 4 | ordinary | 965 / 306 | 967 / 308 | 966 / 307 | 3.15×, 3.14×, 3.15× | **3.15×** (3.14–3.15) |
+| 8 | class | 1 043 / 188 | 1 046 / 189 | 1 049 / 190 | 5.55×, 5.53×, 5.52× | **5.53×** (5.52–5.55) |
+| 8 | ordinary | 969 / 190 | 972 / 191 | 971 / 190 | 5.10×, 5.09×, 5.11× | **5.10×** (5.09–5.11) |
+
+**On 15 workers the 4-way kernel of 100 µs bodies runs 3.15× to 3.45× faster with the flag and
+the 8-way 5.10× to 5.53×, at every size of the environment: G.5's rule (i) asks 2× and 3×.** The
+flag-on time is one per kernel — 304–308 ms for the 4-way, 188–191 ms for the 8-way, whatever the
+receiver and the size —, and the receivers differ only by the flag-off loop's group, which here
+follows the doit's text (the class receivers' doit about 1 050 ms, the ordinary receivers' about
+967) and not the size; a run now and then lands in the other group (985, 965, **1 053**, 965,
+964 ms), which the median of five absorbs. The first two rows ran through about four minutes at
+24 % CPU (another agent's start-up, by its time) and agree with the quiet third (3.41× at 2 560
+bytes, every reading 3.3–4.7 %); 37 of the section's 120 runs were kept marked, their times within
+the quiet runs' range.
+
+**The 10 µs and 1 000 µs bodies** (Hold 4, the bench of 435385f: `level0_costs --runs 5 --only
+kernels --bodies 10,1000`, both receivers, every executor, 0 bytes):
+
+| body | n | receiver | executor | flag off, ms | flag on, ms | **speed-up** (paired runs) | attempts | accepted | helped | waited | suppressed |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10 µs | 2 | class | reference | 1 063 | 1 070 | 0.99× (0.98–1.00) | 351 | 351 | 205 | 0 | 4 092 |
+| 10 µs | 2 | class | 1 worker | 1 056 | 1 075 | 0.98× (0.90–1.05) | 88 | 88 | 65 | 0 | 4 092 |
+| 10 µs | 2 | class | 4 workers | 1 096 | 1 059 | 1.03× (0.98–1.07) | 136 | 136 | 111 | 26 | 4 130 |
+| 10 µs | 2 | class | 8 workers | 1 046 | 1 052 | 0.99× (0.98–1.00) | 142 | 142 | 96 | 48 | 4 104 |
+| 10 µs | 2 | class | 15 workers | 1 045 | 1 133 | 0.92× (0.92–1.01) | 780 | 780 | 562 | 235 | 11 814 |
+| 10 µs | 2 | ordinary | reference | 1 097 | 1 108 | 0.99× (0.98–1.00) | 351 | 351 | 205 | 0 | 4 092 |
+| 10 µs | 2 | ordinary | 1 worker | 1 082 | 1 086 | 1.00× (0.98–1.03) | 88 | 88 | 65 | 0 | 4 092 |
+| 10 µs | 2 | ordinary | 4 workers | 1 126 | 1 084 | 1.04× (0.97–1.08) | 118 | 118 | 93 | 25 | 4 103 |
+| 10 µs | 2 | ordinary | 8 workers | 1 044 | 1 064 | 0.98× (0.95–1.00) | 286 | 286 | 207 | 66 | 7 175 |
+| 10 µs | 2 | ordinary | 15 workers | 1 047 | 1 052 | 1.00× (0.96–1.00) | 785 | 785 | 517 | 267 | 12 385 |
+| 10 µs | 4 | class | reference | 1 045 | 1 061 | 0.98× (0.98–0.99) | 2 950 | 2 950 | 907 | 0 | 8 184 |
+| 10 µs | 4 | class | 1 worker | 1 046 | 1 054 | 0.99× (0.97–1.00) | 200 | 200 | 130 | 0 | 8 184 |
+| 10 µs | 4 | class | 4 workers | 1 043 | 1 036 | 1.01× (1.00–1.01) | 580 | 580 | 277 | 226 | 17 940 |
+| 10 µs | 4 | class | 8 workers | 1 033 | 1 037 | 1.00× (0.97–1.02) | 1 095 | 1 095 | 564 | 458 | 25 771 |
+| 10 µs | 4 | class | 15 workers | 1 043 | 1 044 | 1.00× (0.95–1.01) | 1 988 | 1 988 | 757 | 868 | 40 132 |
+| 10 µs | 4 | ordinary | reference | 1 055 | 1 061 | 0.99× (0.99–1.00) | 2 950 | 2 950 | 907 | 0 | 8 184 |
+| 10 µs | 4 | ordinary | 1 worker | 1 043 | 1 058 | 0.99× (0.98–1.00) | 200 | 200 | 130 | 0 | 8 184 |
+| 10 µs | 4 | ordinary | 4 workers | 1 045 | 1 049 | 1.00× (0.95–1.02) | 538 | 538 | 251 | 210 | 13 282 |
+| 10 µs | 4 | ordinary | 8 workers | 1 041 | 1 047 | 0.99× (0.98–1.00) | 1 127 | 1 127 | 505 | 489 | 26 639 |
+| 10 µs | 4 | ordinary | 15 workers | 1 041 | 1 045 | 1.00× (0.98–1.02) | 2 095 | 2 095 | 818 | 874 | 43 878 |
+| 10 µs | 8 | class | reference | 1 047 | 1 171 | 0.89× (0.89–0.90) | 68 162 | 68 162 | 5 438 | 0 | 6 158 |
+| 10 µs | 8 | class | 1 worker | 1 047 | 1 053 | 0.99× (0.98–1.00) | 516 | 516 | 221 | 0 | 16 368 |
+| 10 µs | 8 | class | 4 workers | 1 039 | 1 037 | 1.00× (0.99–1.01) | 1 697 | 1 697 | 449 | 880 | 30 762 |
+| 10 µs | 8 | class | 8 workers | 1 036 | 1 035 | 1.00× (0.99–1.05) | 2 669 | 2 669 | 762 | 1 219 | 53 226 |
+| 10 µs | 8 | class | 15 workers | 1 062 | 1 050 | 1.01× (0.77–1.02) | 5 157 | 5 157 | 1 223 | 2 561 | 64 906 |
+| 10 µs | 8 | ordinary | reference | 1 046 | 1 164 | 0.90× (0.88–0.90) | 68 162 | 68 162 | 5 438 | 0 | 6 158 |
+| 10 µs | 8 | ordinary | 1 worker | 1 037 | 1 056 | 0.98× (0.98–1.00) | 516 | 516 | 221 | 0 | 16 368 |
+| 10 µs | 8 | ordinary | 4 workers | 1 037 | 1 033 | 1.00× (0.99–1.01) | 1 806 | 1 806 | 405 | 1 028 | 31 777 |
+| 10 µs | 8 | ordinary | 8 workers | 1 040 | 1 040 | 1.00× (0.99–1.02) | 3 051 | 3 051 | 827 | 1 446 | 48 532 |
+| 10 µs | 8 | ordinary | 15 workers | 1 033 | 1 047 | 0.99× (0.98–1.04) | 4 925 | 4 925 | 1 252 | 2 409 | 75 717 |
+| 1 000 µs | 2 | class | reference | 1 058 | 1 059 | 1.00× (0.99–1.00) | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | class | 1 worker | 1 044 | 968 | 1.08× (1.06–1.10) | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | class | 4 workers | 965 | 497 | 1.94× (1.93–1.98) | 1 000 | 1 000 | 411 | 485 | 0 |
+| 1 000 µs | 2 | class | 8 workers | 957 | 503 | 1.90× (1.85–1.96) | 1 000 | 1 000 | 399 | 544 | 0 |
+| 1 000 µs | 2 | class | 15 workers | 958 | 506 | 1.89× (1.81–1.94) | 1 000 | 1 000 | 408 | 577 | 0 |
+| 1 000 µs | 2 | ordinary | reference | 969 | 976 | 0.99× (0.98–1.00) | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | ordinary | 1 worker | 962 | 971 | 0.99× (0.98–1.00) | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | ordinary | 4 workers | 963 | 492 | 1.96× (1.94–1.97) | 1 000 | 1 000 | 432 | 494 | 0 |
+| 1 000 µs | 2 | ordinary | 8 workers | 964 | 495 | 1.95× (1.93–1.97) | 1 000 | 1 000 | 449 | 522 | 0 |
+| 1 000 µs | 2 | ordinary | 15 workers | 968 | 521 | 1.86× (1.61–1.91) | 1 000 | 1 000 | 423 | 550 | 0 |
+| 1 000 µs | 4 | class | reference | 966 | 1 003 | 0.96× (0.96–0.97) | 347 | 347 | 84 | 0 | 653 |
+| 1 000 µs | 4 | class | 1 worker | 960 | 977 | 0.98× (0.98–0.99) | 248 | 248 | 162 | 0 | 752 |
+| 1 000 µs | 4 | class | 4 workers | 956 | 267 | 3.58× (3.55–3.64) | 1 000 | 1 000 | 168 | 473 | 0 |
+| 1 000 µs | 4 | class | 8 workers | 958 | 273 | 3.51× (3.49–3.54) | 1 000 | 1 000 | 55 | 566 | 0 |
+| 1 000 µs | 4 | class | 15 workers | 957 | 280 | 3.42× (3.05–3.53) | 1 000 | 1 000 | 52 | 580 | 0 |
+| 1 000 µs | 4 | ordinary | reference | 973 | 999 | 0.97× (0.97–0.99) | 347 | 347 | 84 | 0 | 653 |
+| 1 000 µs | 4 | ordinary | 1 worker | 969 | 996 | 0.97× (0.96–0.99) | 248 | 248 | 162 | 0 | 752 |
+| 1 000 µs | 4 | ordinary | 4 workers | 984 | 269 | 3.66× (3.51–3.82) | 1 000 | 1 000 | 176 | 461 | 0 |
+| 1 000 µs | 4 | ordinary | 8 workers | 969 | 273 | 3.55× (3.48–3.59) | 1 000 | 1 000 | 48 | 589 | 0 |
+| 1 000 µs | 4 | ordinary | 15 workers | 973 | 283 | 3.44× (3.39–3.53) | 1 000 | 1 000 | 31 | 593 | 0 |
+| 1 000 µs | 8 | class | reference | 980 | 1 021 | 0.96× (0.94–0.97) | 506 | 506 | 118 | 0 | 494 |
+| 1 000 µs | 8 | class | 1 worker | 981 | 1 010 | 0.97× (0.96–0.98) | 678 | 678 | 370 | 0 | 322 |
+| 1 000 µs | 8 | class | 4 workers | 974 | 293 | 3.32× (3.27–3.33) | 1 000 | 1 000 | 84 | 373 | 0 |
+| 1 000 µs | 8 | class | 8 workers | 965 | 147 | 6.56× (6.43–6.75) | 1 000 | 1 000 | 0 | 389 | 0 |
+| 1 000 µs | 8 | class | 15 workers | 966 | 150 | 6.44× (6.13–6.49) | 1 000 | 1 000 | 0 | 400 | 0 |
+| 1 000 µs | 8 | ordinary | reference | 967 | 1 016 | 0.95× (0.90–1.04) | 506 | 506 | 118 | 0 | 494 |
+| 1 000 µs | 8 | ordinary | 1 worker | 966 | 1 000 | 0.97× (0.93–0.97) | 678 | 678 | 370 | 0 | 322 |
+| 1 000 µs | 8 | ordinary | 4 workers | 966 | 291 | 3.32× (3.21–3.35) | 1 000 | 1 000 | 84 | 370 | 0 |
+| 1 000 µs | 8 | ordinary | 8 workers | 972 | 150 | 6.48× (6.40–6.71) | 1 000 | 1 000 | 0 | 390 | 0 |
+| 1 000 µs | 8 | ordinary | 15 workers | 967 | 151 | 6.40× (6.38–6.48) | 1 000 | 1 000 | 0 | 385 | 0 |
+
+**10 µs bodies gain nothing, as H.5 expects** — a 10 µs body cannot repay a 7–13 µs wake —: 0.98× to
+1.04× on the parallel executors (one row's 0.92× has paired runs up to 1.01×), the predictor's
+floor counting most of their attempts as zero overlap (30 µs from issue to completion, H.2), so
+that on 15 workers the 8-way kernel's 100 000 sends give 4 925–5 157 attempts and 64 906–75 717
+suppressed candidacies. **Under the reference executor the 8-way kernel of 10 µs bodies loses 10 to
+11 %** (0.89× and 0.90×, paired runs 0.88–0.90×): there its attempts are never suppressed — 68 162
+of 100 000 sends, about 1.8 µs each —, an attempt the seed runs as an entry before the owner looks
+being no zero overlap under the reference rule (ADR-022's notes of slice P2.2, WS-L's questions).
+**1 000 µs bodies come near the ideal**: the 2-way kernel 1.86–1.96×, the 4-way 3.42–3.66× and the
+8-way 6.40–6.56× on 8 and 15 workers (3.32× on 4 workers, which run four at a time); one worker
+and the reference executor 0.95–1.00×, but for one 1.08× of the flag-off loop's slower group. 226 of
+the section's 600 runs were kept marked, most just over the line (5.2–6.7 %, the desktop's own
+level); the 1 000 µs 4-way ordinary-receiver rows and the 8-way rows ran during readings of up to
+66 % (about 00:30–00:44, another process's load inside the lock), their speed-ups agreeing with
+their quiet neighbours' (the 8-way 6.40–6.56×).
 
 ### The idle cost (G.1 `idle`, G.5 rule ii)
 
