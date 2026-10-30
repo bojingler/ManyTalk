@@ -4223,14 +4223,14 @@ check's own shape.
 
 ## ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base (9e0b819)
 
-*In progress (slice WS-P2.1): the rows measured so far, kept here from the pass's first session
-(2026-10-29), each with its conditions; the pass continues and this section is completed by it.*
-
 ADR-022 G.1–G.4, J row 2 and L.4, slice WS-P2.1 (M8's measuring stream in round 1): every §34.4
 category of ADR-021 E.1 measured with the flag off on main 9e0b819, the merge of slice M8.0, as
 slice P1.3 ran them, so that every later slice of M8 is compared with a base that carries M8.0's
-dispatch and the barrier's `GUARDED` test; and the release gate's three checks measured warm beside
-the cold ones (J row 2).
+dispatch and the barrier's `GUARDED` test; the release gate's three checks measured warm beside
+the cold ones (J row 2); and the release tree of ManyTalk 0.1 (9b2c121, P1.4's section) beside
+M8.0 wherever a row compares in the same runs. From this section on `tools/baseline_check.py` reads
+the baseline here, the last section whose heading names the §34.4 baseline; restricted Level 0's
+rows are in the next section, whose heading does not.
 
 **Commit:** `9e0b819` (the merge of slice M8.0)
 
@@ -4239,173 +4239,77 @@ the cold ones (J row 2).
 P1.4's sections (12 performance and 4 efficiency cores, 128 GB; macOS 27.2, build 26B123), whose
 three checks bind (ADR-021 E.6; D39; ADR-022 J row 10).
 
-**The binaries of the first session** (each a release build of a `git archive` of its commit in a
-target directory of its own, over the image it built from its own corpus): M8.0 (`m80`, 9e0b819:
-`manytalk` SHA-256 `dadfd643…`, 5 654 320 bytes, its image `8e5dfab0…`; e773b04's, the slice's
-benches over 9e0b819's runtime, byte-identical), the release tree (`rel`, 9b2c121: `d859a574…`, 5
-618 640 bytes, P1.4's, its image `2368d4f9…`, P1.5's) and e4b4bfb (C.1's base); the benches
-e773b04's, run directly. Every number of this pass comes from these fixed trees: nothing the
-slice's branch merged from main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0, WS-B8.1, WS-L1.1
-and WS-A12.2, the ADRs' documents) is in any binary or image measured, and after the machine's
-restart of 2026-10-29 the same trees were built again, byte for byte.
+**The trees.** Every binary is a release build of a `git archive` of its commit in a target
+directory of its own (paths of equal length), over the image it built from its own corpus: M8.0
+(`m80`, 9e0b819: `manytalk` SHA-256 `dadfd643…`, 5 654 320 bytes, its image `8e5dfab0…`), the
+release tree (`rel`, 9b2c121: `d859a574…`, 5 618 640 bytes, P1.4's binary, its image `2368d4f9…`,
+P1.5's) and e4b4bfb (C.1's base); M8.0's measuring build (`--features barrier-stats`) and its
+fault-injection build beside them. The benches are e773b04's — this slice's benches over 9e0b819's
+crates, whose `manytalk` is 9e0b819's byte for byte —, run directly with `--manytalk` and `--image`;
+their in-process sections run 9e0b819's crates and boot its corpus; the release tree's own bench
+binaries run where an in-process row compares (`tm_costs`). Nothing the slice's branch merged from
+main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0, WS-B8.1, WS-L1.1 and WS-A12.2, the ADRs'
+documents) is in any binary or image measured; after the machine's restart of 2026-10-29 the same
+trees were built again, byte for byte.
 
-### Measured so far: the first session (2026-10-29, 17:10–18:35)
+**Method** (E.2, as P1.3 ran it). The measuring lock first — the slices measuring beside this one
+(A12.1, A12.2, B8.1, L1.1) took it between this slice's holds, and no heavy job ran while it was
+held —, then a quiet reading: total CPU (user + sys) of the second sample of `top -l 2 -n 0 -s 2`
+below 5 %, at most 25 minutes' wait and 60 minutes a hold, ten minutes between holds. Every command
+starts from a quiet reading of its own and is repeated, up to three times a hold, when one of its
+sections was marked — read at 5 % or more before or after it —; no table takes a row from a marked
+section. Medians of 5 (the scaling section's of 3, as the gate's rerun takes them); where two
+builds run they alternate run by run (round by round in `tx_costs`), and where a bench takes one
+build, its invocations alternate. The runner is the scratch `hold.py` of this slice (P1.3's
+`hold2.sh`'s rules), its log quoted below.
 
-Every row below comes from a section whose CPU readings before and after it were below 5 %.
+**The conditions** (E.6): Apple M4 Max, 16 cores (12 performance, 4 efficiency), 128 GB; macOS 27.2
+(build 26B123, Darwin 27.2.0); `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478
+2026-08-27)`; the release profile `Cargo.toml` writes (`opt-level = 3, lto = false, codegen-units =
+16, debug = false`). Measured on 2026-10-29 from 14:25 to 18:46 and, after the owner's account
+switch and the machine's restart, on 2026-10-30 from 03:57 to 06:19; the owner's monitors
+(`powermetrics`, iStat Menus, `macmon`) and Little Snitch ran throughout, and macOS's Biome daemons
+(`biomesyncd`, `BiomeAgent`, together about three-quarters of a core) came and went — most of the
+marks. Each hold's quiet reading and its commands; **bold** marks 5 % or more:
 
-**C.1's `Plain` loop, each binary over each image** (`P11_PAD=<size> tx_costs --runs 5 --only plain
---build m80=… --build m80-over-rel-image=<m80>,<rel image> --build rel=… --build
-rel-over-m80-image=<rel>,<m80 image> --base-manytalk <e4b4bfb's> --base-image <its image>`, the five
-alternating run by run), ms per million iterations:
+| hold | the lock | the first quiet reading | commands (each section's CPU before / after, %) | marked, so repeated |
+|---|---|---|---|---|
+| 1 (2026-10-29) | 14:25:11–14:50:12 | none within 25 minutes (the last **52.3**) | — | everything (Hold 2) |
+| 2 | 15:40:15–15:57:48 | 15:41:35, 4.9 % | the checks (the command's closing reading **12.2**); `family_costs --runs 3 --only scaling --warm` (**12.6** closing); then no quiet reading within 5 minutes (the last **56.7**) | both (Hold 3) |
+| 3 | 16:56:40–17:46:31 | 16:56:44, 4.7 % | the checks three times, every row but one marked at one reading or two (4.8 to 25; the quiet row, 17:01, 4.5 / 4.5); `level0_costs --only idle` marked at its opening reading (**6.1**), again 4.7 / 3.7; `Plain` at 0 bytes 3.4 / 4.8; at 1 280 bytes 5.3 / **13.2**, **5.6** / 4.9, 4.1 / **12.2**; at 2 560 twice marked, then 4.5 / 4.7; `scaling --warm` three times, each marked | the checks, `Plain` at 1 280 bytes and `scaling --warm` (Hold 5) |
+| 4 | 18:27:24–18:46:29 | 18:27, 4.4 % | `tx_costs --only rollback,detection,failures` with both builds, marked at one section, again 3.9 / 3.1, 3.6 / 3.6, 3.5 / 3.8; `retry` three times, each marked (closing **10.5**, **6.8**); `g5` 4.7 / 4.1; `tm_costs` three times, each marked at one section or more; the release tree's `tm_costs` once marked, then quiet; `commit_clock` three times, each marked; the hold stopped at 18:46 for the owner's account switch | `retry`, `tm_costs` (both trees: the machine's restart lost the scratch directory and the release tree's quiet output with it) and `commit_clock` (Hold 5) |
+| 5 (2026-10-30) | 03:57:03–04:20:14 | 03:57:40, 3.8 % | the checks, cold 4.1 / 4.9, 3.0 / 3.2, 4.5 / 4.1 and warm 3.4 / 3.5, 3.8 / 3.4, 3.6 / 3.0 (two rows at a second try: 5.0 / **5.6**, 3.4 / **5.9**); `Plain` at 1 280 bytes 3.1 / 3.2; `scaling --warm` 4.0 / 4.5; `retry` 4.2 / 4.7; `tm_costs` with every section quiet at its third run (3.8 / 3.9, 4.5 / 3.8, 4.4 / 4.3, 4.7 / 4.8, 3.7 / 3.9; the first two marked at `readers` **5.0** / 4.7 and at `transactional` 4.9 / **5.1** and `fixtures` **17.6** / **18.7**); the release tree's `tm_costs --only ordinary,transactional` 3.2 / 4.0, 4.5 / 4.0; `commit_clock` three times — the cells' ages in blocks 4.4 / 3.1, **7.1** / **8.0**, 4.6 / 3.3; the cells' per-attempt ids 4.6 / **5.3**, **9.7** / **19.2**, **5.1** / 3.6; the stripes 3.7 / **5.6**, **15.7** / **6.4**, 4.2 / 4.4 —; `family_costs`: `conflict` 4.7 / 3.3, `recovery` 4.4 / 4.5, `acceptor,witness,heap` 3.4 / 3.6, **7.6** / **16.3**, **14.9** / **12.9**, again 3.5 / 4.3, 3.6 / 3.1, 3.3 / 3.8 | `commit_clock`'s per-attempt section (Hold 6) |
+| 6 | 04:40:46–05:08:25 | 04:40:49, 4.3 % | `commit_clock --kinds cell --ids per-attempt` **5.5** / 3.1, **5.3** / 4.1, 3.6 / 4.0; `family_costs`: `layers` 4.1 / 4.9, `members` 3.9 / 4.1, `reads` **7.3** / **5.1**, again 3.9 / 3.5, `parks` 3.4 / 3.6; `sched_costs`: `futures-demo` **5.1** / 4.8, again 3.6 / 4.3, `futures-loops` 3.9 / 4.5, `contexts` 3.6 / 4.3, `publication` 3.2 / 3.7, `classSide` 3.6 / 4.9, `strings` with both builds 4.3 / **17.6** (macOS's Spotlight indexing), again 4.1 / 3.7, `subdivisions` with both builds 4.7 / 4.8 | — |
+| 7 | 05:18:25–06:05:07 | 05:18:29, just under 5 % (5.0 rounded) | the checks' cold doits at 1 280 and 2 560 bytes, both trees (rows 4.4 / 4.0, 3.7 / 3.5, 4.7 / 3.7, 4.9 / 4.5, 3.6 / 4.4, 4.8 / 3.6; four at a second or third try after 4.7 / **7.0**, 4.9 / **5.1**, 4.7 / **5.1**, 3.5 / **5.4**, 4.7 / **5.0**, 3.5 / **5.1**); `family_costs --only members` M8.0 4.0 / 4.8, the release tree 3.8 / 4.7, M8.0 3.6 / 4.6, the release tree **5.0** / 3.2, 4.7 / **7.2**, **8.9** / 4.8; `sched_costs --only futures-loops` M8.0 **8.3** / 4.4, again 4.1 / 4.9, the release tree 3.6 / 4.0, M8.0 **5.4** / 3.7, again 3.9 / 3.4, the release tree **11.7** / **5.1**, **5.2** / 4.9, **5.3** / **9.8**; `--only publication` M8.0 **5.3** / **5.3**, again 4.0 / 4.2, the release tree 3.3 / 3.3, M8.0 **6.3** / 4.9, again 4.1 / 3.4, the release tree 3.5 / 3.1; `gc_costs`: `heap` 4.6 / 3.2, `roots` 3.7 / 4.3, `rate` 4.0 / **5.5**, again 3.9 / 3.7, `serial` 3.6 / 3.8, `burst` **5.9** / 4.2, again 3.4 / 4.2, `soak` 4.3 / 3.9; `sched_costs --only horizon` 4.0 / 4.1; the soak's wall time, M8.0 from 4.1 (4.2 after), the release tree from 4.9 (4.7); `level0_costs --only attempt,handoff,thrash,collect` 3.8 / 4.9, 4.5 / 4.4, 4.6 / **5.3**, 4.3 / 3.5, again 3.9 / 4.2, 4.3 / 3.3, 4.2 / 3.8, 4.3 / 3.6; `--quick --only kernels,corpus` 4.4 / 3.6, 4.0 / **8.6**, again 4.1 / 4.9, 3.4 / 3.7; then E.4 (a)'s counts, 06:03–06:05, without quiet readings | the release tree's second `members` and `futures-loops` (Hold 8) |
+| 8 | 06:15:07–06:18:50 | 06:15:09, 4.6 % | `family_costs --only members` M8.0 4.2 / **5.3**, 4.1 / **5.9**, then 4.1 / 4.1, the release tree 3.8 / 3.6; `sched_costs --only futures-loops` M8.0 4.0 / **14.7**, **11.6** / 3.4, then 4.6 / 3.5, the release tree 4.6 / 4.0 | — |
 
-| build | 0 bytes (17:16, 3.4 / 4.8 %): runs, median | 1 280 bytes (hold AB, 2026-10-30 04:00, 3.1 / 3.2 %): runs, median | 2 560 bytes (17:27, 4.5 / 4.7 %): runs, median |
+### The categories at a glance
+
+One line per category of E.1 (§34.4's nine); the parts below have the tables, their conditions and
+the comparisons. P1.4's section re-checked the checks, the counts and the collector's rows on the
+release tree and carried the others over from P1.3's section (554287f, the release tree's binary
+byte for byte); its column gives them as it gives them.
+
+| §34.4 category | program | this pass: M8.0 (9e0b819) | P1.4's section (9b2c121; carried-over rows P1.3's) |
 |---|---|---|---|
-| M8.0 over its image | 3 004, 3 046, 3 040, 3 045, 3 017: 3 040 | 3 092, 3 065, 3 070, 3 058, 3 098: 3 070 | 3 055, 3 080, 3 047, 3 037, 3 056: 3 055 |
-| M8.0 over the release tree's image | 3 043, 3 034, 2 991, 3 031, 3 033: 3 033 | 3 068, 3 036, 3 084, 3 088, 3 051: 3 068 | 3 045, 3 048, 3 038, 3 068, 3 073: 3 048 |
-| the release tree over its image | 3 005, 3 045, 3 011, 3 021, 3 013: 3 013 | 3 024, 3 093, 3 036, 3 007, 3 024: 3 024 | 3 286, 3 069, 3 267, 3 013, 3 030: 3 069 |
-| the release tree over M8.0's image | 2 975, 2 969, 2 940, 2 969, 3 082: 2 969 | 3 055, 3 002, 3 051, 3 049, 3 027: 3 049 | 3 238, 3 371, 3 307, 3 032, 3 399: 3 307 |
-| e4b4bfb over its image | 3 427, 3 413, 3 417, 3 414, 3 392: 3 414 | 3 474, 3 464, 3 478, 3 471, 3 452: 3 471 | 3 484, 3 443, 3 435, 3 439, 3 428: 3 439 |
+| explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | a future 3.1 µs on one worker; 10 µs futures 2.08× on 15 workers; G.5's 10 µs bodies **9.99×** on 15, 0.46 µs an invocation on one (1 µs bodies); a request 3.1 µs, a scope of one fork 5.1 µs | 3.2 µs; 2.18×; 10.26×, 0.45 µs; 3.1, 5.1 µs |
+| context establishment | `sched_costs --only contexts` | `childCreate` 1.55 µs, a future 1.70; `futureUnder: #(a1)` 25 µs, of it the plan 19; a fork under a read-only borrow 44 µs, of it the plan 31.5 | 1.45, 1.65; 25, 20; 44, 32 µs |
+| ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | `Plain` 11.0 to 11.6 % below e4b4bfb over three environment sizes, the release tree's within 1.5 % beside it; an owned read 267 ns a loop iteration; collisions at most 0.000 81 % of the probes (the soak's), all misses at most 0.43 % | 12.8 % below e4b4bfb (2 978 against 3 414 ms); 274 ns; collisions at most 0.000 83 %, all misses at most 0.43 % |
+| transaction tracking | `tx_costs`, `tm_costs` | an empty transaction 0.85 µs; an owned write in an attempt +15.2 ns; a transactional read 13.2 ns a binding, 11.7 a stripe (an ordinary one 4.9 and 5.5) | 0.84 µs; +13.5 ns; 13.1, 11.4 (5.5, 5.5) |
+| speculative bookkeeping | `family_costs` | a layer 0.77 µs over the block; a member 0.89 µs (window 16, one worker); an establishment 10.6 ns and 6.3 per read-set entry; a relabel 31–43 ns | 0.76, 0.81 µs; 12.3 and 6.2 ns; 26–40 ns |
+| conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | a retry 0.12 µs + 2.3 ns per undo entry; 0.345 aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 86.4 µs (256 redo entries) | 0.12 µs + 2.3 ns; 0.359; 85.8 µs |
+| fallback progress | — | not applicable: a flag-off baseline, restricted Level 0 disabled without `--level0` (A.2); the flag's cost when nothing is taken is the next section's `idle` row | not applicable: Level 0 disabled (A.2) |
+| result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | a failure across a transaction's boundary 14.25 µs (the release tree's 14.10 beside it); a future's result 1.9 µs a round trip, its typed failure 6.9 µs more, a transfer claim 12.65 µs more | 14.1 µs; 1.8, 6.5, 12.2 µs |
+| garbage collection | `gc_costs` | 0.31–0.35 ms of pause per MB live (1 GB: 356 ms on one worker); 10 000 live obligations 0.2–2.5 ms; peak-following roots ≤ 1.5 µs (0.05 %); 10.9 % of the soak's tests; G.5's run collects once, its pause 4.65 % of the 10 µs operation on 15 workers; allocating callbacks 10.9 % of theirs | 0.31–0.34 ms of pause per MB live (1 GB: 352 ms on one worker); 10 000 live obligations 0.2–2.5 ms; peak-following roots ≤ 1.6 µs (0.05 %); 10.7 % of the soak's tests; G.5's run collects once, its pause 4.8 % of the 10 µs operation on 15 workers; allocating callbacks 10.7 % of theirs |
 
-At 1 280 bytes the first session's three runs were each marked at one reading (5.3 / 13.2, 5.6 /
-4.9, 4.1 / 12.2 %) and are left out; their medians agree with the quiet run of hold AB: M8.0
-3 052–3 066 ms, the release tree 3 022–3 052, the release tree over M8.0's image 3 006–3 031,
-e4b4bfb 3 442–3 454.
-
-**Rollback coverage, conflict detection and failure publication** (`tx_costs --runs 5 --only
-rollback,detection,failures --build m80=… --build rel=… --fi-manytalk <m80's fault-injection
-build> --fi-image <m80 image>`, the twins on both builds round by round; 18:31–18:34, `rollback` 3.9
-/ 3.1 %, `detection` 3.6 / 3.6 %, `failures` 3.5 / 3.8 %): the loops outside and inside an attempt in
-ms, and what the attempt adds per operation, less the empty transaction's share.
-
-| operation | M8.0: outside / inside, ms | added | the release tree: outside / inside, ms | added |
-|---|---:|---:|---:|---:|
-| an empty transaction (400 000; ns per attempt) | 51 / 391 | 850.0 | 53 / 394 | 852.5 |
-| an owned write, first in the attempt (3 000 × 1 000) | 926 / 974 | 15.15 | 936 / 995 | 18.81 |
-| an owned write, repeated | 929 / 951 | 6.48 | 926 / 957 | 9.48 |
-| an owned read | 801 / 845 | 13.82 | 809 / 863 | 17.15 |
-| a `SharedStorage` read (2 000 × 1 000) | 402 / 441 | 18.65 | 409 / 448 | 18.65 |
-| a `SharedStorage` write, its share of a commit of 1 000 | 624 / 661 | 17.65 | 633 / 673 | 19.15 |
-| a `var` class variable read | 592 / 621 | 13.65 | 596 / 629 | 15.65 |
-| a `var` class variable write | 638 / 652 | 6.15 | 639 / 663 | 11.15 |
-| a class-side `var` slot read | 607 / 634 | 12.65 | 606 / 639 | 15.65 |
-| a class-side `var` slot write | 742 / 758 | 7.15 | 742 / 765 | 10.65 |
-| `Error signal: 'boundary'` (20 000; µs: outside / inside, added) | 1.60 / 16.70 | 14.25 | 1.55 / 16.50 | 14.10 |
-| `ConformancePayloadFailure`, 0 / 64 / 1 024 elements, µs added | | 14.75 / 16.85 / 29.05 | | 14.70 / 16.75 / 29.05 |
-
-The reserved failure (L.7), M8.0's fault-injection build: 15.20 µs against 17.15 µs for the same
-abort under a governor that never fires, −1.95 µs.
-
-**G.5's bodies on both builds** (`tx_costs --runs 5 --only g5 --build m80=… --build rel=…`, 18:35,
-4.7 / 4.1 %; 10 µs bodies, K = 100 000, medians of 5): on one worker M8.0's inline loop 955 ms and
-its operation 993 (0.38 µs an invocation), the release tree's 967 and 1 027 (0.60); on 15 workers
-M8.0 945 / 95 ms, **9.95×**, the release tree 975 / 95 ms, **10.26×** — the same operation, M8.0's
-inline loop 3 % faster.
-
-**The checks** (the scaling section's doits through `manytalk run --workers 15`, M8.0 and the
-release tree alternating run by run, one warm-up each, medians of 5): one row of the first session
-was quiet (17:01, 4.5 / 4.5 %), G.5's 10 µs bodies outside a transaction, **M8.0 10.01×** (951 / 95
-ms), the release tree 10.14× (984 / 97 ms); every other row and every `family_costs --only scaling
---warm` run of that session was marked at one reading or two (4.8 to 25 %), to be repeated. The
-marked runs agree with one another: 10 µs bodies outside a transaction 9.88–10.02× on M8.0 (the
-release tree 10.06–10.20×), 100 µs bodies inside one transaction 7.93–8.53× (8.58–8.72×), 10 µs
-bodies inside one transaction 5.19–5.58× (5.18–5.78×); warm, operations 2 and 3 of three in one
-process, 9.59–10.38×, 8.00–8.41× and 5.31–5.54× on M8.0.
-
-**The checks, cold and warm, quiet** (the second session, hold AB, 2026-10-30 03:57–04:00; the same
-doits through `manytalk run --workers 15`, M8.0 and the release tree alternating run by run, one
-warm-up each, medians of 5; each row bracketed by readings and repeated from a quiet reading when
-one was 5 % or more — two rows needed a second try): the cold rows the scaling section's doit, the
-warm rows `family_costs`' `g5_warm` (the inline loop, then three operations at the doit's top
-level; the speed-up over the median of operations 2 and 3 of every run, the first operation's
-beside it).
-
-| check | M8.0: cold | the release tree: cold | M8.0: warm (the first operation) | the release tree: warm (the first operation) | readings, % (cold; warm) |
-|---|---:|---:|---:|---:|---|
-| G.5's 10 µs bodies outside a transaction | **9.97×** (967 / 97 ms) | 10.22× (991 / 97) | **10.76×** (9.92×) | 10.76× (10.00×) | 4.1 / 4.9; 3.4 / 3.5 |
-| Q.2's 100 µs bodies inside one transaction, window 16 | **8.66×** (953 / 110) | 8.71× (975 / 112) | **8.53×** (8.53×) | 8.68× (8.45×) | 3.0 / 3.2; 3.8 / 3.4 |
-| G.5's 10 µs bodies inside one transaction, window 16 | **5.76×** (967 / 168) | 5.90× (992 / 168) | **5.75×** (5.72×) | 6.09× (5.88×) | 4.5 / 4.1; 3.6 / 3.0 |
-
-**`family_costs --runs 3 --only scaling --warm` on M8.0** (hold AB, 04:02–04:07, 4.0 / 4.5 %;
-9e0b819's `manytalk` over its image, e773b04's bench): the scaling section's table, medians of 3,
-and the warm table beside it. The scaling table's rows on 15 workers: 1 µs bodies 4.63× outside a
-transaction (M4), 0.53× inside under window 0 and 0.84× under window 16; 10 µs bodies 9.99×,
-0.84×, 5.31×; 100 µs bodies 12.18×, 0.86×, 8.41×; an invocation on one worker over 1 µs bodies
-0.46 µs outside a transaction, 1.07 inside under window 0, 1.09 under window 16 (over 10 µs bodies
-0.62, 1.34, 1.61; over 100 µs bodies the difference of two one-second loops, −0.80, 5.30, 7.90).
-
-| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the scaling table's row |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| G.5's 10 µs bodies outside a transaction | 8 | 957 | 145 | 142 | 6.60× | 6.74× | 6.39× |
-| Q.2's 100 µs bodies inside one transaction | 8 | 949 | 142 | 142 | 6.68× | 6.68× | 6.66× |
-| G.5's 10 µs bodies inside one transaction | 8 | 952 | 221 | 214.5 | 4.31× | 4.44× | 4.23× |
-| G.5's 10 µs bodies outside a transaction | 15 | 976 | 96 | 91 | 10.17× | **10.73×** | 9.99× |
-| Q.2's 100 µs bodies inside one transaction | 15 | 951 | 111 | 111 | 8.57× | **8.57×** | 8.41× |
-| G.5's 10 µs bodies inside one transaction | 15 | 971 | 174 | 168.5 | 5.58× | **5.76×** | 5.31× |
-
-**An internal retry** (`tx_costs --only retry`, in-process over 9e0b819's runtime, e773b04's bench;
-hold AB, 04:07, 4.2 / 4.7 %), µs: rollback 0.12 with 1 undo entry, 0.38 with 101, 2.42 with 1 001,
-22.92 with 10 001, 0.12 whatever was allocated (8 KiB to 1 MiB), 0.25 with 1 000 cells read and
-written; re-entry 0.79–0.92, 64 backoff yields. The first session's three marked runs read the
-same.
-
-**`tm_costs`, in-process over M8.0's crates** (e773b04's bench; hold AB, 04:09, every section
-quiet: `ordinary` 3.8 / 3.9, `transactional` 4.5 / 3.8, `readers` 4.4 / 4.3, `false-sharing` 4.7 /
-4.8, `fixtures` 3.7 / 3.9 %; its two earlier runs, each marked at one section, left out), the
-release tree's bench beside it with `--only ordinary,transactional` (04:11, 3.2 / 4.0 and 4.5 / 4.0
-%), ns, the release tree's in parentheses: an ordinary read / write of a `var` binding 4.91 / 7.38
-(4.95 / 6.76), of a `SharedStorage` cell 15.92 / 19.30 (15.90 / 19.71), of a region-0 slot 5.52 /
-7.75 (5.66 / 7.36); an attempt's begin and read-only commit 4.25 / 4.31 / 4.36 for a cell / binding
-/ stripe (4.18 / 4.28 / 4.27); a read with its read-set entry, 8 an attempt, 21.14 / 13.44 / 12.38
-(23.03 / 13.43 / 12.08); a redo write 11.55 / 6.41 / 7.28 (12.10 / 6.15 / 7.43); a commit of one
-written location 16.10 / 12.74 / 13.08 (16.70 / 12.80 / 13.06), each further one 14.11 / 10.32 /
-9.61 (13.77 / 10.47 / 9.06). Readers at 1 / 4 / 16 threads: `var` bindings 5.65 / 6.84 / 24.09 ns,
-`SharedStorage` cells 16.60 / 16.79 / 30.94, stripes 6.18 / 6.33 / 12.24. Writers: 15 of
-consecutive `var` bindings 105.7 ns a write (each on lines of its own 9.2), of one class's
-neighbouring class-side slots 1 549.8 (of separate objects 10.1); the image's fixtures at 3 writers
-46.6 (bindings) and 108.7 (class-side slots).
-
-**`commit_clock`** (the TM alone, M8.0's crates, e773b04's bench; hold AB, 04:11–04:17, three
-runs): ages in blocks over cells quiet in the first and the third run (4.4 / 3.1, 4.6 / 3.3 %), over
-region-0 slots in the third (4.2 / 4.4 %); one shared id per attempt marked in every run (5.3 %
-closing; 9.7 / 19.2; 5.1 % opening), left for the next hold. Cells, the third run (the first's in
-parentheses): disjoint at 15 workers 13.23 (13.32) M commits/s with the tick, 29.85 (31.86) without,
-×2.26 (×2.39; the rule asks at least 2.00); the 1 024-location mix at 15 workers 0.345 (0.356)
-aborts and extensions per commit with the tick, 0.523 (0.534) without, +51 % (+50 %; the rule
-allows 20 %): **D.8's rule keeps the tick**; one worker 2.96 / 2.97 M/s; the best rate with the tick
-14.95 (15.32) M/s. Region-0 slots: disjoint at 15 workers 12.96 / 33.52 M/s, on one 4.86 / 4.82;
-the 1 024-location mix at 15 workers 0.316 / 0.492. The wasted work per commit on 1 024 cells at 15
-workers 1.65 reads and 0.78 writes with the tick, on 64 cells 24.5 and 9.7.
-
-**`family_costs --runs 5`** (M8.0's `manytalk` over its image, e773b04's bench; hold AB): `--only
-conflict` (04:16, 4.7 / 3.3 %): 50 000 bodies of 10 µs each incrementing one counter, the inline
-loop 473–484 ms; window 0 at 0.83, 0.82, 0.83, 0.82 and 0.84× on 1, 2, 4, 8 and 15 workers, window
-16 at 0.82, 0.66, 0.56, 0.50 and 0.48×; an invocation on one worker 1.92 µs (window 0), 2.12 (window
-16). `--only recovery` (04:17, 4.4 / 4.5 %): members of 0 and 16 redo entries never re-execute; 256
-redo entries under window 16 re-execute 19 999 of 20 000 members, **86.36 µs a re-execution** beyond
-window 0; a doom costs −5 to 19 ms beyond the work it discards. `--only acceptor,witness,heap`
-(04:19, the second run: 3.5 / 4.3, 3.6 / 3.1, 3.3 / 3.8 %; the first marked at two sections, 7.4 %
-closing), ns: an establishment 10.6 empty, 20.1 / 181.0 / 1 626.2 with 1 / 16 / 256 reads, 67.6 /
-888.6 with 16 / 256 redo entries, 24.6 / 631.1 with 16 / 256 undo entries, 29.1 / 266.3 with 16 /
-256 verdict entries; a candidate's 16 / 256 reads with their datums 347.5 / 3 036.5; R_est's
-deduplication 163.4 / 116.0 / 111.6 at 1 / 16 / 2 000 members an input; the fold of 16 / 256 / 4 096
-members 2.00 / 24.54 / 251.00 µs; a family extension 9.2 / 222.7 / 201.6 / 3 195.1 / 25 985.4 over
-0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads; the witness's verdict entry recorded /
-dropped 5.38 / 4.21, a datum 3.37 / 2.24, D.2's item 3 / item 2 0.57 / 2.75 an entry; a relabel
-after 1 000 / 10 000 / 100 000 members 42.8 / 39.8 / 30.7 in order, 41.4 / 37.4 / 37.5 interleaved;
-a discard 24.4; a member's first chunk 26 of 32 words used.
-
-### Drafts of the pass's parts (work in progress, slice WS-P2.1)
-
-*Drafts kept from the scratch directory; the pass's final section replaces them.*
-
-#### The checks, cold and warm: the two ratified numbers and D38's check (E.3; J.1 step 5; J row 2)
+### The checks, cold and warm: the two ratified numbers and D38's check (E.3; J.1 step 5; J row 2)
 
 ADR-018 G.5's program — K bodies of L iterations, `parallelCollect:` callbacks, the inline loop and
 the operation timed in one process — on 15 workers, the window 16 the default inside a transaction,
 as P1.3's and P1.4's sections measured it, and **warm** beside it (ADR-022 J row 2): the cold doit's
-inline loop and then three operations at the doit's top level, the first discarded and the median
-of the other two — reported, never checked: the criterion stays the cold number's (D40, question
-4). Two programs: `family_costs --runs 3 --only scaling --warm` on M8.0 (Hold 5, 04:02, 4.0 % before,
+inline loop and then three operations at the doit's top level, the first discarded and the median of
+the other two — reported, never checked: the criterion stays the cold number's (D40, question 4).
+Two programs: `family_costs --runs 3 --only scaling --warm` on M8.0 (Hold 5, 04:02, 4.0 % before,
 4.5 % after; its runs in Holds 2 and 3, each marked at one reading or more, left out), whose scaling
 table gives the cold rows and whose table "The checks warm" the warm ones (medians of 3 runs, the
 three doits alternating; operations 2 and 3 of every run pooled); and the same doits through
@@ -4425,15 +4329,33 @@ number `tools/baseline_check.py` prints beside each check.
 **All three checks hold on M8.0**: 9.99× against 8×, 8.41× against 7× and D38's row 5.76× against
 5×, the release tree beside it in the same runs at 10.22×, 8.71× and 5.90×. **Warm, they read
 10.73×, 8.57× and 5.76×** in the bench (10.76×, 8.53× and 5.75× in the medians of 5): a warm
-operation of 10 µs bodies outside a transaction runs 7 to 8 % faster than the first operation of
-its process, as A11.6 found; inside a transaction the warm operations read within 3 % of the first
+operation of 10 µs bodies outside a transaction runs 7 to 8 % faster than the first operation of its
+process, as A11.6 found; inside a transaction the warm operations read within 3 % of the first
 (5.58× → 5.76×, 8.57× → 8.57×). M8.0 reads every check 1 to 2.5 % below the release tree in the
-alternating runs, and not by its operations, which take the release tree's milliseconds (97 and
-97, 110 and 112, 168 and 168 ms): **its inline loops run 2.3 to 2.5 % faster** (967 against 991
-ms, 953 / 975, 967 / 992), so the same operation is a smaller multiple of them — `scaling`'s 100 µs
-row reads 8.41× against P1.4's 8.81× the same way, its operation 112 ms against 111, its inline
-loop 942 against 978. Over two more sizes of the environment (E.2's trap): CHECKS-OVER-SIZES. An
-invocation on one worker costs 0.46 µs over 1 µs bodies (P1.4 0.45, P1.3 0.41).
+alternating runs, and not by its operations, which take the release tree's milliseconds (97 and 97,
+110 and 112, 168 and 168 ms): **its inline loops run 2.3 to 2.5 % faster** (967 against 991 ms, 953
+/ 975, 967 / 992), so the same operation is a smaller multiple of them — `scaling`'s 100 µs row
+reads 8.41× against P1.4's 8.81× the same way, its operation 112 ms against 111, its inline loop 942
+against 978. **Over two more sizes of the environment** (E.2's trap; Hold 7, 05:18–05:22, the cold
+doits, `MT_PAD` of 1 280 and 2 560 bytes, the builds alternating run by run, medians of 5, every row
+from a quiet reading of its own — 4.4 / 4.0, 3.7 / 3.5, 4.7 / 3.7, 4.9 / 4.5, 3.6 / 4.4, 4.8 / 3.6 %
+—, four of the six at a second or third try):
+
+| check | 1 280 bytes: M8.0 (inline / operation, ms) | the release tree | 2 560 bytes: M8.0 | the release tree |
+|---|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | 10.09× (959 / 95) | 10.31× (1 000 / 97) | 9.83× (963 / 98) | 10.11× (991 / 98) |
+| Q.2's 100 µs bodies inside one transaction | 8.58× (944 / 110) | 8.65× (977 / 113) | 8.48× (941 / 111) | 8.62× (974 / 113) |
+| G.5's 10 µs bodies inside one transaction | 5.52× (933 / 169) | 6.07× (1 007 / 166) | 5.57× (952 / 171) | 5.90× (997 / 169) |
+
+Every check holds at every size, and at every size M8.0's inline loops run 2.8 to 7.3 % faster than
+the release tree's while its operations take the release tree's milliseconds within 3: the move is
+the binary's, not a stack offset. M8.0's `run_for` keeps its `Plain` arm and adds the two skeleton
+modes out of line (the binary 35 680 bytes larger), and in its layout G.5's arithmetic loop runs
+faster while C.1's dispatch-bound loop runs as before ("Ownership checks"); not located further.
+D38's row, whose inline loop moved most (933 against 1 007 ms at 1 280 bytes), reads 0.14 to 0.55
+below the release tree's over the three sizes for that reason alone, and 0.52 to 0.76 above its
+check. An invocation on one worker costs 0.46 µs over 1 µs
+bodies (P1.4 0.45, P1.3 0.41).
 
 **The bench's warm table at 8 and 15 workers** (the same run; ms, medians of 3; the scaling
 table's cold row beside it):
@@ -4453,7 +4375,7 @@ for 100 µs bodies inside one (8.58–8.72×), 5.19–5.58× for 10 µs bodies i
 9.59–10.38×, 8.00–8.41× and 5.31–5.54× on M8.0. One row of Hold 3 was quiet (17:01, 4.5 / 4.5 %):
 10 µs bodies outside a transaction, M8.0 10.01× (951 / 95 ms), the release tree 10.14× (984 / 97).
 
-#### Explicit scheduling overhead (ADR-011's futures demo, G.5: `sched_costs`, `family_costs`)
+### Explicit scheduling overhead (ADR-011's futures demo, G.5: `sched_costs`, `family_costs`)
 
 **ADR-011's futures demo** (`sched_costs --runs 5 --only futures-demo` on M8.0, Hold 6, 04:50, its
 second run, 3.6 % before, 4.3 % after; the first marked at its closing reading): K independent
@@ -4481,11 +4403,11 @@ alternating run by run; P1.3's in parentheses.
 
 A future's explicit scheduling overhead — creation, settlement, one `value` — is **3.1 µs** on one
 worker and 3.8 µs on the reference executor (P1.3 3.2 and 3.6), and 10 µs futures from one producer
-peak at 2.5× on 4 workers, as before. The 100 µs rows' overhead, 6.1–6.5 µs a future against 3.1–3.5,
-is 30 ms over loops of one second (10 000 futures), within their noise. On 15 workers the 100 µs and
-1 ms rows read 4 to 5 % under P1.3's speed-ups where their inline loops run 3 and 6 % faster (940
-against 970 ms, 922 against 981), the operations taking P1.3's milliseconds (91 and 90, 80 and 81);
-on 4 and 8 workers they read within 6 % either way.
+peak at 2.5× on 4 workers, as before. The 100 µs rows' overhead, 6.1–6.5 µs a future against
+3.1–3.5, is 30 ms over loops of one second (10 000 futures), within their noise. On 15 workers the
+100 µs and 1 ms rows read 4 to 5 % under P1.3's speed-ups where their inline loops run 3 and 6 %
+faster (940 against 970 ms, 922 against 981), the operations taking P1.3's milliseconds (91 and 90,
+80 and 81); on 4 and 8 workers they read within 6 % either way.
 
 **ADR-018 G.5's program outside a transaction**, M4's rows of `family_costs --runs 3 --only scaling
 --warm` (Hold 5, 04:02, 4.0 / 4.5 %; medians of 3, the three operations alternating), P1.4's
@@ -4520,11 +4442,17 @@ the rows alternating; 50 000 iterations (20 000 forks of one scope); P1.3's in p
 | a fork of one scope of 20 000, one `join` (per fork) | 2.85 (2.90) | 2.75 (2.80) | 3.60 (3.45) |
 
 On the reference executor and one worker every round trip costs P1.3's within 0.06 µs (3 %); on 15
-workers,
-where the creator waits for a child another worker runs, a task, a future and a scope's forks 4 to 7
-% more. ROUND-TRIPS-SENTENCE
+workers, where the creator waits for a child another worker runs, a task, a future and a scope's
+forks 4 to 7 % more — across sessions. **Beside the release tree** (Holds 7 and 8, 05:25–05:28 and
+06:16–06:18, the same bench with each binary and image, alternating invocation by invocation: M8.0
+three times, 4.1 / 4.9, 3.9 / 3.4 and 4.6 / 3.5 %, each at a second or third try, the release tree
+twice, 3.6 / 4.0 and 4.6 / 4.0 %, the second at the next hold after three marked runs), every round
+trip reads the release tree's within 0.26 µs, the 15-worker ones too: a task 4.94 to 5.12 µs against
+5.06 and 5.08, a future 5.30 to 5.36 against 5.30 and 5.38, a scope's fork 3.45 to 3.50 against 3.48
+and 3.50, a request 5.62 to 5.74 against 5.74 and 5.88. The 15-worker hand-offs moved with the
+session, not with M8.0.
 
-#### Context establishment (`sched_costs --only contexts`)
+### Context establishment (`sched_costs --only contexts`)
 
 `sched_costs --runs 5 --only contexts` on M8.0 (Hold 6, 04:53, 3.6 / 4.3 %): the creator's loop of
 20 000 establishments (10 000 forks) timed while the children run on the three other workers of
@@ -4548,18 +4476,18 @@ four, every child awaited afterwards; medians of 5, the rows alternating; P1.3's
 | a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | 31.50 (31.60) |
 
 Unchanged: every row P1.3's within 0.1 µs (two milliseconds over a loop of 20 000) or 4 %,
-`childCreate` 1.55
-µs of a future's 1.70; **the plan is still the establishment** — an empty plan 12 µs more than
-`future`, the first snapshot entry 11 µs more, a read-only borrow 41 µs a fork. Building a literal
-plan once is slice WS-B8.1's (ADR-022 J row 3), merged after 9e0b819 and not in these binaries.
+`childCreate` 1.55 µs of a future's 1.70; **the plan is still the establishment** — an empty plan
+12 µs more than `future`, the first snapshot entry 11 µs more, a read-only borrow 41 µs a fork.
+Building a literal plan once is slice WS-B8.1's (ADR-022 J row 3), merged after 9e0b819 and not in
+these binaries.
 
-#### Ownership checks (C.1: `tx_costs`' `Plain` loop and the owned loops; the barrier's misses)
+### Ownership checks (C.1: `tx_costs`' `Plain` loop and the owned loops; the barrier's misses)
 
 **C.1's `Plain` loop over three sizes of the environment** (E.2's trap: M8.0 changes the dispatch
 around the loop — `run_for`'s arms and the barrier's `GUARDED` test —, so a move is believed only
 over several sizes; `P11_PAD=<size> tx_costs --runs 5 --only plain` with four builds — each binary
-over its own image and over the other's — and e4b4bfb, ADR-019's base, alternating run by run):
-ms per million iterations, the median of 5 and its runs' range.
+over its own image and over the other's — and e4b4bfb, ADR-019's base, alternating run by run): ms
+per million iterations, the median of 5 and its runs' range.
 
 | build | 0 bytes (Hold 3, 17:16, 3.4 / 4.8 %) | 1 280 bytes (Hold 5, 04:00, 3.1 / 3.2 %) | 2 560 bytes (Hold 3, 17:27, 4.5 / 4.7 %) | against e4b4bfb, by size |
 |---|---:|---:|---:|---:|
@@ -4571,26 +4499,52 @@ ms per million iterations, the median of 5 and its runs' range.
 
 **M8.0 runs the dispatch-bound loop where the release tree runs it**: 0.9 % above it at 0 bytes,
 1.5 % at 1 280, 0.5 % below at 2 560 — within the runs' own spread —, and 11.0 to 11.6 % below
-e4b4bfb at every size (P1.3's candidate, the release tree's binary byte for byte, 12.8 % below it
-in its session, 2 978 against 3 414 ms; the same binary reads 3 013 here). The image plays no part:
-each binary over the other's image reads within 1.5 % of itself at 0 and 1 280 bytes. At 2 560
-bytes the release tree's binary splits its runs between about 3 030 and 3 300 ms, over either image
-(two of five runs over its own, four over M8.0's), where M8.0's binary reads 3 037–3 080 over both:
-a placement of the release tree's binary at that size — the kind E.2 names — that M8.0's does not
-have. At 1 280 bytes the first session's three runs were each marked at one reading (5.3 / 13.2,
-5.6 / 4.9, 4.1 / 12.2 %) and are left out; their medians agree with Hold 5's (M8.0 3 052–3 066 ms,
-the release tree 3 022–3 052, the release tree over M8.0's image 3 006–3 031, e4b4bfb 3 442–3 454).
+e4b4bfb at every size (P1.3's candidate, the release tree's binary byte for byte, 12.8 % below it in
+its session, 2 978 against 3 414 ms; the same binary reads 3 013 here). The image plays no part:
+each binary over the other's image reads within 1.5 % of itself at 0 and 1 280 bytes. At 2 560 bytes
+the release tree's binary splits its runs between about 3 030 and 3 300 ms, over either image (two
+of five runs over its own, four over M8.0's), where M8.0's binary reads 3 037–3 080 over both: a
+placement of the release tree's binary at that size — the kind E.2 names — that M8.0's does not
+have. At 1 280 bytes the first session's three runs were each marked at one reading (5.3 / 13.2, 5.6
+/ 4.9, 4.1 / 12.2 %) and are left out; their medians agree with Hold 5's (M8.0 3 052–3 066 ms, the
+release tree 3 022–3 052, the release tree over M8.0's image 3 006–3 031, e4b4bfb 3 442–3 454).
 
-**The owned loops** (`tx_costs`' `rollback`, outside an attempt: "Transaction tracking" below),
-ns a loop iteration, the release tree's in the same runs in parentheses: `a at: i` 267 (270; P1.3
-274), `a at: i put: k` first in an attempt's loop 309 (312; P1.3 313.7) and repeated 310 (309; P1.3
-308.7). The barrier's per-access cost on owned storage, `tm_costs`' heap accessors (in-process): 2.36
-/ 2.46 ns relaxed and 2.43 / 2.51 SeqCst for a read / write (the release tree's bench beside it 2.36 /
-2.45 and 2.43 / 2.60), the loop alone 2.19.
+**The owned loops** (`tx_costs`' `rollback`, outside an attempt: "Transaction tracking" below), ns a
+loop iteration, the release tree's in the same runs in parentheses: `a at: i` 267 (270; P1.3 274),
+`a at: i put: k` first in an attempt's loop 309 (312; P1.3 313.7) and repeated 310 (309; P1.3
+308.7). The barrier's per-access cost on owned storage, `tm_costs`' heap accessors (in-process):
+2.36 / 2.46 ns relaxed and 2.43 / 2.51 SeqCst for a read / write (the release tree's bench beside it
+2.36 / 2.45 and 2.43 / 2.60), the loop alone 2.19.
 
-COUNTS-PARAGRAPH
+**The miss rate of the barrier's caches** (E.4 a): M8.0's measuring build (`cargo build --release
+--features barrier-stats -p manytalk` over 9e0b819's tree, in a target directory of its own), its
+report (`MANYTALK_BARRIER_STATS`) over the workloads P1.3 counted — the suite under each executor,
+G.5's program (10 µs bodies) outside a transaction on 15 and on one worker and inside one on 15, the
+stage-6 soak's selection over seeds 1..20 (`manytalk test --parallel --seeds 1..20` with the gate's
+40 filters) —, at the end of Hold 7, 06:03–06:05, under the lock and without waiting for quiet
+readings (counts do not depend on the machine's load); P1.4's release tree's in parentheses where
+its section counted the row:
 
-#### Transaction tracking: rollback and conflict detection (ADR-019 D.9: `tx_costs`, `tm_costs`)
+| workload | accesses | decided by the tag | probes of the read and write sets | misses, % of the probes | first use | after a flush | **collisions** | third set: hits / refills | never cached | refused | flushes | **collision rate** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| the suite, reference executor (1606 tests) | 120 707 664 (120 697 345) | 20 967 691 | 99 739 973 | 47 394 (0.048 %) | 9 004 | 5 015 | **16** (16) | 30 167 / 846 | 2 231 | 115 | 19 955 | **0.000 016 %** |
+| the suite, parallel executor (15 workers) | 120 859 326 (120 843 933) | 21 127 968 | 99 731 358 | 28 564 (0.029 %) | 9 167 | 5 941 | **34** (39) | 10 225 / 850 | 2 231 | 116 | 23 019 | **0.000 034 %** |
+| G.5's program, 15 workers | 200 151 | 100 031 | 100 120 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 16 | **0** |
+| G.5's program, one worker | 200 191 | 100 034 | 100 157 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 2 | **0** |
+| G.5's program inside one transaction, 15 workers | 200 179 | 100 034 | 100 145 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 487 | **0** |
+| the stage-6 soak's selection, seeds 1..20 (931 tests) | 130 953 856 (131 108 505) | 26 860 412 | 104 093 444 | 443 882 (0.426 %) | 116 093 | 66 289 | **838** (865) | 197 111 / 16 891 | 44 622 | 2 038 | 411 703 | **0.000 81 %** |
+
+No way forgot a tag (`forgotten` 0), so every collision is counted. The reference executor's count,
+the deterministic one, is the release tree's within 0.01 % (10 319 more protected accesses of 120.7
+million: M8.0's corpus), its 16 collisions and its misses' kinds the same; the parallel executor's
+counts vary from run to run. **The highest rate is the soak's, 838 collisions in 104.1 million
+probes, 0.000 81 %** (P1.4 0.000 83 %), six hundred times under E.4 (a)'s 0.5 %: the placement stays
+as decided. The soak's other misses come to 0.43 % of its probes (P1.4 0.43 %). The barrier's
+`GUARDED` test, which M8.0 added, is a constant of the access mode that the compiler removes from
+`Plain`'s and the attempt's instantiations (M8.0's notes): it adds no probe and no miss, and on the
+`Plain` loop above no time.
+
+### Transaction tracking: rollback and conflict detection (ADR-019 D.9: `tx_costs`, `tm_costs`)
 
 **Rollback coverage and conflict detection at the image level** (`tx_costs --runs 5 --only
 rollback,detection,failures --build m80=… --build rel=… --fi-manytalk <M8.0's fault-injection
@@ -4643,29 +4597,29 @@ in parentheses, then P1.3's candidate's.
 | a read-version extension at a read set of 1 / 8 / 64 | 8.25 / 23.35 / 219.07 (9.82 / 26.92 / 214.19) | 7.50 / 27.80 / 211.14 (8.41 / 28.85 / 158.67) | 4.60 / 20.59 / 108.24 (4.68 / 16.96 / 131.98) |
 
 **Unchanged**: every row within 0.75 ns of the release tree's in the same session but the
-read-version extensions, which spread as P1.3 found them (1.6 ns at a read set of 1, 3.6 at 8, up
-to a third at 64), and within 0.9 ns of P1.3's but those: a
-transactional read with its read-set entry 13.2 ns a binding and 11.7 a stripe, an ordinary one 4.9
-and 5.5 (P1.3 13.1, 11.4; 5.5, 5.5). The heap's accessors 2.36 / 2.46 ns relaxed and 2.43 / 2.51
-SeqCst (read / write), the loop alone 2.19. **Reads at 1, 4 and 16 threads** (`readers`), ns per read
-per thread, P1.3's in parentheses: 1 000 bindings' `VALUE` 3.49 / 4.05 / 17.21 and 6.88 with 16
-readers of one location (3.49 / 4.19 / 17.33, 6.76); `var` bindings 5.65 / 6.84 / 24.09, 10.37
-(5.66 / 6.77 / 24.31, 9.93); stripes 6.18 / 6.33 / 12.24, 11.73 (6.19 / 6.33 / 12.04, 11.17); cells
-16.60 / 16.79 / 30.94, 29.13 (16.52 / 16.79 / 29.74, 29.25). **The false-sharing probe**: neighbouring
-`var` bindings 5.2, 37.4, 41.4, 83.1 and 105.7 ns per write at 1, 2, 4, 8 and 15 writers (P1.3 5.2,
-30.9, 35.0, 82.8, 106.8), on lines of their own 5.2 to 9.2; one class's neighbouring class-side
-slots 5.7 to 1 549.8 (5.8 to 1 533.1), separate objects 5.7 to 10.1; the kernel image's fixtures 5.8
-→ 46.6 ns for three writers of `TransactionRegionZeroBindings` (5.6 → 45.9) and 6.2 → 108.7 for
-`TransactionRegionZeroClassSide`'s slots (6.1 → 106.6).
+read-version extensions, which spread as P1.3 found them (1.6 ns at a read set of 1, 3.6 at 8, up to
+a third at 64), and within 0.9 ns of P1.3's but those: a transactional read with its read-set entry
+13.2 ns a binding and 11.7 a stripe, an ordinary one 4.9 and 5.5 (P1.3 13.1, 11.4; 5.5, 5.5). The
+heap's accessors 2.36 / 2.46 ns relaxed and 2.43 / 2.51 SeqCst (read / write), the loop alone 2.19.
+**Reads at 1, 4 and 16 threads** (`readers`), ns per read per thread, P1.3's in parentheses: 1 000
+bindings' `VALUE` 3.49 / 4.05 / 17.21 and 6.88 with 16 readers of one location (3.49 / 4.19 / 17.33,
+6.76); `var` bindings 5.65 / 6.84 / 24.09, 10.37 (5.66 / 6.77 / 24.31, 9.93); stripes 6.18 / 6.33 /
+12.24, 11.73 (6.19 / 6.33 / 12.04, 11.17); cells 16.60 / 16.79 / 30.94, 29.13 (16.52 / 16.79 /
+29.74, 29.25). **The false-sharing probe**: neighbouring `var` bindings 5.2, 37.4, 41.4, 83.1 and
+105.7 ns per write at 1, 2, 4, 8 and 15 writers (P1.3 5.2, 30.9, 35.0, 82.8, 106.8), on lines of
+their own 5.2 to 9.2; one class's neighbouring class-side slots 5.7 to 1 549.8 (5.8 to 1 533.1),
+separate objects 5.7 to 10.1; the kernel image's fixtures 5.8 → 46.6 ns for three writers of
+`TransactionRegionZeroBindings` (5.6 → 45.9) and 6.2 → 108.7 for `TransactionRegionZeroClassSide`'s
+slots (6.1 → 106.6).
 
-#### Speculative bookkeeping (ADR-020 Q.1: `family_costs`)
+### Speculative bookkeeping (ADR-020 Q.1: `family_costs`)
 
 `family_costs --runs 5` on M8.0 (e773b04's bench, 9e0b819's `manytalk` over its image): `--only
-layers,members` (Hold 6, 04:42, 4.1 / 4.9 and 3.9 / 4.1 %), `--only reads` (Hold 6, 04:45, its second
-run, 3.9 / 3.5 %; the first marked at one reading), `--only parks --parks-members 2000,10000` (Hold
-6, 04:47, 3.4 / 3.6 %) and `--only acceptor,witness,heap` (Hold 5, 04:19, its second run: 3.5 / 4.3,
-3.6 / 3.1, 3.3 / 3.8 %; the first marked at two sections), against P1.3's candidate (P1.4 carried
-its rows over):
+layers,members` (Hold 6, 04:42, 4.1 / 4.9 and 3.9 / 4.1 %), `--only reads` (Hold 6, 04:45, its
+second run, 3.9 / 3.5 %; the first marked at one reading), `--only parks --parks-members 2000,10000`
+(Hold 6, 04:47, 3.4 / 3.6 %) and `--only acceptor,witness,heap` (Hold 5, 04:19, its second run: 3.5
+/ 4.3, 3.6 / 3.1, 3.3 / 3.8 %; the first marked at two sections), against P1.3's candidate (P1.4
+carried its rows over):
 
 | measurement | M8.0 | P1.3's candidate |
 |---|---:|---:|
@@ -4711,9 +4665,34 @@ and A11.5 at 31 and 43 ns in two sessions of one binary. The read path, through 
 P1.3's within 1.5 %. `parks` keeps the
 growth P1.2 located — a park and a denial cost time proportional to the family's size, every access
 walking the family's grants (slice A12.2's, ADR-022 J row 4) — and reads 1 to 6 % above P1.3's rows,
-the parks on 15 workers at 10 000 members 10 %. MEMBERS-SENTENCE
+the parks on 15 workers at 10 000 members 10 %.
 
-#### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
+**A member's overhead beside the release tree** (`family_costs --runs 5 --only members`, the same
+bench with M8.0's binary and image and with the release tree's, alternating invocation by
+invocation; Hold 7, 05:22–05:25: M8.0 4.0 / 4.8 and 3.6 / 4.6 %, the release tree 3.8 / 4.7 %, its
+second invocation marked three times — 5.0 / 3.2, 4.7 / 7.2, 8.9 / 4.8 % —, run in Hold 8 after a
+fourth M8.0 invocation: 06:16, M8.0 4.1 / 4.1 % at its third try, the release tree 3.8 / 3.6 %), µs
+per invocation of an empty body, K = 200 000:
+
+| executor | operation | M8.0: Hold 6 / Hold 7, twice / Hold 8 | the release tree: Hold 7 / Hold 8 |
+|---|---|---:|---:|
+| one parallel worker | M4's invocation, outside a transaction | 0.39 / 0.39 / 0.39 / 0.37 | 0.39 / 0.38 |
+| | members inside `Transaction atomic:`, window 0 | 0.85 / 0.90 / 0.88 / 0.83 | 0.85 / 0.82 |
+| | the same, window 16 | 0.89 / 0.94 / 0.89 / 0.90 | 0.85 / 0.83 |
+| the reference executor | M4's invocation | 0.66 / 0.65 / 0.65 / 0.64 | 0.65 / 0.64 |
+| | members, window 0 | 1.92 / 1.92 / 1.88 / 1.87 | 1.88 / 1.85 |
+| | members, window 16 | 1.65 / 1.65 / 1.62 / 1.60 | 1.57 / 1.59 |
+
+**A member inside a transaction costs about 0.05 µs more on M8.0 than on the release tree**: under
+window 16 0.89 to 0.94 µs against 0.83 and 0.85 on one worker, 1.60 to 1.65 against 1.57 and 1.59 on
+the reference executor; under window 0 0.83 to 0.90 against 0.82 and 0.85, 1.87 to 1.92 against 1.85
+and 1.88, the ranges touching. M4's invocation — the same child outside a transaction — costs the
+release tree's (0.37 to 0.39 µs against 0.38 and 0.39), so the difference is something M8.0 does
+once a member inside a transaction, not once an instruction; not located further (the slice changes
+no runtime code and took no profile). It is about 6 % of a member's overhead and 0.5 % of a 10 µs
+body: the checks' operations inside a transaction take the release tree's milliseconds (above).
+
+### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
 
 **An internal retry** (`tx_costs --only retry`, in-process over 9e0b819's crates; Hold 5, 04:07,
 4.2 / 4.7 %; Hold 4's three runs, each marked at one reading, read the same), µs, P1.3's in
@@ -4748,8 +4727,8 @@ by 51 % on the 1 024-location mix (the first run +50 %, 0.356 / 0.534), where th
 The rates with the tick are P1.3's within 3 % but one worker's over cells (2.96 M/s against 3.10,
 −4.5 %; the TM's commit itself, `tm_costs` above, 16.10 ns on M8.0 against 16.70 on the release tree
 in one session); the no-tick disjoint rates at 15 workers, bound by the cores' traffic alone, move
-from run to run (cells 29.85 and 31.86 M/s in two runs of this hold, P1.3 33.33). The wasted work per
-commit (D.9) is unchanged: on 1 024 cells at 15 workers 1.65 reads and 0.78 writes of aborted
+from run to run (cells 29.85 and 31.86 M/s in two runs of this hold, P1.3 33.33). The wasted work
+per commit (D.9) is unchanged: on 1 024 cells at 15 workers 1.65 reads and 0.78 writes of aborted
 attempts with the tick, on 64 cells 24.5 and 9.7 (P1.3 1.71 and 0.81, 24.8 and 9.8).
 
 **Closed children** (`family_costs --runs 5 --only recovery` and `--only conflict` on M8.0, Hold 5,
@@ -4764,14 +4743,14 @@ and 0.84× on 1, 2, 4, 8 and 15 workers (P1.3 0.81, 0.83, 0.83, 0.83, 0.85×) an
 under window 0 and 2.12 under window 16. Every candidate's datum of the counter is contradicted, so
 the window never beats serial readiness there (ADR-020 J.2), as before.
 
-#### Fallback progress
+### Fallback progress
 
 Not applicable to this baseline: it is measured with the flag off, and restricted Level 0 is
 disabled unless `--level0` asks for it (ADR-021 A.2; ADR-022 A.2) — on 9e0b819 its mechanism is a
 skeleton and nothing speculates. What the flag costs when nothing is taken is the next section's
 `idle` row.
 
-#### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
+### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
 
 **A failure across a transaction's boundary** (`tx_costs`' `failures`, the command of "Transaction
 tracking", Hold 4, 18:33, 3.5 / 3.8 %; the reserved failure with M8.0's fault-injection build): µs
@@ -4785,8 +4764,8 @@ beside them.
 | the reserved failure (L.7), against the same abort under a governor that never fires | 17.15 / 15.20 | −1.95 | — | — | −1.90 |
 
 An exported failure costs 14.25 µs at the boundary on M8.0 and 14.10 on the release tree in the same
-runs (P1.3 14.11), its size 14 ns per element of a bounded sequence, and the reserved failure 1.95
-µs less than a normal export: unchanged.
+runs (P1.3 14.11), its size 14 ns per element of a bounded sequence, and the reserved failure
+1.95 µs less than a normal export: unchanged.
 
 **An independent child's result or failure**, observed (`sched_costs --runs 5 --only publication` on
 M8.0, Hold 6, 04:54, 3.2 / 3.7 %): 20 000 round trips on one parallel worker, each creating the
@@ -4804,10 +4783,85 @@ parentheses.
 | `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | 12.95 (12.15) | 11.05 (10.35) |
 
 The shape is P1.3's — a failure's export at the child's boundary and its description about 5.5 µs,
-its typed reconstruction 1.4 µs more, 64 elements of payload 4.2 µs more —, every round trip 4 to 8 %
-above P1.3's across sessions. PUBLICATION-SENTENCE
+its typed reconstruction 1.4 µs more, 64 elements of payload 4.2 µs more —, every round trip 4 to
+8 % above P1.3's across sessions. **Beside the release tree in one hold** (Hold 7, 05:30–05:33, the
+same bench with each binary and image, twice each, alternating invocation by invocation: M8.0 4.0 /
+4.2 and 4.1 / 3.4 %, each at its second try, the release tree 3.3 / 3.3 and 3.5 / 3.1 %), every
+round trip reads the release tree's within 0.3 µs — a plain future 1.85 µs on both against 1.90 and
+1.85, a typed failure 8.65 and 8.65 against 8.60 and 8.70, a transfer claim 14.50 and 14.35 against
+14.50 and 14.40 —: the session's, not M8.0's.
 
-#### E.4's rows on M8.0: the ASCII kind, the subdivisions' batch, class-side objects
+### Garbage collection (§29.1, D31: `gc_costs`)
+
+`gc_costs --runs 5` on M8.0 (e773b04's bench, 9e0b819's `manytalk` over its image; Hold 7): `--only
+heap` (05:33, 4.6 / 3.2 %), `roots` (05:35, 3.7 / 4.3 %), `rate` (05:36, its second run, 3.9 /
+3.7 %; the first marked), `serial` (05:37, 3.6 / 3.8 %), `burst` (05:38, its second run, 3.4 /
+4.2 %; the first marked) and `--runs 1 --only soak` (05:38, 4.3 / 3.9 %); P1.4's release tree's in
+parentheses where its section re-checked the row (`heap`, `roots`, `soak`), P1.3's candidate's
+elsewhere.
+
+**Pauses over live heaps** (`heap`: a graph of 144-byte objects held by the invoker, one collection
+forced to settle it, then R forced and timed; medians of 5, the worker counts alternating; ms per
+forced collection):
+
+| graph | objects | 1 worker, ms | 4 workers, ms | 15 workers, ms | live after, MB | ms per MB live | roots visited, 1 / 4 / 15 workers |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10 MB | 73 000 | 6.70 (6.60) | 6.80 (6.75) | 6.90 (6.85) | 21.5 | 0.31–0.32 | 2 344 / 2 446 / 2 820 |
+| 100 MB | 729 000 | 38.7 (38.4) | 39.5 (38.9) | 39.5 (39.3) | 117.0 | 0.33–0.34 | |
+| 1 GB | 7 282 000 | 355.8 (351.8) | 361.6 (361.0) | 378.8 (363.4) | 1 067.5 | 0.33–0.35 | |
+
+**0.31 to 0.35 ms of pause per MB live**, the release tree's within 1.5 % but the 1 GB collection on
+15 workers (+4 %, a session's spread P1.4 met at 1.5 %); the same live heaps after the collections
+and the same roots visited: M8.0's image adds nothing a collection walks.
+
+**Pauses against the root set** (`roots`, in-process on the booted image under the reference
+executor, each kind grown to a burst's peak and released; pauses the mean of 5 forced collections):
+
+| kind (records at the peak) | pause at the base / the peak / after the release, ms | ms per 10⁴ roots | the traces after the release beyond the base, µs |
+|---|---:|---:|---:|
+| children, futures parked on a gate (10 000) | 3.34 / 5.12 / 3.35 (3.41 / 5.24 / 3.52) | 0.08 (0.09) | 0.2 (0.2) |
+| endpoints, pending `TransferReceiver`s (10 000) | 3.18 / 3.44 / 3.14 (3.28 / 3.57 / 3.28) | 0.09 (0.10) | 0.1 (0.3) |
+| leases and grants, forks under a read-only borrow (10 000) | 3.21 / 5.70 / 3.17 (3.31 / 5.80 / 3.24) | 0.11 (0.11) | 0.5 (0.5) |
+| actors, idle, then closed (4 000) | 3.14 / 3.36 / 3.31 (3.28 / 3.47 / 3.32) | 0.09 (0.08) | **1.5** (1.6) |
+| regions, explicit `OwnedRegion`s (10 000) | 3.43 / 3.83 / 3.20 (3.31 / 3.87 / 3.26) | 0.40 (0.56) | 0.6 (0.7) |
+
+Live records cost the pause what they cost on the release tree — 10 000 live obligations 0.2 to
+2.5 ms —, and **the roots that follow a peak** at most 1.5 µs after the release (the actor table's
+walk to its high-water mark), 0.05 % of a pause: E.4 (g)'s outcome stands.
+
+**Collections against the allocation rate** (`rate`: G.5's 10 µs bodies, K = 100 000, each
+allocating 16 Arrays of 16 slots, 220 MB per operation; medians of 3), P1.3's in parentheses:
+
+| bodies | workers | elapsed, ms | collections | allocated, MB/s | the pauses' share |
+|---|---:|---:|---:|---:|---:|
+| allocating callbacks | 1 | 1 459 (1 449) | 8 | 151 | 2.0 % (2.0 %) |
+| | 4 | 400 (406) | 8 | 549 | 7.6 % (7.4 %) |
+| | 8 | 219 (222) | 5 | 1 003 | 8.7 % (8.7 %) |
+| | 15 | 141 (144) | 4 | 1 558 | **10.9 %** (10.7 %) |
+| allocating futures | 1 | 1 719 (1 721) | 9 | 128 | 1.8 % (1.8 %) |
+| | 4 | 515 (515) | 9 | 427 | 6.1 % (6.1 %) |
+| | 15 | 506 (504) | 9 | 434 | 6.3 % (6.3 %) |
+
+**The pauses' share of G.5's run** (`serial`: G.5's program verbatim, compute-only callbacks;
+medians of 3, the rows alternating): one collection during the 10 µs operation, a pause of 4.1 to
+4.6 ms over a live heap of 12.5 MB — 0.40 % of the operation on one worker, 1.73 % on four, **4.65 %
+on 15** (P1.3 0.43, 1.60, 4.77 %) —; 9.21 % of the 1 µs operation on 15 workers (9.41 %); none
+during the 100 µs one.
+
+**The collection after a burst of G.5's members** (`burst`; E.4 g's row): inside one transaction on
+15 workers the first collection after the operation pauses 3.61 ms and the next 3.50, a residue of
+0.11 ms (P1.3 0.04), 3.2 % of the first pause; outside a transaction 0.06 (−0.01); on one worker
+0.09 and 0.06 ms (0.08, 0.10) — under E.4 (g)'s 5 % in every row.
+
+**The pauses' share of the stage-6 soak's selection** (`gc_costs --runs 1 --only soak`, 05:38, 4.3 /
+3.9 %): one pass composed as P1.3's and P1.4's sections composed it — the 40 filters of
+`scripts/stage6-gate.sh`, 111 test classes, one `manytalk run --workers 15` per class, every
+selected test once as a `Task`, `RuntimeDiagnostics collections` read around each class's tests —:
+925 tests (87 not succeeding here: skips and the plain build's injection tests) in 5.86 s of tests,
+193 collections, 637.5 ms of pauses, 3.30 ms each — **10.9 % of the tests' time** (the release tree
+in P1.4's section 10.7 %, 192 collections of 3.29 ms in 5.89 s).
+
+### E.4's rows on M8.0: the ASCII kind, the subdivisions' batch, class-side objects
 
 P1.3's E.4 decided its eight items and F.4 (the table of its section stands); this pass reads again
 the rows two of them built and the one F.4 recorded, M8.0 and the release tree alternating run by
@@ -4874,26 +4928,114 @@ costs 1.4× a dynamic binding's default (0.70× its speed), gains 8× over a `Sh
 1.4–1.5× over a process-local or write-once read — no 2× gain over items 1–3 —, so F.4's outcome
 stands: **recorded, nothing adopted**.
 
+### The tag budget's horizon and the soak's composition (E.4 h)
+
+**The tags** (`sched_costs --runs 5 --only horizon` on M8.0, Hold 7, 05:41, 4.0 % before, 4.1 %
+after; the budget read around the operation; medians of 5, the workloads alternating run by run;
+P1.4's release tree in parentheses):
+
+| workload | workers | operation, ms | tags issued | tags per second | horizon, hours |
+|---|---:|---:|---:|---:|---:|
+| G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) | 1 | 1 014 (1 012) | 0 | 0 | — |
+| | 15 | 96 (100) | 0 | 0 | — |
+| the same, each callback allocating one small object (E.4 f) | 1 | 1 137 (1 111) | 100 000 | 87 951 (90 009) | 13.6 (13.3) |
+| | 15 | 114 (112) | 100 000 | 877 193 (892 857) | **1.4** (1.3) |
+| ADR-011's futures demo, 10 µs bodies (100 000 futures in batches of 10 000) | 1 | 1 301 (1 278) | 0 | 0 | — |
+| | 15 | 463 (455) | 0 | 0 | — |
+
+Allocating callbacks exhaust a lineage in 1.4 hours on 15 workers and 13.6 on one, compute-only
+callbacks and futures spend none: M8.0 issues tags as the release tree does (one a child that
+allocates; the reissue of retired tags is slice WS-A12.3's, round 2). The stage-6 soak's selection,
+composed as P1.3's and P1.4's sections composed it (the 40 filters of `scripts/stage6-gate.sh`, 111
+test classes, a `manytalk run --workers 15` per class, every test a `Task`, three passes), issues
+**8 432 tags per pass**, that is per seed (P1.4 8 432), 6 404 retired by the class's last reading.
+`TaskSchedulingTest` (the selection's class 99 of 111, 9 tests) again did not complete in the
+composition — a later pass waits on a checkpoint an earlier one arrived at, as in every pass since
+pass 1 —: on M8.0 its `manytalk run` ended answering an unhandled `MessageNotUnderstood`, where
+P1.4's release tree had not reached `run`'s step budget after 120 s (a run of it by hand on M8.0 had
+not ended after 150 s and was stopped by its exact pid); its tests are not counted. The soak itself
+runs the class's tests seed by seed, each in a process of its own, and passes them.
+
+**The soak's own wall time** (`manytalk test --parallel --seeds 1..100` with the gate's filters,
+each run from a quiet reading of its own; 931 tests in each run, 887 passing and the plain build's
+44 injection tests skipped): M8.0 (Hold 7, 05:47, from a reading of 4.1 %, 4.2 % after) 196.9 s,
+**1.97 s a seed**, the release tree right after it (05:50, 4.9 / 4.7 %) 198.9 s, 1.99 s a seed (P1.4
+1.95 and 1.96 in two holds). At 8 432 tags a seed, 1.97 s a seed is 4 282 tags a second: **a
+horizon of 279 hours, eleven and a half days of soaking** (P1.4 276 hours). The gate's 1 000 seeds
+spend 8.4 million tags, 0.2 % of the budget.
+
+**A browser session** is pass 1's (P1.3's section says why): 2.2 tags a second, decades.
+
+**The known limits' sentence**, this pass's on M8.0: *an image lineage issues at most 2³² − 3 region
+tags and reissues none before slice WS-A12.3 (D37, question 10); every child process that allocates
+spends one, so parallel callbacks that each allocate exhaust a lineage in less than an hour and a
+half on 15 workers (thirteen and a half hours on one), while compute-only callbacks and futures
+spend none, the stage-6 soak about 8 400 a seed (eleven and a half days of soaking) and a browser
+session about 130 a minute (decades).*
+
+### What moved against P1.4, and why where it can be told
+
+Read against P1.4's section — the release tree's checks, counts and collector's rows, P1.3's rows
+for the rest, the same binary — and against the release tree run beside M8.0 in this pass's own
+holds wherever a row moved across sessions:
+
+1. **G.5's inline loops run 2.3 to 7.3 % faster on M8.0** than on the release tree, over three
+   sizes of the environment, and its operations take the release tree's milliseconds within 3; the
+   futures demo's and the subdivisions' inline loops alike (2.5 to 6 %). So every speed-up over an
+   inline loop reads lower on M8.0 for its denominator alone: the checks 9.99×, 8.41× and 5.76×
+   against P1.4's 10.26×, 8.81× and 5.72× (the release tree beside them 10.22×, 8.71×, 5.90×), every
+   one holding with its margin. The move is the binary's code, not a stack offset (E.2): M8.0's
+   `run_for` keeps its `Plain` arm and adds the skeleton modes out of line (35 680 bytes more),
+   and in its layout G.5's arithmetic loop runs faster; not located further.
+2. **C.1's `Plain` loop does not move**: 0.9, 1.5 and −0.5 % against the release tree at 0, 1 280
+   and 2 560 bytes, 11.0 to 11.6 % below e4b4bfb — M8.0's dispatch test and the barrier's `GUARDED`
+   test cost the dispatch-bound loop nothing measurable, the image nothing at all (each binary over
+   the other's image within 1.5 %). At 2 560 bytes the release tree's binary splits its runs
+   between about 3 030 and 3 300 ms; M8.0's does not.
+3. **A member inside a transaction costs about 0.05 µs more on M8.0** than on the release tree
+   in the same holds — under window 16 on both executors, under window 0 by less, the ranges
+   touching —, while M4's invocation, the same child outside a transaction, costs the same: once a
+   member, not once an instruction; not located further. About 6 % of a member's overhead, 0.5 % of
+   a 10 µs body: the checks' operations do not show it.
+4. **The round trips across sessions**: Hold 6 read the 15-worker round trips 4 to 7 % and the
+   publications' 4 to 8 % above P1.3's; beside the release tree in one hold both read the release
+   tree's within 0.3 µs — the session's, not M8.0's.
+5. **Unchanged**, within their noise of P1.3's or of the release tree's in the same runs: the
+   transaction's costs at the image level and on the real heap (`tx_costs`, `tm_costs`), the
+   retry, D.8's workload and its rule, the closed children's recovery and full conflict, the
+   establishment and the witness in-process (the bench binary's layout aside: the relabels), the
+   read path, the contexts, an exported failure, the ASCII kind (E.4 b), the subdivisions' batch
+   (E.4 f), the class-side forms (F.4), the collector's pauses, roots and shares (the 1 GB
+   collection on 15 workers +4 % across sessions), the tag budget's rates.
+6. **The parks** read 1 to 10 % above P1.3's rows across sessions, their growth with the family's
+   size unchanged — what slice A12.2's range index (ADR-022 J row 4) addresses, merged after
+   9e0b819 and measured by A12.2 on its own base.
+
 ## ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on 9e0b819)
 
-*In progress (slice WS-P2.1): the `idle` row measured; the section is completed by the pass.*
+ADR-022 G.1's sibling section, slice WS-P2.1: restricted Level 0's numbers, the flag on against
+the flag off, from `level0_costs` (G.1's seven sections; its options and programs in its module
+documentation and ADR-022's notes of slice P2.1). Its heading does not name the §34.4 baseline, so
+`tools/baseline_check.py` keeps reading the section above. **On M8.0's base nothing speculates**:
+the `Level0` mode is a skeleton whose steps are `Plain`'s, so the `idle` row is the one row this
+pass measures — the flag on with no candidate taken, which on this base is `run_for`'s `Level0` arm
+against its `Plain` arm (D.6) —, and the bench's other sections ran once each to show what they
+report on this base. Slice P2.2 fills the rest on the tree that speculates (WS-L1.1's mechanism,
+merged after 9e0b819).
 
-ADR-022 G.1's sibling section: restricted Level 0's numbers, the flag on against the flag off, from
-`level0_costs`. Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps
-reading the section above. On M8.0's base nothing speculates, so the `idle` row is the one row this
-pass can measure: the flag on with no candidate taken, which on this base is `run_for`'s `Level0`
-arm against its `Plain` arm (D.6).
+**Commit:** 9e0b819, M8.0's `manytalk` over its image (the section above's binaries and
+conditions); e773b04's bench.
 
 ### The `idle` row (G.1, D.6; G.5's rule ii)
 
-`level0_costs --runs 5 --only idle` with M8.0's `manytalk` over its image (17:10–17:16, the section
-4.7 % before, 3.7 % after; its first run, 17:03–17:10, marked at its opening reading, 6.1 %, agrees
-within half a point a row): C.1's dispatch-bound loop under the reference executor — `tx_costs`'
-loop — verbatim, and with one more send an iteration (`a at: i \\ 100 + 1 put: (probe … i)`) of a
-method of `Level0Bench` on an instance of it: `rejected:` (`last := n. ^ n`), which the summary
-rejects (a managed store), and `pure:` (`^ n`), `MAY_SPECULATE` and admitted (`NO_RECEIVER_READ`)
-but under the predictor's floor (H.2: no loop, no send); the flag on and off alternating run by run,
-over three sizes of the process's environment (`MT_PAD`), medians of 5.
+`level0_costs --runs 5 --only idle` (Hold 3, 17:10–17:16, the section 4.7 % before, 3.7 % after; its
+first run, 17:03–17:10, marked at its opening reading, 6.1 %, agrees within half a point a row):
+C.1's dispatch-bound loop under the reference executor — `tx_costs`' loop — verbatim, and with one
+more send an iteration (`a at: i \\ 100 + 1 put: (probe … i)`) of a method of `Level0Bench` on an
+instance of it: `rejected:` (`last := n. ^ n`), which the summary rejects (a managed store), and
+`pure:` (`^ n`), `MAY_SPECULATE` and admitted (`NO_RECEIVER_READ`) but under the predictor's floor
+(H.2: no loop, no send); the flag on and off alternating run by run, over three sizes of the
+process's environment (`MT_PAD`), medians of 5.
 
 | row | environment, bytes | flag off, ms | flag on, ms | on − off |
 |---|---:|---:|---:|---:|
@@ -4908,8 +5050,35 @@ over three sizes of the process's environment (`MT_PAD`), medians of 5.
 | | 2 560 | 3 215 | 3 171 | −1.37 % |
 
 The medians of the three sizes: **+0.69 %** (0.66 to 0.85 %) on the verbatim loop, **+0.28 %**
-(−0.34 to +0.37 %) over the rejected method, **−0.31 %** (−1.37 to +1.42 %) over the pure one; every
-candidate and attempt count 0. The marked first run read +0.20, +0.53 and +0.73 %.
+(−0.34 to +0.37 %) over the rejected method, **−0.31 %** (−1.37 to +1.42 %) over the pure one;
+every candidate and attempt count 0. The marked first run read +0.20, +0.53 and +0.73 %. **The flag
+costs nothing measurable when nothing is taken**: within G.5's rule ii (at most 2 %) at every size,
+the verbatim loop's 0.7 % the dispatch's own — `run_for`'s `Level0` arm, the same steps as `Plain`'s
+in another instantiation —, the other two within their runs' spread either way.
+
+### The other sections on M8.0: what they report where nothing speculates
+
+`level0_costs --runs 5 --only attempt,handoff,thrash,collect` (Hold 7, 05:55, its second run, every
+section quiet: 3.9 / 4.2, 4.3 / 3.3, 4.2 / 3.8, 4.3 / 3.6 %; the first marked at `thrash`'s closing
+reading, 5.3 %) and `level0_costs --quick --only kernels,corpus` (05:57, its second run: 4.1 / 4.9,
+3.4 / 3.7 %; the first marked at `corpus`'s closing reading, 8.6 %), M8.0's binary over its image.
+Every candidate, attempt and suppression count is 0, and every section says so under its table:
+
+| section | rows | flag on / flag off |
+|---|---|---:|
+| `attempt` | 200 000 sends of `one:` (about 1 µs, `MAY_SPECULATE`, a candidate by H.2) observed at once, on 1 and 15 workers | 0.99×, 0.99× (283 against 287 ms, 284 against 288) |
+| `handoff` | 200 000 sends of `zero:` (a loop of no iteration) observed at once, 15 workers | 1.01× (81 against 80 ms) |
+| `thrash` | 20 000 sends of `guarded:` (50 µs, then a class-side `var` slot), short prefix; 2 000 with a 500 µs prefix; 20 000 of `pure50:` observed at once; 15 workers | 0.98×, 0.99×, 0.99× (the thrash factor; nothing suppressed) |
+| `kernels` (`--quick`: a sixteenth of the repetitions, three runs) | the n-way kernel for n = 2, 4, 8, bodies of 10, 100 and 1 000 µs, class and instance receivers, the reference executor and 1, 4, 8, 15 workers: 90 rows | speed-ups 0.92× to 1.09× |
+| `collect` | 10 × `(1 to: 1000) collect: [ :x \| bench body: x ]` (100 µs bodies), 1 and 15 workers | 1.01×, 1.01× |
+| `corpus` (`--quick`: the statement's package, the fixpoint of one package, two seeds, three composed classes) | the suite under each executor, the fixpoint, the soak's selection over seeds 1..2, wall times; the counts of the selection composed under the flag | 0.94×, 1.01×, 1.00×, 1.02×; every count 0 |
+
+The kernels' summaries say what P2.2 will measure: `kernel4` itself is rejected (a managed store),
+its sends of `f1:` … `f4:` — class-side over Integers and instance-side over Floats, each with a
+loop — are `MAY_SPECULATE` candidates. Under the flag the suite and the soak's selection fail
+exactly `StagedConformanceTest`'s two tests that assert the flag-off record
+(`testLevelZeroHasNoEntryPoint`, `testTheImageCarriesTheStatement`), as the integrator's note at
+M8.0's merge expected until slice WS-D8.1; every other outcome is the flag off's.
 
 ## Commands
 
