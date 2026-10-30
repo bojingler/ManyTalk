@@ -3544,12 +3544,13 @@ claim word's two, and `mt-sched`'s with `take_waiting`'s.
 
 ## Implementation notes of slice P2.1 (WS-P2, round 1)
 
-Slice WS-P2.1 (L.4; G.1–G.4, J row 2, L.9's row P2.1; D40 question 4) on main 9e0b819, the merge
-of slice M8.0, merged with main 366a70a and 6bc9e11 (documents only), 698a839 (slices WS-D8.1 and
-WS-E9.0), b6ca973 (ADR-023, documents only), eea7c16 (slice WS-B8.1), fce6c08 (slice WS-L1.1) and
-e5922af (slice WS-A12.2) before its verification: M8's measuring stream in round 1. It builds M8's
-two instruments and measures; it changes no runtime code, and its measurements stay on 9e0b819,
-which RESULTS.md's section says. What landed, with the exact names:
+Slice WS-P2.1 (L.4; G.1–G.4, J row 2, L.9's row P2.1; D40 question 4) on main 9e0b819, the merge of
+slice M8.0, merged with main 366a70a and 6bc9e11 (documents only), 698a839 (slices WS-D8.1 and
+WS-E9.0), b6ca973 (ADR-023, documents only), eea7c16 (slice WS-B8.1), fce6c08 (slice WS-L1.1),
+e5922af (slice WS-A12.2) and 77e3f56 (slice WS-A12.1, documents only) before its verification: M8's
+measuring stream in round 1. It builds M8's two instruments and measures; it changes no runtime
+code, and its measurements stay on 9e0b819, which RESULTS.md's section says. What landed, with the
+exact names:
 
 - **`crates/mt-conformance/benches/level0_costs.rs`** (`harness = false`, a `[[bench]]` of
   `mt-conformance`; compiled by `scripts/check.sh`, never run by it): G.1's seven sections —
@@ -3645,8 +3646,12 @@ within its noise; the parks keep their growth with the family's size, which slic
 branch at 9e0b819 carrying this branch's `RESULTS.md` and tool, "the §34.4 baseline is present,
 measured on this tree, every check holds": the commit an ancestor of `HEAD` with nothing measured
 changed since, the release machine's paragraph, all nine categories, the checks 9.99×, 8.41× and
-5.76× passing with the warm 10.73×, 8.57× and 5.76× reported beside them. WITH-BENCHES On this
-branch, and on main after the merge, the same run answers "re-measure": the slices merged after
+5.76× passing with the warm 10.73×, 8.57× and 5.76× reported beside them. With `--with-benches` (the
+slice's last window, 2026-10-30 07:02–07:15, the lock taken and released by the tool, the release
+build up to date), the gate's rerun of `family_costs --runs 3 --only scaling` on 9e0b819 read 9.71×,
+8.81× and 5.81×, its section marked at its opening reading (8.0 %), and repeated from a quiet
+reading (3.9 / 3.5 %) 9.85×, 8.88× and 5.69×: every check passes, the verdict green both times. On
+this branch, and on main after the merge, the same run answers "re-measure": the slices merged after
 9e0b819 (WS-L1.1, WS-A12.2, WS-B8.1, WS-D8.1, WS-E9.0) changed 108 files under `*.rs`, `Cargo.*`,
 `corpus/` and `web/`, as the tool's contract item 2 means it to — the release's own pass (P2.3)
 measures the tree it releases.
@@ -3678,4 +3683,11 @@ their own, as G.1 has them. Compare builds with `--build`, the flag on and off a
 each build. The baseline's warm table: `family_costs --only scaling --warm`. This section's checks
 table carries a `warm` column, which `baseline_check.py` reports beside each check.
 
-**Verification**: VERIFICATION
+**Verification**: `scripts/check.sh` green on the branch merged with main 77e3f56 (2026-10-30
+07:19–07:35: fmt, build, the workspace's tests, clippy with and without `barrier-stats`, doc, the
+corpus's lint, `Conformance-LevelZero` under `--level0` with both executors — 43 tests, 32 passing
+and 11 skipped each —, the conformance matrix's 307 requirements, the documents' links, the embedded
+assets and the tools' 263 tests, `test_baseline_check.py`'s among them); `tools/baseline_check.py`
+green on the section at 9e0b819, with and without `--with-benches` (above); every table's rows from
+quiet sections, each measured row's readings in `RESULTS.md`'s holds table; nothing of the slice
+runs and the measuring lock is free.

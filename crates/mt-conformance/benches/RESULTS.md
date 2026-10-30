@@ -4248,9 +4248,9 @@ fault-injection build beside them. The benches are e773b04's — this slice's be
 crates, whose `manytalk` is 9e0b819's byte for byte —, run directly with `--manytalk` and `--image`;
 their in-process sections run 9e0b819's crates and boot its corpus; the release tree's own bench
 binaries run where an in-process row compares (`tm_costs`). Nothing the slice's branch merged from
-main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0, WS-B8.1, WS-L1.1 and WS-A12.2, the ADRs'
-documents) is in any binary or image measured; after the machine's restart of 2026-10-29 the same
-trees were built again, byte for byte.
+main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0, WS-B8.1, WS-L1.1, WS-A12.2 and WS-A12.1, the
+ADRs' documents) is in any binary or image measured; after the machine's restart of 2026-10-29 the
+same trees were built again, byte for byte.
 
 **Method** (E.2, as P1.3 ran it). The measuring lock first — the slices measuring beside this one
 (A12.1, A12.2, B8.1, L1.1) took it between this slice's holds, and no heavy job ran while it was
