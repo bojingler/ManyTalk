@@ -1891,6 +1891,15 @@ members' (a park 1.3 µs against 1.0 on one worker, where main 698a839's grows f
 and the rows that must not move hold within their spread (ADR-022 "Implementation notes of slice
 A12.2").
 
+Slice WS-P2.1 (2026-10-29 and 2026-10-30) built M8's two instruments — `level0_costs`, G.1's seven
+sections of restricted Level 0's costs and gains, the flag on against the flag off, and the checks
+measured warm (`family_costs --only scaling --warm`, which `baseline_check.py` reports beside the
+cold numbers) — and measured the flag-off §34.4 baseline's pass 1 on M8.0's base 9e0b819, the
+baseline the gate reads from now on: the checks 9.99×, 8.41× and 5.76× (warm 10.73×, 8.57×, 5.76×),
+every category within its noise of the release tree's but G.5's inline loops, 2 to 7 % faster on
+M8.0, and a member inside a transaction, 0.05 µs dearer; and the flag's idle cost, +0.69 % on C.1's
+loop (ADR-022 "Implementation notes of slice P2.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

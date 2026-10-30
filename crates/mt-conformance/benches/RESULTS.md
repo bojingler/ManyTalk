@@ -5263,6 +5263,7 @@ CARGO_TARGET_DIR=<dir>/target-<c> cargo bench -p mt-conformance --no-run --manif
 <family_costs> --runs 5 --only conflict,recovery,acceptor,witness,heap | layers,members,reads ...
 <family_costs> --runs 5 --only parks --parks-members 2000,10000 --manytalk <m80> --image <m80 image>
 <tm_costs>; <commit_clock>; <the release tree's tm_costs> --only ordinary,transactional
+<commit_clock> --kinds cell --ids per-attempt          # the section Hold 5 left, alone in Hold 6
 <tx_costs> --runs 5 --build m80=<m80>,<m80 image> --build rel=<rel>,<rel image> \
     --fi-manytalk <m80 fault-injection> --fi-image <m80 image> --base-manytalk <e4b4bfb's> --base-image <its image>
 P11_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build m80=â€¦ \
@@ -5274,8 +5275,14 @@ P11_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build m80=â
 manytalk test --image <image> --parallel --seeds 1..100 <the soak's filters>   # m80, then rel
 # the checks as P1.3 and P1.4 measured them, cold and warm: the scaling section's doits through
 # `manytalk run --workers 15 [--speculation-window 16]`, M8.0 and the release tree alternating run
-# by run, one warm-up each, medians of 5
-# E.4 (a)'s counts: M8.0's measuring build over the suite, G.5 and the soak's 20 seeds
+# by run, one warm-up each, medians of 5; the cold ones again with MT_PAD of 1 280 and 2 560 bytes
+MT_PAD=<size> manytalk run --image <image> --workers 15 [--speculation-window 16] --eval <the doit>
+# the rows that moved across sessions, beside the release tree: the same bench with each binary
+# and image, alternating invocation by invocation
+<family_costs> --runs 5 --only members --manytalk <m80 | rel> --image <its image>
+<sched_costs> --runs 5 --only futures-loops | publication --manytalk <m80 | rel> --image <its image>
+# E.4 (a)'s counts: M8.0's measuring build over the suite, G.5 and the soak's 20 seeds, at the end
+# of a hold under the lock, without waiting for quiet readings (counts do not depend on the load)
 MANYTALK_BARRIER_STATS=<file> <dir>/stats-9e0b819/release/manytalk test --image <m80 image> [--parallel] [--seeds 1..20 <the soak's filters>]
 # restricted Level 0's sibling section: the `idle` row measured, the other sections run
 <level0_costs> --runs 5 --only idle --manytalk <m80> --image <m80 image>     # --pads 0,1280,2560 by default

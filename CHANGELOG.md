@@ -104,6 +104,16 @@ from 0.1.0 on.
   runtime-layout change; the bootstrap fixpoint compares the two compilers' plans field by field.
   `manytalk inspect` prints the census of restricted Level 0's static candidacy summary,
   `speculable methods: N of M (by their bytecode, ADR-022 B.3)`.
+- Slice WS-P2.1, M8's measuring stream in round 1 (ADR-022 G.1–G.4, J row 2): the bench
+  `level0_costs` — restricted Level 0's costs and gains, the flag on against the flag off, in G.1's
+  seven sections `attempt`, `handoff`, `idle`, `thrash`, `kernels`, `collect` and `corpus`, each
+  printing the candidacy summaries of the methods it sends —; `family_costs --only scaling --warm`,
+  the release gate's three checks measured warm beside the cold ones (three operations in one
+  process, the first discarded), which `tools/baseline_check.py` reports beside each check and
+  never checks (D40, question 4); and the flag-off §34.4 baseline's pass 1 on M8.0's base (9e0b819)
+  in `crates/mt-conformance/benches/RESULTS.md`, the baseline the gate reads from now on: the checks
+  9.99×, 8.41× and 5.76× (warm 10.73×, 8.57×, 5.76×), and the flag's cost when nothing is taken
+  +0.69 % on C.1's dispatch-bound loop.
 
 ### Changed
 

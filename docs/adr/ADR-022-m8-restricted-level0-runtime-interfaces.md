@@ -3337,10 +3337,11 @@ executor; the release rows as above; and `scripts/check.sh` green, its step of
 ## Implementation notes of slice P2.1 (WS-P2, round 1)
 
 Slice WS-P2.1 (L.4; G.1–G.4, J row 2, L.9's row P2.1; D40 question 4) on main 9e0b819, the merge
-of slice M8.0, merged with main 366a70a and 6bc9e11 (documents only) and 698a839 (slices WS-D8.1
-and WS-E9.0) before its verification: M8's measuring stream in round 1. It builds M8's two
-instruments and measures; it changes no runtime code, and its measurements stay on 9e0b819, which
-RESULTS.md's section says. What landed, with the exact names:
+of slice M8.0, merged with main 366a70a and 6bc9e11 (documents only), 698a839 (slices WS-D8.1 and
+WS-E9.0), b6ca973 (ADR-023, documents only), eea7c16 (slice WS-B8.1), fce6c08 (slice WS-L1.1) and
+e5922af (slice WS-A12.2) before its verification: M8's measuring stream in round 1. It builds M8's
+two instruments and measures; it changes no runtime code, and its measurements stay on 9e0b819,
+which RESULTS.md's section says. What landed, with the exact names:
 
 - **`crates/mt-conformance/benches/level0_costs.rs`** (`harness = false`, a `[[bench]]` of
   `mt-conformance`; compiled by `scripts/check.sh`, never run by it): G.1's seven sections —
@@ -3378,3 +3379,87 @@ RESULTS.md's section says. What landed, with the exact names:
   cold number under its criterion failing whatever the warm one, a warm cell without a number),
   and the bench's warm table (the 15-worker rows reported, the 8-worker ones not, the criterion
   the cold rows').
+
+**The method as run.** Pass 1 measured on 2026-10-29 and 2026-10-30 in eight holds of the
+measuring lock (`hold.py` in the slice's scratch directory: the lock taken with `O_EXCL`, a quiet
+reading within 25 minutes, every command from a quiet reading of its own, a command repeated up to
+three times a hold when a section was marked, at most 60 minutes a hold by the commands' estimates,
+ten minutes between holds). The first day's holds were cut short by the machine's load (the first
+found no quiet reading in 25 minutes), shared with the slices measuring beside this one, and stopped
+for the owner's account switch; the restart wiped the scratch directory, so every number not yet in
+`RESULTS.md` was measured again on the second day, on the same trees built again byte for byte. The
+builds: 9e0b819 (M8.0's merge) and 9b2c121 (the release tree) as release builds of `git archive`s in
+target directories of their own, each over the image it built; e4b4bfb as C.1's base; e773b04's
+benches (this slice's, over 9e0b819's crates). Nothing merged into the branch after 9e0b819 is in a
+measured binary, as `RESULTS.md`'s section says.
+
+**The holds** (each one's commands, readings and repeats in `RESULTS.md`'s holds table): 1,
+2026-10-29 14:25–14:50, no quiet reading in 25 minutes; 2, 15:40–15:58, the checks and `scaling
+--warm` marked; 3, 16:57–17:47, the `idle` row, C.1's loop at 0 and 2 560 bytes and one check's row;
+4, 18:27–18:46, `tx_costs` and `g5`, stopped for the owner's account switch; 5, 2026-10-30
+03:57–04:20, the checks cold and warm, the loop at 1 280 bytes, `scaling --warm`, `tm_costs` on both
+trees, `commit_clock` but one section, the families' conflict, recovery and tm-level rows; 6,
+04:41–05:08, that section, the families' layers, members, reads and parks, `sched_costs`' nine
+programs; 7, 05:18–06:05, the checks over two more environment sizes, the members, round trips and
+publications beside the release tree, `gc_costs`, the horizon, the soak's wall time on both trees,
+`level0_costs`' other sections and, at its end, E.4 (a)'s counts; 8, 06:15–06:19, the release tree's
+second `members` and `futures-loops`. Every marked command ran again, in its hold or a later one,
+until its sections were quiet; none was dropped.
+
+**The numbers at a glance** (`RESULTS.md`, "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0
+base (9e0b819)"): the three checks on 15 workers 9.99×, 8.41× and 5.76× (criteria 8×, 7×, 5×; the
+release tree beside them 10.22×, 8.71×, 5.90×), **warm 10.73×, 8.57× and 5.76×** (operations 2 and 3
+of three in one process; reported, not a criterion); every check holding at three sizes of the
+environment. C.1's `Plain` loop 11.0–11.6 % below e4b4bfb, within 1.5 % of the release tree's. An
+empty transaction 0.85 µs; a transactional read 13.2 ns a binding; a member 0.89 µs on one worker
+(window 16); a retry 0.12 µs + 2.3 ns an undo entry; D.8's rule keeps the tick; a re-execution
+86.4 µs; an exported failure 14.25 µs; 0.31–0.35 ms of pause per MB live, 10.9 % of the soak's
+tests; the soak 1.97 s a seed, the tag budget's horizon 1.4 hours of allocating callbacks on 15
+workers and 279 hours of soaking. The `idle` row: the flag on costs +0.69 % on C.1's loop verbatim,
++0.28 % over a rejected method, −0.31 % over a pure one under the floor (medians of three sizes;
+G.5's rule ii allows 2 %).
+
+**What moved against P1.4, and why** (`RESULTS.md`, "What moved against P1.4, and why where it can
+be told"): (1) G.5's inline loops run 2.3 to 7.3 % faster on M8.0 than on the release tree at three
+sizes of the environment while its operations take the same time, so every speed-up over an inline
+loop reads lower — the checks 9.99×, 8.41× and 5.76× against P1.4's 10.26×, 8.81× and 5.72× —: the
+binary's code (M8.0's `run_for` keeps its `Plain` arm and adds the skeleton modes out of line, the
+binary 35 680 bytes larger), not a stack offset; not located further. (2) C.1's `Plain` loop does
+not move, within 1.5 % of the release tree's at three sizes: `run_for`'s test and the barrier's
+`GUARDED` constant cost the dispatch nothing measurable. (3) A member inside a transaction costs
+about 0.05 µs more (6 % of its overhead) where M4's invocation costs the same: once a member, not
+located. (4) The round trips' and the publications' drift against P1.3, 4 to 8 %, is the session's:
+beside the release tree in one hold they read the same within 0.3 µs. (5) Everything else reads P1.3's
+or the release tree's within its noise; the parks keep their growth with the family's size, which
+slice A12.2 removes.
+
+**`tools/baseline_check.py` on the section**: BASELINE-VERDICT
+
+**Departures.** (1) The pass's first day lost its scratch directory to the machine's restart; its
+quiet rows were already in `RESULTS.md` and are kept with their times, the rest measured again.
+(2) The counts (E.4 a) ran under the lock at the end of Hold 7, without
+quiet readings — counts do not depend on the load —, instead of between holds with the lock free,
+so that no other slice's measurement met them. (3) Rows beyond P1.3's commands, added when Hold 6's
+comparisons across sessions moved: the checks over two more environment sizes and the members, round
+trips and publications alternating with the release tree. (4) `level0_costs`' `kernels` and `corpus`
+ran once in their `--quick` form — nothing speculates on 9e0b819 —; P2.2 runs them whole.
+(5) `TaskSchedulingTest`'s 9 tests are not counted in the horizon's composition, as in every pass;
+on M8.0 its run ended with an unhandled `MessageNotUnderstood`, where the release tree's did not
+reach `run`'s step budget. (6) The in-process family rows ran in e773b04's bench binary, whose
+`family_costs` carries the warm table's code, so their layout is not P1.3's.
+
+**For P2.2 and P2.3.** `level0_costs` as built: `--only attempt,handoff,idle,thrash,kernels,collect,
+corpus`, `--workers a,b,…` (defaults: `attempt` 1,15; `thrash` 15; `kernels` 1,4,8,15 and the
+reference executor; `collect` 1,15; `handoff` on 15 only), `--runs N` (5), `--pads a,b,…` (`idle`;
+0, 1 280 and 2 560 bytes), `--build NAME=MANYTALK,IMAGE` repeated (every section on every build,
+alternating run by run), `--manytalk`, `--image`, `--quick`. Every doit defines `Level0Bench` at run
+time and answers `{ ms }` and the deltas of `RuntimeDiagnostics levelZero`'s fourteen counts in
+N.1's order, so the bench needs an image whose façade answers fifteen fields (M8.0's does). Each
+section prints the candidacy summaries of the methods it sends and says under its table whether
+anything speculated; on 9e0b819 nothing does. A frame issues at most eight attempts (L1.1's notes),
+so the kernels' sends sit in a method of their own, as G.1 has them. Compare builds with `--build`,
+the flag on and off alternating inside each build. The baseline's warm table: `family_costs --only
+scaling --warm`. This section's checks table carries a `warm` column, which `baseline_check.py`
+reports beside each check.
+
+**Verification**: VERIFICATION

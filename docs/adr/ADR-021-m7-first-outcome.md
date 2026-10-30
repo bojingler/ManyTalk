@@ -872,7 +872,9 @@ the ratified checks keep (`tools/baseline_check.py`, J.1 step 5); its remaining 
 warm — `family_costs --only scaling --warm`: the doit's inline loop, then three operations at its
 top level in one process, the first discarded and the median of the rest, on 8 and 15 workers —
 and `tools/baseline_check.py` reports a checks table's `warm` column beside each cold number; the
-criterion stays the cold shape's recorded number until the owner decides (D40, question 4).
+criterion stays the cold shape's recorded number until the owner decides (D40, question 4). The
+flag-off baseline's pass 1 on the M8.0 base (9e0b819; `RESULTS.md`, 2026-10-30) measured them warm
+at 10.73×, 8.57× and 5.76× beside the cold 9.99×, 8.41× and 5.76×.
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the owner is told; a rule's outcome that changes a layout goes through the amendment it names):
