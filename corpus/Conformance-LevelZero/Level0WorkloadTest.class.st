@@ -14,8 +14,8 @@ own methods answering as without the flag. Both executors, over seeds, under MAN
 outcome across sessions with and without the flag, and every workload's digest under manytalk run
 — is tools/level0_diff.py's. These are the stage-7 gate's checks beside the matrix (K.3), no
 rows. WS-D8.1 wrote the first two as skeletons with the form's shape (round 1); WS-D8.2 filled
-F.3's workloads and wrote the four family tests (round 2); each skips until WS-L1.2's
-withoutLevelZeroDo: has merged."
+F.3's workloads and wrote the four family tests (round 2), and every one runs since WS-L1.2's
+withoutLevelZeroDo: merged."
 Class {
 	#name : #Level0WorkloadTest,
 	#superclass : #Level0Case,
@@ -55,7 +55,6 @@ Level0WorkloadTest >> deltasOf: aFamily seed: anInteger [
 Level0WorkloadTest >> testEverySeedsDigestUnderTheFlagIsTheOraclesDigest [
 	"ADR-022 F.2's first level over the workload's own seeds 1 to 8 (the runner's seeds vary the
 	schedule): every seed's digest under the flag is the oracle's, and every flagged run attempted."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	1 to: 8 do: [ :seed | self assertDigestOfSeed: seed ]
@@ -67,7 +66,6 @@ Level0WorkloadTest >> testBothReceiverShapesAnswerTheOraclesDigest [
 	instance-side sends of an ordinary object whose methods never read its slots
 	(NO_RECEIVER_READ); a seed whose kernels take both shapes answers the oracle's digest, and its
 	flagged run attempted."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	self assert: ((Level0Workload seed: 191) run size) >= 2.
@@ -80,7 +78,6 @@ Level0WorkloadTest >> testTheThrashWorkloadIsSuppressedAndAnswersTheOraclesResul
 	attempt a guard drops, each observed at once — answers the oracle's total under the flag; the
 	predictor suppressed the method after a guard's drop, so the flagged run counted a guard's drop
 	and a suppression."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	1 to: 4 do: [ :seed |
 		| counts |
@@ -96,7 +93,6 @@ Level0WorkloadTest >> testTheSignallingKernelsDropAndTheirHandlersAnswer [
 	SubscriptOutOfBounds and MessageNotUnderstood after their loops; under the flag each attempt
 	that met its signal was dropped with the cause exception and the send re-executed inline,
 	where the issuing frame's handler answered the exception's class name — the oracle's result."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	1 to: 4 do: [ :seed |
 		| counts |
@@ -111,7 +107,6 @@ Level0WorkloadTest >> testTheGuardedKernelsRewindTheLongPrefix [
 	their loops, then reads an ordinary object's datum and a shared cell and computes before its
 	observation; under the flag the drops rewound the frame to the send — the prefix's reads
 	discarded and read again by the replay — and the family answers the oracle's result."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	1 to: 4 do: [ :seed |
 		| counts |
@@ -126,7 +121,6 @@ Level0WorkloadTest >> testTheCorpusMethodsAnswerTheOraclesResult [
 	"ADR-022 F.3: the corpus family sends the corpus's own pure methods sampled by their selectors
 	— each of the four pairs of sites drawn over the seeds 1 to 8 — and answers the oracle's result
 	under the flag, its flagged runs attempting."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	1 to: 8 do: [ :seed |
 		self forgetPredictions.
