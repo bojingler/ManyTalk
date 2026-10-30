@@ -3957,3 +3957,21 @@ actors, closed only by their principal) and `inspect.elements` (under the task's
 the run word costs two relaxed stores per run of a process (`run_quanta`); the parked pair costs
 nothing but at a world stop. WS-L1.2: the provisional-attempts view renders the Level 0 records
 generically until their badge is added at L1.2's merge.
+
+**Verification** (2026-10-30, on the slice merged with main 5c5bc52). `scripts/check.sh` green. The
+SUnit suite under each executor: 1759 tests, 1672 passing and 87 skipped — main's 1753, 1666 and 87
+with the slice's six `ToolSessionTest` legs (`diag.workers` counts only; the Workers counts of a
+`parallelCollect:` under both executors; `lifecycle.closeActor` on an idle actor with its refusals
+and on a busy one; a durable session's actors with its evaluator's turn; `inspect.elements` past
+one page) —; the fault-injection build 1716 passing and 43 skipped under each executor. Over 200
+parallel and 100 reference seeds the Workers leg and the actors' legs hold. Small changes to other
+streams' files, each in a commit of its own: WS-L's kernel table registers `workersSnapshot` with
+`RuntimeDiagnostics workers` and the `PRIMITIVES.md` rows; WS-D8's `StagedConformanceTest`
+(R-21.1-08) asks `inspect.elements` beside its siblings, notReadable over another principal's
+object, where it pinned the cut's `unavailable`, with the row's note and the statement's text;
+`mt-tx`'s test pin of the registry's size (253, 29 diagnostics). The browser checks against
+throw-away servers on `--port 0`: every leg passes — the default, `--two-tabs`, `--actor-cycle`,
+`--regions`, `--attempts`, `--edit`, `--inspect` with its pages, `--reload`, `--busy`,
+`--cancel-evaluation`, `--takeover`, and the new `--cancel` and `--workers` (under
+`serve --parallel`: "Workers: 15 of 15 busy", the evaluation's row 14, its 14 members named and
+running) —; the tool tests green.
