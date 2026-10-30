@@ -4934,6 +4934,22 @@ other slices' runs, so no time here is a measurement):
   begun at 12:52 with the lock free, was stopped at 13:08 inside WS-A12.3's hold (from 13:03) and
   run again after it. Every later heavy job looked in the foreground first and started through a
   wrapper that exits while the lock exists.
-- *After WS-L1.2's merge*, the slice's last step: the seven tests' first lines removed and
-  everything run again — the suite's counts, `check.sh`, the gate over 100 seeds, where
-  `differential` and `gate-stage7` are then expected to pass with the rows' scripted legs.
+- *After WS-L1.2's merge*, the slice's last step (main 4af8938 — WS-E9.1, WS-L1.2, WS-A12.3 —
+  merged as b7a8d1f; the seven tests' first lines removed in f0094ee): the suite under each
+  executor 1764 tests, 1673 passing and 91 skipped without the flag and 1720 and 44 with it; the
+  fault-injection build 1717 and 47, and with the flag all 1764 passing — main's counts and the
+  slice's tests (the four new skipping without the flag, all seven passing with it);
+  `Conformance-LevelZero` under `--level0` 47 passing under each executor; `scripts/check.sh` green
+  (17:19–17:36, the tools' 290 tests among it; begun with the lock free, it ran into WS-L1.3's
+  second hold from 17:25 and was let finish). **The stage-7 gate passed over 100 seeds** (17:49 to
+  18:14, 25 min 23 s, the lock free throughout), every step: the stage-6 gate inside in 910 s
+  (stage gates 5 and 6, all 236 and all 286 rows; its reference run 1764 tests, 1673 passed, its
+  soak's 980 tests, 889 passed); the suite under `--reference --level0` 1764 tests, 1720 passed and
+  44 skipped; `Conformance-LevelZero` 47 of 47 over reference seeds 1..300 (105 s), on one worker
+  over seeds 1..100 and under `MANYTALK_GC_STRESS=97` with both executors; the flagged soak's 980
+  tests over parallel seeds 1..100, 936 passed and 44 skipped (275 s), the fault-injection soak's
+  234 passed; `differential` 3193 outcomes and 65 traces the oracle's, the 36 results of the six
+  `Level0WorkloadTest`s passing; the workloads' 400 runs every digest the oracle's; the exit tests
+  and the model check at its full bound (3 tests, 4.4 s); and `gate-stage7` — a dry run below 1000
+  seeds — stage gate 7 with all 288 rows passing, both stage-7 rows `planned` → `passing`, the
+  mode and soak gates passed. Nothing was written: the gate over 1000 seeds records the rows.

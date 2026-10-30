@@ -2957,7 +2957,9 @@ be idle, as WS-L1.2 had it wait too), and `TaskSchedulingTest`'s helper reading 
 snapshot twice (one snapshot per look now) —, and two said that WS-L1.2 had not merged: the
 workload tests skip, so the required passes fail, and the rows' scripted legs skip, so the rows stay
 `planned`. The 65 traces compared were all equal, and the workloads' 400 runs answered the oracle's
-digests (ADR-022's notes of slice D8.2).
+digests. After WS-L1.2's merge (main 4af8938) the rehearsal passed every step in 25 min 23 s:
+stage gate 7 with all 288 rows passing as a dry run, both stage-7 rows `passing` there, 3193
+outcomes and 65 traces the oracle's (ADR-022's notes of slice D8.2).
 
 ## The staged-conformance statement of ManyTalk 0.1
 
