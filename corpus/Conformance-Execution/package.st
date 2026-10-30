@@ -7,8 +7,10 @@ plain temporaries with its reflective counterpart; and the two roots of Object (
 F.7, row R-1-01): ObjectBranchesTest asserts that Object subclasses is exactly ValueObject and
 IdentityObject, and that a run-time class definition under Object (Behavior primDefine:, slice
 WS-A11.1's classDefine) is refused before effect; and weak references (spec §28.4, ADR-023 F.1,
-slice WS-W2.1, rows R-28.4-01 to R-28.4-03): WeakReferencesTest asserts that a weak slot never
-exposes an aborted or retried attempt's allocation, that an attempt's and a borrower's reads of a
-weak slot around a collection agree, and that a slot is cleared only when nothing else reaches its
-referent, refuses a value at the store and stays nil until a store."
+slices WS-W2.1 and WS-W2.2, rows R-28.4-01 to R-28.4-04): WeakReferencesTest asserts that a weak
+slot never exposes an aborted or retried attempt's allocation, that an attempt's and a borrower's
+reads of a weak slot around a collection agree, and that a slot is cleared only when nothing else
+reaches its referent, refuses a value at the store and stays nil until a store; and that an
+ephemeron keeps its value part exactly while its key is reached from elsewhere, refuses a value
+as its key, and exposes no aborted or retried attempt's allocation."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

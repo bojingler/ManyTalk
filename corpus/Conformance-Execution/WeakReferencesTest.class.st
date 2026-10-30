@@ -1,9 +1,10 @@
 "Conformance tests of weak references (spec §28.4: ""Instance enumeration, weak references, and
 finalization must not expose provisional or discarded allocations. … Collection timing is not
 deterministic, but application-visible observations still require a legal reference
-explanation.""; ADR-023 B.2, C.3, C.5, F.1, the owner's decision D47; slice WS-W2.1): the rows
-R-28.4-01 to R-28.4-03, hand-selected R- rows of stage 1, over WeakArray, whose slots the
-collector's weak policy clears since slice WS-W2.1.
+explanation.""; ADR-023 B.2, C.3, C.5, D.1, F.1, the owner's decision D47; slices WS-W2.1 and
+WS-W2.2): the rows R-28.4-01 to R-28.4-04, hand-selected R- rows of stage 1, over WeakArray, whose
+slots the collector's weak policy clears since slice WS-W2.1, and Ephemeron, which the
+collector's fixpoint clears since slice WS-W2.2.
 
 - R-28.4-01: a weak slot never exposes a discarded allocation — after an attempt that stored its
   own allocation into one aborts or retries, the slot answers what it held before the attempt or
@@ -14,6 +15,11 @@ collector's weak policy clears since slice WS-W2.1.
 - R-28.4-03: weak-slot observations have a legal reference explanation — a slot is cleared only
   when nothing outside it reaches its referent, a store into a weak slot refuses a value (D47), and
   a cleared slot stays nil until a store.
+- R-28.4-04: ephemerons have a legal reference explanation and expose no discarded allocation —
+  an ephemeron's value part is kept while its key is reached from elsewhere and cleared with it, a
+  value part that reaches its own key not keeping it; a store into an ephemeron's key refuses a
+  value (D47); after an attempt that stored its own allocations into one aborts or retries, it
+  holds what it held before the attempt, never the discarded objects.
 
 The referents are made by class-side helpers whose frames have returned (C.5: a frame's
 temporaries hold their objects), the collections forced with RuntimeDiagnostics collectGarbage;
@@ -293,4 +299,168 @@ WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 	self assert: (array basicAt: 2 put: nil) isNil.
 	self assert: (array at: 1 put: nil) isNil.
 	self assert: (array at: 1) isNil
+]
+
+{ #category : #support }
+WeakReferencesTest class >> ephemeronsOn: aHolder [
+	"R-28.4-04's three ephemerons, made with candidacy off: one on the object slot 1 of aHolder
+	holds, its value part referring back to its key and holding a fresh object; one on a fresh
+	object only its own value part reaches; one on the first's fresh object, which only the
+	first's value part reaches."
+	^ self withoutSpeculation: [
+		| own inner |
+		own := self fresh: 2.
+		inner := self fresh: 3.
+		{
+			Ephemeron key: (aHolder at: 1) value: (Array with: (aHolder at: 1) with: inner).
+			Ephemeron key: own value: (Array with: own).
+			Ephemeron key: inner value: (Array with: inner) } ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> storeOwnInto: anEphemeron and: aHolder [
+	"R-28.4-04's attempt: its own allocations — fresh objects that only it reaches once this frame
+	has returned — become anEphemeron's key, by instVarAt: 1 put:, and its value part, and an
+	Ephemeron of its own goes into slot 1 of aHolder; with candidacy off."
+	self withoutSpeculation: [
+		| own |
+		own := self fresh: 2.
+		anEphemeron instVarAt: 1 put: own.
+		anEphemeron value: (self fresh: 3).
+		aHolder at: 1 put: (Ephemeron key: own value: (self fresh: 4)) ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> noteEphemeron: anEphemeron before: aKey and: aValue [
+	"R-28.4-04's notes: whether anEphemeron holds the key and the value part it held before the
+	attempt."
+	self note: (anEphemeron key == aKey ifTrue: [ 'w04key:pre' ] ifFalse: [ 'w04key:other' ]).
+	self note: (anEphemeron value == aValue ifTrue: [ 'w04value:pre' ] ifFalse: [ 'w04value:other' ])
+]
+
+{ #category : #tasks }
+WeakReferencesTest class >> retriedEphemeronAttemptPolling: aFlag [
+	"R-28.4-04's retried task (ADR-019 D.3): an attempt that reads aFlag notes what an ephemeron
+	holds before and after a forced collection, stores its own allocations into the ephemeron's key
+	and value part and polls aFlag; the test's write retries it, and the next attempt, which finds
+	the flag set, notes the ephemeron again — the rollback restored it — and commits."
+	| key previous ephemeron holder |
+	key := self fresh: 1.
+	previous := self fresh: 0.
+	ephemeron := Ephemeron key: key value: previous.
+	holder := Array new: 1.
+	Transaction atomic: [
+		aFlag at: 1.
+		self noteEphemeron: ephemeron before: key and: previous.
+		RuntimeDiagnostics collectGarbage.
+		self noteEphemeron: ephemeron before: key and: previous.
+		self storeOwnInto: ephemeron and: holder.
+		self note: #w04stored.
+		[ (aFlag at: 1) = 0 ] whileTrue: [ Processor yield ] ].
+	^ ephemeron key == key ifTrue: [ #restored ] ifFalse: [ #committed ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAnEphemeronsValuePartLivesExactlyAsLongAsItsKey [
+	<conforms: 'R-28.4-04'>
+	"An ephemeron keeps its key and its value part while its key is reached from somewhere other
+	than ephemerons' value parts — the test's holder, or a surviving ephemeron's value part — and
+	loses both together once nothing else reaches the key, a value part that refers back to its own
+	key keeping nothing (ADR-023 D.1); a cleared ephemeron stays cleared through later collections."
+	| holder ephemerons |
+	holder := Array with: (WeakReferencesTest fresh: 1).
+	ephemerons := WeakReferencesTest ephemeronsOn: holder.
+	RuntimeDiagnostics collectGarbage.
+	self deny: (ephemerons at: 1) isCleared.
+	self assert: (ephemerons at: 1) key == (holder at: 1).
+	self assert: ((ephemerons at: 1) value at: 1) == (holder at: 1).
+	self assert: (ephemerons at: 2) isCleared.
+	self assert: (ephemerons at: 2) value isNil.
+	self deny: (ephemerons at: 3) isCleared.
+	self assert: (ephemerons at: 3) key == ((ephemerons at: 1) value at: 2).
+	holder at: 1 put: nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (ephemerons allSatisfy: [ :each | each isCleared and: [ each value isNil ] ]).
+	RuntimeDiagnostics collectGarbage.
+	self assert: (ephemerons allSatisfy: [ :each | each isCleared ])
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
+	<conforms: 'R-28.4-04'>
+	"D47: an ephemeron's key is never a value — Ephemeron key:value:, instVarAt: 1 put: and
+	WeakIdentityKeyDictionary >> at:put: refuse every value as the key with InvalidArgument before
+	any change, decided by the value's branch, so no value is ever a key and none is ever cleared
+	—, while the value part takes any object; nil and identity objects, a read-only one included,
+	are stored as the key."
+	| key literal ephemeron values |
+	key := WeakReferencesTest fresh: 1.
+	literal := #(1 2).
+	ephemeron := Ephemeron key: key value: nil.
+	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #key -> (OrderedCollection new) }.
+	values do: [ :value |
+		self should: [ Ephemeron key: value value: 1 ] raise: InvalidArgument.
+		self should: [ ephemeron instVarAt: 1 put: value ] raise: InvalidArgument.
+		self should: [ WeakIdentityKeyDictionary new at: value put: 1 ] raise: InvalidArgument.
+		self assert: ephemeron key == key.
+		self assert: (ephemeron value: value) == value.
+		self assert: ephemeron value == value ].
+	self assert: (ephemeron instVarAt: 1 put: literal) == literal.
+	self assert: (ephemeron instVarAt: 1 put: key) == key.
+	self deny: ephemeron isCleared
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAnAbortedAttemptsAllocationIsNeverExposedThroughAnEphemeron [
+	<conforms: 'R-28.4-04'>
+	"An attempt stores its own allocations into an ephemeron made before it — as its key and as its
+	value part — and an ephemeron of its own into a holder, keeps them through a forced collection
+	inside the attempt (its owner is inside it, C.3 a), and aborts: the ephemeron answers the key
+	and the value part it held before, and the holder nil, never the discarded allocations, before
+	and after a collection."
+	| key previous ephemeron holder outcome |
+	key := WeakReferencesTest fresh: 1.
+	previous := WeakReferencesTest fresh: 0.
+	ephemeron := Ephemeron key: key value: previous.
+	holder := Array new: 1.
+	outcome := [
+		Transaction atomic: [
+			WeakReferencesTest storeOwnInto: ephemeron and: holder.
+			RuntimeDiagnostics collectGarbage.
+			WeakReferencesTest note: (ephemeron key first = 2 ifTrue: [ 'w04own:kept' ] ifFalse: [ 'w04own:lost' ]).
+			Error signal: 'abort the attempt' ] ]
+		on: Error
+		do: [ :e | e return: #aborted ].
+	self assert: outcome equals: #aborted.
+	self assert: (self notesBeginningWith: 'w04own:') equals: #(#'w04own:kept').
+	self assert: ephemeron key == key.
+	self assert: ephemeron value == previous.
+	self assert: (holder at: 1) isNil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: ephemeron key == key.
+	self assert: ephemeron value == previous.
+	self assert: (holder at: 1) isNil
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testARetriedAttemptsAllocationIsNeverExposedThroughAnEphemeron [
+	<conforms: 'R-28.4-04'>
+	"A task's attempt reads a shared flag, notes an ephemeron's key and value part before and after
+	a forced collection, stores its own allocations into them and polls the flag; the test sets the
+	flag, the attempt's next read fails the read-version extension and it retries (ADR-019 D.3).
+	Every attempt — the retried one included — notes the ephemeron as it was before the
+	transaction, before and after its collection: never the discarded allocations of the attempt
+	before it."
+	| flag task notes attempts |
+	flag := SharedStorage size: 1 initial: 0.
+	task := Task execute: [ WeakReferencesTest retriedEphemeronAttemptPolling: flag ].
+	self waitUntil: [ (self notesBeginningWith: 'w04stored') notEmpty ].
+	flag at: 1 put: 1.
+	self assert: #committed equals: task observation value.
+	notes := self notesBeginningWith: 'w04'.
+	attempts := notes count: [ :each | each == #w04stored ].
+	self assert: attempts >= 2 description: 'the first attempt retried'.
+	self assert: (notes count: [ :each | each == #'w04key:pre' ]) equals: 2 * attempts.
+	self assert: (notes count: [ :each | each == #'w04value:pre' ]) equals: 2 * attempts.
+	self assert: (notes noneSatisfy: [ :each | each endsWith: ':other' ])
 ]
