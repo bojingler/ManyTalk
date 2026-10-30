@@ -1,0 +1,11 @@
+# The fixture's traced tests (tools/tests/test_level0_diff.py): the shape of
+# conformance/level0-trace-tests.toml, one group naming the fixture's two scripts that fix every
+# arrival; Fixture-Scripted.ScriptedTest>>testTwoProcessesReorderLegally is left out, as a
+# multi-process test whose arrivals may reorder under the flag is (ADR-022 F.2).
+
+[[group]]
+reason = "the fixture's scripts fix every arrival"
+tests = [
+    "Fixture-Scripted.ScriptedTest>>testOneProcessKeepsItsTrace",
+    "Fixture-Scripted.ScriptedTest>>testTraceDisagrees",
+]

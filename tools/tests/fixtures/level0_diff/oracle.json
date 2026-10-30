@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "run": {
+    "tool": "manytalk test --coverage",
+    "manytalk": "0.1.0",
+    "image": "build/kernel.mtimage",
+    "mode": "reference",
+    "seed": 1,
+    "schedules": true,
+    "started": "1793433600",
+    "duration_ms": 1200
+  },
+  "results": [
+    {"test": "Fixture-Agree.AgreeTest>>testPasses", "status": "passed", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Agree.AgreeTest>>testFailsAlike", "status": "failed", "message": "[seed 1] Assertion failed: 3 ~= 4", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Agree.AgreeTest>>testSkipsAlike", "status": "skipped", "message": "needs WS-L1.1, WS-L1.2 (ADR-022 L)", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Conformance-LevelZero.LevelZeroHashTest>>testRunsOnlyUnderTheFlag", "status": "skipped", "message": "needs manytalk --level0 (ADR-022 A.1, K.1: a level0 test runs under the flag only)", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Fixture-Agree.FeatureTest>>testNeedsTheFeature", "status": "skipped", "message": "needs feature fault-injection", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Fixture-Seeded.SeededTest>>testOutcomeDisagrees", "status": "passed", "seed": 1, "orders": [], "duration_ms": 2},
+    {"test": "Fixture-Seeded.SeededTest>>testMessageDisagrees", "status": "failed", "message": "[seed 1] Expected 3 but was 4", "seed": 1, "orders": [], "duration_ms": 2},
+    {"test": "Fixture-Seeded.SeededTest>>testFailsOnlyUnderTheFlag", "status": "skipped", "message": "needs manytalk --level0 (ADR-022 A.1, K.1: a level0 test runs under the flag only)", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Fixture-Scripted.ScriptedTest>>testOneProcessKeepsItsTrace", "status": "passed", "seed": 1, "orders": ["oneProcess"], "checkpoints": ["childAccepted", "noteA", "noteB", "noteC"], "duration_ms": 3},
+    {"test": "Fixture-Scripted.ScriptedTest>>testTraceDisagrees", "status": "passed", "seed": 1, "orders": ["fixedOrder"], "checkpoints": ["noteA", "noteB", "noteC"], "duration_ms": 3},
+    {"test": "Fixture-Scripted.ScriptedTest>>testTwoProcessesReorderLegally", "status": "passed", "seed": 1, "orders": ["twoProcesses"], "checkpoints": ["awaitOutcomeParked", "childReady", "noteZ"], "duration_ms": 3},
+    {"test": "Conformance-LevelZero.Level0WorkloadTest>>testDigest", "status": "skipped", "message": "needs manytalk --level0 (ADR-022 A.1, K.1: a level0 test runs under the flag only)", "seed": 1, "orders": [], "duration_ms": 0}
+  ]
+}

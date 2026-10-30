@@ -24,7 +24,9 @@
 //! `--seeds A..B` runs every selected test once per seed and reports the worst outcome per test
 //! with `seeds_run` and `failed_seeds`; `--seed N` is a single-seed run. Per result the host
 //! records `orders` (the schedule scripts the test completed) and, for a failing entry,
-//! `checkpoints` (the names passed, in order).
+//! `checkpoints` (the names passed, in order) — since slice WS-D8.2 also for a passing entry of a
+//! single-seed run whose test completed a script, the pass trace `tools/level0_diff.py --traces`
+//! compares with the flag and without it for the single-process scripted tests (ADR-022 F.2).
 //!
 //! `Transcript` output is asynchronous since M3 (the `Transcript` service actor, ADR-017 J): after
 //! every test — once its trace is read — and before the transcript section, the runner drains
@@ -140,7 +142,8 @@ struct SeedResult {
     message: String,
     /// Scripts the test completed (`orders`).
     orders: Vec<String>,
-    /// Checkpoints passed, recorded for a failing entry.
+    /// Checkpoints passed, recorded for a failing entry and for a passing one that completed a
+    /// script (its pass trace, ADR-022 F.2).
     checkpoints: Vec<String>,
     /// Processes of the run still live after the runner cancelled them: the test's remaining
     /// seeds are not run.
@@ -271,9 +274,12 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     }
     session.interp.clear_fault_scope();
     let orders = session.sched.take_completed_scripts();
-    // The checkpoints and the seed prefix belong to a failing entry; a skip carries its plain
-    // reason (`--require-soak` lists it).
-    let checkpoints = if status.is_failing() {
+    // The checkpoints belong to a failing entry, and to a test that completed a script: its pass
+    // trace, which `tools/level0_diff.py --traces` compares flag on against off for the
+    // single-process scripted tests (ADR-022 F.2, slice WS-D8.2; a single-seed run keeps it,
+    // `aggregate`). The seed prefix is a failure's; a skip carries its plain reason
+    // (`--require-soak` lists it).
+    let checkpoints = if status.is_failing() || (status == Status::Passed && !orders.is_empty()) {
         session.sched.script_status().trace
     } else {
         Vec::new()
@@ -563,7 +569,9 @@ fn live_processes(session: &Session) -> String {
     }
 }
 
-/// The worst outcome of `runs` (all of one test), with the message of the first failing seed.
+/// The worst outcome of `runs` (all of one test), with the message of the first failing seed —
+/// and its checkpoints; a passing single-seed run keeps the pass trace of the script it completed
+/// (ADR-022 F.2, slice WS-D8.2), a passing soak none.
 fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
     let worst = runs
         .iter()
@@ -607,7 +615,11 @@ fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
         seeds_run: runs.len(),
         failed_seeds,
         orders,
-        checkpoints: first_bad.map(|r| r.checkpoints.clone()).unwrap_or_default(),
+        checkpoints: match (first_bad, runs) {
+            (Some(bad), _) => bad.checkpoints.clone(),
+            (None, [only]) if only.status == Status::Passed => only.checkpoints.clone(),
+            (None, _) => Vec::new(),
+        },
         duration: Duration::ZERO,
         turns: runs.iter().map(|r| r.turns.len()).sum(),
         spawned_turns: runs
@@ -834,7 +846,8 @@ fn results_json(
         }
         out.push_str(", \"orders\": ");
         out.push_str(&json_strings(&result.orders));
-        if result.status != Status::Passed && !result.checkpoints.is_empty() {
+        // A failing entry's trace, or a passing single-seed scripted test's (slice WS-D8.2).
+        if !result.checkpoints.is_empty() {
             out.push_str(", \"checkpoints\": ");
             out.push_str(&json_strings(&result.checkpoints));
         }
@@ -1105,6 +1118,27 @@ mod tests {
         assert_eq!(all_passed.status, Status::Passed);
         assert!(all_passed.failed_seeds.is_empty() && all_passed.message.is_empty());
         assert_eq!(aggregate("P.C>>testZ", &[]).status, Status::Error);
+    }
+
+    #[test]
+    fn a_passing_single_seed_scripted_test_keeps_its_pass_trace() {
+        // ADR-022 F.2 (slice WS-D8.2): the pass trace of a passing scripted test in a single-seed
+        // run is written, for tools/level0_diff.py --traces; a passing soak keeps none.
+        let mut scripted = seed_result(1, Status::Passed, "");
+        scripted.orders = vec!["aThenB".into()];
+        scripted.checkpoints = vec!["a".into(), "level0Issued".into(), "b".into()];
+        let single = aggregate("P.C>>testS", std::slice::from_ref(&scripted));
+        assert_eq!(single.checkpoints, vec!["a", "level0Issued", "b"]);
+        let doc = results_json("k", "t", 1, &RuntimeOptions::default(), &[single]);
+        assert!(
+            doc.contains("\"status\": \"passed\", \"seed\": 1, \"orders\": [\"aThenB\"], \"checkpoints\": [\"a\", \"level0Issued\", \"b\"]"),
+            "{doc}"
+        );
+        let mut again = scripted.clone();
+        again.seed = 2;
+        let soak = aggregate("P.C>>testS", &[scripted, again]);
+        assert_eq!(soak.status, Status::Passed);
+        assert!(soak.checkpoints.is_empty(), "{:?}", soak.checkpoints);
     }
 
     #[test]
