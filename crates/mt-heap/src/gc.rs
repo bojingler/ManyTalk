@@ -2,7 +2,9 @@
 //! partition, rebuilds the `IdTable` and clears weak and discarded references. Since M2 slice 2
 //! it runs over the atomic words of `crate::space` while every other worker is parked
 //! (`crate::handshake`) and traces, beside the leader's own roots, the roots every parked or idle
-//! worker has lent.
+//! worker has lent. Since slice WS-A12.3 (ADR-022 J row 5) the copy takes the **tag census** its
+//! hooks ask for — the bit of every copied object's H1 tag ([`crate::census`]) — and hands it to
+//! them after the copy, the world still stopped.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -10,6 +12,7 @@ use std::time::{Duration, Instant};
 use mt_core::{AttemptId, Format, Header0, ObjectId, Oop};
 
 use crate::SharedHeap;
+use crate::census::TagCensus;
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
 use crate::space::{Chunk, Space, chunk_of, copy_chunk_words_for};
@@ -114,6 +117,9 @@ pub struct GcStats {
     /// the class table), the leader's holders and the roots the other workers lent (E.1's
     /// `lastRootsVisited`; §29.1 measures pauses against the root set).
     pub last_roots: u64,
+    /// The collections that took a tag census for their hooks (ADR-022 J row 5; slice WS-A12.3):
+    /// those whose hooks had retired tags awaiting a proof.
+    pub censuses: u64,
 }
 
 /// The copier: from-space and to-space are two spaces at disjoint virtual bases.
@@ -133,6 +139,10 @@ pub(crate) struct Copier<'a> {
     objects: u64,
     weak_cleared: u64,
     discarded_cleared: u64,
+    /// The tag census the hooks asked for (ADR-022 J row 5): every copied object's H1 tag is
+    /// noted; an empty census, covering nothing, when none was asked for or the copy is an image's
+    /// relocation.
+    census: &'a mut TagCensus,
 }
 
 impl Copier<'_> {
@@ -182,7 +192,9 @@ impl Copier<'_> {
         c.start
     }
 
-    /// The to-space word for `w`, copying the object on first visit.
+    /// The to-space word for `w`, copying the object on first visit — and noting its H1 tag in the
+    /// census (ADR-022 J row 5: every live object is copied exactly once, so the census sees
+    /// every tag a live object carries).
     fn fwd(&mut self, w: Oop) -> Oop {
         if !w.is_reference() {
             return w;
@@ -208,7 +220,11 @@ impl Copier<'_> {
             None
         };
         let dst = self.copy_target(attempt, n);
-        for k in 1..n {
+        // H1 (every object has both header words): its tag goes into the census.
+        let h1 = self.from.load(i + 1);
+        self.to.store(dst + 1, h1);
+        self.census.note((h1 >> 32) as u32);
+        for k in 2..n {
             self.to.store(dst + k, self.from.load(i + k));
         }
         self.to.store(dst, h0.without_gc_bits().raw());
@@ -298,7 +314,10 @@ impl SharedHeap {
     /// `from_chunks` is the chunk partition of `from` (discarded chunks are dropped, attempt
     /// labels preserved), `old_ids` the `IdTable` to rebuild. The caller has stopped the world.
     /// Every root location must be visited once: a second visit finds a to-space reference and
-    /// fails the from-space check of the copier (a holder traced twice is a bug).
+    /// fails the from-space check of the copier (a holder traced twice is a bug). `census` takes
+    /// the H1 tag of every object copied (ADR-022 J row 5), within the range its
+    /// [`TagCensus::begin`] opened — none for an empty census.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy(
         &self,
         from: &Space,
@@ -307,6 +326,7 @@ impl SharedHeap {
         old_ids: &IdTable,
         roots: &mut [&mut dyn Roots],
         lent: &[&WorkerSlot],
+        census: &mut TagCensus,
     ) -> Collected {
         to.reset();
         for c in from_chunks.iter().filter(|c| c.discarded) {
@@ -341,6 +361,7 @@ impl SharedHeap {
             objects: 0,
             weak_cleared: 0,
             discarded_cleared: 0,
+            census,
         };
         let mut nil = self.nil();
         nil = cp.fwd(nil);
@@ -392,6 +413,14 @@ impl SharedHeap {
     /// collection never grows it by time (`RuntimeDiagnostics collectGarbage` in a loop would
     /// otherwise read as pressure), and one worker keeps the space-based rule alone, so
     /// reference mode collects where it always did.
+    ///
+    /// **The tag census** (ADR-022 J row 5; slice WS-A12.3): when the heap has hooks
+    /// ([`SharedHeap::set_collection_hooks`]) and they ask for a census before the copy
+    /// ([`CollectionHooks::census_limit`](crate::CollectionHooks::census_limit)), the copy notes
+    /// every survivor's H1 tag in the heap's [`TagCensus`], and once the new space is installed —
+    /// the world still stopped, nothing moved since the copy — the hooks are told what it found
+    /// ([`CollectionHooks::census_taken`](crate::CollectionHooks::census_taken)): the authority
+    /// tables reissue the retired tags it proves absent. Both calls are part of the pause.
     pub(crate) fn collect_world(
         &self,
         roots: &mut [&mut dyn Roots],
@@ -407,7 +436,20 @@ impl SharedHeap {
             .unwrap_or_else(|e| e.into_inner())
             .take_chunks();
         let old_ids = std::mem::take(&mut *self.ids.lock().unwrap_or_else(|e| e.into_inner()));
-        let collected = self.copy(from, to, &from_chunks, &old_ids, roots, lent);
+        // The census the hooks ask for: the heap's bitmap, lent to the copy for the round; an
+        // empty one, which covers nothing, otherwise.
+        let hooks = self.hooks.get();
+        let limit = hooks.and_then(|hooks| hooks.census_limit());
+        let mut census_bits = limit.map(|_| self.census.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut empty = TagCensus::new();
+        let census: &mut TagCensus = match census_bits.as_deref_mut() {
+            Some(bits) => bits,
+            None => &mut empty,
+        };
+        if let Some(limit) = limit {
+            census.begin(limit);
+        }
+        let collected = self.copy(from, to, &from_chunks, &old_ids, roots, lent, census);
         // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
         self.chunks
             .lock()
@@ -417,6 +459,12 @@ impl SharedHeap {
         *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()) = old_ids;
         self.active.store(1 - from_i, Ordering::Release);
         from.reset();
+        let censused = census.is_taken();
+        if censused && let Some(hooks) = hooks {
+            hooks.census_taken(census);
+        }
+        census.end();
+        drop(census_bits);
         let used = to.top();
         let capacity = self.capacity_words();
         let pause = started.elapsed();
@@ -452,6 +500,7 @@ impl SharedHeap {
         stats.max_pause = stats.max_pause.max(pause);
         stats.last_live_words = used as u64;
         stats.last_roots = collected.roots;
+        stats.censuses += u64::from(censused);
         drop(stats);
         self.collections.fetch_add(1, Ordering::Release);
     }

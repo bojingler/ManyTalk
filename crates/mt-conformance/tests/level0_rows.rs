@@ -6,7 +6,8 @@
 //! at every allocation), the deferred reference's encoding and its passage through a collection
 //! untouched (D.1, D.7: not an object), and a running attempt stopped by its owner's drop request
 //! (H10 step 6), whose shell comes back dropped and whose chunks are discarded with nothing left
-//! for the collector to clear (ADR-019 B.7's check).
+//! for the collector to clear (ADR-019 B.7's check). Since slice WS-L1.2 a held shell too (F.4):
+//! its kept result forwarded in its slot through collections until the hold's token claims it.
 //!
 //! `MANYTALK_GC_STRESS=N` (any value) makes every test collect at every allocation where a test
 //! allocates in a loop, as `manytalk test` does under the variable.
@@ -293,6 +294,51 @@ fn the_hand_back_cycle_holds_through_a_collection_at_every_allocation() {
             let mut roots: [&mut dyn Roots; 1] = [&mut owner];
             object(&mut heap, &mut roots, -2)
         };
+        let accepted = table.resolve(slot).expect("done");
+        assert_eq!(heap.slot(accepted, 0), int(round), "round {round}");
+        assert!(table.free(slot));
+    }
+    assert_eq!(table.live(), 0);
+    heap.set_gc_stress(false);
+}
+
+#[test]
+fn a_held_shell_keeps_its_result_through_collections_until_its_hold_is_released() {
+    // F.4, D.7, I (slice WS-L1.2): an attempt held at `#level0Completed` keeps its result as its
+    // shell's operand, the shell handed back `Held` into its slot — the owner's root —, so a
+    // collection at every allocation forwards the result there; only the hold's token claims the
+    // held attempt (`claim(reference, true)`), an ordinary one never, and the result it then
+    // publishes is the moved object.
+    let mut heap = heap(1);
+    heap.set_gc_stress(true);
+    let mut owner = process(1);
+    let table = Arc::new(Level0Table::new(1));
+    owner.level0 = Some(Arc::clone(&table));
+    let rounds = if stress() { 100 } else { 30 };
+    for round in 0..rounds {
+        let slot = (round % 2) as u8;
+        let reference = table.issue(slot, shell(1, slot), |_| {});
+        let mut running = table.claim(reference, false).expect("claimed");
+        let made = {
+            let mut roots: [&mut dyn Roots; 2] = [&mut owner, &mut *running];
+            object(&mut heap, &mut roots, round)
+        };
+        // Held at `#level0Completed`: the result kept on the shell's stack, the shell back.
+        running.stack.push(made);
+        table.hand_back(reference, running, Level0State::Held);
+        assert!(
+            table.claim(reference, false).is_none(),
+            "an ordinary token never claims Held"
+        );
+        for k in 0..3 {
+            let mut roots: [&mut dyn Roots; 1] = [&mut owner];
+            let _ = object(&mut heap, &mut roots, -1 - k);
+        }
+        // The release: the hold's token claims, the runner publishes the kept result.
+        let mut running = table.claim(reference, true).expect("the hold's token");
+        let result = running.stack.pop().expect("the kept result");
+        running.stack.clear();
+        assert!(!table.complete(reference, running, result));
         let accepted = table.resolve(slot).expect("done");
         assert_eq!(heap.slot(accepted, 0), int(round), "round {round}");
         assert!(table.free(slot));

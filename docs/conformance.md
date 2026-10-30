@@ -264,9 +264,9 @@ orders through the runtime-internal checkpoints `#level0Issued` to `#level0Rewou
 so that a stage-7 row replays from its seed and runs under both executors, as a `passing` row must
 (`--require-mode reference,parallel`); its outcomes are compared with the oracle's, never taken for
 them (F.2). `--reference` without the flag stays the
-oracle. The attempts arrived with slice WS-L1.1, the differential check with WS-D8.2
-(`tools/level0_diff.py` and `scripts/stage7-gate.sh`, below); in progress: the holds on a helper's
-checkpoints with WS-L1.2 (ADR-022 L).
+oracle. The attempts arrived with slice WS-L1.1, the holds on a helper's checkpoints with
+WS-L1.2 and the differential check with WS-D8.2 (`tools/level0_diff.py` and
+`scripts/stage7-gate.sh`, below; ADR-022 L).
 
 Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
 fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and
@@ -2669,6 +2669,10 @@ requireLevelZero`), as a test the plan flags `level0` may in the oracle's run (K
 | `WS-L1.1` | 32 | F-34.3-191's legs (a) and (c), F-34.3-192's leg (b); 13 of `Level0OperandTest`, 14 of `Level0BarrierTest` (every row but 13), `Level0ProgressTest`'s helping path, `Level0DiagnosticsTest`'s record |
 | `WS-L1.1, WS-L1.2` | 8 | the legs that hold a helper's checkpoint — F-34.3-191's (b) and (d), F-34.3-192's (a) and (c), `Level0BarrierTest`'s row 13 —, the thrash workload (the predictor), `Level0DiagnosticsTest`'s attempts listing and `withoutLevelZeroDo:` |
 | `WS-L1.1, WS-L1.2, WS-D8.2` | 3 | `Level0WorkloadTest` (2) and `Level0ProgressTest`'s one worker: the workloads and `withoutLevelZeroDo:` |
+
+Slice WS-L1.1 removed the 32 lines that named it alone and slice WS-L1.2 the 8 that named it beside
+WS-L1.1 (five of those tests adjusted where the skeleton assumed a mechanism built otherwise,
+ADR-022 "Implementation notes of slice L1.2"); the 3 that name WS-D8.2 remain.
 
 ### Vocabulary
 

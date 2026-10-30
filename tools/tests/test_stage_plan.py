@@ -256,10 +256,10 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # ADR-022 K.2 (skeletons first, ADR-020 S's practice): every test of the package is written
         # with its assertions and skips at its start, on one line, naming the slices it waits for —
         # WS-L1.1 always — with the ADR's section, until the slice that merges the last of them
-        # removes the line. Slice WS-L1.1 merged: the 32 tests that named it alone run, and a line
-        # left names a slice still to come (WS-L1.2, WS-D8.2). Slice WS-D8.2 filled the workloads —
-        # its three tests name WS-L1.2 alone now — and added Level0WorkloadTest's four family tests,
-        # which wait for WS-L1.2's withoutLevelZeroDo: (47 tests).
+        # removes the line. Slices WS-L1.1 and WS-L1.2 merged: the 40 tests that named them alone
+        # ran; slice WS-D8.2 filled the workloads, added Level0WorkloadTest's four family tests
+        # and removed the last lines, the three that named it with the four new ones: every one
+        # of the 47 runs.
         package = REPO / "corpus" / "Conformance-LevelZero"
         tests = 0
         running = 0
@@ -278,10 +278,12 @@ class CommittedStage7PlanTests(unittest.TestCase):
                 self.assertRegex(statements[0],
                                  r"^self skip: 'needs WS-L1\.1(, WS-L1\.2)?(, WS-D8\.2)? \(ADR-022 L\)'\.$",
                                  f"{path.name}: {header}")
-                self.assertNotEqual(statements[0], "self skip: 'needs WS-L1.1 (ADR-022 L)'.",
-                                    f"{path.name}: {header} waits for merged slices alone")
+                merged_alone = ("self skip: 'needs WS-L1.1 (ADR-022 L)'.",
+                                "self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.")
+                self.assertNotIn(statements[0], merged_alone,
+                                 f"{path.name}: {header} waits for merged slices alone")
         self.assertEqual(tests, 47)
-        self.assertEqual(running, 32)
+        self.assertEqual(running, 47)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the

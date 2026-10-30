@@ -1935,12 +1935,47 @@ WS-W2.1 and WS-W2.2 and a subclass of `WeakArray` or `Ephemeron` in M8; 88 tests
 through every probe path among them, none asserting that an unheld entry survives; layout 9 kept
 (ADR-023 "Implementation notes of slice W1.1").
 
+Slice WS-E9.1 (2026-10-30) gave the browser a method menu: Implementors and Senders of a method's
+selector open a list above the source pane that browses each method, over the tool operations
+`code.implementors` and `code.senders` and a selector index `PackageManager` builds at a session's
+first query and maintains at every change it applies — built again after any other modification, so
+that every answer is exact —; and `manytalk inspect` takes 0.3 s in a debug build instead of 12, the
+primitive names read with each method dictionary once and the registry built once (ADR-022
+"Implementation notes of slice E9.1").
+
+Slice WS-L1.2 (2026-10-30), round 2's critical path, completes restricted Level 0's policy and its
+deterministic form: the predictor credits an attempt's overlap for what it ran while its owner was
+busy — a wait shared with a later attempt, or after a run of 30 µs beside the owner, is no zero
+overlap, so an n-way kernel's first observation no longer suppresses its method, while the thrash
+workload stays suppressed —; a suppressed method carries a suppression bit in its method cache
+byte, counted down without the predictor's lookup, and none at all once suppressed until the code
+changes; `RuntimeDiagnostics withoutLevelZeroDo:` turns candidacy off for a block's extent;
+`RuntimeDiagnostics attempts` lists the live Level 0 attempts; and a script's hold at a Level 0
+checkpoint holds — a helper's attempt by its entry in the hold list, which the release re-offers
+(F.4's reading, model-checked first) —, so every test of `Conformance-LevelZero` runs under the
+flag but the three that wait for WS-D8.2; a held attempt never outlives its owner (GC stress's
+finding, model-checked as property (O)). Its hold: on 15 workers the 100 µs four- and eight-way
+kernels run 3.09–3.26× and 3.11–3.14× faster with the flag (main 1.06–1.08× and 1.47–1.61×), the
+thrash rows within 1.01×, and the idle `Plain` loop costs 2.08 % under the flag (main 0.81 %):
+G.5 (ii)'s 2 % at risk, a layout reading with its lever named for WS-P2.2's table (ADR-022
+"Implementation notes of slice L1.2").
+
+Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
+every object it keeps in a census over the issued range, and inside its round the authority tables
+free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
+the next creation — a worker's batch takes a run of them — before the high-water mark grows, while a
+retained alias's tag stays retired and the alias keeps failing. The tag budget bounds the tags held
+at once, and 0.1.0's horizon becomes the longest interval between two collections an allocating
+workload may run; A11.5's batches keep their retirement scan (ADR-022 "Implementation notes of slice
+A12.3").
+
 Slice WS-D8.2 (2026-10-30) built the stage-7 gate's half of conformance: F.3's seeded pure
 workloads — `Level0Workload`'s run through a driver whose every method runs inline, sending eight
 families of kernels as candidate sends (numeric kernels two- to eight-way, sequence pipelines with
 admissible and inadmissible block manifests, strings, hashed structures, signals, guarded sends
 before a long prefix, the thrash workload, the corpus's own methods) — with four more of
-`Level0WorkloadTest`'s differential tests, which wait for WS-L1.2's `withoutLevelZeroDo:`;
+`Level0WorkloadTest`'s differential tests, so that with WS-L1.2's `withoutLevelZeroDo:` every
+one of the package's 47 tests runs under the flag;
 `tools/level0_diff.py`, the differential check across sessions (outcomes, the workload tests, the
 pass traces of 65 scripted tests whose scripts fix every arrival, flag on against off, and the
 workloads' digests under `manytalk run`); `scripts/stage7-gate.sh` (K.4) and the release gate's

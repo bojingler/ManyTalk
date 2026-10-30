@@ -3852,6 +3852,833 @@ literalsSourceOf:`, `keysSourceOf:`, `literalText:first:`, `symbolText:`,
 `millisecondsWithoutPausesToRun:` and `bestOf:large:small:`. Removed: `Parser >> unquote:` and
 `symbolBodyOf:`.
 
+## Implementation notes of slice E9.1 (WS-E9, round 2)
+
+Slice WS-E9.1 (J row 7; L.5, L.7 and L.9's row E9.1; D40 question 7, E9.1 as tabled) on main
+cfc388f, merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1) before its final verification:
+`inspect`'s registry built once, the selector index `PackageManager` maintains, the tool operations
+`code.implementors` and `code.senders` and the browser's method menu. No primitive, no runtime
+crate, no layout, bytecode or image-format change; nothing of it speculates. What landed, with the
+exact names:
+
+- **`inspect`'s registry once — and where its time was.** `crates/manytalk/src/cli.rs` (the
+  integrator's file, its own commit 582ab20): `primitive_is_implemented(registry, name)` takes the
+  registry, which `inspect` builds once (`session::primitive_registry`) instead of once a name.
+  Measured first, as the brief asked: that alone saves some 40 ms of a debug build's 12.5 s — a
+  registry costs about 0.17 ms to build —, because the time was elsewhere:
+  `mt_boot::ImageView::primitive_names` (`crates/mt-boot/src/inspect.rs`, WS-B's file, its own
+  commit 8e8d4ef) looked every selector of every method dictionary up again by its text
+  (`method_at`, which searches the symbol table through `find_symbol`, a `Vec` of its 9 414 symbols
+  built per call), a walk of the table a method; a sample of the run showed nothing else. It now
+  pairs each dictionary's selectors with its methods (`ImageView::methods`). The output is byte for
+  byte main's (`cmp` against cfc388f's binary on one fresh image), and `statement.rs`' check of the
+  names against the registry is unchanged. The numbers below.
+- **The index** (`corpus/System/PackageManager.class.st`, its class comment's paragraph "The
+  selector index"). Two `IdentityDictionary`s, `instanceImplementors` and `classImplementors`, from
+  a selector to the Array of the names of the classes bound to their names whose own method
+  dictionary (the class's, the metaclass's) holds it — Symbols both, values, so no weak structure
+  (ADR-023 E.1's verdict); an Array rather than a set, since most selectors have one implementor
+  and the senders' walk reads them all (an `IdentitySet` a selector walked four times slower) —,
+  `indexEpoch`, the code-modification epoch at which the index is exact (nil before the first
+  query), and `indexBuilds`, the walks that built it. **Built at the first query, not at boot**:
+  the epoch that tells whether the index is exact (§28.3, the session's counter) starts again in
+  every session, so an index the boot left in the image could not be checked against it; the image
+  stays as it was (no state in the boot's `PackageManager`, the image's size and the boot
+  unchanged); and a session no tool asks pays nothing. The build (`buildIndex`) walks the global
+  table as `classesInPackage:` reads it — a name's value that is a class of that name, so a retired
+  class (a former version, a removed class, one declared and never bound) implements nothing — and
+  enters each side's selectors from its `methodDictionary` snapshot; the epoch brackets the walk,
+  which is repeated when a modification came between (`walkAttempts`, 3; a third walk that meets
+  one answers what it read and leaves the index without an epoch). **Maintained by the one
+  writer**: every change `PackageManager` applies is entered in place by
+  `index:afterAdvancing:from:` — a method saved or removed enters or withdraws one name
+  (`enter:under:in:`, `withdraw:under:in:`), a class definition enters the class's selectors under
+  its name (`enterClass:`) and a new version withdraws the old version's first (`withdrawClass:`), a
+  header change enters the class's own again (`classUpdate` may regenerate the class side's
+  `initializeDeclaredBindings`), a class removal withdraws them. Each code-modification primitive
+  advances the epoch exactly once (`behaviorInstallMethod`, `behaviorRemoveSelector`,
+  `classDefine`, `classBind`, `classUpdate`, `globalRemove`; `classSeal` not at all), so a change of
+  the manager advances it by a number it knows — 1 for a method saved or removed, a header change
+  and a class removal, the methods plus 2 for a definition or a new version
+  (`complete:with:sources:kind:version:from:replacing:`, which `applyNewClass:definition:` and
+  `applyNewVersion:definition:` now call with the epoch read before `primDefine:`) —; the index
+  stays exact, at the epoch after the change, when it was exact at the epoch read before the first
+  primitive and the epoch moved by exactly that number. Any other advance — a test fixture's direct
+  `addSelector:withMethod:`, `Smalltalk at:put:`, a class-side `initialize` that changes code, an
+  abandoned definition — leaves the index at its old epoch, and the next query walks
+  (`validIndex`): correctness never depends on the maintenance, which only keeps the index from
+  being walked again. **Exact at every moment its readers can observe**: a reader observes it only
+  in a manager's turn, which first compares the index's epoch with the current one; equal, no
+  method dictionary changed since it was exact (every installation and removal advances the epoch
+  under its world stop), so the answer is the image's at that read.
+- **The requests.** `PackageManager implementorsOf: aSymbol` — `{ className. side }` pairs, side
+  `#instance` or `#class`, sorted by name, the instance side first —, `sendersOf: aSymbol` —
+  `{ className. side. selector }` triples, the methods whose literal frame or a block's (nested
+  ones included; `CompiledMethod >> literals`, ADR-021 B.2) holds the Symbol, every method of the
+  index read once in the turn (`literalsOf:include:`), the walk bracketed by the epoch as the build
+  is — and `selectorIndexBuilds`; read-only Arrays of read-only Arrays of Symbols, values that
+  cross the actor boundary; `InvalidArgument` for anything but a Symbol; refused inside a
+  transaction as every request (ADR-019 H.4).
+- **The operations** (`corpus/Web-Tools/ToolSession.class.st`, its class comment's paragraph
+  "Implementors and senders"; the front process's, ADR-008's split as D42 amended it):
+  `code.implementors` and `code.senders { selector, from?, limit? }` answer `{ selector, kind,
+  note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }` —
+  `references:id:operation:`, `methodListOf:selector:operation:from:limit:`,
+  `methodRowOf:selector:` —, every row the browser's address of the method, its package
+  (`packageNameOf:`) and protocol (`Behavior >> protocolOf:`) read through reflection, `null` for a
+  method that went since the manager answered; bounded as the diagnostics are and paged as
+  `inspect.elements` is designed — `limit` 1 to `methodListLimitMaximum` (1 000), `methodListLimit`
+  (100) when absent, `from` the 1-based position of the first row, `total` all of them —;
+  `badRequest` for a missing or empty selector or a mistyped `from` or `limit`, `refused { reason,
+  properties }` inside a transaction. `kind` (`selectorKindOf:`) is `special` for the fourteen
+  selectors `sendSpecial` sends (`Bytecodes specialSelectors`, mt_bytecode's `SpecialSelector`),
+  `inlined` for `ToolSession class >> inlinedSelectors` — the eighteen selectors mt_compiler's
+  `inline_shape` and `CodeGenerator >> inlineShapeOf:` compile inline where a literal block is
+  their receiver or argument —, `ordinary` otherwise, with `note` (`selectorNoteOf:operation:`)
+  the browser's sentence for the first two.
+- **The menu** (`web/mt-browser.js`, `web/style.css`, the embedded `WebAssets` regenerated):
+  **Method ▾** in the selectors' tool bar and a selector's context menu (the right button,
+  Shift+F10, the context-menu key) open the method menu, the WAI-ARIA menu button (`role="menu"`,
+  its entries `menuitem`s; Enter, Space or Down on the button, Up, Down, Home, End, Enter and Space
+  in it, Escape back to where it was opened, Tab or a click elsewhere closing it), enabled whenever
+  a selector is selected — a retired version's or a derived method too: it reads. **Implementors**
+  and **Senders** (`openReferences`) open the list above the source pane (`referencesHeading`, a
+  `listbox` of `referenceLabel`s, the note, **More** — `moreReferences`, the next page appended —,
+  **Close**); choosing a method (`openReference`) selects its package, class, side, protocol and
+  selector in the four lists, as a reload's restore does, and shows its source, the list staying
+  open with the method marked; every method or class change event asks for the list again,
+  keeping the marked method while it is listed. The selectors' tool bar wraps inside its column
+  now that it holds three buttons, and the source pane's heading no longer shrinks when the list
+  makes the pane scroll.
+
+**The numbers** (data, not §34.4 measurements: the brief asked for no hold). `manytalk inspect` of
+one fresh image of cfc388f's corpus (251 primitive names), debug builds of four trees alternating
+run by run, medians of five: cfc388f 12.52 s (49.9 ms a name); the registry built once alone
+(582ab20) 12.50 s (49.8 ms); `primitive_names` alone 0.339 s (1.35 ms); both, the merged branch's
+binary, 0.297 s (1.18 ms) — the brief's bound, 10 ms a primitive name, met eight times over, every
+output the same bytes. No quiet reading came in 25 minutes of the afternoon's load, so every round
+read 17 to 62 %; the morning's runs at 8 to 15 % agree within 2 % (12.27, 12.21, 0.330, 0.295 s).
+The index in a release build, one doit under the reference executor at 17 to 20 %, three runs over
+6 766 methods: the first query, its build included, 180 to 185 ms; a query of a valid index 2 to 3
+ms; a senders walk 159 to 185 ms. `PackageManagerTest`'s new test costs 52 ms a seed over 100
+parallel seeds (5.2 s), its first seed's build included — every change of the test goes through the
+manager, so the index is exact behind it and the soak's later seeds walk nothing (the stage-6
+gate's soak runs `PackageManagerTest`: a test walking at every seed would add some four minutes
+over 1 000 seeds).
+
+**Departures.** (1) *The registry was not `inspect`'s time.* The brief's item 1, measured, saved
+some 40 ms of the debug run's 12.5 s; the 12 s were `ImageView::primitive_names`', fixed in WS-B's
+`crates/mt-boot/src/inspect.rs` by a separate commit, so that the bound the brief set holds. (2)
+*Senders by a walk over the index's methods, not a second index.* The brief names one map, selector
+to implementors; a senders map would hold every literal Symbol of every method (some 84 000
+literals) and need each replaced method's old literals at every save. The walk reads the methods
+the index enumerates without the class hierarchy — what ADR-021's K7 notes asked the index for — in
+the manager's turn, so its answer is one moment's too. (3) *The special and the inlined selectors
+are named, not found.* A `sendSpecial` names no literal; finding its senders would decode every
+method's bytecodes in the image (`Bytecodes decode:at:`, some 500 KB of them per query). The answer
+names the kind and says so, as the brief's "named as such" reads; a `perform: #=` or a send the
+compiler could not inline is still found by its literal. (4) *The inlined selectors are listed in
+`ToolSession`*, Kernel-Compiler having no list of them (WS-B8.2's files);
+`ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms` compiles each one's inline form
+in the image and finds no literal of it, and the same selector sent to a variable in the frame, so
+the list cannot drift from the compiler unseen. (5) *A Symbol inside a literal Array is not a
+sender*: data, where Pharo counts it; a pushed Symbol is, the frame not telling it from a sent one.
+(6) *`PackageManagerTest` checks the maintenance in place, `ToolSessionTest` the walk after a change
+behind the manager's back* (both through the operations as well): the soak runs the former over
+1 000 seeds. (7) *`tools/browser_check.py`*: `browser_pane`'s list counts read the four lists only
+(`.mt-list[data-list]`), the references list being a list too, and step 10 finds the export pane's
+**Close** in its pane (`pane_button`), the list's **Close** coming first in the page. (8)
+`complete:with:sources:kind:version:` became `complete:with:sources:kind:version:from:replacing:`;
+ADR-023 G.7's later small changes in `PackageManager` (`definableTypesOf:`, `shapeOfType:`) do not
+touch it.
+
+**For the other slices.** WS-E9.2 (beside it in `ToolSession`, `web/`, `browser_check.py`,
+`docs/web-tools.md`): the new names — `ToolSession >> implementors:id:`, `senders:id:`,
+`references:id:operation:`, `methodListOf:selector:operation:from:limit:`, `methodRowOf:selector:`,
+`selectorKindOf:`, `selectorNoteOf:operation:`, `ToolSession class >> methodListLimit`,
+`methodListLimitMaximum`, `inlinedSelectors`, the dispatch lines after `code.export`; in the page
+`#buildMethodMenu`, `#buildReferencesPane`, the `references` getter and `openReferences`,
+`moreReferences`, `closeReferences`, `openReference`, the exports `referenceLabel` and
+`referencesHeading`, the pane above the source pane's heading; in `browser_check.py`
+`references_steps` (the `--edit` leg's step 4b, `edit.references`), `references_state`,
+`reference_label`, `references_heading`, `right_click_element`. `inspect.elements`' paging, E9.2's,
+might take the same `{ from, limit }` words. WS-B8.2: `BoundaryRules >> tableFromImageFor:` still
+walks the class hierarchy for the classes that define a selector (K7's hand-over); `PackageManager
+implementorsOf:` answers that, but as a request, which a compile running in one of the manager's
+own turns could not make (§15.9.1). WS-W2.1 and WS-W2.2: the index holds Symbols only and needs no
+weak treatment.
+
+**Verification** on the branch merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1), its release
+and fault-injection binaries and a fresh image: the suite under each executor 1759 tests, 1672
+passing and 87 skipped — main's 1753, 1666 and 87 and the six new tests —, the fault-injection
+build 1716 passing and 43 skipped under each executor (1710 and 43, and the six);
+`PackageManagerTest` (17 tests) over parallel seeds 1..100, every one passing (22.5 s);
+`PackageManagerTest` and `ToolSessionTest` under `--level0` with each executor, 107 passing; the
+whole-corpus fixpoint (`verify --fixpoint --parallel`) 6766 methods, 7577 blocks, 0 differences
+(24.2 s on 15 workers); `manytalk convert corpus` changing nothing and `cargo test -p mt-boot
+--test temporaries` green (ADR-012's converted form); `tools/browser_check.py` on throw-away
+servers (`serve --port 0`, stopped by their stop line; DevTools on port 9351) — `--edit` with
+`edit.ok`, `edit.complete` and `edit.references` true and no console problem, the default leg,
+and before the merge `--reload`, `--busy` and `--two-tabs` —; the tools' tests (268, the five new
+mirrors' among them); `scripts/check.sh` green on the merged branch (2026-10-30 13:44 to 14:03; a
+run started at 12:53 was stopped when slice WS-A12.3 took the measuring lock at 13:03, and run
+again after its hold). Nothing of the slice runs, and it took no measuring lock (its brief asked for
+no hold).
+
+At the integrator's request, beside the slice, its own commit 45a520d: `web/EMBED.md`, the comment
+in `web/embed.py` and the `join:` comment it generates into `WebAssets` no longer say the image's
+parser is quadratic in a long literal (ADR-022's notes of slice B8.2, departure 3); the 8 KB cut
+stays, and `WebAssets` is regenerated (`web/embed.py --check` green).
+
+## Implementation notes of slice L1.2 (WS-L, round 2)
+
+Slice WS-L1.2 (L.5's round 2, the critical path) on main cfc388f (round 1 complete, D46 and D47
+recorded), merged with main 5c5bc52 (slices WS-B8.2 and WS-W1.1) before its verification and its
+measurements: restricted Level 0's policy, its suppression bit, `withoutLevelZeroDo:`, Level 0
+attempts in `RuntimeDiagnostics attempts` and the deterministic form's holds, on L1.1's mechanism.
+What landed, crate by crate, with the exact names:
+
+- **The predictor's policy (`mt-interp::level0`; H.2).** An attempt's overlap is credited for what
+  it ran while its owner was busy: `zero_overlap(reference, issue, started, done)`, called by
+  `Interpreter::level0_zero_overlap` at every acceptance. Under the reference executor nothing
+  changes — an attempt the owner helped or waited for is zero overlap, no clock read (F.4). Under
+  the parallel executor an attempt whose duration from its issue to its completion is under
+  `LEVEL0_FLOOR_NS` is zero overlap whatever its owner did (H.2's "issued_ns to Done", where L1.1
+  measured the issue to the observation); one its owner neither helped nor waited for is overlap;
+  and one it helped or waited for is overlap when that wait was **shared** — a later attempt of the
+  owner, issued after this one, was `Issued`, `Preempted` or `Running` (in flight, or claimable by
+  another worker) or already `Done` (run beside it) when the wait or the help began
+  (`Executor::level0_shared`, with more than one worker): the speculation let the continuation issue
+  it before this one's result — or when the attempt had run on a helper for at least the new
+  `LEVEL0_CREDIT_NS` before the owner came to wait for it. So the n-way kernel's first observation,
+  whose wait the other attempts overlap and after which they are found done, is no zero overlap any
+  more, nor is its last observation's short wait at the end of a long run beside the owner; the
+  thrash workload's attempts observed at once, alone, stay zero overlap, and its attempts a guard
+  drops are suppressed at the first drop as before. The owner's facts are the issue record's:
+  `helped`, `waited`, the new `shared` and `wait_ns` (`Executor::level0_note_wait`), the slot's
+  `note_started`/`note_done` words (`Level0Table::timing`). The lesson is learnt on the worker that
+  observes: the issue record keeps the send's keys (`class_key`, `selector_hash`) and the method
+  cache's index of its entry (`cache_index`), replacing L1.1's index into the issuing worker's
+  predictor, and `Interpreter::level0_learn` finds the method's record there by them, or places one.
+- **The suppression bit (`mt-interp::send`, `level0`; B.1, H.2).** The cache byte's packing, in
+  `MethodCache`'s rustdoc (a table): bit 7 `SUMMARY_KNOWN`, bit 0 `SUMMARY_CANDIDATE`, bit 1
+  `SUMMARY_NO_RECEIVER_READ`, and the new bit 2 `SUMMARY_SUPPRESSED`; bits 3–6 unused. A method the
+  predictor suppresses for a count of candidacies has `SUPPRESSED` and not `CANDIDATE`, and the
+  method cache's new parallel array (`MethodCache.level0_record`) names its record: the send tests
+  `SUMMARY_CONSIDER` (the two bits) once, and `Interpreter::level0_candidacy` — out of line — counts
+  the candidacy down on that record (`level0_countdown`: counted as a candidate and as suppressed),
+  the countdown's end setting `CANDIDATE` again (`MethodCache::level0_unsuppress`, H.2's "the bit
+  cleared at the back-off's end"). A suppressed record never yields its way (it has a history), so
+  the index stays its method's while the entry lives. A lesson that suppresses sets the bit of the
+  method's entry on the learning worker when the entry is still the method's
+  (`MethodCache::level0_follow`); a classification reads the record's suppression into the byte
+  (`level0_classify`). A method suppressed until the epoch moves has neither bit: its send costs one
+  test of the byte, as a method the summary rejects, and counts as no candidate.
+- **`withoutLevelZeroDo:` (`mt-interp`, `mt-process`, the corpus; N.1, F.2).** The primitive
+  `level0WithoutDo` (`level0::prim_level0_without_do`, M8.0's placeholder built) raises the new
+  `Process.level0_off` count, pushes a `NativeKind::Level0Without` frame (`RuntimeCleanup`) over
+  its receiver and argument and evaluates the block above it; the frame's step answers the
+  block's value (`Interpreter::step_level0_without`), and its drop hook (`Process::run_drop_hook`)
+  lowers the count on every exit — the return, a non-local return, an unwinding, a cancellation.
+  `Interpreter::level0_consider` and `level0_countdown` test the count first, before anything is
+  counted. A block with an argument, or anything but a block, fails into the façade's body,
+  `RuntimeDiagnostics class >> withoutLevelZeroDo:`, which signals `InvalidArgument`. The image
+  gains two methods, the façade and `Level0Case >> waitForIdleActors` (departure 10): 6728 where
+  main 5c5bc52 has 6726, its 572 classes unchanged.
+- **Level 0 attempts in `attempts` (`mt-interp::transactions`; N.1, N.3; §21.6).**
+  `prim_attempts_snapshot` takes each process's `Process.level0` under its slot lock (the calling
+  process's own directly; never a shell's stack), reads every live slot afterwards
+  (`level0_rows`: the state, the attempt id, the method) and lists it as a `Level0Row` among the
+  transactions' rows, ordered by the attempt id (the world's counter the transactions' ages come
+  from), then by pid, the limit counting both. A Level 0 record has `LEVEL0_ATTEMPT_FIELDS` (21)
+  elements: the seventeen of a transaction's with their meaning — the owner's pid and name,
+  retries 0, the state (`#issued` for an issued, preempted or held attempt, `#running`, `#done`,
+  `#dropped`: `Level0State::name`), `waitKind` nil, the counts 0, the family's six and the family
+  nil — then `kind` `#level0`, `class` the name of the method's class as a String (`Foo`,
+  `Foo class`; `compiled_code::behavior_name`), `selector` the method's selector and `slot` the
+  slot of the owner's table. A transaction's record keeps its seventeen (`ATTEMPT_FIELDS`), which
+  `FamilyDiagnosticsTest` and `ToolSessionTest` pin. `RuntimeDiagnostics processes` already named
+  the owner's wait `#level0` (M8.0's `WaitReason::Level0` kind); nothing changed there.
+- **The holds (`mt-sched`, `mt-interp`, `mt-process`; F.4, N.2, H10 steps 2–3).** F.4's reading,
+  modelled first: a held attempt has one token, its hold's. A helper checkpoint's arrival,
+  `Interpreter::level0_arrive_helper`, goes through `Scheduler::reach_level0`, whose hold makes a
+  **hold's entry** under the checkpoint lock — a `SlotKind::Helper` slot of the attempt's reference
+  marked `level0_hold`, `Running`, in the owner's band and pool, live and a live helper entry — and
+  lists it in the hold list in the owner's place (`Level0Reach::Hold(entry)`). The runner — a
+  helper, or the owner helping — hands the shell back `Running → Held` (`Level0Table::hand_back`),
+  its boundary frame's phase recording the checkpoint (`Level0Phase::HeldStarted`, before the label
+  is attached; `HeldCompleted`, the result kept as the shell's operand), takes a **second look** at
+  the drop request — an owner that abandoned the attempt while it ran gets it dropped there, `Held →
+  Dropped`, whoever wins discarding (C.8's Dekker pair, as the publication's; departure 3) —, and
+  parks the entry (`Scheduler::park_level0_hold`): it joins `Scheduler.held_helpers`, the held
+  entries the deadlock report counts as no progress, unless a release came meanwhile (its
+  `wake_pending`), when it is queued at once. The runner's own token is retired (`Level0End::Held`).
+  The owner's abandonment drops a `Held` slot at once (`Level0Table::abandon` takes `Held` beside
+  `Issued`, `Preempted` and `Done`), as does its look at an abandoned slot. The release (the
+  script's, or its uninstall) wakes the entry; its claim takes `Held → Running`
+  (`Scheduler::claim_level0` passes the slot's `level0_hold` as `from_hold`), and the run arrives at
+  the checkpoint again (`rearrival`), the holder's re-arrival, which passes: into the body, or to
+  the publication of the kept result (`Executor::level0_completed`). An ordinary token of a held
+  attempt is dropped by the pick (`drop_stale_token`), which keeps a `Held` slot's token only for a
+  hold's entry. The holder of a helper checkpoint's name is the owner's pid, as in L1.1 (D8.1's
+  scripts bind the issuing process's role); the runner says whether it arrives again, so that
+  another attempt of the owner arriving at a name the owner holds is a new arrival — counted by an
+  occurrence binding, held with an entry of its own under a plain one. The deadlock report names a
+  held attempt by its owner ("an attempt of process N held at #level0Completed waiting for #x"). The
+  continuation's own checkpoints hold its process: `#level0Resolving`, `#level0Accepted` and
+  `#level0Dropped` are arrived at before their effects (`Resolution::Hold`), so the observing
+  instruction parks under a `ReExecute` frame (`ReExecuteWait::Level0Checkpoint`,
+  `Exec::Level0Hold`, or the barrier's `Resend` frame) and executes again, arriving there again;
+  `#level0Issued` and `#level0Rewound`, after theirs, park the process under a
+  `NativeKind::Level0Checkpoint` frame (`Interpreter::level0_hold_after`, `step_level0_checkpoint`),
+  which arrives again and pops; the cancellation's `#level0Dropped` and `#level0Rewound` are passes
+  that never hold (`Interpreter::level0_pass`, `Scheduler::pass`), the delivery being under way.
+- **Tests.** `level0_model.rs` (below); `mt-sched`'s
+  `a_held_helper_checkpoint_parks_the_attempts_entry_and_its_release_reoffers_it` and
+  `a_release_before_the_hold_entry_parks_is_remembered`; `mt-interp`'s
+  `an_attempts_overlap_is_credited_for_what_it_ran_while_its_owner_was_busy`,
+  `a_records_suppression_is_what_its_entrys_byte_shows`,
+  `a_level0_park_delivers_a_due_cancellation_instead_of_parking` and
+  `the_summary_byte_follows_the_predictors_suppression`; `mt-interp/tests/level0.rs`'s
+  `without_level_zero_do_turns_candidacy_off_for_its_extent_on_every_exit` and
+  `a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more`; `level0_rows.rs`'s
+  `a_held_shell_keeps_its_result_through_collections_until_its_hold_is_released`. In the corpus,
+  the skip line removed from the eight tests of `Conformance-LevelZero` that named WS-L1.1 and
+  WS-L1.2 alone — `LevelZeroHashTest`'s legs (b) and (d), `LevelZeroRevocationTest`'s (a) and
+  (c), `Level0BarrierTest`'s row 13, `Level0ProgressTest`'s thrash workload,
+  `Level0DiagnosticsTest`'s attempts listing and `withoutLevelZeroDo:` —; the three that name
+  WS-D8.2 too stay skipped: `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` and
+  `Level0WorkloadTest`'s two.
+
+**The model** (`level0_model.rs`, K.3), extended before the code: the hold in three steps —
+listed with its entry, the shell still out and its chunks closed (`Helper::Holding`); the
+hand-back, `Running → Held`, the helper's token retired; then the second look
+(`Helper::Looking`), which drops an attempt whose drop request is there, and the entry parked,
+or, released meanwhile, its token offered at once —, the owner's help reaching a hold
+(`HelpHolds`, `HelpHandBack`), the owner's abandonment and its look again dropping a `Held` slot,
+and the release offering the hold's token to a parked entry or remembering it for the hand-back.
+A new property, **(O)** no held attempt outlives its owner: once the owner has ended, no slot is
+`Held` but one whose runner has still to take its second look (a step no collection comes
+between), since a held shell lies in its slot, which only the owner's process traces (D.7). Four
+seeded defects: `ReleaseWithoutHoldToken` (the release re-offers an ordinary token, which never
+claims `Held`: the brief's "a release that claims without the hold's token") and
+`ReleaseLostBeforeHandBack` (a release between the listing and the hand-back lost), each breaking
+(W); `AbandonLeavesHeld` (the first reading, departure 3) and `NoHoldLook` (the hand-back without
+its second look), each breaking (O). The properties hold: the bounded configuration 2 290 479
+states, the full bound 9 806 599, 69 of 80 kinds of step reached in each — every kind but the
+eleven defects' own —, all thirteen seeded defects found. L1.1's three facts stand: (T)
+admits an abandoned attempt left `Dropped` by an owner that ended, an older generation's helper may
+wake a newer owner harmlessly, and (H) holds by the claim's compare-and-swap; the one token makes
+the second token of L1.1's reading unnecessary.
+
+**Departures**, each decided conservatively:
+
+1. *F.4's reading, with a fresh entry.* The hold's entry is made at the hold rather than the
+   runner's token moved to the hold list: one code path for a helper's hold and the owner's help's,
+   which has no token. The entry is made under the checkpoint lock, so a release always finds it.
+2. *The holder is the owner's pid, the re-arrival the runner's say* (above).
+3. *A held attempt never outlives its owner* (C.8, D.7): the owner's abandonment drops a `Held`
+   slot at once — its shell is back in the slot, no runner has it —, and the runner's hand-back
+   takes a second look at the drop request, so that an attempt abandoned while it ran is dropped
+   once handed back; the hold's entry, released later, finds its token stale and retires. The
+   first reading left a held attempt to its hold's token (L1.1's model: the drop request stored,
+   the token honouring it once the release let it run), and `MANYTALK_GC_STRESS=7` found it
+   wanting: in F-34.3-192's leg (a) the borrower ends while its attempt is held until the
+   scope's outcome, the held shell lies in a slot only its owner's process traced, and the
+   hold's token, once released, read the owner's `Process` object through a stale oop (an
+   invalid header). The model's property (O) and its defects `AbandonLeavesHeld` and
+   `NoHoldLook` record the finding. A hold never released is released by the script's
+   uninstall, which wakes every held entry.
+4. *The cancellation's arrivals never hold*: C.8's `#level0Dropped` and `#level0Rewound` come
+   during the delivery, which cannot park; they are `Scheduler::pass`es (recorded and released, no
+   seeded draw). The continuation's other arrivals hold as above.
+5. *`#level0Accepted` is arrived at before the commit and the substitution* (L1.1: after
+   `Level0Table::resolve`), and a stale epoch's `#level0Dropped` before the owner's drop: a hold
+   there finds the slot as it was, for the instruction's next execution.
+6. *The floor's duration is H.2's, issue to completion*, not L1.1's issue to observation, and the
+   two credit rules and `LEVEL0_CREDIT_NS` are new.
+7. *The lesson is learnt on the observing worker* by the send's keys (above).
+8. *A method suppressed until the epoch moves counts nothing*: neither `candidates` nor
+   `suppressed` (L1.1's departure 9 counted every candidacy): its byte says it is no candidate.
+9. *A Level 0 record has 21 elements, a transaction's keeps 17* (above).
+10. *Five tests of `Conformance-LevelZero` adjusted where the skeletons assumed a mechanism built
+    otherwise*, nothing else of them touched: `Level0DiagnosticsTest class >> heldAs:` allocates an
+    Array first — a process issues an attempt only once its home region exists (C.1 item 3), a
+    fresh task's first allocation creating it, and the role, a literal String, is a completed
+    value whose copy allocates nothing —; `LevelZeroRevocationTest`'s leg (a) gives its borrower
+    private allocation beside its borrow (`, AllocationRequest private`): a structured child under
+    the default allocation lease has no home region and is never a candidate, so a borrow holder
+    speculates only with private allocation (F.5's boundary holds the stronger for it) — and
+    orders the attempt's held arrival at `#level0Completed` before the sibling's failure, since an
+    attempt the borrower helps may be preempted and the cancellation then abandon it before it
+    completes; `Level0BarrierTest`'s row 13 awaits the hold before it cancels, and the attempts
+    listing waits until `diag0` waits on its attempt, for the parallel executor; and
+    `Level0Case >> forgetPredictions` waits for the image's actors to be idle
+    (`waitForIdleActors`): the `SystemChangeNotifier`'s turns that its code change starts
+    consider candidate sends and issue attempts of their own, which made five of L1.1's tests fail
+    at some of 200 reference seeds on main cfc388f too (`Level0BarrierTest`'s spawning,
+    synchronisation, transaction entry and managed store at seeds 88 and 182,
+    `Level0OperandTest`'s outer-temporary store at seed 53) and made the `withoutLevelZeroDo:`
+    test count six candidates of the notifier's.
+11. *A Level 0 park is a cancellation point that looks* (`park_or_deliver`, C.5, C.8): the parks
+    of an observation, a barrier and a continuation's hold push their frame and, when a
+    cancellation is due (requested, unmasked, not accepted yet), answer `Continue` instead of
+    parking, so that the frame's step delivers it. The reference soak (seeds 1 to 300) found the
+    window at seed 269 of leg (a): a `ReExecute` frame's step — its safepoint — ended the owner's
+    quantum; the sibling failed, and the scope's cancellation found the owner runnable, its wake
+    moot and cleared (ADR-011 B.2); the observation executed again in the next quantum, met no
+    safepoint and parked on the attempt held until the scope's outcome. L1.1's waits had the same
+    window, harmless there: a running attempt's publication wakes its owner, whose next step then
+    delivers. A `ReExecute` frame of another wait whose instruction executes in the next step
+    (ADR-019 F.3's access waits) has the same window; whether a wake still follows there is that
+    protocol's question, not changed here.
+
+**What the next slices need.** WS-D8.2: `RuntimeDiagnostics withoutLevelZeroDo:` for the oracle's
+digest in `Level0WorkloadTest` (both runs in one process); `Level0Case >> waitForIdleActors`, which
+`forgetPredictions` now calls; a borrow holder speculates only with private allocation; the
+cancellation's `#level0Dropped` and `#level0Rewound` never hold; `conformance/stage7-plan.toml`'s
+assertion for F-34.3-192 (a) may name the borrower's private allocation and the added order; the
+three tests that still skip are D8.2's to un-skip. WS-E9.2: the Level 0 record's elements 18 to 21
+(`kind` `#level0`, `class` a String, `selector` a Symbol, `slot` an Integer), its state names, its
+first seventeen as a transaction's; a process another worker runs at the snapshot is not listed (a
+test lists once its owner waits); the view's badge reads element 18. WS-P2.2: the constants, all
+in `mt_interp::level0` but the first two, are `LEVEL0_SLOTS` (8, `mt_process`),
+`LEVEL0_CHUNK_WORDS` (256, `mt_heap`), `LEVEL0_FLOOR_NS` (30 µs), `LEVEL0_CREDIT_NS` (30 µs),
+`LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
+`PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2).
+
+**Measurements** (G.1, G.5). One hold: the lock taken at 14:33:46 and released at 15:17:47,
+44 minutes. The first quiet reading, 4 %, came at 14:46:38 after a 13-minute wait; the desktop
+alone sat at 5–9 % meanwhile. Section (d) ran in a window of its own (below). The bench was
+this tree's `level0_costs`, with `--build l12=` this tree's release binary and image (head 818edce)
+and `--build main=` main 5c5bc52's, built in the scratch directory. Within each build the flag
+was off and on alternately, run by run; each row had a warm-up and the median of five runs. Each
+section's CPU brackets stand beside its numbers. The bench marked thrash and kernels for repeat,
+their brackets being above 5 %. By the integrator's decision they stand as data, the effects
+being far larger than the background; WS-P2.2 measures every G.1 row again for the go/no-go
+table, in its own holds.
+
+- **Kernels** (`--only kernels --workers 15`; CPU 7.7 % before, 8.7 % after). The speed-up is
+  flag-off time over flag-on time, the class receiver / the ordinary one:
+
+  | body | n | 15 workers, this tree | 15 workers, main | reference, this tree | reference, main |
+  |---|---:|---:|---:|---:|---:|
+  | 10 µs | 2 | 0.99× / 1.00× | 0.98× / 1.02× | 0.98× / 0.98× | 0.97× / 0.98× |
+  | 10 µs | 4 | 0.98× / 1.00× | 0.99× / 0.99× | 1.00× / 1.00× | 1.00× / 0.98× |
+  | 10 µs | 8 | 0.99× / 1.04× | 0.99× / 1.04× | 0.91× / 0.92× | 0.89× / 0.84× |
+  | 100 µs | 2 | 1.76× / 1.75× | 0.98× / 1.00× | 1.00× / 1.00× | 1.00× / 0.99× |
+  | 100 µs | 4 | **3.09× / 3.26×** | 1.08× / 1.06× | 0.95× / 0.98× | 0.98× / 0.97× |
+  | 100 µs | 8 | **3.14× / 3.11×** | 1.61× / 1.47× | 0.94× / 0.96× | 0.96× / 0.95× |
+  | 1 000 µs | 2 | 1.87× / 1.86× | 1.08× / 1.04× | 1.00× / 0.98× | 0.99× / 1.00× |
+  | 1 000 µs | 4 | 3.46× / 3.47× | 1.86× / 1.80× | 0.98× / 0.96× | 0.95× / 0.97× |
+  | 1 000 µs | 8 | 3.57× / 3.58× | 3.14× / 2.97× | 0.97× / 0.96× | 0.96× / 0.96× |
+
+  On 15 workers the 100 µs four-way kernel's every send is attempted and accepted: 10 000 of
+  10 000, where main attempts 2 028 and its first observation suppresses the method. The
+  credit's effect, the n-way kernel's first observation no zero overlap any more, is the slice's
+  claim. The reference executor gains nothing, as the deterministic form is built to.
+- **Thrash** (`--only thrash`, 15 workers; CPU 6.3 % before, 7.0 % after). The numbers come from
+  the bench's own methods, not from `Level0Fixture class >> sumTo:thenDatumOf:`: WS-D8.2's
+  report found that the cost hint never admits that one and that its inner `sumTo:` is what is
+  attempted. The methods are `Level0Bench class >> guarded:`, a loop of 250 iterations and then a
+  read of the class-side `var` slot `hits`, a shared cell, so that a guard drops every attempt,
+  sent 20 000 times with a short prefix and 2 000 times with a long one (500 µs of pure work
+  between the send and the barrier); and `Level0Bench class >> pure50:`, 50 µs, observed at
+  once, sent 20 000 times. Flag on over flag off, this tree / main: 1.01× / 1.00× (short), 1.00×
+  / 1.00× (long), 1.01× / 1.00× (`pure50:`), so G.5 (iii)'s 1.5× holds. With the short prefix
+  13 attempts are made and 12 dropped by the guard on both builds. `suppressed` counts 2 047
+  against main's 19 991 and `candidates` 2 074 against 20 018: departure 8, where L1.1 counted
+  every candidacy. With the long prefix, 25 attempts and 24 drops (main 28 and 27); `pure50:`, 9
+  attempts and 8 accepted on both.
+- **Attempt and handoff** (CPU 4.7 / 3.9 % and 4.5 / 4.3 %). `one:` (1 µs, observed at once),
+  flag on over off: 1.07× on one worker (main 1.06×), 1.07× on 15 (main 1.04×). `zero:` on 15:
+  1.18× on both. Both builds issue 9 attempts per row, 8 accepted, and then none. The rows
+  therefore measure the flag's per-send cost on a method whose attempts have stopped — about
+  100 ns a send here and 65–90 on main, a difference within the rows' resolution (20 ms of a
+  300 ms loop) — and not an attempt's round trip, which needs the suppression off (P2.2's).
+- **Idle** (`--only idle`, the reference executor; CPU 4.6 % before, 4.5 % after), per pad of
+  0 / 1 280 / 2 560 bytes:
+
+  | loop | build | flag off, ms | flag on, ms | cost, % of flag off (median) |
+  |---|---|---|---|---|
+  | `Plain` | this tree | 3126 / 3073 / 3110 | 3119 / 3137 / 3176 | −0.22 / 2.08 / 2.12 (**2.08**) |
+  | `Plain` | main | 3096 / 3072 / 3105 | 3126 / 3097 / 3083 | 0.97 / 0.81 / −0.71 (0.81) |
+  | `rejected:` | this tree | 3290 / 3257 / 3287 | 3324 / 3285 / 3253 | 1.03 / 0.86 / −1.03 (0.86) |
+  | `rejected:` | main | 3239 / 3241 / 3260 | 3228 / 3219 / 3228 | −0.34 / −0.68 / −0.98 (−0.68) |
+  | `pure:` | this tree | 3244 / 3221 / 3244 | 3254 / 3247 / 3260 | 0.31 / 0.81 / 0.49 (0.49) |
+  | `pure:` | main | 3210 / 3219 / 3236 | 3197 / 3275 / 3211 | −0.40 / 1.74 / −0.77 (−0.40) |
+
+  The flag-off `Plain` loop is within noise of main: 3110 against 3096 ms, the medians of the
+  sizes, +0.45 %. **Its cost under the flag, 2.08 %, is just above G.5 (ii)'s 2 %** (main
+  0.81 %; P2.1 0.69 % on M8.0's base): the one go/no-go criterion at risk.
+
+  Three things in this slice touch that loop's sends:
+  - The send's test of its byte is still one test, of `SUMMARY_CONSIDER` (two bits) where L1.1
+    tested one.
+  - The record-index array (`MethodCache.level0_record`, two bytes an entry) is written at a
+    classification and read only by a send whose byte has a CONSIDER bit; the countdown runs only
+    there. The `Plain` loop makes 47 518 candidacies against main's 90 927 (departure 8), and
+    12 attempts on both.
+  - The Level0 mode's `step` and `send` gained the hold's arms (`Exec::Level0Hold`,
+    `Resolution::Hold`, the barrier gate's choice of `WaitReason`), never taken there.
+
+  A barrier's or observation's resolution is unchanged while no slot lives (`table.live() == 0`,
+  after the same `Arc` clone as L1.1's). Nothing on the loop's path does more work. Within one
+  build the cost moves with the pad: −0.22 % at 0 bytes, 2.1 % at 1 280 and at 2 560. So I read
+  it as code and stack layout (E.2's trap), not as instructions; (d) measures a suppressed callee
+  directly. The lever, should P2.2's table confirm the cost: keep the hold's arms out of the
+  Level0 mode's hot `step` and `send`. That means `Exec::Level0Hold` folded into `Exec::Control`,
+  built by the cold `level0_resolution`, and the barrier gate's `WaitReason` chosen inside the
+  cold `level0_park_send`, so that the hot loop's code is L1.1's again. It is not built here: the
+  mechanism's cost is WS-L's, and the integrator plans the follow-up.
+- **A suppressed callee** (section (d)): not measured. It ran twice and produced nothing:
+  - as the first hold's last section, where its doit did not compile (a temporary assigned
+    inside a block needs `var`, ADR-012 §2);
+  - in a window of its own from 15:57:04 to 15:58:24 (the lock taken and released by my
+    script; a quiet reading of 4 % at 15:57:20; CPU 6.1 % before and 5.0 % after), where its
+    3 M sends of `Level0Fixture sumTo: 3` exceeded `manytalk run`'s step budget.
+
+  The nearest rows: the idle section's `pure:` loop, a `MAY_SPECULATE` callee under the floor,
+  0.49 % under the flag against main's −0.40 %; and the thrash section's `guarded:`, suppressed
+  until the epoch moves after 13 attempts, 1.01× against 1.00×. WS-P2.2's table measures a
+  suppressed callee's own row.
+
+The constants stay as they were, P2.2's starting point, which it sets by its numbers:
+- `LEVEL0_FLOOR_NS`: 30 µs.
+- `LEVEL0_CREDIT_NS`: 30 µs, new. It equals the floor by construction: a wait that comes after
+  the attempt ran as long as the floor overlapped what a wake costs. The kernels' rows show its
+  effect at that value.
+- `LEVEL0_ZERO_OVERLAP`: 4.
+- `LEVEL0_BACKOFF_MAX`: 10.
+- `LEVEL0_ELIGIBLE_SENDS`: 4.
+- `PREDICTOR_ENTRIES`: 1024; `PREDICTOR_WAYS`: 2.
+- `LEVEL0_SLOTS`: 8; `LEVEL0_CHUNK_WORDS`: 256.
+
+**Verification** (on the branch merged with main 5c5bc52, head 818edce):
+- **The suite**, 1753 tests under each executor: 1666 passing and 87 skipped without the flag,
+  as on main; 1706 and 47 with it (main 1698 and 55). The fault-injection build: 1710 and 43
+  without the flag, 1750 and 3 with it.
+- **`Conformance-LevelZero` under `--level0`**: 40 passing and 3 skipped under each executor, over
+  reference seeds 1 to 300 and parallel seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the
+  debug build the same with each executor; the parallel run needs `--timeout 300`, the 10 s
+  default being too short for a debug build that collects at every seventh allocation.
+- **The interleaving packages** (the stage-6 gate's 152 tests) over reference seeds 1 to 100
+  without the flag: as on main 5c5bc52.
+- **The model and the rows**: `level0_model` at its full bound with every seeded defect;
+  `level0_rows`.
+- **The counts**: after the whole suite without the flag, every count of `RuntimeDiagnostics
+  levelZero` is 0 (a scratch package's last test).
+- **The image and the version**: 572 classes and 6728 methods, runtime layout 9; `manytalk
+  --version` unchanged (0.1.0).
+- **`scripts/check.sh`**: green on the branch before the merge and after it (14:13–14:30).
+
+My heavy jobs met two other slices' holds:
+- a 21-second parallel soak during WS-B8.2's hold (11:37–12:14);
+- the suites and the GC stress runs from 13:03 to 13:07:58, during WS-A12.3's Hold A, reported
+  at once, and A12.3 repeated its runs from that window.
+
+Nothing of the slice runs, and the measuring lock is free.
+
+## Implementation notes of slice A12.3 (WS-A12, round 2)
+
+Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37
+question 10), 2026-10-30, on main cfc388f (D46, D47). It issues retired tags again once a full
+collection proves that no live object carries them, which turns 0.1.0's horizon — a lineage spent
+after its 2³² − 3 tags — into a bound on the tags held at once. What landed, crate by crate:
+
+- **`mt-heap`: the census** (`census.rs`, new; `gc.rs`, `lib.rs`, `image.rs`). `TagCensus`, one
+  bit per tag of the issued range from `FIRST_CENSUSED_TAG` (3, the first dynamic tag) below the
+  limit its hooks ask for — the tables' high-water mark —: tags 0 and 1 and region 0's tag 2 are
+  never noted (ADR-001: no subdivision's; region 0 never retires). The copier carries it
+  (`Copier.census`) and `fwd` notes the H1 tag of every object it copies, where the copy reads H1
+  anyway: one subtraction and one comparison per object, and, for a covered tag that is not the
+  previous object's, one bit set, the first bit of a word recording the word. The bitmap lives in
+  the shared heap from one collection to the next (`SharedHeap.census`), allocated zeroed and grown
+  with the mark — all zero between censuses, so growing copies nothing —, and a census clears only
+  the words it touched. The runtime's part is `CollectionHooks`, registered once per heap
+  (`SharedHeap::set_collection_hooks`, `has_collection_hooks`): `census_limit()` before the copy,
+  `census_taken(&TagCensus)` after it — both inside the collection's round, both part of the pause
+  —, the census read through `proves_absent(tag)` and `absent_mask(word)`, 64 tags at a time; a
+  collection whose hooks ask for none notes nothing; `GcStats.censuses` counts those that took one;
+  an image's relocation (`Heap::load`) takes none.
+- **`mt-authority`: the reissue** (`tables.rs`; `shared_tables.rs`; `fresh.rs`'s debug accessor;
+  `batch.rs`'s module documentation and its tests' budgets; `lib.rs`). The tables keep the retired
+  tags that **await a census** as runs (`awaiting`): a record leaving the map (`retire`,
+  `retire_subtree`), a batch leaving the tables with its retired slots, its promoted slots whose
+  record left the map since and its unused tags (`drop_spent_batches`), a restore's gaps
+  (`retire_tags`). `census_limit()` answers the mark while a tag awaits or a spent batch waits to
+  leave; `reissue_absent(absent)` frees the awaiting tags the census proves absent (below); the
+  **free** tags are runs (`free`) issued again before the mark grows — `issue_tag` for a record of
+  the map takes the highest, `reserve_batch_tags` for a worker's batch the top of the highest run
+  that holds the whole batch, else the mark, else the highest run's tags when the mark has fewer
+  left — and a free run that reaches the mark lowers it (`trim_free_top`). A restore takes its own
+  root tag above the mark, never a free one (`create_region_rooted`). `TagReissue` is the tables'
+  `CollectionHooks`: its `census_taken` frees and, when a tag became free, flushes every authority
+  cache inside the round — the shared epoch advanced, every process the scheduler holds flushed
+  through its `Quiescer` —, as `Interpreter::flush_every_cache_in_round` does. `TagBudget` gains
+  `free`, `reissued` (the tags returned so far) and `held` (the tags below the mark that are not
+  free); `issued` counts every issue, a reissued tag again, in 64 bits; `available()` is the limit
+  less `held` and the credits. `awaits_census(tag)` and `is_free_tag(tag)` answer a tag's state
+  (diagnostics, tests).
+- **`mt-interp`** (`retirement.rs`, `primitives/system.rs`). `Interpreter::install_tag_census`
+  registers `TagReissue` (the session's tables, its scheduler as the flush) with the heap; every
+  retirement batch calls it before it retires anything (idempotent: the heap keeps the first), so a
+  session that retires nothing censuses nothing, and the first collection after its first batch
+  also censuses a restored image's gaps. `tagBudget` answers
+  `{ issued. retired. credits. remaining. reissued }`, the fifth field new; `retired` is `issued`
+  less the live subdivisions, the issues that retired.
+- **The corpus.** `RuntimeDiagnostics class >> tagBudget`'s comment and the class comment's M7
+  paragraph (WS-L's file, a small change in a commit of its own); `corpus/PRIMITIVES.md`'s row;
+  `InspectorPrimitivesTest`: the record's five fields, the remainder bounded by the tags reissued
+  meanwhile (a census during a test may raise it), and
+  `testTagBudgetReissuesRetiredTagsAfterAFullCollection` — rounds of 300 allocating callbacks, a
+  forced collection after each, until `reissued` moves (`tagBudget reissued` counting after a full
+  collection, L.9).
+- **Tests.** `mt-heap`: the census's bitmap (noted, proved absent, the reserved tags and the tags
+  from the limit on outside it; reused and grown), and a collection taking the census its hooks ask
+  for inside its round — a dead object's tag proved absent, a live one's not, a census under
+  collector stress, none when the hooks ask for none. `mt-authority`: a retired tag reissued only
+  after a census proves it absent, the one a live object carries kept and its alias failing for
+  every principal, the reissued tag's fresh record (no parent, no child, `range_grants` 0, its new
+  region's) and its new owner's verdict; the mark lowered over free tags at its top and a restore
+  taking its own tag; a retired child's tag out of its parent's lazy list before its reissue, the
+  parent's later retirement leaving the new record alone; a batch's tags returning once it leaves
+  the tables, a pinned batch's retired slot kept, the next batch taking a free run whole; and
+  `TagReissue` over a real heap and collection — no census while nothing awaits, the flush (the
+  shared epoch, the scheduler's quiescer) only when a tag became free. `tx_grants` (J row 5's
+  "alias tests extended to a reissued tag"; the file had no test by that name, so two legs, both
+  executors): `a_retained_alias_keeps_its_retired_tag_and_fails_before_and_after_the_reissue` — an
+  alias the harness retains into a region retired with its owner keeps the region's tag from the
+  reissue and fails with `OwnershipError`, read and write, before and after the regions created
+  since took the returned tags (the free ones first, then the mark), a stale admission of a
+  returned tag in a parked process's caches gone after the round that returned it, the alias's tag
+  returned once the alias is dropped —; and
+  `transaction_local_grants_over_regions_on_reissued_tags_wait_and_return` — two owners' regions
+  on returned tags lent through exclusive transaction-local grants, the owners' bytecode and
+  primitive accesses waiting and completing after the commit, the records counting no range grant
+  afterwards.
+
+**The proof and its order inside the stop.** A collection's leader stops the world (every other
+worker parked at a safepoint or inside an allocation's request, or held idle), then: (1)
+`census_limit` under the tables' read lock, released; (2) the copy — the roots traced, the tables'
+trace taking and releasing their write lock —, every survivor's tag noted; (3) the new space
+installed (chunk table, `IdTable`, the flip); (4) `census_taken` under the write lock: the spent
+batches leave the tables, their tags awaiting; every list of children that may still name a
+retired child (`lazy_parents`, ADR-018 A9.1's lazy removal) is compacted; the awaiting runs,
+sorted and merged, are cut around the batches the tables hold — a tag inside one leaves the list
+and returns with its batch — and sorted by the census 64 tags at a time, the absent ones freed
+(their kind and seal bits cleared), the carried ones awaiting the next census; the free run that
+reaches the mark lowers it; the lock released; (5) when a tag became free, the shared epoch
+advances and every process the scheduler holds is flushed; (6) the round's release. The proof
+holds until the tag is issued again: the collector copies H1 verbatim, an allocation takes a live
+selection's tag, `set_tag` a live subdivision's (a registration, a consolidation) and completion
+tag 1, so nothing writes a retired tag into an object. No structure names a freed tag: grants and
+leases name live subdivisions only (a region a grant names never retires, `retirable`; a default
+subdivision retires with its forgotten holder, whose grants returned first, D.6), a pending
+registration names a footprint or a storage, and the batch's range and the lists of children are
+handled above; debug builds assert it over every grant, lease record and record's parent
+(`assert_unnamed`). No cache admits a freed tag: the processes the scheduler holds are flushed in
+the round, and a running process — the leader's own, a worker's parked inside an allocation, whose
+caches J.6's shared epoch reaches for shared verdicts — caches only tags it holds authority over,
+none of which retires while it lives (ADR-018 G.3: a retired tag is one nobody can hold authority
+over again, and every loss of authority flushes the loser's caches: a lease's return, an escrow, a
+transfer).
+
+**J row 6, the batches: the scan stays, no index by holder.** The census does not replace A11.5's
+scan over the taken slots of the batches that still answer for a record: it proves that no object
+carries a tag, not that a holder was forgotten, and a forgotten holder's record must leave the
+tables at its retirement batch, census or none, while a census runs only at a collection. What the
+census changes: a retired slot's tag returns to the budget once its batch has left the tables, and
+so do a batch's unused tags, no longer only at an image save; a batch a live record pins keeps its
+retired slots' tags out of reach until its last record retires or is promoted, since the lookup by
+tag needs the batches' ranges disjoint and a tag inside a held batch's range is never freed.
+No workload shows either cost: in Hold A's sustained probe (ten operations of 100 000 allocating
+callbacks in one process on 15 workers, every callback's record a batch's slot, every holder
+forgotten and retired by a retirement batch's scan) an operation takes the same time on main and on
+the slice — 1118 against 1125 ms for the ten, the census's two rounds included —, and the tags held
+at the end, about 425 000 of the million issued, are those issued since the last census with the
+open batches' unused ones, where main holds every one.
+
+**The horizon's new sentence, for WS-H2.2** (the statement's known limits and `SECURITY.md`; L.5,
+D37 question 10): *An image lineage holds at most 2³² − 3 region tags at once: since M8 every full
+collection returns the retired tags no live object carries, and they are issued again before the
+lineage's high-water mark grows (ADR-022 J row 5). A workload exhausts the budget only by spending
+it between two full collections — a parallel callback or a future that allocates spends one tag,
+about 1.3 hours of such callbacks on 15 workers without a collection (14 on one), while such a
+workload collects about every half second; compute-only callbacks and futures spend none, the
+stage-6 soak about 8 500 tags a seed.* (`sched_costs --only horizon` on the merged tree, Hold A
+below: 884 956 tags a second on 15 workers, 84 531 on one, the soak's 8 475 a pass; the collection
+interval from the sustained probe: two collections in 1 000 000 allocating callbacks, 1.1 s on 15
+workers; an allocating future's tag from Hold B's count of `gc_costs`' futures. The bench
+reads the same number on main, 1.3 hours: before the slice it was the lineage's lifetime, now it is
+the longest interval between two collections the budget allows.) The slice brought WS-H2.1's
+documents to the same facts in a commit of its own: the glossary's *tag budget* and *tag budget's
+horizon* entries and a new one, *tag census*; `docs/architecture.md`'s section 3 (the tables'
+paragraph) and section 4 (the rounds of the shared heap and M4's overview). The statement's known
+limits and `SECURITY.md` stay H2.2's (L.7's table).
+
+**The interface WS-W2.1 builds on** (ADR-023 G.6–G.7). `mt_heap::CollectionHooks` (`census.rs`),
+one registration per heap (`SharedHeap::set_collection_hooks`), asked once per collection in
+`SharedHeap::collect_world` (`self.hooks.get()`): `census_limit()` before the copy and
+`census_taken(&TagCensus)` after the copy and the weak pass, both by the leader inside the round.
+W2.1's weak policy joins the trait as a method asked before the copy beside `census_limit` — a
+default method keeps `TagReissue` as it is —, the policy travels in `Copier` beside `census`, and
+`copy`'s signature gains its parameter beside `census: &mut TagCensus` (`Heap::load` passing its
+own, as it passes an empty census); `Collected` is unchanged. The tables' accessors W2.1 needs for
+the lent regions and a tag's domain (G.7) go beside `census_limit` in `tables.rs`, and the
+registration (`Interpreter::install_tag_census`, `mt-interp/src/retirement.rs`) is the place to
+install the hooks once they carry the policy — eagerly then, since a session that never retires
+still needs its weak policy.
+
+**The numbers.** Two holds of the measuring lock in the integrator's windows, on the machine the
+benches report as an Apple M4 Max (16 hardware threads, 12 performance cores), `rustc 1.99.1`;
+release builds of `git archive`s of main 5c5bc52 (*base*) and of the slice's tree merged with it,
+42dca9d (*mine*), at paths of equal length, each over the image it built from its own corpus.
+**Hold A**, 2026-10-30 13:03:17 to 13:44:12: 164 readings of 5 % or more while the machine settled
+from other slices' runs, the first quiet one at 13:10:56 (4.7 %), no run started before it; the
+driver was replaced at 13:13 under the same lock (`hold2.py`: no repeat of the horizon's runs,
+whose tag counts do not depend on the load; one of a timed comparison while the window allowed).
+The machine's idle level stayed at the line, so **every run was marked** (5.0 to 18.6 % before or
+after it): under the session's rule its timings are data, its tag counts exact.
+
+| row (15 workers unless named) | base | mine |
+|---|---:|---:|
+| G.5's allocating callbacks, one operation of 100 000 a process: ms (medians of 5) | 107 | 108 |
+| … collections during it, tags issued, tags held after it | 0, 100 000, about 100 360 | 0, 100 000, about 100 360 |
+| ten such operations in one process: ms (medians of 3) | 1118 | 1125 |
+| … collections, tags returned by the censuses, tags held after them | 2, —, 1 000 263 | 2, 577 857, 422 406 |
+| `sched_costs --only horizon`: G.5's allocating rows, ms; tags a second; hours | 113; 884 956; 1.3 | 113; 884 956; 1.3 |
+| … on one worker: tags a second; hours | 84 317; 14.1 | 84 531; 14.1 |
+| … the stage-6 soak's selection: tags issued, retired a pass; hours at its rate | 8 474.7, 6 400.0; 2 597 | 8 475.3, 6 400.7; 2 619 |
+| `sched_costs --only subdivisions`, allocating callbacks: ms; speed-up (medians of 3) | 114; 9.78× | 117; 9.38× |
+| … compute-only callbacks: ms; speed-up | 98; 10.10× | 99; 10.17× |
+| … allocating on 8, 4, 2 workers and one: ms | 174, 315, 658, 1157 | 173, 311, 611, 1164 |
+| `tx_costs --only plain`, C.1's loop, two runs of medians of 5: ms | 3134, 3110 | 3171, 3150 |
+
+What they say. A single operation of 100 000 allocating callbacks collects nothing in either build,
+so the census costs it nothing — the probes read it at 107 and 108 ms, the horizon's section at 113
+and 113 —, and the subdivisions row's 114 against 117 ms is the marked section's; the ten operations
+in one process collect twice, and the slice's two censuses return 57 % of the tags issued, leaving
+the tags issued since the last census held instead of every one, at the same time within 0.6 %. The
+horizon's number does not move — the tags a workload spends a second are the same — but its meaning
+does (above). C.1's loop reads 1.2 and 1.3 % slower in both runs, inside the 2–6 % spread M8.0's
+notes recorded within one build: the slice changes no dispatch or access path, and no collection
+of that doit censuses anything (no retirement batch registers the hooks), so it is the binary's
+placement (E.2) — stated, not removed.
+
+**Hold B**, 2026-10-30 15:19:12 to 15:54:25 (35.2 minutes, in the window after WS-L1.2's first
+hold): `gc_costs --runs 1 --only heap,rate` ten times, the builds alternating run by run (base,
+mine, mine, base, …), both sections in one invocation so that the bench's two settling waits were
+paid once a run; the first quiet reading at 15:20:00 (4.7 %). The machine's idle level stood at the
+line again — the window server and an interactive application busy beside the runs —, so the
+driver (`holdb.py`) ran each invocation once and then repeated the marked ones once while the hold
+allowed: of the nineteen runs, base's first and the repeat of base's fourth read under 5 % before
+and after, every other one 5.1 to 17.1 % in at least one of its readings. Each value below is the
+median of five runs per build — a run's unmarked try where it had one, else its first —, and its
+timings are data, as Hold A's.
+
+| `gc_costs --only heap`: the runtime's pause per collection, ms | 1 worker: base, mine | 4 workers | 15 workers |
+|---|---:|---:|---:|
+| 10 MB graph (22.5 MB live after), 20 collections a run | 7.18, 7.01 | 7.22, 7.13 | 7.34, 7.24 |
+| 100 MB (117.5 MB live), 10 collections | 40.22, 39.40 | 40.64, 39.72 | 39.67, 39.71 |
+| 1 GB (1068 MB live), 5 collections | 353.05, 352.84 | 373.95, 361.94 | 363.54, 364.59 |
+
+| `gc_costs --only rate`, 100 000 bodies each allocating 16 Arrays of 16 slots | base: ms; collections; pauses' share | mine |
+|---|---:|---:|
+| allocating callbacks (`parallelCollect:`), 1 worker | 1483; 7; 1.8 % | 1480; 7; 1.8 % |
+| … 2 workers | 771; 7; 3.6 % | 774; 7; 3.5 % |
+| … 4 workers | 410; 7; 6.8 % | 411; 7; 6.8 % |
+| … 8 workers | 235; 6; 10.5 % | 235; 6; 10.4 % |
+| … 15 workers | 158; 4; 10.9 % | 158; 4; 10.8 % |
+| allocating futures (batches of 10 000), 1 worker | 1734; 9; 1.9 % | 1731; 9; 2.0 % |
+| … 2 workers | 936; 9; 3.6 % | 931; 9; 3.6 % |
+| … 4 workers | 551; 15; 10.0 % | 550; 15; 10.1 % |
+| … 8 workers | 469; 8; 6.5 % | 470; 9; 7.4 % |
+| … 15 workers | 508; 9; 6.5 % | 513; 9; 6.8 % |
+
+What they say. The heap section's doit retires nothing, so none of its collections takes a census:
+its rows show what every collection pays for a copy that notes tags over an empty range, and that is
+nothing measurable — mine reads at most 0.3 % slower (100 MB and 1 GB on 15 workers) and up to 3.2 %
+faster elsewhere, 0.31 to 0.35 ms of pause per MB live on both builds. The rate section's operations
+do take censuses: untimed probes of the same operations on mine after the hold
+(`RuntimeDiagnostics tagBudget` and `collections` around one operation) count 4 collections and
+90 305 of the 100 000 tags issued returned during the callbacks' operation on 15 workers (7 and
+97 025 on one worker), and 8 and 90 909 during the futures' — 11 000 to 23 000 tags a census on
+average —, where base returns none. The elapsed times stay within 1 %. The pause per collection (the
+share times the elapsed time over the collections) stays within 0.1 ms for the callbacks on every
+worker count (3.8 to 4.3 ms on both builds) and for the futures on 2, 4 and 8 workers — the 8
+workers' 6.5 against 7.4 % is the count of collections, 8 against 9, which varies run by run on both
+builds —; for the futures on 1 and 15 workers it reads about 0.2 ms higher on mine (3.66 against
+3.85 and 3.67 against 3.88 ms; on 15 workers base's runs of nine collections 3.71 to 3.75, mine's
+3.86 to 3.92), about 5 %, the share's rounding to a tenth of a per cent included. The likely cause,
+not measured apart, is what a census does when it frees tags: the reissue over the awaiting runs and
+the flush of every process the scheduler holds, the batch's 10 000 futures among them, where a
+`parallelCollect:` materialises its invocations lazily. A lever if it ever matters (none of this
+slice's): flush only the processes whose caches can name a freed tag.
+
+**Departures**, each decided conservatively:
+
+1. **The bitmap is cleared by its touched words and kept between collections**, beside J row 5's
+   "a bitmap over the issued range": the range's history never costs a census (§29.1), only the
+   live objects and the awaiting tags do.
+2. **The mark comes down** over a free run that reaches it — beyond the brief —, so the census's
+   range and a saved image's mark stay at the highest tag held.
+3. **`TagBudget.issued` counts every issue** (64 bits) and `retired` the issues that retired, so
+   that a workload's rate of issue — `sched_costs`' horizon reads `issued`'s delta — is the tags it
+   consumes whether they come from the mark or the free runs; `available()` reads `held`, no longer
+   `issued`. The record's first four fields keep their order and the bench runs as it is.
+4. **The unused tags of a batch that leaves the tables** return through the census and count in
+   `reissued`, though no holder ever had them: they await a proof like any tag below the mark
+   without a record, which keeps one path for every tag that comes back.
+5. **The registration is lazy**, at the first retirement batch of a session, in `retirement.rs`:
+   no file of WS-L's (`mt-interp/src/lib.rs`) changes, and a session that retires nothing pays no
+   census.
+6. **The flush is the scheduler's and the shared epoch's**, as `flush_every_cache_in_round`; a
+   running process's own caches are not reached (the argument above), as no quiescence round of the
+   runtime reaches a process parked inside an allocation.
+7. **`tx_grants`' alias tests**: the file had none by that name; the two legs above extend it to
+   reissued tags, the first one retained alias by the harness — the only holder that can keep an
+   alias into a region retired with its owner, which no Smalltalk program can (§4.20.1).
+8. **The named-tag check is a debug assertion**; in release the retirement invariant (G.3) is the
+   proof, as it already is for every verdict by tag.
+9. **A pinned batch's retired slots are not reissued** (J row 6 above).
+10. **ADR-002 amended too** (its "tables' storage" amendments), beside the brief's ADR-018 and
+    ADR-001 notes, by CLAUDE.md's rule for an authority structure.
+11. **The base is main 5c5bc52**, not cfc388f: main moved before the holds, and the slice's tree
+    merged with it differs from it by the slice alone (the integrator's word).
+12. **Hold A's procedure**: the first driver repeated every marked run three times, which would
+    have spent the window on the horizon's two runs of 8 to 13 minutes; it was replaced under the
+    same lock by one that repeats a timed comparison once while the window allows and the horizon
+    not at all. Every run stayed marked; its timings are data.
+13. **Hold B's procedure**: `heap` and `rate` in one invocation — ten invocations, not twenty —,
+    so that the bench's settling waits (up to 60 s twice an invocation) fit the window; the marked
+    runs repeated once after the first pass, not at once, so that every build's five runs came
+    first; the censuses' counts from untimed probes after the hold.
+
+**Verification.** On the slice's tree before the merge: `cargo test --workspace` green (82 test
+runs, the crates' doc-tests among them); the SUnit suite 1663 tests, 1576 passing and 87 skipped
+under each executor, main cfc388f's 1662, 1575 and 87 and the slice's one test; the fault-injection
+build's 1663, 1620 passing and 43 skipped under each executor; under `--level0` 1663, 1608 passing
+and 55 skipped under each executor; `MANYTALK_GC_STRESS=7` over `Conformance-Ownership`,
+`Conformance-Borrowing`, `Conformance-Allocation`, the structured suites and
+`InspectorPrimitivesTest`, 164 tests, 156 passing and 8 skipped under each executor; the transaction
+and closed-children selection with the runtime's transaction suites over parallel seeds 1..100, 236
+tests, 229 passing and 7 skipped; the exit tests in release (`tx_stress` 26, `shared_cells` 18,
+`tx_grants` 20, `tx_families` 8, `lease_rows` 1, `level0_rows` 5, `level0_model` 2) and `tx_grants`,
+`tx_families` and `level0_rows` under `MANYTALK_GC_STRESS=7`; `tx_grants`' new legs under stress 1,
+3 and 7; two builds of the image byte-identical, `verify` green, `manytalk --version` unchanged
+(runtime layout 9); rustfmt, clippy and rustdoc with warnings as errors. On the tree merged with
+main 5c5bc52: the suite 1754 tests, 1667 passing and 87 skipped under each executor (main's 1753,
+1666 and 87 and the slice's one); the fault-injection build's 1754, 1711 passing and 43 skipped
+under each executor (main's 1753, 1710 and 43 and the slice's one); under `--level0` 1754, 1699
+passing and 55 skipped under each executor; the stress selection's 164, 156 and 8 under each
+executor and the seeds' 236, 229 and 7, as before the merge; the exit tests in release and the three
+under stress with the counts above; `cargo test --workspace` green; `family_model` at its full
+bound, its 5 tests in 359 s. `scripts/check.sh` on the final tree (a607ccc, these notes' last
+sentence apart) passed every gate, 2026-10-30 15:58 to 16:15, its `Conformance-LevelZero` under
+`--level0` 43 tests, 32 passing and 11 skipped under each executor; two earlier runs were stopped
+by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring lock (14:33, 15:57).
+
 ## Implementation notes of slice D8.2 (WS-D8, round 2)
 
 Slice WS-D8.2 (L.5's round 2; L.9's row D8.2; F.2–F.6, K.3–K.5, M as D47 amends it) on main

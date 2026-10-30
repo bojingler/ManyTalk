@@ -85,6 +85,16 @@
 //! reclaimed actors ([`SharedTables::retire_owners`]) with no verdict or descriptor answer
 //! changing.
 //!
+//! Slice WS-A12.3 (ADR-022 J rows 5 and 6; ADR-018 G.3's open question 6; §2.1, §4.13, §29)
+//! issues retired tags again once a full collection proves that no live object carries them: the
+//! tables keep every retired tag awaiting a census ([`AuthorityTables::census_limit`]), the heap's
+//! collection notes every survivor's H1 tag (`mt_heap::census`), and [`TagReissue`], the tables'
+//! `mt_heap::CollectionHooks`, frees the tags the census proves absent inside the collection's
+//! round ([`AuthorityTables::reissue_absent`]) with every authority cache flushed; a free tag is
+//! issued again, with a fresh record, before the high-water mark grows — by the map's creations
+//! and by the workers' batches, which take runs of free tags. The budget bounds the tags held at
+//! once ([`TagBudget::held`]) and counts the tags returned ([`TagBudget::reissued`]).
+//!
 //! Slice M5.0 (ADR-019 A.5; §3.3–3.4, §3.4.1, §4.11.3, §4.14.2, §4.14.5, §16) lands the shared
 //! vocabulary of M5's transactions so that its streams start apart: [`mode`] — the trait
 //! [`AccessMode`] and [`Plain`], ordinary execution's mode, keeping today's behaviour — with the
@@ -273,7 +283,7 @@ pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
 pub use orecs::{StripeCountError, StripeTable};
 pub use quiesce::{Quiescer, SingleWorker};
-pub use shared_tables::{SharedTables, TagCredit};
+pub use shared_tables::{SharedTables, TagCredit, TagReissue};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,

@@ -94,6 +94,11 @@ enum Exec {
     /// back to it, and the process waits on `WaitReason::Level0` under a `ReExecute` frame — the
     /// executor helping an unclaimed attempt — and executes the instruction again afterwards.
     Level0Wait(u8),
+    /// The resolution before the instruction was held at a checkpoint it arrives at before its
+    /// effect (ADR-022 N.2, F.4; slice WS-L1.2): the instruction is not executed, its `pc` goes
+    /// back to it, and the process parks on `WaitReason::Checkpoint` under a `ReExecute` frame,
+    /// executing the instruction again after the release.
+    Level0Hold(mt_core::CheckpointId),
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -143,6 +148,10 @@ pub(crate) fn step<M: Mode>(
         Exec::Level0Wait(slot) => {
             process.frames[fi].pc = pc as u32;
             return interp.level0_park(process, slot);
+        }
+        Exec::Level0Hold(id) => {
+            process.frames[fi].pc = pc as u32;
+            return interp.level0_park_checkpoint(process, id);
         }
         Exec::Control(step) => return step,
     }
@@ -202,6 +211,7 @@ fn level0_resolution(
         Resolution::Proceed => None,
         Resolution::Rewound => Some(Exec::Control(Step::Continue)),
         Resolution::Wait(slot) => Some(Exec::Level0Wait(slot)),
+        Resolution::Hold(id) => Some(Exec::Level0Hold(id)),
     }
 }
 

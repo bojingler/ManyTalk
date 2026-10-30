@@ -305,17 +305,44 @@ pub enum NativeKind {
         /// Where the attempt is.
         phase: Level0Phase,
     },
+    /// `RuntimeDiagnostics withoutLevelZeroDo:`'s extent (ADR-022 N.1, F.2; slice WS-L1.2),
+    /// marked [`Marker::RuntimeCleanup`]: the primitive `level0WithoutDo` raises the process's
+    /// `level0_off` count, pushes this frame over its receiver and argument and evaluates the
+    /// block above it; the block's value returns here and the frame answers it. Its drop hook
+    /// lowers the count on every exit — so candidacy is off exactly for the block's extent —,
+    /// and it holds no oop.
+    Level0Without,
+    /// A hold of the continuation at one of its Level 0 checkpoints after the effect the
+    /// checkpoint follows (ADR-022 N.2, F.4; slice WS-L1.2): `#level0Issued` after the hand-off,
+    /// `#level0Rewound` after a rewind. The arrival found the checkpoint held; this frame,
+    /// pushed above the frame that arrived, parks the process (`WaitReason::Checkpoint`) and,
+    /// stepped after the release, arrives there again — the holder's re-arrival, which passes —
+    /// and pops itself, the frame below going on from where it was. Holds no oop.
+    Level0Checkpoint {
+        /// The checkpoint's index in `mt_interp::level0::CHECKPOINTS`.
+        checkpoint: u8,
+    },
 }
 
 /// The phase of a speculative attempt's [`NativeKind::Level0Boundary`] frame (ADR-022 C.4, N.2;
-/// slice WS-L1.1).
+/// slice WS-L1.1; the held phases since slice WS-L1.2, F.4's "the `Level0Boundary` frame's phase
+/// records the arrival").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level0Phase {
     /// Issued, not yet run: the first run arrives at `#level0Started` before the first
     /// instruction.
     Start,
+    /// Held at `#level0Started` (F.4): the shell handed back `Held` before the first instruction;
+    /// the run its released hold's token claims arrives there again, a re-arrival, and goes on
+    /// as [`Body`](Self::Body).
+    HeldStarted,
     /// Running (or preempted after it ran).
     Body,
+    /// Held at `#level0Completed` (F.4): the method returned and the result — the shell's one
+    /// operand above this frame, a root of the shell in its slot — is not published yet, the
+    /// attempt in flight while the owner observes and waits; the run its released hold's token
+    /// claims arrives there again, a re-arrival, and publishes it.
+    HeldCompleted,
     /// Dropped with this cause: the frames above are gone, nothing of the attempt runs again.
     Dropped(crate::level0::DropCause),
 }
@@ -339,6 +366,12 @@ pub enum ReExecuteWait {
     /// resolving what it finds. Holds no registration: the slot's `waiting` flag is reset when
     /// the owner proceeds and at the slot's reuse.
     Level0(u8),
+    /// A hold at a Level 0 checkpoint the instruction arrives at before its effect —
+    /// `#level0Resolving`, `#level0Accepted`, `#level0Dropped` (ADR-022 N.2, F.4; slice
+    /// WS-L1.2): the process parks on `WaitReason::Checkpoint` and the instruction executes again
+    /// from its start after the release, arriving there again (the holder's re-arrival, which
+    /// passes). Holds no registration: the hold list's entry is the process's own.
+    Level0Checkpoint,
 }
 
 /// The phase of an `atomicNested:` layer's boundary frame (ADR-020 A.2, B.2, G.3–G.5).
@@ -628,7 +661,9 @@ impl NativeKind {
             | NativeKind::ReExecute { .. }
             | NativeKind::NestedBoundary { .. }
             | NativeKind::ChildBoundary { .. }
-            | NativeKind::Level0Boundary { .. } => {}
+            | NativeKind::Level0Boundary { .. }
+            | NativeKind::Level0Without
+            | NativeKind::Level0Checkpoint { .. } => {}
         }
     }
 }

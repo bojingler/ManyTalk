@@ -19,7 +19,11 @@ Class {
 { #category : #bodies }
 Level0DiagnosticsTest class >> heldAs: aRole [
 	"The issuing process of the attempts leg: named for its role, it issues a pure send whose result
-	it returns, waiting on the attempt the script holds."
+	it returns, waiting on the attempt the script holds. An Array comes first, its first
+	allocation: a process issues an attempt only once its home region exists (ADR-022 C.1 item 3),
+	which a fresh task's first allocation creates — the role, a literal String, is a completed
+	value whose copy allocates nothing (slice WS-L1.2's adjustment of the skeleton)."
+	Array new: 1.
 	self named: aRole.
 	^ Level0Fixture sumTo: 1000
 ]
@@ -59,8 +63,10 @@ Level0DiagnosticsTest >> testAHeldAttemptIsListedByAttempts [
 	owner's pid, the state, the method's class and selector, the slot. The task diag0 issues a pure
 	send and waits on it, held at #level0Completed until the test process has read
 	RuntimeDiagnostics attempts (#listed0): a record of kind #level0 names the method's selector,
-	#sumTo:. The listing reads counts and names, never the attempt's result."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
+	#sumTo:. The listing reads counts and names, never the attempt's result. The test lists once
+	diag0 waits on its attempt: the snapshot reads a process in its slot, and under the parallel
+	executor another worker may still run diag0 when the hold arrives (slice WS-L1.2's
+	adjustment of the skeleton)."
 	self requireLevelZero.
 	self forgetPredictions.
 	script := ScheduleScript named: #heldAttemptListed.
@@ -71,6 +77,7 @@ Level0DiagnosticsTest >> testAHeldAttemptIsListedByAttempts [
 		| task |
 		task := Task execute: [ Level0DiagnosticsTest heldAs: 'diag0' ].
 		Checkpoint await: #level0Completed.
+		self waitUntil: [ self isProcessNamed: 'diag0' waitingOn: #level0 ].
 		listed := RuntimeDiagnostics attempts select: [ :row | row includes: #level0 ].
 		Checkpoint reach: #listed0.
 		answer := task observation value ].
@@ -84,8 +91,8 @@ Level0DiagnosticsTest >> testWithoutLevelZeroDoTurnsCandidacyOffForItsExtent [
 	"ADR-022 N.1, F.2: RuntimeDiagnostics withoutLevelZeroDo: aBlock answers the block's value with
 	candidacy off for its extent in this process — no candidate send is considered inside it, both
 	runs being reference executions — and refuses a block that takes an argument with
-	InvalidArgument before effect."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
+	InvalidArgument before effect. The counts are the session's: the test reads them once the
+	turns its code change started are over (forgetPredictions waits for them, slice WS-L1.2)."
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.

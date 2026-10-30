@@ -80,6 +80,41 @@
 //!   every runtime-internal checkpoint is (ADR-011 A.1; the helper's under its owner's name);
 //!   a hold at them is WS-L1.2's (L.5) and is passed.
 //!
+//! # What slice WS-L1.2 builds here (ADR-022 H.2, F.4, N.1–N.3)
+//!
+//! - **The predictor's policy** (`zero_overlap`, `Interpreter::level0_zero_overlap`, H.2): an
+//!   attempt's overlap is credited for what it ran while its owner was busy. Under the parallel
+//!   executor an attempt shorter from its issue to its completion than [`LEVEL0_FLOOR_NS`] is
+//!   zero overlap whatever its owner did; one its owner neither helped nor waited for is overlap;
+//!   one it helped or waited for is overlap when that wait was shared with a later attempt — in
+//!   flight on another worker or done beside it (the n-way kernel's first observation, its other
+//!   attempts done behind it) — or when the attempt had run [`LEVEL0_CREDIT_NS`] on a helper before
+//!   the owner came to wait (the kernel's last). The reference executor keeps L1.1's rule, helped
+//!   or waited, and
+//!   reads no clock. The thrash workload — attempts a guard drops, attempts observed at once,
+//!   alone — stays suppressed. The lesson is learnt on the worker that observes, the method's
+//!   record found by the send's keys (`SendKey`, kept in the issue record).
+//! - **The suppression bit** (`SUMMARY_SUPPRESSED`, the byte's table at `SUMMARY_UNKNOWN`):
+//!   a method the predictor suppresses for a count of candidacies has `SUPPRESSED` and not
+//!   `CANDIDATE` in its cache entry's byte, which names its record in a parallel array; its send
+//!   counts the back-off down there without the predictor's lookup
+//!   (`Interpreter::level0_candidacy`, out of line), and the countdown's end sets `CANDIDATE`
+//!   again. A method suppressed until the epoch moves has neither bit and costs the send one test
+//!   of the byte, as a method the summary rejects: it is no candidate, counted as none.
+//! - **`withoutLevelZeroDo:`** ([`prim_level0_without_do`], N.1, F.2): a count on the process,
+//!   `Process.level0_off`, raised by the primitive and lowered by its `Level0Without` frame's drop
+//!   hook on every exit of the block, tested at the head of a candidate send's consideration.
+//! - **The holds** (F.4, N.2): a helper checkpoint — `#level0Started`, `#level0Completed` — held by
+//!   a script holds the attempt, its entry parked in the hold list
+//!   (`Interpreter::level0_arrive_helper`, `mt_sched::Scheduler::reach_level0`, the executor's
+//!   `run_level0_attempt`): the shell handed back `Held`, its boundary frame's phase recording the
+//!   checkpoint, the release re-offering the hold's token, the one that claims `Held → Running`.
+//!   The continuation's own checkpoints hold its process: `#level0Resolving`, `#level0Accepted`
+//!   and `#level0Dropped`, arrived at before their effects, park the observing instruction
+//!   (`Resolution::Hold`) to execute again; `#level0Issued` and `#level0Rewound`, after theirs,
+//!   park it under a `Level0Checkpoint` frame that arrives again; the cancellation's arrivals are
+//!   passes that never hold (`Interpreter::level0_pass`).
+//!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
 
@@ -89,15 +124,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::summary::{self, Candidacy};
 use mt_core::layout::{block_closure, capture_manifest_object as cm, well_known_classes};
-use mt_core::{AttemptId, Oop, Pid, PoolId, Tag, WorkerId};
+use mt_core::{AttemptId, CheckpointId, Oop, Pid, PoolId, Tag, WorkerId};
 use mt_heap::Heap;
 use mt_process::attempt::EntryCheckpoint;
 use mt_process::{
-    Attempt, AttemptKind, DropCause, FrameKind, FrameRef, LEVEL0_SLOTS, Level0Phase, Level0State,
-    Level0Table, Marker, NativeKind, Process, ProcessKind, ProcessState, ReExecuteWait,
-    Termination, WaitReason,
+    Attempt, AttemptKind, DropCause, FrameKind, FrameRef, LEVEL0_SLOTS, Level0Phase, Level0Ref,
+    Level0State, Level0Table, Marker, NativeKind, Process, ProcessKind, ProcessState,
+    ReExecuteWait, Termination, WaitReason,
 };
-use mt_sched::Reach;
+use mt_sched::{Level0Reach, Reach};
 
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_bytes, rt_slot, small};
@@ -136,9 +171,19 @@ pub const CHECKPOINTS: [&str; 7] = [
 ];
 
 /// The predictor's floor (ADR-022 H.2, H.5; open question 13, a stream default P2.2 sets by its
-/// numbers): an attempt observed less than 30 µs after its issue counts as a zero-overlap
-/// observation — three times the measured push wake of A11.6 (7–13 µs).
+/// numbers): under the parallel executor an attempt whose duration from its issue to its
+/// completion is shorter than 30 µs counts as a zero-overlap observation, whatever its owner did
+/// meanwhile — three times the measured push wake of A11.6 (7–13 µs). Slice WS-L1.1 measured the
+/// issue to the observation; slice WS-L1.2 measures H.2's "`issued_ns` to `Done`".
 pub const LEVEL0_FLOOR_NS: u64 = 30_000;
+
+/// The run that credits an attempt its owner waited for or helped (ADR-022 H.2 as slice WS-L1.2
+/// built it; a stream default P2.2 sets by its numbers): under the parallel executor, an attempt
+/// that ran on a helper at least this long before its owner came to wait for it overlapped the
+/// owner's own work by that much, and its observation is no zero-overlap one though the owner
+/// waited for the rest. Set to [`LEVEL0_FLOOR_NS`]: an attempt that ran three wakes' worth beside
+/// its owner has repaid its hand-off.
+pub const LEVEL0_CREDIT_NS: u64 = LEVEL0_FLOOR_NS;
 
 /// Consecutive zero-overlap observations after which the predictor suppresses a method (H.2; a
 /// stream default).
@@ -161,15 +206,29 @@ pub const PREDICTOR_ENTRIES: usize = 1024;
 pub const PREDICTOR_WAYS: usize = 2;
 
 /// The method cache's summary byte of an entry not yet classified (ADR-022 B.1: `UNKNOWN` at
-/// fill in every mode, computed at the first consideration in the `Level0` mode).
+/// fill in every mode, computed at the first consideration in the `Level0` mode). The byte's
+/// packing — [`SUMMARY_KNOWN`] (bit 7), [`SUMMARY_CANDIDATE`] (0), [`SUMMARY_NO_RECEIVER_READ`]
+/// (1) and, since slice WS-L1.2, [`SUMMARY_SUPPRESSED`] (2), bits 3–6 unused — is tabled in
+/// [`crate::send::MethodCache`]'s documentation. A method the predictor suppresses until the
+/// epoch moves has neither `CANDIDATE` nor `SUPPRESSED`: it costs the send what a method the
+/// summary rejects costs, one test of the two bits, and counts as no candidate.
 pub(crate) const SUMMARY_UNKNOWN: u8 = 0;
 /// The summary byte's mark that the entry was classified.
 pub(crate) const SUMMARY_KNOWN: u8 = 1 << 7;
 /// The summary byte's bit of a method worth trying (B.3's `MAY_SPECULATE` and H.2's cost hint:
-/// `HAS_LOOP` or [`LEVEL0_ELIGIBLE_SENDS`] sends).
+/// `HAS_LOOP` or [`LEVEL0_ELIGIBLE_SENDS`] sends), the predictor's say included since slice
+/// WS-L1.2.
 pub(crate) const SUMMARY_CANDIDATE: u8 = 1 << 0;
 /// The summary byte's `NO_RECEIVER_READ` (B.3): an ordinary receiver is admitted (C.1).
 pub(crate) const SUMMARY_NO_RECEIVER_READ: u8 = 1 << 1;
+/// The summary byte's suppression bit (H.2; slice WS-L1.2): the predictor suppresses the method
+/// for the next candidacies of its back-off, which a send counts down without the predictor's
+/// lookup — one test of the byte and a decrement of the record the cache names —, the bit
+/// cleared and [`SUMMARY_CANDIDATE`] set again when the countdown ends.
+pub(crate) const SUMMARY_SUPPRESSED: u8 = 1 << 2;
+/// The bits that send a send to [`Interpreter::level0_candidacy`]: one test of the byte for every
+/// other method.
+pub(crate) const SUMMARY_CONSIDER: u8 = SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED;
 
 /// The per-worker counter records a session keeps (N.3): workers beyond it share one record
 /// modulo this count, which atomics keep exact.
@@ -417,6 +476,19 @@ impl PredictorRecord {
         self.forever || self.k != 0 || self.skip != 0 || self.zero != 0
     }
 
+    /// The record's suppression (H.2; slice WS-L1.2), what its method cache entry's byte shows:
+    /// `None` — none —, `Some(false)` — for the candidacies its countdown has left —,
+    /// `Some(true)` — until the epoch moves.
+    fn suppression(&self) -> Option<bool> {
+        if self.forever {
+            Some(true)
+        } else if self.skip > 0 {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     /// The record's next suppression (H.2): 2^k candidacies, k one more, and once k has passed
     /// [`LEVEL0_BACKOFF_MAX`] until the epoch moves.
     fn back_off(&mut self) {
@@ -511,6 +583,19 @@ pub(crate) struct SendSite {
     pub(crate) pc: u32,
 }
 
+/// The predictor's key of a candidate send and the method cache's index of its entry (ADR-022
+/// H.2, B.1; slice WS-L1.2), which the issue records so that the observation's lesson finds the
+/// method's record, and its entry's byte, on whichever worker the owner then runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SendKey {
+    /// The receiver's class index (the method cache's key).
+    class: u32,
+    /// The selector's identity hash.
+    selector_hash: u32,
+    /// The method cache's index of the send's entry.
+    cache_index: usize,
+}
+
 /// What a resolution of the `Level0` mode found (ADR-022 C.5, C.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Resolution {
@@ -523,6 +608,25 @@ pub(crate) enum Resolution {
     /// The slot's attempt has no outcome yet: the observing operation waits on
     /// `WaitReason::Level0` (C.5), the executor helping an unclaimed attempt.
     Wait(u8),
+    /// A checkpoint the resolution arrives at before its effect — `#level0Resolving`,
+    /// `#level0Accepted`, `#level0Dropped` — is held (F.4, N.2; slice WS-L1.2): nothing of the
+    /// slot it was about is done yet, the observing operation parks on `WaitReason::Checkpoint`
+    /// and executes again after the release, the resolution arriving there again.
+    Hold(CheckpointId),
+}
+
+/// What the continuation's arrival at one of its Level 0 checkpoints answers its caller (ADR-022
+/// N.2, F.4; slice WS-L1.2; `Interpreter::level0_arrive`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level0Arrival {
+    /// Go on.
+    Proceed,
+    /// Go on, the seed having drawn a yield there (the reference executor's unconstrained
+    /// arrival, A.2): honoured where the caller can yield.
+    Yield,
+    /// Held: the caller parks the process on `WaitReason::Checkpoint` and arrives again after
+    /// the release, the holder's re-arrival passing.
+    Hold(CheckpointId),
 }
 
 /// The rows of category `Unclassified` whose effect is "that of the block": evaluating a block,
@@ -590,8 +694,10 @@ impl Interpreter {
     /// consideration on this worker — from the worker's predictor record when it is the method's
     /// still (it survives a collection, which empties the method cache), else from the method's
     /// and its blocks' bytecodes, the record initialised then —, recorded in the entry and
-    /// answered: [`SUMMARY_KNOWN`], with [`SUMMARY_CANDIDATE`] when the method may speculate and
-    /// its cost hint holds, and [`SUMMARY_NO_RECEIVER_READ`].
+    /// answered: [`SUMMARY_KNOWN`], with [`SUMMARY_NO_RECEIVER_READ`], and for a method that may
+    /// speculate and whose cost hint holds [`SUMMARY_CANDIDATE`] — or, since slice WS-L1.2, the
+    /// record's suppression: [`SUMMARY_SUPPRESSED`] while its back-off counts candidacies down,
+    /// neither bit once it lasts until the epoch moves. The record's index goes beside the byte.
     pub(crate) fn level0_classify(
         &mut self,
         heap: &Heap,
@@ -609,42 +715,102 @@ impl Interpreter {
                 .get_or_insert_with(|| Box::new(Predictor::new()));
             predictor
                 .find(class, selector_hash, method_hash, epoch)
-                .map(|at| predictor.records[at].summary)
+                .map(|at| (at, predictor.records[at].summary))
         };
-        let (summary, recorded) = match known {
-            Some(bits) => (Candidacy::from_bits(bits), true),
+        let (summary, at) = match known {
+            Some((at, bits)) => (Candidacy::from_bits(bits), Some(at)),
             None => {
                 // B.1: the summary computed at the first consideration on this worker.
                 let summary = self.level0_summary(heap, method);
                 let predictor = self.level0.as_mut().expect("allocated above");
-                let placed = predictor
-                    .place(class, selector_hash, method_hash, epoch, summary.bits())
-                    .is_some();
+                let placed =
+                    predictor.place(class, selector_hash, method_hash, epoch, summary.bits());
                 (summary, placed)
             }
         };
         // C.1 items 1 and 4 (B.3, H.2): the static summary and the cost hint, and a record of
         // the method's history on this worker (H.2: a method the predictor cannot follow is not
-        // tried).
-        let candidate = recorded
+        // tried) — and what that record's history says (slice WS-L1.2).
+        let candidate = at.is_some()
             && summary.may_speculate()
             && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS);
         let mut byte = SUMMARY_KNOWN;
-        if candidate {
-            byte |= SUMMARY_CANDIDATE;
+        if candidate && let Some(at) = at {
+            let record = &self.level0.as_ref().expect("allocated above").records[at];
+            byte |= if record.forever {
+                0
+            } else if record.skip > 0 {
+                SUMMARY_SUPPRESSED
+            } else {
+                SUMMARY_CANDIDATE
+            };
         }
         if summary.has(Candidacy::NO_RECEIVER_READ) {
             byte |= SUMMARY_NO_RECEIVER_READ;
         }
-        self.cache.set_level0_byte(index, byte);
+        self.cache.set_level0_byte(index, byte, at.unwrap_or(0));
         byte
     }
 
+    /// A send whose summary byte `byte` names [`SUMMARY_CONSIDER`]'s bits (slice WS-L1.2; see
+    /// [`level0_consider`](Self::level0_consider) for the arguments): a candidate is considered,
+    /// a method under the predictor's back-off counts one candidacy down. Out of line, so that
+    /// the send's own path keeps one test of the byte.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn level0_candidacy(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        site: SendSite,
+        method: Oop,
+        selector: Oop,
+        class: u32,
+        index: usize,
+        arity: usize,
+        byte: u8,
+    ) -> Option<Step> {
+        if byte & SUMMARY_CANDIDATE != 0 {
+            return self.level0_consider(
+                heap, process, site, method, selector, class, index, arity, byte,
+            );
+        }
+        self.level0_countdown(process, index);
+        None
+    }
+
+    /// One candidacy of a method under the predictor's back-off (H.2; slice WS-L1.2): counted as a
+    /// candidacy the predictor suppressed, without the predictor's lookup — the record is the one
+    /// the cache entry `index` names, which, having a history, keeps its way —, its countdown one
+    /// shorter; at its end the entry is a candidate again ([`SUMMARY_CANDIDATE`]). Inside
+    /// `withoutLevelZeroDo:` nothing is counted (candidacy is off).
+    fn level0_countdown(&mut self, process: &Process, index: usize) {
+        if process.level0_off != 0 {
+            return;
+        }
+        let counters = self.world.level0_counters().worker(self.worker);
+        bump(&counters.candidates);
+        bump(&counters.suppressed);
+        let at = self.cache.level0_record(index);
+        let Some(predictor) = self.level0.as_mut() else {
+            return;
+        };
+        let record = &mut predictor.records[at % PREDICTOR_ENTRIES];
+        record.skip = record.skip.saturating_sub(1);
+        if record.skip == 0 && !record.forever {
+            self.cache.level0_unsuppress(index);
+        }
+    }
+
     /// The candidacy of a `Send` or `SuperSend` at `site` resolved to `method` — a compiled method
-    /// without a primitive whose summary byte `byte` says it is worth trying — sent as `selector`
-    /// to an instance of class index `class` with `arity` arguments on the stack (ADR-022 C.1; see
-    /// the module documentation), and the issue of its attempt (C.3) when every condition holds:
-    /// `Some(step)` once issued, `None` for the send to run inline, exactly as without the flag.
+    /// without a primitive whose summary byte `byte`, in the method cache's entry `index`, says it
+    /// is worth trying — sent as `selector` to an instance of class index `class` with `arity`
+    /// arguments on the stack (ADR-022 C.1; see the module documentation), and the issue of its
+    /// attempt (C.3) when every condition holds: `Some(step)` once issued, `None` for the send to
+    /// run inline, exactly as without the flag. Inside `RuntimeDiagnostics withoutLevelZeroDo:`
+    /// (N.1, F.2; slice WS-L1.2: the process's `level0_off`) candidacy is off before anything is
+    /// counted.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn level0_consider(
         &mut self,
@@ -654,17 +820,23 @@ impl Interpreter {
         method: Oop,
         selector: Oop,
         class: u32,
+        index: usize,
         arity: usize,
         byte: u8,
     ) -> Option<Step> {
+        if process.level0_off != 0 {
+            return None;
+        }
         let worker = self.worker;
         let counters = self.world.level0_counters().worker(worker);
         bump(&counters.candidates);
         // H.2: the predictor's say, from this worker's record of the method — none left (its
-        // way given to another method since the entry was classified) is a no.
-        let at = {
-            let epoch = self.code_epoch();
-            let selector_hash = heap.ident_hash(selector);
+        // way given to another method since the entry was classified) is a no. The byte follows
+        // the record's suppression since slice WS-L1.2; a record found suppressed here (it never
+        // is but through a lesson that found the entry another method's) sets the byte.
+        let epoch = self.code_epoch();
+        let selector_hash = heap.ident_hash(selector);
+        {
             let method_hash = heap.ident_hash(method);
             let predictor = self
                 .level0
@@ -676,11 +848,13 @@ impl Interpreter {
             let record = &mut predictor.records[at];
             if record.forever || record.skip > 0 {
                 record.skip = record.skip.saturating_sub(1);
+                let forever = record.forever;
                 bump(&counters.suppressed);
+                self.cache
+                    .level0_follow(index, method, epoch, at, Some(forever));
                 return None;
             }
-            at
-        };
+        }
         let summary = if byte & SUMMARY_NO_RECEIVER_READ != 0 {
             Candidacy::from_bits(Candidacy::NO_RECEIVER_READ)
         } else {
@@ -744,7 +918,12 @@ impl Interpreter {
         self.level0_sweep(heap, process, &table);
         // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait).
         let slot = table.free_slot()?;
-        self.level0_issue(heap, process, &table, slot, site, method, arity, at, pool)
+        let key = SendKey {
+            class,
+            selector_hash,
+            cache_index: index,
+        };
+        self.level0_issue(heap, process, &table, slot, site, method, arity, key, pool)
     }
 
     /// C.3: issues the attempt of the candidate send at `site` in `slot` of `table` — the rewind
@@ -760,7 +939,7 @@ impl Interpreter {
         site: SendSite,
         method: Oop,
         arity: usize,
-        predictor_index: usize,
+        key: SendKey,
         pool: PoolId,
     ) -> Option<Step> {
         let id = self.world.next_attempt_id()?;
@@ -814,7 +993,9 @@ impl Interpreter {
             issue.issued_ns = issued_ns;
             issue.attempt = id.0;
             issue.code_epoch = epoch;
-            issue.predictor_index = predictor_index as u16;
+            issue.class_key = key.class;
+            issue.selector_hash = key.selector_hash;
+            issue.cache_index = key.cache_index as u16;
         });
         process.stack.truncate(height);
         process.stack.push(reference.deferred());
@@ -826,9 +1007,13 @@ impl Interpreter {
         let _ = self
             .sched
             .offer_level0(table, reference, process.priority, pool);
-        if self.level0_arrive(heap, process, ISSUED) {
+        match self.level0_arrive(heap, process, ISSUED) {
+            Level0Arrival::Proceed => {}
             // F.4: an unscripted yield the seed draws at the issue, honoured after it.
-            self.yield_requested = true;
+            Level0Arrival::Yield => self.yield_requested = true,
+            // N.2 (slice WS-L1.2): "a hold parks it with the attempt offered" — after the issue,
+            // under a frame that arrives there again once the hold is released.
+            Level0Arrival::Hold(id) => return Some(self.level0_hold_after(process, ISSUED, id)),
         }
         Some(Step::Continue)
     }
@@ -990,7 +1175,10 @@ impl Interpreter {
         if table.live() == 0 {
             return Resolution::Proceed;
         }
-        let _ = self.level0_arrive(heap, process, RESOLVING);
+        // N.2 (slice WS-L1.2): "a hold parks it with the attempt untouched".
+        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, RESOLVING) {
+            return Resolution::Hold(id);
+        }
         let mut order = [0u8; LEVEL0_SLOTS];
         let n = table.live_slots_in_order(&mut order);
         for &slot in &order[..n] {
@@ -1003,23 +1191,33 @@ impl Interpreter {
             }
             match table.state(slot) {
                 Level0State::Done => {
-                    if !self.level0_accept(heap, process, &table, slot) {
+                    let epoch = table.with_issue(slot, |issue| issue.code_epoch);
+                    if epoch != self.code_epoch() {
                         // C.5: a code modification published since the issue — the result is
-                        // stale, the attempt treated as dropped (cause `Epoch`).
+                        // stale, the attempt treated as dropped (cause `Epoch`). The arrival
+                        // comes before the drop, so that a hold there finds the slot as it was.
+                        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, DROPPED)
+                        {
+                            return Resolution::Hold(id);
+                        }
+                        self.level0_discard_stale(heap, &table, slot);
                         self.level0_count_drop(DropCause::Epoch, &table, slot, heap);
-                        let _ = self.level0_arrive(heap, process, DROPPED);
-                        self.level0_rewind(heap, process, &table, slot);
-                        let _ = self.level0_arrive(heap, process, REWOUND);
-                        return Resolution::Rewound;
+                        return self.level0_rewind_and_arrive(heap, process, &table, slot);
                     }
+                    // N.2: `#level0Accepted` after the outcome, before the substitution; a hold
+                    // there leaves the slot `Done` for the instruction's next execution.
+                    if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, ACCEPTED) {
+                        return Resolution::Hold(id);
+                    }
+                    self.level0_accept(heap, process, &table, slot);
                 }
                 Level0State::Dropped => {
+                    if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, DROPPED) {
+                        return Resolution::Hold(id);
+                    }
                     let cause = table.cause(slot);
                     self.level0_count_drop(cause, &table, slot, heap);
-                    let _ = self.level0_arrive(heap, process, DROPPED);
-                    self.level0_rewind(heap, process, &table, slot);
-                    let _ = self.level0_arrive(heap, process, REWOUND);
-                    return Resolution::Rewound;
+                    return self.level0_rewind_and_arrive(heap, process, &table, slot);
                 }
                 Level0State::Issued
                 | Level0State::Preempted
@@ -1031,39 +1229,55 @@ impl Interpreter {
         Resolution::Proceed
     }
 
-    /// C.5's acceptance of the `Done` `slot`: the code epoch validated (`false`, the slot dropped
-    /// with cause `Epoch` and its chunks discarded, when a modification was published since the
-    /// issue), the chunks relabelled into committed state, `#level0Accepted`, the result
-    /// substituted (D.4) in every stack and temporary slot of the issuing frame and in the
-    /// snapshots of the later live slots, the slot `Resolved` until its frame has returned (D.5),
-    /// the predictor told.
+    /// The rewind of the dropped `slot` (C.7) and `#level0Rewound` after it (N.2): a hold there —
+    /// after the rewind's effect — parks the process under a [`NativeKind::Level0Checkpoint`]
+    /// frame above the rewound one, which the loop steps next (slice WS-L1.2). Answers
+    /// [`Resolution::Rewound`] either way.
+    fn level0_rewind_and_arrive(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        table: &Arc<Level0Table>,
+        slot: u8,
+    ) -> Resolution {
+        self.level0_rewind(heap, process, table, slot);
+        if let Level0Arrival::Hold(_) = self.level0_arrive(heap, process, REWOUND) {
+            self.level0_push_checkpoint(process, REWOUND);
+        }
+        Resolution::Rewound
+    }
+
+    /// A `Done` `slot` whose code epoch moved since its issue (C.5): dropped with cause `Epoch` by
+    /// the owner, its shell emptied and its chunks discarded.
+    fn level0_discard_stale(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
+        let attempt = table.with_issue(slot, |issue| issue.attempt);
+        if table.abandon(slot, DropCause::Epoch) {
+            table.empty_shell(slot);
+            let _ = heap.discard_attempt(AttemptId(attempt));
+        }
+    }
+
+    /// C.5's acceptance of the `Done` `slot`, its code epoch validated by the caller: the chunks
+    /// relabelled into committed state, the result substituted (D.4) in every stack and temporary
+    /// slot of the issuing frame and in the snapshots of the later live slots, the slot
+    /// `Resolved` until its frame has returned (D.5), the predictor told. `#level0Accepted` is the
+    /// caller's, before (slice WS-L1.2: so that a hold there leaves the slot untouched).
     fn level0_accept(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         table: &Arc<Level0Table>,
         slot: u8,
-    ) -> bool {
-        let (attempt, epoch) = table.with_issue(slot, |issue| (issue.attempt, issue.code_epoch));
-        if epoch != self.code_epoch() {
-            if table.abandon(slot, DropCause::Epoch) {
-                table.empty_shell(slot);
-                let _ = heap.discard_attempt(AttemptId(attempt));
-            }
-            return false;
-        }
+    ) {
+        let attempt = table.with_issue(slot, |issue| issue.attempt);
         let committed = heap.commit_attempt(AttemptId(attempt), None);
         debug_assert!(committed.is_ok(), "a done attempt is open on no worker");
         let deferred = Oop::deferred(slot, table.generation(slot));
         let Some(result) = table.resolve(slot) else {
-            return true;
+            return;
         };
-        let _ = self.level0_arrive(heap, process, ACCEPTED);
-        let (frame, zero) = table.with_issue(slot, |issue| {
-            let late = issue.issued_ns != 0
-                && self.sched.level0_nanos().saturating_sub(issue.issued_ns) < LEVEL0_FLOOR_NS;
-            (issue.frame, issue.helped || issue.waited || late)
-        });
+        let zero = self.level0_zero_overlap(table, slot);
+        let frame = table.with_issue(slot, |issue| issue.frame);
         if let Some(fi) = process.live_index(frame) {
             let from = process.frames[fi].base as usize;
             substitute(&mut process.stack[from..], deferred, result);
@@ -1084,7 +1298,37 @@ impl Interpreter {
         bump(&counters.accepted);
         unbump(&counters.live_attempts);
         self.level0_learn(heap, table, slot, Some(zero));
-        true
+    }
+
+    /// Whether the acceptance of `slot` is a **zero-overlap observation** (ADR-022 H.2; the policy
+    /// of slice WS-L1.2), one of [`LEVEL0_ZERO_OVERLAP`] in a row that suppress the method. An
+    /// attempt's overlap is credited for what it ran while its owner was busy:
+    ///
+    /// - under the reference executor, which reads no clock (F.4) and whose one worker overlaps
+    ///   nothing, an attempt the owner helped or waited for — L1.1's rule, unchanged;
+    /// - under the parallel executor, an attempt whose duration from its issue to its completion
+    ///   is under [`LEVEL0_FLOOR_NS`] (H.2's floor: it cannot repay a wake), whatever its owner
+    ///   did;
+    /// - otherwise an attempt the owner neither helped nor waited for is overlap;
+    /// - and one it helped or waited for is overlap when that wait was **shared** — a later
+    ///   attempt of the owner was in flight on another worker when it began to wait, or done
+    ///   beside it already, which the speculation let it issue before this one's result (the
+    ///   n-way kernel's first observation: its other attempts overlap the wait, and are found done
+    ///   after it) — or when the attempt
+    ///   had run on a helper for at least [`LEVEL0_CREDIT_NS`] before the owner came to wait for
+    ///   it (the kernel's last observation, its wait the tail of a long run beside the owner).
+    ///
+    /// So the thrash workload whose attempts are observed at once — one attempt in flight, helped
+    /// or waited for at once — stays zero overlap, and is suppressed after four.
+    fn level0_zero_overlap(&self, table: &Level0Table, slot: u8) -> bool {
+        let reference = self.level0_reference();
+        let (started, done) = table.timing(slot);
+        let done = if done == 0 && !reference {
+            self.sched.level0_nanos()
+        } else {
+            done
+        };
+        table.with_issue(slot, |issue| zero_overlap(reference, issue, started, done))
     }
 
     /// The rewind of C.7 for the dropped `slot`: every later live slot dropped and freed (the
@@ -1177,14 +1421,18 @@ impl Interpreter {
     }
 
     /// The owner's look at an abandoned `slot` (C.8: "freed after the last hand-back"): dropped
-    /// by its helper — freed; done, preempted or issued after all — dropped now, its chunks
-    /// discarded, freed; still running or held — left for a later look.
+    /// by its helper — freed; done, preempted, issued or held after all — dropped now, its chunks
+    /// discarded, freed (a held one handed back since the abandonment, its runner's second look
+    /// not yet taken; slice WS-L1.2); still running — left for a later look.
     fn level0_settle_abandoned(&mut self, heap: &mut Heap, table: &Level0Table, slot: u8) {
         match table.state(slot) {
             Level0State::Dropped => {
                 table.free(slot);
             }
-            Level0State::Done | Level0State::Preempted | Level0State::Issued => {
+            Level0State::Done
+            | Level0State::Preempted
+            | Level0State::Issued
+            | Level0State::Held => {
                 let attempt = table.with_issue(slot, |issue| issue.attempt);
                 if table.abandon(slot, DropCause::Cancelled) {
                     table.empty_shell(slot);
@@ -1225,24 +1473,48 @@ impl Interpreter {
         self.level0_learn(heap, table, slot, None);
     }
 
-    /// The predictor's lesson of `slot`'s outcome (H.2), on this worker's record when it is still
-    /// the method's: `None` — a drop, which suppresses the method —, `Some(true)` — a
-    /// zero-overlap acceptance, four of which in a row suppress it —, `Some(false)` — an overlap,
-    /// which clears the run.
+    /// The predictor's lesson of `slot`'s outcome (H.2): `None` — a drop, which suppresses the
+    /// method —, `Some(true)` — a zero-overlap acceptance, [`LEVEL0_ZERO_OVERLAP`] of which in a
+    /// row suppress it —, `Some(false)` — an overlap, which clears the run. Since slice WS-L1.2
+    /// the lesson is learnt on the worker that observes, its record of the method found by the
+    /// send's keys (made there, should the owner observe on another worker than it issued on), and
+    /// a lesson that suppresses the method sets the suppression bit of its entry on this worker
+    /// when the entry is still the method's ([`SUMMARY_SUPPRESSED`], or neither bit once the
+    /// suppression lasts until the epoch moves).
     fn level0_learn(&mut self, heap: &Heap, table: &Level0Table, slot: u8, zero: Option<bool>) {
-        let (index, method) = table.with_issue(slot, |issue| (issue.predictor_index, issue.method));
+        let (method, class, selector_hash, cache_index) = table.with_issue(slot, |issue| {
+            (
+                issue.method,
+                issue.class_key,
+                issue.selector_hash,
+                usize::from(issue.cache_index),
+            )
+        });
         if method.is_null() {
             return;
         }
         let method_hash = heap.ident_hash(method);
         let epoch = self.code_epoch();
-        let Some(predictor) = self.level0.as_mut() else {
-            return;
+        let found = self
+            .level0
+            .as_ref()
+            .and_then(|predictor| predictor.find(class, selector_hash, method_hash, epoch));
+        let at = match found {
+            Some(at) => at,
+            None => {
+                let summary = self.level0_summary(heap, method);
+                let predictor = self
+                    .level0
+                    .get_or_insert_with(|| Box::new(Predictor::new()));
+                match predictor.place(class, selector_hash, method_hash, epoch, summary.bits()) {
+                    Some(at) => at,
+                    None => return,
+                }
+            }
         };
-        let record = &mut predictor.records[usize::from(index) % PREDICTOR_ENTRIES];
-        if !(record.valid && record.method == method_hash && record.epoch == epoch) {
-            return;
-        }
+        let predictor = self.level0.as_mut().expect("found or placed above");
+        let record = &mut predictor.records[at];
+        let before = record.suppression();
         match zero {
             None => record.back_off(),
             Some(true) => {
@@ -1252,6 +1524,11 @@ impl Interpreter {
                 }
             }
             Some(false) => record.zero = 0,
+        }
+        let after = record.suppression();
+        if after != before {
+            self.cache
+                .level0_follow(cache_index, method, epoch, at, after);
         }
     }
 
@@ -1273,13 +1550,16 @@ impl Interpreter {
             .copied()
             .filter(|&slot| !table.with_issue(slot, |issue| issue.abandoned))
             .collect();
+        // N.2 (slice WS-L1.2): the cancellation's arrivals are passes that never hold — the
+        // delivery is under way and cannot park —, as a settlement's `#leaseReturned` is; a
+        // script orders other processes after them.
         for _ in &wanted {
-            let _ = self.level0_arrive(heap, process, DROPPED);
+            self.level0_pass(heap, process, DROPPED);
         }
         if let Some(&earliest) = wanted.first() {
             self.level0_restore(process, &table, earliest);
             bump(&self.world.level0_counters().worker(self.worker).rewinds);
-            let _ = self.level0_arrive(heap, process, REWOUND);
+            self.level0_pass(heap, process, REWOUND);
         }
         for &slot in &wanted {
             self.level0_abandon(heap, &table, slot, DropCause::Cancelled);
@@ -1312,7 +1592,8 @@ impl Interpreter {
     /// The park of an observing instruction of the `Level0` mode whose `pc` is back at it (C.5):
     /// a `ReExecute` frame over a fresh `nil` receiver slot — whose step delivers a cancellation
     /// by C.8 and lets the instruction execute again — and `Step::Parked(WaitReason::Level0)`,
-    /// which the executor turns into help or a park under the slot's protocol.
+    /// which the executor turns into help or a park under the slot's protocol; `Step::Continue`
+    /// instead when a cancellation is due ([`park_or_deliver`]).
     pub(crate) fn level0_park(&mut self, process: &mut Process, slot: u8) -> Step {
         let nil = self.nil;
         process.push_native_fresh(
@@ -1322,12 +1603,33 @@ impl Interpreter {
             Marker::RuntimeCleanup,
             nil,
         );
-        Step::Parked(WaitReason::Level0(slot))
+        park_or_deliver(process, WaitReason::Level0(slot))
+    }
+
+    /// The park of an observing instruction of the `Level0` mode held at a checkpoint its
+    /// resolution arrives at before its effect (N.2, F.4; slice WS-L1.2), its `pc` back at it: a
+    /// `ReExecute` frame — its step delivers a cancellation and lets the instruction execute
+    /// again, arriving there again — and `Step::Parked(WaitReason::Checkpoint)`.
+    pub(crate) fn level0_park_checkpoint(
+        &mut self,
+        process: &mut Process,
+        id: CheckpointId,
+    ) -> Step {
+        let nil = self.nil;
+        process.push_native_fresh(
+            NativeKind::ReExecute {
+                wait: ReExecuteWait::Level0Checkpoint,
+            },
+            Marker::RuntimeCleanup,
+            nil,
+        );
+        park_or_deliver(process, WaitReason::Checkpoint(id))
     }
 
     /// The park of a barrier primitive's send of the `Level0` mode (E.1): its receiver and
     /// arguments in place under a `Resend` frame, which re-issues the send — the gate resolving
-    /// again — once the attempt has an outcome (C.5; ADR-011 B.2's park).
+    /// again — once the attempt has an outcome (C.5; ADR-011 B.2's park), or once the checkpoint
+    /// the resolution was held at is released (`WaitReason::Checkpoint`, slice WS-L1.2).
     pub(crate) fn level0_park_send(
         &mut self,
         process: &mut Process,
@@ -1335,7 +1637,7 @@ impl Interpreter {
         arity: usize,
         lookup_class: Option<Oop>,
         method: Oop,
-        slot: u8,
+        wait: WaitReason,
     ) -> Step {
         process.push_native(
             NativeKind::Resend {
@@ -1347,7 +1649,65 @@ impl Interpreter {
             arity,
         );
         process.frames.last_mut().expect("just pushed").code = method;
-        Step::Parked(WaitReason::Level0(slot))
+        park_or_deliver(process, wait)
+    }
+
+    /// A hold of the continuation at `name`, a checkpoint it arrived at after the effect it
+    /// follows — `#level0Issued`, `#level0Rewound` (N.2, F.4; slice WS-L1.2): the
+    /// [`NativeKind::Level0Checkpoint`] frame pushed above the frame that arrived, the process
+    /// parked on `WaitReason::Checkpoint(id)`; stepped after the release, the frame arrives again
+    /// and pops itself.
+    pub(crate) fn level0_hold_after(
+        &mut self,
+        process: &mut Process,
+        name: &str,
+        id: CheckpointId,
+    ) -> Step {
+        self.level0_push_checkpoint(process, name);
+        park_or_deliver(process, WaitReason::Checkpoint(id))
+    }
+
+    /// Pushes the [`NativeKind::Level0Checkpoint`] frame of `name` over a fresh `nil` receiver
+    /// slot: the loop's next step of the process arrives at `name` again — held, it parks there.
+    pub(crate) fn level0_push_checkpoint(&mut self, process: &mut Process, name: &str) {
+        let checkpoint = CHECKPOINTS
+            .iter()
+            .position(|known| *known == name)
+            .expect("a Level 0 checkpoint") as u8;
+        let nil = self.nil;
+        process.push_native_fresh(
+            NativeKind::Level0Checkpoint { checkpoint },
+            Marker::RuntimeCleanup,
+            nil,
+        );
+    }
+
+    /// The step of a [`NativeKind::Level0Checkpoint`] frame at `index`, on top (N.2, F.4; slice
+    /// WS-L1.2): a cancellation requested while the process was held is delivered first (the
+    /// park was a managed wait); then the process arrives at the checkpoint again — held still,
+    /// it parks there; released, the holder's re-arrival passes — and the frame pops itself, the
+    /// frame below going on from where it was.
+    pub(crate) fn step_level0_checkpoint(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        checkpoint: u8,
+    ) -> Step {
+        if let Some(step) = crate::exec::safepoint(self, heap, process) {
+            process.last_wait = None;
+            return step;
+        }
+        let name = CHECKPOINTS[usize::from(checkpoint) % CHECKPOINTS.len()];
+        if let Level0Arrival::Hold(id) = self.level0_arrive(heap, process, name) {
+            return Step::Parked(WaitReason::Checkpoint(id));
+        }
+        let frame = process.frames[index];
+        if process.pop_frame().is_none() {
+            return Step::Error(VmError::NotRunnable);
+        }
+        process.stack.truncate(frame.receiver_slot());
+        Step::Continue
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1470,30 +1830,213 @@ impl Interpreter {
     // The checkpoints (N.2)
     // -----------------------------------------------------------------------------------------
 
-    /// Arrives at the Level 0 checkpoint `name` (ADR-022 N.2: every arrival recorded, never rolled
-    /// back) and answers whether the seed drew a yield there (reference mode, an unconstrained
-    /// arrival with another entry runnable, A.2). In parallel mode without a script the pass goes
-    /// to the worker's own log (`Scheduler::pass_if_unscripted`); the arriving process's name and
-    /// frame — a shell's are its owner's — are worked out only while a script is installed, the
-    /// only time they are compared. A hold is WS-L1.2's (L.5): passed here.
-    pub(crate) fn level0_arrive(&mut self, heap: &Heap, process: &Process, name: &str) -> bool {
-        if self.sched.pass_if_unscripted(name) {
-            return false;
-        }
-        let (role, context) = if self.sched.script_installed() {
+    /// The arriving process's name and frame for a Level 0 checkpoint — a shell's are its
+    /// owner's —, worked out only while a script is installed, the only time they are compared.
+    fn level0_role(
+        &self,
+        heap: &Heap,
+        process: &Process,
+    ) -> (Option<String>, mt_sched::FrameContext) {
+        if self.sched.script_installed() {
             (
                 self.process_name(heap, process),
                 self.frame_context(heap, process),
             )
         } else {
             (None, mt_sched::FrameContext::none())
-        };
-        matches!(
-            self.sched
-                .reach(Pid(process.pid), name, role.as_deref(), &context),
-            Reach::Yield
+        }
+    }
+
+    /// The continuation `process` arrives at its Level 0 checkpoint `name` (ADR-022 N.2: every
+    /// arrival recorded, never rolled back): [`Level0Arrival::Yield`] when the seed drew a yield
+    /// there (reference mode, an unconstrained arrival with another entry runnable, A.2), and
+    /// since slice WS-L1.2 [`Level0Arrival::Hold`] when a script holds it there — the caller
+    /// parks the process, before the checkpoint's effect or after it as N.2 places the name; a
+    /// process without a scheduler slot (a host steps it) cannot park and passes. In parallel
+    /// mode without a script the pass goes to the worker's own log
+    /// (`Scheduler::pass_if_unscripted`). A script error is dropped, as a settlement
+    /// checkpoint's is: the arrival sits inside an observation, no place to signal from.
+    pub(crate) fn level0_arrive(
+        &mut self,
+        heap: &Heap,
+        process: &Process,
+        name: &str,
+    ) -> Level0Arrival {
+        if self.sched.pass_if_unscripted(name) {
+            return Level0Arrival::Proceed;
+        }
+        let (role, context) = self.level0_role(heap, process);
+        match self
+            .sched
+            .reach(Pid(process.pid), name, role.as_deref(), &context)
+        {
+            Reach::Yield => Level0Arrival::Yield,
+            Reach::Hold(id) if self.sched.slot(Pid(process.pid)).is_some() => {
+                Level0Arrival::Hold(id)
+            }
+            Reach::Proceed | Reach::Hold(_) | Reach::Error(_) => Level0Arrival::Proceed,
+        }
+    }
+
+    /// The continuation passes its Level 0 checkpoint `name` without ever holding there
+    /// (`Scheduler::pass`; slice WS-L1.2): the cancellation's `#level0Dropped` and
+    /// `#level0Rewound` (C.8), which come while a delivery is under way that cannot park.
+    /// Recorded and released as any arrival; a script error is dropped.
+    fn level0_pass(&mut self, heap: &Heap, process: &Process, name: &str) {
+        if self.sched.pass_if_unscripted(name) {
+            return;
+        }
+        let (role, context) = self.level0_role(heap, process);
+        let _ = self
+            .sched
+            .pass(Pid(process.pid), name, role.as_deref(), &context);
+    }
+
+    /// The runner of the attempt `reference` of `table` — a helper, or the owner helping — arrives
+    /// at the helper checkpoint `name`, `#level0Started` or `#level0Completed`, for the attempt's
+    /// shell `shell`, which runs under its owner's pid and name (ADR-022 C.2, N.2, F.4; slice
+    /// WS-L1.2): `Scheduler::reach_level0`, with `rearrival` when the runner arrives again after
+    /// its hold's release. A hold answers the hold's entry ([`Level0Reach::Hold`]): the runner
+    /// hands the shell back `Held` and parks it. Never a yield (a helper does not yield at its
+    /// checkpoints; the reference executor's draw is made and unused, as slice WS-L1.1's).
+    pub(crate) fn level0_arrive_helper(
+        &mut self,
+        heap: &Heap,
+        shell: &Process,
+        table: &Arc<Level0Table>,
+        reference: Level0Ref,
+        name: &str,
+        rearrival: bool,
+    ) -> Level0Reach {
+        if self.sched.pass_if_unscripted(name) {
+            return Level0Reach::Proceed;
+        }
+        let (role, context) = self.level0_role(heap, shell);
+        self.sched.reach_level0(
+            name,
+            role.as_deref(),
+            &context,
+            table,
+            reference,
+            shell.priority,
+            rearrival,
         )
     }
+
+    // -----------------------------------------------------------------------------------------
+    // withoutLevelZeroDo: (N.1, F.2)
+    // -----------------------------------------------------------------------------------------
+
+    /// The step of a [`NativeKind::Level0Without`] frame at `index`, on top: the block's value
+    /// returned here is the answer of `withoutLevelZeroDo:`; the frame pops — its drop hook ends
+    /// the extent (`Process.level0_off` lowered) — and the value replaces the send's receiver and
+    /// argument.
+    pub(crate) fn step_level0_without(&mut self, process: &mut Process, index: usize) -> Step {
+        if process.stack.len() <= process.frames[index].operand_base() {
+            return Step::Error(VmError::StackUnderflow);
+        }
+        let value = process
+            .stack
+            .pop()
+            .expect("the block's value above the frame");
+        let Some(frame) = process.pop_frame() else {
+            return Step::Error(VmError::NotRunnable);
+        };
+        process.stack.truncate(frame.receiver_slot());
+        process.stack.push(value);
+        Step::Continue
+    }
+}
+
+/// `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` (`level0WithoutDo`; ADR-022 N.1,
+/// F.2, N.3; §21.6; slice WS-L1.2): evaluates `aBlock` — a block without arguments — with
+/// candidacy off for its extent in the calling process, and answers its value. The process's
+/// `level0_off` count is raised and a [`NativeKind::Level0Without`] frame
+/// ([`Marker::RuntimeCleanup`]) pushed over the send's receiver and argument, the block
+/// evaluated above it: no send of the block's extent is considered for an attempt (the count is
+/// tested at the head of the consideration, `Interpreter::level0_consider`, before anything is
+/// counted), and the frame's drop hook lowers the count on every exit — the block's return into
+/// the frame, a non-local return out of it, an exception's unwinding, a cancellation (the
+/// `ensure:` semantics the brief asks, without a cleanup block). A diagnostic, a barrier of the
+/// `Level0` mode (E.1 row 12): the caller's live attempts are resolved before it runs, so nothing
+/// speculative is live inside the block that the block did not issue — and it issues nothing.
+/// Both executions, with candidacy and without, are reference executions: it changes no
+/// reference semantics (F.2). Without the flag it evaluates the block all the same (nothing is
+/// ever a candidate there). Anything but a niladic block fails into the façade's body, which
+/// signals `InvalidArgument` before effect.
+pub fn prim_level0_without_do(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let block = call.arg(process, 0);
+    if call.arity != 1 || interp.block_arity(heap, block) != Some(0) {
+        return Ok(PrimResult::Fail);
+    }
+    process.level0_off = process.level0_off.saturating_add(1);
+    process.push_native(
+        NativeKind::Level0Without,
+        Marker::RuntimeCleanup,
+        call.arity,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+    let block = call.arg(process, 0);
+    Ok(PrimResult::Control(interp.invoke_block(
+        heap,
+        process,
+        block,
+        &[],
+    )))
+}
+
+/// The predictor's zero-overlap verdict on an accepted attempt (ADR-022 H.2; the policy of slice
+/// WS-L1.2, `Interpreter::level0_zero_overlap`'s table): `reference` for the reference executor
+/// (no clock: helped or waited), else from the owner's facts in `issue` and the attempt's first
+/// run and completion, `started` and `done` (nanoseconds of the scheduler's clock, 0 unknown) —
+/// zero overlap when the attempt's duration from its issue to its completion is under
+/// [`LEVEL0_FLOOR_NS`], or when the owner helped or waited for it alone — no later attempt in
+/// flight or done beside it (`issue.shared` false) — before it had run [`LEVEL0_CREDIT_NS`] on a
+/// helper.
+pub(crate) fn zero_overlap(
+    reference: bool,
+    issue: &mt_process::Level0Issue,
+    started: u64,
+    done: u64,
+) -> bool {
+    if reference {
+        return issue.helped || issue.waited;
+    }
+    if issue.issued_ns != 0 && done.saturating_sub(issue.issued_ns) < LEVEL0_FLOOR_NS {
+        return true;
+    }
+    if !(issue.helped || issue.waited) || issue.shared {
+        return false;
+    }
+    let credited =
+        started != 0 && issue.wait_ns > started && issue.wait_ns - started >= LEVEL0_CREDIT_NS;
+    !credited
+}
+
+/// The park of a `Level0`-mode wait whose frame has just been pushed — a `ReExecute`, `Resend`
+/// or [`NativeKind::Level0Checkpoint`] frame, each of whose steps takes the safepoint first (C.5,
+/// C.8, F.4; slice WS-L1.2): `Step::Parked(wait)`, unless a cancellation is due — requested,
+/// unmasked, not yet accepted, what the safepoint would accept —, when it is `Step::Continue`,
+/// so that the frame's step, which the loop runs next, delivers it. A park is a cancellation
+/// point, and the request can be one no safepoint has met yet: recorded while the process sat in
+/// the run queue between a `ReExecute` frame's step — its safepoint — and the instruction's
+/// execution in its next quantum, its wake moot then (the reference executor clears the moot
+/// wake of a runnable process, ADR-011 B.2). Parked regardless, the process would wait for a
+/// wake that never comes when what it waits for follows from the cancellation itself — an
+/// attempt held at `#level0Completed` until the scope that cancels its owner has delivered its
+/// outcome (F-34.3-192, leg (a): the reference soak's seed 269 found it). Under the parallel
+/// executor the canceller's wake remains for the park to consume, and this look only delivers
+/// sooner.
+fn park_or_deliver(process: &Process, wait: WaitReason) -> Step {
+    if process.cancel.mask_depth == 0 && process.cancel.is_requested() {
+        return Step::Continue;
+    }
+    Step::Parked(wait)
 }
 
 /// Replaces `deferred` by `result` in `words` (D.4: a scan of the issuing frame's stack area, or
@@ -1591,6 +2134,33 @@ mod tests {
     }
 
     #[test]
+    fn a_level0_park_delivers_a_due_cancellation_instead_of_parking() {
+        // C.5, C.8 (slice WS-L1.2; the reference soak's seed 269 of F-34.3-192 leg (a)): a park
+        // is a cancellation point. Nothing requested: the process parks. Requested and unmasked:
+        // `Continue`, so that the pushed frame's step — its safepoint — delivers it. Masked, or a
+        // sticky word this process accepted already: it parks, as the safepoint would not
+        // deliver.
+        let mut process = Process::new(
+            7,
+            Oop::NULL,
+            mt_authority::AuthorityContext::unbound(SHELL_PRINCIPAL),
+        );
+        let wait = WaitReason::Level0(3);
+        assert_eq!(park_or_deliver(&process, wait), Step::Parked(wait));
+        process.cancel.request();
+        assert_eq!(park_or_deliver(&process, wait), Step::Continue);
+        process.cancel.mask_depth = 1;
+        assert_eq!(park_or_deliver(&process, wait), Step::Parked(wait));
+        process.cancel.mask_depth = 0;
+        let word = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        process.cancel = mt_process::Cancellation::sticky(word);
+        let held = WaitReason::Checkpoint(CheckpointId(2));
+        assert_eq!(park_or_deliver(&process, held), Step::Continue);
+        assert!(process.cancel.accept());
+        assert_eq!(park_or_deliver(&process, held), Step::Parked(held));
+    }
+
+    #[test]
     fn the_session_counters_sum_the_workers_and_the_live_gauge_exactly() {
         // N.3 (slice WS-L1.1): one record per worker on its own line; the live gauge raised on
         // one worker and lowered on another sums exactly; a drop counts its cause beside the total.
@@ -1628,6 +2198,104 @@ mod tests {
         assert_eq!(Predictor::set(7, 99), Predictor::set(7, 99), "a pure index");
         assert!(Predictor::set(7, 99) + PREDICTOR_WAYS <= PREDICTOR_ENTRIES);
         assert_eq!(Predictor::set(7, 99) % PREDICTOR_WAYS, 0);
+    }
+
+    #[test]
+    fn an_attempts_overlap_is_credited_for_what_it_ran_while_its_owner_was_busy() {
+        // H.2's policy (slice WS-L1.2), with times in µs from an issue at 1 ms.
+        let us = |n: u64| n * 1_000;
+        let issue = |helped, waited, shared, wait_ns| mt_process::Level0Issue {
+            issued_ns: us(1_000),
+            helped,
+            waited,
+            shared,
+            wait_ns,
+            ..mt_process::Level0Issue::default()
+        };
+        let done = us(1_000) + us(110);
+        // Neither helped nor waited for: overlap.
+        assert!(!zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            us(1_010),
+            done
+        ));
+        // Too short to repay a wake, whatever the owner did: zero overlap.
+        let short = us(1_000) + LEVEL0_FLOOR_NS - 1;
+        assert!(zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            us(1_010),
+            short
+        ));
+        // Observed at once, alone — the thrash workload's third row: zero overlap.
+        assert!(zero_overlap(
+            false,
+            &issue(true, false, false, us(1_002)),
+            us(1_002),
+            done
+        ));
+        assert!(zero_overlap(
+            false,
+            &issue(false, true, false, us(1_015)),
+            us(1_008),
+            done
+        ));
+        // The kernel's first observation: waited for, a later attempt in flight beside it.
+        assert!(!zero_overlap(
+            false,
+            &issue(false, true, true, us(1_015)),
+            us(1_008),
+            done
+        ));
+        assert!(!zero_overlap(
+            false,
+            &issue(true, false, true, us(1_004)),
+            us(1_004),
+            done
+        ));
+        // The kernel's last: waited for alone, after running long enough beside its owner.
+        let busy = us(1_008) + LEVEL0_CREDIT_NS;
+        assert!(!zero_overlap(
+            false,
+            &issue(false, true, false, busy),
+            us(1_008),
+            done
+        ));
+        assert!(zero_overlap(
+            false,
+            &issue(false, true, false, busy - 1),
+            us(1_008),
+            done
+        ));
+        // The reference executor: helped or waited, nothing else (no clock).
+        assert!(zero_overlap(true, &issue(true, false, true, 0), 0, 0));
+        assert!(!zero_overlap(true, &issue(false, false, false, 0), 0, 0));
+    }
+
+    #[test]
+    fn a_records_suppression_is_what_its_entrys_byte_shows() {
+        // H.2's back-off on the record (slice WS-L1.2): none, a countdown, or until the epoch
+        // moves.
+        let mut record = PredictorRecord::default();
+        assert_eq!(record.suppression(), None);
+        record.back_off();
+        assert_eq!((record.suppression(), record.skip), (Some(false), 2));
+        record.skip = 0;
+        assert_eq!(record.suppression(), None, "the countdown ended");
+        record.k = LEVEL0_BACKOFF_MAX;
+        record.back_off();
+        assert_eq!(record.suppression(), Some(true));
+        // The byte's bits are distinct and one test of SUMMARY_CONSIDER covers both.
+        assert_eq!(SUMMARY_CONSIDER, SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
+        let bits = [
+            SUMMARY_KNOWN,
+            SUMMARY_CANDIDATE,
+            SUMMARY_NO_RECEIVER_READ,
+            SUMMARY_SUPPRESSED,
+        ];
+        assert_eq!(bits.iter().fold(0u8, |all, bit| all | bit).count_ones(), 4);
+        assert_eq!(SUMMARY_UNKNOWN, 0);
     }
 
     #[test]

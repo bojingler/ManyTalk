@@ -116,7 +116,6 @@ LevelZeroHashTest >> testTheHashSurvivesACollectionWhileTheAttemptIsHeld [
 	other. Released, the attempt is accepted (#level0Accepted for the role). The hashes observed
 	inside, before the objects moved, are their identityHash after acceptance and the collection,
 	and the structures still find every key."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
@@ -189,7 +188,6 @@ LevelZeroHashTest >> testACodeChangeDropsTheResultAtAcceptance [
 	dropped with the cause epoch (#level0Dropped for the role) and the send re-executed inline,
 	where the method cache misses on the epoch and the new code answers #new — the one validation
 	acceptance makes (K.2's stance). The corpus's method is restored on every exit."
-	self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	epoch := RuntimeDiagnostics codeModificationEpoch.

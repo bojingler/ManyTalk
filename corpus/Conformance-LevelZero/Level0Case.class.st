@@ -11,8 +11,10 @@ operation captures the test case — and adds what speculation needs:
   and the predictor's record of the method beside its summary, is reset; a test that needs an
   attempt then does not depend on what an earlier test or seed taught the predictor (a drop
   suppresses the method for the next candidacies, four zero-overlap observations too). It then
-  flushes SystemChangeNotifier, so that the service's turns the two changes start — which
-  speculate under the flag too — have ended before the test goes on (WS-D8.2).
+  waits until every actor is idle (waitForIdleActors), so that the SystemChangeNotifier's turns
+  the two changes start — which speculate under the flag too — have ended before the test goes
+  on: their arrivals would otherwise lie among a region's passes (WS-L1.2 and WS-D8.2's gate
+  rehearsal each met it).
 - The counts (N.1): the record RuntimeDiagnostics levelZero is read directly — a Diagnostics
   primitive, a barrier that resolves the reader's live attempts first (E.1 row 12) — around the
   operation a test measures, and delta:from:to: tells a count's growth by its field's name
@@ -100,11 +102,7 @@ Level0Case >> forgetPredictions [
 	so that every worker's method cache entries, and with them the predictor's records of the
 	methods beside their summaries, start over (ADR-022 H.2: reset with the entry and the epoch):
 	a send the test needs as an attempt is not suppressed by what an earlier test or seed taught
-	the predictor. Then wait until SystemChangeNotifier has handled the two changes (flush answers
-	once every message accepted before it has been handled): its turns speculate under the flag as
-	any process does, and the trace records names, not processes, so a turn still running when a
-	test's region begins would put its own attempt's arrivals among the region's passes (slice
-	WS-D8.2, the stage-7 gate's 300 reference seeds)."
+	the predictor."
 	| method |
 	method := Compiler
 		compile: 'level0EpochProbe
@@ -114,7 +112,11 @@ Level0Case >> forgetPredictions [
 		classified: #probing.
 	Level0Fixture addSelector: #level0EpochProbe withMethod: method.
 	Level0Fixture removeSelector: #level0EpochProbe.
-	SystemChangeNotifier flush
+	"The turns the two code modifications start — the SystemChangeNotifier's publication — run
+	beside the test and may issue attempts of their own, whose arrivals would then lie among the
+	test's in the trace (slice WS-L1.2: such passes made the region a test reads begin with
+	another process's #level0Started, at some seeds): the test goes on once they are over."
+	self waitForIdleActors
 ]
 
 { #category : #counts }
@@ -224,6 +226,17 @@ Level0Case >> isProcessNamed: aString waitingOn: aKind [
 Level0Case >> liveLeases [
 	"The live leases (RuntimeDiagnostics ledgerCounts element 11, ADR-018 J)."
 	^ RuntimeDiagnostics ledgerCounts at: 11
+]
+
+{ #category : #waiting }
+Level0Case >> waitForIdleActors [
+	"Yield until every actor the image runs is idle — no turn active, nothing queued (the actors
+	record's activeTurn and queued). The turns a code modification starts — the
+	SystemChangeNotifier's publication after forgetPredictions — consider candidate sends of their
+	own, which the session's counts show; a test that asserts a count did not grow reads them only
+	once those turns are over (slice WS-L1.2)."
+	self waitUntil: [
+		RuntimeDiagnostics actors allSatisfy: [ :each | (each at: 3) isNil and: [ (each at: 4) = 0 ] ] ]
 ]
 
 { #category : #waiting }

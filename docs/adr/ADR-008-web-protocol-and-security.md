@@ -1142,3 +1142,27 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   connection's first frame read as `session.attached`; the names `session <n>`); the browser checks
   `--reload`, `--busy`, `--cancel-evaluation` and `--takeover`, and every earlier leg adapted to
   the session names and to the evaluator as an evaluated object's owner and a scope's owner.
+
+## Amendment (ADR-022 J row 7, slice WS-E9.1, 2026-10-30): implementors and senders
+
+ADR-022's hand-over row 7 (decided as tabled by the owner, D40 question 7) gives the browser a
+method menu over a selector index that `PackageManager`, the one writer of code modification,
+maintains. The `code.*` namespace gains two read-only operations, answered by a session's front
+process (they read no object of the session; ADR-008's split as amended by D42):
+
+| Operation | Arguments | Answers |
+|---|---|---|
+| `code.implementors` | `{ selector, from?, limit? }` | `{ selector, kind, note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }` — the classes bound to their names whose instance side or class side defines the selector in its own method dictionary, sorted by class and side (`PackageManager implementorsOf:`, the manager's index, exact when it answers) |
+| `code.senders` | `{ selector, from?, limit? }` | the same shape — the methods whose literal frame or one of their blocks' holds the selector, sorted by class, side and selector (`PackageManager sendersOf:`, the index's methods walked in the manager's turn) |
+
+Both are logical reflection (§28.1): every row is the browser's address of a method, its package
+and protocol read through `Behavior` and `CompiledMethod` as the other `code.*` operations read
+them; nothing is compiled, installed or granted. They are bounded and paged — at most `limit` rows
+(100 when absent, 1 to 1000) from the 1-based position `from` on, `total` counting all —, `kind`
+names a selector the compiler sends by `sendSpecial` (`special`) or compiles inline (`inlined`),
+whose sends no literal frame shows, with the browser's `note`; `badRequest` for a missing or empty
+selector or a mistyped `from` or `limit`, `refused` inside a transaction (the manager's request is
+refused before effect, ADR-019 H.4). The page's **Method ▾** and a selector's context menu open
+them in a list that browses each method (`docs/web-tools.md`, "The browser"). No new asset kind,
+no new tag, the CSP unchanged. The shapes are in `docs/web-tools.md`'s protocol, the index's
+design in ADR-022's notes of slice E9.1.

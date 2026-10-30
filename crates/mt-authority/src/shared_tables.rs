@@ -23,12 +23,23 @@
 //! the read lock, the caller's judgement of the actors runs outside every tables lock (it takes
 //! the ledger's, which is never taken inside the tables' lock outside a world stop, ADR-018 D.1),
 //! and the confirmed regions retire under one write lock.
+//!
+//! # The reissue of retired tags (ADR-022 J row 5; slice WS-A12.3)
+//!
+//! [`TagReissue`] is the tables' part in a full collection, the heap's `mt_heap::CollectionHooks`:
+//! before the copy it asks for a census of the issued range while a retired tag awaits a proof
+//! ([`AuthorityTables::census_limit`]); after it, the world still stopped, the tags the census
+//! proves absent become free ([`AuthorityTables::reissue_absent`]) and, when any did, every
+//! authority cache is flushed inside the round — the shared epoch advanced and every process the
+//! scheduler holds flushed through its [`Quiescer`] —, so that no verdict cached for a tag before
+//! its retirement survives its reissue.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use mt_core::{ActorId, ErrorCategory, Oop, Tag};
 
+use crate::Quiescer;
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
@@ -642,6 +653,56 @@ impl SharedTables {
     }
 }
 
+/// The authority tables' part in every full collection (ADR-022 J row 5; slice WS-A12.3): the
+/// heap's [`mt_heap::CollectionHooks`], registered once per session
+/// (`mt_heap::SharedHeap::set_collection_hooks`; `mt_interp`'s retirement registers it before its
+/// first retirement batch). Both calls run inside the collection's round, the world stopped:
+/// [`census_limit`](mt_heap::CollectionHooks::census_limit) asks for a census of the issued range
+/// while a retired tag awaits a proof; [`census_taken`](mt_heap::CollectionHooks::census_taken)
+/// frees every awaiting tag the census proves absent ([`AuthorityTables::reissue_absent`]) and,
+/// when one became free, flushes every authority cache before the round releases the world, as
+/// `mt_interp`'s `flush_every_cache_in_round` does: the shared epoch advances, which stales every
+/// cached shared verdict, and `flush` — the scheduler — empties the caches of every process it
+/// holds. A running process's own caches name only tags it holds authority over, none of which
+/// retired (a retired tag is one nobody can hold authority over again, ADR-018 G.3, and every
+/// loss of authority flushes the loser's caches).
+pub struct TagReissue {
+    tables: Arc<SharedTables>,
+    flush: Arc<dyn Quiescer + Send + Sync>,
+}
+
+impl TagReissue {
+    /// The hooks of `tables`, whose census round flushes the caches of the processes `flush` (the
+    /// session's scheduler) holds.
+    pub fn new(tables: Arc<SharedTables>, flush: Arc<dyn Quiescer + Send + Sync>) -> TagReissue {
+        TagReissue { tables, flush }
+    }
+}
+
+impl std::fmt::Debug for TagReissue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TagReissue").finish_non_exhaustive()
+    }
+}
+
+impl mt_heap::CollectionHooks for TagReissue {
+    fn census_limit(&self) -> Option<u32> {
+        self.tables.read().census_limit()
+    }
+
+    fn census_taken(&self, census: &mt_heap::TagCensus) {
+        let freed = self
+            .tables
+            .write()
+            .reissue_absent(&|word| census.absent_mask(word));
+        if freed > 0 {
+            // Every authority cache, inside the round (the tables' lock released first).
+            self.tables.advance_shared_epoch();
+            self.flush.quiesce(&[]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,5 +861,118 @@ mod tests {
             [Some(true); 3]
         );
         assert_eq!(t.region_count(), 4, "shared, q, l, the escrowed unit");
+    }
+
+    /// The scheduler's part in [`TagReissue`]'s round: counts its flushes.
+    #[derive(Default)]
+    struct Flushes(AtomicU32);
+
+    impl Quiescer for Flushes {
+        fn quiesce(&self, _affected: &[Domain]) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    #[test]
+    fn a_collection_frees_the_retired_tags_no_live_object_carries_and_flushes_every_cache() {
+        // ADR-022 J row 5 (slice WS-A12.3) through a real heap: `TagReissue`, the tables' hooks,
+        // asks for a census only while a retired tag awaits one; the collection frees the retired
+        // tags no survivor carries, keeps the one a retained alias's object carries, and flushes
+        // every cache inside its round — the shared epoch advanced, the scheduler's processes
+        // flushed — only when a tag became free. A retained alias keeps failing, before the
+        // reissue and after it, and the tag's next region is its owner's alone.
+        use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet};
+        let tables = Arc::new(SharedTables::new());
+        let flushes = Arc::new(Flushes::default());
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: mt_core::Format::Pointers,
+                branch: mt_core::Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let hooks = TagReissue::new(Arc::clone(&tables), Arc::clone(&flushes) as _);
+        assert!(format!("{hooks:?}").contains("TagReissue"));
+        assert!(heap.set_collection_hooks(Arc::new(hooks)));
+        let gone = tables.create_region(Domain::Process(5));
+        let other = tables.create_region(Domain::Process(5));
+        let live = tables.create_region(Domain::Process(6));
+        let (alias_tag, dead_tag) = (tables.root_tag(gone), tables.root_tag(other));
+        let mut roots = RootSet::new();
+        for (tag, keep) in [
+            (alias_tag, true),
+            (dead_tag, false),
+            (tables.root_tag(live), true),
+        ] {
+            let o = heap
+                .alloc(heap.worker(), &mut roots, AllocRequest::pointers(class, 1))
+                .unwrap();
+            heap.set_tag(o, tag);
+            if keep {
+                roots.push(o);
+            }
+        }
+        // Nothing retired: no census.
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.stats().censuses, 0);
+        let epoch = tables.shared_epoch();
+        assert_eq!(tables.retire_owners(&[5], None), 2);
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.stats().censuses, 1);
+        let budget = tables.tag_budget();
+        assert_eq!(
+            (budget.free, budget.reissued),
+            (1, 1),
+            "the dead object's tag"
+        );
+        assert_eq!(flushes.0.load(Ordering::Acquire), 1);
+        assert_eq!(tables.shared_epoch(), epoch + 1);
+        assert_eq!(
+            tables.retired_tag_kind(alias_tag),
+            Some(RetiredKind::Process)
+        );
+        let reborn = tables.create_region(Domain::Process(7));
+        assert_eq!(tables.root_tag(reborn), dead_tag, "issued again");
+        let alias = roots[0];
+        assert_eq!(heap.tag(alias), alias_tag);
+        for pid in [5, 6, 7] {
+            let ctx = AuthorityContext::new(pid, reborn, SubdivisionId(dead_tag.0));
+            assert_eq!(
+                tables.check(&ctx, heap.tag(alias), Access::Read),
+                Err(AccessFault::Ownership),
+                "the retained alias fails for every principal"
+            );
+            let verdict = tables.check(&ctx, dead_tag, Access::Write);
+            assert_eq!(
+                verdict.is_ok(),
+                pid == 7,
+                "the reissued tag is its new owner's"
+            );
+        }
+        // A census that frees nothing flushes nothing.
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.stats().censuses, 2, "the alias's tag still awaits");
+        assert_eq!(flushes.0.load(Ordering::Acquire), 1);
+        // The alias dropped, the next collection frees its tag, and no census follows.
+        roots.remove(0);
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(tables.tag_budget().reissued, 2);
+        assert_eq!(
+            tables.retired_tag_kind(alias_tag),
+            Some(RetiredKind::Process)
+        );
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.stats().censuses, 3);
+        assert_eq!(flushes.0.load(Ordering::Acquire), 2);
     }
 }
