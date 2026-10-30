@@ -396,6 +396,8 @@ class MtBrowser extends HTMLElement {
   #referencesMore = null;
   #references = null;
   #referencesGeneration = 0;
+  #referencesRefreshing = false;
+  #referencesStale = false;
   #status = null;
   #unsubscribe = [];
   #generation = 0;
@@ -1181,28 +1183,45 @@ class MtBrowser extends HTMLElement {
   /**
    * Asks for the open Implementors or Senders list again after a method or class change — this
    * tab's or another's —, as many methods as it shows (a page at least), keeping the method
-   * selected in it while it is still listed: the list stays the index's answer.
+   * selected in it while it is still listed: the list stays the index's answer. The changes that
+   * arrive while a request is out are answered by one more request after it, not one each (a class
+   * definition or a package removal brings several).
    */
   async #refreshReferences() {
-    const shown = this.#references;
-    const generation = ++this.#referencesGeneration;
+    if (this.#referencesRefreshing) {
+      this.#referencesStale = true;
+      return;
+    }
+    this.#referencesRefreshing = true;
     try {
-      const args = { selector: shown.selector };
-      if (shown.rows.length > REFERENCES_PAGE) {
-        args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
-      }
-      const answer = await client.request(shown.operation, args);
-      if (generation !== this.#referencesGeneration || this.#references !== shown) {
-        return;
-      }
-      const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
-      shown.answer = answer;
-      shown.rows = [...answer.methods];
-      const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
-      shown.selected = index === -1 ? null : index;
-      this.#showReferences();
-    } catch {
-      // The list stays as it was; reopening it from the method menu asks again.
+      do {
+        this.#referencesStale = false;
+        const shown = this.#references;
+        if (shown === null) {
+          return;
+        }
+        const generation = ++this.#referencesGeneration;
+        const args = { selector: shown.selector };
+        if (shown.rows.length > REFERENCES_PAGE) {
+          args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
+        }
+        let answer;
+        try {
+          answer = await client.request(shown.operation, args);
+        } catch {
+          return; // The list stays as it was; reopening it from the method menu asks again.
+        }
+        if (generation === this.#referencesGeneration && this.#references === shown) {
+          const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
+          shown.answer = answer;
+          shown.rows = [...answer.methods];
+          const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
+          shown.selected = index === -1 ? null : index;
+          this.#showReferences();
+        }
+      } while (this.#referencesStale);
+    } finally {
+      this.#referencesRefreshing = false;
     }
   }
 

@@ -1243,7 +1243,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 114883 bytes, in 15 literals of at most 8192 bytes."
+	"web/mt-browser.js, 115539 bytes, in 15 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1645,6 +1645,8 @@ class MtBrowser extends HTMLElement {
   #referencesMore = null;
   #references = null;
   #referencesGeneration = 0;
+  #referencesRefreshing = false;
+  #referencesStale = false;
   #status = null;
   #unsubscribe = [];
   #generation = 0;
@@ -1746,9 +1748,9 @@ class MtBrowser extends HTMLElement {
   }
 
   /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
-  async selectPackage(name, restore = null) {
 '.
-		'    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+		'  async selectPackage(name, restore = null) {
+    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
     this.#classInfo = null;
     this.#markSelected(''packages'', name);
     this.#fillList(''classes'', [], null);
@@ -2434,28 +2436,45 @@ class MtBrowser extends HTMLElement {
   /**
    * Asks for the open Implementors or Senders list again after a method or class change — this
    * tab''s or another''s —, as many methods as it shows (a page at least), keeping the method
-   * selected in it while it is still listed: the list stays the index''s answer.
+   * selected in it while it is still listed: the list stays the index''s answer. The changes that
+   * arrive while a request is out are answered by one more request after it, not one each (a class
+   * definition or a package removal brings several).
    */
   async #refreshReferences() {
-    const shown = this.#references;
-    const generation = ++this.#referencesGeneration;
+    if (this.#referencesRefreshing) {
+      this.#referencesStale = true;
+      return;
+    }
+    this.#referencesRefreshing = true;
     try {
-      const args = { selector: shown.selector };
-      if (shown.rows.length > REFERENCES_PAGE) {
-        args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
-      }
-      const answer = await client.request(shown.operation, args);
-      if (generation !== this.#referencesGeneration || this.#references !== shown) {
-        return;
-      }
-      const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
-      shown.answer = answer;
-      shown.rows = [...answer.methods];
-      const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
-      shown.selected = index === -1 ? null : index;
-      this.#showReferences();
-    } catch {
-      // The list stays as it was; reopening it from the method menu asks again.
+      do {
+        this.#referencesStale = false;
+        const shown = this.#references;
+        if (shown === null) {
+          return;
+        }
+        const generation = ++this.#referencesGeneration;
+        const args = { selector: shown.selector };
+        if (shown.rows.length > REFERENCES_PAGE) {
+          args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
+        }
+        let answer;
+        try {
+          answer = await client.request(shown.operation, args);
+        } catch {
+          return; // The list stays as it was; reopening it from the method menu asks again.
+        }
+        if (generation === this.#referencesGeneration && this.#references === shown) {
+          const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
+          shown.answer = answer;
+          shown.rows = [...answer.methods];
+          const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
+          shown.selected = index === -1 ? null : index;
+          this.#showReferences();
+        }
+      } while (this.#referencesStale);
+    } finally {
+      this.#referencesRefreshing = false;
     }
   }
 
@@ -2506,7 +2525,8 @@ class MtBrowser extends HTMLElement {
   }
 
   /** The list''s keys, as the browser''s lists have them: Up, Down, Home and End browse the method they reach, Enter the one selected. */
-  #onReferencesKeyDown(event) {
+'.
+		'  #onReferencesKeyDown(event) {
     const shown = this.#references;
     if (shown === null || shown.rows.length === 0) {
       return;
@@ -2524,8 +2544,7 @@ class MtBrowser extends HTMLElement {
     } else if (event.key === ''Enter'') {
       next = Math.max(0, current);
     } else {
-'.
-		'      return;
+      return;
     }
     event.preventDefault();
     if (next !== current || event.key === ''Enter'') {
@@ -2697,7 +2716,8 @@ class MtBrowser extends HTMLElement {
         await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
       }
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+'.
+		'      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
     } finally {
       this.#updateTools();
     }
@@ -2712,8 +2732,7 @@ class MtBrowser extends HTMLElement {
         return;
       }
       this.#classInfo = info;
-'.
-		'      if (this.#editing === null && this.#exporting === null && !this.#packageEditing) {
+      if (this.#editing === null && this.#exporting === null && !this.#packageEditing) {
         this.#showClass(info);
       }
     } catch (error) {
@@ -2884,7 +2903,8 @@ class MtBrowser extends HTMLElement {
   #editorSelection() {
     const { value, selectionStart, selectionEnd } = this.#editor;
     if (selectionStart !== selectionEnd) {
-      return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
+'.
+		'      return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
     }
     const start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
     const nextBreak = value.indexOf(''\n'', selectionStart);
@@ -2901,8 +2921,7 @@ class MtBrowser extends HTMLElement {
     this.#fillList(''packages'', packages.map((entry) => ({
       value: entry.name,
       label: entry.name,
-'.
-		'      detail: String(entry.classes),
+      detail: String(entry.classes),
     })), selected);
   }
 
@@ -3090,7 +3109,8 @@ class MtBrowser extends HTMLElement {
     }));
     this.#exportFiles.hidden = files.length < 2;
     this.#exportFiles.value = ''0'';
-    this.#exportText.value = files[0]?.tonel ?? '''';
+'.
+		'    this.#exportText.value = files[0]?.tonel ?? '''';
     this.#exportPane.dataset.files = String(files.length);
     this.#exportPane.hidden = false;
   }
@@ -3110,8 +3130,7 @@ class MtBrowser extends HTMLElement {
     this.#heading.textContent = ''Request failed'';
     delete this.#heading.dataset.changed;
     this.#editing = null;
-'.
-		'    this.#classEditing = null;
+    this.#classEditing = null;
     this.#showPre(`${message}${tag}`, ''error'');
   }
 
@@ -3315,7 +3334,8 @@ class MtBrowser extends HTMLElement {
   }
 
   /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
-  #updateDivider() {
+'.
+		'  #updateDivider() {
     const panes = this.#dividerPanes();
     if (panes === null) {
       return;
@@ -3334,8 +3354,7 @@ class MtBrowser extends HTMLElement {
     }
     const panes = this.#dividerPanes();
     if (panes === null) {
-'.
-		'      return;
+      return;
     }
     this.#dividerDrag = { pointerId: event.pointerId, startY: event.clientY, panes };
     this.#divider.setPointerCapture(event.pointerId);
@@ -3511,7 +3530,8 @@ class MtBrowser extends HTMLElement {
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-browser-status'';
-    this.#status.setAttribute(''role'', ''status'');
+'.
+		'    this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
 
     this.append(lists, source, this.#status);
@@ -3526,8 +3546,7 @@ class MtBrowser extends HTMLElement {
     this.#headerEditor = this.#textarea(''mt-browser-header'', ''Class definition (Tonel header)'', 9);
     this.#headerEditor.id = ''browser-class-definition'';
     this.#headerEditor.hidden = false;
-'.
-		'    this.#commentEditor = this.#textarea(''mt-browser-comment'', ''Class comment'', 4);
+    this.#commentEditor = this.#textarea(''mt-browser-comment'', ''Class comment'', 4);
     this.#commentEditor.hidden = false;
     for (const textarea of [this.#headerEditor, this.#commentEditor]) {
       textarea.addEventListener(''keydown'', (event) => this.#onClassKeyDown(textarea, event));
@@ -3643,7 +3662,8 @@ class MtBrowser extends HTMLElement {
     } else if (name === ''selectors'') {
       this.#tools.newMethod = this.#button(''New method…'', ''Open the editor on a method template for the selected class, side and protocol'', () => this.newMethod(), true);
       this.#tools.removeMethod = this.#button(''Remove method…'', ''Remove the selected method from the image, after a confirmation'', () => this.removeMethod(), true);
-      this.#tools.methodMenu = this.#button(''Method ▾'', ''The selected method\''s menu: its implementors and its senders'', () => {
+'.
+		'      this.#tools.methodMenu = this.#button(''Method ▾'', ''The selected method\''s menu: its implementors and its senders'', () => {
         if (this.#methodMenu.hidden) {
           this.#openMethodMenu(this.#tools.methodMenu);
         } else {
@@ -3656,8 +3676,7 @@ class MtBrowser extends HTMLElement {
       this.#tools.methodMenu.addEventListener(''keydown'', (event) => {
         if (event.key === ''ArrowDown'') {
           event.preventDefault();
-'.
-		'          this.#openMethodMenu(this.#tools.methodMenu);
+          this.#openMethodMenu(this.#tools.methodMenu);
         }
       });
       tools.append(this.#tools.newMethod, this.#tools.removeMethod, this.#tools.methodMenu);
@@ -3826,7 +3845,8 @@ function classificationStatus(view) {
   if (view.kind === ''descriptorChanging'') {
     return view.offer
       ? `Not saved: descriptor-changing (${properties}) — Create new version applies it as a new class.`
-      : `Not saved: descriptor-changing (${properties}), and no new version — the reason is below.`;
+'.
+		'      : `Not saved: descriptor-changing (${properties}), and no new version — the reason is below.`;
   }
   return `Not saved: ${view.kind === ''refused'' ? ''refused'' : view.kind} (${properties}) — the reason is below.`;
 }
@@ -3839,8 +3859,7 @@ function refusalText(prefix, error) {
   return `${prefix}: ${error && error.message ? error.message : String(error)}${properties} [${details.reason ?? tag}]`;
 }
 
-'.
-		'/** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
+/** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
 function formatPragma(pragma) {
   const selector = String(pragma.selector ?? '''');
   const args = Array.isArray(pragma.arguments) ? pragma.arguments : [];
