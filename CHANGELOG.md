@@ -154,8 +154,8 @@ from 0.1.0 on.
   concatenated a literal into its sharing key with `,`, where a non-ASCII `String` indexes its
   characters in linear time. The values are now decoded once from the scanner's UTF-8 bytes and the
   keys written into a `StringBuilder`, in time linear in the literal's length whatever its
-  characters; the values are byte for byte the same, and the fixpoint finds 0 differences. A 16 KB
-  string literal beginning with é parses in 12 ms where it took 159, `WebAssets` in 0.25 s where
+  characters; the values are byte for byte the same, and the fixpoint finds 0 differences. A 64 KB
+  string literal beginning with é parses in 53 ms where it took 2.3 s, `WebAssets` in 0.25 s where
   it took 1.8 s, `CorpusParseTest >> testParsesClassGroup16` in 0.6 s where it took 2.2 s (ADR-022
   "Implementation notes of slice B8.2").
 

@@ -3786,7 +3786,23 @@ doubled quotes 3/3, 7/7 and 14/14; the keys at most 1 ms; the comment and the to
 where they took 2832 (`mtBrowserJs` 80 and 89 ms); `manytalk verify corpus --fixpoint --package
 Web-Assets` 0.51 s where it took 3.09; the whole corpus's fixpoint on 15 workers 16.8 s where it
 took 18.7. `CorpusParseTest`, one run each: 9.4 s where it took 11.7, `testParsesClassGroup16`
-0.59 s where it took 2.15 (the hold's numbers below).
+0.59 s where it took 2.15 (and the hold, below).
+
+**The hold** (the integrator's window on 2026-10-30, the measuring lock taken at 11:37:38 and
+released at 12:14:55; single-core release runs of cfc388f's image against the slice's, alternating
+run by run, each run bracketed by readings). The machine read 23 to 27 % for fifteen minutes, then
+4.97 % once and 4.4 to 11.3 % from then on: 52 of the 56 runs were marked at a bracket and repeated
+up to three times, and the repeats used the window — the script's deadline ended it after the first
+round, before `CorpusParseTest` and the fixpoint over `Web-Assets` had a run. The numbers are data,
+then, as the integrator's terms have it; a run's attempts agree within 2 % but for the slice's first
+64 KB string (62 against 52 and 53 ms). Medians of each run's attempts, cfc388f against the slice,
+in ms: a string literal (é first, a doubled quote every 64 bytes) 185/13 at 16 KB and 2301/53 at
+64 KB; a quoted symbol 290/14 and 3494/52; a symbol 104/10 and 1164/39; a comment 5/5 and 22/23;
+`keyOfString:` 104/0 and 1181/0. `CorpusParseTest` keeps the numbers taken outside the hold, two
+runs each: the eighteen tests 11.7 and 12.2 s on cfc388f against 9.4 and 9.7 s on the slice,
+`testParsesClassGroup16` 2.15 and 2.27 s against 0.59 and 0.60 s, every other group 3 to 25 %
+faster (group 3 1.06 and 1.10 s against 0.80 and 0.82); the fixpoint over `Web-Assets` 3.09 and
+3.32 s against 0.51 and 0.53 s.
 
 **Tests**, three in `Kernel-Compiler-Tests`. `ParserTest >>
 testQuotedLiteralsAreDecodedFromTheBytes`: doubled quotes alone, first, last and adjacent,
@@ -3812,9 +3828,10 @@ executor, less than `CorpusParseTest` saves. The golden tests are unchanged.
 `manytalk verify corpus <image> --fixpoint` over the whole corpus 6584 methods, 7296 blocks and 0
 differences under each executor (16.8 s on 15 workers, 65.8 s under the reference executor); `cargo
 test -p mt-boot --test corpus` green; the suite under each executor 1665 tests, 1578 passing and 87
-skipped — cfc388f's 1662, 1575 and 87 and the three new tests —; the fault-injection build 1622
-passing and 43 skipped under each executor (1619 and 43, and the three); `manytalk lint corpus`
-without a finding over 6584 methods.
+skipped — cfc388f's 1662, 1575 and 87 and the three new tests —, and with `--level0` 1610 passing
+and 55 skipped (1607 and 55, and the three); the fault-injection build 1622 passing and 43 skipped
+under each executor (1619 and 43, and the three); `manytalk lint corpus` without a finding over 6584
+methods; `scripts/check.sh` green.
 
 **Departures.** (1) Beyond the scanner and the parser, the code generator's two keys: the in-image
 compiler's handling of a literal, which the fixpoint over `WebAssets` paid for a third of its time.
