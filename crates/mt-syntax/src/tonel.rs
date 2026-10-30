@@ -2615,7 +2615,8 @@ Registry >> count [ ^ count ]
                 .contains("a value class cannot have the #type weak"),
             "{value}"
         );
-        for (word, slice) in [("ephemeron", "WS-W2.2")] {
+        {
+            let (word, slice) = ("ephemeron", "WS-W2.2");
             let error = class_error(&format!(
                 "Class {{ #name : #A, #superclass : #IdentityObject, #type : #{word} }}"
             ));
