@@ -169,10 +169,14 @@ struct Bench {
 }
 
 impl Bench {
-    /// The statements that define `Level0Bench` and install its methods (the doit declares
-    /// `defined` and `bench`): `Behavior primDefine:` with its header, sealed and bound (ADR-021
+    /// The statement that defines `Level0Bench` and installs its methods, binding the doit's
+    /// `bench` to the class: `Behavior primDefine:` with its header, sealed and bound (ADR-021
     /// C.3), every method compiled by `Compiler compile:in:classified:` and installed with
-    /// `addSelector:withMethod:`.
+    /// `addSelector:withMethod:` — all inside `RuntimeDiagnostics withoutLevelZeroDo:` (N.1;
+    /// slice WS-P2.2), whose block answers the class: under the flag a send of the definition
+    /// (the in-image compiler's, a class receiver with literal arguments) is a candidate, and its
+    /// accepted slot stayed `Resolved` in the doit's frame for the whole timed loop (D.5), so that
+    /// every kernel call had seven slots of eight.
     fn prelude(&self) -> String {
         let names = |vars: &[&str], form: &str| {
             vars.iter()
@@ -181,20 +185,22 @@ impl Bench {
                 .join(" ")
         };
         let mut out = format!(
-            "defined := Behavior primDefine: {{ #name -> #Level0Bench. #superclass -> #IdentityObject. \
+            "bench := RuntimeDiagnostics withoutLevelZeroDo: [ | d b | \
+             d := Behavior primDefine: {{ #name -> #Level0Bench. #superclass -> #IdentityObject. \
              #instVars -> #({}). #classInstVars -> #({}). #category -> #'Level0-Bench' }}. \
-             defined privateSealDefined. bench := defined primBind. ",
+             d privateSealDefined. b := d primBind. ",
             names(self.inst_vars, ""),
             names(self.class_inst_vars, "var ")
         );
         for m in &self.methods {
-            let side = if m.class_side { "bench class" } else { "bench" };
+            let side = if m.class_side { "b class" } else { "b" };
             out.push_str(&format!(
                 "{side} addSelector: #{} withMethod: (Compiler compile: '{}' in: {side} classified: #bench). ",
                 m.selector,
                 m.source.replace('\'', "''")
             ));
         }
+        out.push_str("b ]. ");
         out
     }
 
@@ -228,7 +234,7 @@ impl Bench {
 /// every kernel call seven slots of eight.
 fn doit(bench: &Bench, temps: &str, setup: &str, body: &str, check: &str) -> String {
     format!(
-        "| defined bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
+        "| bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
          idleWaits := 0. \
          RuntimeDiagnostics withoutLevelZeroDo: [ \
              [ (RuntimeDiagnostics actors allSatisfy: [ :e | (e at: 3) isNil and: [ (e at: 4) = 0 ] ]) \
