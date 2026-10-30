@@ -54,10 +54,15 @@ MACHINE_LINE = ("**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` 
 OTHER = baseline_check.Machine("Mac15,14", 24, 8)
 
 
+WARM_CELLS = ("10.48× (8 workers: 6.80×)", "8.95×", "5.91×")
+
+
 def section(heading: str, commit_line: str | None = None, rows: dict[str, str] | None = None,
             checks: tuple = CHECK_ROWS, fallback: str | None = None,
-            machine_line: str | None = MACHINE_LINE) -> str:
-    """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3), with P1.4's machine line."""
+            machine_line: str | None = MACHINE_LINE, warm: tuple[str, ...] | None = None) -> str:
+    """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3), with P1.4's machine line;
+    with ``warm``, its checks table has a warm column after the criterion (slice WS-P2.1's shape),
+    one cell a check."""
     rows = dict(CATEGORY_ROWS if rows is None else rows)
     if fallback is not None:
         rows["fallback progress"] = fallback
@@ -74,10 +79,15 @@ def section(heading: str, commit_line: str | None = None, rows: dict[str, str] |
             continue
         program = "—" if name == "fallback progress" else "`a_bench`"
         lines.append(f"| {name} | {program} | {measured} | — |")
-    lines += ["", "### The two ratified numbers and the owner's target", "",
-              "| check | measured | criterion | WS-F4.3 (cf05b81) |", "|---|---:|---:|---:|"]
-    for name, measured, criterion in checks:
-        lines.append(f"| {name} | {measured} | {criterion} | 1.00× |")
+    lines += ["", "### The two ratified numbers and the owner's target", ""]
+    if warm is None:
+        lines += ["| check | measured | criterion | WS-F4.3 (cf05b81) |", "|---|---:|---:|---:|"]
+    else:
+        lines += ["| check | measured | criterion | warm: operations 2 and 3 of three in one process | WS-F4.3 (cf05b81) |",
+                  "|---|---:|---:|---:|---:|"]
+    for index, (name, measured, criterion) in enumerate(checks):
+        cells = [name, measured, criterion] + ([] if warm is None else [warm[index]]) + ["1.00×"]
+        lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
     return "\n".join(lines)
 
@@ -253,6 +263,35 @@ class BaselineCheckTests(unittest.TestCase):
         greek = tuple((n.replace("µ", "μ"), m, c) for n, m, c in CHECK_ROWS)
         self.assert_passes(self.repo.check(results(section("## The §34.4 baseline", commit, checks=greek))))
 
+    def test_a_section_without_warm_columns_reports_the_cold_numbers_alone(self):
+        report = self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
+        self.assert_passes(report)
+        recorded = [line for line in report.lines if line.startswith("recorded check ")]
+        self.assertEqual(len(recorded), 3)
+        self.assertFalse(any("warm" in line for line in recorded), recorded)
+
+    def test_a_section_with_warm_columns_reports_them_beside_the_cold_checks(self):
+        commit = f"**Commit:** `{self.short}`"
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, warm=WARM_CELLS)))
+        self.assert_passes(report)
+        joined = "\n".join(report.lines)
+        self.assertIn("ADR-018 G.5, ratified): 10.17× passes; warm 10.48× beside it (reported, not a criterion: "
+                      "D40 question 4)", joined)
+        self.assertIn("ADR-020 Q.2, ratified): 7.86× passes; warm 8.95× beside it", joined)
+        self.assertIn("6.04× passes; warm 5.91× beside it", joined)
+        # The criterion stays the cold number's: a cold number under it fails whatever the warm one.
+        under = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "4.80×", "at least 5×"))
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, checks=under, warm=WARM_CELLS)))
+        self.assert_fails(report, "4.80× is under 5×; warm 5.91× beside it")
+        self.assertEqual(len(report.failures), 1, report.failures)
+        # A warm number under the criterion fails nothing; a warm cell without a number says so.
+        low = ("10.48×", "6.10×", "—")
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, warm=low)))
+        self.assert_passes(report)
+        joined = "\n".join(report.lines)
+        self.assertIn("7.86× passes; warm 6.10× beside it", joined)
+        self.assertIn("6.04× passes; warm: no speed-up recorded", joined)
+
     def test_no_section_fails(self):
         report = self.repo.check(results())
         self.assert_fails(report, "no level-2 section")
@@ -367,6 +406,20 @@ BENCH_OUTPUT = textwrap.dedent("""
     _scaling (Q.1, Q.2): CPU usage (user + sys) 4.2 % before, 6.2 % after; load 3.10 before, 3.40 after; 300.0 s — **marked: CPU usage 5 % or more, repeat**_
     """)
 
+# `family_costs --only scaling --warm`'s table after the cold rows (slice WS-P2.1).
+WARM_TABLE = textwrap.dedent("""
+    ### The checks warm: three operations in one process, the first discarded
+
+    | check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the row above |
+    |---|---:|---:|---:|---:|---:|---:|---:|
+    | G.5's 10 µs bodies outside a transaction | 8 | 980.0 | 150.0 | 148.0 | 6.53× | 6.62× | 6.45× |
+    | Q.2's 100 µs bodies inside one transaction | 8 | 970.0 | 160.0 | 158.0 | 6.06× | 6.14× | - |
+    | G.5's 10 µs bodies inside one transaction | 8 | 980.0 | 230.0 | 225.0 | 4.26× | 4.36× | - |
+    | G.5's 10 µs bodies outside a transaction | 15 | 1027.0 | 101.0 | 98.0 | 10.17× | 10.48× | 10.17× |
+    | Q.2's 100 µs bodies inside one transaction | 15 | 1013.0 | 129.0 | 120.0 | 7.85× | 8.44× | 7.86× |
+    | G.5's 10 µs bodies inside one transaction | 15 | 1027.0 | 573.0 | 560.0 | 1.79× | 1.83× | 1.79× |
+    """)
+
 
 class BenchOutputTests(unittest.TestCase):
     def test_the_bench_rows_on_15_workers_give_the_three_checks(self):
@@ -394,6 +447,25 @@ class BenchOutputTests(unittest.TestCase):
             lock.write_text("1\n")
             baseline_check.release_lock(lock)
             self.assertTrue(lock.exists())
+
+    def test_a_warm_output_reports_the_warm_rows_beside_the_checks(self):
+        report = baseline_check.Report()
+        baseline_check.parse_bench(BENCH_OUTPUT + WARM_TABLE, report)
+        joined = "\n".join(report.lines)
+        warm = [line for line in report.lines if line.startswith("bench warm ")]
+        self.assertEqual(len(warm), 3, joined)
+        self.assertIn("bench warm G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 G.5, "
+                      "ratified): 10.48×", joined)
+        self.assertIn("bench warm Q.2's 100 µs bodies inside one transaction", "\n".join(warm))
+        self.assertTrue(all("not a criterion" in line for line in warm), warm)
+        # The 15-worker rows, not the 8-worker ones; and the criterion stays the cold rows'.
+        self.assertNotIn("6.62×", joined)
+        self.assertEqual(len(report.failures), 1, joined)
+        self.assertIn("1.79× is under 5×", report.failures[0])
+        # Without the table nothing warm is reported.
+        cold = baseline_check.Report()
+        baseline_check.parse_bench(BENCH_OUTPUT, cold)
+        self.assertFalse(any(line.startswith("bench warm ") for line in cold.lines), cold.lines)
 
     def test_a_missing_row_fails(self):
         report = baseline_check.Report()

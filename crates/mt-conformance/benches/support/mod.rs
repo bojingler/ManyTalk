@@ -34,6 +34,10 @@ pub const QUIET_CPU: f64 = 5.0;
 pub struct Args {
     /// `--quick`: the smoke run — workloads a sixteenth as long, three timed runs.
     pub quick: bool,
+    /// `--warm` (slice WS-P2.1; ADR-022 J row 2): a section with a warm shape measures it too —
+    /// `family_costs`' `scaling`: three operations in one process, the first discarded. A flag
+    /// without a value, like `--quick`.
+    pub warm: bool,
     /// `--runs N`: the timed runs per measurement (default 7, quick 3).
     pub runs: usize,
     /// `--only a,b`: the sections to run (all when empty), matched as substrings.
@@ -47,12 +51,14 @@ impl Args {
     pub fn parse() -> Args {
         let mut args = std::env::args().skip(1);
         let mut quick = false;
+        let mut warm = false;
         let mut runs = None;
         let mut only = Vec::new();
         let mut options = Vec::new();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--quick" => quick = true,
+                "--warm" => warm = true,
                 "--bench" => {}
                 "--runs" => runs = args.next().and_then(|n| n.parse().ok()),
                 "--only" => {
@@ -70,6 +76,7 @@ impl Args {
         }
         Args {
             quick,
+            warm,
             runs: runs.unwrap_or(if quick { 3 } else { 7 }).max(1),
             only,
             options,
