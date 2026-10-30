@@ -217,11 +217,18 @@ impl Bench {
     }
 }
 
-/// A doit: the bench's class, `setup`, then `body` timed with the counts read around it, then
-/// `check` (a Boolean expression; an `Error` when false); answers `{ ms }` and the fourteen deltas.
+/// A doit: the bench's class, `setup`, a wait until every actor of the image is idle, then `body`
+/// timed with the counts read around it, then `check` (a Boolean expression; an `Error` when
+/// false); answers `{ ms }` and the fourteen deltas. The wait (slice WS-P2.2; the condition of
+/// `Level0Case >> waitForIdleActors`: no actor's turn active, nothing queued) keeps the
+/// `SystemChangeNotifier`'s turns that the class's definition starts — which consider candidate
+/// sends of their own under the flag — out of the timed loop and its counts.
 fn doit(bench: &Bench, temps: &str, setup: &str, body: &str, check: &str) -> String {
     format!(
-        "| defined bench z0 z1 t0 ms {temps} | {} {setup} \
+        "| defined bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
+         idleWaits := 0. \
+         [ (RuntimeDiagnostics actors allSatisfy: [ :e | (e at: 3) isNil and: [ (e at: 4) = 0 ] ]) \
+             or: [ idleWaits > 1000000 ] ] whileFalse: [ idleWaits := idleWaits + 1. Processor yield ]. \
          z0 := RuntimeDiagnostics levelZero. t0 := SystemClock monotonicMillis. \
          {body} \
          ms := SystemClock monotonicMillis - t0. z1 := RuntimeDiagnostics levelZero. \
