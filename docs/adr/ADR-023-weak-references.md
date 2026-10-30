@@ -1450,3 +1450,60 @@ minutes in a window of their own, which WS-P2.2's next hold took before they cou
   interface; `weakStats`' last two fields; `GcStats` is where their counts go. The policy's
   reports (`note_inside_attempt`) are per process; an actor's turn reports its actor, so a turn
   inside an attempt keeps its actor's weak objects.
+
+## Implementation notes of slice W2.2 (WS-W, round 2)
+
+Slice WS-W2.2 (G.4; D.1, D.2, D.4's interface, D.5, D.6, F with D47) on main 20314f9 (WS-W2.1
+merged), 2026-10-31. **Runtime layout version 10**, shared with W2.1 (D.2: no binary of layout 10
+has been released); image format 1 and bytecode 2 unchanged. `Ephemeron` and the
+`WeakIdentityKeyDictionary` over it clear (B.4's cut "W2.1 and W2.2, without W2.3").
+
+**The ephemeron roots' interface** (D.4's last bullet), built first for WS-W2.3 and named here
+before the rest of the notes: `crates/mt-heap/src/ephemeron.rs`, re-exported at `mt_heap::`.
+
+- `pub trait EphemeronRootHolder: Send + Sync { fn settle(&self, pairs:
+  &[SettledEphemeronRoot<'_>]); }` — the holder, shared (`Arc`), since the collection's leader
+  may be any worker.
+- `EphemeronRoots::open(holder: &Arc<dyn EphemeronRootHolder>) -> Option<EphemeronRoots>`, called
+  inside the holder's `Roots::trace`: `Some` only while a collection's leader traces its roots on
+  this thread (a thread-local the copy opens before the roots and closes after them, as W2.1's
+  `note_inside_attempt` reports are collected), `None` at any other time — an image save's
+  enumeration of its persisted roots, a test's trace —, when the holder traces each pair strongly
+  through the visitor as before. `EphemeronRoots::name(&mut self, tag: u64, key: Oop, value_part:
+  &[Oop])` names one pair, copied by value; the holder visits none of the pair's locations with
+  the visitor. The guard holds no borrow, so the holder traces its other roots through the visitor
+  while it is open; it hands the pairs to the collection when dropped, which must happen before
+  `trace` returns (a naming dropped after the root tracing closed panics: its pairs would be left
+  untraced).
+- `pub struct SettledEphemeronRoot<'a> { pub tag: u64, pub key: Option<Oop>, pub value_part:
+  &'a [Oop] }` (and `reached()`): after the fixpoint and the weak pass, the world still stopped,
+  the new space installed and before the tag census's hooks, `settle` is called once per naming
+  with its pairs in naming order — a reached pair with its key and value part relocated, which the
+  holder writes back; an unreached one with `key: None` and an empty value part, its oops untraced
+  and never to be read again. It may read the relocated objects; it must not allocate in the heap.
+- In the collector the named pairs join the fixpoint once the strong roots' closure is copied, so
+  a pair whose key the strong roots reach is not deferred at all: a reached key (an immediate,
+  `nil`, a value, a key already copied) has its value part forwarded at once; an identity key not
+  yet copied is deferred in the index the heap's ephemerons use and released when the copy reaches
+  the key — through a heap ephemeron's value part, another pair's, anything —; a key in a
+  discarded chunk leaves the pair unreached. The pairs are the runtime's: no tag decides them.
+  `Heap::load`'s relocation settles too (its persisted roots name none).
+- Every root set is traced on the leader's thread, the lent ones included, so the naming rides on
+  `trace` itself: the `Roots` trait is unchanged, and the wrappers that present several holders as
+  one (`Several`, `Both`, `BothRoots`) need no change.
+- *For WS-W2.3's ledger*: `mt-ledger` does not depend on `mt-heap`, so the bridge lives where the
+  interpreter traces the ledger (`Interpreter::trace` under `traces_shared`, WS-L's `lib.rs`): an
+  `Arc<dyn EphemeronRootHolder>` kept beside the ledger (an adapter over `Arc<Ledger>`), opened in
+  the trace, the ledger's tracing told to name each idle, unheld record — its `reference` the key,
+  `behaviour`, `name`, `reporter` and `environment` the value part, the `ActorId`'s raw bits a
+  natural tag — and to trace every other record as today; `settle` writes the reached records'
+  oops back and reclaims the unreached ones (D.4). `GcStats::ephemerons_cleared` counts the heap's
+  ephemerons only; the unreached pairs are the holder's to count (`actorsCollected`), and
+  `ephemerons_deferred` counts the deferred pairs with the heap's.
+- Tested by `mt-heap`'s `a_root_holder_names_ephemeron_roots_and_learns_which_keys_were_not_reached`
+  (`tests/properties.rs`): a stand-in holder's seven pairs — a key a root reaches, a key only its
+  own value part reaches, a key reached through a heap ephemeron's value part, through another
+  pair's value part, through an unreached pair's only, an immediate key, a key in a discarded
+  chunk —, written back and dropped as told, a weak slot of an unreached key cleared in the same
+  collection, a second collection dropping nothing more, and an image save whose collection names
+  the pairs while its enumeration of the persisted roots traces them strongly.
