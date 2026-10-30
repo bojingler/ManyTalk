@@ -555,7 +555,8 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// A completed byte value of the plain kind is valid whatever its bytes: an image of layout 8 or
 /// a value with other bytes. An ephemeron (format kind 5, ADR-023 D.1, D.6) is validated as a
 /// pointer object — every slot a reference to an object start, an immediate or `nil` — and must be
-/// in the identity branch, since it is never a value's.
+/// in the identity branch, since it is never a value's; and no header carries the collector's
+/// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only.
 fn validate(
     words: &[u64],
     chunks: &[Chunk],
@@ -572,6 +573,12 @@ fn validate(
             let shape = shape_at(words, i).ok_or(ImageError::Corrupt("object header"))?;
             if Header0::from_raw(words[i]).forwarded() {
                 return Err(ImageError::Corrupt("forwarded object in image"));
+            }
+            // The GC mark bit is the copy's own, set only on a from-space key that deferred
+            // ephemerons wait on (ADR-023 D.1): the copy that relocates the image reads such a
+            // key's H1 as the list of its waiters, so no saved header may carry it.
+            if Header0::from_raw(words[i]).gc_mark() {
+                return Err(ImageError::Corrupt("collector mark on an object in image"));
             }
             let n = shape.total_words();
             if i + n > c.top {

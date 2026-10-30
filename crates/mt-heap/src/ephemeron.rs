@@ -23,12 +23,13 @@
 //!   key already copied — reached — scans it at once (a value key, which no store places since
 //!   D47, is the collector's defence: never cleared); a key in a discarded chunk (§28.4: a
 //!   discarded allocation is never exposed) clears it at once; an identity key not yet copied
-//!   **defers** it, its slots unscanned, in the index of the deferred ones by the key's from-space
-//!   word index. The first deferral on a key sets the GC mark bit of the key's from-space header
-//!   (H0 bit 0, which nothing else uses), so `fwd`, copying an object whose header it has loaded
-//!   anyway, tests that bit and only then looks up the index, handing the ephemerons waiting on the
-//!   object to the scan. A heap without deferred ephemerons pays that one bit test per copied
-//!   object.
+//!   **defers** it, its slots unscanned, **indexed by the key's from-space word**: the key's
+//!   waiters form a list whose head the key's own from-space H1 holds while it waits — its true
+//!   H1 (identity hash and tag) saved aside —, and the first deferral on a key sets the GC mark
+//!   bit of the key's from-space H0 (bit 0, which nothing else uses). So `fwd`, copying an object
+//!   whose H0 it has loaded anyway, tests that bit and, set, takes the saved H1 for the copy and
+//!   hands the ephemerons waiting on the object to the scan — no hashing, no lookup. A heap without
+//!   deferred ephemerons pays that one bit test per copied object.
 //!
 //! The scan drains the released ephemerons beside the copied objects; a decision may copy weak
 //! objects and ephemerons of its own, decided in turn, until none is left. Each ephemeron is
@@ -59,11 +60,11 @@
 //! wrapper that presents several holders as one (`Both`, `Several`) needs no change.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
-use mt_core::Oop;
+use mt_core::{Header0, Oop};
+
+use crate::space::Space;
 
 /// A holder of ephemeron roots (ADR-023 D.4; slice WS-W2.2): told, after the fixpoint of each
 /// collection that took pairs it named ([`EphemeronRoots::name`]), which of their keys were
@@ -287,90 +288,90 @@ pub(crate) enum Waiter {
 /// No next waiter.
 const NONE: u32 = u32::MAX;
 
-/// The deferred ephemerons of one collection by their key's from-space word index (ADR-023 D.1):
-/// per key the head of a list of waiters threaded through one vector, so that a key many ephemerons
-/// wait on costs one entry, and each waiter is pushed once and released once.
+/// The deferred ephemerons of one collection, indexed by their key's from-space word (ADR-023
+/// D.1). While a key has waiters, its from-space H0 carries the GC mark bit and its from-space H1
+/// holds `key << 32 | head`: the key's number in [`EphemeronIndex::keys`], whose entry keeps the
+/// key's true H1, and the head of its waiters' list, threaded through one vector — so a key many
+/// ephemerons wait on costs one entry, each waiter is pushed once and released once, and neither
+/// deferral nor release hashes. Only the copier's `fwd` reads a from-space H1 — to copy it — and it
+/// reads a marked key's through [`EphemeronIndex::release`]; the from-space is discarded after the
+/// collection, the marks and the threaded words with it.
 #[derive(Default)]
 pub(crate) struct EphemeronIndex {
-    heads: HashMap<usize, u32, BuildHasherDefault<WordIndexHasher>>,
-    /// Each waiter with the index of the next one on its key's list.
+    /// Each waiter with the index of the next one on its key's list (`NONE` at the tail).
     waiters: Vec<(Waiter, u32)>,
+    /// Each key that has had waiters, in the order of its first deferral: its from-space word
+    /// index and its true H1.
+    keys: Vec<(usize, u64)>,
+    /// How many of `keys` still wait: deferred and not yet released.
+    pending: usize,
 }
 
 impl EphemeronIndex {
-    /// Defers `waiter` on the key at from-space word index `key`; answers whether it is the key's
-    /// first waiter, whose header the caller marks so that `fwd` releases the list.
-    pub(crate) fn defer(&mut self, key: usize, waiter: Waiter) -> bool {
-        let next = self.waiters.len() as u32;
-        match self.heads.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut head) => {
-                self.waiters.push((waiter, *head.get()));
-                *head.get_mut() = next;
-                false
-            }
-            std::collections::hash_map::Entry::Vacant(head) => {
-                self.waiters.push((waiter, NONE));
-                head.insert(next);
-                true
-            }
+    /// Defers `waiter` on the key whose H0 lies at word `key` of `from`, an identity object not yet
+    /// copied: the key's first waiter marks its H0 and saves its H1, every waiter becomes the head
+    /// of the key's list.
+    pub(crate) fn defer(&mut self, from: &Space, key: usize, waiter: Waiter) {
+        let h0 = Header0::from_raw(from.load(key));
+        debug_assert!(
+            h0.forwarding_address().is_none(),
+            "only a key not yet copied waits"
+        );
+        let w = u32::try_from(self.waiters.len()).expect("fewer than 2^32 waiters");
+        if h0.gc_mark() {
+            let threaded = from.load(key + 1);
+            self.waiters.push((waiter, threaded as u32));
+            from.store(key + 1, (threaded & !0xFFFF_FFFF) | u64::from(w));
+        } else {
+            let number = u64::try_from(self.keys.len()).expect("fewer than 2^32 keys");
+            self.keys.push((key, from.load(key + 1)));
+            self.waiters.push((waiter, NONE));
+            from.store(key + 1, (number << 32) | u64::from(w));
+            from.store(key, h0.with_gc_mark(true).raw());
+            self.pending += 1;
         }
     }
 
-    /// Releases every waiter on the key at from-space word index `key` into `released` (the copy
-    /// has just moved the key); nothing when none waits.
-    pub(crate) fn release(&mut self, key: usize, released: &mut Vec<Waiter>) {
-        let Some(mut k) = self.heads.remove(&key) else {
-            return;
-        };
+    /// Releases every waiter of the key whose from-space H1 word is `threaded` into `released`
+    /// (the copy is moving the key, whose H0 carried the mark) and answers the key's true H1, for
+    /// the copy.
+    pub(crate) fn release(&mut self, threaded: u64, released: &mut Vec<Waiter>) -> u64 {
+        let (_, h1) = self.keys[(threaded >> 32) as usize];
+        let mut k = threaded as u32;
         while k != NONE {
             let (waiter, next) = self.waiters[k as usize];
             released.push(waiter);
             k = next;
         }
+        self.pending -= 1;
+        h1
     }
 
     /// Whether no waiter is deferred.
     pub(crate) fn is_empty(&self) -> bool {
-        self.heads.is_empty()
+        self.pending == 0
     }
 
-    /// Takes every waiter still deferred — those whose key nothing else reached —, emptying the
-    /// index, in the order of their deferral.
-    pub(crate) fn drain(&mut self) -> Vec<Waiter> {
-        let mut left: Vec<u32> = Vec::new();
-        for (_, head) in self.heads.drain() {
-            let mut k = head;
+    /// Takes every waiter still deferred — those whose key nothing else reached, its H0 in `from`
+    /// still marked rather than forwarded —, keys in the order of their first deferral; empties the
+    /// index.
+    pub(crate) fn drain(&mut self, from: &Space) -> Vec<Waiter> {
+        let mut left = Vec::new();
+        for &(key, _) in &self.keys {
+            if !Header0::from_raw(from.load(key)).gc_mark() {
+                continue;
+            }
+            let mut k = from.load(key + 1) as u32;
             while k != NONE {
-                left.push(k);
-                k = self.waiters[k as usize].1;
+                let (waiter, next) = self.waiters[k as usize];
+                left.push(waiter);
+                k = next;
             }
         }
-        left.sort_unstable();
-        left.into_iter()
-            .map(|k| self.waiters[k as usize].0)
-            .collect()
-    }
-}
-
-/// The index's hash of a word index: one multiplication by the 64-bit golden ratio, its high half
-/// folded into the low one (the table takes its bucket from the low bits).
-#[derive(Default)]
-pub(crate) struct WordIndexHasher(u64);
-
-impl Hasher for WordIndexHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        }
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        let h = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        self.0 = h ^ (h >> 32);
+        self.keys.clear();
+        self.waiters.clear();
+        self.pending = 0;
+        left
     }
 }
 
@@ -380,28 +381,49 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
-    fn the_index_lists_every_waiter_of_a_key_and_releases_each_once() {
-        // ADR-023 D.1: a key's waiters are released together when it is copied, and only once;
-        // what stays deferred is drained in deferral order.
+    fn the_index_threads_each_keys_waiters_through_its_h1_and_releases_each_once() {
+        // ADR-023 D.1: three objects of two words in a from-space; a key's first deferral marks
+        // its H0 and saves its H1, its waiters are released together — the true H1 answered for
+        // the copy — and only once; what stays deferred is drained, keys in the order of their
+        // first deferral.
+        let header = |size| {
+            mt_core::Header0::new(
+                mt_core::ClassIndex::new(3).unwrap(),
+                mt_core::Format::Pointers,
+                mt_core::Branch::Identity,
+                size,
+            )
+            .raw()
+        };
+        let h1 = |hash| mt_core::Header1::new(hash, mt_core::Tag(5)).raw();
+        let from = Space::over(
+            0x1000,
+            vec![header(0), h1(0xA), header(0), h1(0xB), header(0), h1(0xC)],
+        );
         let mut index = EphemeronIndex::default();
         assert!(index.is_empty());
-        assert!(index.defer(40, Waiter::Heap(7)), "the key's first waiter");
-        assert!(
-            !index.defer(40, Waiter::Root(0)),
-            "a second waiter on the key"
-        );
-        assert!(index.defer(90, Waiter::Heap(11)));
-        assert!(index.defer(12, Waiter::Heap(3)));
-        let mut released = Vec::new();
-        index.release(40, &mut released);
-        assert_eq!(released.len(), 2);
-        assert!(released.contains(&Waiter::Heap(7)) && released.contains(&Waiter::Root(0)));
-        index.release(40, &mut released);
-        assert_eq!(released.len(), 2, "released once");
-        index.release(5, &mut released);
-        assert_eq!(released.len(), 2, "nothing waits on 5");
+        index.defer(&from, 0, Waiter::Heap(7));
+        index.defer(&from, 0, Waiter::Root(0));
+        index.defer(&from, 4, Waiter::Heap(11));
+        index.defer(&from, 2, Waiter::Heap(3));
         assert!(!index.is_empty());
-        assert_eq!(index.drain(), vec![Waiter::Heap(11), Waiter::Heap(3)]);
+        assert!(
+            Header0::from_raw(from.load(0)).gc_mark(),
+            "a key with waiters is marked"
+        );
+        assert!(!Header0::from_raw(from.load(0)).forwarded());
+        assert_ne!(from.load(1), h1(0xA), "its H1 threads the waiters");
+        let mut released = Vec::new();
+        assert_eq!(index.release(from.load(1), &mut released), h1(0xA));
+        assert_eq!(
+            released,
+            vec![Waiter::Root(0), Waiter::Heap(7)],
+            "the latest first"
+        );
+        // The copy overwrites the key's H0 with its forwarding word, unmarking it.
+        from.store(0, Header0::forwarding(0x8_0000).raw());
+        assert!(!index.is_empty());
+        assert_eq!(index.drain(&from), vec![Waiter::Heap(11), Waiter::Heap(3)]);
         assert!(index.is_empty());
     }
 

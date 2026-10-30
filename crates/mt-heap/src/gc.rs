@@ -264,9 +264,10 @@ impl Copier<'_> {
 
     /// The to-space word for `w`, copying the object on first visit — and noting its H1 tag in the
     /// census (ADR-022 J row 5: every live object is copied exactly once, so the census sees
-    /// every tag a live object carries). An object whose from-space header carries the GC mark is
-    /// a key deferred ephemerons wait on: they are released to the scan (ADR-023 D.1), the one test
-    /// a heap without deferred ephemerons pays per copied object.
+    /// every tag a live object carries). An object whose from-space H0 carries the GC mark is a key
+    /// deferred ephemerons wait on, its from-space H1 threading their list: they are released to
+    /// the scan and the key's true H1 is copied (ADR-023 D.1; [`EphemeronIndex`]) — the one test a
+    /// heap without deferred ephemerons pays per copied object.
     fn fwd(&mut self, w: Oop) -> Oop {
         if !w.is_reference() {
             return w;
@@ -292,8 +293,14 @@ impl Copier<'_> {
             None
         };
         let dst = self.copy_target(attempt, n);
-        // H1 (every object has both header words): its tag goes into the census.
-        let h1 = self.from.load(i + 1);
+        // H1 (every object has both header words): its tag goes into the census. A key deferred
+        // ephemerons wait on holds their list there, its true H1 saved by the index.
+        let h1 = if h0.gc_mark() {
+            self.deferred
+                .release(self.from.load(i + 1), &mut self.released)
+        } else {
+            self.from.load(i + 1)
+        };
         self.to.store(dst + 1, h1);
         self.census.note((h1 >> 32) as u32);
         for k in 2..n {
@@ -306,9 +313,6 @@ impl Copier<'_> {
         if h0.has_id() {
             self.new_ids
                 .insert(nref, ObjectId::from_raw(self.old_ids.raw(w)));
-        }
-        if h0.gc_mark() {
-            self.deferred.release(i, &mut self.released);
         }
         if matches!(shape.format, Format::Weak | Format::Ephemeron) {
             self.weak.push(dst);
@@ -388,13 +392,10 @@ impl Copier<'_> {
         }
     }
 
-    /// Defers `waiter` on the key at from-space word index `ki`; the key's first waiter marks the
-    /// key's header with the GC mark bit, which `fwd` tests (ADR-023 D.1).
+    /// Defers `waiter` on the key at from-space word index `ki` (ADR-023 D.1): the index marks the
+    /// key's H0 with the GC mark bit, which `fwd` tests, and threads the waiter through its H1.
     fn defer(&mut self, ki: usize, waiter: Waiter) {
-        if self.deferred.defer(ki, waiter) {
-            let h0 = Header0::from_raw(self.from.load(ki));
-            self.from.store(ki, h0.with_gc_mark(true).raw());
-        }
+        self.deferred.defer(self.from, ki, waiter);
         self.ephemerons_deferred += 1;
     }
 
@@ -455,7 +456,7 @@ impl Copier<'_> {
         if self.deferred.is_empty() {
             return;
         }
-        for waiter in self.deferred.drain() {
+        for waiter in self.deferred.drain(self.from) {
             if let Waiter::Heap(at) = waiter {
                 let shape = self
                     .to

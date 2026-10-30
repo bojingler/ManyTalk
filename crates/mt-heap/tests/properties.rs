@@ -707,6 +707,11 @@ fn corrupt_images_are_rejected_without_panicking() {
         (metadata + 8, 3, "nil root"),
         (heap_segment + 16, 0, "chunk top"),
         (first_header, 1, "FORWARDED"),
+        (
+            first_header,
+            0,
+            "the GC mark, which a copy reads as a key's waiters (ADR-023 D.1)",
+        ),
         (first_header, 13, "format"),
     ] {
         let mut bad = image.clone();
