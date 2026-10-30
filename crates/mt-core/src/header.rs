@@ -40,7 +40,11 @@ pub enum Format {
     /// a separate `Bytes` object referenced from a slot. Scanned like `Pointers`.
     CompiledCode = 3,
     /// Every body word is an oop that does not keep its referent alive; cleared when the
-    /// referent dies.
+    /// referent dies. Since runtime layout version 10 (ADR-023 B.2, D.2; slice WS-W2.1) as the
+    /// collector's weak policy treats the object's own H1 tag: the runtime's tables (tag 0)
+    /// allocation-weak, region 0, the shared regions, lent storage and an owner inside a
+    /// transaction attempt strong for the collection, every other region application-weak — its
+    /// identity referents cleared, its values kept (`mt_heap::weak`).
     Weak = 4,
 }
 

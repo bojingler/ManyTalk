@@ -83,7 +83,21 @@ use crate::Format;
 /// mismatch) and `manytalk build` rebuilds it, as for every layout change. No slot index, object
 /// size or well-known class changed; the image format (1) and bytecode (2) versions are
 /// unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 9;
+///
+/// 10 since slice WS-W2.1, the collector's weak policy (ADR-023 B.2, D.2; the owner's decision
+/// D47, question 3; ADR-001's and ADR-005's notes "runtime layout version 10"): the weak format,
+/// kind 4, means what B.2's table says of a weak object's tag — the runtime's tables (tag 0)
+/// allocation-weak, region 0 and the shared regions strong, a private region's application-weak
+/// (an identity referent nothing else reaches cleared, a value kept) unless it is lent or its
+/// owner is inside a transaction attempt at the collection —, where a binary of layout 9 clears
+/// every weak slot by allocation alone, values and shared storage included, and would load an
+/// image of layout 10 without a word (the loader compares the image format only). `WeakArray` is
+/// the corpus's first class of the weak shape. An image of layout 9 is still read — it holds no
+/// weak object of an application's, no corpus class having had the shape —, but `manytalk verify`
+/// refuses it (layout mismatch) and `manytalk build` rebuilds it; a server's binary is swapped
+/// only with a fresh image. No slot index, object size, header bit or well-known class changed;
+/// the image format (1) and bytecode (2) versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 10;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -1991,10 +2005,23 @@ mod tests {
     }
 
     #[test]
+    fn layout_version_10_gives_the_weak_format_its_policy_and_moves_nothing() {
+        // ADR-023 B.2, D.2 (slice WS-W2.1): kind 4 keeps its number and its every-slot-an-oop
+        // body, its meaning the collector's weak policy; no slot index, object size, header bit or
+        // well-known class moved.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+        assert_eq!(Format::Weak as u8, 4);
+        assert!(Format::Weak.holds_oops());
+        assert_eq!(Format::from_kind(4), Some(Format::Weak));
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::COUNT, 76);
+    }
+
+    #[test]
     fn layout_version_9_adds_the_ascii_kind_and_moves_nothing() {
         // ADR-021 E.4 b (slice WS-A11.3): FORMAT kind 33 is `variableByteAscii`, read as `Bytes`;
         // no slot index, object size or well-known class moved.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 9);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 9) };
         assert_eq!(Format::BYTES_ASCII_KIND, 33);
         assert_eq!(
             crate::Header0::from_raw(u64::from(Format::BYTES_ASCII_KIND) << 8).format(),

@@ -501,7 +501,9 @@ impl Heap {
             }
         }
         // Relocation: the saved words are the from-space of one copy into the active space, which
-        // takes no tag census (ADR-022 J row 5: the session's first collection takes one).
+        // takes no tag census (ADR-022 J row 5: the session's first collection takes one) and
+        // holds every weak object strongly but the runtime's tables (ADR-023 D.6: the save cleared
+        // what nothing reached, and no attempt or lend exists yet).
         let from = Space::over(saved_base, words);
         let collected = shared.copy(
             &from,
@@ -511,6 +513,7 @@ impl Heap {
             &mut [&mut persisted],
             &[],
             &mut crate::census::TagCensus::new(),
+            crate::gc::WeakPolicySource::Load,
         );
         lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
