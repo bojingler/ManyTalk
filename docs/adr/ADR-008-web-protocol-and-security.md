@@ -84,6 +84,16 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   `lifecycle.*` (processes, actors, regions as the logical lifecycle APIs expose them) versus
   `diag.*` (workers, attempts, grants, ledger, actors and wait chains — labelled diagnostics in
   the UI); `server.*` (since M3: `server.stop`) controls the server itself.
+  *Amendment (slice WS-E9.2, 2026-10-30; ADR-022 J row 9, the owner's decision D43):* the
+  namespaces gain the names D37 cut from 0.1 — `diag.workers` (the executor's workers by pool,
+  counts only: busy, running a speculative attempt, polling, asleep), `lifecycle.actors` (the actors
+  the session holds a handle for as their holders see them, each one row with its current turn's
+  pid) with `lifecycle.closeActor { ref }` (§15.7's authorized termination request, through a
+  control the session's process is the principal of) and `inspect.elements { ref, from, limit }`
+  (an object's indexed elements a page at a time) —, and `diag.processes`' rows gain `workers` and
+  `workerParts`: the workers running a process, its speculative attempts and the members of its
+  structured operations. No operation grants anything new: the counts name no worker, and
+  `lifecycle.closeActor` closes only what the asking process could close itself.
   *Amendment (D42, slice WS-E9.0, 2026-10-29):* the protocol gains three pushes — `session.attached
   { session, number, resumed, evaluating, evaluator, graceMillis }`, the first frame on every
   connection; `session.takenOver { number }`, the last frame of a connection a newer one took over;
@@ -724,7 +734,10 @@ the class pane with Save classifying first and Create new version, New class…,
 Remove…, retired classes listed and shown read-only, the generated method derived, the editor's
 Inspect it, `code.save`'s warnings, every class and package change written under `--sources-dir` —;
 the editing half complete, `inspect.elements` the one name left `unavailable`. The notes "M7, the
-editing half's classes and packages" below.
+editing half's classes and packages" below. *Shipped in slice WS-E9.2 (2026-10-30; ADR-022 J row
+9):* the four names D37 cut — `diag.workers`, `lifecycle.actors`, `lifecycle.closeActor` and
+`inspect.elements`' paging —, `unavailableOperations` empty, and the browser check's `--cancel` leg.
+The notes "M8, the 0.1.x cuts and the Workers column" below.
 
 ## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
 
@@ -1142,3 +1155,57 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   connection's first frame read as `session.attached`; the names `session <n>`); the browser checks
   `--reload`, `--busy`, `--cancel-evaluation` and `--takeover`, and every earlier leg adapted to
   the session names and to the evaluator as an evaluated object's owner and a scope's owner.
+
+## Implementation notes (M8, the 0.1.x cuts and the Workers column, WS-E9.2, 2026-10-30)
+
+Slice WS-E9.2 (ADR-022 J row 9 and L.5 as amended by the owner's decision D43) ships the names D37
+cut from 0.1 and the processes tool's Workers column, in `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py` with `tools/browser_legs.py`, and a small runtime change (the shapes in
+`docs/web-tools.md`, the account in ADR-022's notes of the slice). What landed, with the decisions
+the stream had to make:
+
+- **`diag.workers`** answers `RuntimeDiagnostics workers` (a new diagnostic primitive,
+  `workersSnapshot`): the executor, its worker threads, the busy ones, those running a speculative
+  attempt, the idle ones polling for work and asleep, and the same per pool. **Decided here:** a
+  worker is busy while it publishes a run (below) — the asking session's own worker always —,
+  idle otherwise; the spinning and sleeping counts are the scheduler's idle bookkeeping. Counts
+  only: §31 lets a diagnostic expose physical workers, and this one answers them by number, never
+  which worker runs what (ADR-006 hook 10 stands; `SECURITY.md`'s "no worker identity" too).
+- **The Workers column** (D43). Each worker publishes the process it runs — one word per worker
+  on its own cache line, written relaxed at a run's start and end by the executor and read by the
+  diagnostics only, a speculative attempt's shell under its owner's pid and marked —, and
+  `RuntimeDiagnostics processes`' records gain `workers` and `workerParts { running, attempts,
+  members }`: the worker running the process, those running its attempts, and those running a
+  member of its structured operations at any depth, read through the ledger's structured ancestry
+  (a fork's parent is its scope's owner, an invocation's its operation's). **Decided here:** the
+  count is inclusive — an evaluation's row counts its members' workers and each member's row its
+  own —, so the column answers the owner's question ("how many workers are active for this
+  process") rather than partitioning the busy workers, which the line above the table counts. And
+  the snapshot names a process another worker runs: under the parallel executor it is read while
+  the world is stopped for a moment whenever another worker runs anything, each running worker
+  publishing its process's object and steps as it parks, where before the slice such a row showed
+  neither name nor steps (its worker holds the process). The caller's own row comes first, so that
+  `ConnectionTask class >> activeProcessPid`, which finds it by its name, meets it before any
+  namesake now that other running rows have names.
+- **`lifecycle.actors` and `lifecycle.closeActor`** (ADR-021 D.7; E9.0's note). The session lists
+  the actors it holds a handle for: its evaluator actor (whose control its front process holds,
+  as the evaluator's spawner), the listener actor, the sources writer, and the actors its
+  evaluations answered — an `ActorControl` (kept with its reference, taken in the evaluating
+  process, the control's principal) or an `ActorReference`, at most 16 —, each with the pid of the
+  turn it runs now, so that the listener and each evaluator are one row whose turn changes (the
+  owner's complaint in D42). **Decided here:** the close goes through the control only when the
+  asking process is its principal (`ActorControl >> close`, ADR-017 E.2) — and a durable session's
+  evaluations run in turns of its evaluator, each a fresh process, so an actor an earlier evaluation
+  spawned is listed but not closable from the page: its evaluator keeps the control, hands the
+  front process the reference through a queue (`ToolEvaluator >> shareActorsThrough:`), and the row
+  says why. Making a later turn of the spawning turn's actor speak for such a control would be a
+  change of ADR-017's authorization rule, not of the tools (ADR-022's notes of the slice). The
+  session's own evaluator is not offered either (it closes with its session; Cancel… cancels its
+  evaluation), nor the listener (Stop server…).
+- **`inspect.elements { ref, from, limit }`** pages an object's indexed elements through
+  `basicSize` and `basicAt:` under the session's authority, at most 256 a request (D.3), 64 by
+  default, each described as a field; a protocol object answers none.
+- **Verification.** `ToolSessionTest` (6 new, 2 adapted) under both executors; the browser checks
+  `--cancel` (another session's task cancelled from the Processes view, its tab reconnecting to a
+  new session) and `--workers` (the column under `serve --parallel`, which `tools/browser_legs.py`
+  starts for that leg), and `--inspect`'s pages, beside every earlier leg.

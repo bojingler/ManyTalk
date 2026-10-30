@@ -142,8 +142,8 @@ server's sessions are unknown to the new one.
 | Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
-| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
+| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts`, `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
 
@@ -253,9 +253,10 @@ another class or none.
 
 ### The processes tool
 
-Six sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving this tab
-— since slice WS-E9.0 its session's front process, `session <number>`; before it the connection
-task, `connection <handle>` — and its base priority, from `lifecycle.self`: the only lifecycle
+Seven sections and a toolbar (since slice WS-E9.2 **This session's actors**, below). **This
+connection** (badge *lifecycle*) names the task serving this tab — since slice WS-E9.0 its
+session's front process, `session <number>`; before it the connection task, `connection <handle>`
+— and its base priority, from `lifecycle.self`: the only lifecycle
 facts the session holds authority for (§8.11.7); nothing about another process is answered there,
 and no attempt; the line also names the session's evaluator actor, in whose turns its evaluations
 run (from `session.attached`). **Processes of the scheduler** (badge
@@ -348,6 +349,36 @@ settled child — a connection's task included — leaves no row, because the sc
 (ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
 observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the operation
 exposes no worker identity, record index or other process's priority.
+
+**The Workers column** (since slice WS-E9.2, the owner's decision D43; ADR-022 L.5 as amended): the
+table's **Workers** column, after **Steps**, counts the workers active for each process now — the
+worker running it, those running its speculative attempts (restricted Level 0's shells, under its
+pid) and those running the members of its structured operations, a member of a member's operation
+included — so that a workspace evaluation running a `parallelCollect:` over fifteen members on
+enough workers shows 15 on its row (`session <n> evaluations`, waiting on its operation) while each
+member's row shows 1; the cell is blank for none and its title tells the three parts apart ("14
+workers run members of its structured operations"). A line above the table gives the busy workers
+of the total from `diag.workers` — "Workers: 15 of 15 busy · 0 polling for work, 0 asleep · the
+parallel executor: default pool 15 workers, 15 busy" —, the workers by number only, never which
+runs what (§31 allows diagnostics to expose physical workers; the operation answers counts). Under
+the parallel executor a process another worker runs is listed with its name and steps — before the
+slice its worker held the process and the row showed neither —: each worker publishes the process
+it runs, and the snapshot is read while the world is stopped for a moment. Under the reference
+executor the one worker runs the asking session's process, so nothing else counts a worker at the
+moment of the snapshot. **This session's actors** (badge *lifecycle*, `lifecycle.actors`, since
+slice WS-E9.2), above the table, lists the actors the session holds a handle for — its evaluator
+actor, the server's listener `web server`, the sources writer under `--sources-dir`, and the actors
+its evaluations answered (an evaluation answering `Actor spawn: …`'s control, or an
+`ActorReference`, is kept, at most 16, the oldest dropped) — as their holders see them: name, role,
+state and the pid of the turn the actor runs now. An actor's turns are fresh processes, so the
+listener's and the evaluator's process rows change pid from turn to turn, as the owner noticed
+(D42); their actor rows here stay, the current turn's pid beside them ("process 34", or idle).
+**Close…** (`lifecycle.closeActor`, after a confirmation) is §15.7's authorized termination request
+— new sends fail, queued messages never start, a running turn is cancelled —, offered where the
+session may make it: only the process that spawned an actor, or the actor itself, may close it
+(ADR-017 E.2), and a durable session's evaluations run in turns of its evaluator, each a fresh
+process, so an actor an earlier evaluation spawned is listed without Close… (its row's title says
+why); the session's own evaluator closes with its session, and the listener with **Stop server…**.
 
 ### The region and lease inspector (M4, ADR-018 K; shared regions since M5, ADR-019 J.9)
 
@@ -450,7 +481,13 @@ the workspace's status line. The tool bar has **Back** (along the trail of objec
   `instVarAt:` — name, class, print string, and **Inspect** for a field with state, which has a
   handle of its own —; a field whose value the session may not read reads *not readable from this
   session*, and Inspect still opens it. A protocol object lists none: its state is its protocol's
-  (§28.2). Indexed elements are not listed (a known limit, below).
+  (§28.2).
+- **Elements** (badge *lifecycle*, since slice WS-E9.2): the indexed elements a page of 64 at a
+  time, read through `basicSize` and `basicAt:` (`inspect.elements`) — index, class, print string,
+  and **Inspect** for an element with state, which has a handle of its own —, with **Previous** and
+  **Next** along them ("150 indexed elements; showing 65–128"); an element the session may not read
+  reads *not readable from this session*. A protocol object shows none, its slots being its
+  protocol's (§28.2); an `OrderedCollection`'s elements are its internal Array's, one Inspect away.
 - **Owner** (badge *diagnostics*, `diag.owner`): the owning domain as `RuntimeDiagnostics ownerOf:`
   answers it — a process with its pid, an actor with its reference hash (the `referenceHash` of the
   Processes view's Actors), a shared region, region 0, a value without owner, runtime metadata, a
@@ -501,18 +538,14 @@ collection diagnostics, the lease records' regions, `server.cancelConnection`, t
 viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's tools is planned
 beyond them; what 0.1 leaves out are the cuts below.
 
-Known limits of 0.1, the owner's cuts to a 0.1.x release (D37, question 6): there is no
-`diag.workers` — the page shows neither the executor's pools nor how many of their workers are
-busy, spinning or sleeping —; there is no `lifecycle.actors` or `lifecycle.closeActor` — an actor
-an evaluation spawned is listed only under diagnostics (`diag.actors`), and it is closed from the
-workspace, through `close` on the control its spawn answered, not from the page —; the inspector
-does not page an object's indexed elements — `inspect.elements` answers `unavailable`, and the
-Inspector lists an object's named instance variables only, so the elements of an Array or a String
-are not listed (its print string shows them, cut at 1000 characters) —; and
-`tools/browser_check.py` has no `--cancel` leg: `server.cancelConnection` is checked over real
-sockets by `crates/manytalk/tests/serve.rs` and in the image by `HttpServerTest` and
-`ToolSessionTest`. The rule for every operation: anything an application could not observe through
-the logical APIs is a `diag.*` operation and is shown as such.
+The owner's cuts from 0.1 to a 0.1.x release (D37, question 6) ship with M8's release since slice
+WS-E9.2 (ADR-022 J row 9): `diag.workers` — the executor, its pools with their worker counts, how
+many workers are busy, polling for work or asleep, counts only (the processes tool's line above its
+table) —; `lifecycle.actors` with `lifecycle.closeActor` — the session's actors, one row each with
+its current turn's pid, closed from the page where the session may (above) —; the inspector's pages
+of indexed elements (`inspect.elements`, the Elements section); and `tools/browser_check.py
+--cancel` (Verifying, below). The rule for every operation: anything an application could not
+observe through the logical APIs is a `diag.*` operation and is shown as such.
 
 ## Protocol
 
@@ -636,9 +669,12 @@ The processes tool (one logical operation and, since M3, three diagnostic ones a
 { "id": 11, "result": { "name": "connection 7", "priority": 1 } }
 
 { "id": 12, "op": "diag.processes", "args": {} }
-{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "pool": "default", "state": "waiting", "waitKind": "service", "steps": 92734, "inTransaction": false },
-                                       { "pid": 7, "name": "connection 7", "band": 1, "pool": "default", "state": "running", "waitKind": null, "steps": 4120, "inTransaction": false },
-                                       { "pid": 9, "name": "connection 9", "band": 1, "pool": "default", "state": "runnable", "waitKind": null, "steps": 1510325, "inTransaction": true } ],
+{ "id": 12, "result": { "processes": [ { "pid": 7, "name": "connection 7", "band": 1, "pool": "default", "state": "running", "waitKind": null, "steps": 4120, "inTransaction": false,
+                                         "workers": 1, "workerParts": { "running": 1, "attempts": 0, "members": 0 } },
+                                       { "pid": 1, "name": "web server", "band": 1, "pool": "default", "state": "waiting", "waitKind": "service", "steps": 92734, "inTransaction": false,
+                                         "workers": 0, "workerParts": { "running": 0, "attempts": 0, "members": 0 } },
+                                       { "pid": 9, "name": "connection 9", "band": 1, "pool": "default", "state": "runnable", "waitKind": null, "steps": 1510325, "inTransaction": true,
+                                         "workers": 0, "workerParts": { "running": 0, "attempts": 0, "members": 0 } } ],
                         "ledger": { "children": 3, "childrenCapacity": 65536, "endpoints": 0, "endpointsCapacity": 16384,
                                     "pendingEndpoints": 0, "readyEndpoints": 0, "abandonedEndpoints": 0, "discardedUnits": 0,
                                     "regions": 12, "sharedStorages": 20 } } }
@@ -651,7 +687,70 @@ inTransaction }]` (`pool` `default` or `secondary`; `state` one of `runnable`, `
 `waiting`, `terminal`; `waitKind` a wait's logical kind or `null`; `inTransaction` `true` for a
 process that runs a transaction, inside an attempt or at its retry point, as `diag.attempts` lists
 it — ADR-019 N, since M5), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under
-their names.
+their names. Since slice WS-E9.2 (the owner's decision D43; ADR-022 L.5 as amended) every row also
+carries `workers` — the workers active for the process now: the one running it, those running its
+speculative attempts (restricted Level 0's shells run under its pid) and those running the members
+of its structured operations, at any depth (a fork's parent is its scope's owner, an invocation's
+its operation's) — and `workerParts { running, attempts, members }`, the three it sums; the caller's
+own row comes first; and under the parallel executor a process another worker runs carries its
+name and steps (the runtime reads the snapshot while the world is stopped for a moment whenever
+another worker runs anything; each worker publishes the process it runs, a relaxed word the
+diagnostics alone read, and its process's object and steps as it parks), where before the slice
+such a row's name was `null` and its steps 0.
+
+The workers and the session's actors (since slice WS-E9.2; ADR-021 D.7 as ADR-022 J row 9 ships
+them):
+
+```json
+{ "id": 26, "op": "diag.workers", "args": {} }
+{ "id": 26, "result": { "executor": "parallel", "total": 15, "busy": 15, "attempts": 0, "spinning": 0, "sleeping": 0,
+                        "pools": [ { "pool": "default", "workers": 15, "busy": 15, "attempts": 0, "spinning": 0, "sleeping": 0 } ] } }
+
+{ "id": 27, "op": "lifecycle.actors", "args": {} }
+{ "id": 27, "result": { "kept": 1, "limit": 16,
+                        "actors": [ { "ref": null, "name": "session 1 evaluations", "role": "evaluator", "state": "accepting", "turn": 63,
+                                      "control": true, "closable": false, "reason": "the session's own evaluator: …" },
+                                    { "ref": null, "name": "web server", "role": "listener", "state": "accepting", "turn": 2324,
+                                      "control": false, "closable": false, "reason": "the server's listener: Stop server… stops it" },
+                                    { "ref": 1, "name": "counter", "role": "kept", "state": "accepting", "turn": null,
+                                      "control": false, "closable": false, "reason": "this session holds only its reference — …" } ] } }
+
+{ "id": 28, "op": "lifecycle.closeActor", "args": { "ref": 1 } }
+{ "id": 28, "error": { "tag": "refused", "reason": "OwnershipError", "text": "this session holds only its reference — …" } }
+```
+
+`diag.workers` answers `RuntimeDiagnostics workers` under its names: `executor` `reference` or
+`parallel`, `total` the worker threads, `busy` those running a process or a speculative attempt now
+(the asking session's own among them), `attempts` those of them running an attempt, `spinning` and
+`sleeping` the idle ones polling for work and asleep (0 under the reference executor), and `pools`
+the same counts per pool — `default`, and `secondary` under `--secondary-pool N`; the reference
+executor's one worker is the default pool's and serves the secondary one, which has none of its own
+—, read generically like `diag.collections` (an element a later runtime appends as `field8`).
+Counts only (§31): never which worker runs what, never a worker's identity. `lifecycle.actors`
+answers the actors the session holds a handle for — its evaluator actor (a durable session's), the
+listener actor serving it, the sources writer under `--sources-dir`, then the actors its evaluations
+answered, newest first (every `ActorControl` or `ActorReference` an evaluation answers is kept, at
+most 16, the oldest dropped) — as `{ kept, limit, actors: [{ ref, name, role, state, turn,
+control, closable, reason }] }`: `name` and `state` as `ActorReference >> name` and `state` answer
+them (`accepting`, `closing`, `terminated`), `role` `evaluator`, `listener`, `sourcesWriter` or
+`kept`, `ref` the handle `lifecycle.closeActor` takes (`null` for the first three), `turn` the pid
+of the turn the actor runs now — §31.1's pid, the process the table lists under the actor's name, a
+fresh one each turn — or `null` while it is idle, `control` whether the session holds the actor's
+`ActorControl`, `closable` whether `lifecycle.closeActor` would close it now and `reason` why not.
+`lifecycle.closeActor { ref }` closes a kept actor through its control — §15.7's authorized
+termination request, `ActorControl >> close`: new sends fail, queued messages never start, the
+active turn's cancellation is requested — and answers `{ ref, state }` (`terminated` for an idle
+actor; `closing` while its active turn settles). It is authorized only for the control's principal,
+the process that spawned the actor (ADR-017 E.2): a session evaluating in its own process (a test's,
+or a package's session over a connection of its own) closes the actors its evaluations spawned; a
+durable session's evaluations run in turns of its evaluator, each a fresh process, so an actor an
+earlier evaluation spawned can be closed only by that evaluation or by the actor itself — its
+evaluator keeps the control and hands the front process the reference, and the row says so.
+Refusals, before any effect: `refused { reason, text }` — `OwnershipError` for an actor whose
+control the session does not hold or whose principal its process is not, `ActorUnavailable` for one
+already closing or terminated, and the session's own three actors —, `notFound` for a ref the
+session does not keep, `badRequest` without an Integer `ref`. Both are answered by the session's
+front process, an evaluation running or not.
 
 The provisional attempts (ADR-019 N; one diagnostic operation, since M5):
 
@@ -1237,18 +1336,39 @@ while a live grant suspends the access — from `inspect.object`, `inspect.field
 (the session reserves no ID for an object it may not read; `diag.owner` answers, reading no
 contents); `notFound` for a ref the session keeps nothing under — released, dropped as the least
 recently handed out of 64, never handed out, or another connection's —; `badRequest` for a missing
-or mistyped ref. `inspect.elements` answers `unavailable` (cut from 0.1, the known limit above).
+or mistyped ref.
+
+The indexed elements a page at a time (since slice WS-E9.2; ADR-021 D.3, the paging the owner cut
+from 0.1):
+
+```json
+{ "id": 41, "op": "inspect.elements", "args": { "ref": 4, "from": 65, "limit": 64 } }
+{ "id": 41, "result": { "ref": 4, "size": 150, "from": 65, "limit": 64,
+                        "elements": [ { "index": 65, "name": "65", "className": "SmallInteger", "printString": "65",
+                                        "readable": true }, … ] } }
+```
+
+`inspect.elements { ref, from?, limit? }` answers `{ ref, size, from, limit, elements }`: `size`
+the object's indexed size (`basicSize`; 0 for an object without indexed slots, and for a protocol
+object, whose slots are its protocol's, §28.2), `elements` the indices `from` (1 by default) to at
+most `from + limit - 1` (`limit` 1 to 256, 64 by default; none past the end), each read through
+`basicAt:` under the session's authority and described as a field — `{ index, name, className,
+printString, readable, ref? }`, `name` the index's text, `ref` a new handle for an element with
+state, `readable` `false` with `printString` `null` for one the session may not read —. Errors as
+`inspect.fields`', and `badRequest` for a `from` that is not a positive Integer or a `limit` out of
+range.
 
 Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing or
 mistyped argument — the `id` is echoed when there was one, `null` otherwise), `unknownOperation`,
 `evaluationFailed` (the exception's `description`, and since WS-E8.4 its logical `stack`),
 `notFound` (an unknown package, class or selector in a `code.*` request, a ref the inspector keeps
 nothing under, a pid no connection has in `server.cancelConnection`), `unavailable` (`server.stop`
-and `server.cancelConnection` without a listener actor, the cut `inspect.elements`),
+and `server.cancelConnection` without a listener actor),
 `ownConnection` (`server.cancelConnection` of the asking session's own task; since WS-E8.4),
 `evaluationCancelled` (an evaluation cancelled from a Processes view; since WS-E9.0), the
 editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and packages; a
-refused header change carries its `classification`; `refused` also for `inspect.id` of a value),
+refused header change carries its `classification`; `refused` also for `inspect.id` of a value,
+and since WS-E9.2 for `lifecycle.closeActor`, with its `reason`),
 and the inspector's `notReadable`. Compile errors are
 `evaluationFailed` too: `Compiler evaluate:` signals `CompilationError`, whose description names
 position and problem. Binary frames
@@ -1753,6 +1873,11 @@ python3 tools/browser_check.py --reload 'http://127.0.0.1:8788/?token=…' build
 python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=…' build/busy.png
 python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=…' build/cancel-evaluation.png
 python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' build/takeover.png
+python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build/cancel.png
+kill %1
+# the Workers column's leg wants the parallel executor (the owner's decision D43):
+target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
+python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=…' build/workers.png
 kill %1
 ```
 
@@ -1938,3 +2063,25 @@ does): the new tab reattaches to the session with the workspace's text, the firs
 and stays taken over, not reconnecting by itself, while the new tab answers; **Take it back** in the
 first tab takes the session back, the new tab then taken over, and **New session** there gives it a
 session of its own while the first keeps its (`takeover.ok`).
+
+Since slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43) two more legs, and one more step of
+`--inspect`. The cancel check (`--cancel`; the leg D37 cut from 0.1) uses two tabs: the first
+starts an evaluation that would hold two minutes, and the second tab's Processes view lists the
+first's front process, `session <n>`, with its **Cancel…**, clicks it (the confirmation accepted
+and read: "Cancel session <n>?") — `server.cancelConnection` —: the first tab's session ends, its
+evaluation with it — its workspace says so —, the tab reconnects to a new session, which answers
+`3 + 4` with 7, and the second tab's session goes on and lists `session <n>` no more
+(`cancel.ok`). The workers check (`--workers`) wants a server under the parallel executor (`manytalk
+serve --parallel`; `tools/browser_legs.py` starts this leg's server so, `SERVER_OPTIONS`): the
+first tab evaluates a `parallelCollect:` over one member fewer than the server's workers, each
+member naming itself `workers check <i>` and busy for eight seconds; the second tab's Processes view
+is read until one reading holds every check — the line "Workers: B of T busy" over the parallel
+executor, the **Workers** column after **Steps**, the evaluation's row (`session <n> evaluations`,
+waiting on its operation) counting as many workers as members run, its parts the members alone, its
+cell's title saying so, every running member listed with its name and steps and one worker of its
+own, and busy above the evaluation's count —; the screenshot; the evaluation answers (`workers.ok`;
+`workers.complete` false, with its note, against a server under the reference executor). The
+inspect check's sixth step pages the indexed elements of `(1 to: 150) asArray` — the first page
+1–64, **Next** 65–128, **Next** 129–150 (the end, Next off), **Previous** 65–128, each through a
+real click — and opens the `OrderedCollection` at index 1 of `{ OrderedCollection new. 7 }` through
+its **Inspect** (`inspect.elements`).

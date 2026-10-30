@@ -14,6 +14,9 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=...' build/busy.png
     python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=...' build/cancel-evaluation.png
     python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=...' build/takeover.png
+    python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=...' build/cancel.png
+    manytalk serve --parallel --port 8789     # the Workers column's leg wants the parallel executor
+    python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=...' build/workers.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -226,7 +229,11 @@ the holder and Release: the view says released, and inspect.object on its handle
 (6) Rendering: synthetic answers through the component's own inspect(), the page's client stubbed
 for the inspector's operations (SYNTHETIC_INSPECT: a retired value with a nominal domain, a field
 the page does not know by name in the object and in the owner, a field not readable, Observe ID),
-then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. `inspect.ok`
+then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. Since slice WS-E9.2
+the sixth step pages the indexed elements (inspect.elements): `(1 to: 150) asArray` — the first page
+1–64, Next 65–128, Next 129–150 (Next off at the end), Previous 65–128, each through a real click —
+and `{ OrderedCollection new. 7 }`, whose first element opens through its Inspect
+(assess_elements_pages, `inspect.elements`); the sections' badges are INSPECTOR_BADGES. `inspect.ok`
 summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
 
 Durable sessions (the owner's decision D42, slice WS-E9.0): a tab's session has an id the page keeps
@@ -260,6 +267,23 @@ notice that its session continues in another tab and stays so, not reconnecting 
 (<name>.png), while the new tab answers; Take it back in the first tab attaches it again and the
 new tab is taken over (<name>-back.png); New session in the new tab gives it a session of its own,
 the first keeping its (`takeover.ok`).
+
+The 0.1.x cuts and the Workers column (ADR-022 J row 9, the owner's decision D43; slice WS-E9.2).
+Cancel (--cancel; the leg D37 cut from 0.1): two tabs; the first starts an evaluation that would hold
+CANCELLED_HOLD_MS, and the second tab's Processes view lists the first's front process `session <n>`
+with its Cancel… (server.cancelConnection), clicked, the confirmation accepted and read: the first
+tab's session ends with its evaluation — its workspace says so —, the tab reconnects to a new session
+(another number, not resumed), which answers `3 + 4`, and the second tab's session goes on and lists
+`session <n>` no more (`cancel.ok`). Workers (--workers), against a server under the parallel
+executor (`manytalk serve --parallel`; tools/browser_legs.py starts this leg's server so): the first
+tab evaluates a parallelCollect: over one member fewer than the server's workers, each member named
+`workers check <i>` and busy for WORKERS_BUSY_MS without a wait; the second tab's Processes view is
+read until one reading holds every check of assess_workers — the line "Workers: B of T busy" over the
+parallel executor, the Workers column after Steps, the evaluation's row (the first tab's evaluator's
+turn, waiting on its operation) counting as many workers as members run and its parts the members
+alone, each running member listed with its name and steps and one worker of its own, busy above the
+evaluation's count —; the screenshot; the evaluation answers (`workers.ok`; `workers.complete` false
+with a note against a server under the reference executor).
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that

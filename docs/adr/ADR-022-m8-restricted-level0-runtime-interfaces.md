@@ -3710,3 +3710,109 @@ assets and the tools' 263 tests, `test_baseline_check.py`'s among them); `tools/
 green on the section at 9e0b819, with and without `--with-benches` (above); every table's rows from
 quiet sections, each measured row's readings in `RESULTS.md`'s holds table; nothing of the slice
 runs and the measuring lock is free.
+
+## Implementation notes of slice E9.2 (WS-E9, round 2)
+
+Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the owner's cuts to 0.1.x (D37,
+question 6) — and the processes tool's Workers column (L.5 as amended by the owner's decision D43),
+in `corpus/Web-Tools`, `corpus/Web-Server`, `web/`, `tools/browser_check.py` with
+`tools/browser_legs.py` and their tests, over a small runtime change; ADR-008's notes "M8, the 0.1.x
+cuts and the Workers column" record it in the protocol's terms, `docs/web-tools.md` the shapes.
+What landed, with the exact names:
+
+- **The scheduler's word** (`mt-sched`, a section of its own in `scheduler.rs`; none of WS-A12's
+  driver functions or WS-L's helper-entry functions touched). One `WorkerRun` record per worker
+  thread (`Scheduler.runs`, sized by `new` and `with_secondary_pool`), alone on its 128-byte line:
+  `word`, 0 or the pid the worker runs with `RUN_SHELL` (bit 63) set for a speculative attempt's
+  shell, which runs under its owner's pid (L1.1's notes); and `object`, `steps` and
+  `parked_shell`, published only while the worker parks at a safepoint with the process. The
+  functions: `publish_run(worker, pid, shell)` and `clear_run(worker)` (relaxed stores, the run's
+  start and end), `publish_parked(worker, object, steps, shell)` and `clear_parked(worker)`,
+  `worker_runs() -> Vec<WorkerRunInfo>`, `others_running(worker)` and `worker_counts() ->
+  Vec<PoolWorkers>` (per pool: the threads, the busy ones, those running a shell, and the idle
+  bookkeeping's spinning and sleeping counts). `mt-interp`'s executor publishes in `run_quanta`,
+  which every run of a process passes — `run_one`'s, a driver's inline invocations (`run_claimed`,
+  `run_family_driver`), a helper's shells and an owner's help (`run_level0_attempt`) —: two relaxed
+  stores per run, the parked pair only when the attention word stops the world.
+- **The Workers column** (D43). `processesSnapshot`'s records gain `workers` and `workerParts {
+  running. attempts. members }`: the worker running the process, those running its attempts'
+  shells, and those running a member of its structured operations at any depth, read through
+  `Ledger::structured_ancestry` (ADR-019 I.2's: a fork's parent is its scope's owner, an
+  invocation's its operation's). Under the parallel executor the snapshot is read inside a world
+  stop (`Interpreter::stop_world`, a quiescence round) whenever another worker publishes a run, so
+  that a process another worker holds is named from the object its worker published as it parked,
+  with its steps — where before the slice its row showed neither —; the caller's own row comes
+  first.
+  `RuntimeDiagnostics workers` (the new primitive `workersSnapshot`, WS-L's table) answers `{
+  executor. total. busy. attempts. spinning. sleeping. pools }`, counts only. In the tools:
+  `diag.workers`, the rows' two keys, the **Workers** column after **Steps** (blank for none, its
+  title the parts), the line above the table ("Workers: 15 of 15 busy · …"); the members' names and
+  steps under `serve --parallel`. A shell's attempt counts for its owner (`attempts`), a member's
+  run for the member and each structured ancestor (`members`). Data: an evaluation's
+  `parallelCollect:` over 14 busy members on 15 workers reads 14 on its row and "15 of 15 busy";
+  under `--level0` an owner with two attempts running reads `{ running 0. attempts 2. members 0 }`
+  (it was helping one itself).
+- **The cuts.** `diag.workers` (above). `lifecycle.actors`: the actors the session holds a handle
+  for — its evaluator (the front process's control), the listener, the sources writer, and every
+  `ActorControl` or `ActorReference` an evaluation answers (`ToolSession >> keepIfActor:`,
+  `keepActor:control:`, at most `keptActorsLimit`, 16), a control's reference taken in the
+  evaluating process, its principal — each `{ ref, name, role, state, turn, control, closable,
+  reason }`, `turn` the pid of its current turn (`RuntimeDiagnostics actors`' `activeTurn`, matched
+  by the reference's identity hash): the listener and each session's evaluator one row whose turn
+  changes (E9.0's note). In a durable session the front process answers it, an evaluation running
+  or not: its evaluator hands it the references (`ToolEvaluator >> shareActorsThrough:`, its first
+  message after the init turn, then `shareActor:`; `ToolSession >> takeSharedActors` every slice).
+  `lifecycle.closeActor { ref }` closes through the control (`ActorControl >> close`, §15.7) when
+  the session's process is its principal, refusing otherwise (`closeRefusalFor:role:state:`,
+  `mayClose:`). `inspect.elements { ref, from, limit }` (`inspectElements:id:`): the indexed
+  elements a page at a time, `elementsPageDefault` 64, `elementsPageMaximum` 256;
+  `unavailableOperations` is empty. The page: "This session's actors" (badge *lifecycle*) with
+  **Close…**, the Inspector's **Elements** with **Previous** and **Next**.
+- **The legs.** `browser_check.py --cancel` (the first tab's front process cancelled from the
+  second tab's Processes view, its tab reconnecting to a new session) and `--workers` (the column
+  under `serve --parallel`, `assess_workers`), `--inspect`'s sixth step (the pages,
+  `assess_elements_pages`); `browser_legs.py`'s `SERVER_OPTIONS` starts `--workers`' server with
+  `--parallel`.
+
+**Departures**, each decided conservatively:
+
+1. **An actor an earlier evaluation of a durable session spawned is listed, not closable.** D.7
+   meant `lifecycle.closeActor` for "the actors the session's own evaluations spawned and kept";
+   E9.0 moved the evaluations into turns of the evaluator actor, each a fresh process, and an
+   `ActorControl` speaks for its principal, the spawning process, or for a turn of the actor itself
+   (ADR-017 E.2, `Interpreter::spawner_holds`). So in the browser such an actor can be closed only
+   by the evaluation that spawned it or by its own turns; the row says so and the close refuses
+   (`OwnershipError`). A session evaluating in its own process (a test's) closes its evaluations'
+   actors. Letting a later turn of the spawning turn's actor speak for the control — the actor
+   being the turn's principal for its regions already (ADR-017 A.3) — would change ADR-017's
+   authorization rule, not the tools; it is a question for the owner, not built.
+2. **Two more words beside the per-worker word**: the parked object and steps, written only at a
+   safepoint's park. Naming a running process needs its object, which only its worker holds; a
+   world stop orders the worker's stores before the leader's reads, and no collection moves an
+   object inside a quiescence round, so neither the collector nor the word need change.
+3. **`processesSnapshot` stops the world** under the parallel executor whenever another worker
+   runs anything (once per Processes view refresh, as `waitChainsSnapshot` already did); a quiet
+   image takes no stop. A process another worker holds at another kind of safepoint (one waiting
+   to lead a round of its own) keeps its row without name or steps, as before.
+4. **The count is inclusive**: an evaluation's row counts its members' workers and each member's row
+   its own, so the column answers D43's question per process; the line above the table counts the
+   busy workers once.
+5. **`diag.workers`' busy is the published word** (the asking session's worker always): a worker
+   between two runs — a driver claiming positions, a settlement — counts idle for that moment.
+6. **A shell parked at a safepoint names its owner** (its object is the owner's, L1.1's departure 1)
+   without steps: an owner helping its own attempt is parked in its worker's interpreter meanwhile.
+7. **The caller's own row comes first** in `RuntimeDiagnostics processes`, since
+   `ConnectionTask class >> activeProcessPid` finds it by its name and state and other running rows
+   have names now.
+8. **The Level 0 leg waits for WS-L1.2's records** (the brief's order): ⟨filled at the merge⟩.
+
+**For the slices beside it.** WS-D8.2: the release gate's step 4 may add `--cancel` and `--workers`
+(D37's cut is shipped; `test_release_gate.py`'s check that no code line names `--cancel` goes with
+it), `browser_legs.py` starting `--workers`' server with `--parallel` (`SERVER_OPTIONS`). WS-H2.2:
+`SECURITY.md`'s diagnostics bullet gains `diag.workers` (counts), the Workers column (a count per
+process, no worker identity), `lifecycle.actors` with `lifecycle.closeActor` (the session's own
+actors, closed only by their principal) and `inspect.elements` (under the task's authority);
+`docs/architecture.md`'s section 9 the Workers column among the diagnostics. WS-P2.2 and WS-A12:
+the run word costs two relaxed stores per run of a process (`run_quanta`); the parked pair costs
+nothing but at a world stop. WS-L1.2: the provisional-attempts view renders the Level 0 records
+generically until their badge is added at L1.2's merge.

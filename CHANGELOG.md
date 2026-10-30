@@ -121,6 +121,22 @@ from 0.1.0 on.
   in `crates/mt-conformance/benches/RESULTS.md`, the baseline the gate reads from now on: the checks
   9.99×, 8.41× and 5.76× (warm 10.73×, 8.57×, 5.76×), and the flag's cost when nothing is taken
   +0.69 % on C.1's dispatch-bound loop.
+- Slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43): the web tools' cuts to 0.1.x and
+  the Workers column. The Processes view's table counts, for each process, the workers active for
+  it — the one running it, those running its speculative attempts and those running the members
+  of its structured operations, so that a workspace evaluation running a `parallelCollect:` over
+  fifteen workers shows 15 —, a line above it gives the busy workers of the total
+  (`diag.workers`, counts only), and under the parallel executor a process another worker runs
+  is listed with its name and steps (`RuntimeDiagnostics processes`' records gain `workers` and
+  `workerParts`; `RuntimeDiagnostics workers`; each worker publishes the process it runs, a
+  relaxed word read by the diagnostics only). "This session's actors" (`lifecycle.actors`) shows
+  the session's evaluator, the server's listener and the actors its evaluations answered, each one
+  row with its current turn's pid, and **Close…** (`lifecycle.closeActor`) where the session may
+  close the actor (§15.7). The Inspector pages an object's indexed elements
+  (`inspect.elements`, 64 a page). `tools/browser_check.py` gains `--cancel` (another session's
+  task cancelled from the Processes view) and `--workers` (the column under `serve --parallel`)
+  ([docs/web-tools.md](docs/web-tools.md),
+  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
 
 ### Changed
 

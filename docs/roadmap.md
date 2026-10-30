@@ -1917,6 +1917,16 @@ WS-E9.2, WS-W1.1 and WS-B8.2 (the in-image parser's quadratic `unquote:`, which 
 over); WS-P2.2 follows L1.2, WS-W2.1 to WS-W2.3 follow A12.3, and WS-H2.2 the slices whose documents
 it writes.
 
+Slice WS-E9.2 (2026-10-30) ships the web tools' cuts to 0.1.x and the Workers column (D43): each
+worker publishes the process it runs, a relaxed word read by the diagnostics only, so that the
+Processes view counts for each process the workers running it, its speculative attempts and its
+structured operations' members — an evaluation's `parallelCollect:` over fourteen members on
+fifteen workers reads 14, "15 of 15 busy" above the table —, and lists a process another worker
+runs with its name and steps; `diag.workers` (counts only); `lifecycle.actors` with
+`lifecycle.closeActor` (the session's evaluator, the listener and the actors its evaluations
+answered, one row each with its current turn's pid); `inspect.elements`' pages; the browser checks
+`--cancel` and `--workers` (ADR-022 "Implementation notes of slice E9.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
