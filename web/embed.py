@@ -38,10 +38,9 @@ Class {
 '''
 
 # A file's text is cut after a line end into string literals of at most this many bytes (a
-# longer line stays whole). The image's parser takes time quadratic in the length of a literal
-# that holds a non-ASCII character, a non-ASCII String indexing its characters in linear time:
-# with each file in one literal, the parse of WebAssets took CorpusParseTest's last class group
-# past the parallel executor's 10 s per test (slice WS-E9.0; web/EMBED.md).
+# longer line stays whole; slice WS-E9.0). The in-image compiler reads a literal in time linear in
+# its length since slice WS-B8.2 (ADR-022's notes of slice B8.2); the cut stays, costing nothing,
+# the served bytes being the file's either way (web/EMBED.md).
 PIECE_BYTES = 8192
 
 
@@ -121,7 +120,7 @@ def generate() -> str:
     )
     parts.append(
         "\n{ #category : #assets }\nWebAssets class >> join: pieces [\n"
-        f'\t"The text of a file from the literals it is cut into, each of at most {PIECE_BYTES} bytes: the image\'s parser takes time quadratic in the length of a literal that holds a non-ASCII character (web/EMBED.md)."\n'
+        f'\t"The text of a file from the literals it is cut into, each of at most {PIECE_BYTES} bytes, a cut that costs nothing: the in-image compiler reads a literal in time linear in its length (ADR-022\'s notes of slice B8.2; web/EMBED.md)."\n'
         "\t^ [ :builder | pieces do: [ :each | builder nextPutAll: each ]. builder contents ] value: StringBuilder new\n]\n"
     )
     seen = set()

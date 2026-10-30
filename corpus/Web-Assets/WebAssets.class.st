@@ -62,7 +62,7 @@ WebAssets class >> fileNameFor: aPath [
 
 { #category : #assets }
 WebAssets class >> join: pieces [
-	"The text of a file from the literals it is cut into, each of at most 8192 bytes: the image's parser takes time quadratic in the length of a literal that holds a non-ASCII character (web/EMBED.md)."
+	"The text of a file from the literals it is cut into, each of at most 8192 bytes, a cut that costs nothing: the in-image compiler reads a literal in time linear in its length (ADR-022's notes of slice B8.2; web/EMBED.md)."
 	^ [ :builder | pieces do: [ :each | builder nextPutAll: each ]. builder contents ] value: StringBuilder new
 ]
 
