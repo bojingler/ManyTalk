@@ -1137,6 +1137,17 @@ impl Roots for Process {
         if let Some(attempt) = &mut self.attempt {
             attempt.trace(visitor);
         }
+        // ADR-023 C.3 a (slice WS-W2.1): a process inside a transaction attempt reports itself to
+        // the collection that traces it — its own regions' domain and its turn's actor's —, whose
+        // weak policy then holds those regions' weak objects strongly for that collection, so that
+        // no clear shows the attempt a state no serialization explains (§16.3). Outside a
+        // collection's root tracing the report does nothing.
+        if self.txn.is_some() {
+            mt_heap::note_inside_attempt(mt_heap::AttemptOwner {
+                pid: self.authority.pid,
+                actor: self.authority.actor,
+            });
+        }
         if !self.reserved_failure.is_null() {
             visitor(&mut self.reserved_failure);
         }
