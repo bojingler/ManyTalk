@@ -23,7 +23,10 @@ is, the bound version reached while there is one, and the classes of a package r
 global table as the class hierarchy's walk selected them; the changes, results and refusals as
 values. Every test that
 subscribes withdraws its subscription, and the fixture's probes are removed after each test; the
-class tests define their classes into packages of their own under fresh names and remove them."
+class tests define their classes into packages of their own under fresh names and remove them.
+Since slice WS-E9.1 (ADR-022 J row 7) the selector index: implementorsOf: as a walk of the global
+table finds the implementors, as read-only values, and the index maintained in place by every
+change the manager applies, never walked again for one."
 Class {
 	#name : #PackageManagerTest,
 	#superclass : #TestCase,
