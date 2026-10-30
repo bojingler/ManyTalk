@@ -419,7 +419,8 @@ PackageManager class >> shapeOfType: aType [
 	"The instance shape a header's #type gives, in Behavior >> instanceShape's vocabulary (slice
 	WS-E8.4): #normal and #variable are #pointers — the heap does not tell them apart —,
 	#variableByte is #bytes, #variableWord #words, and #immediate, #weak and #compiledMethod are
-	themselves; #ephemeron has no shape."
+	themselves — #weak, the heap's weak format, under the collector's weak policy since slice
+	WS-W2.1 (ADR-023 B.2) —; #ephemeron has no shape until slice WS-W2.2."
 	(#(#normal #variable) includes: aType) ifTrue: [ ^ #pointers ].
 	aType == #variableByte ifTrue: [ ^ #bytes ].
 	aType == #variableWord ifTrue: [ ^ #words ].
@@ -429,13 +430,14 @@ PackageManager class >> shapeOfType: aType [
 { #category : #classifying }
 PackageManager class >> definableTypesOf: aKind [
 	"The #type values Behavior primDefine: accepts for a class of aKind (ADR-021's notes of slice
-	A11.1): #normal, #variable, #variableByte and #variableWord for an identity class, #normal for
-	a value class. #weak and #ephemeron are refused at run time as by every reader until the slices
-	that give the collector their handling — WS-W2.1 the weak policy, WS-W2.2 ephemerons —, which
-	add them here; and a class whose superclass is WeakArray or Ephemeron is refused whatever its
-	type, neither taking a subclass in M8 (ADR-023 A.6; slice WS-W1.1)."
+	A11.1): #normal, #variable, #variableByte, #variableWord and, since slice WS-W2.1 gave the
+	collector its weak policy, #weak for an identity class — one without named instance variables,
+	its own or inherited (ADR-023 A.6) —, #normal for a value class. #ephemeron is refused at run
+	time as by every reader until slice WS-W2.2 gives the heap ephemerons, which adds it here; and a
+	class whose superclass is WeakArray or Ephemeron is refused whatever its type, neither taking a
+	subclass in M8 (ADR-023 A.6; slice WS-W1.1)."
 	^ aKind == #identity
-		ifTrue: [ #(#normal #variable #variableByte #variableWord) ]
+		ifTrue: [ #(#normal #variable #variableByte #variableWord #weak) ]
 		ifFalse: [ #(#normal) ]
 ]
 
