@@ -36,8 +36,9 @@
 #   4. the differential check: tools/level0_diff.py results — every test's outcome and failure
 #      message under the flag against the oracle's, the stage-6 gate's reference runs without the
 #      flag (a test that runs only under the flag skips there), every Level0WorkloadTest passing,
-#      and the single-process scripted tests' pass traces flag on against off at seed 1, the
-#      level0 names left out (conformance/level0-trace-tests.toml; F.2); then tools/level0_diff.py
+#      and the pass traces of the scripted tests whose scripts fix every arrival, flag on against
+#      off at seed 1, the level0 names left out (conformance/level0-trace-tests.toml; F.2); then
+#      tools/level0_diff.py
 #      workloads — Level0Workload's digest under manytalk run, the oracle against --level0 under
 #      --reference, --workers 1 and --parallel, over seeds 1..min(N, 100);
 #   5. the exit tests under MANYTALK_GC_STRESS in a release build — level0_rows, level0_model and

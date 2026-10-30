@@ -90,6 +90,15 @@ class SeededDisagreementTests(unittest.TestCase):
         # A soak is no single-seed run: no trace is compared, and the note says why.
         self.assertIn("no traces compared", out)
 
+    def test_a_required_test_is_named_once_however_many_files_ran_it(self):
+        code, out, _ = run("results", "--require-passing", "Level0WorkloadTest", "--pair", str(ORACLE),
+                           str(FLAGGED), "--pair", str(ORACLE), str(FLAGGED))
+        self.assertEqual(code, 1)
+        required = [d for d in disagreements(out) if "required to pass" in d]
+        self.assertEqual(len(required), 1, out)
+        self.assertIn("and 1 more file(s)", required[0])
+        self.assertIn("2 flagged result(s) of tests matching 'Level0WorkloadTest' checked to pass", out)
+
     def test_without_traces_the_trace_disagreement_is_not_looked_for(self):
         code, out, _ = run("results", "--pair", str(ORACLE), str(FLAGGED))
         self.assertEqual(code, 1)

@@ -284,13 +284,19 @@ def require_passing(flagged: list[Results], patterns: list[str]) -> Report:
     report = Report()
     for pattern in patterns:
         matched = 0
+        missed: dict[str, list[Entry]] = {}
         for results in flagged:
             for test, entry in sorted(results.entries.items()):
                 if pattern not in test:
                     continue
                 matched += 1
                 if entry.status != "passed":
-                    report.disagree(f"{test}: required to pass under the flag, {outcome(entry)} ({entry.source})")
+                    missed.setdefault(test, []).append(entry)
+        # One disagreement per test, however many flagged files ran it.
+        for test, entries in sorted(missed.items()):
+            first = entries[0]
+            others = f" and {len(entries) - 1} more file(s)" if len(entries) > 1 else ""
+            report.disagree(f"{test}: required to pass under the flag, {outcome(first)} ({first.source}{others})")
         if matched == 0:
             report.disagree(f"no test matching {pattern!r} ran under the flag "
                             f"({', '.join(r.label() for r in flagged)})")
