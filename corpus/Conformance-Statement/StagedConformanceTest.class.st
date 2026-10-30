@@ -277,12 +277,12 @@ StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 	another principal's object — the retained alias of a unit an actor took, ToolSessionInspectFixture
 	as the keeper (§4.2, §34.1; a process holds no reference to another process's owned storage
 	outside a borrow) — answers notReadable with the reason OwnershipError for inspect.object,
-	inspect.fields and inspect.id, and none of its contents reaches a reply. inspect.elements, cut
-	from 0.1 (D37, question 6), answers unavailable. server.cancelConnection (slice WS-E8.4) is a
-	control of the listener over the connection tasks' cancellation capabilities, not a debug
-	authority: a session no listener serves answers unavailable, and the listener's table cancels
-	its own connection tasks only — a pid it does not hold, here this test's own process's, is
-	#notFound, and nothing of that process is read or touched."
+	inspect.fields, inspect.id and, since slice WS-E9.2 shipped its pages (D37, question 6, cut it
+	from 0.1), inspect.elements, and none of its contents reaches a reply. server.cancelConnection
+	(slice WS-E8.4) is a control of the listener over the connection tasks' cancellation
+	capabilities, not a debug authority: a session no listener serves answers unavailable, and the
+	listener's table cancels its own connection tasks only — a pid it does not hold, here this
+	test's own process's, is #notFound, and nothing of that process is read or touched."
 	<conforms: 'R-21.1-08'>
 	| control envelope root session ref replies cancelReply |
 	#(#DebugAuthority #Debugger #DebuggerSession) do: [ :name |
@@ -296,23 +296,17 @@ StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 	connection := RecordingConnection new.
 	session := ToolSession on: connection.
 	ref := session handleFor: root.
-	#('inspect.object' 'inspect.fields' 'inspect.id') doWithIndex: [ :op :i |
+	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.elements') doWithIndex: [ :op :i |
 		connection queue: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": ' , ref printString , '}}' ].
 	session run.
 	control close.
 	replies := connection sentObjects.
-	self assert: 3 equals: replies size.
+	self assert: 4 equals: replies size.
 	replies doWithIndex: [ :reply :i |
 		self assert: i equals: (reply at: 'id').
 		self assert: 'notReadable' equals: ((reply at: 'error') at: 'tag').
 		self assert: 'OwnershipError' equals: ((reply at: 'error') at: 'reason') ].
 	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'statementSecret' ]).
-	#('inspect.elements') doWithIndex: [ :op :i |
-		| reply |
-		reply := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
-		self assert: i equals: (reply at: 'id').
-		self assert: 'unavailable' equals: ((reply at: 'error') at: 'tag').
-		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
 	cancelReply := self replyTo: '{"id": 9, "op": "server.cancelConnection", "args": {"pid": 1}}'.
 	self assert: 'unavailable' equals: ((cancelReply at: 'error') at: 'tag').
 	Processor activeProcess name: 'statementCancelProbe'.

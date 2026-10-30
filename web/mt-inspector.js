@@ -5,6 +5,9 @@
 //   inspect.object   { ref }     → { ref, className, printString, kind, identityHash, hash, isValue,
 //                                    retired, descriptor?: { version, fields, equalityKey, domain } }
 //   inspect.fields   { ref }     → [{ name, className, printString, readable, ref? }]
+//   inspect.elements { ref, from, limit } → { ref, size, from, limit, elements: [{ index, name,
+//                                    className, printString, readable, ref? }] }   a page of the
+//                                    indexed elements (slice WS-E9.2; at most 256 a request)
 //   inspect.id       { ref }     → { id }               the numeric object ID, on request only (§2.5)
 //   inspect.release  { ref }     → true
 //   diag.owner       { ref }     → { domain, pid, actor, referenceFree }   a diagnostic (§31)
@@ -23,7 +26,9 @@
 // The workspace's Inspect it (Ctrl/Cmd-I) evaluates and dispatches an `mt-inspect` event on the
 // document with { ref, printString, className }; this element listens to it and opens the object.
 // Fields with state carry a handle of their own, so the fields table navigates (Inspect), and Back
-// returns along the trail. Observe ID asks inspect.id: the page never shows an ID unasked, since
+// returns along the trail. The indexed elements are shown a page of ELEMENTS_PAGE at a time
+// (inspect.elements, since slice WS-E9.2: the paging the owner cut from 0.1), Previous and Next
+// moving along them; an element with state has a handle of its own, as a field does. Observe ID asks inspect.id: the page never shows an ID unasked, since
 // observing one reserves it for good. Release gives the handle back.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
@@ -55,6 +60,8 @@ const OBJECT_ROWS = [
   { key: 'descriptor', title: 'Descriptor', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = ['domain', 'pid', 'actor', 'referenceFree'];
+// How many indexed elements one page shows (inspect.elements' limit; the image answers at most 256).
+export const ELEMENTS_PAGE = 64;
 // How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
 // name nothing any more.
 const TRAIL_LIMIT = 64;
@@ -130,6 +137,10 @@ class MtInspector extends HTMLElement {
   #idLine = null;
   #fieldsNote = null;
   #fieldsHost = null;
+  #elementsNote = null;
+  #elementsHost = null;
+  #previousPage = null;
+  #nextPage = null;
   #ownerText = null;
   #ownerList = null;
   #backButton = null;
@@ -143,6 +154,7 @@ class MtInspector extends HTMLElement {
   #state = 'empty';
   #object = null;
   #fields = null;
+  #elements = null;
   #owner = null;
   #refusal = null;
   #observed = null;
@@ -267,6 +279,42 @@ class MtInspector extends HTMLElement {
     return this.#fields === null ? null : JSON.parse(JSON.stringify(this.#fields));
   }
 
+  /**
+   * The page of indexed elements shown (inspect.elements' last answer, slice WS-E9.2): { ref, size,
+   * from, limit, elements }, or null.
+   */
+  get elements() {
+    return this.#elements === null ? null : JSON.parse(JSON.stringify(this.#elements));
+  }
+
+  /**
+   * Shows the page of indexed elements from the index `from` on (inspect.elements, ELEMENTS_PAGE
+   * at a time; slice WS-E9.2); answers whether the image answered it.
+   */
+  async page(from) {
+    const ref = this.#ref;
+    if (ref === null || this.#state !== 'shown' || !Number.isInteger(from) || from < 1) {
+      return false;
+    }
+    this.#setStatus(`Elements from ${from}`, 'busy');
+    try {
+      const answer = await client.request('inspect.elements', { ref, from, limit: ELEMENTS_PAGE });
+      if (ref !== this.#ref) {
+        return false;
+      }
+      this.#elements = answer;
+      const shown = answer.elements.length === 0 ? 'none' : `${from}–${from + answer.elements.length - 1}`;
+      this.#setStatus(`Elements ${shown} of ${answer.size}`, 'idle');
+      this.#renderElements();
+      return true;
+    } catch (error) {
+      if (ref === this.#ref) {
+        this.#setStatus(`${error.message} [${error.tag}]`, 'error');
+      }
+      return false;
+    }
+  }
+
   /** The last diag.owner answer, as a plain object, or null. */
   get owner() {
     return this.#owner === null ? null : { ...this.#owner };
@@ -355,6 +403,7 @@ class MtInspector extends HTMLElement {
       this.#trail = this.#trail.filter((each) => each !== ref);
       this.#object = null;
       this.#fields = null;
+      this.#elements = null;
       this.#owner = null;
       this.#state = 'released';
       this.#setStatus(`Released handle ${ref}`, 'idle');
@@ -387,6 +436,7 @@ class MtInspector extends HTMLElement {
     this.#ref = null;
     this.#object = null;
     this.#fields = null;
+    this.#elements = null;
     this.#owner = null;
     this.#refusal = null;
     this.#observed = null;
@@ -403,9 +453,10 @@ class MtInspector extends HTMLElement {
     this.#setStatus(`Inspecting handle ${ref}`, 'busy');
     this.#render();
     const failed = (error) => ({ error });
-    const [object, fields, owner] = await Promise.all([
+    const [object, fields, elements, owner] = await Promise.all([
       client.request('inspect.object', { ref }).catch(failed),
       client.request('inspect.fields', { ref }).catch(failed),
+      client.request('inspect.elements', { ref, from: 1, limit: ELEMENTS_PAGE }).catch(failed),
       client.request('diag.owner', { ref }).catch(failed),
     ]);
     if (generation !== this.#generation) {
@@ -416,12 +467,14 @@ class MtInspector extends HTMLElement {
       const error = object.error;
       this.#object = null;
       this.#fields = null;
+      this.#elements = null;
       this.#refusal = { tag: error.tag, text: error.message, reason: error.details?.reason ?? null, className: error.details?.className ?? null };
       this.#state = error.tag === 'notReadable' ? 'notReadable' : error.tag === 'notFound' ? 'notFound' : 'error';
       this.#setStatus(error.tag === 'notReadable' ? 'Not readable from this session' : `${error.message} [${error.tag}]`, error.tag === 'notReadable' ? 'idle' : 'error');
     } else {
       this.#object = object;
       this.#fields = Array.isArray(fields) ? fields : null;
+      this.#elements = elements && !elements.error && Array.isArray(elements.elements) ? elements : null;
       this.#refusal = null;
       this.#state = 'shown';
       this.#setStatus(`Inspected ${new Date().toLocaleTimeString()}`, 'idle');
@@ -444,6 +497,10 @@ class MtInspector extends HTMLElement {
     this.#keep();
     this.#summary.replaceChildren();
     this.#fieldsHost.replaceChildren();
+    this.#elementsHost.replaceChildren();
+    this.#elementsNote.textContent = '';
+    this.#previousPage.disabled = true;
+    this.#nextPage.disabled = true;
     this.#idLine.textContent = '';
     this.#heading.dataset.kind = '';
     this.#lead.dataset.kind = '';
@@ -504,6 +561,7 @@ class MtInspector extends HTMLElement {
     this.#renderSummary(object);
     this.#renderId();
     this.#renderFields();
+    this.#renderElements();
     this.#renderOwner();
   }
 
@@ -564,11 +622,11 @@ class MtInspector extends HTMLElement {
     if (fields.length === 0) {
       this.#fieldsNote.textContent = this.#object && this.#object.kind === 'protocol'
         ? 'No named instance variables: a protocol object keeps its state behind its protocol (§28.2).'
-        : 'No named instance variables. (Indexed elements are not shown in this release.)';
+        : 'No named instance variables.';
       return;
     }
     const readable = fields.filter((field) => field.readable !== false).length;
-    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '' : 's'} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''}; Inspect opens a field with state. (Indexed elements are not shown in this release.)`;
+    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '' : 's'} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''}; Inspect opens a field with state.`;
     const table = document.createElement('table');
     table.className = 'mt-table mt-inspector-fields';
     const head = document.createElement('thead');
@@ -614,6 +672,83 @@ class MtInspector extends HTMLElement {
     body.dataset.count = String(fields.length);
     table.append(head, body);
     this.#fieldsHost.append(table);
+  }
+
+  /**
+   * The Elements section (inspect.elements, slice WS-E9.2): the page shown, Previous and Next along
+   * the indexed elements, an element with state with Inspect.
+   */
+  #renderElements() {
+    this.#elementsHost.replaceChildren();
+    const answer = this.#elements;
+    const busy = this.busy;
+    if (answer === null || !Number.isInteger(answer.size)) {
+      this.#elementsNote.textContent = this.#state === 'shown' ? 'The image answered no indexed elements.' : '';
+      this.#previousPage.disabled = true;
+      this.#nextPage.disabled = true;
+      return;
+    }
+    const elements = Array.isArray(answer.elements) ? answer.elements : [];
+    const from = Number.isInteger(answer.from) ? answer.from : 1;
+    const last = from + elements.length - 1;
+    this.#previousPage.disabled = busy || from <= 1;
+    this.#nextPage.disabled = busy || last >= answer.size;
+    this.dataset.elementsFrom = String(from);
+    if (answer.size === 0) {
+      this.#elementsNote.textContent = this.#object && this.#object.kind === 'protocol'
+        ? 'No indexed elements shown: a protocol object keeps its state behind its protocol (§28.2).'
+        : 'No indexed elements.';
+      return;
+    }
+    const plural = answer.size === 1 ? '' : 's';
+    this.#elementsNote.textContent = elements.length === 0
+      ? `${answer.size} indexed element${plural}; none from ${from} on.`
+      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt: (§28.1); Inspect opens an element with state.`;
+    const table = document.createElement('table');
+    table.className = 'mt-table mt-inspector-elements';
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const title of ['Index', 'Class', 'Value', '']) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.className = 'mt-table-head';
+      th.textContent = title;
+      headRow.append(th);
+    }
+    head.append(headRow);
+    const body = document.createElement('tbody');
+    body.className = 'mt-table-rows';
+    for (const element of elements) {
+      const tr = document.createElement('tr');
+      tr.dataset.index = String(element.index ?? '');
+      tr.dataset.readable = String(element.readable !== false);
+      tr.dataset.ref = Number.isInteger(element.ref) ? String(element.ref) : '';
+      const index = document.createElement('td');
+      index.className = 'mt-table-cell mt-inspector-element-index';
+      index.textContent = String(element.index ?? '');
+      const className = document.createElement('td');
+      className.className = 'mt-table-cell';
+      className.textContent = String(element.className ?? '');
+      const value = document.createElement('td');
+      value.className = 'mt-table-cell mt-inspector-field-value';
+      value.textContent = element.readable === false ? 'not readable from this session' : String(element.printString ?? '');
+      const open = document.createElement('td');
+      open.className = 'mt-table-cell';
+      if (Number.isInteger(element.ref)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mt-button mt-button-small';
+        button.textContent = 'Inspect';
+        button.title = `Open the element ${element.index} (handle ${element.ref})`;
+        button.addEventListener('click', () => this.inspect(element.ref));
+        open.append(button);
+      }
+      tr.append(index, className, value, open);
+      body.append(tr);
+    }
+    body.dataset.count = String(elements.length);
+    table.append(head, body);
+    this.#elementsHost.append(table);
   }
 
   #renderOwner() {
@@ -714,6 +849,23 @@ class MtInspector extends HTMLElement {
     this.#fieldsHost.className = 'mt-inspector-fields-host';
     fieldsSection.append(this.#fieldsNote, this.#fieldsHost);
 
+    const elementsSection = this.#section('lifecycle', 'Elements', 'inspect.elements',
+      'The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\'s task\'s authority (§28.1, §28.2); an element with state has a handle of its own.');
+    elementsSection.classList.add('mt-inspector-elements-section');
+    this.#elementsNote = document.createElement('p');
+    this.#elementsNote.className = 'mt-processes-note mt-inspector-elements-note';
+    const pager = document.createElement('div');
+    pager.className = 'mt-toolbar mt-inspector-pager';
+    const pageFrom = (delta) => (this.#elements && Number.isInteger(this.#elements.from) ? this.#elements.from : 1) + delta;
+    this.#previousPage = this.#button('Previous', `The ${ELEMENTS_PAGE} elements before these`, () => this.page(Math.max(1, pageFrom(-ELEMENTS_PAGE))));
+    this.#previousPage.classList.add('mt-inspector-previous');
+    this.#nextPage = this.#button('Next', `The ${ELEMENTS_PAGE} elements after these`, () => this.page(pageFrom(ELEMENTS_PAGE)));
+    this.#nextPage.classList.add('mt-inspector-next');
+    pager.append(this.#previousPage, this.#nextPage);
+    this.#elementsHost = document.createElement('div');
+    this.#elementsHost.className = 'mt-inspector-elements-host';
+    elementsSection.append(this.#elementsNote, pager, this.#elementsHost);
+
     const ownerSection = this.#section('diagnostics', 'Owner', 'diag.owner',
       'Diagnostics (§31): the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.');
     ownerSection.classList.add('mt-inspector-owner');
@@ -723,7 +875,7 @@ class MtInspector extends HTMLElement {
     this.#ownerList.className = 'mt-processes-ledger mt-inspector-owner-list';
     ownerSection.append(this.#ownerText, this.#ownerList);
 
-    body.append(objectSection, fieldsSection, ownerSection);
+    body.append(objectSection, fieldsSection, elementsSection, ownerSection);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

@@ -1042,6 +1042,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         concurrency::processes_snapshot,
     ),
+    // The scheduler's workers, counts only (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2).
+    entry(
+        "workersSnapshot",
+        E::Diagnostics,
+        concurrency::workers_snapshot,
+    ),
     entry("ledgerCounts", E::Diagnostics, concurrency::ledger_counts),
     entry(
         "collectGarbage",
@@ -1495,10 +1501,10 @@ mod tests {
         // the instances' shape the export and the file writes render as `#type`, ADR-021 D.1,
         // D.6; slice WS-A11.3 added `valueIsAscii`, the diagnostic of the ASCII kind, ADR-021
         // E.4 b), the thirteen `Web-*` host primitives (`fileWrite` the thirteenth, slice
-        // WS-E8.4, ADR-021 D.6), the twelve concurrency primitives of M2 slice 1, and ADR-022
+        // WS-E8.4, ADR-021 D.6), the twelve concurrency primitives of M2 slice 1, ADR-022
         // N.1's three of slice M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a
-        // placeholder).
-        assert_eq!(PRIMITIVES.len(), 133 + 20 + 13 + 12 + 3);
+        // placeholder), and slice WS-E9.2's `workersSnapshot` (ADR-022 J row 9).
+        assert_eq!(PRIMITIVES.len(), 133 + 20 + 13 + 12 + 3 + 1);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

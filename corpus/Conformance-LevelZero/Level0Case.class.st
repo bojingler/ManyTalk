@@ -10,7 +10,11 @@ operation captures the test case — and adds what speculation needs:
   installed into Level0Fixture and removed again —, with which every worker's method cache entry,
   and the predictor's record of the method beside its summary, is reset; a test that needs an
   attempt then does not depend on what an earlier test or seed taught the predictor (a drop
-  suppresses the method for the next candidacies, four zero-overlap observations too).
+  suppresses the method for the next candidacies, four zero-overlap observations too). It then
+  waits until every actor is idle (waitForIdleActors), so that the SystemChangeNotifier's turns
+  the two changes start — which speculate under the flag too — have ended before the test goes
+  on: their arrivals would otherwise lie among a region's passes (WS-L1.2 and WS-D8.2's gate
+  rehearsal each met it).
 - The counts (N.1): the record RuntimeDiagnostics levelZero is read directly — a Diagnostics
   primitive, a barrier that resolves the reader's live attempts first (E.1 row 12) — around the
   operation a test measures, and delta:from:to: tells a count's growth by its field's name

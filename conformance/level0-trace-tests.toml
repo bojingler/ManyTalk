@@ -1,0 +1,101 @@
+# The traced tests of restricted Level 0's differential check (ADR-022 F.2, K.4; slice WS-D8.2):
+# the scripted tests whose pass traces tools/level0_diff.py --traces compares flag on against off,
+# the runtime-internal level0… names left out (WS-L1.1's departure 10: every attempt's arrivals are
+# recorded). Hand-maintained by work stream D (WS-D8); tools/tests/test_level0_diff.py checks that
+# every name is a corpus test that installs a ScheduleScript.
+#
+# Why a list. F.2 compares traces only where a script fixes the order of every arrival — under the
+# flag the attempt entry is one more thing the seed interleaves, so the unscripted arrivals of a
+# multi-process test may reorder, a legal difference (§21.5) —, and recognises a single-process
+# scripted test by its script's roles and a trace naming one process. The results file of manytalk
+# test names neither (its trace is checkpoint names, its orders the scripts' names), so every traced
+# test is named here, F.2's explicit list: the tests whose scripts fix every arrival.
+#
+# How the list was made. The runner records the pass trace of a passing scripted test in a
+# single-seed run since WS-D8.2 (crates/manytalk/src/test.rs). Every scripted test of the suite (187
+# on main cfc388f with this slice's corpus) ran under --reference at seeds 1..40 alone (the
+# scripted tests selected) and the whole suite at seeds 1..20, each once without the flag and once
+# with it — 120 runs —, and a test is listed when its status and its trace, the level0 names left
+# out, were one and the same over all of them: 65 tests. The other 122 reordered between seeds, the
+# flag's settings or the runs' selections, as two processes' arrivals may (most often the test
+# process's park at #awaitOutcomeParked or #scopeJoinParked before or after a child's note, or one
+# child's note before or after another's; a whole suite's earlier tests change the session the
+# later ones run in, its predictor and its services' turns among it, so four tests steady alone
+# reordered there). The gate compares the whole suite's runs at seed 1, flag on against off (the
+# stage-6 gate's reference run and the stage-7 gate's). A test whose trace differs there without a
+# defect — two processes' arrivals reordered after a change of the scheduler or the test — leaves
+# the list with a note in ADR-022's implementation notes; a test whose one process's arrivals
+# reorder is a defect of Level 0 (F.2).
+#
+# Fields: one [[group]] per reason; reason, why the group's scripts fix every arrival; tests, the
+# names (Package.Class>>selector). A test is listed once.
+
+[[group]]
+reason = "one status and one pass trace, the level0 names left out, over --reference seeds 1..40 alone and the whole suite's seeds 1..20, each without the flag and with it (120 runs, WS-D8.2's survey on cfc388f): the script fixes every arrival"
+tests = [
+    "Conformance-Actors.ActorExclusionTest>>testTurnParkedOnARequestExcludesLaterTurnsUntilItEnds",
+    "Conformance-Actors.ActorExclusionTest>>testTurnWaitingOnAFutureKeepsExclusion",
+    "Conformance-Allocation.ConformanceAllocationLeaseTest>>testOwnerReadsAnInstalledFreshNodeButNotItsContents",
+    "Conformance-Allocation.ConformanceDefaultAllocationTest>>testTheInvokerReachesDefaultAllocationsOnlyAfterSettlement",
+    "Conformance-Allocation.ConformanceTemporaryFootprintTest>>testBuilderAliasDuringRangeBorrow",
+    "Conformance-Borrowing.ConformanceBorrowTest>>testOwnerAliasFaultsDuringExclusiveBorrow",
+    "Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testRecoveryWritesFollowTheRevalidatedFailure",
+    "Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAMergedLayerIsUnpublishedUntilTheOuterCommit",
+    "Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAnOuterAbortDiscardsAMergedLayer",
+    "Conformance-ClosedChildren.ConformanceWitnessTest>>testAFailurePayloadKeepsItsDependency",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testAwaitOutcomeAnswersCancellationOfAParkedProducerAsData",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testAwaitOutcomeAnswersCancellationOfAnUnstartedProducerAsData",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledBeforeTheWait",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledWhileParkedInAwaitOutcome",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testRegionCreationCancelledAfterAcceptance",
+    "Conformance-Concurrency.ConformanceConcurrencyTest>>testRegionCreationCancelledBeforeAcceptance",
+    "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded",
+    "Conformance-TransactionLocal.ConformanceLocalGrantTest>>testACancelledWaitingWriteIsNotPerformed",
+    "Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAReadOnlyLocalGrantDelaysAnOrdinaryWrite",
+    "Conformance-Transactions.ConformanceRetryTest>>testAnotherWritersValueStandsAfterAnAbort",
+    "Conformance-Transactions.ConformanceRetryTest>>testCancellationAtTheRetryPointRunsOnlyTheOuterEnsure",
+    "Conformance-Transactions.ConformanceRetryTest>>testCancellationHeldAtTheRetryPointEndsTheProcess",
+    "Conformance-Transactions.ConformanceRetryTest>>testCancellationInTheRetriedBodyRunsItsEnsureOnce",
+    "Conformance-Transactions.ConformanceRetryTest>>testCancellationRecordedBeforeTheConflictSurvivesTheRetry",
+    "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry",
+    "Conformance-Transactions.ConformanceRollbackTest>>testEveryForcedRetryRestartsFromZero",
+    "Conformance-Transfer.ConformanceTransferTest>>testCancellationAfterClaimAcceptance",
+    "Conformance-Transfer.ConformanceTransferTest>>testCancellationBeforeClaimAcceptance",
+    "Examples-ProgrammingModel.Example24FailureAwaitsPredecessor>>testOutsideATransactionTheFailureRespondsAtOnce",
+    "Kernel-Tests.ActorTest>>testActorClosedFollowsTheTransition",
+    "Kernel-Tests.ActorTest>>testClosingTurnsArrivalAtActorClosedIsRecorded",
+    "Kernel-Tests.AwaitAccessTest>>testInsideATransactionAnAccessNothingSuspendsIsPerformedInTheAttempt",
+    "Kernel-Tests.ConcurrencyFacilitiesTest>>testLatePublicationToAnAbandonedEndpointIsDiscarded",
+    "Kernel-Tests.ExportProjectionTest>>testAProjectionOfARegionZeroObjectReadsInTheExportersView",
+    "Kernel-Tests.ExportProjectionTest>>testAProjectionOfASharedRegionsObjectReadsInTheExportersView",
+    "Kernel-Tests.ExportProjectionTest>>testARegionZeroProjectionReadACommitInvalidatedRetriesTheTransaction",
+    "Kernel-Tests.ExportProjectionTest>>testASharedRegionProjectionReadACommitInvalidatedRetriesTheTransaction",
+    "Kernel-Tests.FamilyLitmusTest>>testNoMemberRunsOnAnInconsistentView",
+    "Kernel-Tests.NestedTransactionTest>>testADiscardedLayersReadsStayItsWitness",
+    "Kernel-Tests.NestedTransactionTest>>testAnInternalRetryDropsTheOpenLayers",
+    "Kernel-Tests.SchedulerTest>>testOccurrenceCountsRepeatedArrivalsOfOneProcess",
+    "Kernel-Tests.SchedulerTest>>testOccurrenceWithoutARoleCountsEveryProcess",
+    "Kernel-Tests.SharedQueueTest>>testAPollingNextRunsAgainWhenTheElementArrives",
+    "Kernel-Tests.TransactionFailureTest>>testAConflictOnTheExceptionsOwnSharedFieldRetriesInsteadOfExporting",
+    "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRuns",
+    "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRunsOverASharedRegion",
+    "Kernel-Tests.TransactionLitmusTest>>testZombieNeverRunsOverRegionZero",
+    "Kernel-Tests.TransactionLocalGrantTest>>testAReexecutionUndoesADeferredReturn",
+    "Kernel-Tests.TransactionTest>>testAConflictRetriesTheTransaction",
+    "Kernel-Tests.TransactionTest>>testAHoldAtTheRolledBackCheckpointPrecedesTheOuterHandler",
+    "Kernel-Tests.TransactionTest>>testARegionZeroConflictRetriesTheTransaction",
+    "Kernel-Tests.TransactionTest>>testARetryRunsNoCleanupOfTheDiscardedAttempt",
+    "Kernel-Tests.TransactionTest>>testAfterCommitBlocksWaitAcrossAHoldAfterTheCommit",
+    "Kernel-Tests.TransactionTest>>testAfterCommitIsDroppedByAnAbortAndRunsOnceAcrossARetry",
+    "Kernel-Tests.TransactionTest>>testAnotherProcessSeesNoRegionZeroWriteBeforeTheCommit",
+    "Kernel-Tests.TransactionTest>>testAnotherProcessSeesNoWriteBeforeTheCommit",
+    "Kernel-Tests.TransactionTest>>testCancellationAtTheRetryPointEndsTheTransaction",
+    "Kernel-Tests.TransactionTest>>testRuntimeDiagnosticsListsHeldAndRetryingAttempts",
+    "Kernel-Tests.TransactionalCollectionTest>>testADiscardedContributionTakesItsMergedLayer",
+    "Kernel-Tests.TransactionalCollectionTest>>testADoomedMemberDropsItsOpenLayer",
+    "Kernel-Tests.TransactionalCollectionTest>>testAMemberReexecutesFromItsEntryState",
+    "Kernel-Tests.TransactionalCollectionTest>>testAMemberReexecutesItselfWithALayerOpen",
+    "Web-Tools.ToolSessionTest>>testKeepsASharedRegionItManages",
+    "Web-Tools.ToolSessionTest>>testListsAGrantOverASharedRegionAsDiagnostics",
+    "Web-Tools.ToolSessionTest>>testListsProvisionalAttemptsAsDiagnostics",
+]

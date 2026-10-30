@@ -78,6 +78,34 @@
 // unless "Show ended processes" is on; they stay in the table's DOM, so `processes` reports them.
 // The pool column names the pool a process is eligible for (§6.6: "default", or "secondary" when
 // the image runs with `--secondary-pool N`; a logical association, never a worker).
+// The 0.1.x cuts and the Workers column (ADR-022 J row 9 and L.5 as amended by the owner's
+// decision D43; slice WS-E9.2):
+//   diag.workers     {}  → { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool,
+//                             workers, busy, attempts, spinning, sleeping }] }   counts only
+//   lifecycle.actors {}  → { kept, limit, actors: [{ ref, name, role, state, turn, control,
+//                             closable, reason }] }
+//   lifecycle.closeActor { ref } → { ref, state }
+// diag.processes' rows carry `workers` — the workers active for the process: the one running it,
+// those running its speculative attempts, those running the members of its structured operations —
+// and `workerParts { running, attempts, members }`; the Workers column shows the number (its title
+// the parts), the line above the table the busy workers of the total, and a process another worker
+// runs is listed with its name and steps. "This session's actors" (badge lifecycle) lists the
+// session's evaluator, the listener and the actors its evaluations answered, each one row with the
+// pid of its current turn, and Close… (lifecycle.closeActor, after a confirmation) where the
+// session may close it (§15.7: its spawning process or the actor itself, ADR-017 E.2).
+// Restricted Level 0 (ADR-022 N.1, N.3; slice WS-E9.2):
+//   diag.levelZero   {}  → { mode, candidates, attempts, accepted, dropped, droppedByGuard,
+//                             droppedByException, droppedByEpoch, droppedByCancellation,
+//                             droppedByPressure, helped, waited, rewinds, suppressed,
+//                             liveAttempts }                      the session's mode and counts
+// diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions
+// (`kind: 'level0'`, `class`, `selector`, `slot`; a transaction's record has no kind) and counts
+// them apart (`level0`, `level0ByState`; `byState` counts the transactions). While the session
+// runs restricted Level 0 (`manytalk serve --level0`: the mode `restricted`) Provisional attempts
+// carries the badge *Level 0* beside *diagnostics* and a line of the session's counts; each
+// attempt's row is marked Level 0 in the Kind column with its method (`Class>>selector`) and its
+// slot — counts and names, never a value: implementation observations outside the refinement
+// guarantee (§21.6), never used for decisions.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-processes-*, .mt-attempts-* and .mt-table*. No method of this class carries
@@ -94,8 +122,23 @@ const COLUMNS = [
   ['state', 'State'],
   ['waitKind', 'Wait'],
   ['steps', 'Steps'],
+  ['workers', 'Workers'],
   ['inTransaction', 'Transaction'],
 ];
+// The columns of "This session's actors" (lifecycle.actors; slice WS-E9.2).
+const SESSION_ACTOR_COLUMNS = [
+  ['name', 'Name'],
+  ['role', 'Role'],
+  ['state', 'State'],
+  ['turn', 'Current turn'],
+];
+// What each role of lifecycle.actors is, as the Role column words it.
+const ACTOR_ROLES = {
+  evaluator: 'this session\'s evaluator',
+  listener: 'the server\'s listener',
+  sourcesWriter: 'the sources writer',
+  kept: 'answered by an evaluation',
+};
 const LEDGER_LABELS = {
   children: 'children',
   childrenCapacity: 'children capacity',
@@ -123,6 +166,9 @@ const ACTOR_COLUMNS = [
 const ATTEMPT_COLUMNS = [
   { key: 'pid', title: 'Pid' },
   { key: 'name', title: 'Name', show: (row) => (typeof row.name === 'string' ? row.name : '(unnamed)') },
+  // A transaction, or a speculative attempt of restricted Level 0 with its method and slot
+  // (ADR-022 N.1; slice WS-E9.2), the row's badge added by #markLevelZero.
+  { key: 'kind', title: 'Kind', also: ['class', 'selector', 'slot'], show: (row) => describeAttemptKind(row) },
   {
     key: 'member',
     title: 'Member',
@@ -155,12 +201,74 @@ const COLLECTION_LABELS = {
   lastLiveWords: 'live words after the last',
   lastRootsVisited: 'root slots the last visited',
 };
+// The counts of diag.levelZero (ADR-022 N.1) as the Level 0 line words them, in the record's
+// order: [key, singular, plural]; the drops by cause follow the drops, the non-zero ones only.
+const LEVEL0_COUNTS = [
+  ['candidates', 'candidate send', 'candidate sends'],
+  ['attempts', 'attempt issued', 'attempts issued'],
+  ['accepted', 'accepted', 'accepted'],
+  ['dropped', 'dropped', 'dropped'],
+  ['helped', 'observation helped', 'observations helped'],
+  ['waited', 'observation waited', 'observations waited'],
+  ['rewinds', 'rewind', 'rewinds'],
+  ['suppressed', 'suppressed by the predictor', 'suppressed by the predictor'],
+  ['liveAttempts', 'live', 'live'],
+];
+const LEVEL0_DROP_CAUSES = [
+  ['droppedByGuard', 'by a guard'],
+  ['droppedByException', 'by an exception'],
+  ['droppedByEpoch', 'by a code change'],
+  ['droppedByCancellation', 'by a cancellation'],
+  ['droppedByPressure', 'by resource pressure'],
+];
 const IN_TRANSACTION_TEXT = 'attempt';
 const AUTO_REFRESH_MS = 1000;
 
 /** "1 transaction" or "2 transactions". */
 function counted(count, noun, plural = `${noun}s`) {
   return `${count} ${count === 1 ? noun : plural}`;
+}
+
+/** Whether a diag.attempts record is a speculative attempt of restricted Level 0 (ADR-022 N.1). */
+export function isLevelZeroAttempt(row) {
+  return Boolean(row) && row.kind === 'level0';
+}
+
+/**
+ * A diag.attempts record's Kind column (ADR-022 N.1; slice WS-E9.2): "transaction" for a
+ * transaction's record (it has no kind), and for a speculative attempt of restricted Level 0 its
+ * method — `Class>>selector`, the class side as "Foo class" — and the slot of its owner's table.
+ */
+export function describeAttemptKind(row) {
+  if (!isLevelZeroAttempt(row)) {
+    return typeof row?.kind === 'string' && row.kind !== '' ? row.kind : 'transaction';
+  }
+  const method = `${typeof row.class === 'string' ? row.class : '?'}>>${typeof row.selector === 'string' ? row.selector : '?'}`;
+  return Number.isInteger(row.slot) ? `${method}, slot ${row.slot}` : method;
+}
+
+/**
+ * diag.levelZero's record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
+ * session's counts in the record's order, the drops by their non-zero causes. Empty unless the
+ * mode is restricted.
+ */
+export function describeLevelZero(record) {
+  if (!record || record.mode !== 'restricted') {
+    return '';
+  }
+  const number = (key) => (Number.isInteger(record[key]) ? record[key] : 0);
+  const parts = LEVEL0_COUNTS.map(([key, one, many]) => {
+    let text = counted(number(key), one, many);
+    if (key === 'dropped') {
+      const causes = LEVEL0_DROP_CAUSES.filter(([cause]) => number(cause) > 0)
+        .map(([cause, words]) => `${number(cause)} ${words}`);
+      if (causes.length > 0) {
+        text += ` (${causes.join(', ')})`;
+      }
+    }
+    return text;
+  });
+  return `Restricted Level 0 (serve --level0): ${parts.join(', ')} — the session's counts, implementation observations outside the refinement guarantee (§21.6).`;
 }
 
 /**
@@ -213,6 +321,48 @@ export function describeFamily(family) {
     parts.push('the transaction is doomed: it retries');
   }
   return `${parts.join(' · ')}.`;
+}
+
+/**
+ * The line above the processes table (the owner's decision D43; slice WS-E9.2): diag.workers'
+ * busy workers of the total, with those running speculative attempts, the idle ones and the
+ * pools — counts only, never which worker runs what.
+ */
+export function describeWorkers(workers) {
+  if (!workers || typeof workers !== 'object' || !Number.isInteger(workers.total)) {
+    return 'Workers: not available.';
+  }
+  const number = (key) => (Number.isInteger(workers[key]) ? workers[key] : 0);
+  const executor = workers.executor === 'parallel' ? 'the parallel executor' : 'the reference executor';
+  const parts = [`Workers: ${number('busy')} of ${workers.total} busy`];
+  if (number('attempts') > 0) {
+    parts[0] += ` (${counted(number('attempts'), 'running a speculative attempt', 'running speculative attempts')})`;
+  }
+  parts.push(`${number('spinning')} polling for work, ${number('sleeping')} asleep`);
+  const pools = Array.isArray(workers.pools) ? workers.pools : [];
+  const described = pools.map((pool) => `${pool.pool ?? 'a'} pool ${counted(Number.isInteger(pool.workers) ? pool.workers : 0, 'worker')}, ${Number.isInteger(pool.busy) ? pool.busy : 0} busy`);
+  parts.push(`${executor}${described.length > 0 ? `: ${described.join('; ')}` : ''}`);
+  return `${parts.join(' · ')}.`;
+}
+
+/**
+ * A Workers cell's title (slice WS-E9.2; ADR-022 L.5 as amended by D43): who the workers active
+ * for a process are — the one running it, those running its speculative attempts, those running
+ * the members of its structured operations.
+ */
+export function describeWorkerParts(parts) {
+  const number = (key) => (parts && Number.isInteger(parts[key]) ? parts[key] : 0);
+  const sentences = [];
+  if (number('running') > 0) {
+    sentences.push('a worker runs it');
+  }
+  if (number('attempts') > 0) {
+    sentences.push(`${counted(number('attempts'), 'worker runs', 'workers run')} its speculative attempts`);
+  }
+  if (number('members') > 0) {
+    sentences.push(`${counted(number('members'), 'worker runs', 'workers run')} members of its structured operations`);
+  }
+  return sentences.length === 0 ? 'No worker runs it, its attempts or its operations\' members now' : `${sentences.join('; ')} (diagnostics, §31)`;
 }
 
 /**
@@ -290,6 +440,14 @@ class MtProcesses extends HTMLElement {
   #selfName = null;
   #evaluationData = [];
   #generation = 0;
+  #workersLine = null;
+  #workersData = null;
+  #sessionActorRows = null;
+  #sessionActorsNote = null;
+  #sessionActorData = [];
+  #levelZeroData = null;
+  #level0Line = null;
+  #level0Badge = null;
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -357,6 +515,22 @@ class MtProcesses extends HTMLElement {
     return this.#evaluationData.map((row) => ({ ...row }));
   }
 
+  /**
+   * The last diag.workers answer (slice WS-E9.2), with the line shown above the processes table:
+   * { executor, total, busy, attempts, spinning, sleeping, pools, text }, or null.
+   */
+  get workers() {
+    return this.#workersData === null ? null : { ...JSON.parse(JSON.stringify(this.#workersData)), text: this.#workersLine.textContent };
+  }
+
+  /**
+   * This session's actors as the last lifecycle.actors answer listed them (slice WS-E9.2): [{ ref,
+   * name, role, state, turn, control, closable, reason }].
+   */
+  get sessionActors() {
+    return this.#sessionActorData.map((row) => ({ ...row }));
+  }
+
   /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
   get actors() {
     return this.#actorData.map((row) => ({ ...row, cycle: this.#cycleActors().has(row.name) }));
@@ -383,10 +557,21 @@ class MtProcesses extends HTMLElement {
 
   /**
    * The totals of the last diag.attempts answer: { total, byState, retries, families, members,
-   * byMember }.
+   * byMember, level0, level0ByState } — byState and the other totals the transactions', level0
+   * the speculative attempts of restricted Level 0 and level0ByState their states.
    */
   get attemptTotals() {
     return this.#attemptTotals === null ? null : JSON.parse(JSON.stringify(this.#attemptTotals));
+  }
+
+  /**
+   * The last diag.levelZero answer (ADR-022 N.1; slice WS-E9.2), with the Level 0 line and whether
+   * the badge *Level 0* is shown: { mode, candidates, …, liveAttempts, text, badge }, or null.
+   */
+  get levelZero() {
+    return this.#levelZeroData === null
+      ? null
+      : { ...JSON.parse(JSON.stringify(this.#levelZeroData)), text: this.#level0Line.textContent, badge: !this.#level0Badge.hidden };
   }
 
   /**
@@ -411,6 +596,9 @@ class MtProcesses extends HTMLElement {
       state: tr.dataset.state,
       pool: tr.dataset.pool === '' ? null : tr.dataset.pool,
       waitKind: tr.dataset.waitKind === '' ? null : tr.dataset.waitKind,
+      steps: tr.dataset.steps === '' ? null : Number(tr.dataset.steps),
+      workers: Number(tr.dataset.workers || '0'),
+      workerParts: tr.dataset.workerParts ? JSON.parse(tr.dataset.workerParts) : null,
       inTransaction: tr.dataset.transaction === 'true',
       cycle: tr.dataset.cycle === 'true',
       self: tr.dataset.self === 'true',
@@ -425,7 +613,7 @@ class MtProcesses extends HTMLElement {
     this.#setStatus('Refreshing', 'busy');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains, collections, evaluations] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections, evaluations, workers, sessionActors, levelZero] = await Promise.all([
         client.request('lifecycle.self'),
         client.request('diag.processes'),
         client.request('diag.attempts').catch(failed),
@@ -433,6 +621,9 @@ class MtProcesses extends HTMLElement {
         client.request('diag.waitChains').catch(failed),
         client.request('diag.collections').catch(failed),
         client.request('server.evaluations').catch(failed),
+        client.request('diag.workers').catch(failed),
+        client.request('lifecycle.actors').catch(failed),
+        client.request('diag.levelZero').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
@@ -441,7 +632,9 @@ class MtProcesses extends HTMLElement {
         ? evaluations.evaluations.filter((row) => row && Number.isInteger(row.pid))
         : [];
       this.#render(self, diagnostics);
-      this.#renderAttempts(attempts);
+      this.#renderWorkers(workers);
+      this.#renderSessionActors(sessionActors);
+      this.#renderAttempts(attempts, levelZero);
       this.#renderActors(actors, chains);
       this.#renderCollections(collections);
       this.#markCycles();
@@ -513,6 +706,9 @@ class MtProcesses extends HTMLElement {
       tr.dataset.state = row.state ?? '';
       tr.dataset.pool = row.pool ?? '';
       tr.dataset.waitKind = row.waitKind ?? '';
+      tr.dataset.steps = Number.isInteger(row.steps) ? String(row.steps) : '';
+      tr.dataset.workers = String(Number.isInteger(row.workers) ? row.workers : 0);
+      tr.dataset.workerParts = row.workerParts && typeof row.workerParts === 'object' ? JSON.stringify(row.workerParts) : '';
       tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
       const evaluation = this.#evaluationOf(row.pid);
@@ -529,6 +725,12 @@ class MtProcesses extends HTMLElement {
           if (value === true) {
             td.title = 'Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)';
           }
+        } else if (key === 'workers') {
+          // The owner's decision D43 (slice WS-E9.2): the workers active for the process — the one
+          // running it, its speculative attempts', its structured operations' members' —, blank
+          // when none.
+          td.textContent = Number.isInteger(value) && value > 0 ? String(value) : '';
+          td.title = describeWorkerParts(row.workerParts);
         } else {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }
@@ -660,6 +862,101 @@ class MtProcesses extends HTMLElement {
     }
   }
 
+  /**
+   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
+   * after a confirmation unless confirmed is true; answers whether the image closed it.
+   */
+  async closeActor(ref, name = null, confirmed = false) {
+    const label = typeof name === 'string' ? `the actor '${name}'` : `the actor ${ref}`;
+    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled (§15.7).`)) {
+      return false;
+    }
+    this.#setStatus(`Closing ${label}`, 'busy');
+    try {
+      const closed = await client.request('lifecycle.closeActor', { ref });
+      this.#setStatus(`Closed ${label}: ${closed.state}.`, 'idle');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Closed ${label}: ${closed.state}.`, 'idle');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '';
+      this.#setStatus(`${error.message || String(error)}${tag}`, 'error');
+      return false;
+    }
+  }
+
+  /** The line above the processes table over diag.workers (D43; slice WS-E9.2). */
+  #renderWorkers(workers) {
+    const failedAnswer = !workers || workers.error;
+    this.#workersData = failedAnswer ? null : { ...workers };
+    this.#workersLine.textContent = failedAnswer
+      ? `Workers: not available (${workers && workers.error ? (workers.error.message || workers.error) : 'no answer'}).`
+      : describeWorkers(workers);
+    this.#workersLine.dataset.busy = failedAnswer ? '' : String(workers.busy ?? '');
+    this.#workersLine.dataset.total = failedAnswer ? '' : String(workers.total ?? '');
+  }
+
+  /**
+   * "This session's actors" over lifecycle.actors (ADR-021 D.7 as ADR-022 J row 9 ships it; E9.0's
+   * note; slice WS-E9.2): the session's evaluator, the server's listener and the actors its
+   * evaluations answered, each one row whose current turn changes, Close… where the session may
+   * close it.
+   */
+  #renderSessionActors(answer) {
+    this.#sessionActorRows.replaceChildren();
+    const failedAnswer = !answer || answer.error;
+    const rows = !failedAnswer && Array.isArray(answer.actors) ? answer.actors : [];
+    this.#sessionActorData = rows.map((row) => ({ ...row }));
+    if (failedAnswer) {
+      this.#sessionActorsNote.textContent = `lifecycle.actors: ${answer && answer.error ? (answer.error.message || answer.error) : 'no answer'}`;
+    } else {
+      const kept = Number.isInteger(answer.kept) ? answer.kept : 0;
+      this.#sessionActorsNote.textContent = `${counted(kept, 'actor')} kept of an evaluation's answers (at most ${answer.limit ?? '?'}, the oldest dropped).`;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      tr.dataset.name = row.name ?? '';
+      tr.dataset.role = row.role ?? '';
+      tr.dataset.state = row.state ?? '';
+      tr.dataset.turn = Number.isInteger(row.turn) ? String(row.turn) : '';
+      tr.dataset.closable = String(row.closable === true);
+      for (const [key] of SESSION_ACTOR_COLUMNS) {
+        const td = document.createElement('td');
+        td.className = `mt-table-cell mt-table-${key}`;
+        const value = row[key];
+        if (key === 'role') {
+          td.textContent = ACTOR_ROLES[value] ?? String(value ?? '');
+        } else if (key === 'turn') {
+          td.textContent = Number.isInteger(value) ? `process ${value}` : 'idle';
+          td.title = 'The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\'s name above): §31.1\'s pid';
+        } else {
+          td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
+        }
+        tr.append(td);
+      }
+      const control = document.createElement('td');
+      control.className = 'mt-table-cell mt-table-control';
+      if (row.closable === true && Number.isInteger(row.ref)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mt-button mt-button-small mt-close-actor';
+        button.textContent = 'Close…';
+        button.title = 'Close this actor (lifecycle.closeActor): §15.7\'s authorized termination request, through the control this session holds as its principal';
+        button.dataset.ref = String(row.ref);
+        button.addEventListener('click', () => this.closeActor(row.ref, row.name));
+        control.append(button);
+      } else if (typeof row.reason === 'string') {
+        control.title = row.reason;
+        control.textContent = '—';
+      }
+      tr.append(control);
+      this.#sessionActorRows.append(tr);
+    }
+    this.#sessionActorRows.dataset.count = String(rows.length);
+  }
+
   /** The Collections section over diag.collections (ADR-021 E.1, D.7): the counters, labelled. */
   #renderCollections(collections) {
     this.#collections.replaceChildren();
@@ -694,13 +991,18 @@ class MtProcesses extends HTMLElement {
   /**
    * The Provisional attempts section over diag.attempts (ADR-019 N, ADR-020 N.2), rendered
    * generically, the families as a tree: each parent's row, its family's row, its members'
-   * rows indented by their depth, a complete member's candidate outcome marked provisional.
+   * rows indented by their depth, a complete member's candidate outcome marked provisional. Since
+   * slice WS-E9.2 the speculative attempts of restricted Level 0 among them, counted apart and
+   * marked, with diag.levelZero's line and the badge *Level 0* while the mode is restricted
+   * (ADR-022 N.3).
    */
-  #renderAttempts(attempts) {
+  #renderAttempts(attempts, levelZero) {
     const failedAnswer = attempts && attempts.error;
     const records = !failedAnswer && attempts && Array.isArray(attempts.attempts) ? attempts.attempts : [];
     this.#attemptData = records.map((row) => ({ ...row }));
     this.#familyData = [];
+    const restricted = this.#renderLevelZero(levelZero);
+    this.#level0Badge.hidden = !restricted && !records.some(isLevelZeroAttempt);
     if (failedAnswer || !attempts) {
       this.#attemptTotals = null;
       this.#attemptsCount.textContent = '';
@@ -714,6 +1016,10 @@ class MtProcesses extends HTMLElement {
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
     const families = Number.isInteger(attempts.families) ? attempts.families : 0;
     const members = Number.isInteger(attempts.members) ? attempts.members : 0;
+    // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
+    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
+    const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
+    const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
@@ -721,9 +1027,11 @@ class MtProcesses extends HTMLElement {
       families,
       members,
       byMember: { ...(attempts.byMember ?? {}) },
+      level0,
+      level0ByState: { ...(attempts.level0ByState ?? {}) },
     };
-    const notes = [counted(total, 'live transaction')];
-    if (total > 0) {
+    const notes = [counted(transactions, 'live transaction')];
+    if (transactions > 0) {
       const states = describeTally(attempts.byState);
       if (states) {
         notes[0] += `: ${states}`;
@@ -736,13 +1044,18 @@ class MtProcesses extends HTMLElement {
       const byMember = describeTally(attempts.byMember);
       notes.push(`${counted(families, 'family', 'families')}, ${counted(members, 'member')}${byMember ? `: ${byMember}` : ''}`);
     }
+    if (level0 > 0 || restricted) {
+      const states = describeTally(attempts.level0ByState);
+      notes.push(`${counted(level0, 'live Level 0 attempt')}${level0 > 0 && states ? `: ${states}` : ''}`);
+    }
     if (total > records.length) {
       notes.push(`showing ${records.length}, the oldest first`);
     }
     this.#attemptsCount.textContent = `${notes.join('; ')}.`;
     if (records.length === 0) {
-      this.#attemptsHost.replaceChildren(
-        this.#empty('No transaction is in progress: no process is inside an attempt or at its retry point.'));
+      this.#attemptsHost.replaceChildren(this.#empty(restricted
+        ? 'No transaction is in progress and no Level 0 attempt is live: no process is inside an attempt or at its retry point, and no send runs ahead of its observation.'
+        : 'No transaction is in progress: no process is inside an attempt or at its retry point.'));
       return;
     }
     const parents = [];
@@ -755,8 +1068,12 @@ class MtProcesses extends HTMLElement {
       tr.title = row.state === 'retrying'
         ? 'At its retry point between two attempts: rolled back, no log; it runs its block again from the start'
         : 'An attempt in progress: what it read and wrote is provisional until it commits';
+      tr.dataset.kind = isLevelZeroAttempt(row) ? 'level0' : 'transaction';
       if (typeof row.member === 'string') {
         this.#markMember(tr, row);
+      }
+      if (isLevelZeroAttempt(row)) {
+        this.#markLevelZero(tr, row);
       }
       if (row.family && typeof row.family === 'object') {
         parents.push([tr, row]);
@@ -767,6 +1084,43 @@ class MtProcesses extends HTMLElement {
       tr.after(this.#familyRow(row, width));
     }
     this.#attemptsHost.replaceChildren(table);
+  }
+
+  /**
+   * diag.levelZero's line (ADR-022 N.1, N.3; slice WS-E9.2): the session's counts while it runs
+   * restricted Level 0, hidden otherwise — an image without the operation answers an error and
+   * shows none. Answers whether the mode is restricted.
+   */
+  #renderLevelZero(levelZero) {
+    const record = levelZero && !levelZero.error && typeof levelZero === 'object' ? levelZero : null;
+    this.#levelZeroData = record === null ? null : { ...record };
+    const text = describeLevelZero(record);
+    this.#level0Line.textContent = text;
+    this.#level0Line.hidden = text === '';
+    return text !== '';
+  }
+
+  /**
+   * Marks the row of a speculative attempt of restricted Level 0 (ADR-022 N.1, N.3; slice
+   * WS-E9.2): the badge *Level 0* in its Kind column, its method and slot as data attributes, and
+   * a title saying what it is — counts and names, never its value.
+   */
+  #markLevelZero(tr, row) {
+    tr.classList.add('mt-level0-row');
+    tr.dataset.selector = typeof row.selector === 'string' ? row.selector : '';
+    tr.dataset.methodClass = typeof row.class === 'string' ? row.class : '';
+    tr.dataset.slot = Number.isInteger(row.slot) ? String(row.slot) : '';
+    const method = describeAttemptKind(row);
+    tr.title = `A speculative attempt of restricted Level 0 (ADR-022): the send of ${method}, issued ahead of its first observation and run under its owner's pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself (§21.6)`;
+    const cell = tr.querySelector('.mt-table-kind');
+    if (cell !== null) {
+      const badge = document.createElement('span');
+      badge.className = 'mt-kind mt-level0-kind';
+      badge.dataset.kind = 'level0';
+      badge.textContent = 'Level 0';
+      badge.title = 'A speculative attempt of restricted Level 0 (manytalk serve --level0): diagnostics, never a value';
+      cell.prepend(badge, ' ');
+    }
   }
 
   /**
@@ -1110,6 +1464,48 @@ class MtProcesses extends HTMLElement {
     this.#self.className = 'mt-processes-self';
     selfSection.append(selfHeading, this.#self);
 
+    // This session's actors (lifecycle.actors; ADR-021 D.7 as ADR-022 J row 9 ships it, E9.0's
+    // note; slice WS-E9.2): one row per actor, its current turn's pid beside it.
+    const actorsOwnSection = document.createElement('section');
+    actorsOwnSection.className = 'mt-processes-section mt-session-actors';
+    actorsOwnSection.dataset.kind = 'lifecycle';
+    const actorsOwnHeading = document.createElement('h3');
+    actorsOwnHeading.className = 'mt-processes-heading';
+    actorsOwnHeading.textContent = 'This session\'s actors';
+    const actorsOwnKind = document.createElement('span');
+    actorsOwnKind.className = 'mt-kind';
+    actorsOwnKind.dataset.kind = 'lifecycle';
+    actorsOwnKind.textContent = 'lifecycle';
+    actorsOwnKind.title = 'The actors this session holds a handle for, as their holders see them (lifecycle.actors): name and state, with the pid of the turn each runs now';
+    actorsOwnHeading.append(' ', actorsOwnKind);
+    const actorsOwnNote = document.createElement('p');
+    actorsOwnNote.className = 'mt-processes-note';
+    actorsOwnNote.textContent = 'The session\'s evaluator actor, the server\'s listener and the actors this session\'s evaluations answered (Actor spawn: answers the control), each one row: an actor\'s turns are fresh processes, so its current turn\'s pid changes from turn to turn — the processes table lists that turn under the actor\'s name. Close… is §15.7\'s authorized termination request, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it (ADR-017 E.2), and an evaluation runs in a turn of its own.';
+    this.#sessionActorsNote = document.createElement('p');
+    this.#sessionActorsNote.className = 'mt-processes-note mt-session-actors-count';
+    const actorsOwnTable = document.createElement('table');
+    actorsOwnTable.className = 'mt-table mt-session-actors-table';
+    const actorsOwnHead = document.createElement('thead');
+    const actorsOwnHeadRow = document.createElement('tr');
+    for (const [key, title] of SESSION_ACTOR_COLUMNS) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.className = `mt-table-head mt-table-${key}`;
+      th.textContent = title;
+      actorsOwnHeadRow.append(th);
+    }
+    const actorsOwnControl = document.createElement('th');
+    actorsOwnControl.scope = 'col';
+    actorsOwnControl.className = 'mt-table-head mt-table-control';
+    actorsOwnControl.textContent = 'Close';
+    actorsOwnHeadRow.append(actorsOwnControl);
+    actorsOwnHead.append(actorsOwnHeadRow);
+    this.#sessionActorRows = document.createElement('tbody');
+    this.#sessionActorRows.className = 'mt-session-actor-rows';
+    this.#sessionActorRows.dataset.count = '0';
+    actorsOwnTable.append(actorsOwnHead, this.#sessionActorRows);
+    actorsOwnSection.append(actorsOwnHeading, actorsOwnNote, this.#sessionActorsNote, actorsOwnTable);
+
     const tableSection = document.createElement('section');
     tableSection.className = 'mt-processes-section';
     tableSection.dataset.kind = 'diagnostics';
@@ -1119,7 +1515,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append(' ', this.#kindBadge());
     const note = document.createElement('p');
     note.className = 'mt-processes-note';
-    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
+    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
     const table = document.createElement('table');
     table.className = 'mt-table';
     const thead = document.createElement('thead');
@@ -1142,7 +1538,11 @@ class MtProcesses extends HTMLElement {
     this.#rows.className = 'mt-table-rows';
     this.#rows.dataset.count = '0';
     table.append(thead, this.#rows);
-    tableSection.append(tableHeading, note, table);
+    // The busy workers of the total (diag.workers; the owner's decision D43, slice WS-E9.2).
+    this.#workersLine = document.createElement('p');
+    this.#workersLine.className = 'mt-processes-note mt-workers-line';
+    this.#workersLine.title = 'diag.workers: the executor\'s workers by number — busy, polling for work, asleep — never which worker runs what (§31)';
+    tableSection.append(tableHeading, note, this.#workersLine, table);
 
     const attemptsSection = document.createElement('section');
     attemptsSection.className = 'mt-processes-section mt-attempts';
@@ -1150,18 +1550,29 @@ class MtProcesses extends HTMLElement {
     const attemptsHeading = document.createElement('h3');
     attemptsHeading.className = 'mt-processes-heading';
     attemptsHeading.textContent = 'Provisional attempts';
-    attemptsHeading.append(' ', this.#kindBadge('diag.attempts'));
+    // ADR-022 N.3 (slice WS-E9.2): the badge Level 0 beside diagnostics while the session runs
+    // restricted Level 0 or lists one of its attempts.
+    this.#level0Badge = document.createElement('span');
+    this.#level0Badge.className = 'mt-kind mt-level0-badge';
+    this.#level0Badge.dataset.kind = 'level0';
+    this.#level0Badge.textContent = 'Level 0';
+    this.#level0Badge.title = 'The session runs restricted Level 0 (manytalk serve --level0): its speculative attempts are listed here beside the transactions (diag.attempts, diag.levelZero)';
+    this.#level0Badge.hidden = true;
+    attemptsHeading.append(' ', this.#kindBadge('diag.attempts, diag.levelZero'), ' ', this.#level0Badge);
     const attemptsNote = document.createElement('p');
     attemptsNote.className = 'mt-processes-note';
-    attemptsNote.textContent = 'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\'s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\'s candidate outcome provisional until the family\'s owner establishes it in logical order (§20.12.1). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.';
+    attemptsNote.textContent = 'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\'s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\'s candidate outcome provisional until the family\'s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\'s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\'s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.';
     this.#attemptsCount = document.createElement('p');
     this.#attemptsCount.className = 'mt-processes-note mt-attempts-count';
+    this.#level0Line = document.createElement('p');
+    this.#level0Line.className = 'mt-processes-note mt-level0-line';
+    this.#level0Line.hidden = true;
     this.#attemptsHost = document.createElement('div');
     this.#attemptsHost.className = 'mt-attempts-host';
     this.#attemptsStatus = document.createElement('p');
     this.#attemptsStatus.className = 'mt-processes-note mt-attempts-problem';
     this.#attemptsStatus.hidden = true;
-    attemptsSection.append(attemptsHeading, attemptsNote, this.#attemptsCount, this.#attemptsHost, this.#attemptsStatus);
+    attemptsSection.append(attemptsHeading, attemptsNote, this.#attemptsCount, this.#level0Line, this.#attemptsHost, this.#attemptsStatus);
 
     const ledgerSection = document.createElement('section');
     ledgerSection.className = 'mt-processes-section';
@@ -1229,7 +1640,7 @@ class MtProcesses extends HTMLElement {
     this.#collections.className = 'mt-collections-counters';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
-    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
+    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

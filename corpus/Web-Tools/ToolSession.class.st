@@ -2,11 +2,11 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
 The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
-Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends appears as field18. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
+Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends past the names of attemptFieldNames appears as field22. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
 
 The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } is one PackageManager apply: of a MethodSave (ADR-021 C.1, C.2; slice WS-C8.1), whose turn compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, the in-image MethodCompiler since slice WS-B6.3), checks the save against the method's last change (SystemChangeNotifier lastChangeEpochOf:side:selector:, every announced writer's), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install, warnings the saved method's boundary-capture warnings since slice WS-E8.2 (MethodCompiler warningsFor:in:, over the boundary declarations of the selectors the method sends — the table slice WS-K7 moved from this class into Kernel-Compiler —, worded 'line L:C: message' as eval.evaluate words its own; methodWarningsFor:in:); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch of that change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction; since slice WS-E8.2 the class side's generated initializeDeclaredBindings, derived from the header — reason null, properties [initializeDeclaredBindings] —, and a method of a retired version — addressed by its identityHash, or a removed class its name still finds; properties [retired]), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } — one PackageManager apply: of a MethodRemoval — answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound, and since slice WS-E8.2 the class and package kinds (below) —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders — with #type as Behavior >> instanceShape answers it, and under --sources-dir the #type and #exportDescriber of the class's file where the image cannot answer them —, every own method under its category but the class side's generated initializeDeclaredBindings, which the class header generates — B7.1's boot refuses it in a source —, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the connection task hands the session the SourcesWriter actor's reference (sourcesWriter:), and after every successful code.save and code.removeMethod the session asks it to rewrite the class's Tonel files (syncMethod:side:className:categories:, the class's extension categories before the change among the arguments): the reply then also carries written, the files rewritten (paths relative to the directory), and a file that could not be written adds a sentence to warnings (code.removeMethod's reply gains warnings then) — never undoing the image's change. A save and a removal go through the manager, the one writer whose turn serialises compound code changes (ADR-021 C.1; WS-E8.1 built them on the direct path, WS-C8.1 switched them); the manager's CodeChangeRefusal maps onto D.1's error tags (reply:refusal:), and a request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } by the session itself.
 
@@ -16,15 +16,19 @@ The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.
 
 Implementors and senders (ADR-022 J row 7; slice WS-E9.1), two read-only code.* operations of the front process, answered through PackageManager's selector index (its class comment): code.implementors { selector, from?, limit? } lists the classes bound to their names whose instance side or class side defines the selector in its own method dictionary (PackageManager implementorsOf:, sorted by class, the instance side first), code.senders { selector, from?, limit? } the methods whose literal frame, or one of their blocks', holds it (PackageManager sendersOf:, sorted by class, side and selector; a Symbol pushed as a literal counts, a Symbol inside a literal Array does not). Each answers { selector, kind, note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }: kind special for the fourteen selectors the instruction sendSpecial sends (no literal names them: their senders are not found by literals), inlined for those the compiler inlines where a literal block is their receiver or argument (inlinedSelectors), ordinary otherwise, with note the sentence the browser shows for the first two (nil otherwise); total how many methods there are, methods at most limit of them (methodListLimit, 100, when absent; 1 to methodListLimitMaximum) from the 1-based position from on (1 when absent), each the browser's address of the method — the class, the side, the selector, the package it lists the class under and the protocol of the method, read through the logical reflection the other code.* operations read (section 28.1). badRequest for a missing or empty selector or a mistyped from or limit; refused { reason, properties } when the manager cannot be asked (inside a transaction). The browser's method menu opens them (Implementors, Senders) in a list that navigates to each method.
 
-M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left is inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 (D37, question 6). diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left was inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 with diag.workers, lifecycle.actors and lifecycle.closeActor (D37, question 6). Slice WS-E9.2 shipped the four (ADR-022 J row 9, below): none is unavailable now.
+
+The 0.1.x cuts and the Workers column (ADR-021 D.3, D.7 as ADR-022 J row 9 ships them, L.5 as amended by the owner's decision D43; slice WS-E9.2). diag.workers answers RuntimeDiagnostics workers (section 31) — { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool, workers, busy, attempts, spinning, sleeping }] }: reference or parallel, the worker threads, those running a process or a speculative attempt now, those of them running an attempt, the idle ones polling for work and asleep, the same per pool —, counts only, never which worker runs what. diag.processes' rows gain workers, the workers active for the process — the one running it, those running its speculative attempts' shells (under its pid) and those running the members of its structured operations at any depth, so that an evaluation running a parallelCollect: over fifteen workers counts fifteen — and workerParts { running, attempts, members }, the three it sums; and under the parallel executor a process another worker runs is listed with its name and steps (the runtime reads the snapshot inside a world stop, each worker publishing the process it runs). lifecycle.actors answers the actors this session holds a handle for, as their holders see them through the actors' logical protocol (actorsDescription): its own evaluator actor (a durable session's), the listener actor that serves it and the sources writer, then the actors its evaluations answered — every ActorControl or ActorReference an evaluation answers is kept (keepIfActor:, at most keptActorsLimit, the oldest dropped), a control's reference taken in the evaluating process, its principal —, each { ref, name, role, state, turn, control, closable, reason }: turn the pid of the turn the actor runs now (RuntimeDiagnostics actors' activeTurn, matched by the reference's identity hash), so that the listener and each evaluator are one row whose turn changes (E9.0's note). lifecycle.closeActor { ref } closes a kept actor through its control (section 15.7: ActorControl >> close; answers { ref, state }, terminated for an idle actor, closing while its active turn settles) when the session's process is the control's principal — the actors a plain session's own evaluations spawned; a durable session's evaluations run in turns of its evaluator, each a fresh process, so an actor one spawned may be closed only by that evaluation or by its own turns (ADR-017 E.2): its evaluator keeps the control, hands the front process the reference (shareActorsThrough:, shareActor:, takeSharedActors) and the row says why it is not closable. Refusals before any effect: refused { reason, text } — OwnershipError for an actor whose control the session does not hold or whose principal it is not, ActorUnavailable for one already closing or terminated, and the session's own three actors —, notFound, badRequest. inspect.elements { ref, from?, limit? } answers one page of the indexed elements of an inspected object (inspectElements:id:): { ref, size, from, limit, elements } through basicSize and basicAt: under the session's authority, each element as a field is described (with its index), at most elementsPageMaximum (256), elementsPageDefault (64) by default; size 0 for a protocol object.
+
+Restricted Level 0 in the tools (ADR-022 N.1, N.3 and ADR-008 as amended; slice WS-E9.2). diag.levelZero answers RuntimeDiagnostics levelZero (levelZeroDiagnostics) — { mode, candidates, attempts, accepted, dropped, droppedByGuard, droppedByException, droppedByEpoch, droppedByCancellation, droppedByPressure, helped, waited, rewinds, suppressed, liveAttempts }: the session's mode, restricted under manytalk --level0 and disabled otherwise, then its counts — the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that helped or waited, the rewinds, the predictor's suppressions, the attempts live —, counts only, implementation observations outside the refinement guarantee (section 21.6), which the page shows while the mode is restricted. diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions, as RuntimeDiagnostics attempts does since slice WS-L1.2: a Level 0 attempt's record holds a transaction's seventeen elements — its owner's pid and name (a shell runs under its owner's pid), retries 0, its state issued (a preempted or held attempt too), running, done or dropped, the counts 0, the member part and the family null — and then kind level0, class (the name of its method's class), selector and slot (of the owner's table); a transaction's record has no kind. The answer counts them apart, level0 and level0ByState, byState and the other totals counting the transactions' records, total every record (attemptsAnswerOver:limitedTo:); the page lists them under Provisional attempts with the badge Level 0 beside diagnostics. Counts, names and pids, never a value.
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above), and inspect.elements unavailable (above)."
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue' ],
 	#category : 'Web-Tools'
 }
 
@@ -53,8 +57,14 @@ ToolSession class >> diagnosticsLimitMaximum [
 
 { #category : #constants }
 ToolSession class >> attemptFieldNames [
-	"The names diag.attempts gives the elements of a RuntimeDiagnostics attempts record: ADR-019 N's eight (the fields WS-T1.3 chose), then ADR-020 N.1's — the transaction-local grants held, the open atomicNested: layers, a family member's parent pid, position, mode, state, candidate outcome and re-executions, and the family a parent's record carries (WS-E7.1)."
-	^ #('pid' 'name' 'retries' 'state' 'waitKind' 'reads' 'redo' 'undo' 'grants' 'layers' 'parent' 'position' 'mode' 'member' 'outcome' 'reexecutions' 'family')
+	"The names diag.attempts gives the elements of a RuntimeDiagnostics attempts record: ADR-019 N's eight (the fields WS-T1.3 chose), then ADR-020 N.1's — the transaction-local grants held, the open atomicNested: layers, a family member's parent pid, position, mode, state, candidate outcome and re-executions, and the family a parent's record carries (WS-E7.1) —, then the four a speculative attempt of restricted Level 0 appends (ADR-022 N.1; its records since slice WS-L1.2, named by slice WS-E9.2): its kind (level0), the name of its method's class, its selector and its slot in the owner's table. A transaction's record ends with the family: it has no kind."
+	^ #('pid' 'name' 'retries' 'state' 'waitKind' 'reads' 'redo' 'undo' 'grants' 'layers' 'parent' 'position' 'mode' 'member' 'outcome' 'reexecutions' 'family' 'kind' 'class' 'selector' 'slot')
+]
+
+{ #category : #constants }
+ToolSession class >> levelZeroFieldNames [
+	"The names diag.levelZero gives the elements of RuntimeDiagnostics levelZero (ADR-022 N.1, N.3; slice WS-E9.2): the session's Level 0 mode, then its counts — the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause (a guard, an exception, a moved code epoch, a cancellation, a resource refusal), the observations that helped or waited, the rewinds, the predictor's suppressions and the attempts live."
+	^ #('mode' 'candidates' 'attempts' 'accepted' 'dropped' 'droppedByGuard' 'droppedByException' 'droppedByEpoch' 'droppedByCancellation' 'droppedByPressure' 'helped' 'waited' 'rewinds' 'suppressed' 'liveAttempts')
 ]
 
 { #category : #constants }
@@ -107,8 +117,44 @@ ToolSession class >> structuredLedgerCounts [
 
 { #category : #constants }
 ToolSession class >> unavailableOperations [
-	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable — declared by slice M7.0 so that the dispatch knew them before their slices; each of WS-E8.1 to E8.4 removed the names it built (E8.1 code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe; E8.3 inspect.object, inspect.fields, inspect.id, inspect.release and diag.owner; E8.4 diag.collections and server.cancelConnection; E8.2 code.classify, code.defineClass, code.removeClass, code.definePackage and code.removePackage). inspect.elements stays: the inspector's paged indexed elements were cut from 0.1 (D37, question 6). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 as well (D37, question 6), which stay unknown operations."
-	^ #('inspect.elements')
+	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answered the error tag unavailable — declared by slice M7.0 so that the dispatch knew them before their slices; each of WS-E8.1 to E8.4 removed the names it built (E8.1 code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe; E8.3 inspect.object, inspect.fields, inspect.id, inspect.release and diag.owner; E8.4 diag.collections and server.cancelConnection; E8.2 code.classify, code.defineClass, code.removeClass, code.definePackage and code.removePackage), and slice WS-E9.2 the last, inspect.elements, which the owner had cut from 0.1 to a 0.1.x release with diag.workers, lifecycle.actors and lifecycle.closeActor (D37, question 6; ADR-022 J row 9): none is left."
+	^ #()
+]
+
+{ #category : #constants }
+ToolSession class >> keptActorsLimit [
+	"How many actors a session keeps for lifecycle.actors — the ActorControls and ActorReferences its evaluations answered —; beyond it the oldest is dropped. Keeping one keeps the actor's reference (and control) alive, not the actor: an idle accepting actor lives on anyway, a terminated one is reclaimed once the runtime refers to it no more (ADR-017, M4 slice 0)."
+	^ 16
+]
+
+{ #category : #constants }
+ToolSession class >> elementsPageDefault [
+	"How many indexed elements inspect.elements answers without a limit argument (slice WS-E9.2): the Inspector's page."
+	^ 64
+]
+
+{ #category : #constants }
+ToolSession class >> elementsPageMaximum [
+	"The most indexed elements one inspect.elements answers (ADR-021 D.3: at most 256 per request)."
+	^ 256
+]
+
+{ #category : #constants }
+ToolSession class >> workersFieldNames [
+	"The names diag.workers gives the elements of RuntimeDiagnostics workers (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2): the executor, its worker threads, the busy ones, those running a speculative attempt, the idle ones polling and asleep, and the pools."
+	^ #('executor' 'total' 'busy' 'attempts' 'spinning' 'sleeping' 'pools')
+]
+
+{ #category : #constants }
+ToolSession class >> workerPoolFieldNames [
+	"The names diag.workers gives the elements of a pool's record in RuntimeDiagnostics workers (slice WS-E9.2)."
+	^ #('pool' 'workers' 'busy' 'attempts' 'spinning' 'sleeping')
+]
+
+{ #category : #constants }
+ToolSession class >> workerPartNames [
+	"The names diag.processes gives the elements of a process record's workerParts (slice WS-E9.2; ADR-022 L.5 as amended by D43): the worker running the process, those running its speculative attempts, those running the members of its structured operations."
+	^ #('running' 'attempts' 'members')
 ]
 
 { #category : #constants }
@@ -201,7 +247,8 @@ ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection.
 	subscribed := false.
 	changesSubscribed := false.
-	regions := OrderedCollection new
+	regions := OrderedCollection new.
+	actors := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -326,7 +373,11 @@ ToolSession >> serveAs: aNumber token: aSessionToken queue: aSharedQueue control
 		spec
 			name: (self class evaluatorNameFor: aNumber);
 			arguments: aControlReferenceOrNil ]).
-	evaluatorReference := evaluator reference
+	evaluatorReference := evaluator reference.
+	"Slice WS-E9.2: the evaluator hands me the references of the actors its evaluations answer
+	(lifecycle.actors), its first message after its init turn."
+	actorQueue := SharedQueue new: self class keptActorsLimit.
+	evaluatorReference send: #shareActorsThrough: with: actorQueue reference
 ]
 
 { #category : #'durable sessions' }
@@ -429,6 +480,7 @@ ToolSession >> serveAttached [
 	"An attached slice (serveSlice)."
 	self pump ifFalse: [ ^ self detach ].
 	self deliverAnswers.
+	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifTrue: [ ^ self ].
 	self stepIfInput ifFalse: [ self detach ]
@@ -438,6 +490,7 @@ ToolSession >> serveAttached [
 ToolSession >> serveDetached [
 	"A detached slice (serveSlice)."
 	self deliverAnswers.
+	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifFalse: [ ^ self ].
 	(self isEvaluating not and: [ self graceHasPassed ]) ifTrue: [ ^ self retire ].
@@ -705,16 +758,21 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'session.ping' ifTrue: [ ^ self reply: id result: 'pong' ].
 	op = 'lifecycle.self' ifTrue: [ ^ self reply: id result: self selfDescription ].
 	op = 'lifecycle.regions' ifTrue: [ ^ self reply: id result: self regionsDescription ].
+	op = 'lifecycle.actors' ifTrue: [ ^ self reply: id result: self actorsDescription ].
+	op = 'lifecycle.closeActor' ifTrue: [ ^ self closeActor: args id: id ].
 	op = 'diag.processes' ifTrue: [ ^ self reply: id result: self processesDiagnostics ].
+	op = 'diag.workers' ifTrue: [ ^ self reply: id result: self workersDiagnostics ].
 	op = 'diag.actors' ifTrue: [ ^ self actors: args id: id ].
 	op = 'diag.waitChains' ifTrue: [ ^ self waitChains: args id: id ].
 	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
 	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
 	op = 'diag.collections' ifTrue: [ ^ self reply: id result: self collectionsDiagnostics ].
+	op = 'diag.levelZero' ifTrue: [ ^ self reply: id result: self levelZeroDiagnostics ].
 	op = 'inspect.object' ifTrue: [ ^ self inspectObject: args id: id ].
 	op = 'inspect.fields' ifTrue: [ ^ self inspectFields: args id: id ].
 	op = 'inspect.id' ifTrue: [ ^ self inspectId: args id: id ].
 	op = 'inspect.release' ifTrue: [ ^ self inspectRelease: args id: id ].
+	op = 'inspect.elements' ifTrue: [ ^ self inspectElements: args id: id ].
 	op = 'diag.owner' ifTrue: [ ^ self owner: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	op = 'server.cancelConnection' ifTrue: [ ^ self cancelConnection: args id: id ].
@@ -733,7 +791,7 @@ ToolSession >> evaluate: args id: id [
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	warnings := self warningsFor: source.
-	result := [ self describe: (self keepIfRegion: (self evaluateSource: source)) ]
+	result := [ self describe: (self keepIfActor: (self keepIfRegion: (self evaluateSource: source))) ]
 		on: Error
 		do: [:ex | ^ self replyEvaluationFailed: id exception: ex warnings: warnings ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
@@ -829,6 +887,157 @@ ToolSession >> isRegion: anObject [
 ToolSession >> keptRegions [
 	"The OwnedRegions and SharedRegions this session keeps, oldest first."
 	^ regions asArray
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> keepIfActor: anObject [
+	"Keep anObject for lifecycle.actors when it is an ActorControl or an ActorReference — the value of an evaluation: an actor its process spawned (Actor spawn: answers the control) or one it was handed (slice WS-E9.2; ADR-021 D.7) —; answer anObject. A control's reference is taken now, while the evaluating process may (ActorControl >> reference is its principal's only)."
+	(anObject isKindOf: ActorReference) ifTrue: [ self keepActor: anObject control: nil ].
+	(anObject isKindOf: ActorControl) ifTrue: [
+		([ anObject reference ] on: OwnershipError do: [ :error | error return: nil ])
+			ifNotNil: [ :reference | self keepActor: reference control: anObject ] ].
+	^ anObject
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> keepActor: anActorReference control: anActorControlOrNil [
+	"Keep the actor anActorReference names under a fresh handle — handles count up from 1, never handed out again in this session — with its control when the session holds it; one kept already keeps its handle and gains the control. Beyond keptActorsLimit the oldest goes. Answers the handle."
+	| entry |
+	entry := actors detect: [ :each | (each at: 2) == anActorReference ] ifNone: [ nil ].
+	entry notNil ifTrue: [
+		(anActorControlOrNil notNil and: [ (entry at: 3) isNil ]) ifTrue: [ entry at: 3 put: anActorControlOrNil ].
+		^ entry at: 1 ].
+	lastActorHandle := (lastActorHandle ifNil: [ 0 ]) + 1.
+	actors addLast: { lastActorHandle. anActorReference. anActorControlOrNil }.
+	actors size > self class keptActorsLimit ifTrue: [ actors removeFirst ].
+	self shareActor: anActorReference.
+	^ lastActorHandle
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> shareActor: anActorReference [
+	"A session keeps what its evaluations answered itself: nothing to share. (A durable session's evaluator hands the reference to its front process, ToolEvaluator.)"
+	^ self
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> takeSharedActors [
+	"Keep the references of the actors my evaluator's evaluations answered, which it put on my actor queue (a durable session, slice WS-E9.2): their controls are the evaluator's, so I keep the references alone."
+	actorQueue isNil ifTrue: [ ^ self ].
+	[ actorQueue isEmpty ] whileFalse: [ | reference |
+		reference := actorQueue next.
+		(reference isKindOf: ActorReference) ifTrue: [ self keepActor: reference control: nil ] ]
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> keptActors [
+	"The actors this session keeps, oldest first: { handle. reference. controlOrNil } triples."
+	^ actors asArray
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> actorsDescription [
+	"lifecycle.actors (ADR-021 D.7 as ADR-022 J row 9 ships it; E9.0's note; slice WS-E9.2): the actors this session holds a handle for, as their holders see them through the actors' logical protocol — the session's own evaluator actor (a durable session's), the listener actor that serves it and the sources writer (manytalk serve --sources-dir), then the actors its evaluations answered, newest first — as { kept, limit, actors: [{ ref, name, role, state, turn, control, closable, reason }] }: name and state as ActorReference >> name and state answer them, role evaluator, listener, sourcesWriter or kept, ref the handle lifecycle.closeActor takes (null for the session's own three), turn the pid of the turn the actor runs now (RuntimeDiagnostics actors' activeTurn — the process the processes view lists under the actor's name, a fresh one each turn, so that the listener and the evaluator are one row whose turn changes), control whether the session holds the actor's ActorControl, closable whether lifecycle.closeActor may close it now, and reason why not."
+	| turns rows |
+	self takeSharedActors.
+	turns := self activeTurns.
+	rows := OrderedCollection new.
+	evaluatorReference isNil ifFalse: [
+		rows add: (self actorRow: evaluatorReference role: 'evaluator' handle: nil control: evaluator turns: turns) ].
+	(listener isKindOf: ActorReference) ifTrue: [
+		rows add: (self actorRow: listener role: 'listener' handle: nil control: nil turns: turns) ].
+	(sourcesWriter isKindOf: ActorReference) ifTrue: [
+		rows add: (self actorRow: sourcesWriter role: 'sourcesWriter' handle: nil control: nil turns: turns) ].
+	actors reverseDo: [ :each |
+		rows add: (self actorRow: (each at: 2) role: 'kept' handle: (each at: 1) control: (each at: 3) turns: turns) ].
+	^ Dictionary new
+		at: 'kept' put: actors size;
+		at: 'limit' put: self class keptActorsLimit;
+		at: 'actors' put: rows asArray;
+		yourself
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> actorRow: anActorReference role: aRole handle: aHandleOrNil control: anActorControlOrNil turns: aDictionary [
+	"One row of lifecycle.actors (actorsDescription)."
+	| state reason |
+	state := anActorReference state.
+	reason := self closeRefusalFor: anActorControlOrNil role: aRole state: state.
+	^ Dictionary new
+		at: 'ref' put: aHandleOrNil;
+		at: 'name' put: (anActorReference name ifNotNil: [ :name | name asString ]);
+		at: 'role' put: aRole;
+		at: 'state' put: state asString;
+		at: 'turn' put: (aDictionary at: anActorReference identityHash ifAbsent: [ nil ]);
+		at: 'control' put: anActorControlOrNil notNil;
+		at: 'closable' put: reason isNil;
+		at: 'reason' put: reason;
+		yourself
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> closeRefusalFor: anActorControlOrNil role: aRole state: aState [
+	"Why lifecycle.closeActor would not close an actor of role aRole in the state aState through anActorControlOrNil, or nil when it would: only through the control, by its principal (section 15.7; ADR-017 E.2: the process that spawned the actor, or a turn of the actor itself) — which the session's process is for an actor its own evaluation spawned in it; in a durable session the evaluations run in the evaluator's turns, each a fresh process, so an actor one spawned may be closed only by that evaluation or by its own turns."
+	aRole = 'evaluator' ifTrue: [ ^ 'the session''s own evaluator: it closes with its session; Cancel… in the Processes view cancels its evaluation' ].
+	aRole = 'listener' ifTrue: [ ^ 'the server''s listener: Stop server… stops it' ].
+	aRole = 'sourcesWriter' ifTrue: [ ^ 'the server''s sources writer: it closes with the server' ].
+	aState == #accepting ifFalse: [ ^ 'already ', aState asString ].
+	anActorControlOrNil isNil ifTrue: [
+		^ self isDurable
+			ifTrue: [ 'this session holds only its reference — its evaluations run in turns of its evaluator, so an actor one spawned is that turn''s, its control''s principal —: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ]
+			ifFalse: [ 'this session holds only its reference, not its control: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ] ].
+	(self mayClose: anActorControlOrNil) ifFalse: [ ^ 'this session''s process is not the principal of its control: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ].
+	^ nil
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> mayClose: anActorControl [
+	"Whether the running process is the principal of anActorControl — ActorControl >> reference answers it its principal only, without any effect —, so that its close would be authorized (section 15.7)."
+	^ [ anActorControl reference. true ] on: OwnershipError do: [ :error | error return: false ]
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> activeTurns [
+	"referenceHash -> the pid of the actor's active turn, for every actor RuntimeDiagnostics actors lists with one (section 31.1: pids, never contents)."
+	| turns |
+	turns := Dictionary new.
+	RuntimeDiagnostics actors do: [ :row |
+		(row at: 3) isInteger ifTrue: [ turns at: (row at: 9) put: (row at: 3) ] ].
+	^ turns
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> closeActor: args id: id [
+	"lifecycle.closeActor { ref } (ADR-021 D.7; slice WS-E9.2): close the actor this session keeps under ref through its ActorControl — section 15.7's authorized termination request, ActorControl >> close: new sends fail, queued messages never start, the active turn's cancellation is requested — and answer { ref, state }: terminated for an idle actor, closing while its active turn settles. Refused before any effect: refused { reason, text } when closeRefusalFor:role:state: names a reason — the session's own three actors, an actor already closing or terminated, one whose control the session does not hold or whose principal it is not (reason OwnershipError) —, notFound for a ref the session does not keep, badRequest without an Integer ref."
+	| ref entry control state reason |
+	ref := args at: 'ref' ifAbsent: [ nil ].
+	ref isInteger ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'lifecycle.closeActor needs a ref: the Integer handle lifecycle.actors answered' ].
+	self takeSharedActors.
+	entry := actors detect: [ :each | (each at: 1) = ref ] ifNone: [ nil ].
+	entry isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no actor kept under ref ', ref printString, ': this session never kept it, or dropped it as the oldest of ', self class keptActorsLimit printString ].
+	control := entry at: 3.
+	state := (entry at: 2) state.
+	reason := self closeRefusalFor: control role: 'kept' state: state.
+	reason isNil ifFalse: [
+		^ self
+			replyClosedRefused: id
+			reason: (state == #accepting ifTrue: [ 'OwnershipError' ] ifFalse: [ 'ActorUnavailable' ])
+			text: reason ].
+	[ control close ] on: OwnershipError do: [ :error | ^ self replyClosedRefused: id reason: 'OwnershipError' text: (self failureText: error) ].
+	self reply: id result: (Dictionary new
+		at: 'ref' put: ref;
+		at: 'state' put: control state asString;
+		yourself)
+]
+
+{ #category : #'operations - actors' }
+ToolSession >> replyClosedRefused: id reason: aReason text: aText [
+	"lifecycle.closeActor's refusal: refused { reason, text }, nothing closed."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'refused';
+		at: 'reason' put: aReason;
+		at: 'text' put: aText;
+		yourself)
 ]
 
 { #category : #operations }
@@ -1585,7 +1794,7 @@ ToolSession >> processesDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeProcessRow: anArray [
-	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool. inTransaction }) as { pid, name, band, pool, state, waitKind, steps, inTransaction }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null, inTransaction whether the process runs a transaction — inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it (ADR-019 N, ADR-020 N.1) —, false for a record without the element."
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts }) as { pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null, inTransaction whether the process runs a transaction — inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it (ADR-019 N, ADR-020 N.1) —, false for a record without the element; since slice WS-E9.2 (ADR-022 L.5 as amended by D43) workers the workers active for the process — running it, its speculative attempts and the members of its structured operations, at any depth — and workerParts those three as { running, attempts, members }, 0 and null for a record without them."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'name' put: (anArray at: 2);
@@ -1595,7 +1804,23 @@ ToolSession >> describeProcessRow: anArray [
 		at: 'waitKind' put: ((anArray at: 5) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 5) asString ]);
 		at: 'steps' put: (anArray at: 6);
 		at: 'inTransaction' put: (anArray size >= 8 and: [ (anArray at: 8) == true ]);
+		at: 'workers' put: ((anArray size >= 9 and: [ (anArray at: 9) isInteger ]) ifTrue: [ anArray at: 9 ] ifFalse: [ 0 ]);
+		at: 'workerParts' put: ((anArray size >= 10 and: [ (anArray at: 10) isArray ])
+			ifTrue: [ self describeRecord: (anArray at: 10) named: self class workerPartNames ]
+			ifFalse: [ nil ]);
 		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> workersDiagnostics [
+	"diag.workers (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2; section 31): RuntimeDiagnostics workers as { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool, workers, busy, attempts, spinning, sleeping }] } — the executor (reference or parallel), its worker threads, those running a process or a speculative attempt now, those of them running an attempt, the idle ones polling for work and asleep, and the same counts per pool (default, and secondary under --secondary-pool N; the reference executor's one worker is the default pool's) —, read generically (describeRecord:named:, so an element a later runtime appends appears as field8). Counts only: never which worker runs what, nor a worker's identity."
+	| snapshot record pools |
+	snapshot := RuntimeDiagnostics workers.
+	record := self describeRecord: snapshot named: self class workersFieldNames.
+	pools := snapshot at: 7.
+	pools isArray ifTrue: [
+		record at: 'pools' put: (pools collect: [ :each | self describeRecord: each named: self class workerPoolFieldNames ]) asArray ].
+	^ record
 ]
 
 { #category : #'operations - diagnostics' }
@@ -1882,21 +2107,44 @@ ToolSession >> attemptsDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> attemptsDiagnosticsLimitedTo: limit [
-	"diag.attempts (ADR-019 N, ADR-020 N.2; section 31, section 4.16.7: provisional transactional state is shown only as diagnostics, never under lifecycle): { total, byState, retries, families, members, byMember, attempts } over one snapshot of RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to the snapshot's own bound: the records by state (running, parked, committing, retrying), the retries summed, the families and the members counted, the members by their state (running, complete, awaitingTurn, reexecuting, abandoning), and at most limit records in the order of their tree (treeOf:) — each { pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth } read generically (describeRecord:named:, so an element a later runtime appends appears as field18, ...), the family of a parent's record { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members } with the pids of its listed members, depth 0 for a record whose parent is not listed. Counts and pids, never contents, locations or versions."
-	| records members |
-	records := self treeOf: (RuntimeDiagnostics attempts collect: [ :row | self describeAttempt: row ]).
-	members := records reject: [ :each | (each at: 'member' ifAbsent: [ nil ]) isNil ].
+	"diag.attempts (ADR-019 N, ADR-020 N.2; section 31, section 4.16.7: provisional transactional state is shown only as diagnostics, never under lifecycle): { total, byState, retries, families, members, byMember, attempts } over one snapshot of RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to the snapshot's own bound: the records by state (running, parked, committing, retrying), the retries summed, the families and the members counted, the members by their state (running, complete, awaitingTurn, reexecuting, abandoning), and at most limit records in the order of their tree (treeOf:) — each { pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth } read generically (describeRecord:named:, so an element a later runtime appends past attemptFieldNames appears as field22, ...), the family of a parent's record { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members } with the pids of its listed members, depth 0 for a record whose parent is not listed. Since slice WS-L1.2 the snapshot also lists the live speculative attempts of restricted Level 0, whose records go on with kind, class, selector and slot (attemptFieldNames), counted apart (attemptsAnswerOver:limitedTo:). Counts and pids, never contents, locations or versions."
+	^ self
+		attemptsAnswerOver: (self treeOf: (RuntimeDiagnostics attempts collect: [ :row | self describeAttempt: row ]))
+		limitedTo: limit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> attemptsAnswerOver: records limitedTo: limit [
+	"diag.attempts' answer over records, RuntimeDiagnostics attempts' records described (describeAttempt:) in the order of their tree (treeOf:): total every record; byState, retries, families, members and byMember the transactions' records — their states (running, parked, committing, retrying), their retries summed, the families, the members and the members by state —; since slice WS-E9.2 level0 the speculative attempts of restricted Level 0 among them (ADR-022 N.1, N.3: kind level0) and level0ByState their states (issued, running, done, dropped), so that a transaction's state and a Level 0 attempt's are never tallied together; and attempts the first limit records of them all."
+	| level0 transactions members |
+	level0 := records select: [ :each | self isLevelZeroAttempt: each ].
+	transactions := records reject: [ :each | self isLevelZeroAttempt: each ].
+	members := transactions reject: [ :each | (each at: 'member' ifAbsent: [ nil ]) isNil ].
 	^ Dictionary new
 		at: 'total' put: records size;
-		at: 'byState' put: (self tally: records key: 'state');
-		at: 'retries' put: (records inject: 0 into: [ :sum :each | | count |
+		at: 'byState' put: (self tally: transactions key: 'state');
+		at: 'retries' put: (transactions inject: 0 into: [ :sum :each | | count |
 			count := each at: 'retries' ifAbsent: [ 0 ].
 			count isInteger ifTrue: [ sum + count ] ifFalse: [ sum ] ]);
-		at: 'families' put: (records count: [ :each | (each at: 'family' ifAbsent: [ nil ]) notNil ]);
+		at: 'families' put: (transactions count: [ :each | (each at: 'family' ifAbsent: [ nil ]) notNil ]);
 		at: 'members' put: members size;
 		at: 'byMember' put: (self tally: members key: 'member');
+		at: 'level0' put: level0 size;
+		at: 'level0ByState' put: (self tally: level0 key: 'state');
 		at: 'attempts' put: (self first: limit of: records);
 		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> isLevelZeroAttempt: aRecord [
+	"Whether aRecord, a record diag.attempts answers, is a speculative attempt of restricted Level 0 (ADR-022 N.1: its kind level0) rather than a transaction's, which has no kind."
+	^ (aRecord at: 'kind' ifAbsent: [ nil ]) = 'level0'
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> levelZeroDiagnostics [
+	"diag.levelZero (ADR-022 N.1, N.3; slice WS-E9.2; section 31, section 21.6): RuntimeDiagnostics levelZero under levelZeroFieldNames — { mode, candidates, attempts, accepted, dropped, droppedByGuard, droppedByException, droppedByEpoch, droppedByCancellation, droppedByPressure, helped, waited, rewinds, suppressed, liveAttempts }: the session's mode, restricted under manytalk --level0 and disabled otherwise, then the session's counts, every one 0 without the flag —, read generically (describeRecord:named:, so an element a later runtime appends appears as field16). Counts only, implementation observations outside the Level 0 refinement guarantee: the page shows them while the mode is restricted, and decides nothing with them. The read is a barrier of the reading process (ADR-022 E.1 row 12): this session's own live attempts are resolved first."
+	^ self describeRecord: RuntimeDiagnostics levelZero named: self class levelZeroFieldNames
 ]
 
 { #category : #'operations - diagnostics' }
@@ -2892,7 +3140,7 @@ ToolSession >> inspectObject: args id: id [
 
 { #category : #'operations - inspector' }
 ToolSession >> inspectFields: args id: id [
-	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames, Object >> instVarAt:), each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', cut from 0.1). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
+	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames, Object >> instVarAt:), each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', a page at a time since slice WS-E9.2). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
 	| object failure fields |
 	object := self inspectedFor: args id: id.
 	object isNil ifTrue: [ ^ self ].
@@ -2902,6 +3150,34 @@ ToolSession >> inspectFields: args id: id [
 	object class allInstanceVariableNames doWithIndex: [ :name :index |
 		fields add: (self describeField: name value: (object instVarAt: index)) ].
 	self reply: id result: fields asArray
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectElements: args id: id [
+	"inspect.elements { ref, from?, limit? } (ADR-021 D.3; section 28.1; slice WS-E9.2, the paging the owner cut from 0.1, D37 question 6): one page of the indexed elements of the object kept under ref, read under this session's task's authority through Object >> basicSize and basicAt: — { ref, size, from, limit, elements: [{ index, name, className, printString, readable, ref? }] }, size the object's indexed size (0 for an object without indexed slots, and for a protocol object, whose slots are its protocol's: section 28.2), the elements from from (1 by default) to at most from + limit - 1 (limit 1 to elementsPageMaximum, elementsPageDefault by default), each as describeField:value: answers a field — an element with state gains a handle of its own, an element this session may not read is readable false —, none past the end. notReadable when the task may not read the object; badRequest for a from that is not a positive Integer or a limit out of range; notFound and badRequest for the ref."
+	| object failure from limit size elements |
+	object := self inspectedFor: args id: id.
+	object isNil ifTrue: [ ^ self ].
+	failure := self readFailureOf: object.
+	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	from := args at: 'from' ifAbsent: [ 1 ].
+	(from isInteger and: [ from >= 1 ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'from must be a positive Integer, the first element''s index' ].
+	limit := args at: 'limit' ifAbsent: [ self class elementsPageDefault ].
+	(limit isInteger and: [ limit between: 1 and: self class elementsPageMaximum ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class elementsPageMaximum printString ].
+	size := (self isProtocolObject: object) ifTrue: [ 0 ] ifFalse: [ object basicSize ].
+	elements := OrderedCollection new.
+	from to: (from + limit - 1 min: size) do: [ :index |
+		elements add: ((self describeField: index printString value: (object basicAt: index))
+			at: 'index' put: index;
+			yourself) ].
+	self reply: id result: (Dictionary new
+		at: 'ref' put: (args at: 'ref');
+		at: 'size' put: size;
+		at: 'from' put: from;
+		at: 'limit' put: limit;
+		at: 'elements' put: elements asArray;
+		yourself)
 ]
 
 { #category : #'operations - inspector' }

@@ -1960,6 +1960,15 @@ thrash rows within 1.01×, and the idle `Plain` loop costs 2.08 % under the flag
 G.5 (ii)'s 2 % at risk, a layout reading with its lever named for WS-P2.2's table (ADR-022
 "Implementation notes of slice L1.2").
 
+Slice WS-L1.3 (2026-10-30), L1.2's follow-up, measured two levers for that idle row against main
+4af8938 in two quiet windows. The first took the hold's arms out of Level 0's hot loop; the second
+made a send fail fast on a full attempt table, WS-P2.2's finding. Both were reverted by their keep
+rules, so the slice changes no code. On a quiet machine L1.2's code costs 0.00 % on the idle
+`Plain` loop (0.26 % in the second window), so the 2.08 % of L1.2's hold was that session's
+layout and noise. The fail-fast cut the full-table path by a third (55–60 against 80–90 ns a send)
+but moved the `Plain` loop's times about 0.5 %, a layout difference between the binaries (ADR-022
+"Implementation notes of slice L1.3").
+
 Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
 every object it keeps in a census over the issued range, and inside its round the authority tables
 free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
@@ -1968,6 +1977,31 @@ retained alias's tag stays retired and the alias keeps failing. The tag budget b
 at once, and 0.1.0's horizon becomes the longest interval between two collections an allocating
 workload may run; A11.5's batches keep their retirement scan (ADR-022 "Implementation notes of slice
 A12.3").
+
+Slice WS-E9.2 (2026-10-30) ships the web tools' cuts to 0.1.x and the Workers column (D43): each
+worker publishes the process it runs, a relaxed word read by the diagnostics only, so that the
+Processes view counts for each process the workers running it, its speculative attempts and its
+structured operations' members — an evaluation's `parallelCollect:` over fourteen members on
+fifteen workers reads 14, "15 of 15 busy" above the table —, and lists a process another worker
+runs with its name and steps; `diag.workers` (counts only); `lifecycle.actors` with
+`lifecycle.closeActor` (the session's evaluator, the listener and the actors its evaluations
+answered, one row each with its current turn's pid); `inspect.elements`' pages; `diag.levelZero`
+and restricted Level 0's attempts under *Provisional attempts* with the badge *Level 0* (N.3); the
+browser checks `--cancel`, `--workers` and `--attempts`' Level 0 steps (`attempts.level0` under
+`serve --level0`; ADR-022 "Implementation notes of slice E9.2").
+
+Slice WS-D8.2 (2026-10-30) built the stage-7 gate's half of conformance: F.3's seeded pure
+workloads — `Level0Workload`'s run through a driver whose every method runs inline, sending eight
+families of kernels as candidate sends (numeric kernels two- to eight-way, sequence pipelines with
+admissible and inadmissible block manifests, strings, hashed structures, signals, guarded sends
+before a long prefix, the thrash workload, the corpus's own methods) — with four more of
+`Level0WorkloadTest`'s differential tests, so that with WS-L1.2's `withoutLevelZeroDo:` every
+one of the package's 47 tests runs under the flag;
+`tools/level0_diff.py`, the differential check across sessions (outcomes, the workload tests, the
+pass traces of 65 scripted tests whose scripts fix every arrival, flag on against off, and the
+workloads' digests under `manytalk run`); `scripts/stage7-gate.sh` (K.4) and the release gate's
+step 1b, step 3's legs with the flag, E9.0's four browser legs and step 8's 0.2.0 (D47); and the
+runner's pass trace of a passing scripted test (ADR-022 "Implementation notes of slice D8.2").
 
 ### After the first outcome
 

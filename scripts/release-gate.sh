@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# The release gate of ManyTalk 0.1 (ADR-021 J.1; docs/conformance.md "The release gate") as one
-# command — M7's exit —, derived from scripts/stage6-gate.sh:
+# The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/conformance.md "The release gate") as one
+# command — M7's exit for ManyTalk 0.1, extended by slice WS-D8.2 for M8's release, 0.2.0 (D47) —,
+# derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #
-#   --seeds N       the stage-6 gate's seeds, 1..N (default 1000, the gate and M7's exit; a
-#                   rehearsal runs fewer, and then the stage-6 gate writes no matrix)
-#   --out DIR       where the fresh image, the stage-6 gate's directory, the results files, the
+#   --seeds N       the stage gates' seeds, 1..N (default 1000, the gate and a milestone's exit; a
+#                   rehearsal runs fewer, and then the stage gates write no matrix)
+#   --out DIR       where the fresh image, the stage gates' directories, the results files, the
 #                   browser checks' screenshots and summaries, the archive and one log per step go
 #                   (default build/release-gate)
-#   --dry-run       list the ten steps with their commands and limits; run nothing
+#   --dry-run       list the eleven steps with their commands and limits; run nothing
 #   --no-build      use the binaries in target/release and target/fi/release as they are
 #   --no-browser    skip step 4, the browser checks, and report it "skipped"
 #   --with-benches  step 5 reruns the regression rows of the baseline on a quiet machine, under
@@ -24,18 +25,26 @@
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
 #      seeds, the gate's count, and runs with --dry-run below that;
+#   1b. restricted Level 0 (ADR-022 K.4; slice WS-D8.2): scripts/stage7-gate.sh --seeds N --out
+#      DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6 — the suite and the stage-6
+#      soak's selection under --level0 on both executors, the two stage-7 rows, the differential
+#      check tools/level0_diff.py against step 1's runs without the flag, the exit tests and the
+#      model check of the slot protocol —, a dry run below 1000 seeds as step 1 is; should
+#      ADR-022 G.5's rule remove the flag, the step goes with it (A.4);
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
 #      the whole corpus recompiled in the image, 0 differences;
-#   3. the statement (A.2): manytalk test --filter Conformance-Statement under the reference and
-#      the parallel executor, and python3 tools/spec_matrix.py --check (the statement's rows);
+#   3. the statement (A.2; ADR-022 A.3, K.4): manytalk test --filter Conformance-Statement under
+#      the reference and the parallel executor, each without the flag and with --level0, and
+#      python3 tools/spec_matrix.py --check (the statement's rows);
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
-#      --inspect (no --cancel: D37, question 6) — each against a throw-away manytalk serve
-#      --port 0 of its own (the release binary over DIR's image), with MT_DEVTOOLS_PORT passed
-#      through, the URL read from the serving line and never printed, every log line's token=…
-#      redacted, the verdict of each leg read from its summary, a leg browser_check.py does not
-#      offer yet "not built yet" and failed, each server stopped after its leg; --no-browser skips
-#      the step;
+#      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
+#      --takeover, and WS-E9.2's --cancel (D37, question 6) and --workers (D43) — each against a
+#      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
+#      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
+#      every log line's token=… redacted, the verdict of each leg read from its summary, a leg
+#      browser_check.py does not offer yet "not built yet" and failed, each server stopped after
+#      its leg; --no-browser skips the step;
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
@@ -48,17 +57,21 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: manytalk --version prints the workspace version of Cargo.toml with the three
-#      format versions, and CHANGELOG.md has its "## [<version>]" heading — failing until round 3
-#      cuts the section (G.6), as J.1 intends;
+#   8. the version: the release's version, 0.2.0 — M8's release whether or not ADR-022 G.5 keeps
+#      the flag (the owner's decision D47) —, is the workspace version of Cargo.toml, manytalk
+#      --version prints it with the three format versions, and CHANGELOG.md has its
+#      "## [0.2.0]" heading — failing until round 3 sets the version and cuts the section
+#      (ADR-021 G.6; ADR-022 L.6), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
 #      ./manytalk verify corpus kernel.mtimage) —; the summary names its size and digest.
 # Slice D7.1 laid down the frame; slice D7.2 built steps 4 to 6 and the real commands of steps 2
-# and 9. Every step runs whatever an earlier one answered; the exit status is 1 when any step
-# failed (a skipped step does not count). Every step's log has its token=… redacted after the step.
-# The gate passed on the release candidate at 1000 seeds is M7's exit (J.1).
+# and 9; slice WS-D8.2 added step 1b, step 3's legs with the flag, E9.0's four browser legs and
+# step 8's release version. Every step runs whatever an earlier one answered; the exit status is 1
+# when any step failed (a skipped step does not count). Every step's log has its token=… redacted
+# after the step. The gate passed on the release candidate at 1000 seeds is a milestone's exit
+# (ADR-021 J.1; ADR-022 L.6).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -84,17 +97,18 @@ if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
     echo "release-gate: --seeds needs a positive count, not $seeds" >&2
     exit 2
 fi
-# The stage-6 gate's count (its default): below it the gate is a rehearsal that writes no matrix.
+# The stage gates' count (their default): below it a gate is a rehearsal that writes no matrix.
 gate_seeds=1000
-stage6_dry_run=
+gate_dry_run=
 if (( seeds < gate_seeds )); then
-    stage6_dry_run=--dry-run
+    gate_dry_run=--dry-run
 fi
 if [[ -z $dry_run ]]; then
     mkdir -p "$out"
-    rm -f "$out"/statement.json "$out"/statement-parallel.json
+    rm -f "$out"/statement.json "$out"/statement-parallel.json "$out"/statement-level0.json \
+        "$out"/statement-parallel-level0.json
 fi
-# The stage-6 gate changes into the repository root itself, so it needs an absolute directory.
+# The stage gates change into the repository root themselves, so they need absolute directories.
 case $out in
     /*) out_abs=$out ;;
     *) out_abs=$PWD/$out ;;
@@ -102,22 +116,29 @@ esac
 image=$out_abs/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
-version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
+# The release this gate admits: M8's, 0.2.0, whether or not ADR-022 G.5 keeps the flag (M.1 as the
+# owner's decision D47 amends it); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.2.0
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
-# leg (ADR-021 D.9; the --cancel leg was cut by D37, question 6; a flag browser_check.py does not
-# offer is reported "not built yet" with a failure, as --inspect was until WS-E8.3 merged).
+# leg (ADR-021 D.9; the --cancel leg, cut by D37, question 6, for 0.1, since slice WS-E9.2; a
+# flag browser_check.py does not offer is reported "not built yet" with a failure, as --inspect was
+# until WS-E8.3 merged), and the durable sessions' four legs of slice WS-E9.0 (the owner's decision
+# D42): a reload, a busy workspace, an evaluation cancelled from the Processes view, a takeover.
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
+    --reload --busy --cancel-evaluation --takeover
+    --cancel --workers
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 # The lines of a step's log the summary repeats, the ones that say why: the test counts and the
-# runner's report of leftover turns (ADR-022 J row 8), the stage-6 gate's ingestion gates, the
-# fixpoint's differences, the matrix and the documents, the version line and the CHANGELOG heading,
-# the browser legs' verdicts, the baseline's commit, machine (D39: on another machine a rerun is
-# data), categories and checks, the quickstart's lines, the archive's name, size and digest.
-summary_re='^[0-9]+ tests: |^leftover turns: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
+# runner's report of leftover turns (ADR-022 J row 8), the stage gates' verdicts and ingestion
+# gates, the differential check's verdict (step 1b), the fixpoint's differences, the matrix and the
+# documents, the version lines and the CHANGELOG heading, the browser legs' verdicts, the
+# baseline's commit, machine (D39: on another machine a rerun is data), categories and checks, the
+# quickstart's lines, the archive's name, size and digest.
+summary_re='^[0-9]+ tests: |^leftover turns: |stage-[67] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
 
 summary=()
 failed=0
@@ -150,7 +171,7 @@ exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 # record NUMBER NAME VERDICT SECONDS RSS: one summary line, printed and kept.
 record() {
     local line
-    line=$(printf '%-2s %-20s %-36s %6d s  %s' "$1" "$2" "$3" "$4" "$5")
+    line=$(printf '%-2s %-26s %-36s %6d s  %s' "$1" "$2" "$3" "$4" "$5")
     summary+=("$line")
     printf '    %s\n' "$line"
 }
@@ -172,7 +193,7 @@ run_step() {
         shown="bash -c <$4> ${*:5}"
     fi
     if [[ -n $dry_run ]]; then
-        printf 'step %s  %-20s limit %6d s  %s\n' "$number" "$name" "$limit" "$shown"
+        printf 'step %-2s  %-26s limit %6d s  %s\n' "$number" "$name" "$limit" "$shown"
         return 0
     fi
     local log=$out/$number-$name.log
@@ -209,7 +230,7 @@ skip_step() {
     local number=$1 name=$2 reason=$3
     listed=$((listed + 1))
     if [[ -n $dry_run ]]; then
-        printf 'step %s  %-20s skipped: %s\n' "$number" "$name" "$reason"
+        printf 'step %-2s  %-26s skipped: %s\n' "$number" "$name" "$reason"
         return 0
     fi
     printf '==> step %s %s: skipped (%s)\n' "$number" "$name" "$reason"
@@ -217,10 +238,17 @@ skip_step() {
     return 0
 }
 
-# Step 8's check, run under the limit as a shell of its own: the version line and the CHANGELOG
-# heading of the workspace version.
+# Step 8's check, run under the limit as a shell of its own: the release's version (expected) as
+# the workspace version of Cargo.toml, the version line and the CHANGELOG heading.
 version_sh='
 release=$1; expected=$2
+workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
+if [[ $workspace == "$expected" ]]; then
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-022 M.1, D47)"
+else
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (round 3 sets it, ADR-022 L.6)" >&2
+    exit 1
+fi
 line=$("$release" --version) || exit 1
 echo "$line"
 if [[ $line =~ ^manytalk\ ([0-9][0-9.]*)\ \(image\ format\ [0-9]+,\ bytecode\ [0-9]+,\ runtime\ layout\ [0-9]+\)$ ]] \
@@ -247,16 +275,26 @@ run_step 0 image 600 "$release" build corpus -o "$image"
 
 # 1. The conformance gate: the stage-6 gate as it is, with the binaries built above.
 run_step 1 stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
-    --no-build $stage6_dry_run
+    --no-build $gate_dry_run
+
+# 1b. Restricted Level 0 (ADR-022 K.4): the stage-7 gate without its own stage-6 gate, which step 1
+#     ran, its results files read from step 1's directory.
+run_step 1b stage7-gate $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
+    --no-build --skip-stage6 --stage6-out "$out_abs/stage6" $gate_dry_run
 
 # 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
 run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
 
-# 3. The statement under both executors, and the matrix with the statement's check.
+# 3. The statement under both executors, each without the flag and with it (ADR-022 A.3, K.4), and
+#    the matrix with the statement's check.
 run_step 3 statement-reference 600 "$release" test --image "$image" --filter Conformance-Statement \
     --coverage -o "$out_abs/statement.json"
 run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --filter Conformance-Statement \
     --coverage -o "$out_abs/statement-parallel.json"
+run_step 3 statement-reference-level0 600 "$release" test --image "$image" --level0 --filter Conformance-Statement \
+    --coverage -o "$out_abs/statement-level0.json"
+run_step 3 statement-parallel-level0 600 "$release" test --image "$image" --parallel --level0 \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-level0.json"
 run_step 3 statement-matrix 600 python3 tools/spec_matrix.py --check
 
 # 4. The browser checks, each leg against a throw-away server of its own (skipped with
@@ -288,8 +326,8 @@ run_step 6 quickstart 1800 scripts/quickstart-check.sh
 # 7. Every gate of a slice.
 run_step 7 check 3600 scripts/check.sh
 
-# 8. The version line and the CHANGELOG heading.
-run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$version"
+# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D47).
+run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 9. The archive of step 0's binary and its smoke test (WS-H1.1: the smoke test is the script's).
 run_step 9 package 1800 scripts/package.sh --out "$out_abs/package" --no-build

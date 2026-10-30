@@ -14,6 +14,9 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --busy 'http://127.0.0.1:8788/?token=...' build/busy.png
     python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token=...' build/cancel-evaluation.png
     python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=...' build/takeover.png
+    python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=...' build/cancel.png
+    manytalk serve --parallel --port 8789     # the Workers column's leg wants the parallel executor
+    python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=...' build/workers.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -154,7 +157,26 @@ of it; then a screenshot (<name>-family.png), the release from the observer's wo
 owner's doit answering 'committed 60' and the family gone. The synthetic family rendering
 (`attempts.families_rendering`: a family with a head and a candidate member, both complete and
 provisional, a nested family under a member, a re-executing member and one whose parent is not
-listed) checks the page's marks with stubbed answers.
+listed) checks the page's marks with stubbed answers. (5) Restricted Level 0 (ADR-022 N.1, N.3;
+slice WS-E9.2): `attempts.level0_rendering` renders, from stubbed diag.attempts and diag.levelZero
+answers, a session under `serve --level0` — a transaction and two speculative attempts, the
+session's counts — and finds the badge *Level 0* beside *diagnostics* in the heading, the line of
+the session's counts (LEVEL0_LINE), the count line with the transaction and the two Level 0
+attempts apart, each attempt's row marked *Level 0* in the Kind column with its method
+(`Class>>selector`) and slot, no field shown as unknown; then the same session without the flag:
+no badge, no line, the transaction alone (assess_level0_rendering). (6) The live Level 0 leg
+(`attempts.level0`; ADR-022 N.3, F.4): against a server under `serve --level0` (which
+`tools/browser_legs.py` starts for `--attempts`, `SERVER_OPTIONS`) the owner starts a doit whose
+future, named `level0 <suffix>`, sends `Level0Fixture sumTo: 1000`, its attempt held at its
+completion (`#level0Completed`, a ScheduleScript bound to the owner's name) until
+`#level0Released<suffix>` has been arrived at; the observer refreshes until the attempt is listed
+`issued` with its owner waiting on `level0`, and finds its record (the owner's pid and name, the
+method's class and selector, a slot, the counts 0), its row marked *Level 0* in the Kind column,
+the badge *Level 0* beside *diagnostics*, the session's counts (an attempt issued, one live) and
+the totals line counting it, while lifecycle.self and lifecycle.regions answer nothing of it
+(assess_level0_held); then a screenshot (<name>-level0.png), the release from the observer's
+workspace, the owner's doit answering 'answered 500500' and the record gone. Against a server
+without the flag the leg is skipped with its reason and `attempts.complete` is false.
 
 Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
 WS-E8.2): two tabs, every step through real clicks on the page's buttons and list items. (1) New
@@ -241,7 +263,11 @@ the holder and Release: the view says released, and inspect.object on its handle
 (6) Rendering: synthetic answers through the component's own inspect(), the page's client stubbed
 for the inspector's operations (SYNTHETIC_INSPECT: a retired value with a nominal domain, a field
 the page does not know by name in the object and in the owner, a field not readable, Observe ID),
-then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. `inspect.ok`
+then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. Since slice WS-E9.2
+the sixth step pages the indexed elements (inspect.elements): `(1 to: 150) asArray` — the first page
+1–64, Next 65–128, Next 129–150 (Next off at the end), Previous 65–128, each through a real click —
+and `{ OrderedCollection new. 7 }`, whose first element opens through its Inspect
+(assess_elements_pages, `inspect.elements`); the sections' badges are INSPECTOR_BADGES. `inspect.ok`
 summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
 
 Durable sessions (the owner's decision D42, slice WS-E9.0): a tab's session has an id the page keeps
@@ -275,6 +301,23 @@ notice that its session continues in another tab and stays so, not reconnecting 
 (<name>.png), while the new tab answers; Take it back in the first tab attaches it again and the
 new tab is taken over (<name>-back.png); New session in the new tab gives it a session of its own,
 the first keeping its (`takeover.ok`).
+
+The 0.1.x cuts and the Workers column (ADR-022 J row 9, the owner's decision D43; slice WS-E9.2).
+Cancel (--cancel; the leg D37 cut from 0.1): two tabs; the first starts an evaluation that would hold
+CANCELLED_HOLD_MS, and the second tab's Processes view lists the first's front process `session <n>`
+with its Cancel… (server.cancelConnection), clicked, the confirmation accepted and read: the first
+tab's session ends with its evaluation — its workspace says so —, the tab reconnects to a new session
+(another number, not resumed), which answers `3 + 4`, and the second tab's session goes on and lists
+`session <n>` no more (`cancel.ok`). Workers (--workers), against a server under the parallel
+executor (`manytalk serve --parallel`; tools/browser_legs.py starts this leg's server so): the first
+tab evaluates a parallelCollect: over one member fewer than the server's workers, each member named
+`workers check <i>` and busy for WORKERS_BUSY_MS without a wait; the second tab's Processes view is
+read until one reading holds every check of assess_workers — the line "Workers: B of T busy" over the
+parallel executor, the Workers column after Steps, the evaluation's row (the first tab's evaluator's
+turn, waiting on its operation) counting as many workers as members run and its parts the members
+alone, each running member listed with its name and steps and one worker of its own, busy above the
+evaluation's count —; the screenshot; the evaluation answers (`workers.ok`; `workers.complete` false
+with a note against a server under the reference executor).
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -1430,6 +1473,8 @@ def processes_view(cdp, refresh=False):
                                              chainTexts: [...p.querySelectorAll('.mt-chain')].map((c) => c.textContent),
                                              accessEdgeTexts: [...p.querySelectorAll('.mt-chain-edge[data-wait-kind="access"]')].map((e) => e.textContent),
                                              highlightedChains: p.querySelectorAll('.mt-chain[data-cycle="true"]').length,
+                                             levelZero: p.levelZero,
+                                             level0Rows: [...p.querySelectorAll('.mt-attempts-table tr.mt-level0-row')].map((tr) => ({ name: tr.dataset.name, pid: Number(tr.dataset.pid), state: tr.dataset.state, kindText: (tr.querySelector('.mt-table-kind') || {}).textContent ?? null, badges: [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent) })),
                                              markedProcesses: p.querySelectorAll('.mt-table-rows tr[data-transaction="true"]').length }); })()
     """ % ("true" if refresh else "false"), await_promise=True))
 
@@ -1567,6 +1612,287 @@ def synthetic_attempts_rendering(cdp):
                    and "process 9104 'synthetic holder' waits on a future produced by process 9102 'synthetic retrying'"
                        in shown["edges"])
     return shown
+
+# The Level 0 legs (ADR-022 N.1, N.3; slice WS-E9.2) -------------------------------------------
+
+# A diag.attempts answer with a transaction and two speculative attempts of restricted Level 0, as
+# ToolSession answers it since slices WS-L1.2 (the records) and WS-E9.2 (their names, counted
+# apart), and a diag.levelZero record of a session under --level0.
+SYNTHETIC_LEVEL0_ATTEMPTS = {
+    "total": 3, "byState": {"parked": 1}, "retries": 0, "families": 0, "members": 0, "byMember": {},
+    "level0": 2, "level0ByState": {"issued": 1, "running": 1},
+    "attempts": [
+        {"pid": 9301, "name": "synthetic transaction", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+         "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None, "depth": 0},
+        {"pid": 9302, "name": "synthetic issuer", "retries": 0, "state": "issued", "waitKind": None,
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None,
+         "kind": "level0", "class": "Level0Fixture", "selector": "sumTo:", "slot": 0, "depth": 0},
+        {"pid": 9302, "name": "synthetic issuer", "retries": 0, "state": "running", "waitKind": None,
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "family": None,
+         "kind": "level0", "class": "Level0Fixture class", "selector": "fixture", "slot": 1, "depth": 0}],
+}
+SYNTHETIC_LEVEL0 = {
+    "mode": "restricted", "candidates": 12, "attempts": 10, "accepted": 7, "dropped": 1, "droppedByGuard": 1,
+    "droppedByException": 0, "droppedByEpoch": 0, "droppedByCancellation": 0, "droppedByPressure": 0,
+    "helped": 3, "waited": 2, "rewinds": 1, "suppressed": 2, "liveAttempts": 2,
+}
+# The same session without the flag: the transaction alone, the mode disabled, every count 0.
+SYNTHETIC_LEVEL0_OFF = {key: (0 if key != "mode" else "disabled") for key in SYNTHETIC_LEVEL0}
+SYNTHETIC_TRANSACTION_ONLY = {
+    "total": 1, "byState": {"parked": 1}, "retries": 0, "families": 0, "members": 0, "byMember": {},
+    "level0": 0, "level0ByState": {}, "attempts": SYNTHETIC_LEVEL0_ATTEMPTS["attempts"][:1],
+}
+# The Level 0 line the page says for SYNTHETIC_LEVEL0 (mt-processes.js's describeLevelZero).
+LEVEL0_LINE = ("Restricted Level 0 (serve --level0): 12 candidate sends, 10 attempts issued, 7 accepted, 1 dropped "
+               "(1 by a guard), 3 observations helped, 2 observations waited, 1 rewind, 2 suppressed by the "
+               "predictor, 2 live — the session's counts, implementation observations outside the refinement "
+               "guarantee (§21.6).")
+
+# What one stubbed refresh of the processes view shows of Level 0 (the --attempts leg's Level 0
+# steps): the heading's badges, the Level 0 line, the count line, the attempts' rows with their
+# kind, method, slot and badges, the table's heads, the view's levelZero and attemptTotals.
+LEVEL0_VIEW_JS = """
+  (() => {
+    const view = document.querySelector('mt-processes');
+    const section = view.querySelector('.mt-attempts');
+    const line = view.querySelector('.mt-level0-line');
+    const table = view.querySelector('.mt-attempts-table');
+    return {
+      badges: [...section.querySelectorAll('.mt-processes-heading .mt-kind')].map((b) => ({ text: b.textContent, kind: b.dataset.kind, hidden: b.hidden })),
+      line: line ? { text: line.textContent, hidden: line.hidden } : null,
+      note: view.querySelector('.mt-attempts-count').textContent,
+      rows: table ? [...table.querySelectorAll('tbody tr')].map((tr) => ({ pid: Number(tr.dataset.pid), name: tr.dataset.name, state: tr.dataset.state, kind: tr.dataset.kind, selector: tr.dataset.selector ?? null, methodClass: tr.dataset.methodClass ?? null, slot: tr.dataset.slot ?? null, kindText: (tr.querySelector('.mt-table-kind') || {}).textContent ?? null, badges: [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent), title: tr.title })) : [],
+      heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+      extraHeads: table ? [...table.querySelectorAll('th.mt-table-extra')].map((th) => th.textContent) : [],
+      empty: (view.querySelector('.mt-attempts-host .mt-attempts-empty') || {}).textContent ?? null,
+      levelZero: view.levelZero,
+      totals: view.attemptTotals };
+  })()
+"""
+
+
+def synthetic_level0_rendering(cdp):
+    """Renders SYNTHETIC_LEVEL0_ATTEMPTS and SYNTHETIC_LEVEL0 through the processes tool's own
+    refresh (the page's client stubbed for diag.attempts and diag.levelZero alone), then the same
+    session without the flag (SYNTHETIC_TRANSACTION_ONLY, SYNTHETIC_LEVEL0_OFF), and refreshes for
+    real afterwards; assess_level0_rendering judges the two renderings (`attempts.level0_rendering`,
+    ADR-022 N.3)."""
+    script = """
+      (async () => {
+        const { client } = await import('/web/app.js');
+        const view = document.querySelector('mt-processes');
+        const shown = (synthetic) => {
+          const real = Object.getPrototypeOf(client).request;
+          client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
+          return view.refresh().then(() => %s);
+        };
+        try {
+          const restricted = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
+          const disabled = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
+          return JSON.stringify({ restricted, disabled });
+        } finally {
+          delete client.request;
+          await view.refresh();
+        }
+      })()
+    """ % (LEVEL0_VIEW_JS.strip(), json.dumps(SYNTHETIC_LEVEL0_ATTEMPTS), json.dumps(SYNTHETIC_LEVEL0),
+           json.dumps(SYNTHETIC_TRANSACTION_ONLY), json.dumps(SYNTHETIC_LEVEL0_OFF))
+    shown = json.loads(cdp.evaluate(script, await_promise=True))
+    shown["ok"], shown["checks"] = assess_level0_rendering(shown)
+    return shown
+
+
+def assess_level0_rendering(shown):
+    """Whether the two stubbed renderings of synthetic_level0_rendering show Level 0 as ADR-022
+    N.3 has it, and each check by name: under the flag the badge *Level 0* beside *diagnostics*
+    in the heading, the session's counts line, the count line with the transactions and the Level
+    0 attempts apart, each attempt's row marked Level 0 in the Kind column with its method and
+    slot — no field shown as unknown —, the transaction's row a transaction; without it no badge,
+    no line and no Level 0 in the count line."""
+    restricted, disabled = shown.get("restricted") or {}, shown.get("disabled") or {}
+    badges = restricted.get("badges") or []
+    rows = restricted.get("rows") or []
+    level0_rows = [row for row in rows if row.get("kind") == "level0"]
+    transaction_rows = [row for row in rows if row.get("kind") == "transaction"]
+    level_zero = restricted.get("levelZero") or {}
+    totals = restricted.get("totals") or {}
+    line = restricted.get("line") or {}
+    off_badges = disabled.get("badges") or []
+    off_line = disabled.get("line") or {}
+    checks = {
+        "badge": ([(b.get("text"), b.get("kind"), b.get("hidden")) for b in badges]
+                  == [("diagnostics", "diagnostics", False), ("Level 0", "level0", False)]),
+        "line": line.get("hidden") is False and line.get("text") == LEVEL0_LINE,
+        "note": ("1 live transaction: 1 parked" in (restricted.get("note") or "")
+                 and "2 live Level 0 attempts: 1 issued, 1 running" in (restricted.get("note") or "")),
+        "rows": ([row.get("kind") for row in rows] == ["transaction", "level0", "level0"]
+                 and [row.get("kindText") for row in level0_rows]
+                 == ["Level 0 Level0Fixture>>sumTo:, slot 0", "Level 0 Level0Fixture class>>fixture, slot 1"]
+                 and all(row.get("badges") == ["Level 0"] for row in level0_rows)
+                 and [(row.get("methodClass"), row.get("selector"), row.get("slot")) for row in level0_rows]
+                 == [("Level0Fixture", "sumTo:", "0"), ("Level0Fixture class", "fixture", "1")]
+                 and all("speculative attempt of restricted Level 0" in (row.get("title") or "") for row in level0_rows)),
+        "transaction": (len(transaction_rows) == 1 and transaction_rows[0].get("kindText") == "transaction"
+                        and "Level 0" not in (transaction_rows[0].get("badges") or [])),
+        "columns": "Kind" in (restricted.get("heads") or []) and restricted.get("extraHeads") == [],
+        "view": (level_zero.get("mode") == "restricted" and level_zero.get("badge") is True
+                 and level_zero.get("text") == LEVEL0_LINE
+                 and totals.get("level0") == 2 and totals.get("level0ByState") == {"issued": 1, "running": 1}
+                 and totals.get("total") == 3),
+        "off": ([(b.get("text"), b.get("hidden")) for b in off_badges] == [("diagnostics", False), ("Level 0", True)]
+                and off_line.get("hidden") is True and off_line.get("text") == ""
+                and "Level 0" not in (disabled.get("note") or "")
+                and "1 live transaction: 1 parked" in (disabled.get("note") or "")
+                and [row.get("kind") for row in disabled.get("rows") or []] == ["transaction"]
+                and (disabled.get("levelZero") or {}).get("badge") is False),
+    }
+    return all(checks.values()), checks
+
+
+# How long the observer waits for the Level 0 leg's held attempt to be listed (ADR-022 N.3).
+LEVEL0_WAIT_S = 20.0
+
+
+def level0_held_doit(suffix):
+    """A speculative attempt of restricted Level 0 held at its completion (ADR-022 N.3's browser
+    leg, F.4's helper checkpoint), as Level0DiagnosticsTest holds one: a ScheduleScript binds the
+    first arrival at `#level0Completed` to the process named `level0 <suffix>` — a shell runs in
+    its owner's name (C.2) — and orders `#level0Released<suffix>` before it. The future named so
+    allocates first (a process issues attempts once its home region exists, C.1 item 3) and then
+    sends `Level0Fixture sumTo: 1000`, a candidate on a fresh server (the predictor suppresses a
+    send it saw overlap nothing four times, H.2): the attempt completes and is held there, the
+    owner waiting on it (`level0`), until some process arrives at `#level0Released<suffix>` (the
+    observer's workspace); then it is accepted and the future answers 500500. The doit waits for
+    the future on the monotonic clock and, after a minute, uninstalls the script, which releases
+    the hold."""
+    return ("| script task until waited | "
+            f"script := ScheduleScript named: #heldLevel0{suffix}. "
+            f"script checkpoint: #level0Completed for: 'level0 {suffix}' occurrence: 1. "
+            f"script checkpoint: #level0Released{suffix}. "
+            f"script order: #level0Released{suffix} before: #level0Completed. "
+            "script install. "
+            f"task := [ Array new: 1. Processor activeProcess name: 'level0 {suffix}'. "
+            "Level0Fixture sumTo: 1000 ] future. "
+            "until := SystemClock monotonicMillis + 60000. "
+            "waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] "
+            "whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] "
+            "ensure: [ script uninstall ]. "
+            "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'answered ', task value printString")
+
+
+def level0_record(view, name):
+    """The record of kind level0 the processes view lists under the owner's name, or None."""
+    return next((row for row in view.get("attempts") or []
+                 if row.get("name") == name and row.get("kind") == "level0"), None)
+
+
+def level0_held_seen(view, name):
+    """Whether the processes view shows the Level 0 leg's attempt held: its record listed issued (a
+    held attempt is), its owner's row waiting on level0."""
+    record = level0_record(view, name) or {}
+    row = named(view.get("processes") or [], name) or {}
+    return record.get("state") == "issued" and row.get("waitKind") == "level0"
+
+
+def assess_level0_held(view, name):
+    """Whether one processes view shows the Level 0 leg's held attempt as ADR-022 N.1 and N.3 have
+    it, and each check by name: its record — the owner's pid and name, the state issued, the
+    method Level0Fixture's sumTo: and a slot, no retry, the counts 0, no member part or family —;
+    the owner's row waiting on level0 under the record's pid, not in a transaction; its row in the
+    table marked Level 0 in the Kind column with its method; the badge Level 0 beside diagnostics;
+    the session's counts under the mode restricted, an attempt issued and one live; the totals
+    counting it among the Level 0 attempts."""
+    record = level0_record(view, name) or {}
+    row = named(view.get("processes") or [], name) or {}
+    level_zero = view.get("levelZero") or {}
+    totals = view.get("attemptTotals") or {}
+    table_row = named(view.get("level0Rows") or [], name) or {}
+    kind_text = table_row.get("kindText") or ""
+    checks = {
+        "record": (record.get("state") == "issued" and record.get("selector") == "sumTo:"
+                   and record.get("class") in ("Level0Fixture class", "Level0Fixture")
+                   and isinstance(record.get("slot"), int) and isinstance(record.get("pid"), int)
+                   and record.get("retries") == 0 and record.get("reads") == 0 and record.get("redo") == 0
+                   and record.get("undo") == 0 and record.get("member") is None and record.get("family") is None),
+        "owner": (row.get("waitKind") == "level0" and row.get("pid") == record.get("pid")
+                  and row.get("inTransaction") is False),
+        "row": (table_row.get("badges") == ["Level 0"] and kind_text.startswith("Level 0 Level0Fixture")
+                and ">>sumTo:, slot " in kind_text),
+        "badge": level_zero.get("badge") is True,
+        "counts": (level_zero.get("mode") == "restricted" and (level_zero.get("attempts") or 0) >= 1
+                   and (level_zero.get("liveAttempts") or 0) >= 1
+                   and (level_zero.get("text") or "").startswith("Restricted Level 0 (serve --level0): ")),
+        "totals": ((totals.get("level0") or 0) >= 1
+                   and (totals.get("level0ByState") or {}).get("issued", 0) >= 1),
+    }
+    return all(checks.values()), checks
+
+
+def level0_leg(owner, observer, suffix, shot_path):
+    """(6) The live Level 0 leg (`attempts.level0`; ADR-022 N.3): see the module documentation.
+    Answers its result — `skipped`, with the reason, against a server that does not run restricted
+    Level 0."""
+    stem, ext = os.path.splitext(shot_path)
+    level0_shot = f"{stem}-level0{ext or '.png'}"
+    name = f"level0 {suffix}"
+    leg = {"name": name}
+    mode = (processes_view(observer, refresh=True).get("levelZero") or {}).get("mode")
+    leg["mode"] = mode
+    if mode != "restricted":
+        leg["skipped"] = f"the server does not run restricted Level 0 (the mode {mode}): serve --level0"
+        leg["ok"] = None
+        return leg
+    show_workspace(owner)
+    start_doit(owner, level0_held_doit(suffix))
+    released = False
+    try:
+        refresh_processes(observer)
+        view, seen = poll_processes(observer, lambda v: level0_held_seen(v, name)
+                                    or workspace_status(owner)["kind"] != "busy", LEVEL0_WAIT_S)
+        seen = level0_held_seen(view, name)
+        leg["seen"] = seen
+        leg["record"] = level0_record(view, name)
+        leg["owner_row"] = named(view["processes"], name)
+        leg["levelZero"] = view.get("levelZero")
+        leg["totals"] = view.get("attemptTotals")
+        leg["note"] = view.get("attemptsNote")
+        leg["table_row"] = named(view.get("level0Rows") or [], name)
+        leg["lifecycle_keys"] = lifecycle_keys(observer)
+        leg["lifecycle_text"] = view["lifecycle"]
+        ok, checks = assess_level0_held(view, name) if seen else (False, {})
+        leg["checks"] = checks
+        if not seen:
+            answered = workspace_status(owner)
+            leg["reason"] = (f"the held attempt was not listed within {LEVEL0_WAIT_S:.0f} s"
+                             if answered["kind"] == "busy" else
+                             f"the owner's doit answered before its attempt was listed ({answered['result']})")
+        elif not ok:
+            leg["reason"] = "the held attempt was listed, but these checks failed: " + ", ".join(
+                check for check, passed in checks.items() if not passed)
+        observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
+        screenshot(observer, level0_shot)
+        leg["screenshot"] = level0_shot
+        leg["release"] = release_from_workspace(observer, f"level0Released{suffix}")
+        released = True
+        wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+        leg["doIt"] = workspace_status(owner)
+        view, gone = poll_processes(observer, lambda v: level0_record(v, name) is None, 10.0)
+        leg["gone_after_acceptance"] = gone
+        keys = leg["lifecycle_keys"]
+        leg["ok"] = bool(ok and keys["self"] == ["name", "priority"] and keys["regions"] == ["kept", "limit", "regions"]
+                         and "attempt" not in (leg["lifecycle_text"] or "")
+                         and leg["release"]["kind"] == "result" and leg["release"]["result"] == "'released'"
+                         and leg["doIt"]["kind"] == "result" and leg["doIt"]["result"] == "'answered 500500'"
+                         and gone)
+    finally:
+        if not released:
+            release(observer, f"level0Released{suffix}")
+            wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 70.0)
+    return leg
+
 
 # The family leg (ADR-020 N.2; WS-E7.1) --------------------------------------------------------
 
@@ -2033,8 +2359,18 @@ def attempts(page_url, shot_path):
         #    waiting for its turn
         result["families_rendering"] = synthetic_family_rendering(observer)
         result["families"] = family_leg(owner, observer, suffix, shot_path)
+        # 5. restricted Level 0 (ADR-022 N.3; slice WS-E9.2): the badge, the session's counts and
+        #    the speculative attempts' rows, rendered from stubbed answers with the flag and without
+        result["level0_rendering"] = synthetic_level0_rendering(observer)
+        # 6. a speculative attempt held at its completion, listed from the second tab (serve
+        #    --level0; skipped, and the leg incomplete, against a server without the flag)
+        result["level0"] = level0_leg(owner, observer, suffix, shot_path)
+        level0_ran = "skipped" not in result["level0"]
+        result["complete"] = bool(result.get("complete")) and level0_ran
         result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"]
-                            and result["families_rendering"]["ok"] and result["families"]["ok"])
+                            and result["families_rendering"]["ok"] and result["families"]["ok"]
+                            and result["level0_rendering"]["ok"]
+                            and (result["level0"]["ok"] if level0_ran else True))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
@@ -3187,6 +3523,11 @@ def inspect_view(cdp):
                                        idLine: text('.mt-inspector-id'),
                                        fieldRows: [...i.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
                                        fieldsNote: text('.mt-inspector-fields-note'),
+                                       elements: i.elements,
+                                       elementRows: [...i.querySelectorAll('.mt-inspector-elements tbody tr')].map((tr) => ({ index: tr.dataset.index, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                                       elementsNote: text('.mt-inspector-elements-note'),
+                                       pager: { previous: !(i.querySelector('.mt-inspector-previous') || { disabled: true }).disabled,
+                                                next: !(i.querySelector('.mt-inspector-next') || { disabled: true }).disabled },
                                        ownerText: text('.mt-inspector-owner-text'),
                                        ownerList: pairs('.mt-inspector-owner-list'),
                                        badges: [...i.querySelectorAll('.mt-inspector-section > .mt-processes-heading .mt-kind')].map((b) => b.dataset.kind),
@@ -3229,6 +3570,44 @@ def inspector_button(label):
     """The Inspector's tool-bar button labelled `label`, as a JavaScript expression."""
     return f"[...document.querySelectorAll('mt-inspector .mt-toolbar button')].find((b) => b.textContent === {json.dumps(label)})"
 
+# The badges of the Inspector's sections in their order: Object, Fields, Elements (since slice
+# WS-E9.2) and Owner.
+INSPECTOR_BADGES = ["lifecycle", "lifecycle", "lifecycle", "diagnostics"]
+
+# The indexed elements leg (inspect.elements' paging, slice WS-E9.2): an Array of more elements
+# than two pages hold, and a brace Array whose first element has state.
+INSPECT_ELEMENTS = "(1 to: 150) asArray"
+INSPECT_NESTED = "{ OrderedCollection new. 7 }"
+ELEMENTS_PAGE = 64
+
+def element_indices(view):
+    """The indices of the elements table's rows in a view, as Integers."""
+    return [int(row.get("index") or 0) for row in view.get("elementRows", [])]
+
+def assess_elements_pages(first, second, third, back, nested):
+    """The elements leg's checks (slice WS-E9.2) over the Inspector's views of INSPECT_ELEMENTS —
+    its first page, Next, Next again (the last, short page) and Previous — and of INSPECT_NESTED:
+    the pages' indices, the notes, the pager's buttons on and off at the ends, the elements'
+    printStrings, and an element with state with its Inspect button and handle. Answers (ok,
+    checks)."""
+    def page(view, start, stop):
+        rows = view.get("elementRows", [])
+        return (element_indices(view) == list(range(start, stop + 1))
+                and all(row.get("cells", [None] * 3)[2] == str(row.get("index")) for row in rows)
+                and (view.get("elements") or {}).get("size") == 150)
+    nested_rows = nested.get("elementRows", [])
+    checks = {
+        "first": (page(first, 1, ELEMENTS_PAGE) and first.get("pager") == {"previous": False, "next": True}
+                  and "150 indexed elements; showing 1–64" in (first.get("elementsNote") or "")),
+        "next": page(second, 65, 128) and second.get("pager") == {"previous": True, "next": True},
+        "last": page(third, 129, 150) and third.get("pager") == {"previous": True, "next": False},
+        "previous": page(back, 65, 128),
+        "nested": (len(nested_rows) == 2 and nested_rows[0].get("button") is True and nested_rows[0].get("ref", "") != ""
+                   and nested_rows[0].get("cells", [None] * 2)[1] == "OrderedCollection"
+                   and nested_rows[1].get("button") is False and nested_rows[1].get("cells", [None] * 3)[2] == "7"),
+    }
+    return all(checks.values()), checks
+
 def field_row(view, name):
     """The fields table's row named `name` in a view, or {}."""
     return next((row for row in view.get("fieldRows", []) if row.get("name") == name), {})
@@ -3254,7 +3633,7 @@ def assess_value_view(view):
                    and [row.get("name") for row in rows] == ["numerator", "denominator"]
                    and all(row.get("readable") == "true" and not row.get("button") for row in rows)),
         "owner": owner.get("domain") == "value" and view.get("ownerText") == inspector_owner_sentence(owner),
-        "badges": view.get("badges") == ["lifecycle", "lifecycle", "diagnostics"],
+        "badges": view.get("badges") == INSPECTOR_BADGES,
         "no_id_unasked": "not observed" in (view.get("idLine") or ""),
     }
     return all(checks.values()), checks
@@ -3505,7 +3884,26 @@ def inspect(page_url, shot_path):
                              "ok": released["state"] == "released" and after.get("tag") == "notFound"
                                    and (released["buttons"] or {}).get("Release") is False}
 
-        # 6. rendering: synthetic answers through the component, then the collection again
+        # 6. the indexed elements a page at a time (inspect.elements, slice WS-E9.2): Next, Next,
+        #    Previous through real clicks; an element with state opens through its Inspect
+        status, first = inspect_it(cdp, INSPECT_ELEMENTS)
+        pages = [first]
+        for button in (".mt-inspector-next", ".mt-inspector-next", ".mt-inspector-previous"):
+            before = (pages[-1].get("elements") or {}).get("from")
+            click_element(cdp, f"document.querySelector('mt-inspector {button}')")
+            wait_until(cdp, f"(document.querySelector('mt-inspector').elements || {{}}).from !== {json.dumps(before)}", 10.0)
+            pages.append(inspect_view(cdp))
+        status, nested = inspect_it(cdp, INSPECT_NESTED)
+        ok, checks = assess_elements_pages(pages[0], pages[1], pages[2], pages[3], nested)
+        element_ref = int((nested.get("elementRows") or [{}])[0].get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-elements tr[data-index=\"1\"] button')")
+        opened = inspector_settled(cdp, ref=element_ref)
+        checks["element_opened"] = (opened["object"] or {}).get("className") == "OrderedCollection"
+        result["elements"] = {"workspace": status, "notes": [view.get("elementsNote") for view in pages],
+                              "indices": [element_indices(view)[:1] + element_indices(view)[-1:] for view in pages],
+                              "nested": nested.get("elementRows"), "checks": checks, "ok": ok and checks["element_opened"]}
+
+        # 7. rendering: synthetic answers through the component, then the collection again
         result["rendering"] = synthetic_inspect_rendering(cdp)
         cdp.evaluate("document.querySelector('mt-inspector').inspect(%d); 'reopened'" % collection_ref)
         inspector_settled(cdp, ref=collection_ref)
@@ -3514,7 +3912,8 @@ def inspect(page_url, shot_path):
         result["ok"] = bool(result["state"] == "connected" and result["menu"][-1:] == ["inspector"] and len(result["menu"]) == 6
                             and empty == {"state": "empty", "ref": None}
                             and result["value"]["ok"] and result["identity"]["ok"] and result["shared"]["ok"]
-                            and result["foreign"]["ok"] and result["release"]["ok"] and result["rendering"]["ok"])
+                            and result["foreign"]["ok"] and result["release"]["ok"] and result["elements"]["ok"]
+                            and result["rendering"]["ok"])
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
@@ -4002,6 +4401,203 @@ def takeover_leg(page_url, shot_path):
         pass
     return summary
 
+# The 0.1.x cuts and the Workers column (ADR-022 J row 9, L.5 as amended by D43; slice WS-E9.2) --
+
+def session_rows(view, number):
+    """The processes table's rows named `session <number>` in a view."""
+    return [row for row in view["processes"] if row.get("name") == f"session {number}"]
+
+def cancel_leg(page_url, shot_path):
+    """--cancel (ADR-021 D.5, D.9; D37 question 6's cut, shipped by slice WS-E9.2): another
+    session's task cancelled from the Processes view — server.cancelConnection on the row of the
+    first tab's front process, `session <n>`, its Cancel… clicked in the second tab (the
+    confirmation accepted and read) —: the first tab's session ends, the evaluation it was running
+    with it, and that tab reconnects to a new session, which answers; the second tab's session
+    goes on and lists `session <n>` no more."""
+    summary = {"cancel": {}}
+    result = summary["cancel"]
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        result["first"] = attach_wait(first)
+        result["second"] = attach_wait(second)
+        accept_confirmations(second)
+        number = (result["first"]["session"] or {}).get("number")
+        own = (result["second"]["session"] or {}).get("number")
+        show_workspace(first)
+        text = hold_doit(CANCELLED_HOLD_MS, "never answered")
+        set_workspace_text(first, text, 0, len(text))
+        start_selected_doit(first)
+        refresh_processes(second)
+        view, seen = poll_processes(second, lambda v: any(r.get("control") == "connection" for r in session_rows(v, number)), 10.0)
+        row = next((r for r in session_rows(view, number) if r.get("control") == "connection"), None)
+        result["row"] = row
+        if row is None:
+            raise RuntimeError(f"the second tab's Processes view lists no Cancel… on session {number}")
+        screenshot(second, shot_path)
+        click_cancel(second, row["pid"])
+        result["confirm"] = second.evaluate("window.mtLastConfirm ?? null")
+        result["status"] = second.evaluate("document.querySelector('mt-processes .mt-processes-status').textContent")
+        reattached = wait_until(first, f"(() => {{ const text = document.getElementById('status').textContent;"
+                                       f" return text.startsWith('Connected, session') && text !== 'Connected, session {number}'; }})()",
+                                30.0)
+        result["first_after"] = attach_wait(first)
+        result["first_workspace"] = workspace_busy(first)
+        result["first_next"] = run_doit(first, "3 + 4")
+        view, gone = poll_processes(second, lambda v: not session_rows(v, number), 10.0)
+        result["second_after"] = session_state(second)
+        after = result["first_after"]["session"] or {}
+        confirm = result["confirm"] or ""
+        checks = {
+            "cancel_offered": row.get("control") == "connection" and f"session {number}" in confirm,
+            "first_new_session": bool(reattached) and after.get("resumed") is False and after.get("number") not in (None, number, own),
+            "evaluation_ended": "new session" in result["first_workspace"]["status"] and assess_idle(result["first_workspace"]),
+            "first_answers": result["first_next"]["kind"] == "result" and result["first_next"]["result"] == "7",
+            "row_gone": gone,
+            "second_goes_on": ((result["second_after"]["session"] or {}).get("number") == own
+                               and result["second_after"]["state"] == "connected"),
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+# How long the Workers leg's members stay busy on the monotonic clock, each.
+WORKERS_BUSY_MS = 8000
+
+def workers_doit(members, millis):
+    """A parallelCollect: over `members` members (D43's leg), each naming itself
+    `workers check <i>` and busy on the monotonic clock for `millis` — a loop without a wait, so
+    that a worker runs it throughout —, answering 'workers done'."""
+    return ("| until | until := SystemClock monotonicMillis + %d. "
+            "(1 to: %d) parallelCollect: [ :i | Processor activeProcess name: 'workers check ', i printString. "
+            "[ SystemClock monotonicMillis < until ] whileTrue: [ ]. i ]. 'workers done'" % (millis, members))
+
+def workers_view(cdp):
+    """The Processes view's Workers line and rows: diag.workers' answer with the line's text, and
+    every row with its Workers cell's text and title."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const p = document.querySelector('mt-processes'); await p.refresh();
+                     const cells = [...p.querySelectorAll('.mt-table-rows tr[data-pid]')].map((tr) => ({ pid: Number(tr.dataset.pid),
+                        text: (tr.querySelector('.mt-table-workers') || {}).textContent ?? null,
+                        title: (tr.querySelector('.mt-table-workers') || {}).title ?? null }));
+                     const table = p.querySelector('.mt-processes-section[data-kind="diagnostics"] table.mt-table');
+                     return JSON.stringify({ workers: p.workers, processes: p.processes, cells,
+                                             heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+                                             line: (p.querySelector('.mt-workers-line') || {}).textContent ?? null }); })()
+    """, await_promise=True))
+
+def assess_workers(view, evaluator, members_name="workers check "):
+    """The Workers leg's checks over one reading (the owner's decision D43; slice WS-E9.2): the line
+    the busy workers of the total under the parallel executor; the evaluation's row — the turn of
+    the first tab's evaluator, waiting on its parallelCollect: — counting as many workers as members
+    of its operation run now, at least two, its parts members alone; each running member listed
+    with its name and steps (its worker holds it) and one worker of its own; the Workers column
+    after Steps, its cells the rows' counts. Answers (ok, checks, the evaluation's count)."""
+    workers = view.get("workers") or {}
+    rows = view.get("processes") or []
+    evaluation = next((row for row in rows if row.get("name") == evaluator), None)
+    running = [row for row in rows if (row.get("name") or "").startswith(members_name)
+               and row.get("state") == "running" and row.get("workers") == 1]
+    count = (evaluation or {}).get("workers", 0)
+    parts = (evaluation or {}).get("workerParts") or {}
+    cells = {cell["pid"]: cell for cell in view.get("cells", [])}
+    heads = view.get("heads") or []
+    checks = {
+        "line": (workers.get("executor") == "parallel" and isinstance(workers.get("total"), int) and workers["total"] >= 4
+                 and f"Workers: {workers.get('busy')} of {workers.get('total')} busy" in (view.get("line") or "")),
+        "column": "Workers" in heads and heads.index("Workers") == heads.index("Steps") + 1,
+        "evaluation": (evaluation is not None and count >= 2 and parts.get("members") == count
+                       and parts.get("running") == 0 and count == len(running)
+                       and (cells.get(evaluation.get("pid")) or {}).get("text") == str(count)
+                       and "members of its structured operations" in ((cells.get(evaluation.get("pid")) or {}).get("title") or "")),
+        "members": bool(running) and all(isinstance(row.get("steps"), int) and row["steps"] > 0
+                                         and (cells.get(row.get("pid")) or {}).get("text") == "1" for row in running),
+        "busy": isinstance(workers.get("busy"), int) and count < workers["busy"] <= workers["total"],
+    }
+    return all(checks.values()), checks, count
+
+def workers_leg(page_url, shot_path):
+    """--workers (the owner's decision D43; ADR-022 L.5 as amended; slice WS-E9.2), against a server
+    under the parallel executor (`manytalk serve --parallel`; tools/browser_legs.py starts this
+    leg's server so): the first tab evaluates a parallelCollect: over one member fewer than the
+    server's workers, each member busy for WORKERS_BUSY_MS; the second tab's Processes view, read
+    until a reading holds every check (assess_workers), shows the busy workers of the total above
+    the table, the evaluation's row counting the workers its members run, and the running members
+    with their names and steps; the screenshot; the evaluation answers. A server under the
+    reference executor makes the leg incomplete (`workers.complete` false, its note)."""
+    summary = {"workers": {}}
+    result = summary["workers"]
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        result["first"] = attach_wait(first)
+        result["second"] = attach_wait(second)
+        evaluator = (result["first"]["session"] or {}).get("evaluator")
+        refresh_processes(second)
+        before = workers_view(second)
+        total = (before.get("workers") or {}).get("total") or 0
+        result["before"] = {"workers": before.get("workers"), "line": before.get("line")}
+        if (before.get("workers") or {}).get("executor") != "parallel" or total < 4:
+            result["complete"] = False
+            result["note"] = "the server does not run the parallel executor with four workers or more (manytalk serve --parallel)"
+            result["ok"] = True
+        else:
+            members = total - 1
+            result["members"] = members
+            show_workspace(first)
+            start_doit(first, workers_doit(members, WORKERS_BUSY_MS))
+            best = None  # (ok, count, view, checks): an ok reading first, then the largest count
+            deadline = time.time() + WORKERS_BUSY_MS / 1000.0 - 1.0
+            while best is None or time.time() < deadline:
+                view = workers_view(second)
+                ok, checks, count = assess_workers(view, evaluator)
+                if best is None or (ok, count) > (best[0], best[1]):
+                    best = (ok, count, view, checks)
+                if ok and count >= members - 2:
+                    break
+                time.sleep(0.2)
+            _, best_count, view, checks = best
+            observer = processes_view(second)
+            second.evaluate("document.querySelector('mt-processes .mt-processes-section[data-kind=\"diagnostics\"]').scrollIntoView({block: 'start'})")
+            screenshot(second, shot_path)
+            wait_until(first, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 60.0)
+            result["doIt"] = workspace_status(first)
+            evaluation = next((row for row in view["processes"] if row.get("name") == evaluator), None)
+            result["evaluation"] = evaluation
+            result["line"] = view.get("line")
+            result["workers"] = view.get("workers")
+            result["running_members"] = sorted(row["name"] for row in view["processes"]
+                                               if (row.get("name") or "").startswith("workers check ") and row.get("workers") == 1)
+            result["best_count"] = best_count
+            checks["answered"] = result["doIt"]["kind"] == "result" and result["doIt"]["result"] == "'workers done'"
+            checks["self_counted"] = any(row.get("self") and row.get("workers") == 1 for row in observer["processes"])
+            result["checks"] = checks
+            result["complete"] = True
+            result["ok"] = all(checks.values())
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -4012,7 +4608,7 @@ def devtools_port_in_use():
 
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
-             "--reload", "--busy", "--cancel-evaluation", "--takeover"}
+             "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -4024,6 +4620,10 @@ def main():
         mode = cancel_evaluation_leg
     elif "--takeover" in sys.argv[1:]:
         mode = takeover_leg
+    elif "--cancel" in sys.argv[1:]:
+        mode = cancel_leg
+    elif "--workers" in sys.argv[1:]:
+        mode = workers_leg
     elif "--actor-cycle" in sys.argv[1:]:
         mode = actor_cycle
     elif "--regions" in sys.argv[1:]:

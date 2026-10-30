@@ -37,7 +37,7 @@ ConnectionTask class >> sessionQueueCapacity [
 
 { #category : #diagnostics }
 ConnectionTask class >> activeProcessPid [
-	"The pid of the active process as the diagnostics name it (RuntimeDiagnostics processes, section 31), or nil: its own row — the snapshot answers the calling process's row from the process itself, running, under its name, while a process another worker runs at that moment has no name in it —, the one running row whose name is the active process's name. A diagnostic identity: server.cancelConnection names a connection by it, as the processes tool shows it (ADR-021 D.5)."
+	"The pid of the active process as the diagnostics name it (RuntimeDiagnostics processes, section 31), or nil: its own row — the snapshot answers the calling process's row from the process itself, running, under its name, and first: since slice WS-E9.2 a process another worker runs is listed with its name too —, the first running row whose name is the active process's name. A diagnostic identity: server.cancelConnection names a connection by it, as the processes tool shows it (ADR-021 D.5)."
 	| name row |
 	name := Processor activeProcess name.
 	name isNil ifTrue: [ ^ nil ].

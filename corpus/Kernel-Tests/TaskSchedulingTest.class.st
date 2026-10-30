@@ -26,8 +26,13 @@ TaskSchedulingTest >> rowNamed: aName [
 
 { #category : #fixture }
 TaskSchedulingTest >> waitUntilWaiting: aName [
-	"Yields until the process named aName is parked (it may run on another worker meanwhile)."
-	[ (self rowNamed: aName) notNil and: [ ((self rowNamed: aName) at: 4) == #waiting ] ]
+	"Yields until the process named aName is parked (it may run on another worker meanwhile).
+	Each look reads one snapshot: a process another worker runs at the moment of a snapshot is in
+	it without its name (§31, RuntimeDiagnostics processes), so a second snapshot could miss the
+	process the first one found — the stage-7 gate's flagged soak met it, slice WS-D8.2."
+	[ | row |
+		row := self rowNamed: aName.
+		row notNil and: [ (row at: 4) == #waiting ] ]
 		whileFalse: [ Processor yield ]
 ]
 
