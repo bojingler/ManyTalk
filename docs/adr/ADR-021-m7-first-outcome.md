@@ -8438,3 +8438,16 @@ primitive of Level 0 in the classes an application reaches, every count 0 withou
 step 5 gain the machine rule in code (D39): `tools/baseline_check.py`'s contract item 5, the
 baseline section's `**Machine:**` paragraph, a rerun of the regression rows on another machine
 reported as data, the step passing with the note "not the release machine (D39)".
+
+## Amendment (ADR-023: `#weak` defined at run time, 2026-10-30)
+
+ADR-023 (weak references in M8, Proposed; the owner's decisions D47) lifts, with its slice WS-W2.1,
+the run-time refusal of `#type : #weak` that the notes of slice A11.1 recorded for WS-C8.2
+("`#weak`, `#immediate`, `#ephemeron` and `#compiledMethod` are refused, no class of those shapes
+being definable at run time"): since the collector's weak policy (ADR-023 B.2) `classDefine`
+defines an identity class of the weak shape — no named instance variable, its own or inherited
+(A.6, the text every reader gives) —, `PackageManager class >> definableTypesOf: #identity` lists
+`#weak`, and `ClassDefinitionReader` reads it. `#ephemeron` stays refused until slice WS-W2.2 gives
+the heap ephemerons, and `#immediate` and `#compiledMethod` as before; a subclass of `WeakArray` or
+`Ephemeron` is refused throughout M8 (A.6). Runtime layout version 10 comes with the policy
+(ADR-023 D.2): images of layout 9 are rebuilt, and `manytalk --version` prints `runtime layout 10`.

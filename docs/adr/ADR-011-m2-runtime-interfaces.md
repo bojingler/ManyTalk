@@ -3488,6 +3488,20 @@ checkpoints of ADR-022 N.2 are ordinary checkpoints: every arrival recorded in t
 unconstrained one a seeded decision in reference mode (A.1's rule 4), the helper's under its
 owner's name.
 
+## Amendment (ADR-023: the world's weak tables under the runtime policy, 2026-10-30)
+
+ADR-023 (weak references in M8, Proposed; the owner's decisions D47) gives the collector a weak
+policy by the weak object's own H1 tag (B.2), built by slice WS-W2.1 at runtime layout version 10.
+The world's two weak tables of WS-F3.6 — `World::non_resumable` and `boundary_non_resumable`,
+runtime-protected objects of the weak format allocated outside every attempt — carry tag 0 and get
+the **runtime's treatment**, allocation-weak: every entry nothing else reaches is cleared, exactly
+what the format did before the policy, so a reconstructed exception still lasts as long as the
+exception does and a long run keeps only the reachable ones. Nothing about the tables changed; the
+hooks that answer the policy (`mt_authority::TagReissue`, `SessionWeakPolicy`) are installed by the
+session as it is wired, beside the tag census, and a collection's leader asks them once the roots —
+among them every process, which reports itself when it is inside a transaction attempt — are
+traced (ADR-023's notes of slice W2.1).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

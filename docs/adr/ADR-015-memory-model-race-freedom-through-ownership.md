@@ -357,6 +357,21 @@ the window's end raised after the states it makes ready — and would have been 
 own; it moved D38's row by less than the runs' spread and is not kept, so a position is claimed
 under the scope slab's lock, the ledger's, as before.
 
+## Amendment (ADR-023: a weak slot is a plain access, a clear a write of the round, 2026-10-30)
+
+ADR-023 (weak references in M8, Proposed; the owner's decisions D47), built for weak slots by slice
+WS-W2.1, amends §1 and §2: **a weak slot is an ordinary slot of its region**, read and written
+through the one barrier by the tag, never the format — a plain access of owner-only storage, a
+versioned access in region 0 or a shared region —, and **a clear is a write inside the collection's
+round (H2)**: the leader stores `nil` with the world stopped, and every worker acquires the round's
+release before its next step, as for every word the collector moves. The policy keeps a clear away
+from every access that could see one unexplained: a weak object of region 0 or a shared region is
+never cleared (C.2: its readers validate against orecs no clear bumps), nor one of a region a borrow
+or a grant lends (C.3 b: a read-only lend stays immutable while it lasts), nor one whose owning
+domain is inside a transaction attempt at the stop (C.3 a: owner-only reads inside an attempt are
+not validated, §16.3). §2's table gains no row: the round's release is H2's, and the policy's inputs
+— the tables' grants and the traced processes' attempt ids — are read with the world stopped.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

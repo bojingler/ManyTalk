@@ -582,6 +582,37 @@ version, `verify` alone the layout (ADR-023 D.2; its question 3); image format 1
 stay. Its slice WS-W2.3 treats the symbol table's array as weak on allocations and compacts it in
 the collection round, the array keeping its pointer format in the image (ADR-023 D.3).
 
+## Implementation notes (runtime layout version 10: the weak policy, slice WS-W2.1, 2026-10-30)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **10**; the bytecode version stays 2 and the image
+format version 1 (the segments and the loader's checks are unchanged). Slice WS-W2.1 built
+ADR-023's weak policy (B.2; ADR-001's amendment): a weak object's referents are cleared, kept or
+traced strongly by its own H1 tag at every collection, and `WeakArray` is the corpus's first class
+of the weak shape.
+
+- **Why the version moves.** The format kinds are unchanged — kind 4 was weak since layout 1 —, but
+  their meaning is not: a binary of layout 9 clears every weak slot whose referent nothing else
+  reaches, values and region 0's included, where layout 10 keeps a value, holds region 0's and a
+  shared region's weak objects strongly, and holds a lent region's and an owner's inside a
+  transaction strongly for the collection. A binary of layout 9 would load an image of layout 10 —
+  the loader compares the image format version only — and clear what layout 10 keeps (ADR-023 D.2:
+  "W2 at layout 9" refused). An image of layout 9 holds no weak object of an application's (no
+  corpus class had the shape), so a binary of layout 10 reads it correctly; `manytalk verify`
+  refuses it all the same ("layout version:   image 9, this build 10", "mismatch: runtime layout
+  version", exit 1) and `manytalk build` rebuilds it, as at every layout change. `run`, `test` and
+  `serve` load an image without comparing the layout, so a server's binary is swapped only with a
+  fresh image (ADR-023 G.8).
+- **The load** relocates through the collector's copy, which takes a policy of its own since this
+  slice (D.6, `mt_heap::LoadPolicy`): every weak object strong but the runtime's tables (tag 0) —
+  the save collected first under the session's policy, and no attempt or lend exists yet —, so a
+  loaded image keeps every referent its save kept.
+- **`manytalk version`** prints `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 10)`
+  and `manytalk inspect` `layout version:   10` (`crates/manytalk/tests/cli.rs`,
+  `crates/mt-boot/tests/image_round_trip.rs`, `tools/tests/test_package.py`); `inspect` notes the
+  version this build expects for an image of another layout.
+- **Primitives.** The kernel table gains `weakStats`, the §31 diagnostic `RuntimeDiagnostics
+  weakReferences` (`corpus/PRIMITIVES.md`): 134 + 20 + 13 + 12 + 3 entries.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

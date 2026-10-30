@@ -358,3 +358,22 @@ runtime layout version 10 (its question 3). With its slice WS-W2.2 the record pr
 format kind, `ephemeron` — FORMAT kind 5: the first body word the key, the rest the value part,
 which the collector traces only once the key is reached from elsewhere; never a value's, never
 reference-free (ADR-023 D.1). No header bit: H0's bits 6–7 stay reserved.
+
+## Amendment (ADR-023 slice WS-W2.1: the weak policy at runtime layout version 10, 2026-10-30)
+
+Slice WS-W2.1 built the note's first half (ADR-023 B.2, D.2; the owner's decisions D47). The weak
+format, kind 4, keeps its number and its body — every word an oop the object does not keep alive —,
+and what a collection does with a weak object's referents is now decided by **that object's own H1
+tag**, read from the header the copy moves anyway: tag 0 (the runtime's tables) allocation-weak,
+every referent nothing else reaches cleared, a value's allocation included; tag 1, region 0's tag
+2 and every tag of a shared region strong; a process's or an actor's tag strong while a grant or a
+default allocation lease lends its region or its owning domain is inside a transaction attempt at
+the stop, application-weak otherwise — an identity referent nothing else reaches cleared, a value
+referent kept, since a value has no allocation identity to end (§1.2) —; an escrowed, discarded or
+retired tag application-weak (`mt_heap::weak`). The H1 tag carries no new meaning: it names the
+subdivision as before, and the policy reads it, never writes it. Because the policy changes what
+kind 4 means in an image — a binary of layout 9 would clear a region-0 weak object's slots and its
+values, and would load an image of layout 10 without a word, the loader comparing the image format
+only — the runtime layout version is **10** (`mt_core::layout::RUNTIME_LAYOUT_VERSION`; ADR-005's
+notes). No header bit, no slot index and no well-known class changed; H0's bits 6–7 stay reserved,
+and kind 5, the ephemeron, is WS-W2.2's.

@@ -1969,6 +1969,16 @@ at once, and 0.1.0's horizon becomes the longest interval between two collection
 workload may run; A11.5's batches keep their retirement scan (ADR-022 "Implementation notes of slice
 A12.3").
 
+Slice WS-W2.1 (2026-10-30) made weak references weak, W2's first part, at runtime layout version
+10: the collector decides each weak object's treatment at every collection by its own tag — the
+runtime's tables allocation-weak, region 0 and the shared regions strong, a private region's
+application-weak (an unreached identity referent cleared, a value kept) unless a grant lends it or
+its owner is inside a transaction attempt, which the processes report as the collection traces
+them —, so `WeakArray`, now `#type : #weak`, and the `WeakIdentitySet` over it clear;
+`basicAt:put:` refuses a value by its branch (D47); `#weak` is definable at run time without named
+instance variables; `RuntimeDiagnostics weakReferences` counts the clears; §28.4's rows `R-28.4-01`
+to `R-28.4-03` pass; ephemerons follow with WS-W2.2 (ADR-023 "Implementation notes of slice W2.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
