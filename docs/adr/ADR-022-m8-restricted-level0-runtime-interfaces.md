@@ -4068,3 +4068,135 @@ in `mt_interp::level0` but the first two, are `LEVEL0_SLOTS` (8, `mt_process`),
 `LEVEL0_CHUNK_WORDS` (256, `mt_heap`), `LEVEL0_FLOOR_NS` (30 µs), `LEVEL0_CREDIT_NS` (30 µs),
 `LEVEL0_ZERO_OVERLAP` (4), `LEVEL0_BACKOFF_MAX` (10), `LEVEL0_ELIGIBLE_SENDS` (4),
 `PREDICTOR_ENTRIES` (1024) and `PREDICTOR_WAYS` (2).
+
+**Measurements** (G.1, G.5). One hold: the lock taken at 14:33:46 and released at 15:17:47,
+44 minutes. The first quiet reading, 4 %, came at 14:46:38 after a 13-minute wait; the desktop
+alone sat at 5–9 % meanwhile. Section (d) ran in a window of its own (below). The bench was
+this tree's `level0_costs`, with `--build l12=` this tree's release binary and image (head 818edce)
+and `--build main=` main 5c5bc52's, built in the scratch directory. Within each build the flag
+was off and on alternately, run by run; each row had a warm-up and the median of five runs. Each
+section's CPU brackets stand beside its numbers. The bench marked thrash and kernels for repeat,
+their brackets being above 5 %. By the integrator's decision they stand as data, the effects
+being far larger than the background; WS-P2.2 measures every G.1 row again for the go/no-go
+table, in its own holds.
+
+- **Kernels** (`--only kernels --workers 15`; CPU 7.7 % before, 8.7 % after). The speed-up is
+  flag-off time over flag-on time, the class receiver / the ordinary one:
+
+  | body | n | 15 workers, this tree | 15 workers, main | reference, this tree | reference, main |
+  |---|---:|---:|---:|---:|---:|
+  | 10 µs | 2 | 0.99× / 1.00× | 0.98× / 1.02× | 0.98× / 0.98× | 0.97× / 0.98× |
+  | 10 µs | 4 | 0.98× / 1.00× | 0.99× / 0.99× | 1.00× / 1.00× | 1.00× / 0.98× |
+  | 10 µs | 8 | 0.99× / 1.04× | 0.99× / 1.04× | 0.91× / 0.92× | 0.89× / 0.84× |
+  | 100 µs | 2 | 1.76× / 1.75× | 0.98× / 1.00× | 1.00× / 1.00× | 1.00× / 0.99× |
+  | 100 µs | 4 | **3.09× / 3.26×** | 1.08× / 1.06× | 0.95× / 0.98× | 0.98× / 0.97× |
+  | 100 µs | 8 | **3.14× / 3.11×** | 1.61× / 1.47× | 0.94× / 0.96× | 0.96× / 0.95× |
+  | 1 000 µs | 2 | 1.87× / 1.86× | 1.08× / 1.04× | 1.00× / 0.98× | 0.99× / 1.00× |
+  | 1 000 µs | 4 | 3.46× / 3.47× | 1.86× / 1.80× | 0.98× / 0.96× | 0.95× / 0.97× |
+  | 1 000 µs | 8 | 3.57× / 3.58× | 3.14× / 2.97× | 0.97× / 0.96× | 0.96× / 0.96× |
+
+  On 15 workers the 100 µs four-way kernel's every send is attempted and accepted: 10 000 of
+  10 000, where main attempts 2 028 and its first observation suppresses the method. The
+  credit's effect, the n-way kernel's first observation no zero overlap any more, is the slice's
+  claim. The reference executor gains nothing, as the deterministic form is built to.
+- **Thrash** (`--only thrash`, 15 workers; CPU 6.3 % before, 7.0 % after). The numbers come from
+  the bench's own methods, not from `Level0Fixture class >> sumTo:thenDatumOf:`: WS-D8.2's
+  report found that the cost hint never admits that one and that its inner `sumTo:` is what is
+  attempted. The methods are `Level0Bench class >> guarded:`, a loop of 250 iterations and then a
+  read of the class-side `var` slot `hits`, a shared cell, so that a guard drops every attempt,
+  sent 20 000 times with a short prefix and 2 000 times with a long one (500 µs of pure work
+  between the send and the barrier); and `Level0Bench class >> pure50:`, 50 µs, observed at
+  once, sent 20 000 times. Flag on over flag off, this tree / main: 1.01× / 1.00× (short), 1.00×
+  / 1.00× (long), 1.01× / 1.00× (`pure50:`), so G.5 (iii)'s 1.5× holds. With the short prefix
+  13 attempts are made and 12 dropped by the guard on both builds. `suppressed` counts 2 047
+  against main's 19 991 and `candidates` 2 074 against 20 018: departure 8, where L1.1 counted
+  every candidacy. With the long prefix, 25 attempts and 24 drops (main 28 and 27); `pure50:`, 9
+  attempts and 8 accepted on both.
+- **Attempt and handoff** (CPU 4.7 / 3.9 % and 4.5 / 4.3 %). `one:` (1 µs, observed at once),
+  flag on over off: 1.07× on one worker (main 1.06×), 1.07× on 15 (main 1.04×). `zero:` on 15:
+  1.18× on both. Both builds issue 9 attempts per row, 8 accepted, and then none. The rows
+  therefore measure the flag's per-send cost on a method whose attempts have stopped — about
+  100 ns a send here and 65–90 on main, a difference within the rows' resolution (20 ms of a
+  300 ms loop) — and not an attempt's round trip, which needs the suppression off (P2.2's).
+- **Idle** (`--only idle`, the reference executor; CPU 4.6 % before, 4.5 % after), per pad of
+  0 / 1 280 / 2 560 bytes:
+
+  | loop | build | flag off, ms | flag on, ms | cost, % of flag off (median) |
+  |---|---|---|---|---|
+  | `Plain` | this tree | 3126 / 3073 / 3110 | 3119 / 3137 / 3176 | −0.22 / 2.08 / 2.12 (**2.08**) |
+  | `Plain` | main | 3096 / 3072 / 3105 | 3126 / 3097 / 3083 | 0.97 / 0.81 / −0.71 (0.81) |
+  | `rejected:` | this tree | 3290 / 3257 / 3287 | 3324 / 3285 / 3253 | 1.03 / 0.86 / −1.03 (0.86) |
+  | `rejected:` | main | 3239 / 3241 / 3260 | 3228 / 3219 / 3228 | −0.34 / −0.68 / −0.98 (−0.68) |
+  | `pure:` | this tree | 3244 / 3221 / 3244 | 3254 / 3247 / 3260 | 0.31 / 0.81 / 0.49 (0.49) |
+  | `pure:` | main | 3210 / 3219 / 3236 | 3197 / 3275 / 3211 | −0.40 / 1.74 / −0.77 (−0.40) |
+
+  The flag-off `Plain` loop is within noise of main: 3110 against 3096 ms, the medians of the
+  sizes, +0.45 %. **Its cost under the flag, 2.08 %, is just above G.5 (ii)'s 2 %** (main
+  0.81 %; P2.1 0.69 % on M8.0's base): the one go/no-go criterion at risk.
+
+  Three things in this slice touch that loop's sends:
+  - The send's test of its byte is still one test, of `SUMMARY_CONSIDER` (two bits) where L1.1
+    tested one.
+  - The record-index array (`MethodCache.level0_record`, two bytes an entry) is written at a
+    classification and read only by a send whose byte has a CONSIDER bit; the countdown runs only
+    there. The `Plain` loop makes 47 518 candidacies against main's 90 927 (departure 8), and
+    12 attempts on both.
+  - The Level0 mode's `step` and `send` gained the hold's arms (`Exec::Level0Hold`,
+    `Resolution::Hold`, the barrier gate's choice of `WaitReason`), never taken there.
+
+  A barrier's or observation's resolution is unchanged while no slot lives (`table.live() == 0`,
+  after the same `Arc` clone as L1.1's). Nothing on the loop's path does more work. Within one
+  build the cost moves with the pad: −0.22 % at 0 bytes, 2.1 % at 1 280 and at 2 560. So I read
+  it as code and stack layout (E.2's trap), not as instructions; (d) measures a suppressed callee
+  directly. The lever, should P2.2's table confirm the cost: keep the hold's arms out of the
+  Level0 mode's hot `step` and `send`. That means `Exec::Level0Hold` folded into `Exec::Control`,
+  built by the cold `level0_resolution`, and the barrier gate's `WaitReason` chosen inside the
+  cold `level0_park_send`, so that the hot loop's code is L1.1's again. It is not built here: the
+  mechanism's cost is WS-L's, and the integrator plans the follow-up.
+- **A suppressed callee** (section (d)): not measured. It ran twice and produced nothing:
+  - as the first hold's last section, where its doit did not compile (a temporary assigned
+    inside a block needs `var`, ADR-012 §2);
+  - in a window of its own from 15:57:04 to 15:58:24 (the lock taken and released by my
+    script; a quiet reading of 4 % at 15:57:20; CPU 6.1 % before and 5.0 % after), where its
+    3 M sends of `Level0Fixture sumTo: 3` exceeded `manytalk run`'s step budget.
+
+  The nearest rows: the idle section's `pure:` loop, a `MAY_SPECULATE` callee under the floor,
+  0.49 % under the flag against main's −0.40 %; and the thrash section's `guarded:`, suppressed
+  until the epoch moves after 13 attempts, 1.01× against 1.00×. WS-P2.2's table measures a
+  suppressed callee's own row.
+
+The constants stay as they were, P2.2's starting point, which it sets by its numbers:
+- `LEVEL0_FLOOR_NS`: 30 µs.
+- `LEVEL0_CREDIT_NS`: 30 µs, new. It equals the floor by construction: a wait that comes after
+  the attempt ran as long as the floor overlapped what a wake costs. The kernels' rows show its
+  effect at that value.
+- `LEVEL0_ZERO_OVERLAP`: 4.
+- `LEVEL0_BACKOFF_MAX`: 10.
+- `LEVEL0_ELIGIBLE_SENDS`: 4.
+- `PREDICTOR_ENTRIES`: 1024; `PREDICTOR_WAYS`: 2.
+- `LEVEL0_SLOTS`: 8; `LEVEL0_CHUNK_WORDS`: 256.
+
+**Verification** (on the branch merged with main 5c5bc52, head 818edce):
+- **The suite**, 1753 tests under each executor: 1666 passing and 87 skipped without the flag,
+  as on main; 1706 and 47 with it (main 1698 and 55). The fault-injection build: 1710 and 43
+  without the flag, 1750 and 3 with it.
+- **`Conformance-LevelZero` under `--level0`**: 40 passing and 3 skipped under each executor, over
+  reference seeds 1 to 300 and parallel seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the
+  debug build the same with each executor; the parallel run needs `--timeout 300`, the 10 s
+  default being too short for a debug build that collects at every seventh allocation.
+- **The interleaving packages** (the stage-6 gate's 152 tests) over reference seeds 1 to 100
+  without the flag: as on main 5c5bc52.
+- **The model and the rows**: `level0_model` at its full bound with every seeded defect;
+  `level0_rows`.
+- **The counts**: after the whole suite without the flag, every count of `RuntimeDiagnostics
+  levelZero` is 0 (a scratch package's last test).
+- **The image and the version**: 572 classes and 6728 methods, runtime layout 9; `manytalk
+  --version` unchanged (0.1.0).
+- **`scripts/check.sh`**: green on the branch before the merge and after it (14:13–14:30).
+
+My heavy jobs met two other slices' holds:
+- a 21-second parallel soak during WS-B8.2's hold (11:37–12:14);
+- the suites and the GC stress runs from 13:03 to 13:07:58, during WS-A12.3's Hold A, reported
+  at once, and A12.3 repeated its runs from that window.
+
+Nothing of the slice runs, and the measuring lock is free.

@@ -1945,7 +1945,12 @@ changes; `RuntimeDiagnostics withoutLevelZeroDo:` turns candidacy off for a bloc
 `RuntimeDiagnostics attempts` lists the live Level 0 attempts; and a script's hold at a Level 0
 checkpoint holds — a helper's attempt by its entry in the hold list, which the release re-offers
 (F.4's reading, model-checked first) —, so every test of `Conformance-LevelZero` runs under the
-flag but the three that wait for WS-D8.2 (ADR-022 "Implementation notes of slice L1.2").
+flag but the three that wait for WS-D8.2; a held attempt never outlives its owner (GC stress's
+finding, model-checked as property (O)). Its hold: on 15 workers the 100 µs four- and eight-way
+kernels run 3.09–3.26× and 3.11–3.14× faster with the flag (main 1.06–1.08× and 1.47–1.61×), the
+thrash rows within 1.01×, and the idle `Plain` loop costs 2.08 % under the flag (main 0.81 %):
+G.5 (ii)'s 2 % at risk, a layout reading with its lever named for WS-P2.2's table (ADR-022
+"Implementation notes of slice L1.2").
 
 ### After the first outcome
 
