@@ -568,6 +568,33 @@ fn collections_with_attempts_live_trace_the_table_and_the_shells() {
 }
 
 #[test]
+fn an_owner_cancelled_with_live_attempts_gives_each_back_to_the_live_gauge_once() {
+    // ADR-022 C.8, N.3 (slice WS-L1.4, WS-P2.2's question): a structured child with private
+    // allocation issues an attempt it never observes and loops; a sibling's failure cancels it
+    // (§10.5), and its delivery abandons the live slot — counted once as a drop by cancellation,
+    // the live gauge lowered once — whatever state the attempt is in (issued, done, or held and
+    // dropped by its owner since slice WS-L1.2), and the child's end finds nothing more to count.
+    // After the run every attempt is accepted or dropped and nothing is live.
+    let source = "TaskScope run: [ :scope | \
+                  scope fork: [ | a | a := 30 factorial. [ true ] whileTrue. a ] \
+                  under: AllocationRequest private. \
+                  scope fork: [ Error signal: 'the sibling fails' ]. \
+                  [ scope join. #joined ] on: ScopeFailure do: [ :e | e return: #failed ] ]";
+    for seed in 1..=3 {
+        let (answer, counts) = both(seed, source);
+        assert_eq!(answer, "#failed", "seed {seed}");
+        assert!(counts.attempts >= 1, "seed {seed}: {counts:?}");
+        assert!(counts.by_cancellation >= 1, "seed {seed}: {counts:?}");
+        assert_eq!(
+            counts.attempts,
+            counts.accepted + counts.dropped,
+            "seed {seed}: every attempt accepted or dropped once: {counts:?}"
+        );
+        assert_eq!(counts.live, 0, "seed {seed}: {counts:?}");
+    }
+}
+
+#[test]
 fn the_contract_states_every_rows_third_column() {
     // ADR-022 C.4, N.1 (slice WS-L1.1): `corpus/PRIMITIVES.md` lists the rows whose third
     // function is the row's own (`shared`), the rows with a function of their own (`built`) and

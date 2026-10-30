@@ -810,7 +810,10 @@ impl Interpreter {
     /// attempt (C.3) when every condition holds: `Some(step)` once issued, `None` for the send to
     /// run inline, exactly as without the flag. Inside `RuntimeDiagnostics withoutLevelZeroDo:`
     /// (N.1, F.2; slice WS-L1.2: the process's `level0_off`) candidacy is off before anything is
-    /// counted.
+    /// counted. Since slice WS-L1.4 the table's free slot (C.1 item 5) is looked for right after
+    /// the process's checks, its sweep first: a send that finds the table full — eight slots
+    /// resolved in a loop's own frame, D.5 — runs inline before the operands' checks, the
+    /// authority's verdict and the scheduler's slot.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn level0_consider(
         &mut self,
@@ -877,6 +880,18 @@ impl Interpreter {
         {
             return None;
         }
+        // C.1 item 5 first (slice WS-L1.4, WS-L1.3's second try on WS-P2.2's finding): a table
+        // without a free slot even after the sweep — its slots live, or resolved in frames still
+        // running (D.5: an accepted slot is freed when its issuing frame returns, so a loop
+        // sending from its own frame keeps its eight) — runs the send inline at once (C.2),
+        // before the operands' checks, the authority's verdict and the scheduler's slot, which
+        // the full table makes moot. The sweep comes first: it frees what a returned frame or a
+        // returned shell let go. The predictor's say and the process's checks come before it, so
+        // their side effects are as they were.
+        if let Some(table) = process.level0.as_deref() {
+            self.level0_sweep(heap, process, table);
+            table.free_slot()?;
+        }
         // C.1 item 2: the operands, resolved already (D.3), admissible.
         let base = process.stack.len() - arity;
         let receiver = process.stack[base - 1];
@@ -915,8 +930,8 @@ impl Interpreter {
         if table.take_inline(process.frame_ref(site.frame), site.pc) {
             return None;
         }
-        self.level0_sweep(heap, process, &table);
-        // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait).
+        // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait) — an
+        // existing table swept above, a new one all free.
         let slot = table.free_slot()?;
         let key = SendKey {
             class,

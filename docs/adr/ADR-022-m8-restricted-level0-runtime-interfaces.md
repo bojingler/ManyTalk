@@ -4496,6 +4496,107 @@ from the doit's loop.
 green on it with these notes. The constants are unchanged (P2.2's). Nothing of the slice runs,
 and the measuring lock is free.
 
+## Implementation notes of slice L1.4 (WS-L, round 2)
+
+Slice WS-L1.4 (2026-10-30) on main c4cf6df, where WS-E9.2, WS-D8.2 and L1.3's notes are merged. It
+adopts L1.3's second try, the fail-fast on a full attempt table (WS-P2.2's finding), which L1.3
+had reverted on a reading that did not reproduce.
+
+**The change** (`mt-interp::level0`, `Interpreter::level0_consider`). After the process's cheap
+checks — themselves after the predictor's say, so that its side effects stay as they were — an
+existing table is swept, and with no free slot the send runs inline at once:
+
+```rust
+if let Some(table) = process.level0.as_deref() {
+    self.level0_sweep(heap, process, table);
+    table.free_slot()?;
+}
+```
+
+The later `level0_sweep` before the slot search went: an existing table has been swept by then,
+and a new one is all free. A send whose table is full — eight slots resolved and kept by a loop's
+own frame until it returns (D.5), or live — so no longer pays the operands' checks, the authority's
+`verdict_at`, the scheduler's slot lookup, the `Arc` clone or `take_inline`, which the full table
+makes moot. Candidacy is counted where it was, and the suites' and soaks' counts are main's. One
+corner behaves differently. A send that a rewind left its frame at (H.3's inline-once flag) and
+that finds the table full now keeps its flag for its next candidacy, where the old order spent it
+on the full table; it still runs inline once, a little later. The code is the patch L1.3's notes
+recorded, which P2.2 measured: only its comment and `level0_consider`'s rustdoc name this slice,
+and its `if table.free_slot().is_none() { return None; }` is written `table.free_slot()?;` for
+clippy's `question_mark` lint, the same code.
+
+**The measurement: WS-P2.2's Hold 2** (20:49–21:36, quiet), in the `RESULTS.md` section of commit
+f58963ef on branch `worktree-agent-a5777db4e6504b9bc`. P2.2 built a scratch build `fullfst` of
+exactly this patch, at a source path of the same length as the tree it was compared with: c28a66e,
+main c4cf6df plus P2.2's benches.
+- **The full-table idle row** (P2.2's `full` row, a looped pure method sent from the loop's own
+  frame): +3.03 % (2.18–3.61 %) under the flag on main, about 86 ns a send; +1.37 % (1.25–2.50 %)
+  with `fullfst`, about 60 ns.
+- **Every other idle row**, flag off and on, within −0.6 % to +0.3 % of main's.
+
+L1.3's +16 ms reading of the `Plain` loop did not reproduce. It came from the path length, which
+changes the strings a binary embeds, as L1.3's notes suspected. By L1.3's keep rule — the full-table
+path falls beyond its spread, and no idle row moves beyond its own — the change is kept.
+
+**Verification** (on main c4cf6df with the change, each heavy job started through a guard that
+waits while the measuring lock exists):
+- **The suite**, 1772 tests: 1681 passing and 91 skipped without the flag under each executor;
+  1728 and 44 with it — main c4cf6df's counts, its reference runs taken beside.
+- **The fault-injection build**: 1725 and 47 without the flag, all 1772 passing with it.
+- **`Conformance-LevelZero` under `--level0`**: 47 of 47 over reference seeds 1 to 300 and parallel
+  seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the debug build with each executor: 47 of 47 with
+  each (the parallel run under `--timeout 300`, the 10 s default too short for a debug build
+  collecting at every seventh allocation).
+- **The model and the rows**: `level0_model` at its full bound with every seeded defect;
+  `level0_rows`.
+- **`scripts/check.sh`**: green (23:02–23:20, begun through the guard once WS-P2.2's lock was
+  gone). A first run from 22:16 stopped at clippy's `question_mark` lint on the patch's
+  `if … is_none() { return None; }`, now `table.free_slot()?;`. The suite's counts above were
+  taken before that rewrite, which is the same code.
+- **The live gauge's test** (below): `mt-interp`'s Level 0 tests, 13 of 13, the new one among
+  them.
+- **The image**: 574 classes and 6847 methods, as main's; runtime layout 9; version 0.1.0.
+
+**The live gauge** (WS-P2.2's question from its Hold 3). After the soak's selection ran once under
+the flag on 15 workers — 118 classes and 974 tests; 31 374 attempts, 17 950 accepted, 13 163
+dropped — 100 attempts were counted live at the pass's end. Does the gauge stay exact when owners
+end with abandoned attempts? It does, by construction:
+- Every attempt raises the gauge once, at its issue (`level0_issue`, beside `attempts`).
+- It lowers the gauge exactly once, with exactly one of `accepted` or `dropped`:
+  - `level0_accept` at an acceptance;
+  - `level0_count_drop` at the owner's look at a dropped slot or a stale one;
+  - `level0_abandon` at an abandonment — C.7's later slots, C.8's cancellation, or the owner's end
+    in `level0_end` — counted once under the issue record's `abandoned`.
+- The drops that follow an abandonment count nothing more: the owner's `Held → Dropped` and
+  `Done → Dropped` compare-and-swaps, the runner's second looks after its publication and after
+  its hand-back (818edce), and the owner's look again (`level0_settle_abandoned`).
+
+So within any one snapshot `attempts − accepted − dropped` equals the gauge, and an owner that
+settles leaves nothing live: `level0_end` abandons whatever it has not resolved. The new test
+`an_owner_cancelled_with_live_attempts_gives_each_back_to_the_live_gauge_once` (`mt-interp`'s
+Level 0 tests, seeds 1 to 3) checks this for a structured child cancelled by its sibling's failure
+with an attempt it never observed: the attempt is counted as dropped by cancellation, every
+attempt is accepted or dropped, and nothing is live afterwards.
+
+The pass's 100 are attempts of processes that had not ended when it read the gauge, for instance
+a process parked with attempts issued and not yet observed. Its own figures differ from that
+identity, 261 against 100, so they mix windows or snapshots; read in one snapshot, after every
+process of the pass has ended, the gauge is 0. No accounting bug, so no fix.
+
+**Round 3's open WS-L questions**, from P2.2's notes. The same pass refused about 2.1 million
+candidacies past the predictor — full tables, inadmissible operands, a receiver never admissible —
+against its 31 374 attempts, so both questions weigh:
+- **A candidate whose receiver is never admissible.** `OrderedCollection >> roomFor:` in the
+  `Plain` loop's wrap-around is refused at the receiver test (C.1, an ordinary receiver whose slots
+  it reads) on every send. The predictor never learns of it, since a refusal teaches it nothing, so
+  the send pays its candidacy each time. One lever: a refusal that teaches the record, as a drop
+  does.
+- **A slot held by a long-lived frame** (D.5). An accepted slot is freed only when its issuing
+  frame returns, so a loop in a long-lived frame — a doit, a server's loop, an actor's turn
+  method — fills the table with eight resolved slots and speculates no more until it returns.
+  This slice makes that state cheap, not rare. A lever would free a resolved slot once its result
+  has been substituted wherever the frame can still read the deferred reference.
+
 ## Implementation notes of slice A12.3 (WS-A12, round 2)
 
 Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37
