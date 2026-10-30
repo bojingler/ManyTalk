@@ -820,6 +820,7 @@ impl Host for CliHost {
                 DefinedShape::Variable => InstanceShape::Variable,
                 DefinedShape::Bytes => InstanceShape::Bytes,
                 DefinedShape::Words => InstanceShape::Words,
+                DefinedShape::Weak => InstanceShape::Weak,
             },
             instance_variables: spec.instance_variables.clone(),
             equality_key: spec.equality_key.clone(),

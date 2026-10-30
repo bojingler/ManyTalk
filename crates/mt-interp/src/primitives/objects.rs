@@ -191,6 +191,10 @@ pub fn inst_var_at_put<M: Mode>(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
+    // D47 (ADR-023 A.3, A.6; slice WS-W2.1): a `#weak` class has no named instance variable —
+    // every reader refuses one —, so the bound below fails every index of a weak object and this
+    // never writes a weak slot: reflection places a value there only through `basicAt:put:`,
+    // which refuses it.
     if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
         return Ok(PrimResult::Fail);
     }
@@ -208,6 +212,35 @@ pub fn inst_var_at_put<M: Mode>(
         Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
+}
+
+/// The refusal of a store of `value` into a slot of the weak object `receiver` (the owner's
+/// decision D47 on ADR-023's question 2, A.3; slice WS-W2.1; row `R-28.4-03`), or `None` when the
+/// slot takes it: `nil` — a slot written `nil` is empty, as a cleared one reads — and every
+/// identity object, a read-only one included. Every value is refused, decided by the referent's
+/// header branch and never by `isValue`, which a class may redefine: an immediate, `true`,
+/// `false`, a String, a Symbol, construction storage and every completed value, one embedding
+/// identity objects included. A deferred reference, which only a speculative attempt holds, is
+/// refused too: the signal drops the attempt, and the inline send decides on the resolved value
+/// (ADR-022 B.2). The text is `WeakArray >> at:put:`'s, so that `basicAt:put:` refuses as the
+/// corpus's own store does. The caller tests the receiver's format first.
+fn weak_store_refusal(
+    interp: &Interpreter,
+    heap: &Heap,
+    receiver: Oop,
+    value: Oop,
+) -> Option<String> {
+    let refused = match value.kind() {
+        mt_core::OopKind::Reference => value != interp.nil && heap.branch(value) == Branch::Value,
+        _ => true,
+    };
+    refused.then(|| {
+        format!(
+            "{} refuses a value (an instance of {}): a value has no lifetime to end (ADR-023 A.3, D47)",
+            interp.class_name_of(heap, receiver),
+            interp.class_name_of(heap, value)
+        )
+    })
 }
 
 /// Number of indexed slots of `oop` as Smalltalk sees them (0 for immediates and objects
@@ -290,7 +323,10 @@ pub fn basic_at<M: Mode>(
 }
 
 /// `Object >> basicAt:put:` through the barrier, in mode `M` (ADR-019 C.5; see
-/// [`inst_var_at_put`]): a byte or word write is logged by its 64-bit unit.
+/// [`inst_var_at_put`]): a byte or word write is logged by its 64-bit unit. Since slice WS-W2.1
+/// a slot of a weak object refuses a value with `InvalidArgument` before any change, decided by
+/// the referent's branch (D47; [`weak_store_refusal`]) — one test of the format the store reads
+/// anyway, so an ordinary store pays nothing for it.
 pub fn basic_at_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -309,7 +345,20 @@ pub fn basic_at_put<M: Mode>(
         return Ok(PrimResult::Fail);
     }
     let i = index as usize - 1;
-    let result = match heap.format(receiver) {
+    let format = heap.format(receiver);
+    // D47 (ADR-023 A.3; slice WS-W2.1): a weak slot refuses a value, before any change.
+    if format == Format::Weak
+        && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value)
+    {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            &refusal,
+        );
+    }
+    let result = match format {
         Format::Bytes => match value.small_integer_value() {
             Some(b @ 0..=255) => mt_authority::write_byte(
                 &mut M::access(&mut process.attempt),
