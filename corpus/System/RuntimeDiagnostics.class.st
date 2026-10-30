@@ -81,8 +81,10 @@ M7 (ADR-021 D.3, D.7, E.1, E.4 h; slice WS-A11.1): ownerOf: answers an object's 
 #readOnly, #escrow, #discarded or #retired, never a tag, an address or a worker (the inspector's
 diag.owner); collections the collector's counters { count. totalMillis. maxMillis. lastLiveWords.
 lastRootsVisited }; tagBudget the tag budget { issued. retired. credits. remaining }, counting
-only; and each record of leases goes on { ... regionKind. regionId }, the lease's region by its
-domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for shared storage.
+only — since slice WS-A12.3 { ... reissued }, the retired tags a full collection's census
+returned (ADR-022 J row 5) —; and each record of leases goes on { ... regionKind. regionId }, the
+lease's region by its domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for
+shared storage.
 
 M8 (ADR-022 N.1, N.3, A.3; §21.1, §21.6, §31; slice M8.0): levelZeroMode answers the
 session's Level 0 mode, #restricted when it runs restricted Level 0 (manytalk --level0, the one
@@ -404,13 +406,16 @@ RuntimeDiagnostics class >> collections [
 
 { #category : #ownership }
 RuntimeDiagnostics class >> tagBudget [
-	"The tag budget as a read-only record { issued. retired. credits. remaining } (ADR-021 E.4 h;
-	ADR-018 A.7, D.2, G.3): the subdivision tags this image lineage has issued, the issued tags
-	whose subdivision retired with its region, the tag credits admissions hold, and the tags still
-	available to new credits and creations — fewer by the tags the workers' batches of reserved
-	subdivision records hold unused, at most the workers times 64 (E.4 f). Counting only: the
-	baseline computes a workload's horizon from it (D37, question 10: the census and the reissue
-	of retired tags are M8's)."
+	"The tag budget as a read-only record { issued. retired. credits. remaining. reissued }
+	(ADR-021 E.4 h; ADR-018 A.7, D.2, G.3; ADR-022 J row 5): the subdivision tags this image
+	lineage has issued, a reissued tag counted again at each issue; the issues whose subdivision
+	retired with its region; the tag credits admissions hold; the tags still available to new
+	credits and creations — fewer by the tags the workers' batches of reserved subdivision records
+	hold unused, at most the workers times 64 (E.4 f); and the tags the session's full collections
+	returned to the budget, the retired tags their census proved no live object carries (slice
+	WS-A12.3), which are issued again before the lineage's high-water mark grows. Counting only:
+	the baseline computes a workload's horizon from it (D37, question 10) — since the reissue, the
+	longest interval between two full collections that the workload's rate of issue allows."
 	<primitive: #tagBudget>
 	self primitiveFailed
 ]

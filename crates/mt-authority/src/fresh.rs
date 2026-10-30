@@ -610,6 +610,18 @@ impl AuthorityTables {
         !self.fresh.defaults.is_empty() || self.has_batched_records()
     }
 
+    /// The fresh subdivisions the lease records name — every live allocation lease's and every
+    /// default lease record's of the map —, for the reissue's debug assertion that no tag a lease
+    /// names is freed (ADR-022 J row 5; `AuthorityTables::reissue_absent`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn fresh_subdivisions(&self) -> impl Iterator<Item = SubdivisionId> + '_ {
+        self.fresh
+            .leases
+            .values()
+            .map(|lease| lease.fresh)
+            .chain(self.fresh.defaults.values().map(|default| default.sub))
+    }
+
     /// Whether `sub` is `pid`'s live default subdivision or lies beneath it (A9.1; the ancestry
     /// arm of `validate_result` for an invoker whose own storage is its default lease's).
     pub fn default_covers(&self, pid: Pid, sub: SubdivisionId) -> bool {

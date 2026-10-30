@@ -12,7 +12,8 @@
 //! # Storage (ADR-018 A.7, G.3; slice M4.0)
 //!
 //! Regions, subdivisions and footprints are held **by id in maps** rather than vectors, each
-//! with a high-water mark: ids and tags are issued in ascending order and never reissued. A tag
+//! with a high-water mark: ids are issued in ascending order and never reissued, and so are tags
+//! until a full collection proves one absent (below). A tag
 //! below the mark without a subdivision record is **retired** and belongs to no region — the
 //! `NO_REGION` semantics of ADR-017 H, now without a record per tag — and two bits per retired
 //! tag record the kind of its former region, a process's, an actor's or a managed discard
@@ -24,7 +25,26 @@
 //! [`AuthorityTables::free_footprint`] are the storage operations; when they run — a forgotten
 //! process, a reclaimed actor, a discard, a returned lease — is WS-A7's and WS-A8's (G.3, C.7).
 //! The **tag budget** ([`TagBudget`]) counts the tags issued and the tag credits admissions
-//! hold (D.2): an image lineage issues at most [`TagBudget::limit`] tags.
+//! hold (D.2): an image lineage holds at most [`TagBudget::limit`] tags at once.
+//!
+//! # The census and the reissue of retired tags (ADR-022 J rows 5 and 6; slice WS-A12.3)
+//!
+//! A retired tag may still be carried by an object something reaches — a retained alias, which
+//! must keep failing —, so it is issued again only once a full collection has proved that no live
+//! object carries it: every retired tag **awaits a census** (a list of runs of tags, appended as
+//! tags retire); a collection whose hooks see one waiting ([`AuthorityTables::census_limit`]) notes
+//! every survivor's H1 tag in a bitmap over the issued range (`mt_heap::census`)
+//! and, the world still stopped, hands it to [`AuthorityTables::reissue_absent`], which turns every
+//! awaiting tag the census proves absent into a **free** tag — its kind bits cleared — and
+//! `mt_authority::TagReissue` flushes every authority cache inside the round. A free tag is
+//! issued again before the high-water mark grows, with a fresh record (`range_grants` 0, the
+//! parent and kind of its new creation, no lease): by [`AuthorityTables::create_region`], a
+//! registration, a lease's fresh storage, and a worker's batch, which takes a run of free tags.
+//! A tag a live grant, a lease, a pending registration or a batch names is never reissued: grants
+//! and leases name live subdivisions only (a region a grant names never retires; ADR-022's notes
+//! of slice A12.2), a pending registration holds no tag, and a tag in a batch the tables still
+//! hold waits until the batch leaves them. A tag a live object carries stays awaiting, census
+//! after census, until the object dies.
 //!
 //! # Creation and retirement (ADR-018 G.3; WS-A7)
 //!
@@ -223,40 +243,58 @@ pub enum RetiredKind {
 /// per-operation caches (`AuthorityContext`, ADR-002), so no subdivision ever carries it.
 pub const TAG_LIMIT: u32 = u32::MAX;
 
-/// The tag budget of an image lineage (ADR-018 G.3, D.2): tags are 32-bit (H1, ADR-001) and
-/// never reissued — the high-water mark travels with a saved image — so the tag space, not the
-/// pid space, bounds a long-running image. Admission secures a tag credit for every child and
-/// invocation (the tag of the home region it creates should it ever allocate) and a tag for
-/// every allocation lease, so an admission the space cannot cover fails with `ResourceExhausted`
-/// before acceptance, never later.
+/// The tag budget of an image lineage (ADR-018 G.3, D.2): tags are 32-bit (H1, ADR-001) and the
+/// high-water mark travels with a saved image, so the tag space, not the pid space, bounds a
+/// long-running image. Admission secures a tag credit for every child and invocation (the tag of
+/// the home region it creates should it ever allocate) and a tag for every allocation lease, so an
+/// admission the space cannot cover fails with `ResourceExhausted` before acceptance, never later.
 ///
 /// Since slice WS-A11.5 (ADR-021 E.4 f) the workers' batches of reserved subdivision records
 /// ([`crate::SubdivisionBatch`]) hold tags below the high-water mark that no subdivision carries
-/// yet: [`reserved`](Self::reserved) counts them apart, so `issued` stays the tags turned into
-/// subdivisions and the tags available are fewer by at most the batches' unused tags.
+/// yet: [`reserved`](Self::reserved) counts them apart, and the tags available are fewer by at most
+/// the batches' unused tags.
+///
+/// Since slice WS-A12.3 (ADR-022 J row 5) a full collection's census returns the retired tags no
+/// live object carries ([`free`](Self::free), counted in [`reissued`](Self::reissued)), which are
+/// issued again before the high-water mark grows: the limit bounds the tags **held at once** —
+/// [`held`](Self::held) —, no longer the tags a lineage ever issues, so a workload exhausts the
+/// budget only by spending it between two full collections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagBudget {
-    /// Subdivision tags issued so far by this image lineage: the tags turned into subdivisions —
-    /// the high-water mark less the two reserved tags and less [`reserved`](Self::reserved).
-    pub issued: u32,
+    /// Subdivision records created so far by this image lineage — the map's and the batches'
+    /// slots' —, a reissued tag counted again at each issue (64 bits: with reissue the count is
+    /// not bounded by the tag space). `issued` less the live subdivisions is the records that
+    /// retired.
+    pub issued: u64,
     /// Tag credits held by admissions, not yet turned into tags or handed back.
     pub credits: u32,
     /// Tags the workers' batches reserved and have not handed out (ADR-021 E.4 f): neither issued
-    /// nor available; at most the workers times [`crate::BATCH_TAGS`] while the batches are open,
-    /// and the unused tags of batches closed with some left (none in practice: a worker replaces
-    /// its batch when it is used up, and an image save gives the unused tails at the top back).
+    /// nor available; at most the workers times [`crate::BATCH_TAGS`] while the batches are open
+    /// (a worker replaces its batch when it is used up, an image save gives the unused tails at
+    /// the top back, and the unused tags of a batch that left the tables await a census).
     pub reserved: u32,
-    /// The subdivision tags a lineage can ever issue: tags 2 to 2³² − 2, that is 2³² − 3.
+    /// Tags a census proved absent that nothing has issued again (ADR-022 J row 5): available,
+    /// below the high-water mark.
+    pub free: u32,
+    /// The tags the censuses returned to the budget so far in this session — retired tags no live
+    /// object carried, and the unused tags of batches that left the tables — whether or not they
+    /// have been issued again (ADR-022 J row 5; `RuntimeDiagnostics tagBudget`'s `reissued`).
+    pub reissued: u64,
+    /// The tags held now: below the high-water mark and not [`free`](Self::free) — the live
+    /// subdivisions, the retired tags awaiting a census or still carried by a live object, the
+    /// batches' reserved tags.
+    pub held: u32,
+    /// The subdivision tags a lineage can hold at once: tags 2 to 2³² − 2, that is 2³² − 3.
     pub limit: u32,
 }
 
 impl TagBudget {
-    /// The tags still available to new credits or creations.
+    /// The tags still available to new credits or creations: the limit less the tags held and
+    /// less the credits.
     pub const fn available(self) -> u32 {
         self.limit
-            .saturating_sub(self.issued)
+            .saturating_sub(self.held)
             .saturating_sub(self.credits)
-            .saturating_sub(self.reserved)
     }
 }
 
@@ -464,6 +502,69 @@ impl Bits {
             self.0[word] &= !(1 << (id % 64));
         }
     }
+
+    /// Clears the bits of the ids `start..end`, a word at a time (a census's reissue, ADR-022 J
+    /// row 5).
+    pub(crate) fn clear_range(&mut self, start: u32, end: u32) {
+        let end = u64::from(end).min(self.0.len() as u64 * 64);
+        let mut at = u64::from(start);
+        while at < end {
+            let word = (at / 64) as usize;
+            let base = word as u64 * 64;
+            let hi = (end - base).min(64);
+            self.0[word] &= !bit_span((at - base) as u32, hi as u32);
+            at = base + hi;
+        }
+    }
+}
+
+/// The bits `lo..hi` of a word (`lo < hi <= 64`).
+fn bit_span(lo: u32, hi: u32) -> u64 {
+    let ones = if hi - lo >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << (hi - lo)) - 1
+    };
+    ones << lo
+}
+
+/// Appends the run of tags `start..end` to `runs`, joining it to the last run when they meet: the
+/// lists of runs of the census and the reissue (ADR-022 J row 5).
+fn push_run(runs: &mut Vec<(u32, u32)>, start: u32, end: u32) {
+    if start >= end {
+        return;
+    }
+    match runs.last_mut() {
+        Some(last) if last.1 == start => last.1 = end,
+        _ => runs.push((start, end)),
+    }
+}
+
+/// `runs` sorted by their first tag, overlapping and adjacent runs joined.
+fn merged_runs(mut runs: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    runs.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(runs.len());
+    for (start, end) in runs {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// Appends the runs of tags of `word` whose bits `mask` sets (bit `i` for tag `64 * word + i`;
+/// never tag 2³² − 1, [`TAG_LIMIT`], which no subdivision carries).
+fn push_mask_runs(runs: &mut Vec<(u32, u32)>, word: u32, mut mask: u64) {
+    let base = u64::from(word) * 64;
+    while mask != 0 {
+        let start = mask.trailing_zeros();
+        let len = (mask >> start).trailing_ones();
+        let (a, b) = (base + u64::from(start), base + u64::from(start + len));
+        debug_assert!(b <= u64::from(TAG_LIMIT), "a run within the tag space");
+        push_run(runs, a as u32, b.min(u64::from(TAG_LIMIT)) as u32);
+        mask &= !bit_span(start, start + len);
+    }
 }
 
 /// A live region with its `RegionControl` object (`Oop::NULL` when none exists), a GC root, and
@@ -539,10 +640,34 @@ pub struct AuthorityTables {
     /// [`subdivision`](Self::subdivision) as one of the map does.
     batches: Vec<Arc<crate::batch::SubdivisionBatch>>,
     /// Every tag ever reserved for a batch (a batch closed at an image save gives its unused tail
-    /// back).
+    /// back, and one leaving the tables hands its unused tags to the census).
     batch_tags: u64,
     /// The slots taken in batches that left the tables (their records retired or promoted).
     dropped_taken: u64,
+    /// The subdivision records created in the map
+    /// ([`install_subdivision`](Self::install_subdivision)): with the slots taken and the
+    /// restored lineage's tags, the budget's `issued`.
+    map_issued: u64,
+    /// The tags a restored image's lineage issued before this session (the gaps of
+    /// [`retire_tags`](Self::retire_tags)), counted as issued and retired.
+    inherited: u64,
+    /// The retired tags **awaiting a census** (ADR-022 J row 5; slice WS-A12.3): runs of tags,
+    /// appended as tags retire — a record leaving the map, a batch leaving the tables with its
+    /// retired, promoted-and-retired and unused slots, a restore's gaps —, sorted and merged by
+    /// [`reissue_absent`](Self::reissue_absent), which keeps the tags a live object still carries.
+    awaiting: Vec<(u32, u32)>,
+    /// The **free** tags: retired tags a census proved absent, not issued again yet — runs,
+    /// ascending and disjoint, below the high-water mark, the highest never ending at it (it is
+    /// lowered instead, [`trim_free_top`](Self::trim_free_top)), none in a batch's range.
+    free: Vec<(u32, u32)>,
+    /// How many tags `free` holds.
+    free_count: u32,
+    /// The tags the censuses returned to the budget in this session (the budget's `reissued`).
+    reissued: u64,
+    /// The records whose list of children may still name retired children (`retire_subtree`
+    /// removes a child from its parent's list lazily, ADR-018 A9.1): compacted before a census
+    /// frees a tag, so that no live list names a tag issued again.
+    lazy_parents: Vec<u32>,
     /// The grant table (ADR-018 B.2): what the barrier consults about borrows.
     pub(crate) grants: crate::grants::GrantTable,
     /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
@@ -568,7 +693,8 @@ const SHARED_TAG_FILTER_WORDS: usize = 256;
 /// A lock-free, conservative set of the tags of shared regions of ordinary objects (ADR-019 J.3;
 /// WS-A9.4): one bit per `tag mod 16384`, set under the tables' write lock when a subdivision of
 /// such a region takes its tag — before any object can carry it — and never cleared, since shared
-/// regions never retire and tags are never reissued. A clear bit says that no shared region
+/// regions never retire, so their tags never return to a census (ADR-022 J row 5; a reissued
+/// tag a shared region takes is set like any other). A clear bit says that no shared region
 /// carries the tag, which the trusted accessors and an attempt's owned writes ask on their paths
 /// (one atomic load); a set bit only that one may, which the tables then decide under the lock.
 /// Empty while no shared region lives, region 0 never in it.
@@ -625,6 +751,13 @@ impl AuthorityTables {
             batches: Vec::new(),
             batch_tags: 0,
             dropped_taken: 0,
+            map_issued: 0,
+            inherited: 0,
+            awaiting: Vec::new(),
+            free: Vec::new(),
+            free_count: 0,
+            reissued: 0,
+            lazy_parents: Vec::new(),
             grants: crate::grants::GrantTable::default(),
             fresh: crate::fresh::FreshTable::default(),
             access_queues: crate::grants::AccessQueues::default(),
@@ -657,13 +790,21 @@ impl AuthorityTables {
     /// `OwnedRegion create`; also the process-owned region of every new process, §4.3).
     ///
     /// The uncounted form, for the boot, a restore and the tests: it takes the next tag without
-    /// consulting the budget (a debug assertion guards the space). Run-time creation uses
+    /// consulting the budget (a debug assertion guards the space) — a free tag first, which a
+    /// census proved absent (ADR-022 J row 5). Run-time creation uses
     /// [`try_create_region`](Self::try_create_region) or
     /// [`create_region_from_credit`](Self::create_region_from_credit) (ADR-018 G.3).
     pub fn create_region(&mut self, domain: Domain) -> RegionId {
+        let root = self.issue_tag();
+        self.create_region_rooted(domain, root)
+    }
+
+    /// A region of `domain` whose root subdivision takes the tag `root` (the caller took it from
+    /// the free tags or the high-water mark).
+    fn create_region_rooted(&mut self, domain: Domain, root: SubdivisionId) -> RegionId {
         let region = RegionId(self.next_region);
         self.next_region += 1;
-        let sub = self.new_subdivision(region, None, SubdivisionKind::Registered);
+        let sub = self.install_subdivision(root, region, None, SubdivisionKind::Registered);
         self.regions.insert(
             region.0,
             RegionEntry {
@@ -777,13 +918,37 @@ impl AuthorityTables {
     }
 
     /// The tags available to new credits and creations (ADR-018 G.3; [`TagBudget::available`]) in
-    /// O(1): the lineage's limit less every tag below the high-water mark — issued, or reserved
-    /// in a worker's batch (ADR-021 E.4 f) — and less the credits held, `credits` the count to
-    /// read them as.
+    /// O(1): the lineage's limit less every tag held below the high-water mark — issued, retired
+    /// and not proved absent yet, or reserved in a worker's batch (ADR-021 E.4 f) — and less the
+    /// credits held, `credits` the count to read them as. The free tags a census returned are
+    /// below the mark and available (ADR-022 J row 5).
     fn spare_with(&self, credits: u32) -> u32 {
         (TAG_LIMIT - Tag::FIRST_SUBDIVISION)
-            .saturating_sub(self.next_tag - Tag::FIRST_SUBDIVISION)
+            .saturating_sub(self.held_tags())
             .saturating_sub(credits)
+    }
+
+    /// The tags held below the high-water mark: all of them but the free ones.
+    fn held_tags(&self) -> u32 {
+        (self.next_tag - Tag::FIRST_SUBDIVISION) - self.free_count
+    }
+
+    /// The tag of a new subdivision record of the map: the highest free tag, which a census proved
+    /// absent (ADR-022 J row 5), else the next above the high-water mark. Allocates nothing.
+    fn issue_tag(&mut self) -> SubdivisionId {
+        if let Some(run) = self.free.last_mut() {
+            run.1 -= 1;
+            let tag = run.1;
+            if run.0 == run.1 {
+                self.free.pop();
+            }
+            self.free_count -= 1;
+            return SubdivisionId(tag);
+        }
+        debug_assert!(self.next_tag < TAG_LIMIT, "the tag space is exhausted");
+        let id = SubdivisionId(self.next_tag);
+        self.next_tag += 1;
+        id
     }
 
     /// Checks that the budget can issue one more tag beside the credits held (ADR-018 G.3):
@@ -803,7 +968,9 @@ impl AuthorityTables {
     }
 
     /// Creates a subdivision of `region` under `parent` (a root when `None`), taking the next
-    /// tag. Allocates nothing once [`reserve_subdivisions`](Self::reserve_subdivisions) and
+    /// tag — a free one first (ADR-022 J row 5), with a fresh record: no range grant, no child,
+    /// the parent and kind given here. Allocates nothing once
+    /// [`reserve_subdivisions`](Self::reserve_subdivisions) and
     /// [`reserve_children`](Self::reserve_children) secured the room (an allocation lease's fresh
     /// subdivision at acceptance, ADR-018 C.1).
     pub(crate) fn new_subdivision(
@@ -815,9 +982,24 @@ impl AuthorityTables {
         // The tag budget (G.3): run-time creation checks it before any effect (`take_tag`), or
         // spends a credit; the uncounted forms (the boot, a restore, the tests) only assert the
         // space, which is never wrapped.
-        debug_assert!(self.next_tag < TAG_LIMIT, "the tag space is exhausted");
-        let id = SubdivisionId(self.next_tag);
-        self.next_tag += 1;
+        let id = self.issue_tag();
+        self.install_subdivision(id, region, parent, kind)
+    }
+
+    /// Installs the record of a new subdivision `id` (a tag no record carries: a free one, or one
+    /// from the high-water mark) of `region` under `parent`, counted among the tags issued.
+    fn install_subdivision(
+        &mut self,
+        id: SubdivisionId,
+        region: RegionId,
+        parent: Option<SubdivisionId>,
+        kind: SubdivisionKind,
+    ) -> SubdivisionId {
+        debug_assert!(
+            !self.subdivisions.contains_key(&id.0) && self.batch_of(id.0).is_none(),
+            "a tag no record and no batch holds"
+        );
+        self.map_issued += 1;
         self.subdivisions.insert(
             id.0,
             Subdivision {
@@ -899,7 +1081,8 @@ impl AuthorityTables {
     /// Retires the subdivision `sub` with every subdivision beneath it (ADR-018 A9.1, G.3): their
     /// records leave the tables, each tag keeping the bits of its region's kind — `actor` for an
     /// actor's region — so no verdict changes, and `sub` leaves its parent's list of children
-    /// lazily (the list is compacted in place once half of it has retired). Runs in a retirement
+    /// lazily (the list is compacted in place once half of it has retired, and before a census
+    /// frees a tag, ADR-022 J row 5). Each retired tag awaits a census. Runs in a retirement
     /// batch, outside every settlement. Answers how many subdivisions retired.
     pub(crate) fn retire_subtree(&mut self, sub: SubdivisionId, actor: bool) -> usize {
         let Some(parent) = self.subdivisions.get(&sub.0).map(|s| s.parent) else {
@@ -911,15 +1094,21 @@ impl AuthorityTables {
             if let Some(record) = self.subdivisions.remove(&s.0) {
                 stack.extend(record.children);
                 self.actor_tags.set(s.0, actor);
+                push_run(&mut self.awaiting, s.0, s.0 + 1);
                 retired += 1;
             }
         }
         if let Some(p) = parent {
+            let mut lazy = false;
             let compact = self.subdivisions.get_mut(&p.0).and_then(|record| {
                 record.retired_children += 1;
+                lazy = record.retired_children == 1;
                 (record.retired_children as usize * 2 > record.children.len())
                     .then(|| std::mem::take(&mut record.children))
             });
+            if lazy {
+                self.lazy_parents.push(p.0);
+            }
             if let Some(mut children) = compact {
                 children.retain(|c| self.subdivisions.contains_key(&c.0));
                 if let Some(record) = self.subdivisions.get_mut(&p.0) {
@@ -1011,13 +1200,14 @@ impl AuthorityTables {
     /// Opens a worker's batch of reserved subdivision records (ADR-021 E.4 f; [`crate::batch`]),
     /// under the write lock: `previous`, the worker's used-up batch, is closed; closed batches
     /// whose every slot retired, moved into the map or stayed unused leave the tables, their
-    /// retired tags' bits moving into the tables' bits; then up to `slots.len()` tags — as many
-    /// as the budget has to spare beside the credits held, which it reserves for good — are taken
-    /// above the high-water mark for the new batch, which answers for its slots from now on.
-    /// `None` when the budget has none to spare: the child then creates its subdivision from its
-    /// own credit as before ([`AuthorityTables::create_default_from_credit`]), which cannot fail.
-    /// `slots` is allocated by the caller before it takes the lock
-    /// ([`crate::SharedTables::open_batch`]).
+    /// retired tags' bits moving into the tables' bits; then up to `slots.len()` consecutive tags —
+    /// as many as the budget has to spare beside the credits held, which it reserves for good —
+    /// are taken for the new batch, which answers for its slots from now on: a run of free tags a
+    /// census proved absent when one holds them all (ADR-022 J row 5), else from the high-water
+    /// mark, else the highest free run's tags when the mark has fewer left. `None` when the
+    /// budget has none to spare: the child then creates its subdivision from its own credit as
+    /// before ([`AuthorityTables::create_default_from_credit`]), which cannot fail. `slots` is
+    /// allocated by the caller before it takes the lock ([`crate::SharedTables::open_batch`]).
     pub(crate) fn open_batch(
         &mut self,
         previous: Option<Arc<crate::batch::SubdivisionBatch>>,
@@ -1028,18 +1218,13 @@ impl AuthorityTables {
         }
         self.drop_spent_batches();
         let spare = self.spare_with(self.tag_credits.load(Ordering::Acquire));
-        let n = u32::try_from(slots.len()).unwrap_or(u32::MAX).min(spare);
-        if n == 0 {
+        let want = u32::try_from(slots.len()).unwrap_or(u32::MAX).min(spare);
+        if want == 0 {
             return None;
         }
+        let (first, n) = self.reserve_batch_tags(want);
         let mut slots = slots.into_vec();
         slots.truncate(n as usize);
-        let first = self.next_tag;
-        debug_assert!(
-            u64::from(first) + u64::from(n) <= u64::from(TAG_LIMIT),
-            "the tag space is exhausted"
-        );
-        self.next_tag += n;
         self.batch_tags += u64::from(n);
         let batch = Arc::new(crate::batch::SubdivisionBatch::new(
             first,
@@ -1047,20 +1232,60 @@ impl AuthorityTables {
             Arc::clone(&self.tag_credits),
             Arc::clone(&self.fresh.live_defaults),
         ));
-        // Tags only grow, so the list stays ordered by first tag.
-        self.batches.push(Arc::clone(&batch));
+        // The list stays ordered by first tag: a batch of free tags lies below the mark, in no
+        // other batch's range.
+        let at = self.batches.partition_point(|b| b.first() < first);
+        self.batches.insert(at, Arc::clone(&batch));
         Some(batch)
+    }
+
+    /// `want` consecutive tags for a batch (`want` at most what the budget spares), as `(first,
+    /// count)`: the top of the highest free run that holds them all (ADR-022 J row 5), else from
+    /// the high-water mark, else — the mark having fewer left — the highest free run's top tags,
+    /// fewer than `want`. So a batch is whole while the free tags allow, and the free tags are
+    /// issued before the mark grows.
+    fn reserve_batch_tags(&mut self, want: u32) -> (u32, u32) {
+        let whole = self.free.iter().rposition(|&(a, b)| b - a >= want);
+        let take = match whole {
+            Some(i) => Some((i, want)),
+            None if TAG_LIMIT - self.next_tag >= want => None,
+            None => self
+                .free
+                .len()
+                .checked_sub(1)
+                .map(|i| (i, want.min(self.free[i].1 - self.free[i].0))),
+        };
+        match take {
+            Some((i, n)) => {
+                let run = &mut self.free[i];
+                run.1 -= n;
+                let first = run.1;
+                if run.0 == run.1 {
+                    self.free.remove(i);
+                }
+                self.free_count -= n;
+                (first, n)
+            }
+            None => {
+                let first = self.next_tag;
+                debug_assert!(
+                    u64::from(first) + u64::from(want) <= u64::from(TAG_LIMIT),
+                    "the tag space is exhausted"
+                );
+                self.next_tag += want;
+                (first, want)
+            }
+        }
     }
 
     /// The closed batches whose every slot retired, moved into the map or stayed unused leave
     /// the tables (ADR-021 E.4 f): each retired slot's tag keeps its bits in the tables' bits, as
-    /// a retired record of the map does, and its taken slots join the count of tags issued.
+    /// a retired record of the map does, and its taken slots join the count of tags issued. Their
+    /// tags await a census (ADR-022 J row 5): the retired slots', the promoted slots' whose
+    /// record has left the map since, and the unused ones, which no holder ever had — they are
+    /// no longer reserved.
     fn drop_spent_batches(&mut self) {
-        if !self
-            .batches
-            .iter()
-            .any(|b| b.is_closed() && b.active() == 0)
-        {
+        if !self.has_spent_batches() {
             return;
         }
         let batches = std::mem::take(&mut self.batches);
@@ -1074,10 +1299,28 @@ impl AuthorityTables {
                     self.actor_tags.set(tag, kind == RetiredKind::Actor);
                     self.discarded_tags.set(tag, kind == RetiredKind::Discarded);
                     self.sealed_tags.set(tag, sealed);
+                    push_run(&mut self.awaiting, tag, tag + 1);
+                } else if !self.subdivisions.contains_key(&tag) {
+                    // Promoted, and retired from the map while the batch was held.
+                    push_run(&mut self.awaiting, tag, tag + 1);
                 }
+            }
+            let (unused, end) = (batch.first() + batch.taken(), batch.end());
+            if unused < end {
+                push_run(&mut self.awaiting, unused, end);
+                self.batch_tags -= u64::from(end - unused);
             }
             self.dropped_taken += u64::from(batch.taken());
         }
+    }
+
+    /// Whether a closed batch whose every slot retired, moved into the map or stayed unused is
+    /// still in the tables (it leaves them at the next
+    /// [`drop_spent_batches`](Self::drop_spent_batches)).
+    fn has_spent_batches(&self) -> bool {
+        self.batches
+            .iter()
+            .any(|b| b.is_closed() && b.active() == 0)
     }
 
     /// Moves the record of `sub` out of its worker's batch into the map (ADR-021 E.4 f; under the
@@ -1252,15 +1495,17 @@ impl AuthorityTables {
             .filter(|r| self.regions.contains_key(&r.0))
     }
 
-    /// The next tag a subdivision would receive: one past the highest tag issued (the
-    /// high-water mark an image save records, ADR-017 H).
+    /// The high-water mark: one past the highest tag issued or reserved (the mark an image save
+    /// records, ADR-017 H), the tag a new subdivision receives once no free tag is left — the free
+    /// ones below it are issued first (ADR-022 J row 5).
     pub fn next_tag(&self) -> u32 {
         self.next_tag
     }
 
     /// The kind of owner of a retired tag (ADR-018 G.3): `Some` for a tag below the high-water
     /// mark that has no subdivision record — retired by [`retire_region`](Self::retire_region)
-    /// or by a restore ([`retire_tags`](Self::retire_tags)) —, `None` for a live, reserved or
+    /// or by a restore ([`retire_tags`](Self::retire_tags)), and a free tag, whose bits a census
+    /// cleared (ADR-022 J row 5: no object carries it) —, `None` for a live, reserved or
     /// never-issued tag.
     pub fn retired_tag_kind(&self, tag: Tag) -> Option<RetiredKind> {
         let index = tag.subdivision_index()?;
@@ -1315,8 +1560,9 @@ impl AuthorityTables {
     /// Retires `region` (ADR-018 G.3): its record, its subdivisions and its footprint records
     /// leave the tables; each tag keeps its bits — the kind of the region, process, actor or
     /// discard, and whether it was sealed —, the region id one bit (sealed), and each footprint
-    /// id one bit, its validity now, so no verdict, classification or descriptor answer changes,
-    /// and none of the ids or tags is ever issued again. A region of a process or actor domain
+    /// id one bit, its validity now, so no verdict, classification or descriptor answer changes;
+    /// none of the ids is ever issued again, and a tag only once a census has proved that no live
+    /// object carries it (ADR-022 J row 5). A region of a process or actor domain
     /// outside escrow retires — the caller vouches that its owner is gone, since only the owner
     /// could unseal a sealed one (WS-A7, slice A7.4) —, and so does a managed discard; shared,
     /// escrowed and runtime regions are untouched (`false`, and nothing changes). Which regions
@@ -1422,6 +1668,8 @@ impl AuthorityTables {
                     self.discarded_tags
                         .set(sub.0, kind == RetiredKind::Discarded);
                     self.sealed_tags.set(sub.0, sealed);
+                    // It awaits a census (ADR-022 J row 5).
+                    push_run(&mut self.awaiting, sub.0, sub.0 + 1);
                 }
             }
         }
@@ -1467,11 +1715,12 @@ impl AuthorityTables {
     }
 
     /// The tag budget: tags issued, credits held, tags the workers' batches reserved and have not
-    /// handed out, the lineage's limit (ADR-018 G.3; ADR-021 E.4 h, f). The tags issued are the
-    /// high-water mark's less the batches' unused ones — every tag below the mark is either
-    /// turned into a subdivision or held by a batch —, which this sums over the open batches.
+    /// handed out, the free tags and the tags the censuses returned, the tags held and the
+    /// lineage's limit (ADR-018 G.3; ADR-021 E.4 h, f; ADR-022 J row 5). The tags issued are the
+    /// records created — the map's, the slots the batches handed out, sums over the batches held,
+    /// and the restored lineage's tags —, a reissued tag counted again; the tags held, the
+    /// high-water mark's less the free ones.
     pub fn tag_budget(&self) -> TagBudget {
-        let below = u64::from(self.next_tag - Tag::FIRST_SUBDIVISION);
         let taken: u64 = self.dropped_taken
             + self
                 .batches
@@ -1480,10 +1729,202 @@ impl AuthorityTables {
                 .sum::<u64>();
         let reserved = self.batch_tags.saturating_sub(taken);
         TagBudget {
-            issued: u32::try_from(below.saturating_sub(reserved)).unwrap_or(u32::MAX),
+            issued: self.inherited + self.map_issued + taken,
             credits: self.tag_credits.load(Ordering::Acquire),
             reserved: u32::try_from(reserved).unwrap_or(u32::MAX),
+            free: self.free_count,
+            reissued: self.reissued,
+            held: self.held_tags(),
             limit: TAG_LIMIT - Tag::FIRST_SUBDIVISION,
+        }
+    }
+
+    /// Whether the retired tag `tag` awaits a census's proof (ADR-022 J row 5; diagnostics and
+    /// tests): retired, not yet proved absent — or still carried by a live object.
+    pub fn awaits_census(&self, tag: Tag) -> bool {
+        self.awaiting
+            .iter()
+            .any(|&(start, end)| (start..end).contains(&tag.0))
+    }
+
+    /// Whether `tag` is free (ADR-022 J row 5; diagnostics and tests): a census proved that no live
+    /// object carries it and nothing has issued it again.
+    pub fn is_free_tag(&self, tag: Tag) -> bool {
+        self.free
+            .iter()
+            .any(|&(start, end)| (start..end).contains(&tag.0))
+    }
+
+    /// The census the tables need of the next full collection (ADR-022 J row 5; the hooks'
+    /// `census_limit`, `mt_heap::CollectionHooks`): `Some(limit)` — the tags below the high-water
+    /// mark — while a retired tag awaits a proof or a spent batch waits to leave the tables with
+    /// its tags, `None` otherwise, so that a collection with nothing to prove notes nothing.
+    pub fn census_limit(&self) -> Option<u32> {
+        (!self.awaiting.is_empty() || self.has_spent_batches()).then_some(self.next_tag)
+    }
+
+    /// The reissue of retired tags (ADR-022 J rows 5 and 6; slice WS-A12.3), with the world stopped
+    /// after a full collection's census: `absent(word)` answers, as the bit mask of the tags
+    /// `64 * word ..= 64 * word + 63`, which of them the census proved that no live object carries
+    /// (`mt_heap::TagCensus::absent_mask`; a tag outside the census never). In order:
+    ///
+    /// 1. the spent batches leave the tables, their tags awaiting the proof
+    ///    (`drop_spent_batches`);
+    /// 2. every record whose list of children may still name a retired child is compacted, so
+    ///    that no live list names a tag about to be issued again;
+    /// 3. each awaiting tag the census proves absent becomes **free** — its kind and seal bits
+    ///    cleared, so its next record starts afresh —, a tag a live object carries stays awaiting
+    ///    for the next census, and a tag inside a batch the tables still hold leaves the list, to
+    ///    return with its batch;
+    /// 4. the free run that reaches the high-water mark lowers the mark instead
+    ///    (`trim_free_top`).
+    ///
+    /// The caller flushes every authority cache before the world runs again
+    /// (`mt_authority::TagReissue`). A free tag is issued again before the mark grows, by a
+    /// record of the map or a worker's batch, with a fresh record. Answers how many tags became
+    /// free. Allocates in the tables' lists only, never in the heap.
+    pub fn reissue_absent(&mut self, absent: &dyn Fn(u32) -> u64) -> u32 {
+        self.drop_spent_batches();
+        self.compact_lazy_parents();
+        let runs = merged_runs(std::mem::take(&mut self.awaiting));
+        let mut kept: Vec<(u32, u32)> = Vec::new();
+        let mut freed: Vec<(u32, u32)> = Vec::new();
+        let mut held = 0;
+        for (start, end) in runs {
+            let end = end.min(self.next_tag);
+            let mut at = start;
+            while at < end {
+                // The batches held are ordered and disjoint; `at` only grows.
+                while self.batches.get(held).is_some_and(|b| b.end() <= at) {
+                    held += 1;
+                }
+                let (until, in_batch) = match self.batches.get(held) {
+                    Some(batch) if batch.first() <= at => (batch.end().min(end), true),
+                    Some(batch) => (batch.first().min(end), false),
+                    None => (end, false),
+                };
+                if !in_batch {
+                    Self::sort_by_census(at, until, absent, &mut kept, &mut freed);
+                }
+                at = until;
+            }
+        }
+        self.awaiting = kept;
+        let count: u32 = freed.iter().map(|&(a, b)| b - a).sum();
+        if count == 0 {
+            return 0;
+        }
+        #[cfg(debug_assertions)]
+        self.assert_unnamed(&freed);
+        for &(a, b) in &freed {
+            self.actor_tags.clear_range(a, b);
+            self.discarded_tags.clear_range(a, b);
+            self.sealed_tags.clear_range(a, b);
+        }
+        let all = std::mem::take(&mut self.free);
+        self.free = merged_runs(all.into_iter().chain(freed).collect());
+        self.free_count += count;
+        self.reissued += u64::from(count);
+        self.trim_free_top();
+        count
+    }
+
+    /// Sorts the awaiting tags `start..end` by the census, 64 at a time: those it proves absent
+    /// into `freed`, the others into `kept`.
+    fn sort_by_census(
+        start: u32,
+        end: u32,
+        absent: &dyn Fn(u32) -> u64,
+        kept: &mut Vec<(u32, u32)>,
+        freed: &mut Vec<(u32, u32)>,
+    ) {
+        let mut at = start;
+        while at < end {
+            let word = at / 64;
+            let base = word * 64;
+            let hi = (u64::from(end) - u64::from(base)).min(64) as u32;
+            let mask = bit_span(at - base, hi);
+            let gone = absent(word) & mask;
+            push_mask_runs(freed, word, gone);
+            push_mask_runs(kept, word, mask & !gone);
+            at = base + hi;
+        }
+    }
+
+    /// Compacts the lists of children that may still name retired children (ADR-018 A9.1's lazy
+    /// removal): before a census frees their tags, so that no live list names a tag issued again
+    /// (ADR-022 J row 5).
+    fn compact_lazy_parents(&mut self) {
+        for p in std::mem::take(&mut self.lazy_parents) {
+            let Some(mut children) = self.subdivisions.get_mut(&p).and_then(|record| {
+                (record.retired_children > 0).then(|| std::mem::take(&mut record.children))
+            }) else {
+                continue;
+            };
+            children.retain(|c| self.subdivisions.contains_key(&c.0));
+            if let Some(record) = self.subdivisions.get_mut(&p) {
+                record.children = children;
+                record.retired_children = 0;
+            }
+        }
+    }
+
+    /// Lowers the high-water mark over the free run that reaches it (ADR-022 J row 5): those tags
+    /// are free, so no record, batch or object holds one, and the mark — the census's range, a
+    /// saved image's mark — stays at the highest tag held.
+    fn trim_free_top(&mut self) {
+        while let Some(&(start, end)) = self.free.last() {
+            if end != self.next_tag {
+                break;
+            }
+            self.next_tag = start;
+            self.free_count -= end - start;
+            self.free.pop();
+        }
+    }
+
+    /// The tags the tables' structures name besides the records' own (debug builds: the reissue's
+    /// assertion that none of them is freed, ADR-022 J row 5): every live grant's subdivisions,
+    /// every allocation and default lease's fresh subdivision, every record's parent, a batch's
+    /// records' included.
+    #[cfg(debug_assertions)]
+    fn assert_unnamed(&self, freed: &[(u32, u32)]) {
+        use crate::grants::Coverage;
+        fn subdivisions_of(coverage: &Coverage, named: &mut std::collections::HashSet<u32>) {
+            match coverage {
+                Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
+                    named.insert(sub.0);
+                }
+                Coverage::Union(parts) => parts.iter().for_each(|p| subdivisions_of(p, named)),
+                Coverage::SharedCells { .. } => {}
+            }
+        }
+        let mut named = std::collections::HashSet::new();
+        for &region in self.regions.keys() {
+            for grant in self.grants_of_region(RegionId(region)) {
+                subdivisions_of(&grant.coverage, &mut named);
+            }
+        }
+        named.extend(self.fresh_subdivisions().map(|s| s.0));
+        named.extend(
+            self.subdivisions
+                .values()
+                .filter_map(|s| s.parent.map(|p| p.0)),
+        );
+        for batch in &self.batches {
+            for (_, slot) in batch.taken_slots() {
+                if let Some(parent) = slot.record().and_then(|r| r.parent) {
+                    named.insert(parent.0);
+                }
+            }
+        }
+        for &(a, b) in freed {
+            for tag in a..b {
+                assert!(
+                    !self.subdivisions.contains_key(&tag) && !named.contains(&tag),
+                    "a reissued tag {tag} is named by a live record, grant or lease"
+                );
+            }
         }
     }
 
@@ -1596,26 +2037,36 @@ impl AuthorityTables {
     /// Retires every tag below `next` the tables have not issued (ADR-017 H): the high-water
     /// mark rises to `next`, and the tags below it without a record belong to no region
     /// ([`NO_REGION`]; ADR-018 A.7: no record per tag), so an object of a saved image carrying
-    /// such a tag stays inaccessible and a tag is never issued twice. Their kind is unknown:
-    /// they read as [`RetiredKind::Process`].
+    /// such a tag stays inaccessible. Their kind is unknown: they read as
+    /// [`RetiredKind::Process`]. They count among the tags issued — the lineage's — and await a
+    /// census (ADR-022 J row 5): the session's first collection returns those no saved object
+    /// carries, so a tag is issued twice only after such a proof.
     pub fn retire_tags(&mut self, next: u32) {
-        self.next_tag = self.next_tag.max(next);
+        if next > self.next_tag {
+            push_run(&mut self.awaiting, self.next_tag, next);
+            self.inherited += u64::from(next - self.next_tag);
+            self.next_tag = next;
+        }
     }
 
     /// Restores a region of a saved image (ADR-017 H): a fresh region owned by `domain` whose
     /// root subdivision carries `root_tag` again, so the objects saved with that tag in H1 are
     /// its members. The subdivision table grows to the tag, the gap filled with retired tags
-    /// ([`retire_tags`](Self::retire_tags)); regions are restored in ascending tag order.
+    /// ([`retire_tags`](Self::retire_tags)); regions are restored in ascending tag order. The root
+    /// takes `root_tag` itself, never a free tag.
     pub fn restore_region(
         &mut self,
         domain: Domain,
         root_tag: Tag,
     ) -> Result<RegionId, RestoreError> {
         match root_tag.subdivision_index() {
-            Some(index) if index >= self.next_tag() => self.retire_tags(index),
+            Some(index) if index >= self.next_tag() && index < TAG_LIMIT => {
+                self.retire_tags(index);
+            }
             _ => return Err(RestoreError::TagTaken(root_tag)),
         }
-        let region = self.create_region(domain);
+        self.next_tag += 1;
+        let region = self.create_region_rooted(domain, SubdivisionId(root_tag.0));
         debug_assert_eq!(self.root_tag(region), root_tag);
         Ok(region)
     }
@@ -1878,7 +2329,8 @@ impl AuthorityTables {
 
     /// How many subdivisions live — the tags issued that have a record, in the map or in a
     /// worker's batch (ADR-021 E.4 f) (`RuntimeDiagnostics tagBudget`'s `retired` is the issued
-    /// tags beyond them; ADR-021 E.4 (h)).
+    /// records beyond them, a reissued tag's earlier records among them; ADR-021 E.4 (h), ADR-022
+    /// J row 5).
     pub fn subdivision_count(&self) -> usize {
         self.subdivisions.len()
             + self
@@ -2581,7 +3033,7 @@ mod tests {
         let fresh = t.create_region(Domain::Process(9));
         assert!(
             fresh.0 >= regions && t.root_tag(fresh).0 >= tags,
-            "never reissued"
+            "an id never reissued, a tag not before a census proves it absent (ADR-022 J row 5)"
         );
         // A freed footprint keeps its validity; an id never issued is invalid.
         let mut u = AuthorityTables::new();
@@ -3164,6 +3616,265 @@ mod range_index_tests {
         assert!(
             elapsed < std::time::Duration::from_millis(100),
             "10 000 registrations took {elapsed:?}"
+        );
+    }
+}
+
+/// The census and the reissue of retired tags (ADR-022 J rows 5 and 6; slice WS-A12.3).
+#[cfg(test)]
+mod reissue_tests {
+    use super::*;
+    use crate::batch::SubdivisionBatch;
+    use mt_core::Pid;
+    use mt_core::layout::FIRST_DYNAMIC_TAG;
+
+    /// What a full collection's census answers, 64 tags at a time, of a heap whose live objects
+    /// carry the tags `carried` (`mt_heap::TagCensus::absent_mask`): every tag from the first
+    /// dynamic one below `limit` but those.
+    fn census(limit: u32, carried: &[u32]) -> impl Fn(u32) -> u64 + '_ {
+        move |word| {
+            (0..64u32).fold(0u64, |mask, i| {
+                let tag = word * 64 + i;
+                let absent = (FIRST_DYNAMIC_TAG..limit).contains(&tag) && !carried.contains(&tag);
+                mask | (u64::from(absent) << i)
+            })
+        }
+    }
+
+    /// The context of `region`'s owner `pid`.
+    fn owner(t: &AuthorityTables, pid: u64, region: RegionId) -> AuthorityContext {
+        AuthorityContext::new(pid, region, SubdivisionId(t.root_tag(region).0))
+    }
+
+    #[test]
+    fn a_retired_tag_is_reissued_only_after_a_census_proves_it_absent() {
+        // ADR-022 J row 5: a retired tag awaits a census; one a live object carries — a retained
+        // alias's — stays retired, census after census, and keeps failing for every principal;
+        // one the census proves absent becomes free, and the next creation takes it, before the
+        // high-water mark grows, with a fresh record: no parent, no child, no range grant, its new
+        // region's.
+        let mut t = AuthorityTables::new();
+        assert_eq!(t.census_limit(), None, "nothing awaits a proof");
+        let gone = t.create_region(Domain::Process(5));
+        let kept = t.create_region(Domain::Process(6));
+        let root = SubdivisionId(t.root_tag(gone).0);
+        let (sub, _) = t.register_subregion(5, root).unwrap();
+        let alias = t.root_tag(gone);
+        let before = t.tag_budget();
+        assert_eq!(t.retire(&[gone]), 1);
+        let mark = t.next_tag();
+        assert_eq!(t.census_limit(), Some(mark));
+        // Never before a proof: a creation takes the mark's next tag.
+        let early = t.create_region(Domain::Process(7));
+        assert_eq!(t.root_tag(early).0, mark);
+        let mark = t.next_tag();
+        // The census: a live object (the retained alias) carries the region's root tag.
+        assert_eq!(t.reissue_absent(&census(mark, &[alias.0])), 1);
+        assert_eq!(t.retired_tag_kind(alias), Some(RetiredKind::Process));
+        assert_eq!(
+            t.census_limit(),
+            Some(mark),
+            "the carried tag awaits the next census"
+        );
+        let budget = t.tag_budget();
+        assert_eq!((budget.free, budget.reissued), (1, 1));
+        assert_eq!(budget.held, before.held, "one tag issued, one freed");
+        assert_eq!(budget.available(), before.available());
+        // The free tag goes to the next creation, with a fresh record.
+        let reborn = t.create_region(Domain::Process(8));
+        assert_eq!(t.root_tag(reborn), sub.tag(), "the free tag first");
+        assert_eq!(t.next_tag(), mark, "the mark does not grow");
+        assert_eq!(
+            t.subdivision(sub.tag()),
+            Some(&Subdivision {
+                region: reborn,
+                parent: None,
+                children: Vec::new(),
+                kind: SubdivisionKind::Registered,
+                range_grants: 0,
+                valid: true,
+                retired_children: 0,
+            }),
+            "a fresh record"
+        );
+        assert_eq!(t.retired_tag_kind(sub.tag()), None);
+        assert_eq!(
+            t.check(&owner(&t, 8, reborn), sub.tag(), Access::Write),
+            Ok(())
+        );
+        let old = AuthorityContext::new(5, gone, root);
+        assert_eq!(
+            t.check(&old, sub.tag(), Access::Read),
+            Err(AccessFault::Ownership),
+            "its former owner holds nothing of it"
+        );
+        for ctx in [old, owner(&t, 8, reborn), owner(&t, 6, kept)] {
+            for op in [Access::Read, Access::Write] {
+                assert_eq!(
+                    t.check(&ctx, alias, op),
+                    Err(AccessFault::Ownership),
+                    "the retained alias still fails"
+                );
+            }
+        }
+        assert_eq!(
+            t.tag_budget().issued,
+            before.issued + 2,
+            "the reissued tag counted again"
+        );
+        // The alias gone, the next census frees the root tag too.
+        assert_eq!(t.reissue_absent(&census(mark, &[])), 1);
+        assert_eq!(t.census_limit(), None);
+        assert_eq!(t.tag_budget().reissued, 2);
+        let last = t.create_region(Domain::Process(9));
+        assert_eq!(t.root_tag(last), alias, "issued again, after its proof");
+    }
+
+    #[test]
+    fn the_mark_comes_down_over_free_tags_at_its_top() {
+        // ADR-022 J row 5: free tags that reach the high-water mark lower it, so the census's
+        // range and a saved image's mark stay at the highest tag held; the budget is unchanged.
+        let mut t = AuthorityTables::new();
+        let low = t.create_region(Domain::Process(1));
+        let top = t.create_region(Domain::Process(2));
+        let top_tag = t.root_tag(top);
+        let before = t.tag_budget();
+        assert_eq!(t.retire(&[top]), 1);
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 1);
+        assert_eq!(t.next_tag(), top_tag.0, "the mark comes down");
+        let after = t.tag_budget();
+        assert_eq!(
+            (after.free, after.reissued, after.held),
+            (0, 1, before.held - 1)
+        );
+        assert_eq!(after.available(), before.available() + 1);
+        assert_eq!(t.retired_tag_kind(top_tag), None, "above the mark");
+        let again = t.create_region(Domain::Process(3));
+        assert_eq!(t.root_tag(again), top_tag);
+        // A restore takes its own root tag, never a free one: the tables grow to it.
+        let mut r = AuthorityTables::new();
+        let a = r.create_region(Domain::Process(1));
+        let _b = r.create_region(Domain::Process(2));
+        r.retire(&[a]);
+        assert_eq!(r.reissue_absent(&census(r.next_tag(), &[])), 1);
+        let restored = r.restore_region(Domain::Process(4), Tag(40)).unwrap();
+        assert_eq!(r.root_tag(restored), Tag(40));
+        assert_eq!(r.tag_budget().free, 1, "the free tag stays free");
+        assert!(r.retired_tag_kind(Tag(30)).is_some());
+        assert_eq!(
+            r.census_limit(),
+            Some(41),
+            "the restore's gap awaits a census"
+        );
+        assert!(t.region(low).is_some());
+    }
+
+    #[test]
+    fn a_retired_childs_tag_leaves_its_parents_list_before_it_is_reissued() {
+        // ADR-018 A9.1 takes a retired default subdivision out of its parent's list lazily; the
+        // census compacts the list before it frees the tag (ADR-022 J row 5), so that the parent's
+        // own retirement later never walks into the tag's next record.
+        let mut t = AuthorityTables::new();
+        let dest = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(dest).0);
+        t.reserve_tag_credits(3).unwrap();
+        let p = t.create_default_from_credit(Pid(10), dest, root);
+        let g1 = t.create_default_from_credit(Pid(11), dest, p);
+        let g2 = t.create_default_from_credit(Pid(12), dest, p);
+        assert!(t.end_default(Pid(11)));
+        assert_eq!(t.retire_defaults(&[11]), 1);
+        assert!(
+            t.subdivision(p.tag()).unwrap().children.contains(&g1),
+            "left lazily"
+        );
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 1);
+        assert_eq!(
+            t.subdivision(p.tag()).unwrap().children,
+            vec![g2],
+            "compacted first"
+        );
+        let other = t.create_region(Domain::Process(2));
+        assert_eq!(t.root_tag(other), g1.tag(), "g1's tag issued again");
+        assert!(t.end_default(Pid(12)) && t.end_default(Pid(10)));
+        assert_eq!(t.retire_defaults(&[10, 12]), 2, "p and g2");
+        assert_eq!(
+            t.region_of_tag(g1.tag()),
+            Some(other),
+            "the new record lives"
+        );
+    }
+
+    #[test]
+    fn a_batch_returns_its_tags_once_it_leaves_the_tables_and_a_free_run_fills_the_next() {
+        // ADR-022 J row 6: a retired slot's tag is reissued by proof once its batch has left the
+        // tables — a batch a live record pins keeps its retired slots' tags, whose range it still
+        // answers for —; a batch's unused tags were no holder's and come back with them; the next
+        // batch takes a run of free tags whole, its slots fresh records.
+        let mut t = AuthorityTables::new();
+        let dest = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(dest).0);
+        let batch = t.open_batch(None, SubdivisionBatch::slots(4)).unwrap();
+        let a = batch.take(Pid(7), dest, root, false).unwrap();
+        let b = batch.take(Pid(8), dest, root, false).unwrap();
+        for (pid, sub) in [(7, a), (8, b)] {
+            assert_eq!(t.end_default_shared(Pid(pid), Some(sub)), Some(true));
+        }
+        assert!(
+            !t.retire_batched_defaults(&[7, 8]),
+            "both retire in their slots"
+        );
+        assert_eq!(t.census_limit(), None, "the open batch holds its tags");
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 0);
+        // The worker's next batch closes it; spent, it leaves the tables, and its four tags — two
+        // retired, two unused — await a census.
+        let mark = t.next_tag();
+        let next = t
+            .open_batch(Some(batch), SubdivisionBatch::slots(4))
+            .unwrap();
+        assert_eq!(next.first(), mark, "nothing is free yet");
+        assert_eq!(
+            t.tag_budget().reserved,
+            4,
+            "the unused tags are no longer reserved"
+        );
+        assert_eq!(t.census_limit(), Some(t.next_tag()));
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 4);
+        // Another worker's batch takes the free run whole.
+        let third = t.open_batch(None, SubdivisionBatch::slots(4)).unwrap();
+        assert_eq!((third.first(), third.unused()), (a.0, 4));
+        assert_eq!(t.tag_budget().free, 0);
+        let c = third.take(Pid(9), dest, root, false).unwrap();
+        assert_eq!(c, a, "a slot of a reissued tag");
+        assert_eq!(
+            t.subdivision(c.tag())
+                .map(|r| (r.kind, r.parent, r.range_grants)),
+            Some((SubdivisionKind::Default(Pid(9)), Some(root), 0))
+        );
+        // `next` holds a live record and a retired one: closed, the live one pins it, and its
+        // retired slot's tag stays out of reach.
+        let live = next.take(Pid(20), dest, root, false).unwrap();
+        let dead = next.take(Pid(21), dest, root, false).unwrap();
+        assert_eq!(t.end_default_shared(Pid(21), Some(dead)), Some(true));
+        assert!(!t.retire_batched_defaults(&[21]));
+        let fourth = t
+            .open_batch(Some(next), SubdivisionBatch::slots(4))
+            .unwrap();
+        assert_eq!(t.census_limit(), None, "a pinned batch awaits nothing");
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 0);
+        assert_eq!(t.retired_tag_kind(dead.tag()), Some(RetiredKind::Process));
+        // Its last record retired, the next batch drops it — and `fourth`, which it closes unused
+        // —, and their eight tags come back.
+        assert_eq!(t.end_default_shared(Pid(20), Some(live)), Some(true));
+        assert!(!t.retire_batched_defaults(&[20]));
+        let _fifth = t
+            .open_batch(Some(fourth), SubdivisionBatch::slots(4))
+            .unwrap();
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 8);
+        assert_eq!(t.tag_budget().reissued, 12);
+        assert_eq!(
+            t.tag_budget().reserved,
+            3 + 4,
+            "the open batches' unused tags, the third's and the fifth's"
         );
     }
 }

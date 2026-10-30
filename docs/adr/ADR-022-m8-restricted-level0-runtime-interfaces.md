@@ -4378,3 +4378,303 @@ My heavy jobs met two other slices' holds:
   at once, and A12.3 repeated its runs from that window.
 
 Nothing of the slice runs, and the measuring lock is free.
+
+## Implementation notes of slice A12.3 (WS-A12, round 2)
+
+Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37
+question 10), 2026-10-30, on main cfc388f (D46, D47). It issues retired tags again once a full
+collection proves that no live object carries them, which turns 0.1.0's horizon — a lineage spent
+after its 2³² − 3 tags — into a bound on the tags held at once. What landed, crate by crate:
+
+- **`mt-heap`: the census** (`census.rs`, new; `gc.rs`, `lib.rs`, `image.rs`). `TagCensus`, one
+  bit per tag of the issued range from `FIRST_CENSUSED_TAG` (3, the first dynamic tag) below the
+  limit its hooks ask for — the tables' high-water mark —: tags 0 and 1 and region 0's tag 2 are
+  never noted (ADR-001: no subdivision's; region 0 never retires). The copier carries it
+  (`Copier.census`) and `fwd` notes the H1 tag of every object it copies, where the copy reads H1
+  anyway: one subtraction and one comparison per object, and, for a covered tag that is not the
+  previous object's, one bit set, the first bit of a word recording the word. The bitmap lives in
+  the shared heap from one collection to the next (`SharedHeap.census`), allocated zeroed and grown
+  with the mark — all zero between censuses, so growing copies nothing —, and a census clears only
+  the words it touched. The runtime's part is `CollectionHooks`, registered once per heap
+  (`SharedHeap::set_collection_hooks`, `has_collection_hooks`): `census_limit()` before the copy,
+  `census_taken(&TagCensus)` after it — both inside the collection's round, both part of the pause
+  —, the census read through `proves_absent(tag)` and `absent_mask(word)`, 64 tags at a time; a
+  collection whose hooks ask for none notes nothing; `GcStats.censuses` counts those that took one;
+  an image's relocation (`Heap::load`) takes none.
+- **`mt-authority`: the reissue** (`tables.rs`; `shared_tables.rs`; `fresh.rs`'s debug accessor;
+  `batch.rs`'s module documentation and its tests' budgets; `lib.rs`). The tables keep the retired
+  tags that **await a census** as runs (`awaiting`): a record leaving the map (`retire`,
+  `retire_subtree`), a batch leaving the tables with its retired slots, its promoted slots whose
+  record left the map since and its unused tags (`drop_spent_batches`), a restore's gaps
+  (`retire_tags`). `census_limit()` answers the mark while a tag awaits or a spent batch waits to
+  leave; `reissue_absent(absent)` frees the awaiting tags the census proves absent (below); the
+  **free** tags are runs (`free`) issued again before the mark grows — `issue_tag` for a record of
+  the map takes the highest, `reserve_batch_tags` for a worker's batch the top of the highest run
+  that holds the whole batch, else the mark, else the highest run's tags when the mark has fewer
+  left — and a free run that reaches the mark lowers it (`trim_free_top`). A restore takes its own
+  root tag above the mark, never a free one (`create_region_rooted`). `TagReissue` is the tables'
+  `CollectionHooks`: its `census_taken` frees and, when a tag became free, flushes every authority
+  cache inside the round — the shared epoch advanced, every process the scheduler holds flushed
+  through its `Quiescer` —, as `Interpreter::flush_every_cache_in_round` does. `TagBudget` gains
+  `free`, `reissued` (the tags returned so far) and `held` (the tags below the mark that are not
+  free); `issued` counts every issue, a reissued tag again, in 64 bits; `available()` is the limit
+  less `held` and the credits. `awaits_census(tag)` and `is_free_tag(tag)` answer a tag's state
+  (diagnostics, tests).
+- **`mt-interp`** (`retirement.rs`, `primitives/system.rs`). `Interpreter::install_tag_census`
+  registers `TagReissue` (the session's tables, its scheduler as the flush) with the heap; every
+  retirement batch calls it before it retires anything (idempotent: the heap keeps the first), so a
+  session that retires nothing censuses nothing, and the first collection after its first batch
+  also censuses a restored image's gaps. `tagBudget` answers
+  `{ issued. retired. credits. remaining. reissued }`, the fifth field new; `retired` is `issued`
+  less the live subdivisions, the issues that retired.
+- **The corpus.** `RuntimeDiagnostics class >> tagBudget`'s comment and the class comment's M7
+  paragraph (WS-L's file, a small change in a commit of its own); `corpus/PRIMITIVES.md`'s row;
+  `InspectorPrimitivesTest`: the record's five fields, the remainder bounded by the tags reissued
+  meanwhile (a census during a test may raise it), and
+  `testTagBudgetReissuesRetiredTagsAfterAFullCollection` — rounds of 300 allocating callbacks, a
+  forced collection after each, until `reissued` moves (`tagBudget reissued` counting after a full
+  collection, L.9).
+- **Tests.** `mt-heap`: the census's bitmap (noted, proved absent, the reserved tags and the tags
+  from the limit on outside it; reused and grown), and a collection taking the census its hooks ask
+  for inside its round — a dead object's tag proved absent, a live one's not, a census under
+  collector stress, none when the hooks ask for none. `mt-authority`: a retired tag reissued only
+  after a census proves it absent, the one a live object carries kept and its alias failing for
+  every principal, the reissued tag's fresh record (no parent, no child, `range_grants` 0, its new
+  region's) and its new owner's verdict; the mark lowered over free tags at its top and a restore
+  taking its own tag; a retired child's tag out of its parent's lazy list before its reissue, the
+  parent's later retirement leaving the new record alone; a batch's tags returning once it leaves
+  the tables, a pinned batch's retired slot kept, the next batch taking a free run whole; and
+  `TagReissue` over a real heap and collection — no census while nothing awaits, the flush (the
+  shared epoch, the scheduler's quiescer) only when a tag became free. `tx_grants` (J row 5's
+  "alias tests extended to a reissued tag"; the file had no test by that name, so two legs, both
+  executors): `a_retained_alias_keeps_its_retired_tag_and_fails_before_and_after_the_reissue` — an
+  alias the harness retains into a region retired with its owner keeps the region's tag from the
+  reissue and fails with `OwnershipError`, read and write, before and after the regions created
+  since took the returned tags (the free ones first, then the mark), a stale admission of a
+  returned tag in a parked process's caches gone after the round that returned it, the alias's tag
+  returned once the alias is dropped —; and
+  `transaction_local_grants_over_regions_on_reissued_tags_wait_and_return` — two owners' regions
+  on returned tags lent through exclusive transaction-local grants, the owners' bytecode and
+  primitive accesses waiting and completing after the commit, the records counting no range grant
+  afterwards.
+
+**The proof and its order inside the stop.** A collection's leader stops the world (every other
+worker parked at a safepoint or inside an allocation's request, or held idle), then: (1)
+`census_limit` under the tables' read lock, released; (2) the copy — the roots traced, the tables'
+trace taking and releasing their write lock —, every survivor's tag noted; (3) the new space
+installed (chunk table, `IdTable`, the flip); (4) `census_taken` under the write lock: the spent
+batches leave the tables, their tags awaiting; every list of children that may still name a
+retired child (`lazy_parents`, ADR-018 A9.1's lazy removal) is compacted; the awaiting runs,
+sorted and merged, are cut around the batches the tables hold — a tag inside one leaves the list
+and returns with its batch — and sorted by the census 64 tags at a time, the absent ones freed
+(their kind and seal bits cleared), the carried ones awaiting the next census; the free run that
+reaches the mark lowers it; the lock released; (5) when a tag became free, the shared epoch
+advances and every process the scheduler holds is flushed; (6) the round's release. The proof
+holds until the tag is issued again: the collector copies H1 verbatim, an allocation takes a live
+selection's tag, `set_tag` a live subdivision's (a registration, a consolidation) and completion
+tag 1, so nothing writes a retired tag into an object. No structure names a freed tag: grants and
+leases name live subdivisions only (a region a grant names never retires, `retirable`; a default
+subdivision retires with its forgotten holder, whose grants returned first, D.6), a pending
+registration names a footprint or a storage, and the batch's range and the lists of children are
+handled above; debug builds assert it over every grant, lease record and record's parent
+(`assert_unnamed`). No cache admits a freed tag: the processes the scheduler holds are flushed in
+the round, and a running process — the leader's own, a worker's parked inside an allocation, whose
+caches J.6's shared epoch reaches for shared verdicts — caches only tags it holds authority over,
+none of which retires while it lives (ADR-018 G.3: a retired tag is one nobody can hold authority
+over again, and every loss of authority flushes the loser's caches: a lease's return, an escrow, a
+transfer).
+
+**J row 6, the batches: the scan stays, no index by holder.** The census does not replace A11.5's
+scan over the taken slots of the batches that still answer for a record: it proves that no object
+carries a tag, not that a holder was forgotten, and a forgotten holder's record must leave the
+tables at its retirement batch, census or none, while a census runs only at a collection. What the
+census changes: a retired slot's tag returns to the budget once its batch has left the tables, and
+so do a batch's unused tags, no longer only at an image save; a batch a live record pins keeps its
+retired slots' tags out of reach until its last record retires or is promoted, since the lookup by
+tag needs the batches' ranges disjoint and a tag inside a held batch's range is never freed.
+No workload shows either cost: in Hold A's sustained probe (ten operations of 100 000 allocating
+callbacks in one process on 15 workers, every callback's record a batch's slot, every holder
+forgotten and retired by a retirement batch's scan) an operation takes the same time on main and on
+the slice — 1118 against 1125 ms for the ten, the census's two rounds included —, and the tags held
+at the end, about 425 000 of the million issued, are those issued since the last census with the
+open batches' unused ones, where main holds every one.
+
+**The horizon's new sentence, for WS-H2.2** (the statement's known limits and `SECURITY.md`; L.5,
+D37 question 10): *An image lineage holds at most 2³² − 3 region tags at once: since M8 every full
+collection returns the retired tags no live object carries, and they are issued again before the
+lineage's high-water mark grows (ADR-022 J row 5). A workload exhausts the budget only by spending
+it between two full collections — a parallel callback or a future that allocates spends one tag,
+about 1.3 hours of such callbacks on 15 workers without a collection (14 on one), while such a
+workload collects about every half second; compute-only callbacks and futures spend none, the
+stage-6 soak about 8 500 tags a seed.* (`sched_costs --only horizon` on the merged tree, Hold A
+below: 884 956 tags a second on 15 workers, 84 531 on one, the soak's 8 475 a pass; the collection
+interval from the sustained probe: two collections in 1 000 000 allocating callbacks, 1.1 s on 15
+workers; an allocating future's tag from Hold B's count of `gc_costs`' futures. The bench
+reads the same number on main, 1.3 hours: before the slice it was the lineage's lifetime, now it is
+the longest interval between two collections the budget allows.) The slice brought WS-H2.1's
+documents to the same facts in a commit of its own: the glossary's *tag budget* and *tag budget's
+horizon* entries and a new one, *tag census*; `docs/architecture.md`'s section 3 (the tables'
+paragraph) and section 4 (the rounds of the shared heap and M4's overview). The statement's known
+limits and `SECURITY.md` stay H2.2's (L.7's table).
+
+**The interface WS-W2.1 builds on** (ADR-023 G.6–G.7). `mt_heap::CollectionHooks` (`census.rs`),
+one registration per heap (`SharedHeap::set_collection_hooks`), asked once per collection in
+`SharedHeap::collect_world` (`self.hooks.get()`): `census_limit()` before the copy and
+`census_taken(&TagCensus)` after the copy and the weak pass, both by the leader inside the round.
+W2.1's weak policy joins the trait as a method asked before the copy beside `census_limit` — a
+default method keeps `TagReissue` as it is —, the policy travels in `Copier` beside `census`, and
+`copy`'s signature gains its parameter beside `census: &mut TagCensus` (`Heap::load` passing its
+own, as it passes an empty census); `Collected` is unchanged. The tables' accessors W2.1 needs for
+the lent regions and a tag's domain (G.7) go beside `census_limit` in `tables.rs`, and the
+registration (`Interpreter::install_tag_census`, `mt-interp/src/retirement.rs`) is the place to
+install the hooks once they carry the policy — eagerly then, since a session that never retires
+still needs its weak policy.
+
+**The numbers.** Two holds of the measuring lock in the integrator's windows, on the machine the
+benches report as an Apple M4 Max (16 hardware threads, 12 performance cores), `rustc 1.99.1`;
+release builds of `git archive`s of main 5c5bc52 (*base*) and of the slice's tree merged with it,
+42dca9d (*mine*), at paths of equal length, each over the image it built from its own corpus.
+**Hold A**, 2026-10-30 13:03:17 to 13:44:12: 164 readings of 5 % or more while the machine settled
+from other slices' runs, the first quiet one at 13:10:56 (4.7 %), no run started before it; the
+driver was replaced at 13:13 under the same lock (`hold2.py`: no repeat of the horizon's runs,
+whose tag counts do not depend on the load; one of a timed comparison while the window allowed).
+The machine's idle level stayed at the line, so **every run was marked** (5.0 to 18.6 % before or
+after it): under the session's rule its timings are data, its tag counts exact.
+
+| row (15 workers unless named) | base | mine |
+|---|---:|---:|
+| G.5's allocating callbacks, one operation of 100 000 a process: ms (medians of 5) | 107 | 108 |
+| … collections during it, tags issued, tags held after it | 0, 100 000, about 100 360 | 0, 100 000, about 100 360 |
+| ten such operations in one process: ms (medians of 3) | 1118 | 1125 |
+| … collections, tags returned by the censuses, tags held after them | 2, —, 1 000 263 | 2, 577 857, 422 406 |
+| `sched_costs --only horizon`: G.5's allocating rows, ms; tags a second; hours | 113; 884 956; 1.3 | 113; 884 956; 1.3 |
+| … on one worker: tags a second; hours | 84 317; 14.1 | 84 531; 14.1 |
+| … the stage-6 soak's selection: tags issued, retired a pass; hours at its rate | 8 474.7, 6 400.0; 2 597 | 8 475.3, 6 400.7; 2 619 |
+| `sched_costs --only subdivisions`, allocating callbacks: ms; speed-up (medians of 3) | 114; 9.78× | 117; 9.38× |
+| … compute-only callbacks: ms; speed-up | 98; 10.10× | 99; 10.17× |
+| … allocating on 8, 4, 2 workers and one: ms | 174, 315, 658, 1157 | 173, 311, 611, 1164 |
+| `tx_costs --only plain`, C.1's loop, two runs of medians of 5: ms | 3134, 3110 | 3171, 3150 |
+
+What they say. A single operation of 100 000 allocating callbacks collects nothing in either build,
+so the census costs it nothing — the probes read it at 107 and 108 ms, the horizon's section at 113
+and 113 —, and the subdivisions row's 114 against 117 ms is the marked section's; the ten operations
+in one process collect twice, and the slice's two censuses return 57 % of the tags issued, leaving
+the tags issued since the last census held instead of every one, at the same time within 0.6 %. The
+horizon's number does not move — the tags a workload spends a second are the same — but its meaning
+does (above). C.1's loop reads 1.2 and 1.3 % slower in both runs, inside the 2–6 % spread M8.0's
+notes recorded within one build: the slice changes no dispatch or access path, and no collection
+of that doit censuses anything (no retirement batch registers the hooks), so it is the binary's
+placement (E.2) — stated, not removed.
+
+**Hold B**, 2026-10-30 15:19:12 to 15:54:25 (35.2 minutes, in the window after WS-L1.2's first
+hold): `gc_costs --runs 1 --only heap,rate` ten times, the builds alternating run by run (base,
+mine, mine, base, …), both sections in one invocation so that the bench's two settling waits were
+paid once a run; the first quiet reading at 15:20:00 (4.7 %). The machine's idle level stood at the
+line again — the window server and an interactive application busy beside the runs —, so the
+driver (`holdb.py`) ran each invocation once and then repeated the marked ones once while the hold
+allowed: of the nineteen runs, base's first and the repeat of base's fourth read under 5 % before
+and after, every other one 5.1 to 17.1 % in at least one of its readings. Each value below is the
+median of five runs per build — a run's unmarked try where it had one, else its first —, and its
+timings are data, as Hold A's.
+
+| `gc_costs --only heap`: the runtime's pause per collection, ms | 1 worker: base, mine | 4 workers | 15 workers |
+|---|---:|---:|---:|
+| 10 MB graph (22.5 MB live after), 20 collections a run | 7.18, 7.01 | 7.22, 7.13 | 7.34, 7.24 |
+| 100 MB (117.5 MB live), 10 collections | 40.22, 39.40 | 40.64, 39.72 | 39.67, 39.71 |
+| 1 GB (1068 MB live), 5 collections | 353.05, 352.84 | 373.95, 361.94 | 363.54, 364.59 |
+
+| `gc_costs --only rate`, 100 000 bodies each allocating 16 Arrays of 16 slots | base: ms; collections; pauses' share | mine |
+|---|---:|---:|
+| allocating callbacks (`parallelCollect:`), 1 worker | 1483; 7; 1.8 % | 1480; 7; 1.8 % |
+| … 2 workers | 771; 7; 3.6 % | 774; 7; 3.5 % |
+| … 4 workers | 410; 7; 6.8 % | 411; 7; 6.8 % |
+| … 8 workers | 235; 6; 10.5 % | 235; 6; 10.4 % |
+| … 15 workers | 158; 4; 10.9 % | 158; 4; 10.8 % |
+| allocating futures (batches of 10 000), 1 worker | 1734; 9; 1.9 % | 1731; 9; 2.0 % |
+| … 2 workers | 936; 9; 3.6 % | 931; 9; 3.6 % |
+| … 4 workers | 551; 15; 10.0 % | 550; 15; 10.1 % |
+| … 8 workers | 469; 8; 6.5 % | 470; 9; 7.4 % |
+| … 15 workers | 508; 9; 6.5 % | 513; 9; 6.8 % |
+
+What they say. The heap section's doit retires nothing, so none of its collections takes a census:
+its rows show what every collection pays for a copy that notes tags over an empty range, and that is
+nothing measurable — mine reads at most 0.3 % slower (100 MB and 1 GB on 15 workers) and up to 3.2 %
+faster elsewhere, 0.31 to 0.35 ms of pause per MB live on both builds. The rate section's operations
+do take censuses: untimed probes of the same operations on mine after the hold
+(`RuntimeDiagnostics tagBudget` and `collections` around one operation) count 4 collections and
+90 305 of the 100 000 tags issued returned during the callbacks' operation on 15 workers (7 and
+97 025 on one worker), and 8 and 90 909 during the futures' — 11 000 to 23 000 tags a census on
+average —, where base returns none. The elapsed times stay within 1 %. The pause per collection (the
+share times the elapsed time over the collections) stays within 0.1 ms for the callbacks on every
+worker count (3.8 to 4.3 ms on both builds) and for the futures on 2, 4 and 8 workers — the 8
+workers' 6.5 against 7.4 % is the count of collections, 8 against 9, which varies run by run on both
+builds —; for the futures on 1 and 15 workers it reads about 0.2 ms higher on mine (3.66 against
+3.85 and 3.67 against 3.88 ms; on 15 workers base's runs of nine collections 3.71 to 3.75, mine's
+3.86 to 3.92), about 5 %, the share's rounding to a tenth of a per cent included. The likely cause,
+not measured apart, is what a census does when it frees tags: the reissue over the awaiting runs and
+the flush of every process the scheduler holds, the batch's 10 000 futures among them, where a
+`parallelCollect:` materialises its invocations lazily. A lever if it ever matters (none of this
+slice's): flush only the processes whose caches can name a freed tag.
+
+**Departures**, each decided conservatively:
+
+1. **The bitmap is cleared by its touched words and kept between collections**, beside J row 5's
+   "a bitmap over the issued range": the range's history never costs a census (§29.1), only the
+   live objects and the awaiting tags do.
+2. **The mark comes down** over a free run that reaches it — beyond the brief —, so the census's
+   range and a saved image's mark stay at the highest tag held.
+3. **`TagBudget.issued` counts every issue** (64 bits) and `retired` the issues that retired, so
+   that a workload's rate of issue — `sched_costs`' horizon reads `issued`'s delta — is the tags it
+   consumes whether they come from the mark or the free runs; `available()` reads `held`, no longer
+   `issued`. The record's first four fields keep their order and the bench runs as it is.
+4. **The unused tags of a batch that leaves the tables** return through the census and count in
+   `reissued`, though no holder ever had them: they await a proof like any tag below the mark
+   without a record, which keeps one path for every tag that comes back.
+5. **The registration is lazy**, at the first retirement batch of a session, in `retirement.rs`:
+   no file of WS-L's (`mt-interp/src/lib.rs`) changes, and a session that retires nothing pays no
+   census.
+6. **The flush is the scheduler's and the shared epoch's**, as `flush_every_cache_in_round`; a
+   running process's own caches are not reached (the argument above), as no quiescence round of the
+   runtime reaches a process parked inside an allocation.
+7. **`tx_grants`' alias tests**: the file had none by that name; the two legs above extend it to
+   reissued tags, the first one retained alias by the harness — the only holder that can keep an
+   alias into a region retired with its owner, which no Smalltalk program can (§4.20.1).
+8. **The named-tag check is a debug assertion**; in release the retirement invariant (G.3) is the
+   proof, as it already is for every verdict by tag.
+9. **A pinned batch's retired slots are not reissued** (J row 6 above).
+10. **ADR-002 amended too** (its "tables' storage" amendments), beside the brief's ADR-018 and
+    ADR-001 notes, by CLAUDE.md's rule for an authority structure.
+11. **The base is main 5c5bc52**, not cfc388f: main moved before the holds, and the slice's tree
+    merged with it differs from it by the slice alone (the integrator's word).
+12. **Hold A's procedure**: the first driver repeated every marked run three times, which would
+    have spent the window on the horizon's two runs of 8 to 13 minutes; it was replaced under the
+    same lock by one that repeats a timed comparison once while the window allows and the horizon
+    not at all. Every run stayed marked; its timings are data.
+13. **Hold B's procedure**: `heap` and `rate` in one invocation — ten invocations, not twenty —,
+    so that the bench's settling waits (up to 60 s twice an invocation) fit the window; the marked
+    runs repeated once after the first pass, not at once, so that every build's five runs came
+    first; the censuses' counts from untimed probes after the hold.
+
+**Verification.** On the slice's tree before the merge: `cargo test --workspace` green (82 test
+runs, the crates' doc-tests among them); the SUnit suite 1663 tests, 1576 passing and 87 skipped
+under each executor, main cfc388f's 1662, 1575 and 87 and the slice's one test; the fault-injection
+build's 1663, 1620 passing and 43 skipped under each executor; under `--level0` 1663, 1608 passing
+and 55 skipped under each executor; `MANYTALK_GC_STRESS=7` over `Conformance-Ownership`,
+`Conformance-Borrowing`, `Conformance-Allocation`, the structured suites and
+`InspectorPrimitivesTest`, 164 tests, 156 passing and 8 skipped under each executor; the transaction
+and closed-children selection with the runtime's transaction suites over parallel seeds 1..100, 236
+tests, 229 passing and 7 skipped; the exit tests in release (`tx_stress` 26, `shared_cells` 18,
+`tx_grants` 20, `tx_families` 8, `lease_rows` 1, `level0_rows` 5, `level0_model` 2) and `tx_grants`,
+`tx_families` and `level0_rows` under `MANYTALK_GC_STRESS=7`; `tx_grants`' new legs under stress 1,
+3 and 7; two builds of the image byte-identical, `verify` green, `manytalk --version` unchanged
+(runtime layout 9); rustfmt, clippy and rustdoc with warnings as errors. On the tree merged with
+main 5c5bc52: the suite 1754 tests, 1667 passing and 87 skipped under each executor (main's 1753,
+1666 and 87 and the slice's one); the fault-injection build's 1754, 1711 passing and 43 skipped
+under each executor (main's 1753, 1710 and 43 and the slice's one); under `--level0` 1754, 1699
+passing and 55 skipped under each executor; the stress selection's 164, 156 and 8 under each
+executor and the seeds' 236, 229 and 7, as before the merge; the exit tests in release and the three
+under stress with the counts above; `cargo test --workspace` green; `family_model` at its full
+bound, its 5 tests in 359 s. `scripts/check.sh` on the final tree (a607ccc, these notes' last
+sentence apart) passed every gate, 2026-10-30 15:58 to 16:15, its `Conformance-LevelZero` under
+`--level0` 43 tests, 32 passing and 11 skipped under each executor; two earlier runs were stopped
+by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring lock (14:33, 15:57).

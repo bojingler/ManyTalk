@@ -71,6 +71,13 @@
 //!   SeqCst accessors ([`SharedHeap::slot_seqcst`], [`SharedHeap::set_slot_seqcst`],
 //!   [`SharedHeap::compare_exchange_slot`]) that the versioned-cell protocol of
 //!   `mt_authority::shared` builds on (§3.3).
+//! - **A collection proves which tags no live object carries** (ADR-022 J row 5, slice WS-A12.3;
+//!   [`census`]): the runtime registers [`CollectionHooks`] once
+//!   ([`SharedHeap::set_collection_hooks`]); a collection whose hooks ask for it notes every
+//!   survivor's H1 tag in a [`TagCensus`] and hands it to them inside its round, where the
+//!   authority tables reissue the retired tags it proves absent (`mt_authority::TagReissue`).
+//!   H1's tag is copied verbatim and nothing else writes a retired tag, so the proof holds until
+//!   the tag is issued again.
 //!
 //! # Physical accessors
 //!
@@ -83,6 +90,7 @@
 #![allow(unsafe_code)]
 
 mod alloc;
+pub mod census;
 mod classes;
 mod gc;
 pub mod guard;
@@ -94,11 +102,12 @@ mod space;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 pub use alloc::{
     AllocError, AllocRequest, AllocStats, Allocator, AttemptError, AttemptStamp, MAX_LEN,
 };
+pub use census::{CollectionHooks, FIRST_CENSUSED_TAG, TagCensus};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
 pub use gc::{GcStats, RootSet, Roots};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
@@ -231,6 +240,12 @@ pub struct SharedHeap {
     stress_every: std::sync::atomic::AtomicU32,
     fault_armed: AtomicBool,
     fault: Mutex<Option<FaultPoint>>,
+    /// The runtime's part in every collection (ADR-022 J row 5): the tag census's hooks,
+    /// registered once ([`SharedHeap::set_collection_hooks`]).
+    hooks: OnceLock<Arc<dyn CollectionHooks>>,
+    /// The census's bitmap, kept from one collection to the next — all zero between censuses, a
+    /// census clearing only the words it set ([`census`]) — and lent to the leader's copy.
+    census: Mutex<TagCensus>,
     config: HeapConfig,
 }
 
@@ -296,6 +311,8 @@ impl SharedHeap {
             stress_every: std::sync::atomic::AtomicU32::new(u32::from(config.gc_stress)),
             fault_armed: AtomicBool::new(false),
             fault: Mutex::new(None),
+            hooks: OnceLock::new(),
+            census: Mutex::new(TagCensus::new()),
             config,
         };
         heap.warm_locks();
@@ -314,12 +331,27 @@ impl SharedHeap {
         drop(lock(&self.last_collection_end));
         drop(lock(&self.symbols));
         drop(lock(&self.fault));
+        drop(lock(&self.census));
         drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// The configuration the heap was built with (`gc_stress` reflects later changes).
     pub fn config(&self) -> &HeapConfig {
         &self.config
+    }
+
+    /// Registers the runtime's part in every later collection (ADR-022 J row 5; [`census`]): from
+    /// now on each collection asks `hooks` before its copy which tag census to take and tells them
+    /// after it what the census found, inside its round. A heap has one set of hooks, its
+    /// session's: `false`, and nothing changes, when hooks are registered already.
+    pub fn set_collection_hooks(&self, hooks: Arc<dyn CollectionHooks>) -> bool {
+        self.hooks.set(hooks).is_ok()
+    }
+
+    /// Whether the runtime registered its hooks
+    /// ([`set_collection_hooks`](Self::set_collection_hooks)).
+    pub fn has_collection_hooks(&self) -> bool {
+        self.hooks.get().is_some()
     }
 
     /// Attaches the calling thread to worker `worker`'s slot and answers its handle.
@@ -1687,5 +1719,110 @@ mod tests {
         assert_eq!(heap.byte(bytes, 0), ((ROUNDS - 1) % 241) as u8);
         assert_eq!(heap.byte(bytes, 1), ((ROUNDS - 1) % 251) as u8);
         drop(other);
+    }
+
+    /// Hooks that ask for a census of the tags below `limit` and record, inside the round, which
+    /// of the `probes` it proves absent (ADR-022 J row 5).
+    struct Recorder {
+        heap: Arc<SharedHeap>,
+        limit: Mutex<Option<u32>>,
+        probes: Vec<u32>,
+        seen: Mutex<Vec<Vec<(u32, bool)>>>,
+    }
+
+    impl CollectionHooks for Recorder {
+        fn census_limit(&self) -> Option<u32> {
+            assert!(self.heap.in_progress(), "asked inside the round");
+            *lock(&self.limit)
+        }
+
+        fn census_taken(&self, census: &TagCensus) {
+            assert!(self.heap.in_progress(), "told inside the round");
+            let found = self
+                .probes
+                .iter()
+                .map(|&tag| (tag, census.proves_absent(tag)))
+                .collect();
+            lock(&self.seen).push(found);
+        }
+    }
+
+    #[test]
+    fn a_collection_takes_the_census_its_hooks_ask_for_inside_its_round() {
+        // ADR-022 J row 5 (slice WS-A12.3): the copy notes every survivor's H1 tag; the hooks
+        // learn, the world still stopped, which tags of the census's range no live object
+        // carries — a dead object's tag among them, never a live one's —, and nothing about the
+        // reserved tags 0 and 1, region 0's tag 2 or a tag from the limit on (ADR-001).
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let make = |heap: &mut Heap, roots: &mut RootSet, tag: u32, live: bool| {
+            let o = heap_alloc(heap, roots, class);
+            heap.set_tag(o, Tag(tag));
+            if live {
+                roots.push(o);
+            }
+        };
+        for (tag, live) in [
+            (0, true),
+            (1, true),
+            (2, true),
+            (5, true),
+            (9, true),
+            (9, false),
+            (6, false),
+            (7, false),
+            (130, true),
+            (300, true),
+        ] {
+            make(&mut heap, &mut roots, tag, live);
+        }
+        let probes = vec![0, 1, 2, 3, 5, 6, 7, 9, 130, 199, 200, 300];
+        let hooks = Arc::new(Recorder {
+            heap: Arc::clone(heap.shared()),
+            limit: Mutex::new(Some(200)),
+            probes: probes.clone(),
+            seen: Mutex::new(Vec::new()),
+        });
+        assert!(!heap.has_collection_hooks());
+        assert!(heap.set_collection_hooks(Arc::clone(&hooks) as Arc<dyn CollectionHooks>));
+        assert!(
+            !heap.set_collection_hooks(Arc::clone(&hooks) as Arc<dyn CollectionHooks>),
+            "one set of hooks per heap"
+        );
+        heap.collect(&mut [&mut roots]);
+        let absent = [3, 6, 7, 199];
+        let expected: Vec<(u32, bool)> = probes
+            .iter()
+            .map(|&tag| (tag, absent.contains(&tag)))
+            .collect();
+        assert_eq!(
+            lock(&hooks.seen).as_slice(),
+            std::slice::from_ref(&expected)
+        );
+        assert_eq!(heap.stats().censuses, 1);
+        // The proof holds through the next census: the live objects still carry their tags.
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(lock(&hooks.seen)[1], expected);
+        // A collection whose hooks ask for no census notes nothing and tells them nothing.
+        *lock(&hooks.limit) = None;
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(lock(&hooks.seen).len(), 2);
+        assert_eq!(heap.stats().censuses, 2);
+        assert_eq!(heap.stats().collections, 3);
+        // An object dropped since: its tag is proved absent by the next census, under GC stress
+        // too (a collection at every allocation).
+        roots.retain(|&o| heap.tag(o) != Tag(5));
+        *lock(&hooks.limit) = Some(200);
+        heap.set_gc_stress(true);
+        heap_alloc(&mut heap, &mut roots, class);
+        heap.set_gc_stress(false);
+        let last = lock(&hooks.seen).last().cloned().unwrap();
+        assert!(last.contains(&(5, true)) && last.contains(&(9, false)));
+        assert!(roots.iter().all(|&o| heap.contains(o)));
     }
 }

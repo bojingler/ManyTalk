@@ -4616,6 +4616,22 @@ at every establishment created a driver at every other establishment (about 55 0
 every position at once and made the family's serial establishment dearer (ADR-020's amendment by
 ADR-022, "Measured in slice WS-A12.1").
 
+*Built in slice WS-A12.3 (2026-10-30; ADR-022 "Implementation notes of slice A12.3"):* G.3's remedy,
+open question 6's default. Retirement is unchanged — the records leave the tables when nobody can
+hold authority over them again, each tag keeping its kind and seal bits — but a retired tag now
+**awaits a census**: every full collection while one awaits notes the H1 tag of every survivor in a
+bitmap over the issued range (`mt_heap::census`), and inside the collection's round the tables turn
+each awaiting tag the census proves absent into a free tag, its bits cleared, and every authority
+cache the scheduler holds is flushed with the shared epoch advanced (`mt_authority::TagReissue`).
+A free tag is issued again before the high-water mark grows, with a fresh record — by the map's
+creations and by the workers' batches, which take a run of free tags —, and a free run that reaches
+the mark lowers it. A tag a live object carries — a retained alias's — stays retired and awaits the
+next census, so the alias keeps failing; a tag in a batch the tables still hold waits until the
+batch leaves them; grants and leases name live subdivisions only. The tag budget's limit now bounds
+the tags held at once, not the tags a lineage ever issues: `TagBudget` gains `free`, `reissued` and
+`held`, `issued` counts every issue (64 bits), and `RuntimeDiagnostics tagBudget` answers
+`reissued` as its fifth field. The image format and the runtime layout are unchanged.
+
 ## Amendment (ADR-022 J row 4: the range index and the plan's pairwise check, 2026-10-29)
 
 ADR-022's hand-over 4 amends B.2 and B.3 step 1; built by slice WS-A12.2 (ADR-022 "Implementation

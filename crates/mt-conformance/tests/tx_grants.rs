@@ -94,6 +94,21 @@
 //! - `a_closed_childs_witness_records_its_verdicts_with_their_deciders`: the entries of an
 //!   establishment (admitted, refused), of `SharedStorage` verdicts (the family's by the parent
 //!   and by a position, an external suspension, an admission) and of the barrier's refills.
+//!
+//! **Slice WS-A12.3: aliases and grants on reissued tags** (ADR-022 J row 5; ADR-018 G.3 and its
+//! open question 6). A full collection's census returns to the budget the retired tags no live
+//! object carries — and only those —, which are issued again before the high-water mark grows:
+//!
+//! - `a_retained_alias_keeps_its_retired_tag_and_fails_before_and_after_the_reissue`: an alias the
+//!   harness retains into a region retired with its owner keeps the region's tag from the reissue
+//!   and fails with `OwnershipError`, read and write, before the census and after the regions
+//!   created since took the tags it returned; a stale admission of a returned tag in a parked
+//!   process's caches is flushed inside the collection's round; the alias dropped, the next
+//!   census returns its tag;
+//! - `transaction_local_grants_over_regions_on_reissued_tags_wait_and_return`: two owners' regions
+//!   on returned tags are lent through exclusive transaction-local grants, the owners' bytecode
+//!   and primitive accesses wait and complete after the commit, and the records count no range
+//!   grant afterwards.
 
 mod tm_support;
 
@@ -2670,6 +2685,256 @@ fn a_closed_childs_witness_records_its_verdicts_with_their_deciders() {
         s.eval("Checkpoint reach: #tlOwnerEnd. Checkpoint reach: #tlRelease. 0");
         assert_eq!(small(await_set(&mut s, leg.pin, 2)), 1, "{executors:?}");
         await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice WS-A12.3: aliases and grants on reissued tags (ADR-022 J row 5; ADR-018 G.3)
+// ---------------------------------------------------------------------------------------------
+
+/// The opening of the alias leg, its cells (4) answered: a task named `aliasOwner` creates two
+/// regions with an Array each — `kept`'s holding 7, `dropped`'s 9 —, keeps both in process-local
+/// variables for the harness to read, and waits at `#aliasOwnerGo`; released, it sets cell 1 and
+/// ends, forgotten, its regions retiring with its retirement batch. A task named `aliasWatcher`
+/// waits at `#aliasWatcherGo`, parked in its slot, its caches the harness's to inspect; released,
+/// it sets cell 2 and ends.
+const ALIAS_DOIT: &str = "| cells | cells := SharedStorage size: 4 initial: 0. \
+     Task execute: [ | kept dropped | \
+        Processor activeProcess name: 'aliasOwner'. \
+        kept := OwnedRegion create allocateDuring: [ Array with: 7 with: 0 ]. \
+        dropped := OwnedRegion create allocateDuring: [ Array with: 9 with: 0 with: 0 ]. \
+        (ProcessLocal default: nil) value: kept. \
+        (ProcessLocal default: nil) value: dropped. \
+        Checkpoint await: #aliasOwnerGo. \
+        cells at: 1 put: 1. #done ]. \
+     Task execute: [ Processor activeProcess name: 'aliasWatcher'. \
+        Checkpoint await: #aliasWatcherGo. cells at: 2 put: 1. #done ]. \
+     cells";
+
+/// Lets the session run, retirement batches forced (ADR-018 G.3), until `tag` has retired with
+/// its region's owner.
+fn await_retired(s: &mut ExecSession, tag: mt_core::Tag) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while s.interp.authority.retired_tag_kind(tag).is_none() {
+        assert!(Instant::now() < deadline, "{tag:?} never retired");
+        s.interp.retire_settled(true);
+        s.eval("1 to: 50 do: [ :i | Processor yield ]. 0");
+    }
+}
+
+/// Whether reading and writing the first slot of the object pinned at `pin` — the doits whose
+/// `self` it is — both signal `OwnershipError`. Each answer is read before the next doit runs,
+/// which may move it.
+fn alias_fails(s: &mut ExecSession, pin: usize) -> bool {
+    [
+        "[ self at: 1 ] on: Error do: [ :e | e class name asSymbol ]",
+        "[ self at: 1 put: 3. #written ] on: Error do: [ :e | e class name asSymbol ]",
+    ]
+    .into_iter()
+    .all(|doit| {
+        let answer = s.eval_on(pin, doit);
+        is_symbol(s, answer, "OwnershipError")
+    })
+}
+
+#[test]
+fn a_retained_alias_keeps_its_retired_tag_and_fails_before_and_after_the_reissue() {
+    // ADR-022 J row 5; ADR-018 G.3 and its open question 6 ("reissuing a tag before such a proof
+    // is unsound — a retained alias would gain its new owner's authority"); ADR-001's amendment.
+    // A task's two regions retire with it while the harness retains an alias into the first — a
+    // host's root, as a retained reference is —, and the alias fails, read and write, with
+    // `OwnershipError`. A full collection's census — the harness's, or one a collector-stress run
+    // takes earlier — proves the second region's tag absent, its Array having died with the task,
+    // and keeps the alias's, which a live object carries: the second tag is returned (free, or
+    // above the lowered mark), the alias's still retired, awaiting the next census, and a stale
+    // admission of the returned tag in a parked process's caches does not survive the round that
+    // returned it. Regions created afterwards take the free tags before the mark grows, their
+    // owner reads and writes them, and the alias still fails. With the alias dropped, the next
+    // census returns its tag too.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let cells = s.eval(ALIAS_DOIT);
+        s.interp.pinned().push(cells);
+        let pin = s.interp.pinned_roots().len() - 1;
+        let owner = pid_named(&mut s, "aliasOwner");
+        let watcher = pid_named(&mut s, "aliasWatcher");
+        await_wait(&mut s, owner, "checkpoint");
+        await_wait(&mut s, watcher, "checkpoint");
+        let arrays = with_parked(&s, owner, |p| {
+            p.proc_local
+                .iter()
+                .map(|&(_, value)| value)
+                .collect::<Vec<Oop>>()
+        });
+        let find = |len: usize, first: i64| {
+            *arrays
+                .iter()
+                .find(|&&a| {
+                    a.is_reference()
+                        && s.heap.format(a) == mt_core::Format::Pointers
+                        && s.heap.len(a) == len
+                        && s.heap.slot(a, 0) == int(first)
+                })
+                .expect("the owner keeps its two Arrays")
+        };
+        let (kept, dropped) = (find(2, 7), find(3, 9));
+        let (alias_tag, dropped_tag) = (s.heap.tag(kept), s.heap.tag(dropped));
+        assert_ne!(alias_tag, dropped_tag, "{executors:?}: two regions");
+        s.interp.pinned().push(kept);
+        let alias = s.interp.pinned_roots().len() - 1;
+        let tables = Arc::clone(&s.interp.authority);
+        let before = tables.tag_budget();
+        // A stale admission of the second region's tag in the parked watcher's caches, which no
+        // flush may leave behind once the tag is returned.
+        with_parked(&s, watcher, |p| {
+            p.authority.admit(dropped_tag, mt_authority::Access::Write)
+        });
+        // The owner ends, forgotten, and its regions retire with its retirement batch.
+        s.eval("Checkpoint reach: #aliasOwnerGo. 0");
+        await_set(&mut s, pin, 0);
+        await_retired(&mut s, alias_tag);
+        assert!(
+            alias_fails(&mut s, alias),
+            "{executors:?}: the retained alias fails once its region retired"
+        );
+        assert!(tables.read().awaits_census(alias_tag));
+        s.eval("RuntimeDiagnostics collectGarbage. 0");
+        {
+            // Returned: free, above the lowered mark, or — a collector-stress run's earlier census
+            // having returned it — issued again since, to a record of its own.
+            let t = tables.read();
+            assert!(
+                !t.awaits_census(dropped_tag)
+                    && (t.is_free_tag(dropped_tag)
+                        || dropped_tag.0 >= t.next_tag()
+                        || t.subdivision(dropped_tag).is_some()),
+                "{executors:?}: the dead Array's tag is returned"
+            );
+            assert!(
+                t.awaits_census(alias_tag),
+                "{executors:?}: the alias's tag is kept from the reissue"
+            );
+            assert!(t.retired_tag_kind(alias_tag).is_some());
+            assert!(t.tag_budget().reissued > before.reissued);
+        }
+        assert!(
+            !with_parked(&s, watcher, |p| p
+                .authority
+                .permits(dropped_tag, mt_authority::Access::Write)),
+            "{executors:?}: the round flushed the parked process's caches"
+        );
+        // Regions created now take the returned tags before the mark grows — the doit's home
+        // region and its two regions, three tags —; the new owner reads and writes its objects,
+        // and the alias still fails.
+        let (free, mark) = (tables.tag_budget().free, tables.next_tag());
+        let made = s.ints(
+            "| a b | a := OwnedRegion create allocateDuring: [ Array with: 1 ]. \
+             b := OwnedRegion create allocateDuring: [ Array with: 2 ]. \
+             a at: 1 put: (a at: 1) + 10. b at: 1 put: (b at: 1) + 20. \
+             { a at: 1. b at: 1 }",
+        );
+        assert_eq!(made, [11, 22], "{executors:?}");
+        assert_eq!(
+            (tables.tag_budget().free, tables.next_tag()),
+            (free.saturating_sub(3), mark + 3u32.saturating_sub(free)),
+            "{executors:?}: the free tags first, then the mark"
+        );
+        assert!(
+            alias_fails(&mut s, alias),
+            "{executors:?}: the retained alias fails after the reissue"
+        );
+        assert_eq!(s.heap.slot(s.interp.pinned_roots()[alias], 0), int(7));
+        assert!(tables.read().awaits_census(alias_tag));
+        // The alias dropped, the next census returns its tag too.
+        s.interp.pinned().pop();
+        s.eval("RuntimeDiagnostics collectGarbage. 0");
+        assert!(
+            !tables.read().awaits_census(alias_tag),
+            "{executors:?}: the alias's tag is returned once nothing carries it"
+        );
+        s.eval("Checkpoint reach: #aliasWatcherGo. 0");
+        await_set(&mut s, pin, 1);
+        s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn transaction_local_grants_over_regions_on_reissued_tags_wait_and_return() {
+    // ADR-022 J row 5 and the notes of slice A12.2 ("`tx_grants`' alias tests on a reissued tag
+    // meet the grant table as before: a range grant is confirmed by its target's identity, a
+    // verdict by tag reads the tag's subdivision record"): regions on reissued tags are lent like
+    // any other. Eight tasks each create a region and end; their tags retire and a census returns
+    // them; then two owners' regions take returned tags — below the mark the census started from
+    // —, an attempt receives exclusive transaction-local grants over both, the owners' bytecode
+    // and primitive accesses wait for the grants and complete after the commit returns them, and
+    // the regions' records count no range grant afterwards: fresh records.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        s.eval(
+            "(1 to: 8) do: [ :i | \
+                (Task execute: [ OwnedRegion create allocateDuring: [ Array new: 4 ]. #done ]) \
+                    awaitOutcome ]. 0",
+        );
+        let tables = Arc::clone(&s.interp.authority);
+        let reissued = tables.tag_budget().reissued;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut mark = tables.next_tag();
+        while tables.tag_budget().reissued < reissued + 8 {
+            assert!(
+                Instant::now() < deadline,
+                "{executors:?}: the tasks' tags never came back"
+            );
+            mark = mark.max(tables.next_tag());
+            s.interp.retire_settled(true);
+            s.eval("RuntimeDiagnostics collectGarbage. 0");
+        }
+        let leg = open_region_leg(
+            &mut s,
+            "oc addLast: 7. oc size",
+            "array at: 1 put: 9. array at: 1",
+        );
+        let region_of = |s: &ExecSession, k: usize| {
+            let footprint = cell_at(s, leg.pin, k);
+            let id = FootprintId(small(s.heap.slot(footprint, fd::FOOTPRINT_ID)) as u32);
+            tables
+                .footprint(id)
+                .expect("a whole-region footprint")
+                .region
+        };
+        let regions = [region_of(&s, 0), region_of(&s, 1)];
+        for region in regions {
+            assert!(
+                tables.root_tag(region).0 < mark,
+                "{executors:?}: a returned tag, issued again"
+            );
+        }
+        let leases = grant_both_regions(&mut s, &leg);
+        s.eval("Checkpoint reach: #tlOwnersGo. 0");
+        for (owner, lease) in [leg.owner_one, leg.owner_two].into_iter().zip(leases) {
+            let WaitReason::Access(queue) = await_wait(&mut s, owner, "access") else {
+                unreachable!()
+            };
+            assert_eq!(
+                tables.read().access_queues().lease(queue),
+                Some(lease),
+                "{executors:?}: the access met the grant"
+            );
+        }
+        s.eval("Checkpoint reach: #tlRelease. 0");
+        assert_eq!(small(await_set(&mut s, leg.pin, 2)), 1, "{executors:?}");
+        assert_eq!(small(await_set(&mut s, leg.pin, 3)), 9, "{executors:?}");
+        let outcome = await_set(&mut s, leg.pin, 4);
+        assert!(is_symbol(&s, outcome, "committed"), "{executors:?}");
+        await_no_registrations(&mut s);
+        for region in regions {
+            let root = tables.root_tag(region);
+            assert_eq!(
+                tables.subdivision(root).map(|r| r.range_grants),
+                Some(0),
+                "{executors:?}: a fresh record"
+            );
+        }
         s.interp.pinned().pop();
     }
 }

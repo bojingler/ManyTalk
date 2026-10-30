@@ -108,13 +108,21 @@ reference. Runtime-protected structures reference each other by id, never by add
   (ADR-018 A.7, M4.0): a tag below the mark without a record is retired, belongs to no region and
   keeps one bit, the kind of its former owner, so retirement changes no verdict; a freed footprint
   keeps one validity bit; the tag budget counts the tags issued and the tag credits admissions
-  hold (an image lineage issues at most 2³² − 3 tags). Since slice WS-A11.5 (ADR-021 E.4 f;
+  hold (an image lineage holds at most 2³² − 3 tags at once). Since slice WS-A11.5 (ADR-021 E.4 f;
   ADR-002's amendment) they also hold the workers' **batches of reserved subdivision records**:
   each worker's thread takes 64 tags at a time under one write lock, and a structured child's
   default lease takes its record from its worker's batch without the lock — the record answers a
   lookup by tag as one of the map does, moves into the map before anything would change it, ends
   and retires in its slot under the read lock —; the budget counts the batches' unused tags as
-  reserved, neither issued nor available.
+  reserved, neither issued nor available. Since slice WS-A12.3 (ADR-022 J row 5; ADR-002's
+  amendment) a retired tag **awaits a census**: every full collection after a session's first
+  retirement batch notes each survivor's tag in a bitmap over the issued range, and the tables
+  free the retired tags it proves absent — their bits cleared, every authority cache flushed
+  inside the collection's round — and issue them again before the mark grows, the mark coming
+  down over the free tags at its top; a batch's retired slots and unused tags return once the
+  batch has left the tables, and no tag inside a batch the tables hold is freed. The budget
+  counts the tags returned (`reissued`) and the tags held below the mark, against which an
+  admission's credit is checked.
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age), ledger links, wait_queue }`
@@ -271,7 +279,10 @@ levers that short futures need:
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
   safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
   word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
-  the live graph, tracing the roots the parked workers *lent* in place, and releases the round.
+  the live graph, tracing the roots the parked workers *lent* in place, and releases the round;
+  since slice WS-A12.3 the copy also takes the **tag census** the heap's collection hooks ask for
+  (`mt_heap::CollectionHooks`: every survivor's tag noted where the copy reads its header, the
+  authority tables reading the bitmap before the release; ADR-022 J row 5, section 3).
   Every wait of a round spins 256 looks and then yields its thread between looks, never sleeping,
   so a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
   The threshold doubles when the survivors fill half of it and, with several workers, when
@@ -416,11 +427,13 @@ owner that ends in a fatal error settles its structured children before it settl
 under a lease is a catchable `ResourceExhausted`. Primitive fills of storage under a lease validate
 what they store, and a child's result is judged by the invoker's authority, fresh storage by lease
 ancestry. The regions of forgotten processes and reclaimed actors are retired, one kind bit per tag
-keeping every verdict unchanged. Tags stay 32-bit and are never reissued, so the tag space bounds a
-long-running image: admission secures a tag credit for every child, so exhausting it is a
-`ResourceExhausted`, and reissuing retired tags that a full collection proves absent was left to
-M7 — which measures the tag budget's horizon and publishes it as a known limit of 0.1, the census
-and the reissue going to M8 (the owner's decision D37, question 10; ADR-021 E.4 h).
+keeping every verdict unchanged. Tags stay 32-bit, so the tag space bounds a long-running image:
+admission secures a tag credit for every child, so exhausting it is a `ResourceExhausted`, and
+reissuing retired tags that a full collection proves absent was left to M7 — which measured the
+tag budget's horizon and published it as a known limit of 0.1 —, the census and the reissue going
+to M8 (the owner's decision D37, question 10; ADR-021 E.4 h), where slice WS-A12.3 built them
+(ADR-022 J row 5; section 3): since then the space bounds the tags held at once, not every tag
+ever issued, and the horizon is the longest interval between two full collections it allows.
 
 **Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
 48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
