@@ -121,6 +121,22 @@ from 0.1.0 on.
   in `crates/mt-conformance/benches/RESULTS.md`, the baseline the gate reads from now on: the checks
   9.99×, 8.41× and 5.76× (warm 10.73×, 8.57×, 5.76×), and the flag's cost when nothing is taken
   +0.69 % on C.1's dispatch-bound loop.
+- Weak references' corpus concept (ADR-023's first step, W1; slice WS-W1.1): `WeakArray`,
+  `WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary` in `Kernel-Collections`, which
+  hold identity objects without keeping them alive, their contract final in their class comments —
+  an entry something else reaches is never lost, one nothing else reaches may vanish at any
+  collection, enumerations supply each live entry once, derived collections are strong snapshots,
+  nothing is finalized. In this step every entry is still held strongly; the collector's weak policy
+  and ephemerons follow, and code written now needs no change then. They compare by identity and
+  refuse values at the store, `InvalidArgument` before any change (`WeakArray with: 3`, a
+  `WeakIdentitySet` of Strings, a weak dictionary keyed by Symbols), a value having no lifetime to
+  end (the owner's decision D47); an ephemeron's value part and a dictionary's values take any
+  object. Every reader refuses `#type : #weak` and `#type : #ephemeron` until the collector handles
+  them, and a subclass of `WeakArray` or `Ephemeron` in M8; `WeakIdentitySet` and
+  `WeakIdentityKeyDictionary` may be subclassed. The corpus conventions say when a structure holds
+  weakly ([corpus/README.md](corpus/README.md)); `docs/compatibility-plan.md` gains rows 37 to 41
+  (weak collections, finalization, dependents, weak subscriptions, the symbol table), the glossary
+  *weak reference* and *ephemeron*, and ADR-010 the weak tier of the Iterable contract.
 - Slice WS-L1.2, restricted Level 0's policy and its deterministic form behind `--level0` (ADR-022
   H.2, F.4, N.1–N.3): the predictor credits an attempt's overlap for what it ran while its owner
   was busy — an owner's wait shared with a later attempt in flight, or after the attempt ran
@@ -162,6 +178,19 @@ from 0.1.0 on.
 - The owner's 8× target for G.5's 10 µs bodies inside one transaction is closed for 0.2 (roadmap
   decision D46, 2026-10-30): the row's check stays at least 5× in the cold shape on the release
   machine, and the establishment's shared structures, which bound the row, are work for after M8.
+
+### Fixed
+
+- The in-image compiler took time quadratic in the length of a literal holding a non-ASCII
+  character (since M7): `Parser` unquoted a string's or a quoted symbol's decoded text and dropped
+  a symbol's hashes by index (`copyFrom:to:`, `includesSubstring:`, `do:`), and `CodeGenerator`
+  concatenated a literal into its sharing key with `,`, where a non-ASCII `String` indexes its
+  characters in linear time. The values are now decoded once from the scanner's UTF-8 bytes and the
+  keys written into a `StringBuilder`, in time linear in the literal's length whatever its
+  characters; the values are byte for byte the same, and the fixpoint finds 0 differences. A 64 KB
+  string literal beginning with é parses in 53 ms where it took 2.3 s, `WebAssets` in 0.25 s where
+  it took 1.8 s, `CorpusParseTest >> testParsesClassGroup16` in 0.6 s where it took 2.2 s (ADR-022
+  "Implementation notes of slice B8.2").
 
 ## [0.1.0] - 2026-10-28
 

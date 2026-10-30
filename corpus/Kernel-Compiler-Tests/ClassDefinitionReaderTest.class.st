@@ -105,8 +105,45 @@ ClassDefinitionReaderTest >> testReadsAnIdentityClassWithVariablesAndShape [
 	self assert: definition extra equals: (Array with: #package -> 'Kernel-Objects').
 	self assert: (definition extraAt: #package) equals: 'Kernel-Objects'.
 	self assert: (definition extraAt: #missing) isNil.
-	#( #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(weak weak) #(immediate immediate) #(ephemeron ephemeron) #(compiledMethod compiledMethod) #(normal normal) #(variable variable) ) do: [ :pair |
+	"#weak and #ephemeron are refused until slices WS-W2.1 and WS-W2.2 (ADR-023 A.6):
+	testTheWeakShapesAndSubclassesOfTheWeakClassesAreRefused."
+	#( #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(immediate immediate) #(compiledMethod compiledMethod) #(normal normal) #(variable variable) ) do: [ :pair |
 		self assert: (self read: 'Class { #name : #A, #superclass : nil, #type : #' , (pair at: 1) asString , ' }') type equals: (pair at: 2) ]
+]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testTheWeakShapesAndSubclassesOfTheWeakClassesAreRefused [
+	"ADR-023 A.6 (slice WS-W1.1), as tonel.rs's
+	the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused: #weak until WS-W2.1 and
+	#ephemeron until WS-W2.2, for an identity class with A.6's text and for a value class with the
+	older one; a subclass of WeakArray or Ephemeron, whatever its shape, with the text every reader
+	gives; each error the header's. The two classes themselves and subclasses of the shells read."
+	#( #(weak 'WS-W2.1') #(ephemeron 'WS-W2.2') ) do: [ :pair |
+		| error |
+		error := self errorOf: 'Class { #name : #A, #superclass : #IdentityObject, #type : #' , (pair at: 1) asString , ' }'.
+		self assert: (error problem beginsWith: '#type #' , (pair at: 1) asString , ' is refused until slice ' , (pair at: 2)) description: error problem.
+		self assert: (error problem includesSubstring: '(ADR-023 A.6)').
+		self assert: (Array with: error line with: error column) equals: #(1 7).
+		self assert: error problem equals: (ClassDefinitionReader unhandledShapeMessageFor: (pair at: 1)).
+		self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #' , (pair at: 1) asString , ' }'
+			mentions: 'a value class cannot have the #type ' , (pair at: 1) asString ].
+	self assert: (ClassDefinitionReader unhandledShapeMessageFor: #weak)
+		equals: '#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary'.
+	#(#normal #variable #variableByte #variableWord #immediate #compiledMethod) do: [ :each |
+		self assert: (ClassDefinitionReader unhandledShapeMessageFor: each) isNil ].
+	#(#WeakArray #Ephemeron) do: [ :superclass |
+		#('' ', #type : #variable' ', #instVars : [ ''extra'' ]') do: [ :rest |
+			| error |
+			error := self errorOf: 'Class { #name : #Mine, #superclass : #' , superclass , rest , ' }'.
+			self assert: error problem equals: (ClassDefinitionReader unsubclassableMessageFor: superclass).
+			self assert: error line equals: 1 ] ].
+	self assert: (ClassDefinitionReader unsubclassableMessageFor: #WeakArray)
+		equals: 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does'.
+	self assert: ((ClassDefinitionReader unsubclassableMessageFor: #Ephemeron) includesSubstring: 'turns #ephemeron with slice WS-W2.2').
+	#( #(MyWeakSet WeakIdentitySet) #(MyWeakTable WeakIdentityKeyDictionary) #(WeakArray ArrayedCollection) #(Ephemeron IdentityObject) ) do: [ :pair |
+		self assert: (self read: 'Class { #name : #' , (pair at: 1) , ', #superclass : #' , (pair at: 2) , ' }') superclassName equals: (pair at: 2).
+		self assert: (ClassDefinitionReader unsubclassableMessageFor: (pair at: 2)) isNil ].
+	self assert: (ClassDefinitionReader unsubclassableMessageFor: nil) isNil
 ]
 
 { #category : #tests }

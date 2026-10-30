@@ -1033,15 +1033,22 @@ fn lowering_errors_name_the_cause() {
     assert!(error.to_string().contains("Metaclass"));
     let _ = std::fs::remove_dir_all(&dir);
 
-    // An ephemeron shape has no heap format.
-    let plan = plan_kernel(
+    // An ephemeron shape has no heap format: the lowering's guard, behind the Tonel reader's and
+    // the planner's refusals of `#ephemeron` until slice WS-W2.2 (ADR-023 A.6), so the planned
+    // class is edited after planning.
+    let mut plan = plan_kernel(
         "ephemeron",
         &[(
             "Ephemeron",
-            "Class { #name : #Ephemeron, #superclass : #IdentityObject, #type : #ephemeron }",
+            "Class { #name : #Ephemeron, #superclass : #IdentityObject }",
         )],
         "",
     );
+    plan.classes
+        .iter_mut()
+        .find(|c| c.name == "Ephemeron")
+        .unwrap()
+        .shape = InstanceShape::Ephemeron;
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),

@@ -13,7 +13,9 @@ of record rejects; inside a transaction the compile is refused before effect
 (TransactionEffectError) while modelFor:in: — and Compiler modelFor:in:, its façade — has no
 effect and runs there; warningsFor:in: answers the boundary warnings over the image's declared
 operations — since slice WS-K7 over the declarations of the selectors the method sends, which
-warn as the whole image's table does over a handful of probe sources."
+warn as the whole image's table does over a handful of probe sources; and since slice WS-B8.2
+ParserTest's synthetic sources of long literals compile to the Rust compiler's method in time
+linear in their length."
 Class {
 	#name : #MethodCompilerTest,
 	#superclass : #TestCase,
@@ -196,6 +198,32 @@ MethodCompilerTest >> testModelForHasNoEffect [
 	self assert: (MethodCompiler modelFor: 'fine ^ 1' in: Object policy: #classic) printString equals: model printString.
 	self assert: (MethodCompiler modelFor: 'count | n | n := 1. ^ n' in: Object policy: #classic) temps first kind equals: #temporary.
 	self assert: (MethodCompiler modelFor: 'count | n | n := 1. ^ n' in: Object) temps first kind equals: #binding
+]
+
+{ #category : #tests }
+MethodCompilerTest >> testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime [
+	"Slice WS-B8.2: ParserTest's synthetic sources — a comment, a string literal, a quoted symbol
+	and a symbol, each beginning with é, the quoted ones with a doubled quote every 64 bytes —
+	compile in the image to the model of the method the Rust compiler compiles from them
+	(Recompiler compare:with:, the fixpoint's comparison: every literal equal and of the same ASCII
+	kind, B.4); and a method of a 64 KB string literal and a 64 KB symbol (ParserTest keysSourceOf:)
+	compiles within two and a half times what 64 methods of a 64th of its size take together, the
+	best of three rounds, where the quadratic paths took 7.6 times (main cfc388f: 6780 against 890
+	ms): the code generator writes a literal frame's sharing keys into a StringBuilder
+	(keyOfString:, keyOfSymbol:), where concatenating with , enumerated a non-ASCII literal by
+	index, and the parser builds the values from the source's bytes."
+	| large small times |
+	{ ParserTest literalsSourceOf: 8192. ParserTest literalsSourceOf: 64 } do: [ :source |
+		self assert: (Recompiler compare: (Compiler primCompile: source in: MethodCompilerTest classified: nil) with: (MethodCompiler modelFor: source in: MethodCompilerTest)) isNil ].
+	large := ParserTest keysSourceOf: 65536.
+	small := ParserTest keysSourceOf: 1024.
+	times := ParserTest
+		bestOf: 3
+		large: [ MethodCompiler modelFor: large in: MethodCompilerTest ]
+		small: [ 64 timesRepeat: [ MethodCompiler modelFor: small in: MethodCompilerTest ] ].
+	self
+		assert: 2 * (times at: 1) <= ((5 * (times at: 2)) max: 100)
+		description: 'the 64 KB literals compiled in ' , (times at: 1) rounded printString , ' ms, 64 sources of 1 KB in ' , (times at: 2) rounded printString , ' ms'
 ]
 
 { #category : #tests }

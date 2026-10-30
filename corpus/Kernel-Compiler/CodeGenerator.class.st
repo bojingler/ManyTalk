@@ -29,8 +29,9 @@ CapturePlan its standard form CapturePlan snapshotting: #( ... ) answers, built 
 (planLiteralOf:selector:index:, mt_compiler::codegen::plan_literal) — the standard form itself, a
 plan held in a variable and every other position keep their code. Equal literals share one slot (the
 key is the literal's kind and source text, so 16rFF and 255 are two literals as they are to the Rust
-compiler; a plan's key is its names); blocks never. maxStack is the deepest operand stack any path
-reaches.
+compiler; a plan's key is its names; a String's or a Symbol's key is written into a StringBuilder,
+in time linear in its length whatever its characters, slice WS-B8.2); blocks never. maxStack is the
+deepest operand stack any path reaches.
 
 The ManyTalk policy on top of the permissive grammar (ADR-004) is enforced here at the points the
 Rust generator enforces it, with its messages: a statement after ^, a ^ in a brace array, a reserved
@@ -395,12 +396,27 @@ CodeGenerator >> keyOfLiteralNode: aNode [
 
 { #category : #literals }
 CodeGenerator >> keyOfString: aString [
-	^ 'string' , aString size printString , ':' , aString
+	"The sharing key of a String literal, 'string', its size, a colon and its characters, written
+	into a builder whose primitives append each part whole: the time is linear in the literal's
+	length whatever its characters, where concatenating with , enumerated the String by index,
+	quadratic in the length of a non-ASCII one (slice WS-B8.2)."
+	^ StringBuilder new
+		nextPutAll: 'string';
+		nextPutAll: aString size printString;
+		nextPut: $:;
+		nextPutAll: aString;
+		contents
 ]
 
 { #category : #literals }
 CodeGenerator >> keyOfSymbol: aSymbol [
-	^ 'symbol' , aSymbol size printString , ':' , aSymbol asString
+	"The sharing key of a Symbol literal or a selector, built as keyOfString: builds a String's."
+	^ StringBuilder new
+		nextPutAll: 'symbol';
+		nextPutAll: aSymbol size printString;
+		nextPut: $:;
+		nextPutAll: aSymbol;
+		contents
 ]
 
 { #category : #literals }
