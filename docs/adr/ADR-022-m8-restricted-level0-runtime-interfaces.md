@@ -3530,10 +3530,11 @@ operation's pool may cost the operation more than the worker's time.
 
 **Verification.** The slice's tree is main e5922af's code with these documents — `git diff main --
 crates/` is empty, so the suites, the fault-injection build, the seeds, the interleavings and
-`family_model` are main's, which the merge of slice WS-A12.2 verified —; `scripts/check.sh` runs
-on it before the merge. The forms measured above were verified before they were measured, on the
-switch build merged with main 698a839 with every lever on: the SUnit suite under each executor,
-1659 tests, 1572 passing and 87 skipped, test for test as main 698a839's own builds; the
+`family_model` are main's, which the merge of slice WS-A12.2 verified —; `scripts/check.sh` green
+on it (06:24 to 06:41 on 2026-10-30), its step of `Conformance-LevelZero` under `--level0` and its
+documentation check included. The forms measured above were verified before they were measured,
+on the switch build merged with main 698a839 with every lever on: the SUnit suite under each
+executor, 1659 tests, 1572 passing and 87 skipped, test for test as main 698a839's own builds; the
 transaction and closed-children selection (`Conformance-ClosedChildren`,
 `Conformance-Transactions`, `Conformance-TransactionLocal`, examples 24 and 25) over parallel seeds
 1..100 with the supply raised, 15 waiting drivers and the claim word, 293 tests, 278 passing and 15
