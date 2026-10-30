@@ -31,21 +31,27 @@ The contract (A.4), final whatever the runtime does:
 My do: is ADR-010's weak tier (A.5): an immutable read of the receiver in that record's sense,
 repeatable for the referents something else holds.
 
-What the runtime does is no promise, and no code may rely on it: in the first step, W1, I am an
-ordinary pointer object of #type #variable and every slot holds its referent strongly; from the
-collector's weak policy on (slice WS-W2.1, #type #weak) my slots clear, except where M8's runtime
-holds strongly — in region 0 and shared regions, in lent storage, while my owner is inside a
-transaction (ADR-023 B.2, C.2, C.3). I am an ordinary identity object of the region I am allocated
-in, read and written through the access barrier, and I cross a boundary as any process-owned
-object does (C.1).
+What the runtime does is no promise, and no code may rely on it. Since slice WS-W2.1 I am of
+#type #weak, the heap's weak format, and the collector's weak policy treats my slots by the region
+I live in (ADR-023 B.2; runtime layout version 10): in a process's or an actor's region a
+collection clears a slot whose referent nothing else reaches; in region 0 and in a shared region,
+in lent storage — a region a borrow or a grant lends, a lease's fresh storage — and while my owner
+is inside a transaction attempt, M8's runtime holds every slot strongly for that collection
+(C.2, C.3), so that no validating reader, no borrower and no attempt sees a clear. A slot is never
+cleared while anything else reaches its referent, and the store primitives refuse a value by its
+header's branch (D47), so basicAt:put: cannot place one either. In the first step, W1, I was an
+ordinary pointer object of #type #variable holding every referent strongly. I am an ordinary
+identity object of the region I am allocated in, read and written through the access barrier — a
+slot a plain access of my region, a clear a write inside the collection's round (ADR-015 §1) —,
+and I cross a boundary as any process-owned object does (C.1).
 
 I take no subclass in M8: every reader refuses a class whose superclass is WeakArray (A.6), whose
-shape it would not follow when mine turns #weak. A structure that needs strong state beside weak
-slots keeps a WeakArray in an instance variable, as WeakIdentitySet does."
+shape a subclass declared before my #weak would not have followed. A structure that needs strong
+state beside weak slots keeps a WeakArray in an instance variable, as WeakIdentitySet does."
 Class {
 	#name : #WeakArray,
 	#superclass : #ArrayedCollection,
-	#type : #variable,
+	#type : #weak,
 	#category : 'Kernel-Collections'
 }
 
@@ -59,7 +65,9 @@ WeakArray >> at: index [
 { #category : #accessing }
 WeakArray >> at: index put: anObject [
 	"Store anObject, an identity object or nil, into slot index and answer it; a value is refused
-	with InvalidArgument before any change (ADR-023 A.3, D47). A managed write."
+	with InvalidArgument before any change (ADR-023 A.3, D47) — here by isValue, and since slice
+	WS-W2.1 by basicAt:put:'s primitive too, which decides by the object's header branch, so that
+	a class redefining isValue cannot pass. A managed write."
 	(anObject notNil and: [ anObject isValue ]) ifTrue: [ ^ self refuseValue: anObject ].
 	^ self basicAt: index put: anObject
 ]

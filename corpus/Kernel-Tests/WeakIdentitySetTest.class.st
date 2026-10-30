@@ -6,9 +6,13 @@ WeakArray, which a collection does without a message (A.7) — through every pro
 probe chain of elements whose identity hashes collide (a lookup passing a cleared slot and a
 removed one, an insertion reusing the first tombstone, a rehash dropping them) and over a whole
 table (the enumerations, size, isEmpty, copy, removal and insertion after clears, every element
-cleared). The shell takes a subclass (A.6). Every element is held by the test, the cleared ones
-included: none asserts that an element nothing else holds survives (A.4 item 2). Slice WS-W2.1
-adds the clearing legs, which run every probe path after a forced collection."
+cleared). The shell takes a subclass (A.6). None asserts that an element nothing else holds
+survives (A.4 item 2) but where M8's runtime holds strongly. Slice WS-W2.1 adds the clearing legs
+(B.2, B.3): after RuntimeDiagnostics collectGarbage the elements only the set reached — added by a
+helper whose frame has returned — are gone and the held ones kept, the enumerations, size,
+isEmpty, the snapshots and a copy answering the live ones; every probe path runs after a real
+clear, on one chain and through the whole table; and the strong holds keep what nothing else
+reaches inside Transaction atomic: and in a shared region."
 Class {
 	#name : #WeakIdentitySetTest,
 	#superclass : #TestCase,
@@ -286,6 +290,170 @@ WeakIdentitySetTest >> testSimulatedClearsThroughTheWholeTable [
 	set add: elements first.
 	self assert: set size equals: 1.
 	self assert: (set includes: elements first)
+]
+
+{ #category : #support }
+WeakIdentitySetTest >> addTransientsNumbered: numbers to: aSet [
+	"Adds to aSet a fresh fixture per number that nothing but aSet reaches once this frame has
+	returned (ADR-023 C.5), with candidacy off (WeakArrayTest class >> withoutSpeculation:)."
+	WeakArrayTest withoutSpeculation: [ numbers do: [ :each | aSet add: (WeakElementFixture number: each) ] ]
+]
+
+{ #category : #support }
+WeakIdentitySetTest >> addChain: aCollection keeping: indices to: aSet [
+	"Adds the elements of aCollection to aSet and answers those at indices, as an Array; the others
+	are reached through aSet alone once this frame has returned."
+	aCollection do: [ :each | aSet add: each ].
+	^ indices collect: [ :index | aCollection at: index ]
+]
+
+{ #category : #support }
+WeakIdentitySetTest >> collidingChainIn: aSet keeping: indices [
+	"Four fresh elements whose identity hashes collide modulo 16, added to aSet (of capacity 16)
+	in order: answers { home index. the kept elements } — the elements at indices, the others
+	reached through aSet alone once this frame has returned (ADR-023 A.7)."
+	^ WeakArrayTest withoutSpeculation: [
+		| chain |
+		chain := WeakElementFixture collidingElements: 4 modulo: 16.
+		{ chain first identityHash \\ 16 + 1. self addChain: chain keeping: indices to: aSet } ]
+]
+
+{ #category : #tests }
+WeakIdentitySetTest >> testACollectionClearsTheElementsNothingElseReaches [
+	"W2.1 (ADR-023 B.2, B.3; A.4 items 1 to 3): in the test's own region, RuntimeDiagnostics
+	collectGarbage clears the elements only the set reached — added by a helper whose frame has
+	returned — and keeps every element the test holds; size, isEmpty, do:, includes:, asArray and a
+	copy then answer the live elements alone, and the cleared ones never return."
+	| kept set copy |
+	kept := (1 to: 6) asArray collect: [ :each | WeakElementFixture number: each * 2 ].
+	set := WeakIdentitySet withAll: kept.
+	self addTransientsNumbered: #(1 3 5 7 9 11) to: set.
+	RuntimeDiagnostics collectGarbage.
+	self assert: set size equals: 6.
+	self deny: set isEmpty.
+	self assert: (kept allSatisfy: [ :each | set includes: each ]).
+	self assert: (self elementsOf: set) sorted equals: kept.
+	self assert: set asArray sorted equals: kept.
+	self
+		assert: ((self slotsOf: set) asArray reject: [ :each | each isNil or: [ kept includes: each ] ]) asIdentitySet size = 1
+		description: 'besides the kept elements and the tombstones, only the empty marker'.
+	copy := set copy.
+	self assert: copy size equals: 6.
+	RuntimeDiagnostics collectGarbage.
+	self assert: set size equals: 6.
+	self assert: (self elementsOf: copy) sorted equals: kept
+]
+
+{ #category : #tests }
+WeakIdentitySetTest >> testEveryProbePathRunsAfterARealClearOnOneChain [
+	"testSimulatedClearsOnOneProbeChain after a real clear (ADR-023 A.7; slice WS-W2.1): four
+	elements whose identity hashes collide modulo 16 occupy four consecutive slots from their home;
+	the test keeps the first and the third; a forced collection clears the second and the fourth,
+	whose slots become tombstones — nil — that the lookup of the third passes; an insertion reuses
+	the first tombstone its probe passed; a rehash drops the tombstones and keeps every live
+	element."
+	| set slots chain home kept indices added |
+	set := WeakIdentitySet new: 8.
+	slots := self slotsOf: set.
+	self assert: slots size equals: 16.
+	chain := self collidingChainIn: set keeping: #(1 3).
+	home := chain at: 1.
+	kept := chain at: 2.
+	indices := #(1 2 3 4) collect: [ :index | home + index - 2 \\ 16 + 1 ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: (slots at: (indices at: 1)) == kept first.
+	self assert: (slots at: (indices at: 2)) isNil.
+	self assert: (slots at: (indices at: 3)) == kept last.
+	self assert: (slots at: (indices at: 4)) isNil.
+	self assert: set size equals: 2.
+	self assert: (set includes: kept last).
+	self assert: (set includes: kept first).
+	self assert: (set remove: kept first) == kept first.
+	self assert: (slots at: (indices at: 1)) isNil.
+	self assert: (set includes: kept last).
+	set add: kept first.
+	self assert: (slots at: (indices at: 1)) == kept first.
+	added := WeakElementFixture number: 50.
+	set add: added.
+	self assert: set size equals: 3.
+	self assert: (set includes: added).
+	self addTransientsNumbered: (101 to: 120) to: set.
+	RuntimeDiagnostics collectGarbage.
+	self assert: set size equals: 3.
+	self deny: (self slotsOf: set) == slots description: 'the growth rehashed into a fresh table'.
+	self assert: ({ kept first. kept last. added } allSatisfy: [ :each | set includes: each ])
+]
+
+{ #category : #tests }
+WeakIdentitySetTest >> testEveryPathRunsAfterRealClearsThroughTheWholeTable [
+	"testSimulatedClearsThroughTheWholeTable after real clears (ADR-023 A.7; slice WS-W2.1): a
+	collection clears the half of the elements nothing else reaches; the enumerations, size,
+	isEmpty, the snapshots and collect: skip their tombstones, a removal and insertions work past
+	them, a copy keeps the live elements only, a growth's rehash drops the tombstones, and once
+	every element is dropped and collected the set is empty and takes a new element."
+	| kept set copy extra |
+	kept := (1 to: 6) asArray collect: [ :each | WeakElementFixture number: each * 2 ].
+	set := WeakIdentitySet new.
+	kept do: [ :each | set add: each ].
+	self addTransientsNumbered: #(1 3 5 7 9 11) to: set.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (kept allSatisfy: [ :each | set includes: each ]).
+	self assert: set size equals: 6.
+	self deny: set isEmpty.
+	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(2 4 6 8 10 12).
+	self assert: (set detect: [ :each | each number = 4 ]) == (kept at: 2).
+	copy := set copy.
+	self assert: copy size equals: 6.
+	self assert: (set remove: kept first) == kept first.
+	self assert: set size equals: 5.
+	set add: kept first.
+	self assert: set size equals: 6.
+	extra := (13 to: 40) asArray collect: [ :each | WeakElementFixture number: each ].
+	extra do: [ :each | set add: each ].
+	self assert: set size equals: 34.
+	self assert: ((self slotsOf: set) count: [ :each | each isNil ]) equals: 0.
+	self assert: copy size equals: 6.
+	self assert: (self emptyAfterDroppingEverythingBut: kept first) size equals: 1
+]
+
+{ #category : #support }
+WeakIdentitySetTest >> emptyAfterDroppingEverythingBut: anElement [
+	"A set of fresh elements nothing else reaches is empty after a collection, and takes anElement
+	(ADR-023 A.4 item 2): answers it."
+	| set |
+	set := WeakIdentitySet new.
+	self addTransientsNumbered: (1 to: 30) to: set.
+	RuntimeDiagnostics collectGarbage.
+	self assert: set isEmpty.
+	self assert: set size equals: 0.
+	self assert: set asArray isEmpty.
+	set add: anElement.
+	self assert: (set includes: anElement).
+	^ set
+]
+
+{ #category : #tests }
+WeakIdentitySetTest >> testStrongInsideATransactionAndInASharedRegion [
+	"C.3 a and C.2 (ADR-023 B.2): an element only the set reaches is kept through a forced
+	collection while the set's owner is inside a transaction attempt — and cleared by the first
+	collection after the commit —, and kept for good by a set allocated in a shared region."
+	| set sizes shared sharedSet |
+	set := WeakIdentitySet new.
+	sizes := Transaction atomic: [
+		self addTransientsNumbered: #(1 2 3) to: set.
+		RuntimeDiagnostics collectGarbage.
+		set size ].
+	self assert: sizes equals: 3.
+	RuntimeDiagnostics collectGarbage.
+	self assert: set isEmpty.
+	shared := SharedRegion create.
+	sharedSet := shared allocateDuring: [
+		| made |
+		made := WeakIdentitySet new.
+		self addTransientsNumbered: #(4 5) to: made.
+		made ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: sharedSet size equals: 2
 ]
 
 { #category : #tests }

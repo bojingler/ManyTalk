@@ -6,5 +6,9 @@ compile time and of a reflective store into an argument at run time, and the ass
 plain temporaries with its reflective counterpart; and the two roots of Object (spec §1, ADR-021
 F.7, row R-1-01): ObjectBranchesTest asserts that Object subclasses is exactly ValueObject and
 IdentityObject, and that a run-time class definition under Object (Behavior primDefine:, slice
-WS-A11.1's classDefine) is refused before effect."
+WS-A11.1's classDefine) is refused before effect; and weak references (spec §28.4, ADR-023 F.1,
+slice WS-W2.1, rows R-28.4-01 to R-28.4-03): WeakReferencesTest asserts that a weak slot never
+exposes an aborted or retried attempt's allocation, that an attempt's and a borrower's reads of a
+weak slot around a collection agree, and that a slot is cleared only when nothing else reaches its
+referent, refuses a value at the store and stays nil until a store."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

@@ -172,7 +172,12 @@ nil's cases, every store and constructor refusing a value (D47), the values and 
 any object, the strong snapshots, simulated clears through every probe path, the refused
 subclasses and shapes — with the fixture WeakElementFixture, and the three Iterable fixtures
 WeakArrayIterableTest, WeakIdentitySetIterableTest and WeakIdentityKeyDictionaryIterableTest;
-none asserts that an entry nothing else holds survives.
+none asserts that an entry nothing else holds survives. Slice WS-W2.1 adds the array's and the
+set's clearing legs (ADR-023 B.2, F.2): after RuntimeDiagnostics collectGarbage a referent only a
+returned helper made is gone and every held one kept, every probe path of the set runs after a
+real clear, the store primitives refuse a value by its branch, and the strong holds — region 0,
+a shared region, a lent region and a lease's storage, inside Transaction atomic: — keep what
+nothing else reaches; the fixture's class side keeps a region-0 WeakArray for them.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

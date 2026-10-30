@@ -34,10 +34,14 @@ The contract (A.4), final whatever the runtime does:
 My do: is ADR-010's weak tier (A.5): an immutable read of the receiver in that record's sense,
 repeatable for the elements something else holds.
 
-What the runtime does is no promise, and no code may rely on it: in the first step, W1, every
-element is held strongly; from slice WS-W2.1 on elements clear, except where M8's runtime holds
-strongly — in region 0 and shared regions, in lent storage, while my owner is inside a transaction
-(ADR-023 B.2, C.2, C.3).
+What the runtime does is no promise, and no code may rely on it. Since slice WS-W2.1 my
+WeakArray is of the heap's weak format and the collector's weak policy treats it by the region it
+lives in — mine when I made or grew it (ADR-023 B.2): in a process's or an actor's region a
+collection clears the slot of an element nothing else reaches, which then reads as a tombstone, so
+that I no longer include the element; in region 0 and in a shared region, in lent storage and while
+my owner is inside a transaction attempt, M8's runtime holds every element strongly for that
+collection (C.2, C.3). My empty marker is never cleared: my class variable holds it. In the first
+step, W1, every element was held strongly.
 
 Representation (A.7). Open addressing over a WeakArray, probed linearly from identityHash \\
 capacity. A slot holds an element, nil — a tombstone: an element removed, or cleared by a
