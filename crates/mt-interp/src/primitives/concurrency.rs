@@ -35,6 +35,7 @@
 //! the drivers of structured operations, so those stores never run inside an attempt and keep the
 //! checked `rt_set_slot`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use mt_authority::{AccessFault, Recipient};
@@ -463,109 +464,339 @@ pub fn process_check_cancellation(
 // --- diagnostics (§31) ---
 
 /// `RuntimeDiagnostics class >> processes`: an Array of read-only Arrays
-/// `{ pid. name. band. state. waitKind. steps. pool. inTransaction }`, one per process the
-/// scheduler knows (`pool` is `#default` or `#secondary`, the logical association of §6.6, never
-/// a worker; `inTransaction` whether the process runs a transaction — inside an attempt or at its
-/// retry point, as `RuntimeDiagnostics attempts` lists it, a closed-child family's member included
-/// since WS-E7.1 —, ADR-019 N, appended by WS-T1.3 so that the earlier indices keep their
-/// meaning). A `String` name is answered as a completed copy (ADR-020 N.1, WS-E7.1): a name set
-/// inside an attempt or a member lives in its provisional chunks.
+/// `{ pid. name. band. state. waitKind. steps. pool. inTransaction. workers. workerParts }`, one
+/// per process the scheduler knows (`pool` is `#default` or `#secondary`, the logical association
+/// of §6.6, never a worker; `inTransaction` whether the process runs a transaction — inside an
+/// attempt or at its retry point, as `RuntimeDiagnostics attempts` lists it, a closed-child
+/// family's member included since WS-E7.1 —, ADR-019 N, appended by WS-T1.3 so that the earlier
+/// indices keep their meaning). A `String` name is answered as a completed copy (ADR-020 N.1,
+/// WS-E7.1): a name set inside an attempt or a member lives in its provisional chunks.
+///
+/// Since slice WS-E9.2 (ADR-022 L.5 as amended by the owner's decision D43) each record goes on
+/// with the **workers** active for the process — the worker running it, the workers running its
+/// speculative attempts' shells (under its pid, L1.1) and those running the members of its
+/// structured operations, at any depth (a fork's parent is its scope's owner, an invocation's its
+/// operation's: `Ledger::structured_ancestry`) — and `workerParts`, the read-only `{ running.
+/// attempts. members }` those three make: counts from the words the workers publish
+/// (`Scheduler::worker_runs`), never which worker runs what (§31). And under the parallel
+/// executor a process another worker runs — out of its slot, its worker holding it — is listed
+/// with its name and steps, where before the slice such a row showed neither: the snapshot is read
+/// inside a world stop whenever another worker runs anything (a quiescence round,
+/// `Interpreter::stop_world`: nothing moves, and every worker running a process publishes its
+/// object and steps before it parks, `Scheduler::publish_parked`). The reference executor's one
+/// running process is the caller. A process another worker holds while it waits to lead a round
+/// of its own keeps its row without them, as before. The calling process's own row comes first.
 pub fn processes_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
+    let parallel = !matches!(interp.sched.mode(), mt_sched::Mode::Reference { .. });
+    let mark = interp.scratch.len();
+    // Everything is read before anything is allocated — inside the stop when there is one: a GC
+    // point only while waiting to lead it, before anything is read.
+    let rows = if parallel && interp.sched.others_running(interp.worker) {
+        let stop = interp.stop_world(heap, process);
+        read_process_rows(interp, &stop, process, true)
+    } else {
+        read_process_rows(interp, heap, process, false)
+    };
+    let built = build_process_rows(interp, heap, process, &rows, mark);
+    interp.scratch.truncate(mark);
+    built
+}
+
+/// One record of [`processes_snapshot`] as read before anything is allocated: the scheduler's
+/// row, completed for the caller and — inside a world stop — for the processes the other workers
+/// run, with the counts of the workers active for it (slice WS-E9.2).
+struct ProcessRow {
+    info: mt_sched::ProcessInfo,
+    in_transaction: bool,
+    /// The bytes of a `String` name, to be copied (`None`: the name is rooted as it is).
+    name_copy: Option<Vec<u8>>,
+    running: u32,
+    attempts: u32,
+    members: u32,
+}
+
+/// The records of [`processes_snapshot`], read from the scheduler, the processes in their slots,
+/// the workers' published runs and the ledger's structured operations, allocating nothing from
+/// the heap; each row's name (or the `nil` its copy replaces) is pushed onto the scratch holder in
+/// row order. `stopped`: the world is stopped, so the objects the other workers published as they
+/// parked are valid and name the processes they run (ADR-022 L.5 as amended by D43).
+fn read_process_rows(
+    interp: &mut Interpreter,
+    heap: &Heap,
+    process: &Process,
+    stopped: bool,
+) -> Vec<ProcessRow> {
     let mut infos = interp.sched.snapshot();
-    // The calling process is out of its slot while it runs: its own row comes from itself.
+    // The caller's own row first (slice WS-E9.2): a running process another worker runs has its
+    // name now, so a lookup of the caller's row by its name and state (`ConnectionTask class >>
+    // activeProcessPid`) finds the caller's before any namesake's.
+    if let Some(own) = infos.iter().position(|info| info.pid.0 == process.pid) {
+        infos[..=own].rotate_right(1);
+    }
+    let mut runs = interp.sched.worker_runs();
+    // The caller runs on this worker, whatever its word says (a host stepping a process outside
+    // the executor's loop publishes nothing).
+    if let Some(own) = runs.get_mut(interp.worker.0 as usize) {
+        own.pid = Some(Pid(process.pid));
+        own.shell = false;
+    }
     for info in infos.iter_mut() {
         if info.pid.0 == process.pid {
+            // The calling process is out of its slot while it runs: its own row comes from itself.
             info.object = process.object;
             info.steps = process.steps;
+        } else if stopped && info.object.is_null() {
+            // Another worker holds it (slice WS-E9.2): what that worker published as it parked —
+            // the process's own run first, else a shell's (its owner's object, without steps: the
+            // owner helping its own attempt is parked meanwhile in its worker's interpreter).
+            let published = |shell: bool| {
+                runs.iter().find(|run| {
+                    run.pid == Some(info.pid)
+                        && run.parked_shell == shell
+                        && run.object.is_reference()
+                })
+            };
+            if let Some(run) = published(false) {
+                info.object = run.object;
+                info.steps = run.steps;
+            } else if let Some(run) = published(true) {
+                info.object = run.object;
+            }
         }
     }
-    // ADR-019 N (WS-T1.3): whether each process runs a transaction — inside an attempt or at its
-    // retry point —, read from the process in its slot; one another worker runs right now is
-    // out of its slot and reads as `false`, as its name reads as nil.
-    let in_transaction: Vec<bool> = infos
-        .iter()
-        .map(|info| {
-            if info.pid.0 == process.pid {
-                crate::transactions::in_transaction(process)
-            } else {
-                interp
-                    .sched
-                    .with_process(info.pid, |p| crate::transactions::in_transaction(p))
-                    .unwrap_or(false)
-            }
-        })
-        .collect();
+    // The workers active for each process: its own run, its attempts' shells, and every run of a
+    // member of its structured operations, at any depth.
+    let mut counts: HashMap<u64, (u32, u32, u32)> = HashMap::new();
+    for run in &runs {
+        let Some(pid) = run.pid else {
+            continue;
+        };
+        let own = counts.entry(pid.0).or_default();
+        if run.shell {
+            own.1 += 1;
+        } else {
+            own.0 += 1;
+        }
+        for ancestor in interp.ledger.structured_ancestry(pid).into_iter().skip(1) {
+            counts.entry(ancestor.0).or_default().2 += 1;
+        }
+    }
     let nil = interp.nil;
-    let mark = interp.scratch.len();
-    // The name oops first, rooted in the scratch holder, before anything is allocated — a String
-    // copied, so that no row reaches into an attempt's or a family member's chunks (ADR-020 N.1,
-    // slice WS-E7.1: `transactions::diagnostic_name_copy`).
-    let mut copies: Vec<(usize, Vec<u8>)> = Vec::new();
-    for (i, info) in infos.iter().enumerate() {
+    let mut rows = Vec::with_capacity(infos.len());
+    for info in infos {
+        // ADR-019 N (WS-T1.3): whether the process runs a transaction — inside an attempt or at
+        // its retry point —, read from the process in its slot; one another worker runs right now
+        // is out of its slot and reads as `false`.
+        let in_transaction = if info.pid.0 == process.pid {
+            crate::transactions::in_transaction(process)
+        } else {
+            interp
+                .sched
+                .with_process(info.pid, |p| crate::transactions::in_transaction(p))
+                .unwrap_or(false)
+        };
         let name = if info.object.is_reference() {
             rt_slot(heap, info.object, process_object::NAME).unwrap_or(nil)
         } else {
             nil
         };
-        match crate::transactions::diagnostic_name_copy(interp, heap, name) {
-            Some(bytes) => {
-                copies.push((i, bytes));
-                interp.scratch.push(nil);
-            }
-            None => interp.scratch.push(name),
+        // A String copied, so that no row reaches into an attempt's or a family member's chunks
+        // (ADR-020 N.1, slice WS-E7.1: `transactions::diagnostic_name_copy`) — nor into what
+        // another worker writes once the stop is over.
+        let name_copy = crate::transactions::diagnostic_name_copy(interp, heap, name);
+        interp
+            .scratch
+            .push(if name_copy.is_some() { nil } else { name });
+        let (running, attempts, members) = counts.get(&info.pid.0).copied().unwrap_or_default();
+        rows.push(ProcessRow {
+            info,
+            in_transaction,
+            name_copy,
+            running,
+            attempts,
+            members,
+        });
+    }
+    rows
+}
+
+/// The Arrays of [`processes_snapshot`] over `rows`, whose names lie in the scratch holder from
+/// `mark` on (a `String` name's copy allocated here first). The caller truncates the holder.
+fn build_process_rows(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    rows: &[ProcessRow],
+    mark: usize,
+) -> Out {
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(bytes) = &row.name_copy {
+            let copy = interp.new_byte_value(
+                heap,
+                process,
+                mt_core::layout::well_known_classes::STRING,
+                bytes,
+            )?;
+            interp.scratch[mark + i] = copy;
         }
     }
-    for (i, bytes) in &copies {
-        let copy = interp.new_byte_value(
-            heap,
-            process,
-            mt_core::layout::well_known_classes::STRING,
-            bytes,
-        )?;
-        interp.scratch[mark + i] = copy;
-    }
-    let outer = interp.new_array(heap, process, infos.len())?;
+    let outer = interp.new_array(heap, process, rows.len())?;
     interp.scratch.push(outer);
-    let outer_slot = mark + infos.len();
-    for (i, info) in infos.iter().enumerate() {
-        let row = interp.new_array(heap, process, 8)?;
-        interp.scratch.push(row);
+    let outer_slot = mark + rows.len();
+    for (i, row) in rows.iter().enumerate() {
+        let info = &row.info;
+        let parts = interp.new_array(heap, process, 3)?;
+        rt_set_slot(heap, parts, 0, small(i64::from(row.running)))?;
+        rt_set_slot(heap, parts, 1, small(i64::from(row.attempts)))?;
+        rt_set_slot(heap, parts, 2, small(i64::from(row.members)))?;
+        heap.set_tag(parts, Tag::VALUE);
+        interp.scratch.push(parts);
+        let record = interp.new_array(heap, process, 10)?;
+        interp.scratch.push(record);
         let state = interp.intern(heap, process, info.state.name().as_bytes())?;
-        let row = interp.scratch[outer_slot + 1];
-        rt_set_slot(heap, row, 3, state)?;
+        let record = interp.scratch[outer_slot + 2];
+        rt_set_slot(heap, record, 3, state)?;
         let pool_name: &[u8] = if info.pool == PoolId::SECONDARY {
             b"secondary"
         } else {
             b"default"
         };
         let pool = interp.intern(heap, process, pool_name)?;
-        let row = interp.scratch[outer_slot + 1];
-        rt_set_slot(heap, row, 6, pool)?;
+        let record = interp.scratch[outer_slot + 2];
+        rt_set_slot(heap, record, 6, pool)?;
         let wait = match info.wait_kind {
             Some(kind) => interp.intern(heap, process, kind.as_bytes())?,
             // Read afresh: the interning above is a GC point and `nil` moves with the heap.
             None => interp.nil,
         };
-        let row = interp.scratch.pop().expect("pushed above");
-        rt_set_slot(heap, row, 0, small(info.pid.as_small()))?;
-        rt_set_slot(heap, row, 1, interp.scratch[mark + i])?;
-        rt_set_slot(heap, row, 2, small(i64::from(info.band)))?;
-        rt_set_slot(heap, row, 4, wait)?;
-        rt_set_slot(heap, row, 5, small(info.steps as i64))?;
-        rt_set_slot(heap, row, 7, interp.boolean(in_transaction[i]))?;
+        let record = interp.scratch.pop().expect("pushed above");
+        let parts = interp.scratch.pop().expect("pushed above");
+        rt_set_slot(heap, record, 0, small(info.pid.as_small()))?;
+        rt_set_slot(heap, record, 1, interp.scratch[mark + i])?;
+        rt_set_slot(heap, record, 2, small(i64::from(info.band)))?;
+        rt_set_slot(heap, record, 4, wait)?;
+        rt_set_slot(heap, record, 5, small(info.steps as i64))?;
+        rt_set_slot(heap, record, 7, interp.boolean(row.in_transaction))?;
+        let workers = row.running + row.attempts + row.members;
+        rt_set_slot(heap, record, 8, small(i64::from(workers)))?;
+        rt_set_slot(heap, record, 9, parts)?;
+        heap.set_tag(record, Tag::VALUE);
+        let outer = interp.scratch[outer_slot];
+        rt_set_slot(heap, outer, i, record)?;
+    }
+    let outer = interp.scratch[outer_slot];
+    heap.set_tag(outer, Tag::VALUE);
+    ret(outer)
+}
+
+/// `RuntimeDiagnostics class >> workers` (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2): the
+/// scheduler's workers, counts only — the read-only record `{ executor. total. busy. attempts.
+/// spinning. sleeping. pools }`: the executor (`#reference` or `#parallel`), its worker threads,
+/// those running a process or a speculative attempt now, those of them running a speculative
+/// attempt's shell, the idle ones polling for work and those asleep, then one read-only `{ pool.
+/// workers. busy. attempts. spinning. sleeping }` per pool the scheduler has (`#default`, and
+/// `#secondary` with `--secondary-pool N`; the reference executor's one worker is the default
+/// pool's and serves the secondary one, which has none of its own). §31 lets diagnostics expose
+/// physical workers; this one answers them by number, never which worker runs what (ADR-006 hook
+/// 10), from the words the workers publish (`Scheduler::worker_counts`): a relaxed snapshot.
+pub fn workers_snapshot(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let mut pools = interp.sched.worker_counts();
+    // The caller runs on this worker, whatever its word says (a host stepping a process outside
+    // the executor's loop publishes nothing), as `processes_snapshot` counts it.
+    let published = interp
+        .sched
+        .worker_runs()
+        .get(interp.worker.0 as usize)
+        .is_some_and(|run| run.pid.is_some());
+    if !published {
+        let own = interp.sched.pool_of_worker(interp.worker);
+        if let Some(pool) = pools
+            .iter_mut()
+            .find(|pool| pool.pool == own && pool.workers > 0)
+        {
+            pool.busy += 1;
+        }
+    }
+    let parallel = !matches!(interp.sched.mode(), mt_sched::Mode::Reference { .. });
+    let mark = interp.scratch.len();
+    let executor = interp.intern(
+        heap,
+        process,
+        if parallel { b"parallel" } else { b"reference" },
+    )?;
+    interp.scratch.push(executor);
+    for pool in &pools {
+        let name: &[u8] = if pool.pool == PoolId::SECONDARY {
+            b"secondary"
+        } else {
+            b"default"
+        };
+        let symbol = match interp.intern(heap, process, name) {
+            Ok(symbol) => symbol,
+            Err(error) => {
+                interp.scratch.truncate(mark);
+                return Err(error);
+            }
+        };
+        interp.scratch.push(symbol);
+    }
+    let built = build_workers_record(interp, heap, process, &pools, mark);
+    interp.scratch.truncate(mark);
+    built
+}
+
+/// The record of [`workers_snapshot`]; the executor's Symbol and each pool's lie in the scratch
+/// holder from `mark` on.
+fn build_workers_record(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pools: &[mt_sched::PoolWorkers],
+    mark: usize,
+) -> Out {
+    let outer = interp.new_array(heap, process, pools.len())?;
+    interp.scratch.push(outer);
+    let outer_slot = mark + 1 + pools.len();
+    for (i, pool) in pools.iter().enumerate() {
+        let row = interp.new_array(heap, process, 6)?;
+        rt_set_slot(heap, row, 0, interp.scratch[mark + 1 + i])?;
+        let counts = [
+            pool.workers,
+            pool.busy,
+            pool.attempts,
+            pool.spinning,
+            pool.sleeping,
+        ];
+        for (k, count) in counts.iter().enumerate() {
+            rt_set_slot(heap, row, k + 1, small(i64::from(*count)))?;
+        }
         heap.set_tag(row, Tag::VALUE);
         let outer = interp.scratch[outer_slot];
         rt_set_slot(heap, outer, i, row)?;
     }
     let outer = interp.scratch[outer_slot];
-    interp.scratch.truncate(mark);
     heap.set_tag(outer, Tag::VALUE);
-    ret(outer)
+    let record = interp.new_array(heap, process, 7)?;
+    let sum = |f: fn(&mt_sched::PoolWorkers) -> u32| pools.iter().map(f).sum::<u32>();
+    rt_set_slot(heap, record, 0, interp.scratch[mark])?;
+    rt_set_slot(heap, record, 1, small(i64::from(sum(|p| p.workers))))?;
+    rt_set_slot(heap, record, 2, small(i64::from(sum(|p| p.busy))))?;
+    rt_set_slot(heap, record, 3, small(i64::from(sum(|p| p.attempts))))?;
+    rt_set_slot(heap, record, 4, small(i64::from(sum(|p| p.spinning))))?;
+    rt_set_slot(heap, record, 5, small(i64::from(sum(|p| p.sleeping))))?;
+    rt_set_slot(heap, record, 6, interp.scratch[outer_slot])?;
+    heap.set_tag(record, Tag::VALUE);
+    ret(record)
 }
 
 /// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of fifteen SmallIntegers
