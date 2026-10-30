@@ -854,6 +854,97 @@ mt-inspector[data-busy="true"] * {
   opacity: 0.7;
 }
 
+/* The method menu and its Implementors or Senders list (ADR-022 J row 7; slice WS-E9.1). The menu
+   drops from Method ▾ in the selectors' tool bar, or opens where a selector's context menu was
+   asked for: mt-browser.js places it in the selectors column through two properties. */
+
+.mt-browser-column[data-list="selectors"] {
+  position: relative;
+}
+
+/* Three buttons since the menu came: the selectors' tool bar wraps inside its column. */
+.mt-browser-column[data-list="selectors"] .mt-column-tools {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.mt-browser-methodmenu {
+  position: absolute;
+  left: var(--mt-browser-menu-x, 8px);
+  top: var(--mt-browser-menu-y, 32px);
+  z-index: 10;
+  min-width: 10em;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-pane);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  font-size: 13px;
+}
+
+.mt-browser-methodmenu[hidden],
+.mt-browser-references[hidden],
+.mt-browser-references-note[hidden],
+.mt-browser-references .mt-button[hidden] {
+  display: none;
+}
+
+.mt-browser-methodmenu-item {
+  padding: 3px 14px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.mt-browser-methodmenu-item:hover,
+.mt-browser-methodmenu-item:focus {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
+  outline: none;
+}
+
+/* The list stays above the source pane while its methods are browsed, about eight rows high. */
+.mt-browser-references {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border-bottom: 1px solid var(--mt-border);
+  background: var(--mt-bg);
+}
+
+.mt-browser-references-bar {
+  align-items: center;
+  padding: 4px 12px;
+}
+
+.mt-browser-references-heading {
+  flex: 1;
+  margin: 0;
+  font: 600 12px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+}
+
+.mt-browser-references-note {
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  color: var(--mt-warn);
+  font-size: 12px;
+}
+
+.mt-browser-references-list {
+  flex: none;
+  max-height: 11em;
+  background: var(--mt-pane);
+}
+
+/* With the list open the source pane's parts outgrow it and it scrolls: the heading keeps its
+   height rather than shrinking under its text. */
+.mt-browser-heading {
+  flex: none;
+}
+
 /* Processes */
 
 .mt-check {

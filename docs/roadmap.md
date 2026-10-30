@@ -1935,6 +1935,14 @@ WS-W2.1 and WS-W2.2 and a subclass of `WeakArray` or `Ephemeron` in M8; 88 tests
 through every probe path among them, none asserting that an unheld entry survives; layout 9 kept
 (ADR-023 "Implementation notes of slice W1.1").
 
+Slice WS-E9.1 (2026-10-30) gave the browser a method menu: Implementors and Senders of a method's
+selector open a list above the source pane that browses each method, over the tool operations
+`code.implementors` and `code.senders` and a selector index `PackageManager` builds at a session's
+first query and maintains at every change it applies — built again after any other modification, so
+that every answer is exact —; and `manytalk inspect` takes 0.3 s in a debug build instead of 12, the
+primitive names read with each method dictionary once and the registry built once (ADR-022
+"Implementation notes of slice E9.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

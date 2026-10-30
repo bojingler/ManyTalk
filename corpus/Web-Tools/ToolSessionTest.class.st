@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the owner's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the owner's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -2482,4 +2482,213 @@ ToolSessionTest >> testCancelsAnotherSessionsEvaluationThroughTheListener [
 		ensure: [ session finish ].
 	self assert: 'evaluationCancelled' equals: (((self reply: 1 on: connection) at: 'error') at: 'tag').
 	self assert: 'pong' equals: ((self reply: 2 on: connection) at: 'result')
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> referencesRequest: anOperation selector: aSelectorOrNil with: anArray [
+	"The JSON text of a code.implementors or code.senders request for aSelectorOrNil (no selector when nil), with the further arguments { key. value ... } of anArray."
+	| args |
+	args := self args: anArray.
+	aSelectorOrNil isNil ifFalse: [ args at: 'selector' put: aSelectorOrNil ].
+	^ Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: anOperation; at: 'args' put: args; yourself)
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> references: anOperation of: aSelector [
+	"The result of code.implementors or code.senders for aSelector with every method on one page (the largest limit)."
+	^ (self replyTo: (self referencesRequest: anOperation selector: aSelector with: { 'limit'. ToolSession methodListLimitMaximum })) at: 'result'
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> addressesIn: aResult [
+	"The methods of a code.implementors or code.senders result as 'Class side selector' Strings, in their order."
+	^ ((aResult at: 'methods') collect: [ :row | (row at: 'class') , ' ' , (row at: 'side') , ' ' , (row at: 'selector') ]) asArray
+]
+
+{ #category : #'support - references' }
+ToolSessionTest >> literalFramesOf: aCompiledCode include: aSymbol [
+	"Whether the literal frame of aCompiledCode or of one of its blocks, nested ones included, holds aSymbol."
+	aCompiledCode literals do: [ :each |
+		each == aSymbol ifTrue: [ ^ true ].
+		(each class == CompiledBlock and: [ self literalFramesOf: each include: aSymbol ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testAnswersTheImplementorsOfASelectorPaged [
+	"code.implementors (ADR-022 J row 7; slice WS-E9.1): the classes bound to their names that define printOn: themselves — PackageManager implementorsOf:, the manager's selector index —, sorted by class and side, each the browser's address of the method { class, side, selector, package, protocol } read through reflection; total counts them all, methods holds at most limit of them (methodListLimit by default) from the 1-based position from on, nothing past the last; a class-side implementor; a selector nothing defines: total 0, no method, kind ordinary, no note; badRequest for a missing or empty selector and a from or a limit out of range."
+	| result rows names all manager page tail none |
+	result := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: #())) at: 'result'.
+	self assert: #('from' 'kind' 'limit' 'methods' 'note' 'selector' 'total') equals: (self keysOf: result).
+	self assert: 'printOn:' equals: (result at: 'selector').
+	self assert: 'ordinary' equals: (result at: 'kind').
+	self assert: (result at: 'note') isNil.
+	self assert: (PackageManager implementorsOf: #printOn:) size equals: (result at: 'total').
+	self assert: (result at: 'total') > ToolSession methodListLimit.
+	self assert: 1 equals: (result at: 'from').
+	self assert: ToolSession methodListLimit equals: (result at: 'limit').
+	rows := result at: 'methods'.
+	self assert: ToolSession methodListLimit equals: rows size.
+	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') and: [ (row at: 'selector') = 'printOn:' ] ]).
+	names := (rows collect: [ :row | row at: 'class' ]) asArray.
+	2 to: names size do: [ :index | self assert: (names at: index - 1) <= (names at: index) ].
+	all := (self references: 'code.implementors' of: 'printOn:') at: 'methods'.
+	self assert: (result at: 'total') equals: all size.
+	manager := all detect: [ :row | (row at: 'class') = 'PackageManager' ] ifNone: [ nil ].
+	self assert: manager notNil.
+	self assert: 'instance' equals: (manager at: 'side').
+	self assert: 'System' equals: (manager at: 'package').
+	self assert: 'printing' equals: (manager at: 'protocol').
+	page := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'from'. ToolSession methodListLimit + 1. 'limit'. 20 })) at: 'result'.
+	self assert: ToolSession methodListLimit + 1 equals: (page at: 'from').
+	self assert: 20 equals: (page at: 'limit').
+	self assert: ((page at: 'total') - ToolSession methodListLimit min: 20) equals: (page at: 'methods') size.
+	self assert: (all at: ToolSession methodListLimit + 1) equals: ((page at: 'methods') at: 1).
+	tail := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'from'. (result at: 'total') + 1 })) at: 'result'.
+	self assert: #() equals: (tail at: 'methods').
+	self assert: (result at: 'total') equals: (tail at: 'total').
+	self assert: ((self addressesIn: (self references: 'code.implementors' of: 'new')) includes: 'OrderedCollection class new').
+	none := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'toolNoSuchSelectorAnywhere' with: #())) at: 'result'.
+	self assert: 0 equals: (none at: 'total').
+	self assert: #() equals: (none at: 'methods').
+	self assert: 'ordinary' equals: (none at: 'kind').
+	{ self referencesRequest: 'code.implementors' selector: nil with: #().
+	  self referencesRequest: 'code.implementors' selector: '' with: #().
+	  self referencesRequest: 'code.senders' selector: 'printOn:' with: #('from' 0).
+	  self referencesRequest: 'code.implementors' selector: 'printOn:' with: #('from' 'one').
+	  self referencesRequest: 'code.senders' selector: 'printOn:' with: #('limit' 0).
+	  self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'limit'. ToolSession methodListLimitMaximum + 1 } } do: [ :request |
+		self assert: 'badRequest' equals: (((self replyTo: request) at: 'error') at: 'tag') ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testTheImplementorsAreExactAfterEveryInstallationAndRemoval [
+	"ADR-022 J row 7 (slice WS-E9.1), the index live: a method installed and removed — through code.save and code.removeMethod, the manager's own changes, which it enters in place without a walk (PackageManager selectorIndexBuilds unchanged), and behind every session's back, a direct addSelector:withMethod: and removeSelector: on the class side, which the next query's walk finds (one walk each) — and code.implementors exact after each: the instance side before the class side, the package and the protocol of the method."
+	| var result var builds |
+	[ self assert: 0 equals: ((self references: 'code.implementors' of: 'toolIndexed') at: 'total').
+	builds := PackageManager selectorIndexBuilds.
+	self replyTo: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolIndexed ^ 1' category: 'checks' epoch: nil).
+	result := self references: 'code.implementors' of: 'toolIndexed'.
+	self assert: #('ToolSessionEditFixture instance toolIndexed') equals: (self addressesIn: result).
+	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
+	self assert: 'Web-Tools' equals: (((result at: 'methods') at: 1) at: 'package').
+	self assert: builds equals: PackageManager selectorIndexBuilds.
+	self install: 'toolIndexed ^ 2' in: ToolSessionEditFixture class.
+	self assert: #('ToolSessionEditFixture instance toolIndexed' 'ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: builds + 1 equals: PackageManager selectorIndexBuilds.
+	builds := PackageManager selectorIndexBuilds.
+	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolIndexed"}}'.
+	self assert: #('ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: builds equals: PackageManager selectorIndexBuilds.
+	ToolSessionEditFixture class removeSelector: #toolIndexed.
+	result := self references: 'code.implementors' of: 'toolIndexed'.
+	self assert: 0 equals: (result at: 'total').
+	self assert: #() equals: (result at: 'methods').
+	self assert: builds + 1 equals: PackageManager selectorIndexBuilds ]
+		ensure: [
+			self removeSelector: #toolIndexed from: ToolSessionEditFixture.
+			self removeSelector: #toolIndexed from: ToolSessionEditFixture class ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testAnswersTheSendersOfASelectorThroughItsBlocks [
+	"code.senders (ADR-022 J row 7; slice WS-E9.1): the methods whose literal frame, or one of their blocks', holds the selector — PackageManager sendersOf: —, sorted by class, side and selector: a method sending it from a block (its CompiledBlock's literals, not the method's own) and one sending it from its own frame are found, a class-side one too, and one holding the Symbol only inside a literal Array is not (data); installed and removed while the index is live, the answer is exact after each. The test spells the selector as a String it makes a Symbol of, so that its own frame holds none."
+	| sent var result |
+	sent := ('toolIndexed' , 'Sent') asSymbol.
+	[ self install: 'toolSenderInBlock ^ #(1 2) collect: [ :each | each toolIndexedSent ]' in: ToolSessionEditFixture.
+	self install: 'toolSenderInFrame ^ self toolIndexedSent' in: ToolSessionEditFixture.
+	self install: 'toolSenderOnClassSide ^ self new toolIndexedSent' in: ToolSessionEditFixture class.
+	self install: 'toolSenderInArray ^ #(#toolIndexedSent)' in: ToolSessionEditFixture.
+	self assert: (self literalFramesOf: (ToolSessionEditFixture >> #toolSenderInBlock) include: sent).
+	self deny: ((ToolSessionEditFixture >> #toolSenderInBlock) literals includes: sent).
+	result := self references: 'code.senders' of: 'toolIndexedSent'.
+	self assert: #('ToolSessionEditFixture instance toolSenderInBlock' 'ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: result).
+	self assert: 'ordinary' equals: (result at: 'kind').
+	self assert: (result at: 'note') isNil.
+	self assert: 3 equals: (result at: 'total').
+	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
+	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolSenderInBlock"}}'.
+	self assert: #('ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: (self references: 'code.senders' of: 'toolIndexedSent')) ]
+		ensure: [
+			#(#toolSenderInBlock #toolSenderInFrame #toolSenderInArray) do: [ :each | self removeSelector: each from: ToolSessionEditFixture ].
+			self removeSelector: #toolSenderOnClassSide from: ToolSessionEditFixture class ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testNamesTheSpecialAndTheInlinedSelectors [
+	"code.senders and code.implementors name a selector the compiler does not send through a literal (ADR-022 J row 7; slice WS-E9.1): kind special for one of the fourteen the instruction sendSpecial sends (Bytecodes specialSelectors), inlined for one it compiles inline where a literal block is its receiver or argument (ToolSession inlinedSelectors), each with its note; ifTrue:'s implementors are True's and False's all the same. A request the manager cannot be asked — inside a transaction — is refused with TransactionEffectError."
+	| var result session replies |
+	result := self references: 'code.senders' of: 'ifTrue:'.
+	self assert: 'inlined' equals: (result at: 'kind').
+	self assert: ((result at: 'note') includesSubstring: 'inlines #ifTrue:').
+	result := self references: 'code.implementors' of: 'ifTrue:'.
+	self assert: 'inlined' equals: (result at: 'kind').
+	self assert: ((self addressesIn: result) includes: 'True instance ifTrue:').
+	self assert: ((self addressesIn: result) includes: 'False instance ifTrue:').
+	result := self references: 'code.senders' of: '=='.
+	self assert: 'special' equals: (result at: 'kind').
+	self assert: ((result at: 'note') includesSubstring: 'sendSpecial').
+	self assert: 'special' equals: ((self references: 'code.implementors' of: '+') at: 'kind').
+	self assert: 'ordinary' equals: ((self references: 'code.implementors' of: 'printString') at: 'kind').
+	connection := RecordingConnection new.
+	session := ToolSession on: connection.
+	connection queue: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: #()).
+	connection queue: (self referencesRequest: 'code.senders' selector: 'printOn:' with: #()).
+	Transaction atomic: [ session step; step ].
+	replies := connection sentObjects.
+	self assert: 2 equals: replies size.
+	replies do: [ :reply |
+		self assert: 'refused' equals: ((reply at: 'error') at: 'tag').
+		self assert: 'TransactionEffectError' equals: ((reply at: 'error') at: 'reason') ]
+]
+
+{ #category : #'tests - references' }
+ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
+	"ToolSession inlinedSelectors is the code generator's list (slice WS-E9.1): each selector's inline form — a literal block where the form takes one —, compiled in the image (Compiler compile:in:classified:, nothing installed), leaves no literal of it in the method's frame or its blocks', where the same selector sent to a variable is in the frame; and the special selectors are the fourteen of sendSpecial."
+	| inline sent |
+	inline := Dictionary new.
+	inline
+		at: #ifTrue: put: 'p: x ^ x ifTrue: [ 1 ]';
+		at: #ifFalse: put: 'p: x ^ x ifFalse: [ 1 ]';
+		at: #ifTrue:ifFalse: put: 'p: x ^ x ifTrue: [ 1 ] ifFalse: [ 2 ]';
+		at: #ifFalse:ifTrue: put: 'p: x ^ x ifFalse: [ 1 ] ifTrue: [ 2 ]';
+		at: #and: put: 'p: x ^ x and: [ true ]';
+		at: #or: put: 'p: x ^ x or: [ false ]';
+		at: #whileTrue: put: 'p: x | var n | n := 0. [ n < x ] whileTrue: [ n := n + 1 ]. ^ n';
+		at: #whileFalse: put: 'p: x | var n | n := 0. [ n >= x ] whileFalse: [ n := n + 1 ]. ^ n';
+		at: #whileTrue put: 'p: x | var n | n := 0. [ n := n + 1. n < x ] whileTrue. ^ n';
+		at: #whileFalse put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ] whileFalse. ^ n';
+		at: #repeat put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ifTrue: [ ^ n ] ] repeat';
+		at: #to:do: put: 'p: x | var n | n := 0. 1 to: x do: [ :i | n := n + i ]. ^ n';
+		at: #value put: 'p: x ^ [ x ] value';
+		at: #value: put: 'p: x ^ [ :a | a ] value: x';
+		at: #value:value: put: 'p: x ^ [ :a :b | a ] value: x value: x';
+		at: #value:value:value: put: 'p: x ^ [ :a :b :c | a ] value: x value: x value: x';
+		at: #value:value:value:value: put: 'p: x ^ [ :a :b :c :d | a ] value: x value: x value: x value: x';
+		at: #valueWithArguments: put: 'p: x ^ [ :a :b | a ] valueWithArguments: #(1 2)'.
+	sent := Dictionary new.
+	sent
+		at: #ifTrue: put: 'p: x q: y ^ x ifTrue: y';
+		at: #ifFalse: put: 'p: x q: y ^ x ifFalse: y';
+		at: #ifTrue:ifFalse: put: 'p: x q: y ^ x ifTrue: y ifFalse: y';
+		at: #ifFalse:ifTrue: put: 'p: x q: y ^ x ifFalse: y ifTrue: y';
+		at: #and: put: 'p: x q: y ^ x and: y';
+		at: #or: put: 'p: x q: y ^ x or: y';
+		at: #whileTrue: put: 'p: x q: y ^ x whileTrue: y';
+		at: #whileFalse: put: 'p: x q: y ^ x whileFalse: y';
+		at: #whileTrue put: 'p: x q: y ^ x whileTrue';
+		at: #whileFalse put: 'p: x q: y ^ x whileFalse';
+		at: #repeat put: 'p: x q: y ^ x repeat';
+		at: #to:do: put: 'p: x q: y ^ 1 to: x do: y';
+		at: #value put: 'p: x q: y ^ x value';
+		at: #value: put: 'p: x q: y ^ x value: y';
+		at: #value:value: put: 'p: x q: y ^ x value: y value: y';
+		at: #value:value:value: put: 'p: x q: y ^ x value: y value: y value: y';
+		at: #value:value:value:value: put: 'p: x q: y ^ x value: y value: y value: y value: y';
+		at: #valueWithArguments: put: 'p: x q: y ^ x valueWithArguments: y'.
+	self assert: (ToolSession inlinedSelectors asArray sorted: [ :a :b | a <= b ]) equals: (inline keys asArray sorted: [ :a :b | a <= b ]).
+	ToolSession inlinedSelectors do: [ :selector |
+		self deny: (self literalFramesOf: (Compiler compile: (inline at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' is sent where the compiler should inline it'.
+		self assert: (self literalFramesOf: (Compiler compile: (sent at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' sent to a variable is not in the frame' ].
+	self assert: #(#+ #- #* #/ #// #\\ #< #> #<= #>= #= #~= #== #~~) equals: Bytecodes specialSelectors
 ]

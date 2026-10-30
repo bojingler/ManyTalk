@@ -478,13 +478,16 @@ impl<'h> ImageView<'h> {
     }
 
     /// The distinct primitive names declared by the methods of the image, sorted.
+    ///
+    /// Each method dictionary is read once, its selectors paired with its methods
+    /// ([`methods`](Self::methods)): looking each selector up again by its text
+    /// ([`method_at`](Self::method_at), which searches the symbol table) cost a walk of the
+    /// table a method — 12 s of `manytalk inspect` in a debug build (ADR-022 J row 7, slice
+    /// WS-E9.1).
     pub fn primitive_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for class in self.class_table() {
-            for selector in self.selectors(class) {
-                let Some(compiled) = self.method_at(class, &selector) else {
-                    continue;
-                };
+            for (_, compiled) in self.methods(class) {
                 let Some(declaration) = self.slot(compiled, method::PRIMITIVE) else {
                     continue;
                 };

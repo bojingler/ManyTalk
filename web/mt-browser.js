@@ -29,6 +29,15 @@
 // split lasts while the page lives. A lone pane — the method editor above its tool bar, the export's
 // text under its own — fills its space and has no grip, which would resize nothing there.
 //
+// The method menu (slice WS-E9.1; ADR-022 J row 7): Method ▾ in the selectors' tool bar, or a
+// selector's context menu, offers Implementors and Senders of the selected method's selector — a
+// retired version's and a derived method's too, the menu changing nothing —, which open a list
+// above the source pane (code.implementors, code.senders: the classes that define the selector, the
+// methods whose literals hold it, a page at a time with More, the note of a selector the compiler
+// inlines or sends by sendSpecial); choosing one of its methods browses it — its package, class,
+// side, protocol and selector selected in the four lists —, and the list stays open, asked for
+// again after every method or class change, until Close.
+//
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
 // text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
@@ -50,6 +59,8 @@
 //                     files rewritten, and a file not written — or to delete by hand — is a warning
 //                     (ADR-021 D.6; WS-E8.4): the status line names the files, the warnings list the rest
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
+//   code.implementors { selector, from?, limit? }             → { selector, kind, note, total, from, limit,
+//   code.senders      { selector, from?, limit? }                 methods: [{ class, side, selector, package, protocol }] }
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
 //
@@ -81,6 +92,11 @@ const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
 const NEW_METHOD_TEMPLATE = 'selector\n\t"comment"\n\t^ self';
 const NEW_CLASS_NAME = 'MyClass';
 const NEW_CLASS_COMMENT = 'I am MyClass: say what I am for, what I hold and who uses me.';
+// An Implementors or Senders list's page and its largest request (ToolSession methodListLimit and
+// methodListLimitMaximum).
+const REFERENCES_PAGE = 100;
+const REFERENCES_LIMIT = 1000;
+const REFERENCE_ENTRIES = [['Implementors', 'code.implementors'], ['Senders', 'code.senders']];
 
 const SELECTION_KEY = 'manytalk.browser';
 const NO_SELECTION = { package: null, klass: null, side: 'instance', protocol: null, selector: null, classHash: null };
@@ -288,6 +304,32 @@ export function dividerSplit(wanted, total, header, comment) {
   return { header: height, comment: total - height, split };
 }
 
+/**
+ * One method of an Implementors or Senders list (code.implementors, code.senders; ADR-022 J row 7,
+ * slice WS-E9.1): its label `Class >> selector` (`Class class >> selector` on the class side) and
+ * its detail `package · protocol` — what the browser navigates by. Pure: mirrored and tested by
+ * tools/tests/test_browser_check.py.
+ */
+export function referenceLabel(row) {
+  const side = row.side === 'class' ? ' class' : '';
+  return {
+    label: `${row.class}${side} >> ${row.selector}`,
+    detail: [row.package, row.protocol].filter((part) => typeof part === 'string' && part !== '').join(' · '),
+  };
+}
+
+/**
+ * The heading of an Implementors or Senders list: what it lists, the selector, and how many of
+ * the answer's total methods it shows (`shown`). Pure: mirrored and tested by
+ * tools/tests/test_browser_check.py.
+ */
+export function referencesHeading(operation, answer, shown) {
+  const what = operation === 'code.senders' ? 'Senders' : 'Implementors';
+  const total = Number.isInteger(answer.total) ? answer.total : shown;
+  const count = shown >= total ? `${total} method${total === 1 ? '' : 's'}` : `${shown} of ${total} methods`;
+  return `${what} of #${answer.selector}  ·  ${count}`;
+}
+
 /** The offset of (line, column) in `source`, for selecting a compile error in a textarea. */
 function offsetOf(source, line, column) {
   const lines = String(source ?? '').split('\n');
@@ -344,6 +386,18 @@ class MtBrowser extends HTMLElement {
   #exportPane = null;
   #exportFiles = null;
   #exportText = null;
+  #methodMenu = null;
+  #methodMenuOpener = null;
+  #closeMenuOnPointer = null;
+  #referencesPane = null;
+  #referencesHeading = null;
+  #referencesNote = null;
+  #referencesList = null;
+  #referencesMore = null;
+  #references = null;
+  #referencesGeneration = 0;
+  #referencesRefreshing = false;
+  #referencesStale = false;
   #status = null;
   #unsubscribe = [];
   #generation = 0;
@@ -987,6 +1041,90 @@ class MtBrowser extends HTMLElement {
     selectView('inspector');
   }
 
+  /** The open Implementors or Senders list: { operation, selector, kind, note, total, rows, selected }, or null. */
+  get references() {
+    const shown = this.#references;
+    return shown === null ? null : {
+      operation: shown.operation, selector: shown.selector, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
+      total: shown.answer.total, rows: shown.rows.map((row) => ({ ...row })), selected: shown.selected,
+    };
+  }
+
+  /**
+   * The method menu's Implementors (`code.implementors`) or Senders (`code.senders`) of the
+   * selected method's selector (ADR-022 J row 7, slice WS-E9.1): the first page of the answer in
+   * the list above the source pane, which stays open while its methods are browsed; a selector the
+   * compiler inlines or sends by sendSpecial gets the answer's note.
+   */
+  async openReferences(operation) {
+    const selector = this.#selection.selector;
+    if (selector === null) {
+      return;
+    }
+    const what = operation === 'code.senders' ? 'senders' : 'implementors';
+    this.#setStatus(`Looking for the ${what} of #${selector}`, 'busy');
+    const generation = ++this.#referencesGeneration;
+    try {
+      const answer = await client.request(operation, { selector });
+      if (generation !== this.#referencesGeneration) {
+        return;
+      }
+      this.#references = { operation, selector, answer, rows: [...answer.methods], selected: null };
+      this.#showReferences();
+      this.#setStatus(referencesHeading(operation, answer, answer.methods.length), 'idle');
+    } catch (error) {
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+    }
+  }
+
+  /** The list's next page (`from` the first method not shown yet), appended. */
+  async moreReferences() {
+    const shown = this.#references;
+    if (shown === null || shown.rows.length >= shown.answer.total) {
+      return;
+    }
+    const generation = ++this.#referencesGeneration;
+    try {
+      const answer = await client.request(shown.operation, { selector: shown.selector, from: shown.rows.length + 1 });
+      if (generation !== this.#referencesGeneration || this.#references !== shown) {
+        return;
+      }
+      shown.rows.push(...answer.methods);
+      shown.answer = answer;
+      this.#showReferences();
+    } catch (error) {
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+    }
+  }
+
+  /** Closes the Implementors or Senders list. */
+  closeReferences() {
+    this.#referencesGeneration += 1;
+    this.#references = null;
+    this.#referencesPane.hidden = true;
+  }
+
+  /** Browses the list's method at `index`: its package, class, side, protocol and selector selected in the four lists, its source shown. */
+  async openReference(index) {
+    const shown = this.#references;
+    const row = shown?.rows[index];
+    if (!row) {
+      return;
+    }
+    shown.selected = index;
+    this.#markReference(index);
+    if (row.package === null || row.protocol === null) {
+      this.#setStatus(`${referenceLabel(row).label} is no longer in the image: reopen the list.`, 'error');
+      return;
+    }
+    const side = row.side === 'class' ? 'class' : 'instance';
+    this.#selection = { ...this.#selection, side };
+    for (const button of this.#sideButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.side === side));
+    }
+    await this.selectPackage(row.package, { package: row.package, klass: row.class, side, protocol: row.protocol, selector: row.selector, classHash: null });
+  }
+
   // -------------------------------------------------------------------------------------------
 
   async #subscribe() {
@@ -1037,6 +1175,230 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(`${data.class} changed elsewhere (${data.kind}, epoch ${data.epoch}): reloaded.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     }
+    if (this.#references !== null && (METHOD_KINDS.includes(String(data.kind ?? '')) || CLASS_KINDS.includes(String(data.kind ?? '')))) {
+      await this.#refreshReferences();
+    }
+  }
+
+  /**
+   * Asks for the open Implementors or Senders list again after a method or class change — this
+   * tab's or another's —, as many methods as it shows (a page at least), keeping the method
+   * selected in it while it is still listed: the list stays the index's answer. The changes that
+   * arrive while a request is out are answered by one more request after it, not one each (a class
+   * definition or a package removal brings several).
+   */
+  async #refreshReferences() {
+    if (this.#referencesRefreshing) {
+      this.#referencesStale = true;
+      return;
+    }
+    this.#referencesRefreshing = true;
+    try {
+      do {
+        this.#referencesStale = false;
+        const shown = this.#references;
+        if (shown === null) {
+          return;
+        }
+        const generation = ++this.#referencesGeneration;
+        const args = { selector: shown.selector };
+        if (shown.rows.length > REFERENCES_PAGE) {
+          args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
+        }
+        let answer;
+        try {
+          answer = await client.request(shown.operation, args);
+        } catch {
+          return; // The list stays as it was; reopening it from the method menu asks again.
+        }
+        if (generation === this.#referencesGeneration && this.#references === shown) {
+          const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
+          shown.answer = answer;
+          shown.rows = [...answer.methods];
+          const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
+          shown.selected = index === -1 ? null : index;
+          this.#showReferences();
+        }
+      } while (this.#referencesStale);
+    } finally {
+      this.#referencesRefreshing = false;
+    }
+  }
+
+  /** Shows the open Implementors or Senders list: its heading, the note on a special or inlined selector, its methods, More while some are not shown. */
+  #showReferences() {
+    const { operation, answer, rows, selected } = this.#references;
+    this.#referencesHeading.textContent = referencesHeading(operation, answer, rows.length);
+    this.#referencesNote.textContent = typeof answer.note === 'string' ? answer.note : '';
+    this.#referencesNote.hidden = typeof answer.note !== 'string';
+    this.#referencesList.replaceChildren(...rows.map((row, index) => {
+      const { label, detail } = referenceLabel(row);
+      const li = document.createElement('li');
+      li.className = 'mt-list-item';
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(index === selected));
+      li.tabIndex = -1;
+      li.dataset.index = String(index);
+      li.dataset.value = label;
+      const name = document.createElement('span');
+      name.className = 'mt-list-label';
+      name.textContent = label;
+      li.append(name);
+      if (detail) {
+        const part = document.createElement('span');
+        part.className = 'mt-list-detail';
+        part.textContent = detail;
+        li.append(part);
+      }
+      return li;
+    }));
+    this.#referencesList.dataset.count = String(rows.length);
+    const left = answer.total - rows.length;
+    this.#referencesMore.hidden = left <= 0;
+    this.#referencesMore.title = `The next ${Math.min(left, REFERENCES_PAGE)} of the ${left} methods not listed yet`;
+    this.#referencesPane.dataset.operation = operation;
+    this.#referencesPane.hidden = false;
+  }
+
+  /** Marks the list's method at `index` selected. */
+  #markReference(index) {
+    for (const item of this.#referencesList.children) {
+      const selected = item.dataset.index === String(index);
+      item.setAttribute('aria-selected', String(selected));
+      if (selected) {
+        item.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  /** The list's keys, as the browser's lists have them: Up, Down, Home and End browse the method they reach, Enter the one selected. */
+  #onReferencesKeyDown(event) {
+    const shown = this.#references;
+    if (shown === null || shown.rows.length === 0) {
+      return;
+    }
+    const current = shown.selected ?? -1;
+    let next = current;
+    if (event.key === 'ArrowDown') {
+      next = Math.min(shown.rows.length - 1, current + 1);
+    } else if (event.key === 'ArrowUp') {
+      next = Math.max(0, current - 1);
+    } else if (event.key === 'Home') {
+      next = 0;
+    } else if (event.key === 'End') {
+      next = shown.rows.length - 1;
+    } else if (event.key === 'Enter') {
+      next = Math.max(0, current);
+    } else {
+      return;
+    }
+    event.preventDefault();
+    if (next !== current || event.key === 'Enter') {
+      this.openReference(next);
+    }
+  }
+
+  /**
+   * Opens the method menu (Implementors, Senders; the WAI-ARIA menu button) under its button, or
+   * at (x, y) in the selectors column for a selector's context menu, and puts the focus on its
+   * first entry. A pointer down elsewhere, Escape and Tab close it.
+   */
+  #openMethodMenu(opener, x = null, y = null) {
+    if (this.#selection.selector === null) {
+      return;
+    }
+    const column = this.#methodMenu.parentElement;
+    const area = column.getBoundingClientRect();
+    if (x === null) {
+      const anchor = this.#tools.methodMenu.getBoundingClientRect();
+      x = anchor.left - area.left;
+      y = anchor.bottom - area.top + 2;
+    }
+    this.#methodMenu.hidden = false;
+    const width = this.#methodMenu.offsetWidth;
+    this.#methodMenu.style.setProperty('--mt-browser-menu-x', `${Math.max(0, Math.min(x, area.width - width - 4))}px`);
+    this.#methodMenu.style.setProperty('--mt-browser-menu-y', `${Math.max(0, y)}px`);
+    this.#tools.methodMenu.setAttribute('aria-expanded', 'true');
+    this.#methodMenuOpener = opener;
+    this.#closeMenuOnPointer = (event) => {
+      if (!this.#methodMenu.contains(event.target) && event.target !== this.#tools.methodMenu) {
+        this.#closeMethodMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', this.#closeMenuOnPointer, true);
+    this.#methodMenu.querySelector('[role="menuitem"]').focus();
+  }
+
+  /** Closes the method menu; `refocus` puts the focus back where the menu was opened from. */
+  #closeMethodMenu(refocus) {
+    if (this.#methodMenu.hidden) {
+      return;
+    }
+    this.#methodMenu.hidden = true;
+    this.#tools.methodMenu.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', this.#closeMenuOnPointer, true);
+    this.#closeMenuOnPointer = null;
+    if (refocus && this.#methodMenuOpener) {
+      this.#methodMenuOpener.focus();
+    }
+    this.#methodMenuOpener = null;
+  }
+
+  /** The menu's keys: Up and Down move between its entries, Home and End to either, Enter and Space choose, Escape closes, Tab closes and moves on. */
+  #onMethodMenuKeyDown(event) {
+    const items = [...this.#methodMenu.querySelectorAll('[role="menuitem"]')];
+    const current = items.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(current + step + items.length) % items.length].focus();
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      items[event.key === 'Home' ? 0 : items.length - 1].focus();
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (current >= 0) {
+        this.#chooseMenuEntry(items[current]);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      this.#closeMethodMenu(true);
+    } else if (event.key === 'Tab') {
+      this.#closeMethodMenu(false);
+    }
+  }
+
+  /**
+   * A selector's context menu: the right button on a selector selects it and opens the method
+   * menu at the pointer; Shift+F10 or the context-menu key on the list opens it at the selected
+   * selector.
+   */
+  #onSelectorContextMenu(event) {
+    const list = this.#lists.selectors;
+    const area = this.#methodMenu.parentElement.getBoundingClientRect();
+    const item = event.target.closest('.mt-list-item');
+    if (item && list.contains(item)) {
+      event.preventDefault();
+      if (item.dataset.value !== this.#selection.selector) {
+        this.selectSelector(item.dataset.value);
+      }
+      const box = item.getBoundingClientRect();
+      const pointer = event.clientX !== 0 || event.clientY !== 0;
+      this.#openMethodMenu(list, (pointer ? event.clientX : box.left + 16) - area.left, (pointer ? event.clientY : box.bottom) - area.top);
+      return;
+    }
+    const selected = list.querySelector('.mt-list-item[aria-selected="true"]');
+    if (event.target === list && selected) {
+      event.preventDefault();
+      const box = selected.getBoundingClientRect();
+      this.#openMethodMenu(list, box.left + 16 - area.left, box.bottom - area.top);
+    }
+  }
+
+  /** A method menu entry chosen: the menu closed, the focus back where it was opened from, the list asked for. */
+  #chooseMenuEntry(item) {
+    this.#closeMethodMenu(true);
+    this.openReferences(item.dataset.operation);
   }
 
   /** The shown class was removed in another tab: a pane with unsaved text keeps it — Save then defines the class anew —, any other pane is cleared. */
@@ -1548,6 +1910,11 @@ class MtBrowser extends HTMLElement {
     this.#tools.exportClass.disabled = !boundClass;
     this.#tools.newMethod.disabled = !boundClass;
     this.#tools.removeMethod.disabled = !boundClass || selector === null || (this.#editing !== null && this.#editing.readOnly);
+    // The method menu reads, so it serves a retired version's or a derived method as well.
+    this.#tools.methodMenu.disabled = selector === null;
+    if (selector === null) {
+      this.#closeMethodMenu(false);
+    }
   }
 
   /** Replaces the items of a list; each item is { value, label, detail?, title?, data? }. */
@@ -1823,6 +2190,11 @@ class MtBrowser extends HTMLElement {
       list.addEventListener('keydown', (event) => this.#onListKeyDown(name, event));
       this.#lists[name] = list;
       column.append(head, list);
+      if (name === 'selectors') {
+        this.#methodMenu = this.#buildMethodMenu();
+        column.append(this.#methodMenu);
+        list.addEventListener('contextmenu', (event) => this.#onSelectorContextMenu(event));
+      }
       lists.append(column);
     }
 
@@ -1893,7 +2265,9 @@ class MtBrowser extends HTMLElement {
     this.#exportText.hidden = false;
     this.#exportPane.append(exportBar, this.#exportText);
 
-    source.append(this.#heading, this.#text, this.#editor, this.#editBar, this.#classPane, this.#packagePane,
+    this.#referencesPane = this.#buildReferencesPane();
+
+    source.append(this.#referencesPane, this.#heading, this.#text, this.#editor, this.#editBar, this.#classPane, this.#packagePane,
       this.#marker, this.#warnings, this.#exportPane);
 
     this.#status = document.createElement('div');
@@ -2029,9 +2403,87 @@ class MtBrowser extends HTMLElement {
     } else if (name === 'selectors') {
       this.#tools.newMethod = this.#button('New method…', 'Open the editor on a method template for the selected class, side and protocol', () => this.newMethod(), true);
       this.#tools.removeMethod = this.#button('Remove method…', 'Remove the selected method from the image, after a confirmation', () => this.removeMethod(), true);
-      tools.append(this.#tools.newMethod, this.#tools.removeMethod);
+      this.#tools.methodMenu = this.#button('Method ▾', 'The selected method\'s menu: its implementors and its senders', () => {
+        if (this.#methodMenu.hidden) {
+          this.#openMethodMenu(this.#tools.methodMenu);
+        } else {
+          this.#closeMethodMenu(true);
+        }
+      }, true);
+      this.#tools.methodMenu.setAttribute('aria-haspopup', 'menu');
+      this.#tools.methodMenu.setAttribute('aria-expanded', 'false');
+      this.#tools.methodMenu.setAttribute('aria-controls', 'browser-method-menu');
+      this.#tools.methodMenu.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          this.#openMethodMenu(this.#tools.methodMenu);
+        }
+      });
+      tools.append(this.#tools.newMethod, this.#tools.removeMethod, this.#tools.methodMenu);
     }
     return tools;
+  }
+
+  /**
+   * The method menu (slice WS-E9.1; the WAI-ARIA menu button): Implementors and Senders of the
+   * selected method's selector, opened from its button in the selectors' tool bar or as a
+   * selector's context menu (the right button, Shift+F10 or the context-menu key on the list).
+   */
+  #buildMethodMenu() {
+    const menu = document.createElement('ul');
+    menu.className = 'mt-browser-methodmenu';
+    menu.id = 'browser-method-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Method');
+    menu.hidden = true;
+    for (const [label, operation] of REFERENCE_ENTRIES) {
+      const item = document.createElement('li');
+      item.className = 'mt-browser-methodmenu-item';
+      item.setAttribute('role', 'menuitem');
+      item.tabIndex = -1;
+      item.textContent = label;
+      item.dataset.operation = operation;
+      item.addEventListener('click', () => this.#chooseMenuEntry(item));
+      menu.append(item);
+    }
+    menu.addEventListener('keydown', (event) => this.#onMethodMenuKeyDown(event));
+    return menu;
+  }
+
+  /**
+   * The Implementors or Senders list above the source pane (slice WS-E9.1): a heading with what it
+   * lists and how many, More while methods are not shown, Close, the note of a special or inlined
+   * selector, and the methods as a list box that browses the one chosen; it stays open while its
+   * methods are browsed.
+   */
+  #buildReferencesPane() {
+    const pane = document.createElement('div');
+    pane.className = 'mt-browser-references';
+    pane.hidden = true;
+    const bar = document.createElement('div');
+    bar.className = 'mt-toolbar mt-browser-references-bar';
+    this.#referencesHeading = document.createElement('h3');
+    this.#referencesHeading.className = 'mt-browser-references-heading';
+    this.#referencesHeading.id = 'browser-references-heading';
+    this.#referencesMore = this.#button('More', 'The next methods of the list', () => this.moreReferences(), true);
+    bar.append(this.#referencesHeading, this.#referencesMore, this.#button('Close', 'Close the list', () => this.closeReferences(), true));
+    this.#referencesNote = document.createElement('p');
+    this.#referencesNote.className = 'mt-browser-references-note';
+    this.#referencesNote.hidden = true;
+    this.#referencesList = document.createElement('ul');
+    this.#referencesList.className = 'mt-list mt-browser-references-list';
+    this.#referencesList.setAttribute('role', 'listbox');
+    this.#referencesList.setAttribute('aria-labelledby', this.#referencesHeading.id);
+    this.#referencesList.tabIndex = 0;
+    this.#referencesList.addEventListener('click', (event) => {
+      const item = event.target.closest('.mt-list-item');
+      if (item && this.#referencesList.contains(item)) {
+        this.openReference(Number(item.dataset.index));
+      }
+    });
+    this.#referencesList.addEventListener('keydown', (event) => this.#onReferencesKeyDown(event));
+    pane.append(bar, this.#referencesNote, this.#referencesList);
+    return pane;
   }
 
   #buildSideSwitch() {
