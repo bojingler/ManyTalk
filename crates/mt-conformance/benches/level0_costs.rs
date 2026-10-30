@@ -637,19 +637,25 @@ fn print_brackets(rows: &[BracketRow<'_>], br: &Bracketer) {
         return;
     }
     println!(
-        "\nEvery timed run's CPU bracket, in run order — the total CPU usage (user + sys, the second sample of `top -l 2 -n 0 -s 2`) before / after it, %; `×n` a run that took n tries after a reading of 5 % or more, **bold** a run kept marked:\n"
+        "\nEvery timed run in run order — its time in ms, then its CPU bracket: the total CPU usage (user + sys, the second sample of `top -l 2 -n 0 -s 2`) before / after it, %; `×n` a run that took n tries after a reading of 5 % or more, **bold** a run kept marked:\n"
     );
     println!("| row | executor | build | flag off | flag on |");
     println!("|---|---|---|---|---|");
-    let shown = |b: &[Bracket]| b.iter().map(Bracket::shown).collect::<Vec<_>>().join(", ");
+    let shown = |runs: &[Vec<f64>], b: &[Bracket]| {
+        runs.iter()
+            .zip(b)
+            .map(|(run, b)| format!("{:.0} {}", run[0], b.shown()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     for r in rows {
         println!(
             "| {} | {} | {} | {} | {} |",
             r.label,
             r.executor,
             r.build,
-            shown(&r.m.off_brackets),
-            shown(&r.m.on_brackets)
+            shown(&r.m.off_runs, &r.m.off_brackets),
+            shown(&r.m.on_runs, &r.m.on_brackets)
         );
     }
     println!("\nThe section's timed runs: {}.", brackets_summary(&all));
@@ -1252,6 +1258,21 @@ const KERNEL_BODIES: [(&str, u64, u64, u64); 3] = [
     ("1 000 µs", 1_000, 5_000, 535),
 ];
 
+/// The kernels' speed-ups over the environment sizes (`--pads`), a list per row in the rows'
+/// order, keyed by the row's table cells (its body, n, receiver, executor and build).
+#[derive(Default)]
+struct Speedups(Vec<(String, Vec<f64>)>);
+
+impl Speedups {
+    /// Adds the speed-up `value` of the row `key` at one more size.
+    fn push(&mut self, key: String, value: f64) {
+        match self.0.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, values)) => values.push(value),
+            None => self.0.push((key, vec![value])),
+        }
+    }
+}
+
 /// The n-way kernel's source: `n` sends of the bodies, their sum stored in `last` and answered.
 fn kernel_method(n: usize) -> String {
     let names: Vec<String> = (1..=n).map(|i| format!("v{i}")).collect();
@@ -1277,6 +1298,13 @@ fn kernels(builds: &[Build], args: &Args, br: &mut Bracketer) {
         .option("shapes")
         .map(|list| list.split(',').map(str::to_string).collect())
         .unwrap_or_else(|| vec!["class".into(), "instance".into()]);
+    // `--pads a,b,…` (slice WS-P2.2): the environment sizes, each row measured at each (E.2's
+    // trap moves the kernels' flag-off loop by up to a tenth); one size, 0 bytes, by default.
+    let pads: Vec<usize> = args
+        .option("pads")
+        .map(|list| list.split(',').filter_map(|p| p.parse().ok()).collect())
+        .unwrap_or_else(|| vec![0]);
+    let mut over_pads = Speedups::default();
     let mut first = true;
     let mut all: Vec<(String, Vec<Row>, Vec<Vec<Measured>>)> = Vec::new();
     for &(body, us, l_int, l_float) in KERNEL_BODIES.iter().filter(|b| bodies.contains(&b.1)) {
@@ -1319,9 +1347,11 @@ fn kernels(builds: &[Build], args: &Args, br: &mut Bracketer) {
                 ),
             ]);
             println!(
-                "| body | n | receiver | repetitions | executor | build | flag off, ms | flag on, ms | **speed-up**, off / on | paired runs | attempts | accepted | helped | waited | suppressed |"
+                "| body | n | receiver | repetitions | environment, bytes | executor | build | flag off, ms | flag on, ms | **speed-up**, off / on | paired runs | attempts | accepted | helped | waited | suppressed |"
             );
-            println!("|---|---:|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+            println!(
+                "|---|---:|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+            );
             first = false;
         }
         for n in ways.iter().copied().filter(|n| [2, 4, 8].contains(n)) {
@@ -1338,39 +1368,79 @@ fn kernels(builds: &[Build], args: &Args, br: &mut Bracketer) {
                     &format!("1 to: {reps} do: [ :r | s := s + recv kernel{n} ]."),
                     &format!("s = (expected * {reps})"),
                 );
-                let rows: Vec<Row> = execs
-                    .iter()
-                    .map(|&w| Row {
-                        label: format!("{body}, n = {n}, {shape}"),
-                        workers: w,
-                        doit: d.clone(),
-                        sends: n * reps,
-                    })
-                    .collect();
-                let m = measure(builds, &rows, args.runs, 0, br);
-                for (r, row) in rows.iter().enumerate() {
-                    for (b, build) in builds.iter().enumerate() {
-                        let x = &m[b][r];
-                        let (lo, hi) = x.ratio_range(Ratio::SpeedUp);
-                        println!(
-                            "| {body} | {n} | {shape} | {reps} | {} | {} | {} | {} | **{}×** | {}–{}× | {} | {} | {} | {} | {} |",
-                            executor(row.workers),
-                            build.name,
-                            f1(x.off[0]),
-                            f1(x.on[0]),
-                            f2(x.off[0] / x.on[0]),
-                            f2(lo),
-                            f2(hi),
-                            x.count("attempts"),
-                            x.count("accepted"),
-                            x.count("helped"),
-                            x.count("waited"),
-                            x.count("suppressed"),
-                        );
+                for &pad in &pads {
+                    let rows: Vec<Row> = execs
+                        .iter()
+                        .map(|&w| Row {
+                            label: if pads.len() > 1 {
+                                format!("{body}, n = {n}, {shape}, {pad} bytes")
+                            } else {
+                                format!("{body}, n = {n}, {shape}")
+                            },
+                            workers: w,
+                            doit: d.clone(),
+                            sends: n * reps,
+                        })
+                        .collect();
+                    let m = measure(builds, &rows, args.runs, pad, br);
+                    for (r, row) in rows.iter().enumerate() {
+                        for (b, build) in builds.iter().enumerate() {
+                            let x = &m[b][r];
+                            let (lo, hi) = x.ratio_range(Ratio::SpeedUp);
+                            println!(
+                                "| {body} | {n} | {shape} | {reps} | {pad} | {} | {} | {} | {} | **{}×** | {}–{}× | {} | {} | {} | {} | {} |",
+                                executor(row.workers),
+                                build.name,
+                                f1(x.off[0]),
+                                f1(x.on[0]),
+                                f2(x.off[0] / x.on[0]),
+                                f2(lo),
+                                f2(hi),
+                                x.count("attempts"),
+                                x.count("accepted"),
+                                x.count("helped"),
+                                x.count("waited"),
+                                x.count("suppressed"),
+                            );
+                            over_pads.push(
+                                format!(
+                                    "| {body} | {n} | {shape} | {} | {} |",
+                                    executor(row.workers),
+                                    build.name
+                                ),
+                                x.off[0] / x.on[0],
+                            );
+                        }
                     }
+                    all.push((format!("{body}, n = {n}, {shape}"), rows, m));
                 }
-                all.push((format!("{body}, n = {n}, {shape}"), rows, m));
             }
+        }
+    }
+    if pads.len() > 1 {
+        println!(
+            "\nThe speed-ups over the environment sizes ({} bytes; E.2's trap: a stack offset moves the flag-off and the flag-on loops differently):\n",
+            pads.iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        println!(
+            "| body | n | receiver | executor | build | speed-ups, size by size | **median of the sizes** (range) |"
+        );
+        println!("|---|---:|---|---|---|---|---:|");
+        for (key, ups) in &over_pads.0 {
+            let (lo, hi) = range(ups);
+            println!(
+                "{key} {} | **{}×** ({}–{}×) |",
+                ups.iter()
+                    .map(|u| format!("{}×", f2(*u)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                f2(median(&mut ups.clone())),
+                f2(lo),
+                f2(hi)
+            );
         }
     }
     let attempts: f64 = all
