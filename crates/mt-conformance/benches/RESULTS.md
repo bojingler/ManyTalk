@@ -4245,9 +4245,9 @@ target directory of its own, over the image it built from its own corpus): M8.0 
 benches over 9e0b819's runtime, byte-identical), the release tree (`rel`, 9b2c121: `d859a574…`, 5
 618 640 bytes, P1.4's, its image `2368d4f9…`, P1.5's) and e4b4bfb (C.1's base); the benches
 e773b04's, run directly. Every number of this pass comes from these fixed trees: nothing the
-slice's branch merged from main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0 and WS-B8.1, the
-ADRs' documents) is in any binary or image measured, and after the machine's restart of
-2026-10-29 the same trees were built again, byte for byte.
+slice's branch merged from main after 9e0b819 (slices WS-H2.1, WS-D8.1, WS-E9.0, WS-B8.1, WS-L1.1
+and WS-A12.2, the ADRs' documents) is in any binary or image measured, and after the machine's
+restart of 2026-10-29 the same trees were built again, byte for byte.
 
 ### Measured so far: the first session (2026-10-29, 17:10–18:35)
 
