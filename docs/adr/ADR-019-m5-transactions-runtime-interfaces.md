@@ -4226,3 +4226,23 @@ constructor `Transaction`); `transactions::Level0` and `transactions::Speculativ
 `Plain`'s access, `IN_ATTEMPT` false and true; `L0Class` with `PrimitiveEntry::fun_speculative`
 (`None` on every row); N.2's seven names in `mt_interp::level0::CHECKPOINTS` and in
 `tools/stage_plan.py`'s stage-7 vocabulary, arrived at by nothing.
+
+## Amendment (ADR-023: weak slots in attempts, the policy's attempt rule, 2026-10-30)
+
+ADR-023 (weak references in M8, Proposed; the owner's decisions D47), built for weak slots by slice
+WS-W2.1, amends C.2 and adds a rule to M's roots. **A weak slot is an owned slot** for C.2: written
+inside an attempt into an object older than the attempt, it is undo-logged as any owned slot, the
+log — a root — holding the old referent, so an abort or a retry restores it; written into the
+attempt's own allocation it is written in place; a weak object of region 0 or a shared region is
+read and written through the mode as every shared location is, and is never cleared (ADR-023 C.2).
+**The policy's attempt rule** (C.3 a): owner-only reads are not validated, so a clear between two
+reads of one weak slot within an attempt would show it a state no serialization explains (§16.3);
+a collection therefore holds strongly every weak object of the regions whose owning domain is
+inside a transaction attempt at its stop — a process's own regions, and its actor's when it runs a
+turn —, the owners reported by the processes themselves as the collection traces them (a process
+whose attempt id is set; a closed-child family's members and the parent waiting in its join are
+such processes). An attempt's own allocations are therefore never cleared under it, and a weak
+slot never exposes a discarded allocation: the undo log restores the slot, and a reference into a
+discarded chunk is cleared, weak or strong (rows `R-28.4-01` and `R-28.4-02`,
+`Conformance-Execution.WeakReferencesTest`). Between two attempts, at the retry point, the
+transaction has no attempt and its regions are private again: the next attempt reads afresh.

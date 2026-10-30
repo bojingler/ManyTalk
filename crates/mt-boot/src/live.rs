@@ -1575,12 +1575,24 @@ pub fn define_class(
         (ClassKind::Identity, InstanceShape::Normal | InstanceShape::Variable) => Format::Pointers,
         (ClassKind::Identity, InstanceShape::Bytes) => Format::Bytes,
         (ClassKind::Identity, InstanceShape::Words) => Format::Words,
+        // ADR-023 A.6, B.2 (slice WS-W2.1): admitted with the collector's weak policy.
+        (ClassKind::Identity, InstanceShape::Weak) => Format::Weak,
         (ClassKind::Identity, shape) => {
             return Err(invalid(format!(
                 "{name}: the shape {shape:?} cannot be defined at run time"
             )));
         }
     };
+    // ADR-023 A.6: every slot of a weak object is weak, so a weak class names none, its own or an
+    // inherited one (the primitive refuses both first; the host's check keeps the rule whole).
+    if format == Format::Weak
+        && (!spec.instance_variables.is_empty() || !context.chain_fields.is_empty())
+    {
+        return Err(invalid(format!(
+            "{name}: {}",
+            mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED
+        )));
+    }
     if format != Format::Pointers
         && (!spec.instance_variables.is_empty() || !context.chain_fields.is_empty())
     {

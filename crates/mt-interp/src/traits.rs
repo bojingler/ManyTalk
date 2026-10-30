@@ -246,6 +246,10 @@ pub enum DefinedShape {
     Bytes,
     /// Indexed words (`#variableWord`, `#words`).
     Words,
+    /// Indexed slots that hold their referents weakly (`#weak`; ADR-023 A.6, B.2; slice
+    /// WS-W2.1): an identity class without named instance variables, its own or inherited, whose
+    /// instances the collector's weak policy treats by their region.
+    Weak,
 }
 
 /// The form of a class-side binding (§4.9.1; ADR-014 §2; ADR-021 F.1): a sealed constant, a

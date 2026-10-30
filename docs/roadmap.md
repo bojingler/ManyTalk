@@ -2003,6 +2003,16 @@ workloads' digests under `manytalk run`); `scripts/stage7-gate.sh` (K.4) and the
 step 1b, step 3's legs with the flag, E9.0's four browser legs and step 8's 0.2.0 (D47); and the
 runner's pass trace of a passing scripted test (ADR-022 "Implementation notes of slice D8.2").
 
+Slice WS-W2.1 (2026-10-30) made weak references weak, W2's first part, at runtime layout version
+10: the collector decides each weak object's treatment at every collection by its own tag — the
+runtime's tables allocation-weak, region 0 and the shared regions strong, a private region's
+application-weak (an unreached identity referent cleared, a value kept) unless a grant lends it or
+its owner is inside a transaction attempt, which the processes report as the collection traces
+them —, so `WeakArray`, now `#type : #weak`, and the `WeakIdentitySet` over it clear;
+`basicAt:put:` refuses a value by its branch (D47); `#weak` is definable at run time without named
+instance variables; `RuntimeDiagnostics weakReferences` counts the clears; §28.4's rows `R-28.4-01`
+to `R-28.4-03` pass; ephemerons follow with WS-W2.2 (ADR-023 "Implementation notes of slice W2.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

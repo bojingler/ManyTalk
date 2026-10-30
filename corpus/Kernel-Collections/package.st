@@ -16,7 +16,10 @@ shell over a WeakArray; Ephemeron, a key and a value part, the value held while 
 from elsewhere; and WeakIdentityKeyDictionary, a strong shell over an Array of Ephemerons. They
 compare by identity, refuse values at the store (a value has no lifetime to end; the owner's
 decision D47), finalize nothing, and answer strong snapshots for their derived collections; their
-class comments state the contract, final from this first step on, in which every entry is still
-held strongly — the collector's weak policy and ephemerons come with slices WS-W2.1 and WS-W2.2.
-WeakArray and Ephemeron take no subclass in M8."
+class comments state the contract, final from this first step on. Since slice WS-W2.1 WeakArray is
+of #type #weak and the collector's weak policy clears it, and the WeakIdentitySet over it, where a
+private region holds them, M8's runtime holding them strongly in region 0, shared regions, lent
+storage and while their owner is inside a transaction (ADR-023 B.2); Ephemeron and
+WeakIdentityKeyDictionary hold their entries strongly until slice WS-W2.2 gives the heap
+ephemerons. WeakArray and Ephemeron take no subclass in M8."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

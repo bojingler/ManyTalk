@@ -251,12 +251,14 @@ mod tests {
         // inside a speculative attempt (`L0Class`). Since slice WS-L1.1 (C.4) 70 rows of the
         // kernel table have a `fun_speculative` and are admitted there; no row of this crate's
         // table (or of the facilities') has one. Slice WS-E9.2 (ADR-022 J row 9) added
-        // `workersSnapshot`, the scheduler's workers by number, a diagnostic.
+        // `workersSnapshot`, the scheduler's workers by number, a diagnostic, and slice WS-W2.1
+        // (ADR-023 D.5) `weakStats`, the weak references' counts behind `RuntimeDiagnostics
+        // weakReferences`, a diagnostic.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 253);
+        assert_eq!(entries.len(), 254);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -264,7 +266,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 29),
+                ("diagnostic", 30),
                 ("forbidden", 74),
                 ("transactional", 150),
             ])

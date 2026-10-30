@@ -29,6 +29,8 @@
 
 use mt_core::layout::FIRST_DYNAMIC_TAG;
 
+use crate::weak::{AttemptOwner, DefaultWeakPolicy, WeakPolicy};
+
 /// The first tag a census covers: the first tag of a region created at run time
 /// ([`mt_core::layout::FIRST_DYNAMIC_TAG`]). Below it lie the runtime tag 0, the immutable tag 1
 /// and region 0's tag 2, which never retires (ADR-001).
@@ -161,9 +163,11 @@ impl TagCensus {
 /// what the census found. `mt_authority::TagReissue` implements it for the authority tables, which
 /// reissue the retired tags a census proves absent.
 ///
-/// ADR-023 G.6: the weak policy of slice WS-W2.1 joins this trait beside the census — asked before
-/// the copy as [`census_limit`](Self::census_limit) is, and carried by the copier
-/// (`gc::Copier`) beside its census — so that one registration serves both.
+/// Since slice WS-W2.1 (ADR-023 B.2, C) the hooks also answer each collection's **weak policy**
+/// ([`weak_policy`](Self::weak_policy)), asked once per collection inside its round — after the
+/// roots are traced, since a process traced inside a transaction attempt reports itself then
+/// ([`crate::weak`]) — and carried by the copier (`gc::Copier`) beside its census, so that one
+/// registration serves both; the default is [`DefaultWeakPolicy`], B.2's table without the tables.
 pub trait CollectionHooks: Send + Sync {
     /// Before the copy, the world stopped: `Some(limit)` asks for a census of the tags below
     /// `limit` (the authority tables' high-water mark), `None` for none — nothing awaits a proof,
@@ -175,6 +179,19 @@ pub trait CollectionHooks: Send + Sync {
     /// census found ([`TagCensus::proves_absent`], [`TagCensus::absent_mask`]). Called only when a
     /// census was taken, before the round releases the world.
     fn census_taken(&self, census: &TagCensus);
+
+    /// The collection's weak policy (ADR-023 B.2, C.2, C.3; slice WS-W2.1), asked by the leader
+    /// inside the round when the copy met a weak object, after every root set was traced and
+    /// before the weak pass: `inside_attempts` are the owners the traced processes reported inside
+    /// a transaction attempt ([`crate::weak::note_inside_attempt`]), whose regions hold their weak
+    /// objects strongly for this collection. The policy may take the locks the roots' tracing took
+    /// (they are released) and must not allocate in the heap; it is dropped before
+    /// [`census_taken`](Self::census_taken). The default, for hooks that know no tables, is
+    /// [`DefaultWeakPolicy`].
+    fn weak_policy<'a>(&'a self, inside_attempts: &'a [AttemptOwner]) -> Box<dyn WeakPolicy + 'a> {
+        let _ = inside_attempts;
+        Box::new(DefaultWeakPolicy)
+    }
 }
 
 #[cfg(test)]

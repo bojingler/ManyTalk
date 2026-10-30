@@ -42,8 +42,10 @@
 //!
 //! **The reissue** (ADR-022 J row 5; slice WS-A12.3). Every retired tag awaits a full
 //! collection's census: [`Interpreter::install_tag_census`] registers the authority tables'
-//! hooks with the heap (`mt_authority::TagReissue`) before the session's first retirement batch,
-//! and from then on every collection while a tag awaits notes the tags its survivors carry and
+//! hooks with the heap (`mt_authority::TagReissue`) — since slice WS-W2.1 eagerly, as the session
+//! is wired, the hooks carrying the collector's weak policy too (ADR-023 B.2), and at the latest
+//! before the session's first retirement batch —, and from then on every collection while a tag
+//! awaits notes the tags its survivors carry and
 //! frees the retired ones none carries, inside its round, every authority cache flushed — the
 //! scheduler's processes through its `Quiescer`, the shared epoch advanced, as
 //! `flush_every_cache_in_round` does. A free tag is issued again before the high-water mark
@@ -116,10 +118,17 @@ impl Interpreter {
     /// Registers the authority tables' part in every later full collection with the session's
     /// heap (ADR-022 J row 5; [`mt_heap::SharedHeap::set_collection_hooks`]): the tag census and
     /// the reissue of the retired tags it proves absent, every authority cache flushed inside the
-    /// collection's round (`mt_authority::TagReissue`, its flush the scheduler's). Called before
-    /// the session's first retirement batch — before it, no tag awaits a proof but a restored
-    /// image's, which the first collection after it censuses —; idempotent, and the heap keeps
-    /// the first registration.
+    /// collection's round (`mt_authority::TagReissue`, its flush the scheduler's), and since slice
+    /// WS-W2.1 the collection's **weak policy** (ADR-023 B.2, C.2, C.3:
+    /// `mt_authority::SessionWeakPolicy`), so that a weak object of region 0, a shared region, a
+    /// lent region or an owner inside a transaction attempt holds strongly for the collection.
+    /// The session calls it **eagerly**, once its scheduler is final and before anything runs
+    /// (`manytalk`'s `Session::over_with`) — a session that never retires still needs its weak
+    /// policy —, and every retirement batch calls it too, for an embedder that did not; before
+    /// it, no tag awaits a proof but a restored image's, which the first collection after it
+    /// censuses, and the heap applies B.2's table without the tables
+    /// (`mt_heap::DefaultWeakPolicy`). Idempotent, and the heap keeps the first registration, so
+    /// it is called after `set_scheduler`.
     pub fn install_tag_census(&self) {
         if self.shared_heap.has_collection_hooks() {
             return;

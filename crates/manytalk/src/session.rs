@@ -506,6 +506,9 @@ impl Session {
         interp.world.set_level0(options.level0);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
+        // ADR-023 B.2, C (slice WS-W2.1): the collection hooks — the tag census and the weak
+        // policy — eagerly, the scheduler being final, before anything runs or collects.
+        interp.install_tag_census();
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));
         interp.set_big_integers(Box::new(BigIntegerAdapter(values.clone())));
         interp.set_host(Box::new(host(&values)));

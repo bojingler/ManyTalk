@@ -12,8 +12,9 @@ The Class keys, as the Rust reader takes them: #name and #superclass (required; 
 never WeakArray or Ephemeron, which take no subclass in M8, ADR-023 A.6), #category, #kind
 (#identity by default, #value or #abstract), #type (#normal, #variable, #bytes or #variableByte,
 #words or #variableWord, #weak, #immediate, #ephemeron, #compiledMethod; normalised to the corpus's
-spelling; #weak refused until slice WS-W2.1 and #ephemeron until WS-W2.2, as tonel.rs refuses them,
-since slice WS-W1.1), #instVars, #classVars and #classInstVars (each entry of the class-side lists
+spelling; #ephemeron refused until WS-W2.2, as tonel.rs refuses it, since slice WS-W1.1, and #weak
+read since slice WS-W2.1 for an identity class without #instVars), #instVars, #classVars and
+#classInstVars (each entry of the class-side lists
 one declaration of slice WS-B7.1's grammar, `[ form ] name [ ':=' rule ]` — 'Count', 'var Armed',
 'local Cache := [ Dictionary new ]', 'dynamic Current := nil', 'once Default := [ self new ]' —,
 read as a VariableDeclaration by declarationsIn: with tonel.rs's refusals, messages and positions
@@ -61,19 +62,30 @@ ClassDefinitionReader class >> projectionKeys [
 
 { #category : #constants }
 ClassDefinitionReader class >> instanceShapes [
-	"The #type words with the corpus's spelling they normalise to; #weak and #ephemeron are read
-	and then refused (unhandledShapeMessageFor:)."
+	"The #type words with the corpus's spelling they normalise to; #ephemeron is read and then
+	refused (unhandledShapeMessageFor:), #weak read since slice WS-W2.1 for an identity class
+	without instance variables (weakInstanceVariablesMessage)."
 	^ #( #(normal normal) #(variable variable) #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(weak weak) #(immediate immediate) #(ephemeron ephemeron) #(compiledMethod compiledMethod) )
 ]
 
 { #category : #constants }
 ClassDefinitionReader class >> unhandledShapeMessageFor: aType [
 	"ADR-023 A.6's refusal of a #type the collector does not handle yet, or nil:
-	tonel::unhandled_shape_message's text for #weak until slice WS-W2.1 and #ephemeron until
-	WS-W2.2, so that no class gets either shape before then (slice WS-W1.1)."
-	aType == #weak ifTrue: [ ^ '#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary' ].
+	tonel::unhandled_shape_message's text for #ephemeron until slice WS-W2.2, so that no class
+	gets the shape before then (slice WS-W1.1). #weak, refused the same way until slice WS-W2.1,
+	is handled since that slice gave the collector its weak policy."
 	aType == #ephemeron ifTrue: [ ^ '#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary' ].
 	^ nil
+]
+
+{ #category : #constants }
+ClassDefinitionReader class >> weakInstanceVariablesMessage [
+	"ADR-023 A.6's refusal of named instance variables under #type #weak (slice WS-W2.1):
+	tonel::WEAK_INSTANCE_VARIABLES_REFUSED's text, which the boot planner and the run-time
+	definition give too — every slot of a weak object is weak, so a named one would be weak
+	without saying so. A header shows its own #instVars only; the planner and Behavior
+	primDefine: also refuse inherited ones."
+	^ '#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'
 ]
 
 { #category : #constants }
@@ -812,9 +824,11 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 			#(#fields #equalityKey #constraints #domain) do: [ :each |
 				(self pairs: pairs has: each) ifTrue: [
 					^ self headerError: '#' , each asString , ' is only allowed with #kind : #value or #abstract' ] ].
-			"ADR-023 A.6 (slice WS-W1.1): no class gets a weak or an ephemeron shape before the
-			collector handles it; a value class meets the older refusal below."
+			"ADR-023 A.6 (slice WS-W1.1): no class gets an ephemeron shape before the collector
+			handles it; a value class meets the older refusal below. Since slice WS-W2.1 a weak
+			class names no slot."
 			(self class unhandledShapeMessageFor: type) ifNotNil: [ :refusal | ^ self headerError: refusal ].
+			(type == #weak and: [ instanceVariables notEmpty ]) ifTrue: [ ^ self headerError: self class weakInstanceVariablesMessage ].
 			self checkDistinct: instanceVariables in: #instVars ]
 		ifFalse: [
 			(self pairs: pairs has: #instVars) ifTrue: [ ^ self headerError: 'a value class declares #fields, not #instVars' ].

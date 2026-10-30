@@ -164,3 +164,16 @@ dictionary's keys — are identity objects the fixture holds (`WeakElementFixtur
 `setUp`), since a weak position refuses values (the owner's decision D47), so that the contract
 holds whatever a collection would clear. `Ephemeron`, a pair rather than a collection, is no
 `Iterable`.
+
+## Amendment (ADR-023 B.2, slice WS-W2.1, 2026-10-30): the weak tier clears
+
+Since slice WS-W2.1 the collector's weak policy clears a `WeakArray`'s slot, and with it an element
+of the `WeakIdentitySet` over it, when nothing else reaches the referent and the array lives in a
+private region outside every lend and transaction (ADR-023 B.2): the tier's "repeatable for the
+entries something else holds" now meets entries that do vanish between two enumerations, which the
+row already allowed — `do:`, `size` and the snapshots answer the entries live at the moment they
+run, never a cleared one, and an entry something else holds is never lost. `IterableContractTest`'s
+three weak fixtures hold their elements, so they pass unchanged; the weak suites' clearing legs
+(`WeakArrayTest`, `WeakIdentitySetTest`) exercise the enumerations after real clears.
+`WeakIdentityKeyDictionary` keeps every entry strongly until slice WS-W2.2 gives the heap
+ephemerons.

@@ -1,8 +1,10 @@
 //! Property suite ported from `spikes/toy-heap` into production shape: fuzzed object graphs with
 //! a shadow model across collections and save/restore at other bases, identity-hash and ID
 //! stability (§2.1, §2.2), the Feistel bijection, ID exhaustion, order-free IDs, per-attempt
-//! chunks (ADR-006 hook 11), `Roots` rewriting, weak slots, value completion, gc_stress and
-//! image corruption (ADR-005).
+//! chunks (ADR-006 hook 11), `Roots` rewriting, weak slots — since slice WS-W2.1 under the weak
+//! policy (ADR-023 B.2, D.6): the policy table under a policy function standing for the tables,
+//! the owners traced inside attempts, the load's strong treatment —, value completion, gc_stress
+//! and image corruption (ADR-005).
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,8 +12,9 @@ use mt_core::{
     AllocationClass, AttemptId, Branch, ClassIndex, Format, ObjectId, Oop, Tag, WorkerId,
 };
 use mt_heap::{
-    AllocError, AllocRequest, AttemptError, ClassRecord, Heap, HeapConfig, ImageError, ImageMeta,
-    ImmediateClasses, RootSet, Roots, SPACE_STRIDE, feistel48, feistel48_inverse, mix64,
+    AllocError, AllocRequest, AttemptError, AttemptOwner, ClassRecord, CollectionHooks, Heap,
+    HeapConfig, ImageError, ImageMeta, ImmediateClasses, RootSet, Roots, SPACE_STRIDE, TagCensus,
+    WeakPolicy, WeakTreatment, feistel48, feistel48_inverse, mix64, reserved_treatment,
 };
 
 const BASE_A: u64 = 0x0000_1000_0000_0000;
@@ -1234,6 +1237,315 @@ fn roots_are_rewritten_in_place_and_weak_slots_are_cleared() {
         "dead weak referent cleared to nil"
     );
     assert_eq!(heap.stats().objects_copied, 5 + 3);
+}
+
+/// ADR-023 B.2 (slice WS-W2.1): a policy function standing for the authority tables — tags 5 and
+/// 8 private regions, tag 6 a lent one, tag 7 the region of process 70 — and the runtime's
+/// treatment of tag 0 and region 0's tag 2.
+struct TablesStandIn {
+    lent: Vec<u32>,
+    /// `(pid, the tag of its region)`.
+    owners: Vec<(u64, u32)>,
+    /// The owners inside attempts the last collection's traced holders reported.
+    reported: std::sync::Mutex<Vec<AttemptOwner>>,
+}
+
+impl CollectionHooks for TablesStandIn {
+    fn census_limit(&self) -> Option<u32> {
+        None
+    }
+
+    fn census_taken(&self, _: &TagCensus) {}
+
+    fn weak_policy<'a>(&'a self, inside: &'a [AttemptOwner]) -> Box<dyn WeakPolicy + 'a> {
+        *self.reported.lock().unwrap() = inside.to_vec();
+        Box::new(move |tag: u32| {
+            if let Some(treatment) = reserved_treatment(tag) {
+                return treatment;
+            }
+            let owner_inside = self
+                .owners
+                .iter()
+                .any(|&(pid, owned)| owned == tag && inside.iter().any(|o| o.pid == pid));
+            if self.lent.contains(&tag) || owner_inside {
+                WeakTreatment::Strong
+            } else {
+                WeakTreatment::Application
+            }
+        })
+    }
+}
+
+/// A process's roots that report it inside a transaction attempt while a collection traces them
+/// (ADR-023 C.3 a; what `mt_process::Process` does for a process whose attempt id is set).
+struct InsideAttempt {
+    pid: u64,
+    roots: RootSet,
+}
+
+impl Roots for InsideAttempt {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        mt_heap::note_inside_attempt(AttemptOwner {
+            pid: self.pid,
+            actor: None,
+        });
+        self.roots.trace(visitor);
+    }
+}
+
+/// One weak object of `tag` with three referents nothing else reaches — an identity object, a
+/// completed value embedding an identity object, and another weak object of the same tag holding
+/// an identity object — and `roots[live]`, which the caller roots; pushed onto `roots`.
+fn weak_fixture(heap: &mut Heap, roots: &mut RootSet, tag: u32, live: usize) {
+    let mark = roots.len();
+    for request in [
+        AllocRequest::new(class(11), Format::Weak, 4).with_tag(Tag(tag)),
+        AllocRequest::pointers(class(12), 1),
+        AllocRequest::pointers(class(12), 0),
+        AllocRequest::pointers(class(13), 1).in_branch(Branch::Value),
+        AllocRequest::new(class(11), Format::Weak, 1).with_tag(Tag(tag)),
+        AllocRequest::pointers(class(12), 0),
+    ] {
+        let o = heap.alloc(W0, roots, request).unwrap();
+        roots.push(o);
+    }
+    // No allocation from here on: the oops stay where they are.
+    let [weak, identity, embedded, value, inner, deep] =
+        <[Oop; 6]>::try_from(&roots[mark..mark + 6]).unwrap();
+    heap.set_slot(value, 0, embedded);
+    heap.complete_value(value, 0x5EED).unwrap();
+    heap.set_slot(inner, 0, deep);
+    heap.set_slot(weak, 0, identity);
+    heap.set_slot(weak, 1, value);
+    heap.set_slot(weak, 2, inner);
+    heap.set_slot(weak, 3, roots[live]);
+    roots.truncate(mark);
+    roots.push(weak);
+}
+
+#[test]
+fn the_weak_policy_treats_each_weak_object_as_its_tag_decides() {
+    // ADR-023 B.2 (slice WS-W2.1), the policy table under a policy function standing for the
+    // tables: tag 0 (the runtime's tables) allocation-weak — every unreached referent cleared,
+    // the value too —; region 0's tag 2, a lent region's tag 6 and the region of a process the
+    // traced roots report inside an attempt (tag 7) strong — every referent kept with what it
+    // reaches, the inner weak object's referent included —; a private region's tag 5
+    // application-weak — the unreached identity referents cleared, the value kept with the
+    // identity object it embeds; tag 8 the same once its process's attempt has ended.
+    let mut heap = heap(41, 1);
+    let hooks = std::sync::Arc::new(TablesStandIn {
+        lent: vec![6],
+        owners: vec![(70, 7), (80, 8)],
+        reported: std::sync::Mutex::new(Vec::new()),
+    });
+    assert!(heap.set_collection_hooks(hooks.clone() as std::sync::Arc<dyn CollectionHooks>));
+    // roots[0] the live referent, roots[1 + k] the weak object of tags[k].
+    let mut roots = RootSet::new();
+    let live = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(14), 0))
+        .unwrap();
+    roots.push(live);
+    let tags = [0u32, 2, 5, 6, 7, 8];
+    for &tag in &tags {
+        weak_fixture(&mut heap, &mut roots, tag, 0);
+    }
+    let mut inside = InsideAttempt {
+        pid: 70,
+        roots: RootSet::new(),
+    };
+    let before = heap.stats();
+    heap.collect(&mut [&mut roots, &mut inside]);
+    assert_eq!(
+        hooks.reported.lock().unwrap().as_slice(),
+        [AttemptOwner {
+            pid: 70,
+            actor: None
+        }],
+        "the traced holder reported its process inside an attempt"
+    );
+    let live = roots[0];
+    for (k, &tag) in tags.iter().enumerate() {
+        let weak = roots[1 + k];
+        assert_eq!(heap.format(weak), Format::Weak, "tag {tag}");
+        assert_eq!(
+            heap.slot(weak, 3),
+            live,
+            "tag {tag}: a reached referent is kept"
+        );
+        let (identity, value, inner) = (heap.slot(weak, 0), heap.slot(weak, 1), heap.slot(weak, 2));
+        match tag {
+            0 => {
+                assert_eq!([identity, value, inner], [heap.nil(); 3], "tag 0");
+            }
+            2 | 6 | 7 => {
+                assert!(
+                    [identity, value, inner].iter().all(|o| *o != heap.nil()),
+                    "tag {tag} is strong"
+                );
+                assert_eq!(heap.format(inner), Format::Weak);
+                assert_ne!(
+                    heap.slot(inner, 0),
+                    heap.nil(),
+                    "tag {tag}: the inner weak object, reached strongly, is decided as its tag says"
+                );
+                assert_eq!(heap.branch(value), Branch::Value);
+                assert_ne!(heap.slot(value, 0), heap.nil());
+            }
+            5 | 8 => {
+                assert_eq!(identity, heap.nil(), "tag {tag}: identity cleared");
+                assert_eq!(
+                    inner,
+                    heap.nil(),
+                    "tag {tag}: the unreached weak object is gone"
+                );
+                assert_ne!(value, heap.nil(), "tag {tag}: a value referent kept");
+                assert_eq!(heap.ident_hash(value), 0x5EED);
+                assert_ne!(
+                    heap.slot(value, 0),
+                    heap.nil(),
+                    "tag {tag}: what the kept value embeds lives with it"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    let after = heap.stats();
+    assert_eq!(
+        after.weak_values_kept - before.weak_values_kept,
+        2,
+        "tags 5 and 8"
+    );
+    assert_eq!(
+        after.weak_held_strongly - before.weak_held_strongly,
+        6,
+        "the weak objects of tags 2, 6 and 7 and the inner ones they reached"
+    );
+    assert_eq!(
+        after.weak_refs_cleared - before.weak_refs_cleared,
+        3 + 2 + 2,
+        "tag 0's three, tags 5 and 8 two each"
+    );
+    // Process 70's attempt has ended: the next collection treats tag 7 as a private region's —
+    // its identity referent and its inner weak object, which only weak slots reach now, go.
+    heap.collect(&mut [&mut roots]);
+    assert!(hooks.reported.lock().unwrap().is_empty());
+    let tag7 = roots[1 + 4];
+    assert_eq!(heap.slot(tag7, 0), heap.nil(), "tag 7 private again");
+    assert_eq!(heap.slot(tag7, 2), heap.nil());
+    assert_ne!(heap.slot(tag7, 1), heap.nil(), "the value still kept");
+    assert_eq!(heap.slot(tag7, 3), roots[0]);
+}
+
+#[test]
+fn a_heap_without_hooks_applies_the_table_without_the_tables_and_clears_discarded_referents() {
+    // ADR-023 B.2, C.3: without hooks every tag but the reserved ones is application-weak; a
+    // referent in a discarded attempt's chunk is cleared, weak or strong (§28.4), and a strong
+    // weak object's slot into a discarded chunk too.
+    let mut heap = heap(42, 1);
+    let mut roots = RootSet::new();
+    let private = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(9)),
+        )
+        .unwrap();
+    roots.push(private);
+    let shared = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::new(class(11), Format::Weak, 2).with_tag(Tag(2)),
+        )
+        .unwrap();
+    roots.push(shared);
+    heap.begin_attempt(W0, AttemptId(5));
+    let provisional = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+        .unwrap();
+    roots.push(provisional);
+    heap.end_attempt(W0, AttemptId(5)).unwrap();
+    let kept = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+        .unwrap();
+    roots.push(kept);
+    let (private, shared, provisional, kept) = (roots[0], roots[1], roots[2], roots[3]);
+    heap.set_slot(private, 0, provisional);
+    heap.set_slot(private, 1, kept);
+    heap.set_slot(shared, 0, provisional);
+    heap.set_slot(shared, 1, kept);
+    roots.remove(2);
+    heap.discard_attempt(AttemptId(5)).unwrap();
+    heap.collect(&mut [&mut roots]);
+    let (private, shared, kept) = (roots[0], roots[1], roots[2]);
+    assert_eq!(
+        [heap.slot(private, 0), heap.slot(shared, 0)],
+        [heap.nil(); 2],
+        "a discarded allocation is never exposed through a weak slot, strong or not"
+    );
+    assert_eq!([heap.slot(private, 1), heap.slot(shared, 1)], [kept; 2]);
+    assert_eq!(heap.stats().weak_held_strongly, 1, "region 0's");
+}
+
+#[test]
+fn weak_objects_keep_their_format_and_live_referents_through_save_and_load() {
+    // ADR-023 D.6 (slice WS-W2.1): kind 4 travels in the image; the save's collection applies the
+    // session's policy — here a lent tag 6 strong, tag 5 application-weak — and the load holds
+    // every weak object strongly but the runtime's (tag 0), so a referent the save kept under a
+    // strong treatment survives the relocation, where B.2's table without the tables would clear
+    // it.
+    let mut heap = heap(43, 1);
+    let hooks = std::sync::Arc::new(TablesStandIn {
+        lent: vec![6],
+        owners: Vec::new(),
+        reported: std::sync::Mutex::new(Vec::new()),
+    });
+    assert!(heap.set_collection_hooks(hooks as std::sync::Arc<dyn CollectionHooks>));
+    let mut roots = RootSet::new();
+    for tag in [5u32, 6] {
+        let weak = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::new(class(11), Format::Weak, 1).with_tag(Tag(tag)),
+            )
+            .unwrap();
+        roots.push(weak);
+        let referent = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(12), 0))
+            .unwrap();
+        let weak = *roots.last().unwrap();
+        heap.set_slot(weak, 0, referent);
+    }
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let (private, lent) = (roots[0], roots[1]);
+    assert_eq!(
+        heap.slot(private, 0),
+        heap.nil(),
+        "the save cleared tag 5's"
+    );
+    assert_ne!(
+        heap.slot(lent, 0),
+        heap.nil(),
+        "the save kept the lent one's"
+    );
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+    let h = &loaded.heap;
+    let (private, lent) = (loaded.roots[0], loaded.roots[1]);
+    assert_eq!(
+        [h.format(private), h.format(lent)],
+        [Format::Weak; 2],
+        "kind 4 restored"
+    );
+    assert_eq!(h.slot(private, 0), h.nil());
+    let referent = h.slot(lent, 0);
+    assert_ne!(
+        referent,
+        h.nil(),
+        "the load holds the weak object strongly (D.6)"
+    );
+    assert_eq!(h.format(referent), Format::Pointers);
+    assert_eq!(h.tag(lent), Tag(6));
 }
 
 #[test]

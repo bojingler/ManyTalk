@@ -1146,3 +1146,307 @@ blocks, 0 differences.
   the collector writes; `EphemeronTest` and `WeakIdentityKeyDictionaryTest` gain the clearing legs
   (a value reaching its own key, chains, a key reached only through another ephemeron's value).
 - *W2.3*: nothing of W1.1's; `ActorReference`'s comment and the runner's close are untouched.
+
+## Implementation notes of slice W2.1 (WS-W, round 2)
+
+Slice WS-W2.1 (G.3; B.2, C, D.2, D.5, D.6 with D47) on main 4af8938 (WS-A12.3, WS-E9.1 and WS-L1.2
+merged), 2026-10-30. **Runtime layout version 10**; image format 1 and bytecode 2 unchanged.
+`WeakArray` and the `WeakIdentitySet` over it clear; `Ephemeron` and `WeakIdentityKeyDictionary`
+keep W1's strong hold until W2.2 (B.4's cut "W2.1 only").
+
+**What landed, crate by crate.**
+
+- *`mt-heap`* (`weak.rs`, new; `gc.rs`, `census.rs`, `image.rs`, `lib.rs`). The policy's vocabulary:
+  `WeakTreatment` — `Allocation` (every unreached referent cleared, a value included), `Application`
+  (an unreached identity referent cleared, a value referent kept with what it embeds), `Strong` —,
+  the trait `WeakPolicy` (`treatment(tag)`, a closure is one), `reserved_treatment` (tag 0
+  allocation-weak, tags 1 and 2 strong, `None` for a subdivision's tag), `DefaultWeakPolicy` (B.2's
+  table without the tables: the reserved tags, every other application-weak — a heap without hooks),
+  `LoadPolicy` (D.6: tag 0 allocation-weak, every other strong) and `AttemptOwner { pid, actor }`
+  with `note_inside_attempt`, the report a traced process makes. `CollectionHooks` gains the default
+  method `weak_policy(&self, inside_attempts) -> Box<dyn WeakPolicy + '_>` (`DefaultWeakPolicy`), so
+  A12.3's `TagReissue` kept compiling unchanged before it overrode it. The copier records every weak
+  object it moves as before and still skips its slots in the scan; once the roots are traced and the
+  scan has drained, a copy that met a weak object asks the policy — once per run of objects of one
+  tag (`settle_weak`) — and forwards a strong object's slots as a pointer object's and an
+  application-weak object's uncopied value referents, scans what that copied, decides the weak
+  objects it met, and repeats until none is left undecided; the weak pass (`process_weak`) then runs
+  over the allocation- and application-weak objects only, following what survived and clearing the
+  rest — a referent in a discarded chunk included, weak or strong (`fwd`). The survivors are the
+  closure of the strong edges whatever the order, so a strong weak object's referents live exactly
+  as a pointer object's would. `copy` takes `WeakPolicySource` (`Collection(Option<&dyn
+  CollectionHooks>)` or `Load`) beside A12.3's census; `Heap::load` passes `Load`. `GcStats` gains
+  `weak_held_strongly` and `weak_values_kept` (the latter 0 in every run of the corpus: D47 refuses
+  values at the store), and `weak_refs_cleared` counts both kinds of clears. A heap without weak
+  objects asks nothing and pays one empty-list test per collection.
+- *`mt-core`*: `RUNTIME_LAYOUT_VERSION` 10, its paragraph and test; `Format::Weak`'s documentation.
+- *`mt-process`* (WS-L's `lib.rs`, a commit of its own): `Process`'s `Roots::trace` reports the
+  process to the collection tracing it when its attempt id is set —
+  `note_inside_attempt(AttemptOwner { pid, actor })`, the actor its turn's —, three lines.
+- *`mt-authority`* (`tables.rs`, `shared_tables.rs`, `lib.rs`; after A12.2's index and A12.3's
+  census): `AuthorityTables::weak_treatment(tag, inside_attempt)` beside `census_limit` — the
+  reserved tags; a subdivision's region by its record (a worker's batch's included); `Shared`
+  (region 0's subregions and every shared region) strong; `Process` and `Actor` strong while
+  `region_has_grants` (A12.2's query over the region's list, its ranges-only count and its default
+  allocation leases: every borrow, an allocation lease's fresh storage, a transaction-local grant,
+  a structured child's default lease) or `inside_attempt(domain)` holds, application-weak otherwise;
+  `Escrow`, `Discarded`, retired, free and never-issued tags application-weak; `Runtime`, which no
+  region has, strong. `TagReissue` overrides `weak_policy` with `SessionWeakPolicy`: the treatment
+  of each tag under the tables' read lock, taken at the first tag that needs the tables and held
+  until the copy drops the policy, before `census_taken` takes the write lock; the owners looked
+  through as reported while there are at most 16, through a set built at the first lookup beyond. No
+  change to `grants.rs`: its existing query is the lent regions' accessor.
+- *`mt-interp`*: `install_tag_census` documents the eager installation (`retirement.rs`, A12.3's);
+  `basicAt:put:` on a weak object refuses a value (`objects.rs`'s `weak_store_refusal`, below);
+  `parse_definition` admits `#type : #weak` (`DefinedShape::Weak`, `traits.rs`) and refuses named
+  instance variables under it, the class's own or its superclass's instance size; the primitive
+  `weakStats` (`system.rs`) with its row in the table (`primitives/mod.rs`, WS-L's file, a commit of
+  its own).
+- *`manytalk`*: `Session::over_with` calls `install_tag_census` once the scheduler and the ledger
+  are the session's, before anything runs; the host maps `DefinedShape::Weak` to
+  `InstanceShape::Weak`; `tests/cli.rs` the version line and `verify` of a layout-9 image (below).
+- *`mt-syntax`* (`tonel.rs`) and *`mt-boot`* (`plan.rs`, `live.rs`; WS-B8's in M8, a commit of their
+  own): `unhandled_shape_message` answers for `#ephemeron` alone; `WEAK_INSTANCE_VARIABLES_REFUSED`
+  — "#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of
+  a weak object is weak; keep strong state in a class that holds a WeakArray in an instance
+  variable, as WeakIdentitySet does" —, which the reader gives for a `#weak` header with
+  `#instVars`, the planner for a `#weak` class whose layout names a slot (`refuse_named_weak_slots`,
+  the chain included) and `define_class` for a run-time one; `define_class` lowers `#weak` to
+  `Format::Weak`.
+- *The corpus*: `WeakArray`'s `#type : #weak` and the class comments of `WeakArray`,
+  `WeakIdentitySet` and the package; `ClassDefinitionReader class >> unhandledShapeMessageFor:`
+  (`#ephemeron` alone) and `weakInstanceVariablesMessage`, read at the reader's check (WS-B8's
+  files, with `ClassDefinitionReaderTest`); `PackageManager class >> definableTypesOf:` lists
+  `#weak` for an identity class and `shapeOfType:`'s comment (WS-E9's file); `RuntimeDiagnostics
+  class >> weakReferences` and its class comment's paragraph, `corpus/PRIMITIVES.md`'s `weakStats`
+  row and the `basicAtPut`, `instVarAtPut` and `classDefine` rows (WS-L's files, a commit of their
+  own).
+- *The rows* (F.1): `R-28.4-01` to `R-28.4-03` in `tools/spec_matrix.py`'s `SEEDED` (group
+  `reflection`, at §28.4's heading; WS-D8's file, a commit of its own), stage 1, their tests
+  `Conformance-Execution.WeakReferencesTest`'s six, passing under both executors.
+
+**The policy as built** — B.2's table, every row decided at each collection by the weak object's own
+H1 tag: tag 0, the runtime's tables (`World::non_resumable` and `boundary_non_resumable`),
+allocation-weak; tag 1 strong; region 0's tag 2 and every subdivision of a `Shared` region strong
+(C.2); a process's or an actor's region strong while a live grant names it or a structured
+operation's default allocation lease has it as destination (C.3 b), and while its domain — a
+process's own, the actor of a turn — is inside a transaction attempt at the stop (C.3 a), else
+application-weak; an escrowed, discarded or retired region's application-weak. The owners inside
+attempts are **the processes the collection traces that report themselves** — a process whose
+attempt id is set, parked in the scheduler's slots, running on a worker that lends it at the
+handshake, held by a host or a family: every root set is traced on the leader's thread, so a
+thread-local report, opened by `copy` before the roots and closed after them, collects them all;
+outside a collection's root tracing a report does nothing. A family's members are processes inside
+attempts of their own, and its parent waits in its join inside its transaction, so both are covered;
+a member's allocations under its default lease are lent storage besides. Computed afresh at every
+collection; no access path, barrier or cache changed. `WeakIdentitySet`'s two markers' `WeakArray`
+lives in region 0 and holds strongly (its zero slots); the markers themselves are held by sealed
+class variables, so no probe loses its end.
+
+**The refusal's decision by branch** (D47 in the runtime). `basicAt:put:` on an object of the weak
+format refuses every value but `nil` before any change — an immediate, `true`, `false`, a String, a
+Symbol, construction storage, every completed value, one embedding identity objects included —,
+decided by the referent's header branch (an immediate or a deferred reference is refused too; inside
+a speculative attempt the signal drops it and the inline send decides on the resolved value): it
+signals `InvalidArgument` itself with `WeakArray >> at:put:`'s text, "<class> refuses a value (an
+instance of <class>): a value has no lifetime to end (ADR-023 A.3, D47)", so a value whose class
+redefines `isValue` (the fixture `WeakDisguisedValue`) is refused through `at:put:` and through
+reflection alike. The test is one comparison of the format the primitive reads anyway; an ordinary
+store pays nothing for it. `instVarAt:put:` needs no test: a weak object has no named slot (A.6, now
+every reader's rule), so every index of one is out of range. `shallowCopy` copies slots that already
+hold no value, and `basicResize:` fills with `nil`; nothing else writes a weak slot.
+
+**The strong cases, tested.** `WeakArrayTest` and `WeakIdentitySetTest` gain twelve clearing legs
+— after `RuntimeDiagnostics collectGarbage` a referent only a returned helper made is gone from a
+private array, its copy and a set, every held one kept, every probe path of the set run after real
+clears on one chain and through a whole table, the store primitives' refusals by branch, `#weak`
+admitted for a class without named slots — and the strong holds: region 0 (`WeakElementFixture`'s
+class-side `RegionZero`, a boot-time array whose referent nothing else reaches, kept through the
+image's save and load and every collection), a shared region, a region a read-only borrow lends,
+a lease's fresh storage while the lease lives (observed by the child that holds it), and an owner
+inside `Transaction atomic:` across a forced collection — each private again, and cleared, once the
+lend, the lease or the transaction has ended. `WeakReferencesTest` holds the rows' six:
+`R-28.4-01` an aborted attempt's and a retried attempt's allocations never exposed (the retried
+task's attempts note the slots through checkpoints, which no rollback touches), `R-28.4-02` an
+attempt's and a borrower's two reads around a collection agreeing, `R-28.4-03` a slot cleared only
+when nothing else reaches its referent, of one array or two, staying `nil` until a store, and every
+store refusing a value. `Examples-ProgrammingModel` gains E.1's example, `ExampleForgettingRegistry`
+with `ExampleOpenDocuments` and `ExampleDocument`. Rust: `mt-heap`'s `tests/properties.rs` (the
+policy table under a policy function standing for the tables — tags 0, 2, a lent 6, a process's 7
+reported inside an attempt and private again at the next collection, private 5 and 8, each weak
+object holding an unreached identity object, a value embedding one and an inner weak object —; a
+heap without hooks clearing a discarded allocation from a strong and a weak slot; kind 4 through
+save and load, the save's policy keeping a lent object's referent and the load keeping it where
+B.2's table without the tables would clear it), `weak.rs`'s unit tests, `mt-authority`'s
+`the_weak_policy_follows_the_tables` and a test of `SessionWeakPolicy` over a real heap and a
+reporting holder, the readers' tests turned (`tonel.rs`, `plan.rs`,
+`ClassDefinitionReaderTest`), `image_round_trip.rs` (a `#weak` class lowered to the weak format,
+layout 10), `tests/cli.rs` (the version line; an image whose flags say layout 9 refused by `verify`
+— "layout version:   image 9, this build 10", "mismatch: runtime layout version" — and read by
+`inspect` with its note).
+
+**Wherever a collection falls.** Under the parallel executor and `MANYTALK_GC_STRESS` a collection
+may fall at any allocation, so every test holds what it asserts kept — from before the referent
+exists until after the assertion — and asserts a clear only after a forced collection: a lent
+region's referent stays in a holder of the test's own until the borrow is in place (a read-only
+lend admits no store, so it cannot be stored later), the twenty elements that make a set grow are
+held while they are added and let go of after the growth (`addTransientsNumbered:to:heldBy:`), and
+the clear counter is read before the referent exists. The slice's first stress runs found the three
+windows (and departure 10's).
+
+**Counts** (`manytalk test` on a fresh image of the slice's tree): 1779 tests under each executor,
+1692 passing and 87 skipped (main 4af8938: 1760, 1673 and 87; the 19 new tests pass); with
+`--level0` 1732 passing and 47 skipped under each executor (main 1713 and 47).
+
+**Verification before the merge** (the slice's tree on main 4af8938). The weak suites with the
+iterable contract's weak fixtures, 123 tests, over seeds 1..50 under each executor, and the weak
+suites under `--level0` over seeds 1..50 under each executor (107 tests): every test passing.
+`MANYTALK_GC_STRESS=1` under the reference executor over the weak suites, `Conformance-Execution`
+and the actor suites: 185 tests, 184 passing, one skipped (a fault-injection test).
+`MANYTALK_GC_STRESS=3` under the parallel executor over seeds 1..3, the same selection: 180
+passing, one skipped, and four tests stopped by the runner's 10 s limit — two of
+`Conformance-Execution.ObjectBranchesTest`, one each of `ActorMailboxTest` and `ActorTest`, none
+of them weak —, which pass with `--timeout 120` (29 to 110 s over the three seeds); main
+4af8938's build over the same selection stops the same four and a fifth (`ActorMailboxTest >>
+testAcceptanceBeforeCancellationKeepsTheAcceptedMessage`) at 10 s, so the limit, not the slice,
+stops them under stress.
+
+**Verification on the tree merged with main c4cf6df** (slices WS-E9.2, WS-D8.2 and WS-L1.3; the
+merge c97d591, 2026-10-30 19:44 to 20:48). `manytalk --version` prints `manytalk 0.1.0 (image
+format 1, bytecode 2, runtime layout 10)`, `inspect` reads `layout version:   10`, 579 classes
+and 6907 methods (main's 574 and 6847 and the slice's five classes), 254 primitives used by the
+image and 252 implemented; `verify` green; two builds of the image byte-identical, and identical to
+the suites' image. The SUnit suite 1791 tests, 1700 passing and 91 skipped under each executor
+(main's 1772, 1681 and 91 and the slice's 19); under `--level0` 1747 passing and 44 skipped under
+each executor (main's 1728 and 44); the fault-injection build's 1744 passing and 47 skipped under
+each executor (main's 1725 and 47). The weak suites with the iterable contract's weak fixtures under
+`--level0` over seeds 1..20, 123 of 123 under each executor; the transaction selection (`--filter
+Transaction`, `Conformance-ClosedChildren`, `Conformance-TransactionLocal`, examples 24 and 25,
+the family classes and the weak suites) over parallel seeds 1..100, 331 tests, 316 passing and 15
+skipped; `MANYTALK_GC_STRESS=1` under the reference executor and `=3` under the parallel one over
+seeds 1..3 (`--timeout 120`), the selection above, 184 passing and one skipped each. **The stage-7
+gate over 100 seeds** (`scripts/stage7-gate.sh --seeds 100 --dry-run --no-build`, 20:24 to 20:48,
+the lock free throughout) passed every step, the stage-6 gate inside it in 854 s: stage gate 5,
+stage gate 6 with all 289 rows passing — `R-28.4-01` to `R-28.4-03` among them —, its reference
+run 1791 tests, 1700 passing, its soak's 987 tests over parallel seeds 1..100, 896 passing and 91
+skipped (D8.2's 980 and the slice's seven), the fault-injection soak's 234; the suite under
+`--reference --level0` 1747 passing and 44 skipped, the flagged soak's 987 tests over parallel
+seeds 1..100, 943 passing and 44 skipped, the differential check and the workloads passing, and
+stage gate 7 with all 291 rows passing. Nothing was written: a dry run below 1000 seeds.
+
+**The numbers.** One hold, 2026-10-30 21:56:02 to 22:16:32 (20.5 minutes): main 4af8938's build
+against the slice's commit 5eb085c (before the merge), two trees at paths of equal length, the
+builds alternating run by run (base, mine, mine, base, …), every run bracketed by CPU readings. The
+first quiet reading came at 22:03:09 (4.0 %), once another slice's GC-stress run that had begun
+before the lock ended. Base's first `gc_costs` run read 8.3 % before (and its repeat 7.2 % after),
+the first `tx_costs` run 7.8 % after (its repeat clean, which the table uses); every other
+`gc_costs` run read under 5 %. Medians of five runs per build; the runtime's pause per collection
+in ms.
+
+| `gc_costs --only heap`: graph, workers | base (range) | mine (range) | mine/base |
+|---|---:|---:|---:|
+| 10 MB, 1 worker | 6.99 (6.94–7.08) | 7.07 (6.88–7.10) | 1.011 |
+| 10 MB, 4 workers | 6.98 (6.96–7.01) | 7.06 (6.98–7.20) | 1.011 |
+| 10 MB, 15 workers | 7.21 (7.20–7.23) | 7.23 (7.19–7.29) | 1.003 |
+| 100 MB, 1 worker | 38.96 (38.75–39.95) | 39.36 (39.05–39.61) | 1.010 |
+| 100 MB, 4 workers | 40.00 (39.73–40.31) | 39.36 (38.68–40.45) | 0.984 |
+| 100 MB, 15 workers | 40.43 (39.69–40.71) | 39.82 (39.57–40.46) | 0.985 |
+| 1 GB, 1 worker | 354.75 (353.88–356.20) | 354.93 (351.82–359.76) | 1.001 |
+| 1 GB, 4 workers | 363.23 (361.12–364.99) | 365.41 (362.31–366.33) | 1.006 |
+| 1 GB, 15 workers | 368.65 (365.37–370.86) | 369.24 (365.78–369.40) | 1.002 |
+
+| `gc_costs --only roots`: root kind | base: at the base, peak, after | mine | mine/base |
+|---|---:|---:|---:|
+| live children (10 000 futures) | 3.50, 5.34, 3.65 | 3.53, 5.43, 3.67 | 1.009, 1.017, 1.005 |
+| endpoints (10 000 receivers) | 3.40, 3.70, 3.40 | 3.45, 3.74, 3.43 | 1.015, 1.011, 1.009 |
+| leases and grants (10 000 forks) | 3.39, 5.86, 3.40 | 3.44, 5.97, 3.46 | 1.015, 1.019, 1.018 |
+| actors (4 000) | 3.40, 3.63, 3.41 | 3.43, 3.63, 3.42 | 1.009, 1.000, 1.003 |
+| regions | 3.39, 3.97, 3.40 | 3.42, 4.01, 3.44 | 1.009, 1.010, 1.012 |
+
+`tx_costs --only plain` (C.1's dispatch-bound loop, `at:put:` among its sends; ms per million
+iterations): base 3043 (3022–3052), mine 3039 (3025–3055); the marked first run 3049 against 3013.
+
+What they say. The heap section's doit makes no weak object, so its collections settle only the
+image's few (the runtime's two tables and region 0's `WeakArray`s): its rows stay within 1.6 % both
+ways, three medians outside base's five-run range — 10 MB and 1 GB on 4 workers above (+1.1 and
++0.6 %), 100 MB on 4 workers below (−1.6 %) —, no direction across the rows. **The roots section
+reads slower on mine in 14 of its 15 rows**, by 0.3 to 1.9 % (0.01 to 0.11 ms of 3.4 to 6.0 ms per
+collection), and eight of the medians lie above base's range: a small cost the slice adds to every
+collection of that in-process bench, which the hold did not take apart. Per collection the slice
+adds the reports' opening and closing, the settlement of the image's weak objects (the
+`WeakArray`s among them, pointer objects on base), one test of the attempt id per traced process
+and, once a retirement batch has installed the hooks, the policy's box; the bench's binary also
+places the collector anew. Stated, not removed. The store refusal costs the dispatch-bound loop
+nothing measurable. **The weak heap was not measured**: the doit (100 000 four-slot `WeakArray`s
+held live, twenty forced collections) failed to compile in all ten runs — two temporaries declared
+and never assigned, ADR-012's assign-once rule —; it is fixed, and its ten runs need about three
+minutes in a window of their own, which WS-P2.2's next hold took before they could run.
+
+**Departures**, each decided conservatively:
+
+1. **The owners inside attempts come from the traced processes**, not from an accessor in `mt-sched`
+   and the handshake's lent roots (C.3's sketch, G.3, the brief): the scheduler holds only the
+   processes no worker runs, and a running one is reachable only through the roots its worker lends,
+   which are `dyn Roots`; every process a collection must keep is traced on the leader's thread, so
+   the report rides on the tracing itself — no accessor, no new handshake word, no change to WS-L's
+   `mt-interp/src/lib.rs` — and the policy is asked inside the copy, once the roots are traced, not
+   "before the copy" as A12.3's interface note had it; the policy may take the tables' read lock
+   then. A process traced by no root holder would be a collector bug of its own (its stack's oops
+   would dangle), so the report cannot miss one.
+2. **The lent regions are A12.2's `region_has_grants`** — no new accessor in `grants.rs` — and a
+   whole region is strong while any grant or default allocation lease names any part of it (C.3 b's
+   "a region that a live borrow or grant lends"), including a structured operation's default
+   allocation leases, whose fresh storage is the destination's.
+3. **The leader's policy function is the tables'** (`AuthorityTables::weak_treatment`,
+   `SessionWeakPolicy` beside `TagReissue` in `mt-authority`), not a function in WS-L's `lib.rs`:
+   everything it reads is the tables' or the reports', and `mt-interp` only installs the hooks.
+4. **The eager installation is the session's** (`manytalk`'s `Session::over_with`, after
+   `set_scheduler`): `TagReissue` captures the scheduler for the census's flush, so installing in
+   `Interpreter::with_services` would flush a scheduler the session replaces; an embedder that wires
+   no session keeps A12.3's lazy call at its first retirement batch and B.2's table without the
+   tables until then (no shared region, lend or attempt is known to the heap alone).
+5. **`Collected` and `GcStats` gain counters** (`weak_strong`, `weak_values`; `weak_held_strongly`,
+   `weak_values_kept`), beside A12.3's note that `Collected` would stay unchanged.
+6. **A.6's rule for `#weak` binds every reader now**: no named instance variable, the class's own or
+   inherited — the Tonel reader sees a header's own, the planner, `define_class` and
+   `parse_definition` the chain —, since the shape is admitted with this slice and every slot of a
+   weak object is weak.
+7. **Under `--level0` a resolved attempt outlives its issuing frame** until its owner's next
+   candidate send after the frame returned (ADR-022 D.5's lazy sweep, `Interpreter::level0_sweep`),
+   and with it its result and its snapshot of the frame's temporaries (C.7), roots like any other:
+   a referent that only they reach survives a forced collection — the contract allows it (A.4 item
+   2 promises no moment) —, so the clearing legs make the objects whose clear they assert in
+   helpers run with candidacy off (`RuntimeDiagnostics withoutLevelZeroDo:`, through `WeakArrayTest
+   class >> withoutSpeculation:` and its twin in `WeakReferencesTest`), never keep one in a test's
+   temporary, and the example's test runs the example with candidacy off as a whole
+   (`forgetTheDocumentsNothingHolds`): it holds the draft in a temporary until it lets go of it,
+   and once the predictor has seen its sends — from a session's second run of it on, the seeds' and
+   the soak's case — a candidate send's snapshot kept the draft past the collection. A note for
+   WS-L: a sweep at a collection, or at `collectGarbage`, would end it; no Level 0 file changed.
+8. **`RuntimeDiagnostics weakReferences`' last three fields answer 0** until W2.2 and W2.3 count
+   them; the record has its four fields from this slice on, so `diag`-readers need no change later.
+9. **`inspect` is unchanged**: its counts name no format (the `layout version:` line reads 10).
+10. **W1.1's `testSimulatedClearsOnOneProbeChain` holds the twenty elements that make its set
+   grow**: a real clear, which a collection under `MANYTALK_GC_STRESS` or the parallel executor
+   may make between two additions, took them and the rehash never came (the slice's stress runs);
+   no assertion of it changed, and one more checks that the twenty are elements after the rehash.
+
+**What W2.2 and W2.3 must know.**
+
+- *W2.2*: ephemerons join `settle_weak` (`mt_heap::gc`): record them as weak objects are recorded,
+  ask `treatment(tag)` for them too, scan a strong one at once and defer an application- or
+  allocation-weak one by its key (D.1's index, consulted in `fwd`), and clear the ones still indexed
+  before `process_weak`; `LoadPolicy` already answers `Strong` for every tag but 0, which D.6 asks
+  of ephemerons at load. `weak_store_refusal` (`mt-interp/src/primitives/objects.rs`) is the place
+  for the key's refusal of a value, but an `Ephemeron` has named slots, so `instVarAt:put:` needs it
+  there too (index 1, admitting `nil`), where W2.1 needed none. `DefinedShape` gains `Ephemeron`,
+  `parse_definition` still refuses it (`EPHEMERON_SHAPE_REFUSED`), `unhandled_shape_message` answers
+  for it alone, `ClassDefinitionReader class >> unhandledShapeMessageFor:` likewise, and
+  `PackageManager class >> definableTypesOf:` lists `#weak` already. `weakStats`' second field is
+  `small(0)` in `system.rs`'s `weak_stats`. Layout 10 is shared while no binary of it is released.
+  The Level 0 note (departure 7) applies to every clearing leg.
+- *W2.3*: the symbol table's treatment fits the same pass — a well-known object handled after
+  `settle_weak` and before `process_weak` —, and the actors' ephemeron roots arrive through W2.2's
+  interface; `weakStats`' last two fields; `GcStats` is where their counts go. The policy's
+  reports (`note_inside_attempt`) are per process; an actor's turn reports its actor, so a turn
+  inside an attempt keeps its actor's weak objects.

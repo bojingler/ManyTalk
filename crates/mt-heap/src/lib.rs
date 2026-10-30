@@ -78,6 +78,15 @@
 //!   authority tables reissue the retired tags it proves absent (`mt_authority::TagReissue`).
 //!   H1's tag is copied verbatim and nothing else writes a retired tag, so the proof holds until
 //!   the tag is issued again.
+//! - **A weak object's referents are treated as its own tag decides** (ADR-023 B.2, C, D.6; slice
+//!   WS-W2.1, runtime layout version 10; [`weak`]): at each collection a weak object of tag 0 (the
+//!   runtime's tables) loses every referent nothing else reaches, one of tag 1, region 0, a
+//!   shared region, a lent region or a lease's storage, or of an owner inside a transaction
+//!   attempt keeps all of them for that collection, and every other — a private region's, an
+//!   escrowed, retired or discarded one's — loses its identity referents nothing else reaches and
+//!   keeps its values; the runtime's hooks answer the policy ([`CollectionHooks::weak_policy`]),
+//!   and a loaded image holds every weak object strongly but the runtime's. A reference into a
+//!   discarded chunk is cleared, weak or strong (§28.4).
 //!
 //! # Physical accessors
 //!
@@ -98,6 +107,7 @@ mod handshake;
 mod ids;
 mod image;
 mod space;
+pub mod weak;
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -116,6 +126,10 @@ pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
     NESTED_CHUNK_WORDS, SPACE_STRIDE,
+};
+pub use weak::{
+    AttemptOwner, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment, note_inside_attempt,
+    reserved_treatment,
 };
 
 use mt_core::{
@@ -1351,8 +1365,9 @@ impl Heap {
     /// Stop-the-world semispace collection, led by this worker: every oop reachable from
     /// `roots`, from the heap's own roots (`nil`, the image root, the class table) and from the
     /// roots the other workers lent at their safepoints is copied to the other semispace; the
-    /// `IdTable` is rebuilt for the survivors with HAS_ID; weak slots and references into
-    /// discarded chunks are cleared to `nil`; every worker's TLAB is gone afterwards.
+    /// `IdTable` is rebuilt for the survivors with HAS_ID; references into discarded chunks are
+    /// cleared to `nil`, and a weak object's slots as the weak policy treats its tag (ADR-023
+    /// B.2; [`weak`]); every worker's TLAB is gone afterwards.
     pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
         while !self.lead(roots, RoundKind::Collect, Cause::Requested, |_, _| ()) {}
     }

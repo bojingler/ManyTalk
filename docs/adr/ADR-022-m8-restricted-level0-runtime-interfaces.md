@@ -1556,6 +1556,20 @@ bit is taken (the attempt's allocations are told by chunk range, and H0 bits 6�
 and `AttemptKind`, `Level0Table` and `ProcessKind` are runtime-internal. So `manytalk 0.2.0 (image
 format 1, bytecode 2, runtime layout 9)`. A12.3's census reads H1's tag and needs no header mark.
 
+*Amended on 2026-10-30 (ADR-023 D.2, the owner's decision D47 on its question 3; slice WS-W2.1):*
+the release's line is `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)`. Restricted
+Level 0 still changes no layout; the collector's weak policy does — it changes what the weak format,
+kind 4, means in an image (ADR-005's notes "runtime layout version 10") —, so M8 makes one layout
+change, with slice WS-W2.1; ephemerons' kind 5 shares it if WS-W2.2 merges before the release.
+Images of layout 9 are rebuilt with `manytalk build`, and a server's binary is swapped only with a
+fresh image (ADR-023 G.8). C.4 needs no new guard for weak objects: one is never tag 1, so the
+`Speculative` mode's guard drops an attempt that touches a weak object it did not allocate (ADR-023
+C.4). One interplay the weak suites met: a resolved attempt's result stays in its owner's table
+until the owner's next candidate send after the issuing frame returned (D.5, freed lazily by
+`Interpreter::level0_sweep`), a root like any other, so under `--level0` a referent only such a
+result reaches survives a forced collection — which ADR-023 A.4 allows — and the suites' clearing
+legs make what they drop with candidacy off (ADR-023's notes of slice W2.1, departure 7).
+
 **M.3 The 0.1.x cuts** ship with M8's release (E9.2); no 0.1.1 before M8's close by default — the
 owner's question.
 

@@ -2,7 +2,9 @@
 //! "System"; `corpus/Web-Server/PRIMITIVES.md`); since slice WS-A11.1 the class-definition
 //! primitives of ADR-021 C.3 (`classDefine`, `classSeal`, `classBind`, `classUpdate`,
 //! `globalBinding`, `globalRemove`) and the inspectors' and baseline's rows (`objectId`,
-//! `ownerOf`, `collectionStats`, `tagBudget`; D.3, E.1, E.4 h).
+//! `ownerOf`, `collectionStats`, `tagBudget`; D.3, E.1, E.4 h); since slice WS-W2.1 the weak
+//! references' counts (`weakStats`, ADR-023 D.5) and `#type : #weak` in the run-time definition
+//! (A.6).
 
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
@@ -1373,14 +1375,18 @@ fn superclass_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<Oop, Str
     Err("superclass: not a class or the name of one".into())
 }
 
-/// The refusal of `#type : #weak` until slice WS-W2.1 gives the collector its weak policy
+/// The refusal of `#type : #ephemeron` until slice WS-W2.2 gives the heap its ephemeron format
 /// (ADR-023 A.6; slice WS-W1.1): the text of `mt_syntax::tonel::unhandled_shape_message`, which
 /// this crate does not depend on; it names the key itself, so it takes no `type: ` prefix.
-const WEAK_SHAPE_REFUSED: &str = "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary";
-
-/// The refusal of `#type : #ephemeron` until slice WS-W2.2 gives the heap its ephemeron format
-/// (ADR-023 A.6), as [`WEAK_SHAPE_REFUSED`] is `#weak`'s.
+/// `#type : #weak`, refused the same way until slice WS-W2.1, is admitted since it gave the
+/// collector its weak policy (`DefinedShape::Weak`).
 const EPHEMERON_SHAPE_REFUSED: &str = "#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary";
+
+/// ADR-023 A.6's refusal of named instance variables under `#type : #weak`, its own or inherited
+/// (slice WS-W2.1): every slot of a weak object is weak, so a named one would be weak without
+/// saying so. The text of `mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED`, which the boot
+/// planner, the Tonel reader, `ClassDefinitionReader` and the host's `define_class` give too.
+const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
 
 /// The classes that take no subclass in M8, by their names, with their refusals (ADR-023 A.6;
 /// slice WS-W1.1): the twin of `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` and the texts of its
@@ -1401,9 +1407,11 @@ const UNSUBCLASSABLE_CLASSES: [(&str, &str); 2] = [
 /// Tonel header): the problems the primitive decides before the host lowers anything — the
 /// kinds of every entry, `Object` as the superclass (§1, F.7), a privileged-domain superclass
 /// (§1.8), since slice WS-W1.1 a superclass that takes no subclass in M8 (`WeakArray`,
-/// `Ephemeron`) and the shapes `#weak` and `#ephemeron` with ADR-023 A.6's texts, a bound name,
-/// an unknown key, a value given to a constant or `var` binding. The declarations' grammar and
-/// their rules are the host's (`mt_boot::runtime_declaration`).
+/// `Ephemeron`) and the shape `#ephemeron` with ADR-023 A.6's text — since slice WS-W2.1 `#weak`
+/// is admitted (`DefinedShape::Weak`), an identity class's without named instance variables, its
+/// own or inherited —, a bound name, an unknown key, a value given to a constant or `var`
+/// binding. The declarations' grammar and their rules are the host's
+/// (`mt_boot::runtime_declaration`).
 fn parse_definition(
     interp: &Interpreter,
     heap: &Heap,
@@ -1456,14 +1464,15 @@ fn parse_definition(
                     Some("variable") => DefinedShape::Variable,
                     Some("variableByte" | "bytes") => DefinedShape::Bytes,
                     Some("variableWord" | "words") => DefinedShape::Words,
-                    // ADR-023 A.6 (slice WS-W1.1): the Tonel reader's texts, which name the key,
-                    // until the slices that admit the shapes (WS-W2.1 `#weak`, WS-W2.2
-                    // `#ephemeron`).
-                    Some("weak") => return Err(WEAK_SHAPE_REFUSED.into()),
+                    // ADR-023 A.6, B.2 (slice WS-W2.1): admitted with the collector's weak policy;
+                    // the host refuses named instance variables under it (`define_class`).
+                    Some("weak") => DefinedShape::Weak,
+                    // ADR-023 A.6 (slice WS-W1.1): the Tonel reader's text, which names the key,
+                    // until slice WS-W2.2 admits the shape.
                     Some("ephemeron") => return Err(EPHEMERON_SHAPE_REFUSED.into()),
                     _ => {
                         return Err(
-                            "type: one of #pointers, #variable, #variableByte or #variableWord"
+                            "type: one of #pointers, #variable, #variableByte, #variableWord or #weak"
                                 .into(),
                         );
                     }
@@ -1592,6 +1601,17 @@ fn parse_definition(
             }
             spec.instance_variables = fields;
             spec.equality_key = key_given.flatten();
+        }
+    }
+    // ADR-023 A.6 (slice WS-W2.1): a weak class has no named slot, its own or inherited — the
+    // superclass's named slots are the instance size its FORMAT slot records.
+    if spec.shape == DefinedShape::Weak && spec.kind == DefinedKind::Identity {
+        let inherited = rt_int(heap, spec.superclass, class_object::FORMAT)
+            .ok()
+            .and_then(class_object::decode)
+            .map_or(0, |(_, size)| size);
+        if !spec.instance_variables.is_empty() || inherited > 0 {
+            return Err(WEAK_INSTANCE_VARIABLES_REFUSED.into());
         }
     }
     Ok(spec)
@@ -2813,6 +2833,31 @@ pub fn tag_budget(
         small(i64::from(budget.credits)),
         small(i64::from(budget.available())),
         small(i64::try_from(budget.reissued).unwrap_or(i64::MAX)),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> weakReferences` (ADR-023 D.5; §31; slice WS-W2.1): the session's
+/// weak-reference counts as a read-only record `{ cleared. ephemeronsCleared. symbolsDropped.
+/// actorsCollected }` — the weak slots the collections cleared because nothing else reached their
+/// referent (`mt_heap::GcStats::weak_refs_cleared`, the runtime's own tables included); the
+/// ephemerons cleared, the Symbols dropped from the symbol table and the idle actors a collection
+/// reclaimed, 0 until slices WS-W2.2 and WS-W2.3 count them. Counts only, never a referent:
+/// diagnostics (§21.6), outside the refinement guarantee and outside replay (§32.6); runs inside
+/// a transaction unrolled back, and is a guard under restricted Level 0.
+pub fn weak_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let stats = heap.stats();
+    let values = [
+        small(i64::try_from(stats.weak_refs_cleared).unwrap_or(i64::MAX)),
+        small(0),
+        small(0),
+        small(0),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

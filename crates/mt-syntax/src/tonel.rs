@@ -45,8 +45,9 @@
 //!   `#kind` (`#identity` — the default —, `#value` or `#abstract`), `#type` (an instance
 //!   shape: `#normal`, `#variable`, `#bytes` (also written `#variableByte`), `#words` (also
 //!   `#variableWord`), `#weak`, `#immediate`, `#ephemeron` or `#compiledMethod`; default
-//!   `#normal`; `#weak` and `#ephemeron` are read and refused for every class until the
-//!   collector handles them, [`unhandled_shape_message`]), `#instVars`, `#classVars`,
+//!   `#normal`; `#ephemeron` is read and refused for every class until the collector handles
+//!   it, [`unhandled_shape_message`], and `#weak` read since slice WS-W2.1 for an identity class
+//!   without `#instVars`, [`WEAK_INSTANCE_VARIABLES_REFUSED`]), `#instVars`, `#classVars`,
 //!   `#classInstVars`
 //!   (identity classes; an entry of the two class-side lists is a class-side declaration, see
 //!   below, read into [`ClassDef::class_side`] with its file position), `#fields`,
@@ -873,22 +874,29 @@ pub fn unsubclassable_message(superclass: &str) -> Option<String> {
 }
 
 /// ADR-023 A.6's refusal of an instance shape the collector does not handle yet, or `None` for
-/// a shape it does: `#weak` until slice WS-W2.1 gives the collector its weak policy, and
-/// `#ephemeron` until WS-W2.2 gives the heap its ephemeron format, so that no class gets either
-/// shape before then (the heap's `Format::Weak` clears by allocation alone, values and shared
-/// storage included). The reader refuses them for an identity class with this text and for a
-/// value class as before; the boot planner refuses a planned class of either shape with it.
+/// a shape it does: `#ephemeron` until slice WS-W2.2 gives the heap its ephemeron format, so that
+/// no class gets the shape before then. `#weak`, refused the same way until slice WS-W2.1, is
+/// handled since that slice gave the collector its weak policy (runtime layout version 10): an
+/// identity class's, without named instance variables ([`WEAK_INSTANCE_VARIABLES_REFUSED`]). The
+/// reader refuses `#ephemeron` for an identity class with this text and both shapes for a value
+/// class as before; the boot planner refuses a planned class of the shape with it.
 pub fn unhandled_shape_message(shape: InstanceShape) -> Option<&'static str> {
     match shape {
-        InstanceShape::Weak => Some(
-            "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary",
-        ),
         InstanceShape::Ephemeron => Some(
             "#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary",
         ),
         _ => None,
     }
 }
+
+/// ADR-023 A.6's refusal of named instance variables under `#type : #weak`, the class's own or
+/// inherited (slice WS-W2.1): every slot of a weak object is weak — the collector's weak pass
+/// visits the whole body —, so a named one would be weak without saying so; the shells
+/// (`WeakIdentitySet`) keep their strong state in ordinary instance variables beside a
+/// `WeakArray`. The reader refuses a `#weak` header that declares `#instVars`, the boot planner a
+/// planned class whose layout has any, and `ClassDefinitionReader` and the run-time definition
+/// (`classDefine`) give the same text.
+pub const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
 
 /// A declarative exception escape schema (§19.11.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1985,10 +1993,14 @@ fn class_header(
                     ));
                 }
             }
-            // ADR-023 A.6 (slice WS-W1.1): no class gets a weak or an ephemeron shape before the
-            // collector handles it; a value class meets the older refusal below.
+            // ADR-023 A.6 (slice WS-W1.1): no class gets an ephemeron shape before the collector
+            // handles it; a value class meets the older refusal below.
             if let Some(message) = unhandled_shape_message(shape) {
                 return header.error(message);
+            }
+            // ADR-023 A.6 (slice WS-W2.1): a weak class has no named slot.
+            if shape == InstanceShape::Weak && !inst_vars.is_empty() {
+                return header.error(WEAK_INSTANCE_VARIABLES_REFUSED);
             }
             check_distinct(&header, "instVars", &inst_vars)?;
         }
@@ -2539,13 +2551,14 @@ Registry >> count [ ^ count ]
         assert_eq!(class.kind, ClassKind::Identity);
         assert_eq!(class.shape, InstanceShape::Variable);
         assert_eq!(class.source, text);
-        // `#weak` and `#ephemeron` are refused until slices WS-W2.1 and WS-W2.2 (ADR-023 A.6):
-        // `the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused`.
+        // `#weak` is read since slice WS-W2.1 (ADR-023 A.6) and `#ephemeron` refused until
+        // WS-W2.2: `the_weak_shape_is_read_and_the_ephemeron_shape_and_the_subclasses_refused`.
         for (word, shape) in [
             ("bytes", InstanceShape::Bytes),
             ("variableByte", InstanceShape::Bytes),
             ("words", InstanceShape::Words),
             ("variableWord", InstanceShape::Words),
+            ("weak", InstanceShape::Weak),
             ("immediate", InstanceShape::Immediate),
             ("compiledMethod", InstanceShape::CompiledMethod),
         ] {
@@ -2575,12 +2588,35 @@ Registry >> count [ ^ count ]
     }
 
     #[test]
-    fn the_weak_shapes_and_subclasses_of_the_weak_classes_are_refused() {
-        // ADR-023 A.6 (slice WS-W1.1): `#weak` until WS-W2.1 and `#ephemeron` until WS-W2.2,
-        // for an identity class with A.6's text and for a value class with the older one; a
-        // subclass of `WeakArray` or of `Ephemeron`, whatever its shape and kind, with the text
-        // every reader gives. The error is the header's, as every header error is.
-        for (word, slice) in [("weak", "WS-W2.1"), ("ephemeron", "WS-W2.2")] {
+    fn the_weak_shape_is_read_and_the_ephemeron_shape_and_the_subclasses_refused() {
+        // ADR-023 A.6: `#weak` is read since slice WS-W2.1 gave the collector its weak policy —
+        // for an identity class without named instance variables, refused with them and for a
+        // value class —, `#ephemeron` refused until WS-W2.2 for an identity class with A.6's text
+        // and for a value class with the older one; a subclass of `WeakArray` or of `Ephemeron`,
+        // whatever its shape and kind, refused with the text every reader gives. The error is the
+        // header's, as every header error is.
+        let weak = class("Class { #name : #A, #superclass : #ArrayedCollection, #type : #weak }");
+        assert_eq!(
+            (weak.kind, weak.shape),
+            (ClassKind::Identity, InstanceShape::Weak)
+        );
+        assert_eq!(unhandled_shape_message(InstanceShape::Weak), None);
+        let named = class_error(
+            "Class { #name : #A, #superclass : #IdentityObject, #type : #weak, #instVars : [ 'strong' ] }",
+        );
+        assert_eq!(named.message, WEAK_INSTANCE_VARIABLES_REFUSED, "{named}");
+        assert_eq!((named.line, named.column), (1, 7), "{named}");
+        let value = class_error(
+            "Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #weak }",
+        );
+        assert!(
+            value
+                .message
+                .contains("a value class cannot have the #type weak"),
+            "{value}"
+        );
+        {
+            let (word, slice) = ("ephemeron", "WS-W2.2");
             let error = class_error(&format!(
                 "Class {{ #name : #A, #superclass : #IdentityObject, #type : #{word} }}"
             ));
@@ -2603,9 +2639,9 @@ Registry >> count [ ^ count ]
             );
         }
         assert_eq!(
-            unhandled_shape_message(InstanceShape::Weak),
+            unhandled_shape_message(InstanceShape::Ephemeron),
             Some(
-                "#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary"
+                "#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary"
             )
         );
         for shape in [
@@ -2613,6 +2649,7 @@ Registry >> count [ ^ count ]
             InstanceShape::Variable,
             InstanceShape::Bytes,
             InstanceShape::Words,
+            InstanceShape::Weak,
             InstanceShape::Immediate,
             InstanceShape::CompiledMethod,
         ] {

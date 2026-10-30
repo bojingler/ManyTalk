@@ -137,6 +137,18 @@ from 0.1.0 on.
   weakly ([corpus/README.md](corpus/README.md)); `docs/compatibility-plan.md` gains rows 37 to 41
   (weak collections, finalization, dependents, weak subscriptions, the symbol table), the glossary
   *weak reference* and *ephemeron*, and ADR-010 the weak tier of the Iterable contract.
+- With the collector's weak policy (slice WS-W2.1, ADR-023 B.2): `RuntimeDiagnostics
+  weakReferences`, the session's counts `{ cleared. ephemeronsCleared. symbolsDropped.
+  actorsCollected }` — the weak slots the collections cleared, the others 0 until slices WS-W2.2 and
+  WS-W2.3 —, a diagnostic (§31) over the new primitive `weakStats`; `#type : #weak` in a class
+  definition — the Tonel reader, the boot planner, `ClassDefinitionReader` and `Behavior
+  primDefine:`, which `PackageManager` lists among an identity class's types — for a class without
+  named instance variables, its own or inherited (every slot of a weak object is weak); the rows
+  `R-28.4-01` to `R-28.4-03` of §28.4 in the conformance matrix, passing
+  (`Conformance-Execution.WeakReferencesTest`: no aborted or retried attempt's allocation exposed
+  through a weak slot, an attempt's and a borrower's reads explained by one state, a slot cleared
+  only when nothing else reaches its referent); and a programming-model idiom,
+  `ExampleForgettingRegistry`: a registry of open documents that forgets the ones nothing holds.
 - Implementors and senders in the browser (slice WS-E9.1, ADR-022 J row 7): a method's menu —
   **Method ▾** in the selectors' tool bar, or a selector's context menu — offers **Implementors**
   and **Senders** of its selector, which open a list above the source pane that browses each of its
@@ -257,6 +269,26 @@ from 0.1.0 on.
   step 8 expects the release's version, 0.2.0 whether or not the flag is kept (the owner's
   decision D47), of `Cargo.toml`, `manytalk --version` and the CHANGELOG — failing until round 3
   sets it, as the gate intends.
+- Weak references are weak (ADR-023's second step, W2; slice WS-W2.1, its first part): a
+  `WeakArray` — now of `#type : #weak` — and the `WeakIdentitySet` over it lose an entry nothing
+  else reaches at a collection, its slot reading `nil` from then on. The collector decides each weak
+  object's treatment at every collection by the region it lives in: in a process's or an actor's
+  own storage an entry nothing else reaches is cleared; in region 0 (class-side state, globals) and
+  in shared regions, in storage a borrow or a grant lends (a lease's fresh storage included) and
+  while the owner is inside `Transaction atomic:`, every entry is held for that collection, so that
+  no transaction, borrower or reader of shared storage sees an entry vanish under it; the runtime's
+  own tables lose every unreached entry as before. Code written against the contract of the first
+  step needs no change: when, and whether, a collection clears an entry was never promised.
+  `Ephemeron` and `WeakIdentityKeyDictionary` keep their entries strongly until the heap gets
+  ephemerons (slice WS-W2.2). Reflection cannot place a value in a weak slot either: `basicAt:put:`
+  on a weak object refuses every value but `nil` with `InvalidArgument`, decided by the object's
+  header, not by `isValue` (the owner's decision D47). **Runtime layout version 10**
+  (`manytalk version` prints `runtime layout 10`): images of layout 9 are refused by `manytalk
+  verify` and rebuilt with `manytalk build`, and since `run`, `test` and `serve` load an image
+  without comparing the layout, a server's binary is swapped only with a fresh image. Image format 1
+  and bytecode 2 are unchanged. Against 0.1.x's collector: a collection's pause over live heaps of
+  10 MB to 1 GB stays within 1.6 % either way, the in-process root-set bench reads 0.3 to 1.9 %
+  (at most 0.11 ms) slower, and the dispatch-bound loop, `at:put:` among its sends, is unchanged.
 
 ### Fixed
 

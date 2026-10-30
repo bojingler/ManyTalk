@@ -95,6 +95,13 @@
 //! and by the workers' batches, which take runs of free tags. The budget bounds the tags held at
 //! once ([`TagBudget::held`]) and counts the tags returned ([`TagBudget::reissued`]).
 //!
+//! Slice WS-W2.1 (ADR-023 B.2, C.2, C.3; runtime layout version 10; §28.4, §16.3) gives the same
+//! hooks the collector's weak policy: [`TagReissue`] answers each collection's
+//! [`SessionWeakPolicy`], whose [`AuthorityTables::weak_treatment`] of a weak object's tag holds
+//! region 0, the shared regions, every region a live grant or default allocation lease names and
+//! the regions of the owners inside transaction attempts strongly for that collection, and every
+//! other region application-weak, computed at each collection with no access path changed.
+//!
 //! Slice M5.0 (ADR-019 A.5; §3.3–3.4, §3.4.1, §4.11.3, §4.14.2, §4.14.5, §16) lands the shared
 //! vocabulary of M5's transactions so that its streams start apart: [`mode`] — the trait
 //! [`AccessMode`] and [`Plain`], ordinary execution's mode, keeping today's behaviour — with the
@@ -283,7 +290,7 @@ pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
 pub use orecs::{StripeCountError, StripeTable};
 pub use quiesce::{Quiescer, SingleWorker};
-pub use shared_tables::{SharedTables, TagCredit, TagReissue};
+pub use shared_tables::{SessionWeakPolicy, SharedTables, TagCredit, TagReissue};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,

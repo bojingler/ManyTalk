@@ -51,5 +51,9 @@ data lives in an explicit OwnedRegion. The remaining examples arrive with the mi
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
 (slice A13, with the fixture ExampleSavings) documents a corpus idiom: why [ self compute ] future
 is refused, the compile-time warning and run-time message that say so, and the forms to write
-instead — bind the values first, ask an actor, lend the receiver to structured work."
+instead — bind the values first, ask an actor, lend the receiver to structured work. And
+ExampleForgettingRegistry (slice WS-W2.1, ADR-023 E.1, with the fixtures ExampleOpenDocuments and
+ExampleDocument) documents another: a registry of identity objects that forgets them, a
+WeakIdentitySet of the documents a process has open, which a collection clears of the ones nothing
+else holds, its test forcing the collection."
 Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions' ] }
