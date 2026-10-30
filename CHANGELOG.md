@@ -179,6 +179,45 @@ from 0.1.0 on.
   wait delivers a cancellation requested while its process was queued instead of parking (the
   reference soak found an owner waiting for ever on an attempt held until its own cancellation's
   outcome). With the flag off nothing changes.
+- Slice WS-E9.2 (ADR-022 J row 9; the owner's decision D43): the web tools' cuts to 0.1.x and
+  the Workers column. The Processes view's table counts, for each process, the workers active for
+  it — the one running it, those running its speculative attempts and those running the members
+  of its structured operations, so that a workspace evaluation running a `parallelCollect:` over
+  fifteen workers shows 15 —, a line above it gives the busy workers of the total
+  (`diag.workers`, counts only), and under the parallel executor a process another worker runs
+  is listed with its name and steps (`RuntimeDiagnostics processes`' records gain `workers` and
+  `workerParts`; `RuntimeDiagnostics workers`; each worker publishes the process it runs, a
+  relaxed word read by the diagnostics only). "This session's actors" (`lifecycle.actors`) shows
+  the session's evaluator, the server's listener and the actors its evaluations answered, each one
+  row with its current turn's pid, and **Close…** (`lifecycle.closeActor`) where the session may
+  close the actor (§15.7). The Inspector pages an object's indexed elements
+  (`inspect.elements`, 64 a page). Under `manytalk serve --level0` *Provisional attempts* lists
+  restricted Level 0's speculative attempts beside the transactions — the owner's pid, the state,
+  the method's class and selector — with the badge *Level 0* and a line of the session's counts
+  (`diag.levelZero`; ADR-022 N.3): counts and names, never a value. `tools/browser_check.py`
+  gains `--cancel` (another session's task cancelled from the Processes view), `--workers` (the
+  column under `serve --parallel`) and `--attempts`' Level 0 steps (an attempt held at its
+  completion, listed from a second tab, under `serve --level0`)
+  ([docs/web-tools.md](docs/web-tools.md),
+  [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)).
+- Slice WS-D8.2, the stage-7 gate (ADR-022 F.2–F.4, K.3, K.4): `scripts/stage7-gate.sh`, every row
+  of stages 1 to 6 with the flag off, the suite and the stage-6 soak's selection with `--level0`
+  under both executors, the two stage-7 rows, `Conformance-LevelZero` on one worker and under GC
+  stress, the exit tests of restricted Level 0 and the model check of its slot protocol at its
+  full bound; `tools/level0_diff.py`, the differential check across sessions — every test's outcome
+  and failure message under the flag against the reference executor's without it, the oracle; the
+  pass traces of the scripted tests whose scripts fix every arrival
+  (`conformance/level0-trace-tests.toml`), flag on against off; the workloads' digests under
+  `manytalk run`; a disagreement fails the gate —; and F.3's seeded pure workloads in
+  `Conformance-LevelZero` (`Level0Workload`, `Level0WorkloadRun`, `Level0Kernels`): numeric kernels
+  in two- to eight-way independent sends, sequence pipelines, string building, hashed structures,
+  signals handled in the issuing frame, guarded sends before a long prefix, the thrash workload and
+  the corpus's own pure methods, whose digests under the flag equal the oracle's. `manytalk test
+  --coverage` writes the pass trace of a passing scripted test in a single-seed run. The gate's
+  first rehearsal found two races in tests, both fixed: `Level0Case`'s helper let the
+  `SystemChangeNotifier` turns it had started speculate inside a test's region, and
+  `TaskSchedulingTest`'s read the processes' snapshot twice where a process another worker runs is
+  listed without its name.
 
 ### Changed
 
@@ -224,6 +263,12 @@ from 0.1.0 on.
   tagBudget` answers a fifth field, `reissued`, the tags the session's collections returned, and
   its `issued` counts a reissued tag at each issue. The image format and the runtime layout are
   unchanged.
+- The release gate admits M8's release (ADR-022 K.4, M; slice WS-D8.2): its step 1b runs the
+  stage-7 gate on step 1's results, step 3 runs the statement's tests with and without `--level0`
+  under both executors, step 4 runs the durable sessions' four browser legs of slice WS-E9.0, and
+  step 8 expects the release's version, 0.2.0 whether or not the flag is kept (the owner's
+  decision D47), of `Cargo.toml`, `manytalk --version` and the CHANGELOG — failing until round 3
+  sets it, as the gate intends.
 - Weak references are weak (ADR-023's second step, W2; slice WS-W2.1, its first part): a
   `WeakArray` — now of `#type : #weak` — and the `WeakIdentitySet` over it lose an entry nothing
   else reaches at a collection, its slot reading `nil` from then on. The collector decides each weak

@@ -109,6 +109,20 @@ whole-execution refinement guarantee and must not make decisions meant to have r
 semantics from them; turning candidacy off changes no reference semantics, since both runs are
 reference executions.
 
+M8, the workers (ADR-021 D.7, ADR-022 J row 9 and L.5 as amended by the owner's decision D43;
+slice WS-E9.2): each worker publishes the process it runs, a relaxed word read by these
+diagnostics only, never by a scheduling decision. workers counts them — { executor. total. busy.
+attempts. spinning. sleeping. pools }, a pool's record { pool. workers. busy. attempts.
+spinning. sleeping } —, physical workers by number only, never which runs what (§31 allows them;
+ADR-006 hook 10). Each record of processes goes on { ... workers. workerParts }: the workers
+active for the process — the one running it, those running its speculative attempts' shells
+(under its pid) and those running the members of its structured operations, a member of a
+member's operation included — and the read-only { running. attempts. members } they sum, so that
+an evaluation running a parallelCollect: over fifteen workers counts fifteen; and under the
+parallel executor a process another worker runs, which its worker holds, is listed with its name
+and steps (the snapshot is read inside a world stop whenever another worker runs anything, each
+worker publishing its process's object and steps as it parks), where before it showed neither.
+
 Weak references (ADR-023 D.5; slice WS-W2.1): weakReferences answers the session's record
 { cleared. ephemeronsCleared. symbolsDropped. actorsCollected } — the weak slots the collections
 cleared, the runtime's tables included, then the counts slices WS-W2.2 and WS-W2.3 add (0 until
@@ -128,8 +142,25 @@ RuntimeDiagnostics class >> new [
 { #category : #scheduling }
 RuntimeDiagnostics class >> processes [
 	"An Array of read-only records { pid. name. band. state. waitKind. steps. pool.
-	inTransaction }, one per process the scheduler knows (§31; ADR-011 C.4; ADR-019 N)."
+	inTransaction. workers. workerParts }, one per process the scheduler knows (§31; ADR-011
+	C.4; ADR-019 N); since slice WS-E9.2 (ADR-022 L.5 as amended by D43) workers counts the
+	workers active for the process — the one running it, those running its speculative attempts
+	and those running the members of its structured operations at any depth — and workerParts is
+	the read-only { running. attempts. members } it is the sum of; and a process another worker
+	runs under the parallel executor is listed with its name and steps (the class comment)."
 	<primitive: #processesSnapshot>
+	self primitiveFailed
+]
+
+{ #category : #scheduling }
+RuntimeDiagnostics class >> workers [
+	"The scheduler's workers, counts only (§31; ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2): a
+	read-only { executor. total. busy. attempts. spinning. sleeping. pools } — #reference or
+	#parallel, the worker threads, those running a process or a speculative attempt now, those of
+	them running an attempt, the idle ones polling for work and asleep —, pools an Array of
+	read-only { pool. workers. busy. attempts. spinning. sleeping }, one per pool (#default, and
+	#secondary under --secondary-pool N). Never which worker runs what."
+	<primitive: #workersSnapshot>
 	self primitiveFailed
 ]
 

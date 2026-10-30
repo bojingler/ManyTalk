@@ -470,6 +470,72 @@ pub struct ProcessInfo {
     pub pool: PoolId,
 }
 
+/// The bit of a worker's published word that marks a speculative attempt's shell (ADR-022 L.5 as
+/// amended by D43, C.2; slice WS-E9.2): the word holds the shell's pid, which is its owner's, and
+/// this bit, beyond the 48-bit pid space.
+const RUN_SHELL: u64 = 1 << 63;
+
+/// What one worker publishes about the process it runs (ADR-022 L.5 as amended by D43; slice
+/// WS-E9.2), alone on its cache line and written by its worker only: read by the diagnostics only
+/// (§31), never by a scheduling decision. `word` is 0 while the worker runs nothing, else the pid
+/// of the process it runs with [`RUN_SHELL`] set for a speculative attempt's shell (its owner's
+/// pid, L1.1); stored relaxed at a run's start and end ([`Scheduler::publish_run`],
+/// [`Scheduler::clear_run`]), two stores per run of a process. `object` and `steps` are the
+/// running process's `Process` object and steps, stored only when the worker parks at a
+/// safepoint with it ([`Scheduler::publish_parked`]) and cleared when it resumes, so that a
+/// world stop's leader — the one reader, whose acquire of the parked state orders the worker's
+/// stores before its own reads — names a running process without touching it.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct WorkerRun {
+    word: AtomicU64,
+    object: AtomicU64,
+    steps: AtomicU64,
+    /// Whether `object` and `steps` describe a shell (its owner's object, the shell's steps).
+    parked_shell: AtomicBool,
+}
+
+/// One worker's published run as [`Scheduler::worker_runs`] reads it (ADR-022 L.5 as amended by
+/// D43; slice WS-E9.2): a diagnostic, read relaxed — a worker may have moved on since. The
+/// executor's own bookkeeping, never answered to Smalltalk as a worker identity: the primitives
+/// that read it answer counts (`RuntimeDiagnostics workers`) and per-process counts
+/// (`RuntimeDiagnostics processes`), §31's physical workers by number only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerRunInfo {
+    /// The pool the worker serves.
+    pub pool: PoolId,
+    /// The process it runs — a shell's owner for a speculative attempt — or `None`.
+    pub pid: Option<Pid>,
+    /// Whether that is a speculative attempt's shell (ADR-022 C.2).
+    pub shell: bool,
+    /// The `Process` object it published at its last safepoint, `Oop::NULL` unless it is parked
+    /// at one with the process: valid only inside a world stop (no collection moves it there).
+    pub object: Oop,
+    /// The steps it published with `object`.
+    pub steps: u64,
+    /// Whether `object` and `steps` are a shell's (its owner's object, the shell's own steps).
+    pub parked_shell: bool,
+}
+
+/// One pool's workers as [`Scheduler::worker_counts`] counts them (ADR-021 D.7, ADR-022 J row 9;
+/// slice WS-E9.2): counts only, never which process runs where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolWorkers {
+    /// The pool.
+    pub pool: PoolId,
+    /// Its worker threads (the reference executor's one worker counts in the default pool and
+    /// serves the secondary one, which then has none of its own).
+    pub workers: u32,
+    /// Workers running a process or a speculative attempt now (their published word).
+    pub busy: u32,
+    /// Of those, the workers running a speculative attempt's shell.
+    pub attempts: u32,
+    /// Idle workers polling for work (parallel mode).
+    pub spinning: u32,
+    /// Idle workers asleep on their thread (parallel mode).
+    pub sleeping: u32,
+}
+
 struct Queues {
     bands: [VecDeque<Pid>; 3],
 }
@@ -973,6 +1039,10 @@ pub struct Scheduler {
     held_helpers: AtomicUsize,
     picks: Padded<AtomicU64>,
     steals: Padded<AtomicU64>,
+    /// What each worker publishes about the process it runs (ADR-022 L.5 as amended by D43;
+    /// slice WS-E9.2): one record per worker thread — the default pool's, then the secondary
+    /// pool's; one in reference mode —, read by the diagnostics only.
+    runs: Box<[WorkerRun]>,
 }
 
 /// What a successful claim through a helper entry hands its taker (ADR-022 C.3 H10 step 2;
@@ -1085,6 +1155,10 @@ impl Scheduler {
             held_helpers: AtomicUsize::new(0),
             picks: Padded(AtomicU64::new(0)),
             steals: Padded(AtomicU64::new(0)),
+            runs: Self::runs_for(match mode {
+                Mode::Reference { .. } => 1,
+                Mode::Parallel { workers } => workers.max(1) as usize,
+            }),
         };
         sched.warm_locks();
         sched
@@ -1148,6 +1222,7 @@ impl Scheduler {
                 .extend((0..workers).map(|_| WorkDeque::new(PoolId::SECONDARY)));
             self.idle = IdleWorkers::new(self.deques.len());
             self.pass_logs = Self::pass_logs_for(self.deques.len());
+            self.runs = Self::runs_for(self.deques.len());
         }
         self
     }
@@ -3483,6 +3558,139 @@ impl Scheduler {
         self.script_installed.load(Ordering::SeqCst)
     }
 
+    // --- the workers' runs (ADR-022 L.5 as amended by D43; slice WS-E9.2) ---
+    //
+    // WS-E9.2's functions of this file (ADR-022 L.7: the drivers' functions above are WS-A12's,
+    // the helper entry's WS-L's): each worker publishes the process it runs, read by the
+    // diagnostics only — `RuntimeDiagnostics workers` and the Workers column of
+    // `RuntimeDiagnostics processes` (§31: physical workers by number, never which runs what).
+
+    /// The run records of `workers` worker threads (at least one: reference mode's worker).
+    fn runs_for(workers: usize) -> Box<[WorkerRun]> {
+        (0..workers.max(1)).map(|_| WorkerRun::default()).collect()
+    }
+
+    /// Publishes that `worker` runs the process `pid` from now on (ADR-022 L.5 as amended by D43;
+    /// slice WS-E9.2) — a speculative attempt's shell, under its owner's pid, when `shell` —: one
+    /// relaxed store into the worker's own line, which no scheduling decision reads. The executor
+    /// publishes at the start of every run of a process and clears at its end
+    /// ([`clear_run`](Self::clear_run)); a worker outside the scheduler's range (a test's
+    /// executor over a heap of its own) publishes nothing.
+    #[inline]
+    pub fn publish_run(&self, worker: WorkerId, pid: u64, shell: bool) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            let mark = if shell { RUN_SHELL } else { 0 };
+            run.word.store(pid | mark, Ordering::Relaxed);
+        }
+    }
+
+    /// Publishes that `worker` runs nothing any more (the end of a run; slice WS-E9.2).
+    #[inline]
+    pub fn clear_run(&self, worker: WorkerId) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.word.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Publishes, as `worker` parks at a safepoint with the process it runs, that process's
+    /// `Process` object and steps (slice WS-E9.2) — a shell's when `shell`: its owner's object
+    /// (L1.1's departure 1) with the shell's own steps —, for the leader of a world stop, which
+    /// reads them while the worker stays parked: the worker's release of its parked state orders
+    /// these stores before the leader's reads, and no collection moves the object inside a
+    /// quiescence round. [`clear_parked`](Self::clear_parked) withdraws them when the worker
+    /// resumes, so that an object a collection's round moved is never read afterwards.
+    pub fn publish_parked(&self, worker: WorkerId, object: Oop, steps: u64, shell: bool) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.steps.store(steps, Ordering::Relaxed);
+            run.parked_shell.store(shell, Ordering::Relaxed);
+            run.object.store(object.raw(), Ordering::Relaxed);
+        }
+    }
+
+    /// Withdraws what [`publish_parked`](Self::publish_parked) published (the worker resumed).
+    pub fn clear_parked(&self, worker: WorkerId) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.object.store(Oop::NULL.raw(), Ordering::Relaxed);
+        }
+    }
+
+    /// Every worker's published run, in worker order (slice WS-E9.2): relaxed reads, a snapshot
+    /// as approximate as every diagnostic; the parked objects are valid only inside a world stop.
+    pub fn worker_runs(&self) -> Vec<WorkerRunInfo> {
+        self.runs
+            .iter()
+            .enumerate()
+            .map(|(w, run)| {
+                let word = run.word.load(Ordering::Relaxed);
+                let pid = word & !RUN_SHELL;
+                WorkerRunInfo {
+                    pool: self.pool_of_worker(WorkerId(w as u32)),
+                    pid: (pid != 0).then_some(Pid(pid)),
+                    shell: word & RUN_SHELL != 0,
+                    object: Oop::from_raw(run.object.load(Ordering::Relaxed)),
+                    steps: run.steps.load(Ordering::Relaxed),
+                    parked_shell: run.parked_shell.load(Ordering::Relaxed),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether a worker other than `worker` publishes a run now (slice WS-E9.2): the diagnostics
+    /// stop the world to name what the others run only when one runs something.
+    pub fn others_running(&self, worker: WorkerId) -> bool {
+        self.runs
+            .iter()
+            .enumerate()
+            .any(|(w, run)| w != worker.0 as usize && run.word.load(Ordering::Relaxed) != 0)
+    }
+
+    /// The workers of each pool the scheduler has, counted (ADR-021 D.7, ADR-022 J row 9; slice
+    /// WS-E9.2): the threads, the busy ones (a published run), those running a speculative
+    /// attempt, and the idle ones polling for work or asleep — counts only. Reference mode's one
+    /// worker is the default pool's; a secondary pool it also serves counts no worker of its own.
+    pub fn worker_counts(&self) -> Vec<PoolWorkers> {
+        let runs = self.worker_runs();
+        let count = |range: std::ops::Range<usize>, f: &dyn Fn(&WorkerRunInfo) -> bool| {
+            runs[range.start.min(runs.len())..range.end.min(runs.len())]
+                .iter()
+                .filter(|run| f(run))
+                .count() as u32
+        };
+        let mut pools = vec![PoolId::DEFAULT];
+        if self.secondary {
+            pools.push(PoolId::SECONDARY);
+        }
+        pools
+            .into_iter()
+            .map(|pool| {
+                let range = if self.is_reference() {
+                    if pool == PoolId::DEFAULT { 0..1 } else { 0..0 }
+                } else {
+                    self.pool_range(pool)
+                };
+                let (spinning, sleeping) = if self.is_reference() {
+                    (0, 0)
+                } else {
+                    (
+                        self.idle.spinners(pool).load(Ordering::Relaxed) as u32,
+                        range
+                            .clone()
+                            .filter(|&w| self.idle.sleeping[w].load(Ordering::Relaxed))
+                            .count() as u32,
+                    )
+                };
+                PoolWorkers {
+                    pool,
+                    workers: range.len() as u32,
+                    busy: count(range.clone(), &|run| run.pid.is_some()),
+                    attempts: count(range, &|run| run.pid.is_some() && run.shell),
+                    spinning,
+                    sleeping,
+                }
+            })
+            .collect()
+    }
+
     // --- diagnostics ---
 
     /// The wait edge of every parked process (§31.1; ADR-017 F.2): its pid, what it waits on
@@ -5356,5 +5564,85 @@ mod tests {
             }
         });
         other.join().unwrap();
+    }
+
+    #[test]
+    fn each_worker_publishes_the_process_it_runs_for_the_diagnostics() {
+        // ADR-022 L.5 as amended by D43 (slice WS-E9.2): a worker's word names the process it
+        // runs — a shell under its owner's pid, marked —, cleared at the run's end; the parked
+        // object and steps are published at a safepoint and withdrawn when the worker resumes;
+        // the counts are per pool, never which worker runs what.
+        let sched = parallel(3).with_secondary_pool(2);
+        assert_eq!(sched.worker_runs().len(), 5, "one record per worker thread");
+        assert!(sched.worker_runs().iter().all(|run| run.pid.is_none()));
+        sched.publish_run(WorkerId(0), 41, false);
+        sched.publish_run(WorkerId(2), 41, true);
+        sched.publish_run(WorkerId(3), 77, false);
+        sched.publish_run(WorkerId(9), 5, false); // beyond the threads: ignored
+        let runs = sched.worker_runs();
+        assert_eq!(runs[0].pid, Some(Pid(41)));
+        assert!(!runs[0].shell);
+        assert_eq!(
+            (runs[2].pid, runs[2].shell),
+            (Some(Pid(41)), true),
+            "the owner's pid, marked"
+        );
+        assert_eq!(
+            (runs[3].pid, runs[3].pool),
+            (Some(Pid(77)), PoolId::SECONDARY)
+        );
+        assert!(runs[1].pid.is_none() && runs[4].pid.is_none());
+        assert!(sched.others_running(WorkerId(0)));
+        let counts = sched.worker_counts();
+        assert_eq!(counts.len(), 2);
+        assert_eq!(
+            (
+                counts[0].pool,
+                counts[0].workers,
+                counts[0].busy,
+                counts[0].attempts
+            ),
+            (PoolId::DEFAULT, 3, 2, 1)
+        );
+        assert_eq!(
+            (
+                counts[1].pool,
+                counts[1].workers,
+                counts[1].busy,
+                counts[1].attempts
+            ),
+            (PoolId::SECONDARY, 2, 1, 0)
+        );
+        let object = Oop::from_address(0x1000);
+        sched.publish_parked(WorkerId(3), object, 1234, false);
+        let parked = sched.worker_runs()[3];
+        assert_eq!(
+            (parked.object, parked.steps, parked.parked_shell),
+            (object, 1234, false)
+        );
+        sched.clear_parked(WorkerId(3));
+        assert_eq!(
+            sched.worker_runs()[3].object,
+            Oop::NULL,
+            "withdrawn on resuming"
+        );
+        for w in [0, 2, 3] {
+            sched.clear_run(WorkerId(w));
+        }
+        assert!(!sched.others_running(WorkerId(1)));
+        assert!(sched.worker_counts().iter().all(|pool| pool.busy == 0));
+        // Reference mode: one worker, the default pool's; a secondary pool it serves has none of
+        // its own.
+        let reference = reference(1).with_secondary_pool(4);
+        reference.publish_run(WorkerId(0), 8, false);
+        let counts = reference.worker_counts();
+        assert_eq!(
+            counts
+                .iter()
+                .map(|p| (p.workers, p.busy))
+                .collect::<Vec<_>>(),
+            [(1, 1), (0, 0)]
+        );
+        assert!(!reference.others_running(WorkerId(0)));
     }
 }

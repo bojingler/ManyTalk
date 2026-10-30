@@ -191,9 +191,11 @@ the documentation; `docs/programming-model/` holds the narrative form.
   - `seed` (optional integer, single-seed runs), `seeds_run` and `failed_seeds` (optional, a soak:
     how many seeds ran and at most ten that failed), `orders` (optional array of the schedule
     scripts the test completed; empty for an unscripted test), `checkpoints` (optional array of
-    the checkpoint names passed, recorded for a failing entry) — the M2 additions of ADR-011 A.1,
-    written by `manytalk test` since slice 1 and by the `cargo test` adapter. `seeds_run`, when
-    present, must be a non-negative integer; `--require-soak` reads it.
+    the checkpoint names passed, recorded for a failing entry and, since slice WS-D8.2, for a
+    passing entry of a single-seed run whose test completed a script: its pass trace, which
+    `tools/level0_diff.py --traces` compares with the flag and without it, ADR-022 F.2) — the M2
+    additions of ADR-011 A.1, written by `manytalk test` since slice 1 and by the `cargo test`
+    adapter. `seeds_run`, when present, must be a non-negative integer; `--require-soak` reads it.
   - `duration_ms` (the test's wall time over its seeds, in milliseconds) and `leftover_turns`
     (when an actor turn outlived one of its seeds, how many did) — written by `manytalk test` since
     slice WS-D8.1 (ADR-022 J row 8; "Reference mode" below) and, like any further key, ignored by
@@ -262,8 +264,9 @@ orders through the runtime-internal checkpoints `#level0Issued` to `#level0Rewou
 so that a stage-7 row replays from its seed and runs under both executors, as a `passing` row must
 (`--require-mode reference,parallel`); its outcomes are compared with the oracle's, never taken for
 them (F.2). `--reference` without the flag stays the
-oracle. The attempts arrived with slice WS-L1.1 and the holds on a helper's checkpoints with
-WS-L1.2; in progress: the differential check with WS-D8.2 (ADR-022 L).
+oracle. The attempts arrived with slice WS-L1.1, the holds on a helper's checkpoints with
+WS-L1.2 and the differential check with WS-D8.2 (`tools/level0_diff.py` and
+`scripts/stage7-gate.sh`, below; ADR-022 L).
 
 Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
 fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and
@@ -2732,7 +2735,7 @@ worker), `Level0WorkloadTest` (the `differential` form: `Level0Workload`'s diges
 equal to its digest inside `RuntimeDiagnostics withoutLevelZeroDo:`, the flagged run having
 attempted) and `Level0DiagnosticsTest` (the `levelZero` record and its invariants, a held Level 0
 attempt listed by `attempts`, `withoutLevelZeroDo:`). `Level0Workload` is a value class, `seed:`,
-`run` and `digest`, with two kernels for WS-D8.2 to replace by F.3's workloads.
+`run` and `digest`, whose runs WS-D8.2 filled with F.3's workloads ("The workloads", below).
 
 ### The Level 0 harness
 
@@ -2744,7 +2747,11 @@ test case — and adds what speculation needs:
   levelZeroMode` is `#restricted`; `forgetPredictions` moves the code-modification epoch (a method
   installed into `Level0Fixture` and removed again), with which the predictor's per-method records
   are reset (H.2), so a send a test needs as an attempt is a candidate in every seed whatever an
-  earlier test or seed taught the predictor.
+  earlier test or seed taught the predictor; it then waits until every actor is idle
+  (`waitForIdleActors`, WS-L1.2's), so that the `SystemChangeNotifier`'s turns the two changes start
+  — which speculate under the flag too — have ended before the test goes on: WS-L1.2 and the
+  stage-7 gate's 300 reference seeds (WS-D8.2) each found such a turn's attempt among a region's
+  passes, ahead of the body's `#level0Issued`.
 - **The counts.** `RuntimeDiagnostics levelZero` is read directly around the measured operation — a
   diagnostics primitive, a barrier that resolves the reader's live attempts first — and
   `delta:from:to:` tells a count's growth by its field's name (N.1's order, `Level0Case class >>
@@ -2789,6 +2796,170 @@ tests skeletons: under either executor, with and without `--level0`, the suite c
 package's 43 —, the fault-injection build 1606 passing and the 43 skipped. Against main's run only
 `StagedConformanceTest`'s two flag legs differ: under `--level0` main's asserted `#disabled` and
 failed, the rewritten legs pass.
+
+**Round 2** (2026-10-30). WS-L1.1 un-skipped the 32 tests that named it alone, WS-L1.2 the 8 that
+named it too. WS-D8.2 filled the workloads and added `Level0WorkloadTest`'s four family tests, and
+once WS-L1.2's `withoutLevelZeroDo:` had merged removed the last seven lines — the table's third
+row and the four new tests —: all 47 tests run under `--level0` on both executors, 47 passing each.
+On main 4af8938 with WS-D8.2 the suite counts 1764 tests under either executor, 1673 passing and 91
+skipped without the flag and 1720 passing and 44 skipped with it; the fault-injection build 1717
+and 47, and with the flag 1764 passing.
+
+### The workloads
+
+`Level0Workload seed: N` (ADR-022 F.3) is a value; its `run` answers one Array per family of F.3,
+headed by the family's name, and its `digest` their `printString`s, space-separated — the committed
+projection's visible content of a run: values, the hash facts of the pairs a family compares and the
+class names of the exceptions it handled, never a hash value or a bucket order, which two executions
+draw differently (§21.4 preserves observed hashes within an execution). A run is a
+`Level0WorkloadRun`, the driver: an ordinary object whose every method reads one of its fields, so
+that none of its sends is ever a candidate (C.1) and each family issues its kernels —
+`Level0Kernels`' and `Level0Fixture`'s pure methods, class-side and instance-side (both receiver
+shapes) — before it observes any of their results, its seeded draws made first (a store into its
+field is a barrier).
+`run` and `digest` of the workload send two messages and loop nowhere, so neither is a candidate
+itself (H.2's cost hint), and a test sending them runs them inline.
+
+| Family | Kernels | Exercises |
+|---|---|---|
+| `numeric` | two to eight independent sends, the width drawn, of `sumTo:`, `harmonic:`, `digitSumOfFactorial:`, `gcdSumTo:`, `floatSeries:`, `collatzLongestBelow:`, about 10 to 1 000 µs | Integer and LargeInteger arithmetic, `gcd:`, Fraction reduction, Float loops; a class receiver and an ordinary one under `NO_RECEIVER_READ` |
+| `sequences` | `pipeline:` and `map:over:` over an Interval and a read-only Array; the corpus's `collect:` and `inject:into:` | pure blocks over immutable sequences; a block argument admitted by its manifest (capturing nothing, or a plain binding) and one refused (capturing a `var` cell: the send runs inline, B.2) |
+| `strings` | `numbersJoined:`, `shout:times:`, `symbolFor:suffix:`; the corpus's `reversed` and `asUppercase` | `,` and `printString` in loops; a new Symbol, interned only inline (`asSymbol` a guard) |
+| `hashes` | `Level0Fixture hashedStructuresOf:` (F-34.3-191's identity keys with their `IdentitySet` and `IdentityDictionary`), `Level0Kernels valueFactsOf:` (Sets and Dictionaries of Strings) | every key found, each key's `identityHash` the hash observed inside, the equal pairs' hash facts |
+| `signals` | `quotientsTo:by:`, `element:afterSumTo:of:`, `unknownAfterSumTo:`, each after a loop | `ZeroDivide`, `SubscriptOutOfBounds`, `MessageNotUnderstood` handled in the issuing frame: the attempt dropped with the cause exception, the send re-executed inline into the handler (§25.4) |
+| `prefix` | `sumTo:thenDatumOf:` (an ordinary object's field) and `tallyAfterSumTo:` (the shared cell `Tally`, a `var` class variable), then a long prefix of the continuation that reads the field and a `SharedStorage` and computes, then a pure send | C.7: every drop rewinds the frame to its send, discarding the prefix's reads, which the replay makes again (§23.7.4) |
+| `thrash` | twelve sends of `sumTo:thenDatumOf:`, each observed at once | attempts that never pay, which the predictor suppresses after a guard's drop (H.2, §27.5) |
+| `corpus` | one of four pairs of the corpus's own pure methods by the draw (`factorial`, `gcd:`, `bitShift:` and `printString`, `hex`; `asUppercase`, `substrings`, `reversed`, `asArray`), `inject:into:`, `select:`, `isPowerOfTwo` | the corpus's own protocols, sampled by their selectors |
+
+`Level0WorkloadTest` compares, in one process, a seed's digest — or one family's result — under the
+flag with the same inside `RuntimeDiagnostics withoutLevelZeroDo:`, the oracle, and asserts that
+the flagged run attempted: every seed 1 to 8 (`testEverySeedsDigestUnderTheFlagIsTheOraclesDigest`),
+a seed of both receiver shapes, and the families that show what they are for — the thrash workload
+suppressed after a guard's drop, the signalling kernels dropped with the cause exception, the
+guarded kernels rewinding the long prefix, the corpus methods over their four pairs of sites.
+`Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest` is the same comparison on one worker
+(the gate runs it under `--workers 1`). They run since WS-L1.2's `withoutLevelZeroDo:` merged;
+across sessions, `tools/level0_diff.py workloads` compares the same digests.
+
+### The differential check
+
+`tools/level0_diff.py` (ADR-022 F.2–F.4, K.4; slice WS-D8.2) compares a program's or a test's
+visible outcome under `--level0` with the oracle's, `--reference` without the flag; a difference is
+a defect of Level 0 by definition (§21.4), never of the oracle:
+
+```sh
+python3 tools/level0_diff.py results --pair ORACLE[,ORACLE...] FLAGGED[,FLAGGED...] [--pair ...] \
+    [--traces] [--trace-tests FILE] [--require-passing TEXT]...   # results files (the gate's step 4)
+python3 tools/level0_diff.py tests [--filter TEXT]... [--seed N | --seeds A..B] [--traces] ...
+                                   # runs the oracle, --reference --level0, --parallel --level0
+python3 tools/level0_diff.py workloads [--seeds A..B] [--workers N]... [--expression TEMPLATE]
+                                   # (Level0Workload seed: N) digest under manytalk run per seed
+```
+
+- **Outcomes.** Every test of a pair's flagged files has the status of the oracle files' worst
+  outcome and, the seed prefix `[seed N]` dropped, its failure's or skip's message. Two oracle skips
+  do not bind: a test that runs only under the flag ("needs manytalk --level0 …") and one that needs
+  the build's feature ("needs feature fault-injection") may pass under the flag and must not fail. A
+  flagged test the oracle never ran is reported.
+- **Traces** (`--traces`). The scripted tests whose scripts fix every arrival keep their pass trace
+  under the flag, the runtime-internal `#level0…` names left out (L1.1's departure 10). Since
+  WS-D8.2 the runner writes a passing single-seed scripted test's trace (`checkpoints`, "Results
+  schema"); the traces compared are between single-seed runs of one executor and one seed. The
+  results file names no process and no role, so the tests are F.2's explicit list,
+  `conformance/level0-trace-tests.toml`: the 65 scripted tests with one status and one trace over
+  WS-D8.2's survey of 120 runs (the scripted tests alone at seeds 1..40, the whole suite at 1..20,
+  each without the flag and with it). The other 122 reorder between seeds or the flag's settings —
+  two processes' arrivals, a legal difference (§21.5) —, and a whole suite's earlier tests change
+  the session the later ones run in, so a test is listed only when it held still in both kinds of
+  run.
+- **Required passes** (`--require-passing Level0WorkloadTest`): K.4's "every Level0WorkloadTest
+  passing", their digests compared inside them.
+- **Workloads.** The digest under the flag — `--reference --level0` and, on `--workers 1` and the
+  default count, `--parallel --level0` — is the oracle's for every seed; every flagged run
+  accepted or dropped an attempt (never vacuous), and the oracle considered no candidate (F.6).
+
+Exit 0 when nothing disagrees, 1 on a disagreement (each printed `level0_diff: DISAGREEMENT …`),
+2 on invalid input. `tools/tests/test_level0_diff.py` runs it over the fixture
+`tools/tests/fixtures/level0_diff` — an oracle's file and a flagged run's with seeded
+disagreements it must catch (an outcome, a message, a flag-only test failing, a test the oracle
+never ran, a reordered trace, a workload test skipped), and an agreeing soak — and over stand-in
+binaries for `tests` and `workloads`, one answering a different digest under the flag for one seed.
+
+### The stage-7 gate
+
+ADR-022 K.4: the stage-6 gate inside with the flag off, the suite and the stage-6 soak's selection
+with the flag on under both executors, the differential check, the exit tests of Level 0 and the
+model check of its slot protocol, then the rows. **One command** (slice WS-D8.2), derived from
+`scripts/stage6-gate.sh`:
+
+```sh
+scripts/stage7-gate.sh --seeds 1000                 # the gate (the default count)
+scripts/stage7-gate.sh --seeds 100 --out DIR        # a rehearsal: below 1000 seeds nothing is recorded
+scripts/stage7-gate.sh --skip-stage6 --stage6-out DIR/stage6 ...  # the release gate's step 1b
+```
+
+`[--seeds N] [--out DIR] [--dry-run] [--no-build] [--skip-stage6] [--stage6-out DIR]`: the output
+directory defaults to `build/stage7-gate`; `--dry-run` makes step 6 write no matrix, as it writes
+none below 1000 seeds or after a failed step anyway; `--skip-stage6` runs no step 1 and reads the
+stage-6 gate's results files from `--stage6-out` (default `DIR/stage6`). Each step runs in a
+process group of its own under a wall-clock limit, its log, wall time and peak resident size in the
+summary; the exit status is 1 when any step failed. The steps (the results files in `$OUT`, the
+stage-6 gate's in `$OUT/stage6`):
+
+```sh
+# 0. The release binaries (plain, and fault-injection in target/fi) and a fresh image
+# 1. The flag off: every row of stages 1 to 6 under both executors (a dry run below 1000 seeds)
+scripts/stage6-gate.sh --seeds $N --out $OUT/stage6 --no-build
+# 2. The flag on, reference (the deterministic form): the suite and the fault-injection selection
+#    at seed 1, the package over seeds 1..300, the package under GC stress
+manytalk test --level0 --coverage -o $OUT/results-level0.json
+manytalk-fi test --level0 --filter Conformance-Exhaustion --filter Example29 --coverage ...
+manytalk test --level0 --seeds 1..300 --filter Conformance-LevelZero --coverage ...
+MANYTALK_GC_STRESS=97 manytalk test --level0 --seeds 1..10 --filter Conformance-LevelZero ...
+# 3. The flag on, parallel: the stage-6 soak's selection verbatim (Conformance- selects
+#    Conformance-LevelZero) at the stage-6 soak's budget, the fault-injection soak, the package on
+#    one worker (every attempt helped, F.6) and under GC stress
+manytalk test --parallel --level0 --seeds 1..$N --test-budget 100 <stage 6's soak filters> ...
+manytalk-fi test --parallel --level0 --seeds 1..$N <stage 6's fault-injection soak filters> ...
+manytalk test --workers 1 --level0 --seeds 1..min(N,100) --filter Conformance-LevelZero ...
+MANYTALK_GC_STRESS=97 manytalk test --parallel --level0 --seeds 1..10 --filter Conformance-LevelZero ...
+# 4. The differential check: every flagged file against the stage-6 gate's reference runs (the
+#    plain build's, and the fault-injection build's for the fault-injection runs), the workload
+#    tests passing, the listed traces at seed 1; then the workloads' digests
+python3 tools/level0_diff.py results --traces --require-passing Level0WorkloadTest \
+    --pair $OUT/stage6/results.json $OUT/results-level0.json --pair ...
+python3 tools/level0_diff.py workloads --seeds 1..min(N,100)
+# 5. The exit tests under GC stress, and the model check of H10's slot protocol at its full bound
+MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows --test level0_model \
+    --test tx_grants
+cargo test --release -p mt-conformance --test level0_model -- --include-ignored
+# 6. The plans 7 to 2, the matrix, then the rows over steps 1 to 3's files: the stage-6 count as a
+#    dry run, then stage 7, which records the rows only over 1000 seeds and when every step passed
+python3 tools/stage_plan.py --stage 7 --check       # and 6, 5, 4, 3, 2
+python3 tools/conformance_sync.py --check
+python3 tools/spec_matrix.py --check
+python3 tools/conformance_results.py <steps 1 to 3's files> --stage 7 --require-mode reference,parallel \
+    --require-soak $N
+```
+
+The soak's `--test-budget 100` is the stage-6 soak's (WS-D8.1's departure 12: `PackageManagerTest`'s
+two walks over every linked class). `tools/tests/test_stage7_gate.py` keeps the flagged soak's and
+the fault-injection selections equal to the stage-6 gate's, checks that every flagged run carries
+`--level0` and writes a file the differential check pairs with the oracle and the ingestion reads,
+the steps' order, commands and limits, and that every filter selects a test of the corpus. Should
+ADR-022 G.5's rule remove the flag, the gate goes with it, and the release gate's step 1b (A.4).
+
+**Slice D8.2's rehearsal** (2026-10-30; `--seeds 100`, 22 min 46 s on a machine other slices kept
+busy). Every step ran; the stage-6 gate inside passed every step of its own (stage gate 6, all 286
+rows). The gate failed on four steps: two found defects in tests — `forgetPredictions`'s
+`SystemChangeNotifier` turns speculating inside a region (the harness now waits for every actor to
+be idle, as WS-L1.2 had it wait too), and `TaskSchedulingTest`'s helper reading the processes'
+snapshot twice (one snapshot per look now) —, and two said that WS-L1.2 had not merged: the
+workload tests skip, so the required passes fail, and the rows' scripted legs skip, so the rows stay
+`planned`. The 65 traces compared were all equal, and the workloads' 400 runs answered the oracle's
+digests. After WS-L1.2's merge (main 4af8938) the rehearsal passed every step in 25 min 23 s:
+stage gate 7 with all 288 rows passing as a dry run, both stage-7 rows `passing` there, 3193
+outcomes and 65 traces the oracle's (ADR-022's notes of slice D8.2).
 
 ## The staged-conformance statement of ManyTalk 0.1
 
@@ -2837,7 +3008,7 @@ tests in their notes.
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | a class may declare the header key `#exportDescriber`, which the Tonel reader and `ClassDefinitionReader` keep as data since slices WS-B7.1 and WS-B6.1 (ADR-016's amendment) and nothing runs; a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. As A.2 says, the key is read and kept as data; the test's header leg — a class declaring the key, its describer never sent — is still to be added (WS-D7) | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.5), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — since WS-E8.3 `inspect.*` reads over the session's own task under its authority, where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents; `inspect.elements` (cut from 0.1) answers `unavailable`; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3, `server.cancelConnection`'s since E8.4) | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.5), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — since WS-E8.3 `inspect.*` reads over the session's own task under its authority, where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents — since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3, `server.cancelConnection`'s since E8.4) | M10 |
 | Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only; `StagedConformance current platforms` answers `#(#'macos-arm64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
@@ -2933,12 +3104,15 @@ identifier (above, "Identifiers").
 ## The release gate
 
 ADR-021 J.1 (slice WS-D7.1 laid down the frame; slice WS-D7.2 completed it): M7's exit as **one
-command**, derived from `scripts/stage6-gate.sh`, with ten steps numbered as J.1 numbers them:
+command**, derived from `scripts/stage6-gate.sh`, with ten steps numbered as J.1 numbers them; for
+M8's release, 0.2.0, slice WS-D8.2 added ADR-022 K.4's step 1b (the stage-7 gate on step 1's
+results), step 3's statement legs with `--level0`, WS-E9.0's four browser legs and step 8's
+release version, 0.2.0 whether or not G.5 keeps the flag (the owner's decision D47) — eleven steps:
 
 ```sh
-scripts/release-gate.sh --seeds 1000                       # the gate, M7's exit (the default count)
-scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every step, the stage-6 gate as a dry run
-scripts/release-gate.sh --dry-run                          # list the ten steps with their commands and limits; run nothing
+scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
+scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every step, the stage gates as dry runs
+scripts/release-gate.sh --dry-run                          # list the eleven steps with their commands and limits; run nothing
 ```
 
 `[--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]`: the seeds are
@@ -2952,20 +3126,21 @@ step runs in a process group of its own under a wall-clock limit, stopped whole 
 passes; the summary lists every step with its outcome, wall time and peak resident size and the
 lines of its log that say why (the test counts, the gates, the browser legs, the baseline's checks,
 the quickstart's lines, the archive's size and digest); the exit status is 1 when any step failed,
-a skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage-6 gate then runs
-with `--dry-run` and writes no matrix (D7.1's departure 6); everything else runs as at the gate.
+a skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
+with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
 | 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
+| 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
-| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors and the statement's rows against the matrix (above) | 600 s each |
-| 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` but `--cancel` (D37, question 6), each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
+| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with it (ADR-022 A.3, K.4) and the statement's rows against the matrix (above) | 600 s each |
+| 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), and since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | `manytalk --version` against `Cargo.toml`'s workspace version, and `grep '^## [<version>]' CHANGELOG.md` | the version line `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)` and the CHANGELOG's `## [0.1.0]` heading — failing until round 3 cuts the section (ADR-021 G.6), as J.1 intends | 60 s |
+| 8 | the release's version, `0.2.0` (ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.2.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)` and the CHANGELOG's `## [0.2.0]` heading — failing until round 3 sets the version and cuts the section (ADR-021 G.6; ADR-022 L.6), as J.1 intends; whether or not G.5 keeps the flag, the release is 0.2.0 (D47) | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3115,14 +3290,18 @@ stop, a wrong answer, a token leaked to standard error, a server that does not s
 ### What `test_release_gate.py` checks
 
 `tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the gate
-parses and answers `--help`; that a dry run lists the ten steps, every one with its real command and
-its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change what
-J.1 says; that the browser flags follow D37 and a flag `browser_check.py` does not offer is listed
-as not built yet; that no stub or guard is left; that the statement's filter selects the statement's
-tests; and that the session token never reaches a log — step 4's driver, run against a stand-in
-server and a stand-in browser check that both print the URL, shows neither the URL nor the token in
-its output, its saved summaries or the server's log, and the gate's own redaction of a step's log
-turns every `token=` value into `…` —; and the driver's verdicts over the summaries' shapes.
+parses and answers `--help`; that a dry run lists the eleven steps, every one with its real command
+and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change
+what J.1 says; that step 1b follows step 1 and reads its directory, and step 3 runs the statement
+without the flag and with it; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
+`CHANGELOG.md` in a scratch tree, passes on `0.2.0` everywhere and fails on each of the three
+wrong; that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does
+not offer is listed as not built yet; that no stub or guard is left; that the statement's filter
+selects the statement's tests; and that the session token never reaches a log — step 4's driver,
+run against a stand-in server and a stand-in browser check that both print the URL, shows neither
+the URL nor the token in its output, its saved summaries or the server's log, and the gate's own
+redaction of a step's log turns every `token=` value into `…` —; and the driver's verdicts over the
+summaries' shapes.
 
 **Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice, on a quiet machine):
 `scripts/release-gate.sh --seeds 1 --no-browser --no-build --out <scratch>` took 551 s and exited 1,

@@ -1,6 +1,8 @@
 "The behaviour of a durable tool session's evaluator actor (the owner's decision D42, slice WS-E9.0; ADR-008 as amended): the second of the session's two processes, which runs its evaluations and holds what they answered — the inspector's handles and objects and the kept regions —, while the session's front process (a ToolSession, which spawns me as 'session <number> evaluations', ToolSession class >> evaluatorNameFor:) serves the socket and every other tool. I am a ToolSession without a connection: I inherit its operations and answer exactly those of ToolSession class >> evaluatorOperations — eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions.
 
-Each request is one actor request #answer: with the request's JSON text as it arrived from the page, and one turn of mine (ADR-017 C): I handle it as a session handles a message and answer the reply's JSON text — a String, a value, which crosses back to the front process; nothing of my objects does. My turns are serialised by my mailbox, so a request that reads my objects waits for the evaluation before it, while the front process keeps answering everything else. A turn's allocations, the regions it creates and the shared regions it manages are my actor's (ADR-017 A.3), so what an evaluation answered stays inspectable after its turn, and a cancel of an evaluation — the front process cancels its own request, the turn unwinds at its next send, backward jump or park (ADR-017 D.2) — ends that turn only: my state, the inspector's other objects and the regions go on. While an evaluation runs, its turn records its pid in the third cell of the session's control cell (the spawn's argument, a SharedReference; nil in the tests that need none), by which the listener finds the evaluation another tab's Processes view cancels (HttpServer >> cancelEvaluation:), and clears it as the evaluation ends, cancelled or not."
+Each request is one actor request #answer: with the request's JSON text as it arrived from the page, and one turn of mine (ADR-017 C): I handle it as a session handles a message and answer the reply's JSON text — a String, a value, which crosses back to the front process; nothing of my objects does. My turns are serialised by my mailbox, so a request that reads my objects waits for the evaluation before it, while the front process keeps answering everything else. A turn's allocations, the regions it creates and the shared regions it manages are my actor's (ADR-017 A.3), so what an evaluation answered stays inspectable after its turn, and a cancel of an evaluation — the front process cancels its own request, the turn unwinds at its next send, backward jump or park (ADR-017 D.2) — ends that turn only: my state, the inspector's other objects and the regions go on. While an evaluation runs, its turn records its pid in the third cell of the session's control cell (the spawn's argument, a SharedReference; nil in the tests that need none), by which the listener finds the evaluation another tab's Processes view cancels (HttpServer >> cancelEvaluation:), and clears it as the evaluation ends, cancelled or not.
+
+The actors an evaluation answers (slice WS-E9.2; ADR-021 D.7 as ADR-022 J row 9 ships it): I keep every ActorControl or ActorReference an evaluation answers, as I keep its regions, taking a control's reference in that evaluation's turn — its principal, the one process that may (ActorControl >> reference) —, and I put the reference on the front process's actor queue (shareActorsThrough:, my first message after the init turn), so that the front process answers lifecycle.actors, an evaluation running or not. Each of my turns is a fresh process, so a control an earlier evaluation's turn spawned speaks for that turn alone (section 15.7; ADR-017 E.2): the front process lists such an actor without offering to close it."
 Class {
 	#name : #ToolEvaluator,
 	#superclass : #ToolSession,
@@ -34,6 +36,19 @@ ToolEvaluator >> answer: aRequestText [
 ToolEvaluator >> sendText: aString [
 	"A reply of this turn: kept for answer:, which hands it back to the front process."
 	replies add: aString
+]
+
+{ #category : #'operations - actors' }
+ToolEvaluator >> shareActorsThrough: aSharedReference [
+	"The front process's actor queue (slice WS-E9.2), its first message after my init turn: I put on it the reference of every actor an evaluation of mine answers and I keep, so that lifecycle.actors — answered by the front process, an evaluation running or not — lists it."
+	actorQueue := SharedQueue on: aSharedReference
+]
+
+{ #category : #'operations - actors' }
+ToolEvaluator >> shareActor: anActorReference [
+	"Hand the front process the reference of an actor I keep (keepActor:control:), unless its queue is full — it takes them within a poll slice —: a reference crosses every boundary, the control does not (owner-bound, and mine)."
+	(actorQueue isNil or: [ actorQueue isFull ]) ifTrue: [ ^ self ].
+	actorQueue nextPut: anActorReference
 ]
 
 { #category : #operations }

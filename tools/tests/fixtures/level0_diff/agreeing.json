@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "run": {
+    "tool": "manytalk test --coverage",
+    "manytalk": "0.1.0",
+    "image": "build/kernel.mtimage",
+    "mode": "parallel",
+    "seeds": "1..100",
+    "schedules": true,
+    "started": "1793433720",
+    "duration_ms": 52000
+  },
+  "results": [
+    {"test": "Fixture-Agree.AgreeTest>>testPasses", "status": "passed", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 100},
+    {"test": "Fixture-Agree.AgreeTest>>testFailsAlike", "status": "failed", "message": "[seed 17] Assertion failed: 3 ~= 4", "seeds_run": 100, "failed_seeds": [17], "orders": [], "duration_ms": 100},
+    {"test": "Fixture-Agree.AgreeTest>>testSkipsAlike", "status": "skipped", "message": "needs WS-L1.1, WS-L1.2 (ADR-022 L)", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 0},
+    {"test": "Conformance-LevelZero.LevelZeroHashTest>>testRunsOnlyUnderTheFlag", "status": "passed", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 400},
+    {"test": "Fixture-Agree.FeatureTest>>testNeedsTheFeature", "status": "skipped", "message": "needs feature fault-injection", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 0},
+    {"test": "Fixture-Seeded.SeededTest>>testOutcomeDisagrees", "status": "passed", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 200},
+    {"test": "Fixture-Seeded.SeededTest>>testMessageDisagrees", "status": "failed", "message": "[seed 3] Expected 3 but was 4", "seeds_run": 100, "failed_seeds": [3], "orders": [], "duration_ms": 200},
+    {"test": "Fixture-Scripted.ScriptedTest>>testTraceDisagrees", "status": "passed", "seeds_run": 100, "failed_seeds": [], "orders": ["fixedOrder"], "duration_ms": 300},
+    {"test": "Conformance-LevelZero.Level0WorkloadTest>>testDigest", "status": "passed", "seeds_run": 100, "failed_seeds": [], "orders": [], "duration_ms": 900}
+  ]
+}

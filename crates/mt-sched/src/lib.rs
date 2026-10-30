@@ -98,7 +98,11 @@
 //!   a second process at a consumed name is the script error `AlreadyReached`, unless the
 //!   binding is occurrence-qualified (ADR-018 I): then only the role's n-th arrival is
 //!   constrained and its other arrivals, before and after, pass unconstrained.
-//! - No API exposes a worker identity (ADR-006 hook 10); pids are the §31 diagnostic.
+//! - No API exposes a worker identity (ADR-006 hook 10); pids are the §31 diagnostic. Each worker
+//!   publishes the process it runs ([`Scheduler::publish_run`], ADR-022 L.5 as amended by D43;
+//!   slice WS-E9.2) for the diagnostics only, which answer counts: the workers of each pool
+//!   ([`Scheduler::worker_counts`]) and, per process, the workers running it, its speculative
+//!   attempts and its structured operations' members — never which worker runs what.
 
 pub mod schedule;
 mod scheduler;
@@ -109,6 +113,6 @@ pub use schedule::{
 };
 pub use scheduler::{
     BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, HELPER_IDS,
-    Level0Claim, Level0Reach, Mode, Parked, ProcessInfo, ProcessSlot, Reach, Scheduler,
-    ScriptStatus, SlotKind, SlotState,
+    Level0Claim, Level0Reach, Mode, Parked, PoolWorkers, ProcessInfo, ProcessSlot, Reach,
+    Scheduler, ScriptStatus, SlotKind, SlotState, WorkerRunInfo,
 };

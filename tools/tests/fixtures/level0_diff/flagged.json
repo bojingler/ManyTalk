@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "run": {
+    "tool": "manytalk test --coverage",
+    "manytalk": "0.1.0",
+    "image": "build/kernel.mtimage",
+    "mode": "reference",
+    "seed": 1,
+    "schedules": true,
+    "started": "1793433660",
+    "duration_ms": 1300
+  },
+  "results": [
+    {"test": "Fixture-Agree.AgreeTest>>testPasses", "status": "passed", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Agree.AgreeTest>>testFailsAlike", "status": "failed", "message": "[seed 1] Assertion failed: 3 ~= 4", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Agree.AgreeTest>>testSkipsAlike", "status": "skipped", "message": "needs WS-L1.1, WS-L1.2 (ADR-022 L)", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Conformance-LevelZero.LevelZeroHashTest>>testRunsOnlyUnderTheFlag", "status": "passed", "seed": 1, "orders": [], "duration_ms": 4},
+    {"test": "Fixture-Agree.FeatureTest>>testNeedsTheFeature", "status": "passed", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Seeded.SeededTest>>testOutcomeDisagrees", "status": "failed", "message": "[seed 1] Assertion failed", "seed": 1, "orders": [], "duration_ms": 2},
+    {"test": "Fixture-Seeded.SeededTest>>testMessageDisagrees", "status": "failed", "message": "[seed 1] Expected 3 but was 5", "seed": 1, "orders": [], "duration_ms": 2},
+    {"test": "Fixture-Seeded.SeededTest>>testFailsOnlyUnderTheFlag", "status": "error", "message": "[seed 1] ZeroDivide", "seed": 1, "orders": [], "duration_ms": 1},
+    {"test": "Fixture-Scripted.ScriptedTest>>testOneProcessKeepsItsTrace", "status": "passed", "seed": 1, "orders": ["oneProcess"], "checkpoints": ["childAccepted", "noteA", "level0Issued", "level0Started", "noteB", "level0Completed", "level0Resolving", "level0Accepted", "noteC"], "duration_ms": 3},
+    {"test": "Fixture-Scripted.ScriptedTest>>testTraceDisagrees", "status": "passed", "seed": 1, "orders": ["fixedOrder"], "checkpoints": ["noteA", "level0Issued", "noteC", "level0Accepted", "noteB"], "duration_ms": 3},
+    {"test": "Fixture-Scripted.ScriptedTest>>testTwoProcessesReorderLegally", "status": "passed", "seed": 1, "orders": ["twoProcesses"], "checkpoints": ["childReady", "awaitOutcomeParked", "noteZ"], "duration_ms": 3},
+    {"test": "Conformance-LevelZero.Level0WorkloadTest>>testDigest", "status": "skipped", "message": "needs WS-L1.1, WS-L1.2 (ADR-022 L)", "seed": 1, "orders": [], "duration_ms": 0},
+    {"test": "Fixture-Unknown.UnknownTest>>testTheOracleNeverRan", "status": "passed", "seed": 1, "orders": [], "duration_ms": 1}
+  ]
+}

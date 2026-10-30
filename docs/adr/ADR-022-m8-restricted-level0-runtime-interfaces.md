@@ -4393,6 +4393,123 @@ My heavy jobs met two other slices' holds:
 
 Nothing of the slice runs, and the measuring lock is free.
 
+## Implementation notes of slice L1.3 (WS-L, round 2)
+
+Slice WS-L1.3 (2026-10-30; a follow-up of slice L1.2) on main 4af8938, where L1.2, E9.1 and A12.3
+are merged. Its subject is G.5 (ii)'s idle row: L1.2's hold had measured the idle `Plain` loop at
+2.08 % under the flag, against main 5c5bc52's 0.81 % and the 2 % that G.5 (ii) allows. It tried
+the lever L1.2's notes named, then WS-P2.2's.
+
+Each try was measured in a window of its own against main 4af8938, whose base was built in the
+scratch directory: `level0_costs --only idle` (three pads; `Plain`, `rejected:`, `pure:`) and
+`--only attempt,handoff`. The flag was off and on alternately, run by run; each row had a warm-up
+and the median of five runs. **Both tries are reverted by their keep rules: the slice changes no
+code.**
+
+**The quiet reading of main.** In try 1's window main 4af8938 — L1.2's code — costs **0.00 %**
+on the idle `Plain` loop under the flag: the median of the pads, 1.94 / 0.00 / 0.00 %. That
+window's quiet reading was 2.7 %, after a 14-minute wait; the sections' brackets were 2.7–3.0 %
+by my script and 5.0 / 3.1 % by the bench. In try 2's window main costs 0.26 % (0.26 to
+0.86 %). **On a quiet machine L1.2's code costs about nothing on the idle loop. The 2.08 % of
+L1.2's hold was that session's layout and noise.**
+
+**Try 1: the hold's arms out of the hot loop.** The lever of L1.2's notes:
+- `Exec::Level0Hold` removed. The hold rode in L1.1's one `Exec::Level0Wait` arm, which carried
+  the `Resolution` (`Wait` or `Hold`) instead of the slot.
+- `Interpreter::level0_park` and `level0_park_send` cold and never inlined, each choosing the
+  frame and the wait; `level0_park_checkpoint` folded into the first.
+- The barrier gate in `send` L1.1's match again.
+
+I did not fold the hold into `Exec::Control`, as the brief had it. Building the parked step in the
+cold `level0_resolution` needs the instruction's `pc`, from which the `ReExecute` frame executes
+the instruction again, and that function does not have it. Passing it would add two arguments at
+every barrier's and observation's call site in `exec`: more code in the hot function, the
+opposite of the lever.
+
+Window: the lock taken 16:52:47, released 17:18:52. Numbers, this tree / main, the medians of the
+pads with their ranges:
+
+| row | flag off, ms | flag on, ms | cost under the flag |
+|---|---|---|---|
+| `Plain` | 3077 (3074–3091) / 3035 (3035–3044) | 3109 (3107–3120) / 3035 (3035–3103) | 0.97 % (0.94 to 1.14) / 0.00 % (0.00 to 1.94) |
+| `rejected:` | 3245 (3236–3246) / 3214 (3212–3228) | 3254 (3254–3262) / 3210 (3202–3225) | 0.28 % / −0.09 % |
+| `pure:` | 3220 (3217–3244) / 3191 (3162–3205) | 3230 (3212–3269) / 3206 (3190–3208) | 0.40 % / 0.47 % |
+
+- `attempt` (`one:`): 120 ns a send on one worker and 115 on 15, against main's 85 and 80.
+- `handoff` (`zero:`): 85 ns a send against 90.
+
+The keep rule was: the `Plain` loop's median cost under the flag falls, and no other row moves
+beyond its spread. The cost did not fall, and every loop ran about 1 % slower with the flag off,
+which is the binary's layout. **Reverted.**
+
+**Try 2: fail fast on a full table.** WS-P2.2's finding, from the code:
+- An accepted slot stays `Resolved` until its issuing frame returns (D.5).
+- So a loop that sends a candidate from its own frame — the doit's — makes eight attempts and then
+  runs with a full table.
+- Every later candidate send of that frame pays all of `level0_consider` and then runs inline:
+  the predictor's lookup, the process's and the operands' checks, the authority's `verdict_at`,
+  the scheduler's slot lookup, the `Arc` clone, `take_inline`, `level0_sweep` and the slot search.
+- The predictor learns nothing from it.
+
+The change: after the process's cheap checks, which come after the predictor's say so that its
+side effects stay as they were, an existing table is swept, and with no free slot the send runs
+inline at once. The later sweep went: an existing table has been swept by then, and a new one is
+all free. The counts are unchanged: a 2 000-send loop makes 2 000 candidates, 8 attempts and 8
+acceptances on both builds.
+
+Window: the lock taken 17:25:05, released 17:48:24. The quiet reading was 2 % at 17:36:08, after
+an 11-minute wait; the brackets were 2.3–2.8 %. Numbers:
+
+| row | flag off, ms | flag on, ms | cost under the flag |
+|---|---|---|---|
+| `Plain` | 3054 (3050–3056) / 3038 (3023–3043) | 3068 (3058–3075) / 3049 (3046–3051) | 0.39 % (0.13 to 0.82) / 0.26 % (0.26 to 0.86) |
+| `rejected:` | 3191 (3186–3209) / 3192 (3187–3199) | 3207 (3203–3240) / 3195 (3192–3221) | 0.38 % / 0.25 % |
+| `pure:` | 3174 (3168–3190) / 3196 (3179–3198) | 3178 (3155–3181) / 3186 (3164–3188) | 0.13 % / −0.38 % |
+
+- `attempt` (`one:`): 282 / 283 ms with the flag off and 294 / 301 ms with it on one worker, so
+  **60 against 90 ns a send**. On 15 workers, **55 against 85**.
+- `handoff` (`zero:`): **50 against 75 ns a send**.
+
+The full-table path fell by about a third, 25 to 30 ns a send. That is beyond the spread of main's
+readings over both windows (80 to 90 ns). But the `Plain` loop's times moved beyond their spread
+with the flag off and on alike: +16 and +19 ms, about 0.5 %, and the ranges do not overlap. The
+rule was: keep it if the `attempt` row falls beyond its spread and no idle row, the flag off or
+on, moves beyond its own. So it is **reverted**.
+
+The flag-off path does not run the changed code. Both tries' binaries ran the `Plain` loop 0.5 to
+1.4 % slower with the flag off than main's. That is a difference of the binaries' layout, not of
+the code measured: the two were built from trees at different paths, which alone changes the
+strings the binaries embed.
+
+The change, for P2.2's table and a later decision: in `level0_consider`, after the process's
+checks,
+
+```rust
+if let Some(table) = process.level0.as_deref() {
+    self.level0_sweep(heap, process, table);
+    if table.free_slot().is_none() {
+        return None;
+    }
+}
+```
+
+with the later `level0_sweep` removed.
+
+**The attempt and handoff rows, corrected.** L1.2's notes put those rows' "9 attempts, then none"
+down to the predictor's suppression. P2.2's reading is the right one:
+- The rows send their candidate from the doit's own loop.
+- Its eight accepted slots stay `Resolved` until the doit returns (D.5). The ninth attempt is the
+  one a guard dropped; its slot was rewound and freed.
+- Every later send runs inline through the full-table path above.
+
+So those rows never measured the predictor nor an attempt's round trip: they measure the
+full-table path's cost per send. So does L1.2's `pure50:` thrash row, which is observed at once
+from the doit's loop.
+
+**Verification**: the tree is main 4af8938's code, with no crate changed. `scripts/check.sh` is
+green on it with these notes. The constants are unchanged (P2.2's). Nothing of the slice runs,
+and the measuring lock is free.
+
 ## Implementation notes of slice A12.3 (WS-A12, round 2)
 
 Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37
@@ -4692,3 +4809,457 @@ bound, its 5 tests in 359 s. `scripts/check.sh` on the final tree (a607ccc, thes
 sentence apart) passed every gate, 2026-10-30 15:58 to 16:15, its `Conformance-LevelZero` under
 `--level0` 43 tests, 32 passing and 11 skipped under each executor; two earlier runs were stopped
 by the slice's guard inside their `cargo test` when WS-L1.2 took the measuring lock (14:33, 15:57).
+
+## Implementation notes of slice E9.2 (WS-E9, round 2)
+
+Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the owner's cuts to 0.1.x (D37,
+question 6) — and the processes tool's Workers column (L.5 as amended by the owner's decision D43),
+in `corpus/Web-Tools`, `corpus/Web-Server`, `web/`, `tools/browser_check.py` with
+`tools/browser_legs.py` and their tests, over a small runtime change; ADR-008's notes "M8, the 0.1.x
+cuts and the Workers column" record it in the protocol's terms, `docs/web-tools.md` the shapes.
+What landed, with the exact names:
+
+- **The scheduler's word** (`mt-sched`, a section of its own in `scheduler.rs`; none of WS-A12's
+  driver functions or WS-L's helper-entry functions touched). One `WorkerRun` record per worker
+  thread (`Scheduler.runs`, sized by `new` and `with_secondary_pool`), alone on its 128-byte line:
+  `word`, 0 or the pid the worker runs with `RUN_SHELL` (bit 63) set for a speculative attempt's
+  shell, which runs under its owner's pid (L1.1's notes); and `object`, `steps` and
+  `parked_shell`, published only while the worker parks at a safepoint with the process. The
+  functions: `publish_run(worker, pid, shell)` and `clear_run(worker)` (relaxed stores, the run's
+  start and end), `publish_parked(worker, object, steps, shell)` and `clear_parked(worker)`,
+  `worker_runs() -> Vec<WorkerRunInfo>`, `others_running(worker)` and `worker_counts() ->
+  Vec<PoolWorkers>` (per pool: the threads, the busy ones, those running a shell, and the idle
+  bookkeeping's spinning and sleeping counts). `mt-interp`'s executor publishes in `run_quanta`,
+  which every run of a process passes — `run_one`'s, a driver's inline invocations (`run_claimed`,
+  `run_family_driver`), a helper's shells and an owner's help (`run_level0_attempt`) —: two relaxed
+  stores per run, the parked pair only when the attention word stops the world.
+- **The Workers column** (D43). `processesSnapshot`'s records gain `workers` and `workerParts {
+  running. attempts. members }`: the worker running the process, those running its attempts'
+  shells, and those running a member of its structured operations at any depth, read through
+  `Ledger::structured_ancestry` (ADR-019 I.2's: a fork's parent is its scope's owner, an
+  invocation's its operation's). Under the parallel executor the snapshot is read inside a world
+  stop (`Interpreter::stop_world`, a quiescence round) whenever another worker publishes a run, so
+  that a process another worker holds is named from the object its worker published as it parked,
+  with its steps — where before the slice its row showed neither —; the caller's own row comes
+  first.
+  `RuntimeDiagnostics workers` (the new primitive `workersSnapshot`, WS-L's table) answers `{
+  executor. total. busy. attempts. spinning. sleeping. pools }`, counts only. In the tools:
+  `diag.workers`, the rows' two keys, the **Workers** column after **Steps** (blank for none, its
+  title the parts), the line above the table ("Workers: 15 of 15 busy · …"); the members' names and
+  steps under `serve --parallel`. A shell's attempt counts for its owner (`attempts`), a member's
+  run for the member and each structured ancestor (`members`). Data: an evaluation's
+  `parallelCollect:` over 14 busy members on 15 workers reads 14 on its row and "15 of 15 busy";
+  under `--level0` an owner with two attempts running reads `{ running 0. attempts 2. members 0 }`
+  (it was helping one itself).
+- **The cuts.** `diag.workers` (above). `lifecycle.actors`: the actors the session holds a handle
+  for — its evaluator (the front process's control), the listener, the sources writer, and every
+  `ActorControl` or `ActorReference` an evaluation answers (`ToolSession >> keepIfActor:`,
+  `keepActor:control:`, at most `keptActorsLimit`, 16), a control's reference taken in the
+  evaluating process, its principal — each `{ ref, name, role, state, turn, control, closable,
+  reason }`, `turn` the pid of its current turn (`RuntimeDiagnostics actors`' `activeTurn`, matched
+  by the reference's identity hash): the listener and each session's evaluator one row whose turn
+  changes (E9.0's note). In a durable session the front process answers it, an evaluation running
+  or not: its evaluator hands it the references (`ToolEvaluator >> shareActorsThrough:`, its first
+  message after the init turn, then `shareActor:`; `ToolSession >> takeSharedActors` every slice).
+  `lifecycle.closeActor { ref }` closes through the control (`ActorControl >> close`, §15.7) when
+  the session's process is its principal, refusing otherwise (`closeRefusalFor:role:state:`,
+  `mayClose:`). `inspect.elements { ref, from, limit }` (`inspectElements:id:`): the indexed
+  elements a page at a time, `elementsPageDefault` 64, `elementsPageMaximum` 256;
+  `unavailableOperations` is empty. The page: "This session's actors" (badge *lifecycle*) with
+  **Close…**, the Inspector's **Elements** with **Previous** and **Next**.
+- **Restricted Level 0 in the tools** (N.1, N.3; ADR-008's amendment). `diag.levelZero` answers
+  `RuntimeDiagnostics levelZero` under `ToolSession class >> levelZeroFieldNames`
+  (`levelZeroDiagnostics`), counts only. `diag.attempts` names the four elements a Level 0
+  attempt's record appends (L1.2's `LEVEL0_ATTEMPT_FIELDS`: `kind`, `class`, `selector`, `slot`,
+  in `attemptFieldNames`) and counts those records apart (`attemptsAnswerOver:limitedTo:`,
+  `isLevelZeroAttempt:`): `level0` and `level0ByState`, while `byState`, `retries`, `families`,
+  `members` and `byMember` count the transactions alone and `total` every record. The page: the
+  badge *Level 0* beside *diagnostics* in the heading while the mode is `restricted` or a Level 0
+  record is listed, a line of the session's counts (`describeLevelZero`), the totals line with the
+  Level 0 attempts apart, and a **Kind** column after **Name** — `transaction`, or the badge
+  *Level 0* with the method (`Class>>selector`) and the slot (`describeAttemptKind`,
+  `#markLevelZero`).
+- **The legs.** `browser_check.py --cancel` (the first tab's front process cancelled from the
+  second tab's Processes view, its tab reconnecting to a new session) and `--workers` (the column
+  under `serve --parallel`, `assess_workers`), `--inspect`'s sixth step (the pages,
+  `assess_elements_pages`), `--attempts`' fifth step `attempts.level0_rendering` (stubbed answers
+  with the flag and without, `assess_level0_rendering`) and its sixth, N.3's `attempts.level0` — a
+  future's `Level0Fixture sumTo: 1000` held at `#level0Completed` (a `ScheduleScript` bound to the
+  owner's name, F.4) in one tab, listed from the other (`level0_held_doit`, `assess_level0_held`),
+  skipped with its reason and the leg incomplete against a server without the flag;
+  `browser_legs.py`'s `SERVER_OPTIONS` starts `--workers`' server with `--parallel` and
+  `--attempts`' with `--level0`.
+
+**Departures**, each decided conservatively:
+
+1. **An actor an earlier evaluation of a durable session spawned is listed, not closable.** D.7
+   meant `lifecycle.closeActor` for "the actors the session's own evaluations spawned and kept";
+   E9.0 moved the evaluations into turns of the evaluator actor, each a fresh process, and an
+   `ActorControl` speaks for its principal, the spawning process, or for a turn of the actor itself
+   (ADR-017 E.2, `Interpreter::spawner_holds`). So in the browser such an actor can be closed only
+   by the evaluation that spawned it or by its own turns; the row says so and the close refuses
+   (`OwnershipError`). A session evaluating in its own process (a test's) closes its evaluations'
+   actors. Letting a later turn of the spawning turn's actor speak for the control — the actor
+   being the turn's principal for its regions already (ADR-017 A.3) — would change ADR-017's
+   authorization rule, not the tools; it is a question for the owner, not built.
+2. **Two more words beside the per-worker word**: the parked object and steps, written only at a
+   safepoint's park. Naming a running process needs its object, which only its worker holds; a
+   world stop orders the worker's stores before the leader's reads, and no collection moves an
+   object inside a quiescence round, so neither the collector nor the word need change.
+3. **`processesSnapshot` stops the world** under the parallel executor whenever another worker
+   runs anything (once per Processes view refresh, as `waitChainsSnapshot` already did); a quiet
+   image takes no stop. A process another worker holds at another kind of safepoint (one waiting
+   to lead a round of its own) keeps its row without name or steps, as before.
+4. **The count is inclusive**: an evaluation's row counts its members' workers and each member's row
+   its own, so the column answers D43's question per process; the line above the table counts the
+   busy workers once.
+5. **`diag.workers`' busy is the published word** (the asking session's worker always): a worker
+   between two runs — a driver claiming positions, a settlement — counts idle for that moment.
+6. **A shell parked at a safepoint names its owner** (its object is the owner's, L1.1's departure 1)
+   without steps: an owner helping its own attempt is parked in its worker's interpreter meanwhile.
+7. **The caller's own row comes first** in `RuntimeDiagnostics processes`, since
+   `ConnectionTask class >> activeProcessPid` finds it by its name and state and other running rows
+   have names now.
+8. **`diag.levelZero` is the slice's** although its brief names only the view's badge and leg: N.3
+   and ADR-008's amendment give the operation to E9.2, and the view shows its record while the mode
+   is `restricted`. A transaction's record keeps its seventeen elements and no `kind` (the page
+   says `transaction`), and `byState` counts the transactions alone, so that a transaction's
+   `running` and an attempt's are never tallied together; `total` stays every record, which
+   `limit` cuts.
+9. **The attempts leg runs under `--level0`.** `attempts.level0` needs restricted Level 0, so
+   `tools/browser_legs.py` starts `--attempts`' server with `--level0` (`SERVER_OPTIONS`) and every
+   step of the leg runs under the flag — the held transaction, the access cycle and the families
+   pass there as without it, as they did on main c50e1e6 before L1.2's merge, where the Level 0
+   step alone failed (no hold yet) —; against a server without the flag the step is skipped with
+   its reason and `attempts.complete` is false. The hold is L1.2's (F.4: `#level0Completed` bound
+   to the owner's name), built after L1.2 was on main as the brief ordered; the leg forgets no
+   prediction — a fresh server's predictor has seen nothing of `Level0Fixture class >> sumTo:`,
+   and moving the code epoch would install a method into the served image.
+
+**For the slices beside it.** WS-D8.2: the release gate's step 4 may add `--cancel` and `--workers`
+(D37's cut is shipped; `test_release_gate.py`'s check that no code line names `--cancel` goes with
+it: one word in `browser_flags` and in `FLAGS`), `browser_legs.py` starting `--workers`' server
+with `--parallel` and `--attempts`' with `--level0` (`SERVER_OPTIONS`; without the flag the leg's
+`complete` is false). WS-H2.2:
+`SECURITY.md`'s diagnostics bullet gains `diag.workers` (counts), the Workers column (a count per
+process, no worker identity), `lifecycle.actors` with `lifecycle.closeActor` (the session's own
+actors, closed only by their principal) and `inspect.elements` (under the task's authority);
+`docs/architecture.md`'s section 9 the Workers column among the diagnostics. WS-P2.2 and WS-A12:
+the run word costs two relaxed stores per run of a process (`run_quanta`); the parked pair costs
+nothing but at a world stop. WS-L1.2: the tools name its records' four elements as its branch has
+them (`kind`, `class`, `selector`, `slot` after the seventeen) — a change of their order or number
+is a change of `ToolSession class >> attemptFieldNames` too.
+
+**Verification** (2026-10-30, on the slice merged with main 4af8938: WS-E9.1, WS-L1.2 and WS-A12.3
+on it). `scripts/check.sh` green. The SUnit suite: 1768 tests, 1681 passing and 87 skipped under
+each executor, 1721 passing and 47 skipped under `--level0` with each, the fault-injection build
+1725 passing and 43 skipped under each — main's 1760 tests with 1673, 1713 and 1717 passing, and the
+slice's eight `ToolSessionTest` legs (`diag.workers` counts only; the Workers counts of a
+`parallelCollect:`; `lifecycle.closeActor` on an idle actor with its refusals and on a busy one; a
+durable session's actors with its evaluator's turn; `inspect.elements` past one page;
+`diag.levelZero` with the flag and without; Level 0 records counted apart) —. Over 200 parallel,
+100 reference and 100 parallel `--level0` seeds the Workers leg and the actors' legs hold. Small
+changes to other streams' files, each in a commit of its own: WS-L's kernel table registers
+`workersSnapshot` with `RuntimeDiagnostics workers` and the `PRIMITIVES.md` rows; WS-D8's
+`StagedConformanceTest` (R-21.1-08) asks `inspect.elements` beside its siblings, notReadable over
+another principal's object, where it pinned the cut's `unavailable`, with the row's note and the
+statement's text; `mt-tx`'s test pin of the registry's size (253, 29 diagnostics). The browser
+checks against throw-away servers on `--port 0`: all thirteen legs pass — the default,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--attempts` (its server under `--level0`: the held
+transaction, the access cycle, the families, the Level 0 rendering and `attempts.level0`, an
+attempt of `Level0Fixture class>>sumTo:` in slot 0 listed `issued` with its owner waiting on
+`level0`, the badge, the session's counts with one attempt live, the doit answering 500500 once
+released), `--edit`, `--inspect` with its pages, `--reload`, `--busy`, `--cancel-evaluation`,
+`--takeover`, and the new `--cancel` and `--workers` (under `serve --parallel`: "Workers: 15 of 15
+busy", the evaluation's row 14, its 14 members named and running) —; the tool tests green.
+
+**Data, not a measurement** (the integrator's word: no quiet machine to wait for; each run between
+CPU readings, main 4af8938's release build beside the slice's merged with it). C.1's `Plain` loop
+(`tx_costs --only plain`, the builds alternating, medians of 7): 3079 ms per million iterations on
+main, 3100 on the slice (+0.7 %; the runs 3056–3108 and 3063–3108 overlap), at 8.2 % CPU before and
+10.0 % after. `sched_costs`' scheduling rows, main twice and the slice once (its run began at 86 %
+CPU): the overhead per future of 10 µs bodies 3.57 and 3.43 µs against 3.38 under the reference
+executor, 3.60 and 3.44 against 3.72 on one worker; the speed-ups on 15 workers 2.05× and 2.05×
+against 2.10× (10 µs bodies), 9.67× and 8.33× against 9.01× (100 µs), 10.65× and 9.08× against
+9.61× (1 ms); a future's round trip 2.04 and 2.06 µs against 2.30 (reference), 6.68 and 6.08
+against 6.20 (15 workers); the subdivisions' 8.95× and 8.44× against 9.04× on 15 workers, the
+allocating callbacks at 93.0 % and 92.7 % against 93.2 % of the compute-only ones. Main's two runs
+differ more than either differs from the slice's: the rows did not move, and no measuring window
+was asked for.
+
+## Implementation notes of slice D8.2 (WS-D8, round 2)
+
+Slice WS-D8.2 (L.5's round 2; L.9's row D8.2; F.2–F.6, K.3–K.5, M as D47 amends it) on main
+cfc388f (D46 and D47), the conformance side of round 2 beside WS-L1.2, which builds the mechanisms
+several of its tests need. What landed, with the exact names:
+
+- **The workloads (F.3; `corpus/Conformance-LevelZero`).** `Level0Workload` keeps D8.1's shape —
+  `seed:`, `seed`, `sizes`, `run`, `digest` — and runs through **`Level0WorkloadRun`** (new), the
+  driver: an ordinary object with the fields `workload`, `state`, `fixture`, `cell`, `kernels` and
+  `results`, every method of which reads one of its fields, so that none of its sends is ever a
+  candidate (C.1: an ordinary receiver is admitted only under `NO_RECEIVER_READ`), every method
+  runs inline in the continuation, and each family issues all its kernels before it observes any
+  (`next:`, the seeded draws, stores into `state`, a barrier, so the draws come first). Its eight
+  families, `run` sending them as a cascade and each recording its result in `results`: `numeric`
+  (two to eight independent sends, the width drawn, of `sumTo:`, `harmonic:`,
+  `digitSumOfFactorial:`, `gcdSumTo:`, `floatSeries:` and `collatzLongestBelow:`, class-side and
+  instance-side), `sequences` (`pipeline:` and `map:over:` over an Interval and a read-only Array,
+  `map:over:`'s block capturing nothing, a plain binding, or a `var` cell — refused at candidacy),
+  `strings` (`numbersJoined:`, `shout:times:`, `symbolFor:suffix:`, whose `asSymbol` is a guard),
+  `hashes` (`Level0Fixture hashedStructuresOf:` and `Level0Kernels valueFactsOf:`: facts only),
+  `signals` (`ZeroDivide`, `SubscriptOutOfBounds`, `MessageNotUnderstood` after loops, handled in
+  the issuing frame), `prefix` (C.7: two guarded sends, a long prefix reading `fixture`'s datum and
+  `cell`, a `SharedStorage`, a pure send, then the observation), `thrash` (twelve guarded sends
+  observed at once) and `corpus` (one of four pairs of the corpus's own pure methods by the draw).
+  **`Level0Kernels`** (new) holds the kernels: class-side the full set, instance-side `sumTo:`,
+  `harmonic:` and `digitSumOfFactorial:` (the ordinary receiver), and the class variable `var
+  Tally`, a shared cell of region 0 that only the boot's `initialize` writes, read by
+  `tallyAfterSumTo:` (B.2: `read_shared` answers `Guard`). A digest costs about 5 ms without the
+  flag (data, a busy machine).
+- **`Level0WorkloadTest`** keeps D8.1's two tests and gains four, one per kind the brief names:
+  `testTheThrashWorkloadIsSuppressedAndAnswersTheOraclesResult` (a guard's drop and a suppression
+  over seeds 1 to 4), `testTheSignallingKernelsDropAndTheirHandlersAnswer` (a drop with the cause
+  exception), `testTheGuardedKernelsRewindTheLongPrefix` (a guard's drop and a rewind) and
+  `testTheCorpusMethodsAnswerTheOraclesResult` (seeds 1 to 8, all four pairs of sites), each
+  comparing one family's result inside `withoutLevelZeroDo:` with the flagged run's and asserting
+  that the flagged run attempted (`deltasOf:seed:`); they and D8.1's three that named WS-D8.2
+  (`Level0WorkloadTest`'s two, `Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigest`)
+  skipped with `needs WS-L1.1, WS-L1.2 (ADR-022 L)` until WS-L1.2's `withoutLevelZeroDo:` merged
+  (main 4af8938), and run since f0094ee: every one of the package's 47 tests runs under the flag.
+- **The runner (`crates/manytalk/src/test.rs`).** A passing test that completed a script keeps its
+  pass trace (`script_status().trace`) in a single-seed run, and the results file writes
+  `checkpoints` for any entry that has one (a failing entry's before); a passing soak keeps none.
+  `a_passing_single_seed_scripted_test_keeps_its_pass_trace` covers it.
+- **`tools/level0_diff.py`** (new; F.2–F.4, K.4): `results --pair ORACLE[,…] FLAGGED[,…]` (repeated)
+  `[--traces] [--trace-tests FILE] [--require-passing TEXT]…`, `tests` (a selection under the
+  oracle, `--reference --level0` and `--parallel --level0`, each `--coverage` into `--out`) and
+  `workloads` (`(Level0Workload seed: N) digest` under `manytalk run` per seed: the oracle,
+  `--reference --level0`, and `--workers N --level0` for each `--workers`, 1 and the default count
+  by default). Its rules: a flagged test's status and message (the seed prefix dropped) are the
+  oracle's worst outcome's; the oracle's skips "needs manytalk --level0" and "needs feature
+  fault-injection" do not bind, the flagged outcome then passing or skipping; a flagged test the
+  oracle never ran is reported; `--require-passing` over every flagged file, a pattern no file
+  matched reported; `--traces` between single-seed runs of one executor and seed, the `level0…`
+  names left out; the workloads' digests equal, every flagged run attempting, the oracle
+  considering no candidate. Exit 0, 1 (a disagreement, printed `level0_diff: DISAGREEMENT …`) or 2.
+  `conformance/level0-trace-tests.toml` (new) lists the traced tests in `[[group]]`s with a
+  `reason`: 65 scripted tests. `tools/tests/test_level0_diff.py` (11 tests) runs it over
+  `tools/tests/fixtures/level0_diff` — `oracle.json`, `flagged.json` with six seeded
+  disagreements (an outcome, a message, a flag-only test erring, a test the oracle never ran, a
+  reordered trace among level0 names, a workload test skipped) and two agreements a careless check
+  would flag (a trace equal once the level0 names go, a multi-process test reordered and unlisted),
+  `agreeing.json` (a soak naming other seeds), `trace-tests.toml` — and over stand-in binaries, one
+  answering another digest under the flag at seed 3.
+- **`scripts/stage7-gate.sh`** (new; K.4) `[--seeds N] [--out DIR] [--dry-run] [--no-build]
+  [--skip-stage6] [--stage6-out DIR]`, its steps as K.4 numbers them: 0 the binaries and an image;
+  1 `stage6-gate.sh --seeds N --out DIR/stage6 --no-build` (`--dry-run` below 1000 seeds), or with
+  `--skip-stage6` a check that the stage-6 gate's five results files are in `--stage6-out`; 2
+  `reference-level0` (the suite at seed 1), `reference-fi-level0`, `interleavings-level0`
+  (`Conformance-LevelZero` over reference seeds 1..300) and `gc-stress-level0`
+  (`MANYTALK_GC_STRESS=97`, seeds 1..10); 3 `soak-level0` (the stage-6 soak's selection verbatim,
+  `--parallel --level0 --seeds 1..N --test-budget 100`), `soak-fi-level0`, `one-worker-level0`
+  (`--workers 1`, seeds 1..min(N, 100)) and `gc-stress-parallel-level0`; 4 `differential`
+  (`level0_diff.py results --traces --require-passing Level0WorkloadTest`, every flagged file
+  paired with the stage-6 gate's `results.json`, the fault-injection runs with its `results-fi.json`
+  too) and `workloads` (`level0_diff.py workloads --seeds 1..min(N, 100)`); 5 `exit-tests`
+  (`MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows --test
+  level0_model --test tx_grants`) and `model-check` (`level0_model -- --include-ignored`); 6 the
+  plans 7 to 2, `conformance_sync.py --check`, `spec_matrix.py --check`, `gate-stage6` (a dry run)
+  and `gate-stage7` (`--stage 7 --require-mode reference,parallel --require-soak N` over the
+  stage-6 gate's five files and the eight flagged ones; a dry run below 1000 seeds, with
+  `--dry-run` or after a failed step). `tools/tests/test_stage7_gate.py` (8 tests) keeps the
+  soak's and the fault-injection selections equal to the stage-6 gate's, the package filter
+  selecting exactly `Conformance-LevelZero`, every flagged run carrying `--level0` and writing a
+  file the differential check pairs and the ingestion reads, K.4's order, every step's limit, the
+  help and the refusals.
+- **The release gate** (K.4, M as D47 amends it): step **1b** `scripts/stage7-gate.sh --seeds N
+  --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` (with `--dry-run` below 1000
+  seeds, the limit 3600 + 18·N s); step 3's legs `statement-reference-level0` and
+  `statement-parallel-level0`; step 4's leg list gains `--reload`, `--busy`, `--cancel-evaluation`
+  and `--takeover` (WS-E9.0's, D42); step 8 expects `release_version=0.2.0` of `Cargo.toml`'s
+  workspace version, the version line and the CHANGELOG's heading — failing until round 3 sets the
+  version, as J.1 intends; the summary repeats the stage-7 gate's verdict and the differential
+  check's lines. `test_release_gate.py` gains step 1b's order and directory, step 3's legs and step
+  8's shell run against stand-ins (passing on 0.2.0, failing on each of the three wrong), and the
+  eleven steps (17 listed).
+- **The plans and the matrix.** `stage_plan.py --stage 7 --check` and `spec_matrix.py --check`
+  green, both rows `planned` — no run of this slice ingests 1000 seeds; `test_stage_plan.py` counts
+  47 tests of the package, all 47 running (no skip line is left).
+
+**Departures**, each decided conservatively:
+
+1. *Every test of the slice waited for WS-L1.2*: the in-process differential form needs
+   `withoutLevelZeroDo:`, which WS-L1.2 built; the comparison across sessions, which needs
+   nothing more, ran from the start (`level0_diff.py workloads`, the gate's step 4). Before the
+   merge a scratch image with a stand-in `withoutLevelZeroDo:` (the block's value, the epoch moved
+   after it, never committed) ran the seven tests green over reference seeds 1..5, parallel seeds
+   1..100 and under `MANYTALK_GC_STRESS=97` with both executors; after it they run on the real
+   primitive (the final verification below).
+2. *The three skeletons' skip lines name WS-L1.2 alone* (`needs WS-L1.1, WS-L1.2`), D8.2's part
+   being in; no test's name or row changed, `Level0Workload`'s protocol neither.
+3. *`run` and `digest` delegate to a driver.* A send from the continuation of a method with a loop
+   or four sends is itself a candidate and runs whole as one attempt, its callees inline in the
+   `Speculative` mode (C.4: depth one): D8.1's `digest` was one attempt from the test and its `run`
+   issued nothing. The driver's field reads keep every one of its methods inline (C.1), and the
+   workload's two messages are under the cost hint.
+4. *Four tests beyond the skeletons'*, one per kind the brief names (above), in the class F.2's
+   form gives them.
+5. *The runner keeps a passing scripted test's trace* (single-seed runs): F.2 reads the trace and
+   the script's roles from the results file, which recorded a trace for failing entries only and
+   no role at all (`run.schedules` is a boolean; the trace names checkpoints, never processes).
+6. *Every traced test is in the explicit list*, F.2's recognition by roles being unbuildable from
+   the results file (5). The list is empirical: 65 of 187 scripted tests held one status and one
+   trace over 120 survey runs (the scripted tests alone over reference seeds 1..40 and the whole
+   suite over 1..20, each flag off and on); the whole suite's runs dropped four the filtered runs
+   kept (`ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransactionAborts`,
+   `ConformanceLocalGrantTest >> testADelayedWriteLandsAfterAnAbort` and two `ToolSessionTest`
+   legs), a whole suite's earlier tests changing the session the later ones run in. The gate
+   compares the whole suite's runs at seed 1. The list's comment says how an entry leaves it.
+7. *K.4's trace invariance against the release's binary is not built*: the `v0.1.0` binary's
+   results files carry no pass trace of a passing test (5), and the gate builds no second binary.
+   The flag off's invariance stands on the stage-6 gate's outcomes on this tree, every row of
+   stages 1 to 6 under both executors; `level0_diff.py results --pair <a 0.1.0 run> <a flag-off
+   run>` compares outcomes should the integrator want the release's binary read.
+8. *`--stage6-out DIR`*, beyond K.4's options: `--skip-stage6` must read the stage-6 gate's
+   results (K.4 step 6, "over steps 1 to 3's files"), so the release gate names its step 1's
+   directory.
+9. *Steps beyond K.4's text*, from the plan's `blocked_by` ("under MANYTALK_GC_STRESS") and F.6:
+   the package under GC stress with both executors, on one worker, and the fault-injection build's
+   reference selection under the flag (stage 6's pairing).
+10. *The flagged runs' oracle is the reference executor's run without the flag* (F.2), the parallel
+    soaks' included; the fault-injection runs' adds the fault-injection build's reference run.
+11. *The interleaving step runs the whole package over 300 reference seeds*, not the rows' tests
+    alone: every scripted test of the package, at little cost.
+12. *Step 8 reads the version three times* — `Cargo.toml`'s, the binary's, the CHANGELOG's —, its
+    messages without an apostrophe so that its shell can be tested as written.
+13. *`--cancel` stays out of step 4's list*: D37 cut it until WS-E9.2 ships it; E9.2's report or
+    the integrator adds it (one word in `browser_flags` and in `test_release_gate.py`'s `FLAGS`).
+    *Added by the integrator at this slice's merge (2026-10-30), with E9.2's `--workers` leg; the
+    test's check that no code line names `--cancel` went with it.*
+
+**For WS-L1.2, WS-P2.2, WS-H2.2 and the integrator:**
+
+- *WS-L1.2* (merged first): the seven tests that waited for `withoutLevelZeroDo:` lost their first
+  line after its merge, here (f0094ee), and `forgetPredictions` keeps L1.2's `waitForIdleActors`,
+  which this slice's flush had anticipated for the same race (the merge, b7a8d1f). D8.1's
+  `Level0Fixture class >> sumTo:thenDatumOf:` has no loop and two sends, so H.2's cost hint never
+  admits it: on this tree `Level0ProgressTest class >> thrash:reading:` over 100 sends tries 25
+  attempts — the inner `sumTo:`s, 24 accepted — and its one guard drop is `thrash:reading:` itself,
+  first sent as a candidate; `Level0Kernels class >> sumTo:thenDatumOf:` carries the loop inline (6
+  attempts, 6 guard drops, 95 suppressions over 100 sends). The skeleton's assertions hold either
+  way.
+- *WS-P2.2*: the families are a ready corpus of every attempt outcome (seed 3 under the reference
+  executor: 80 attempts, 43 accepted, 37 dropped — 30 by a guard, 3 by a signal, 4 by a rewind —,
+  33 rewinds, 146 suppressions; under the parallel one 106 attempts, 61 dropped, 6 waits); and
+  `level0_diff.py workloads` times nothing.
+- *WS-H2.2*: `docs/conformance.md` has "The workloads", "The differential check" and "The stage-7
+  gate" and the release gate's step 1b; `docs/development.md` the rows of `stage7-gate.sh` and
+  `level0_diff.py` and the map's lines; CONTRIBUTING's sentence on the stage-7 gate (the plan's
+  row) may name `--skip-stage6 --stage6-out` for the release gate's use.
+- *The integrator*: should G.5 remove the flag (A.4, L1.3), the removal touches
+  `scripts/stage7-gate.sh` and `tools/tests/test_stage7_gate.py`, the release gate's step 1b (its
+  `run_step`, help, `STEPS` and the dry run's 17 listed steps in `test_release_gate.py`, the
+  summary pattern's `stage-[67]`) and step 3's two `--level0` legs, `tools/level0_diff.py` with its
+  tests, fixtures and `conformance/level0-trace-tests.toml`, `Conformance-LevelZero` with the
+  workloads, and `docs/conformance.md`'s and `docs/development.md`'s stage-7 parts; step 8 keeps
+  `0.2.0` (D47), and the runner's pass trace may stay, harmless and useful to any scripted test.
+
+**The rehearsal** (`scripts/stage7-gate.sh --seeds 100 --out <scratch>`, 2026-10-30 11:27–11:50,
+22 min 46 s; the slice's tree at 531f462; another slice took the measuring lock at 11:37 and other
+slices' runs kept the machine busy: every time is data). Every step ran; the gate failed, on four
+steps, each understood:
+
+| Step | Result | s | Peak |
+|---|---|---:|---:|
+| build-release, build-fi, image | passed | 1 | 138 MB |
+| stage6-gate (100 seeds, a dry run) | passed — every step of it: the reference run 1575 passed and 91 skipped, the soak's 979 tests (888 passed, 91 skipped), stage gate 6 all 286 rows | 925 | 64.5 GB |
+| reference-level0 | passed — 1666 tests, 1607 passed, 59 skipped | 30 | 130 MB |
+| reference-fi-level0 | passed — 27 tests | 0 | 43 MB |
+| interleavings-level0 (seeds 1..300) | **FAILED** — 26 passed, 6 failed (Level0BarrierTest's three, Level0OperandTest's three: the harness, below) | 35 | 127 MB |
+| gc-stress-level0 (`MANYTALK_GC_STRESS=97`, seeds 1..10) | passed — 32 passed, 15 skipped | 11 | 57 MB |
+| soak-level0 (seeds 1..100) | **FAILED** — 979 tests, 919 passed, 59 skipped, 1 error (TaskSchedulingTest's helper, below) | 263 | 277 MB |
+| soak-fi-level0 | passed — 234 tests | 26 | 173 MB |
+| one-worker-level0 (seeds 1..100) | passed — 32 passed, 15 skipped | 11 | 126 MB |
+| gc-stress-parallel-level0 | passed — 32 passed, 15 skipped | 12 | 62 MB |
+| differential | **FAILED** — 3094 outcomes, 65 traces (all equal): the 6 and the 1 above, and the six `Level0WorkloadTest`s skipped (WS-L1.2) | 1 | 30 MB |
+| workloads (seeds 1..100) | passed — 400 runs, every digest the oracle's | 9 | 46 MB |
+| exit-tests, model-check | passed — under GC stress `level0_rows` 5, `level0_model` 2 (1 ignored) and `tx_grants` 18; then `level0_model`'s 3 with its full bound, 2.5 s | 27 | 66.6 GB |
+| plan-stage7..2, conformance-sync, statement-matrix, gate-stage6 | passed | 1 | 27 MB |
+| gate-stage7 (a dry run) | **FAILED** — stage gate 7: 286 of 288 rows, both stage-7 rows `planned` (four of their seven tests wait for WS-L1.2); mode gate and soak gate passed | 0 | 27 MB |
+
+Two of the four were defects the gate exists to find, both in tests, both fixed:
+
+- *The harness* (65a1f97): `Level0Case >> forgetPredictions` installs and removes a method, and
+  `SystemChangeNotifier`'s turns publishing the two changes speculate under the flag as any process
+  does; the trace records names, not processes, so at a few of the 300 seeds such a turn's attempt
+  stood among a region's passes ahead of the body's `#level0Issued`. `forgetPredictions` ended
+  with `SystemChangeNotifier flush`, and the package passed reference seeds 1..1000 under the flag;
+  WS-L1.2, which met the same race, had `forgetPredictions` wait for every actor to be idle
+  (`waitForIdleActors`), the stronger form, which the merge of main 4af8938 kept.
+- *`Kernel-Tests.TaskSchedulingTest >> waitUntilWaiting:`* (3ab72e5, a small change to WS-C's file):
+  it read `RuntimeDiagnostics processes` twice, and a process another worker runs at the moment of
+  a snapshot is listed without its name (§31), so the second read missed the process the first had
+  found — `nil at: 4` at one parallel seed under the flag. A race of the helper's, outside the
+  refinement guarantee (§21.6), whose window the flag's latency widened; one snapshot per look now.
+
+The other two are the gate saying that WS-L1.2 has not merged: the workload tests skip, so
+`--require-passing Level0WorkloadTest` fails, and the rows' scripted legs skip, so the rows stay
+`planned`. `level0_diff.py` named each disagreement once per flagged file then; since 7f363a2 it
+names a required test once.
+
+**Verification** (release builds over images built by their own binaries, the machine busy with
+other slices' runs, so no time here is a measurement):
+
+- *On cfc388f with the slice.* The suite under each executor, without the flag and with it: 1666
+  tests, 1575 passing and 91 skipped, and 1607 and 59; the fault-injection build 1619 and 47, and
+  1651 and 15 — cfc388f's counts and the four new tests, which skip until WS-L1.2. The second
+  rehearsal (12:20–12:44, 24 min 20 s; the tree at 08dff14, both fixes in): every step passed but
+  the two that wait for WS-L1.2 — `differential`, the six `Level0WorkloadTest`s skipped, and
+  `gate-stage7`, stage gate 7 at 286 of 288 rows with the mode and soak gates passed —: the stage-6
+  gate inside in 987 s (stage gate 6, all 286 rows), the flagged soak's 979 tests (920 passed, 59
+  skipped) in 294 s, the package over reference seeds 1..300, on one worker and under GC stress
+  with both executors (32 passed, 15 skipped each), 3094 outcomes and 65 traces the oracle's, the
+  workloads' 400 runs every digest the oracle's, the exit tests and the model check at its full
+  bound.
+- *After merging main 5c5bc52* (c0b8e32; WS-B8.2 and WS-W1.1): the suite under each executor 1757
+  tests, 1666 passing and 91 skipped without the flag, 1698 and 59 with it; the fault-injection
+  build 1710 and 47, and 1742 and 15 — main's counts and the four. `scripts/check.sh` green
+  (13:44–14:05): fmt, build, the workspace's tests (the runner's new unit test among them),
+  clippy, doc, the corpus's lint, `Conformance-LevelZero` under `--level0` with both executors (32
+  passed, 15 skipped each), the matrix, the documents' links, the embedded assets and the tools'
+  285 tests. The third rehearsal (14:06–14:28, 22 min 8 s, the lock free throughout) as the second:
+  every step passed but `differential` (the six `Level0WorkloadTest`s skipped; 3185 outcomes and
+  65 traces the oracle's) and `gate-stage7` (286 of 288 rows; the mode and soak gates passed) — the
+  stage-6 gate inside in 897 s (stage gates 5 and 6, all 236 and all 286 rows), the reference runs'
+  1757 tests (1666 and 91 without the flag, 1698 and 59 with it), the flagged soak's 979 tests (920
+  passed, 59 skipped) in 260 s, the workloads' 400 runs every digest the oracle's.
+- The tools' 285 tests (`test_level0_diff.py` 12 over the fixture, `test_stage7_gate.py` 8,
+  `test_release_gate.py`'s new legs); `stage_plan.py --stage 7 --check`, `spec_matrix.py --check`
+  and `docs_check.py` green; `release-gate.sh --dry-run --seeds 1000` lists the eleven steps (17
+  lines) — 1b without `--dry-run` at 1000 seeds, step 3's two flagged legs, step 4's four E9.0
+  legs, step 8 expecting 0.2.0 —; `manytalk --version` prints 0.1.0 (the version is round 3's).
+- *The lock.* No §34.4 measurement is the slice's. Its heavy jobs met other slices' holds twice:
+  the first rehearsal, begun at 11:27 with the lock free, ran into a hold taken at 11:37, and four
+  short test runs between 11:45 and 11:53 started inside that hold without a fresh look; `check.sh`,
+  begun at 12:52 with the lock free, was stopped at 13:08 inside WS-A12.3's hold (from 13:03) and
+  run again after it. Every later heavy job looked in the foreground first and started through a
+  wrapper that exits while the lock exists.
+- *After WS-L1.2's merge*, the slice's last step (main 4af8938 — WS-E9.1, WS-L1.2, WS-A12.3 —
+  merged as b7a8d1f; the seven tests' first lines removed in f0094ee): the suite under each
+  executor 1764 tests, 1673 passing and 91 skipped without the flag and 1720 and 44 with it; the
+  fault-injection build 1717 and 47, and with the flag all 1764 passing — main's counts and the
+  slice's tests (the four new skipping without the flag, all seven passing with it);
+  `Conformance-LevelZero` under `--level0` 47 passing under each executor; `scripts/check.sh` green
+  (17:19–17:36, the tools' 290 tests among it; begun with the lock free, it ran into WS-L1.3's
+  second hold from 17:25 and was let finish). **The stage-7 gate passed over 100 seeds** (17:49 to
+  18:14, 25 min 23 s, the lock free throughout), every step: the stage-6 gate inside in 910 s
+  (stage gates 5 and 6, all 236 and all 286 rows; its reference run 1764 tests, 1673 passed, its
+  soak's 980 tests, 889 passed); the suite under `--reference --level0` 1764 tests, 1720 passed and
+  44 skipped; `Conformance-LevelZero` 47 of 47 over reference seeds 1..300 (105 s), on one worker
+  over seeds 1..100 and under `MANYTALK_GC_STRESS=97` with both executors; the flagged soak's 980
+  tests over parallel seeds 1..100, 936 passed and 44 skipped (275 s), the fault-injection soak's
+  234 passed; `differential` 3193 outcomes and 65 traces the oracle's, the 36 results of the six
+  `Level0WorkloadTest`s passing; the workloads' 400 runs every digest the oracle's; the exit tests
+  and the model check at its full bound (3 tests, 4.4 s); and `gate-stage7` — a dry run below 1000
+  seeds — stage gate 7 with all 288 rows passing, both stage-7 rows `planned` → `passing`, the
+  mode and soak gates passed. Nothing was written: the gate over 1000 seeds records the rows.
