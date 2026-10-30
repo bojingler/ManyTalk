@@ -166,6 +166,13 @@ Slice WS-A11.3 adds AsciiKindTest (ADR-021 E.4 b: the ASCII kind completion give
 Symbol or ByteArray of ASCII bytes — literals of both compilers, every primitive's fresh byte
 values —, never a reader; at: and size answering the same characters for either kind, ASCII
 strings of 16 to 16384 characters in constant time; equality and hashing by the bytes).
+M8's slice WS-W1.1 adds the weak collections' tests (ADR-023 F.2): WeakArrayTest,
+WeakIdentitySetTest, EphemeronTest and WeakIdentityKeyDictionaryTest — the protocol, identity,
+nil's cases, every store and constructor refusing a value (D47), the values and lookups taking
+any object, the strong snapshots, simulated clears through every probe path, the refused
+subclasses and shapes — with the fixture WeakElementFixture, and the three Iterable fixtures
+WeakArrayIterableTest, WeakIdentitySetIterableTest and WeakIdentityKeyDictionaryIterableTest;
+none asserts that an entry nothing else holds survives.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

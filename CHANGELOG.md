@@ -121,6 +121,22 @@ from 0.1.0 on.
   in `crates/mt-conformance/benches/RESULTS.md`, the baseline the gate reads from now on: the checks
   9.99×, 8.41× and 5.76× (warm 10.73×, 8.57×, 5.76×), and the flag's cost when nothing is taken
   +0.69 % on C.1's dispatch-bound loop.
+- Weak references' corpus concept (ADR-023's first step, W1; slice WS-W1.1): `WeakArray`,
+  `WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary` in `Kernel-Collections`, which
+  hold identity objects without keeping them alive, their contract final in their class comments —
+  an entry something else reaches is never lost, one nothing else reaches may vanish at any
+  collection, enumerations supply each live entry once, derived collections are strong snapshots,
+  nothing is finalized. In this step every entry is still held strongly; the collector's weak policy
+  and ephemerons follow, and code written now needs no change then. They compare by identity and
+  refuse values at the store, `InvalidArgument` before any change (`WeakArray with: 3`, a
+  `WeakIdentitySet` of Strings, a weak dictionary keyed by Symbols), a value having no lifetime to
+  end (the owner's decision D47); an ephemeron's value part and a dictionary's values take any
+  object. Every reader refuses `#type : #weak` and `#type : #ephemeron` until the collector handles
+  them, and a subclass of `WeakArray` or `Ephemeron` in M8; `WeakIdentitySet` and
+  `WeakIdentityKeyDictionary` may be subclassed. The corpus conventions say when a structure holds
+  weakly ([corpus/README.md](corpus/README.md)); `docs/compatibility-plan.md` gains rows 37 to 41
+  (weak collections, finalization, dependents, weak subscriptions, the symbol table), the glossary
+  *weak reference* and *ephemeron*, and ADR-010 the weak tier of the Iterable contract.
 
 ### Changed
 

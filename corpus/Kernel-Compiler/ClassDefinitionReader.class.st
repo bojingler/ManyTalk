@@ -8,10 +8,12 @@ for whitespace and comments (B.6: the image reaches no file; parcels bring the f
 so what I read is the header the browser shows (ToolSession definitionOf:) or sends back for a
 class definition (code.defineClass, C.3–C.5).
 
-The Class keys, as the Rust reader takes them: #name and #superclass (required; nil for the root),
-#category, #kind (#identity by default, #value or #abstract), #type (#normal, #variable, #bytes or
-#variableByte, #words or #variableWord, #weak, #immediate, #ephemeron, #compiledMethod; normalised to
-the corpus's spelling), #instVars, #classVars and #classInstVars (each entry of the class-side lists
+The Class keys, as the Rust reader takes them: #name and #superclass (required; nil for the root;
+never WeakArray or Ephemeron, which take no subclass in M8, ADR-023 A.6), #category, #kind
+(#identity by default, #value or #abstract), #type (#normal, #variable, #bytes or #variableByte,
+#words or #variableWord, #weak, #immediate, #ephemeron, #compiledMethod; normalised to the corpus's
+spelling; #weak refused until slice WS-W2.1 and #ephemeron until WS-W2.2, as tonel.rs refuses them,
+since slice WS-W1.1), #instVars, #classVars and #classInstVars (each entry of the class-side lists
 one declaration of slice WS-B7.1's grammar, `[ form ] name [ ':=' rule ]` — 'Count', 'var Armed',
 'local Cache := [ Dictionary new ]', 'dynamic Current := nil', 'once Default := [ self new ]' —,
 read as a VariableDeclaration by declarationsIn: with tonel.rs's refusals, messages and positions
@@ -59,8 +61,29 @@ ClassDefinitionReader class >> projectionKeys [
 
 { #category : #constants }
 ClassDefinitionReader class >> instanceShapes [
-	"The #type words with the corpus's spelling they normalise to."
+	"The #type words with the corpus's spelling they normalise to; #weak and #ephemeron are read
+	and then refused (unhandledShapeMessageFor:)."
 	^ #( #(normal normal) #(variable variable) #(bytes variableByte) #(variableByte variableByte) #(words variableWord) #(variableWord variableWord) #(weak weak) #(immediate immediate) #(ephemeron ephemeron) #(compiledMethod compiledMethod) )
+]
+
+{ #category : #constants }
+ClassDefinitionReader class >> unhandledShapeMessageFor: aType [
+	"ADR-023 A.6's refusal of a #type the collector does not handle yet, or nil:
+	tonel::unhandled_shape_message's text for #weak until slice WS-W2.1 and #ephemeron until
+	WS-W2.2, so that no class gets either shape before then (slice WS-W1.1)."
+	aType == #weak ifTrue: [ ^ '#type #weak is refused until slice WS-W2.1 gives the collector its weak policy (ADR-023 A.6): hold objects weakly in a WeakArray, a WeakIdentitySet or a WeakIdentityKeyDictionary' ].
+	aType == #ephemeron ifTrue: [ ^ '#type #ephemeron is refused until slice WS-W2.2 gives the heap its ephemeron format (ADR-023 A.6): use an Ephemeron or a WeakIdentityKeyDictionary' ].
+	^ nil
+]
+
+{ #category : #constants }
+ClassDefinitionReader class >> unsubclassableMessageFor: aSuperclassNameOrNil [
+	"ADR-023 A.6's refusal of a class whose superclass is named aSuperclassNameOrNil, or nil:
+	tonel::unsubclassable_message's text for WeakArray and Ephemeron, which take no subclass in
+	M8 and are recognised by their names (tonel::UNSUBCLASSABLE_CLASSES; slice WS-W1.1)."
+	aSuperclassNameOrNil == #WeakArray ifTrue: [ ^ 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does' ].
+	aSuperclassNameOrNil == #Ephemeron ifTrue: [ ^ 'Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does' ].
+	^ nil
 ]
 
 { #category : #reading }
@@ -768,6 +791,8 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	name := self pairs: pairs requiredName: #name.
 	(self pairs: pairs has: #superclass) ifFalse: [ ^ self headerError: 'missing header key #superclass (write nil for the root)' ].
 	superclassName := self pairs: pairs optionalName: #superclass.
+	"ADR-023 A.6 (slice WS-W1.1): WeakArray and Ephemeron take no subclass in M8."
+	(self class unsubclassableMessageFor: superclassName) ifNotNil: [ :refusal | ^ self headerError: refusal ].
 	kind := self kindFrom: pairs.
 	type := self typeFrom: pairs.
 	instanceVariables := self pairs: pairs nameList: #instVars.
@@ -787,6 +812,9 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 			#(#fields #equalityKey #constraints #domain) do: [ :each |
 				(self pairs: pairs has: each) ifTrue: [
 					^ self headerError: '#' , each asString , ' is only allowed with #kind : #value or #abstract' ] ].
+			"ADR-023 A.6 (slice WS-W1.1): no class gets a weak or an ephemeron shape before the
+			collector handles it; a value class meets the older refusal below."
+			(self class unhandledShapeMessageFor: type) ifNotNil: [ :refusal | ^ self headerError: refusal ].
 			self checkDistinct: instanceVariables in: #instVars ]
 		ifFalse: [
 			(self pairs: pairs has: #instVars) ifTrue: [ ^ self headerError: 'a value class declares #fields, not #instVars' ].
