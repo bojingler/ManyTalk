@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# The stage-7 gate of milestone M8 (ADR-022 K.4; docs/conformance.md "The stage-7 gate") as one
+# command, derived from scripts/stage6-gate.sh: restricted Level 0 behind --level0, its two rows
+# and the checks beside the matrix, against the flag off as the oracle.
+#
+#   scripts/stage7-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--skip-stage6] [--stage6-out DIR]
+#
+#   --seeds N         the soaks' seeds, 1..N (default 1000, the gate; WS-D8.2's rehearsal ran 100)
+#   --out DIR         where the image, the results files and one log per step go (default
+#                     build/stage7-gate; an earlier run's results files there are removed)
+#   --dry-run         step 6 reports without writing conformance/matrix.toml and docs/coverage.md,
+#                     as it does anyway below 1000 seeds (K.4) and after a failed step
+#   --no-build        use the binaries in target/release and target/fi/release as they are
+#   --skip-stage6     run no step 1: the release gate passes it, its own step 1 having run the
+#                     stage-6 gate; steps 4 and 6 read that gate's results files from --stage6-out
+#   --stage6-out DIR  the stage-6 gate's directory (default DIR/stage6): where step 1 writes, or,
+#                     with --skip-stage6, where the stage-6 gate that ran wrote (the release gate
+#                     passes its DIR/stage6)
+#
+# The steps in the order they run, numbered as ADR-022 K.4 numbers them, each in a process group of
+# its own under a wall-clock limit so that a hang ends as a failure, with its wall time and peak
+# resident size in the summary:
+#   0. the release binaries, plain and with the cargo feature fault-injection (target/fi), and a
+#      fresh image built from corpus/ into DIR — never a stale build/kernel.mtimage;
+#   1. the flag off: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build (every row of
+#      stages 1 to 6 under both executors; --dry-run below 1000 seeds), unless --skip-stage6;
+#   2. the flag on, reference — the deterministic form (A.2, F.4): the whole suite under
+#      --reference --level0 and the fault-injection build's reference selection, both at seed 1;
+#      Conformance-LevelZero over reference seeds 1..300; and Conformance-LevelZero under
+#      MANYTALK_GC_STRESS over reference seeds;
+#   3. the flag on, parallel: the stage-6 soak's selection — Conformance- selects
+#      Conformance-LevelZero — under --parallel --level0 --seeds 1..N at --test-budget 100 (D8.1's
+#      line: PackageManagerTest's two walks), the fault-injection build's soak selection,
+#      Conformance-LevelZero on one worker (--workers 1: every attempt helped, F.6) and under
+#      MANYTALK_GC_STRESS over parallel seeds;
+#   4. the differential check: tools/level0_diff.py results — every test's outcome and failure
+#      message under the flag against the oracle's, the stage-6 gate's reference runs without the
+#      flag (a test that runs only under the flag skips there), every Level0WorkloadTest passing,
+#      and the single-process scripted tests' pass traces flag on against off at seed 1, the
+#      level0 names left out (conformance/level0-trace-tests.toml; F.2); then tools/level0_diff.py
+#      workloads — Level0Workload's digest under manytalk run, the oracle against --level0 under
+#      --reference, --workers 1 and --parallel, over seeds 1..min(N, 100);
+#   5. the exit tests under MANYTALK_GC_STRESS in a release build — level0_rows, level0_model and
+#      tx_grants (on reissued tags once WS-A12.3 merged) —, then the model check of H10's slot
+#      protocol at its full bound (level0_model -- --include-ignored, K.3);
+#   6. the stage plans 7 to 2 and the matrix against the corpus (stage_plan.py, conformance_sync.py,
+#      spec_matrix.py --check with the statement's two lists), then
+#      conformance_results.py --stage 7 --require-mode reference,parallel --require-soak N over the
+#      files of steps 1 to 3 (the stage-6 count first as a dry run), which records the rows in
+#      conformance/matrix.toml and docs/coverage.md only over 1000 seeds or more and when every
+#      earlier step passed.
+# Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
+# Should ADR-022 G.5's rule remove the flag, this gate and the release gate's step 1b go with it
+# (A.4; slice WS-L1.3).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+seeds=1000
+out=build/stage7-gate
+dry_run=
+build=1
+stage6=1
+stage6_out=
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
+        --out) out=${2:?--out needs a directory}; shift 2 ;;
+        --dry-run) dry_run=--dry-run; shift ;;
+        --no-build) build=; shift ;;
+        --skip-stage6) stage6=; shift ;;
+        --stage6-out) stage6_out=${2:?--stage6-out needs a directory}; shift 2 ;;
+        -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+        *) echo "stage7-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
+    esac
+done
+if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
+    echo "stage7-gate: --seeds needs a positive count, not $seeds" >&2
+    exit 2
+fi
+# The gate's count (K.4): below it the gate is a rehearsal whose ingestion writes no matrix.
+gate_seeds=1000
+rehearsal=
+if (( seeds < gate_seeds )); then
+    rehearsal=--dry-run
+fi
+stage6_out=${stage6_out:-$out/stage6}
+mkdir -p "$out"
+# The files of an earlier run (the stage-6 gate's directory is the stage-6 gate's to clear).
+for name in results-level0 results-level0-fi results-level0-interleavings results-level0-gc \
+    results-level0-soak results-level0-fi-soak results-level0-one-worker results-level0-gc-parallel; do
+    rm -f "$out/$name.json"
+done
+image=$out/kernel.mtimage
+release=./target/release/manytalk
+fi_release=./target/fi/release/manytalk
+# The parallel soak's seeds for the one-worker and GC-stress runs and the workloads' seeds.
+few=$(( seeds < 100 ? seeds : 100 ))
+stress_seeds=$(( seeds < 10 ? seeds : 10 ))
+
+# Stage 6's soak selection, verbatim (scripts/stage6-gate.sh; tools/tests/test_stage7_gate.py keeps
+# the two equal): Conformance- selects Conformance-LevelZero and Conformance-Statement as well.
+soak_filters=(
+    --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
+    --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
+    --filter TaskSchedulingTest --filter RuntimeTablesTest --filter ReferenceFreeValueTest
+    --filter ExportProjectionTest --filter ActorTest --filter PrimitiveBarrierTest
+    --filter TranscriptServiceTest --filter SystemChangeNotifierTest --filter BorrowTest
+    --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
+    --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
+    --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
+    --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
+    --filter SharedDictionaryTest --filter SharedQueueTest
+    --filter NestedTransactionTest --filter TransactionalCollectionTest --filter FamilyLitmusTest
+    --filter ChildFailureExportTest --filter TransactionLocalGrantTest
+    --filter FamilyDiagnosticsTest
+    --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
+    --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
+    --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+)
+# The fault-injection build's reference run and soak, stage 6's selections verbatim.
+reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29)
+fi_soak_filters=(
+    --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
+    --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
+    --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
+    --filter ChildFailureExportTest --filter TransactionalCollectionTest
+)
+# Restricted Level 0's package: the two rows' tests and the checks beside the matrix (K.3).
+level0_filters=(--filter Conformance-LevelZero)
+
+summary=()
+failed=0
+
+# A wall-clock limit for one step: the command runs in a process group of its own, which is stopped
+# whole (TERM, then KILL) when the limit passes — a cargo test's binary with cargo —, and the step
+# then exits 124; otherwise with the command's status.
+limit_pl='
+my $limit = shift @ARGV;
+my $pid = fork;
+die "fork: $!\n" unless defined $pid;
+if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec $ARGV[0]: $!\n"; }
+setpgrp($pid, $pid);
+my $timed_out = 0;
+$SIG{ALRM} = sub {
+    $timed_out = 1;
+    print STDERR "stage7-gate: the limit of $limit s passed; stopping the step\n";
+    kill "TERM", -$pid; sleep 5; kill "KILL", -$pid;
+};
+alarm $limit;
+my $done;
+do { $done = waitpid($pid, 0) } until $done == $pid || ($done == -1 && !$!{EINTR});
+my $status = $?;
+alarm 0;
+exit 124 if $timed_out;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+'
+
+# record NAME VERDICT SECONDS RSS: one summary line, printed and kept.
+record() {
+    local line
+    line=$(printf '%-26s %-28s %6d s  %s' "$1" "$2" "$3" "$4")
+    summary+=("$line")
+    printf '    %s\n' "$line"
+}
+
+# run_step NAME LIMIT COMMAND...: COMMAND's output into $out/NAME.log, stopped after LIMIT seconds;
+# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary.
+run_step() {
+    local name=$1 limit=$2
+    shift 2
+    local log=$out/$name.log
+    local started=$SECONDS status rss=""
+    printf '==> %s: %s\n' "$name" "$*"
+    case $(uname -s) in
+        Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                status=$?
+                rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
+        Linux)  if [[ -x /usr/bin/time ]]; then
+                    /usr/bin/time -v perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                    status=$?
+                    rss=$(awk -F': ' '/Maximum resident set size/ { printf "%d MB", $2 / 1024 }' "$log")
+                else
+                    perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                    status=$?
+                fi ;;
+        *)      perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                status=$? ;;
+    esac
+    local verdict=passed
+    if [[ $status -ne 0 ]]; then
+        verdict="FAILED (exit $status$([[ $status -eq 124 ]] && echo ', time limit'))"
+        failed=1
+    fi
+    record "$name" "$verdict" $((SECONDS - started)) "$rss"
+    grep -E '^[0-9]+ tests: |^leftover turns: |test result: |stage gate|soak gate|mode gate|plan entries match|matrix and corpus agree|^stage-6 gate (passed|FAILED)|^level0_diff: (differential check|DISAGREEMENT|workloads )|^spec_matrix: ' "$log" \
+        | sed 's/^/    /'
+    return 0
+}
+
+if [[ -n $build ]]; then
+    run_step build-release 3600 cargo build --release -p manytalk
+    run_step build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+fi
+run_step image 600 "$release" build corpus -o "$image"
+
+# 1. The flag off: the stage-6 gate as it is, with the binaries built above (a dry run below the
+#    gate's count, as the release gate runs it).
+if [[ -n $stage6 ]]; then
+    stage6_dry_run=${dry_run:-$rehearsal}
+    run_step stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$stage6_out" \
+        --no-build $stage6_dry_run
+else
+    printf '==> stage6-gate: skipped (--skip-stage6); its results files are read from %s\n' "$stage6_out"
+    record stage6-gate "skipped (--skip-stage6)" 0 ""
+    for name in results results-fi rust results-soak results-fi-soak; do
+        if [[ ! -f $stage6_out/$name.json ]]; then
+            printf '    stage7-gate: %s/%s.json is missing: run the stage-6 gate first (--stage6-out)\n' \
+                "$stage6_out" "$name"
+            record "stage6-$name" "FAILED (missing)" 0 ""
+            failed=1
+        fi
+    done
+fi
+
+# 2. The flag on, reference (the deterministic form): the whole suite and the fault-injection
+#    build's selection at seed 1, the package over seeds 1..300, the package under GC stress.
+run_step reference-level0 1800 "$release" test --image "$image" --level0 --coverage -o "$out/results-level0.json"
+run_step reference-fi-level0 1800 "$fi_release" test --image "$image" --level0 "${reference_fi_filters[@]}" \
+    --coverage -o "$out/results-level0-fi.json"
+run_step interleavings-level0 3600 "$release" test --image "$image" --level0 --seeds 1..300 "${level0_filters[@]}" \
+    --coverage -o "$out/results-level0-interleavings.json"
+run_step gc-stress-level0 1800 env MANYTALK_GC_STRESS=97 "$release" test --image "$image" --level0 \
+    --seeds "1..$stress_seeds" "${level0_filters[@]}" --coverage -o "$out/results-level0-gc.json"
+
+# 3. The flag on, parallel: the stage-6 soak's selection over N seeds (its budget 100 times the 10 s
+#    limit, as the stage-6 soak's: PackageManagerTest's two walks over every linked class), the
+#    fault-injection build's soak, the package on one worker and under GC stress.
+run_step soak-level0 $((1800 + 14 * seeds)) "$release" test --image "$image" --parallel --level0 \
+    --seeds "1..$seeds" --test-budget 100 "${soak_filters[@]}" --coverage -o "$out/results-level0-soak.json"
+run_step soak-fi-level0 $((1800 + 4 * seeds)) "$fi_release" test --image "$image" --parallel --level0 \
+    --seeds "1..$seeds" "${fi_soak_filters[@]}" --coverage -o "$out/results-level0-fi-soak.json"
+run_step one-worker-level0 1800 "$release" test --image "$image" --workers 1 --level0 --seeds "1..$few" \
+    "${level0_filters[@]}" --coverage -o "$out/results-level0-one-worker.json"
+run_step gc-stress-parallel-level0 1800 env MANYTALK_GC_STRESS=97 "$release" test --image "$image" --parallel \
+    --level0 --seeds "1..$stress_seeds" "${level0_filters[@]}" --coverage -o "$out/results-level0-gc-parallel.json"
+
+# 4. The differential check: every flagged run against the oracle — the stage-6 gate's reference
+#    runs without the flag, the plain build's and the fault-injection build's —, the workload tests
+#    passing, the single-process scripted tests' traces at seed 1; then the workloads' digests.
+oracle="$stage6_out/results.json"
+oracle_fi="$stage6_out/results.json,$stage6_out/results-fi.json"
+run_step differential 600 python3 tools/level0_diff.py results --traces --require-passing Level0WorkloadTest \
+    --pair "$oracle" "$out/results-level0.json" \
+    --pair "$oracle_fi" "$out/results-level0-fi.json" \
+    --pair "$oracle" "$out/results-level0-interleavings.json" \
+    --pair "$oracle" "$out/results-level0-gc.json" \
+    --pair "$oracle" "$out/results-level0-soak.json" \
+    --pair "$oracle_fi" "$out/results-level0-fi-soak.json" \
+    --pair "$oracle" "$out/results-level0-one-worker.json" \
+    --pair "$oracle" "$out/results-level0-gc-parallel.json"
+run_step workloads 1800 python3 tools/level0_diff.py workloads --manytalk "$release" --image "$image" \
+    --seeds "1..$few"
+
+# 5. The exit tests that are not rows, release build, under GC stress; the model check at its full
+#    bound.
+run_step exit-tests 3600 env MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows \
+    --test level0_model --test tx_grants
+run_step model-check 3600 cargo test --release -p mt-conformance --test level0_model -- --include-ignored
+
+# 6. The stage plans and the matrix against the corpus, then the rows over steps 1 to 3's files: the
+#    stage-6 count as a dry run, then the stage-7 gate, which records the rows' statuses only over
+#    the gate's seeds and when every step before it passed (a dry run otherwise, or with --dry-run).
+for stage in 7 6 5 4 3 2; do
+    run_step "plan-stage$stage" 600 python3 tools/stage_plan.py --stage "$stage" --check
+done
+run_step conformance-sync 600 python3 tools/conformance_sync.py --check
+run_step statement-matrix 600 python3 tools/spec_matrix.py --check
+results=("$stage6_out/results.json" "$stage6_out/results-fi.json" "$stage6_out/rust.json"
+         "$stage6_out/results-soak.json" "$stage6_out/results-fi-soak.json"
+         "$out/results-level0.json" "$out/results-level0-fi.json" "$out/results-level0-interleavings.json"
+         "$out/results-level0-gc.json" "$out/results-level0-soak.json" "$out/results-level0-fi-soak.json"
+         "$out/results-level0-one-worker.json" "$out/results-level0-gc-parallel.json")
+run_step gate-stage6 600 python3 tools/conformance_results.py "${results[@]}" --stage 6 \
+    --require-mode reference,parallel --require-soak "$seeds" --dry-run
+gate_dry_run=${dry_run:-$rehearsal}
+if [[ $failed -ne 0 && -z $gate_dry_run ]]; then
+    echo "    (an earlier step failed: the stage-7 gate runs as a dry run and writes no matrix)"
+    gate_dry_run=--dry-run
+fi
+run_step gate-stage7 600 python3 tools/conformance_results.py "${results[@]}" --stage 7 \
+    --require-mode reference,parallel --require-soak "$seeds" $gate_dry_run
+
+printf '\nstage-7 gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
+printf '  %s\n' "${summary[@]}"
+if [[ $failed -ne 0 ]]; then
+    echo "stage-7 gate FAILED"
+    exit 1
+fi
+echo "stage-7 gate passed"
