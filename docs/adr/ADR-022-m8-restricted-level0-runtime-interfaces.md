@@ -4379,6 +4379,123 @@ My heavy jobs met two other slices' holds:
 
 Nothing of the slice runs, and the measuring lock is free.
 
+## Implementation notes of slice L1.3 (WS-L, round 2)
+
+Slice WS-L1.3 (2026-10-30; a follow-up of slice L1.2) on main 4af8938, where L1.2, E9.1 and A12.3
+are merged. Its subject is G.5 (ii)'s idle row: L1.2's hold had measured the idle `Plain` loop at
+2.08 % under the flag, against main 5c5bc52's 0.81 % and the 2 % that G.5 (ii) allows. It tried
+the lever L1.2's notes named, then WS-P2.2's.
+
+Each try was measured in a window of its own against main 4af8938, whose base was built in the
+scratch directory: `level0_costs --only idle` (three pads; `Plain`, `rejected:`, `pure:`) and
+`--only attempt,handoff`. The flag was off and on alternately, run by run; each row had a warm-up
+and the median of five runs. **Both tries are reverted by their keep rules: the slice changes no
+code.**
+
+**The quiet reading of main.** In try 1's window main 4af8938 — L1.2's code — costs **0.00 %**
+on the idle `Plain` loop under the flag: the median of the pads, 1.94 / 0.00 / 0.00 %. That
+window's quiet reading was 2.7 %, after a 14-minute wait; the sections' brackets were 2.7–3.0 %
+by my script and 5.0 / 3.1 % by the bench. In try 2's window main costs 0.26 % (0.26 to
+0.86 %). **On a quiet machine L1.2's code costs about nothing on the idle loop. The 2.08 % of
+L1.2's hold was that session's layout and noise.**
+
+**Try 1: the hold's arms out of the hot loop.** The lever of L1.2's notes:
+- `Exec::Level0Hold` removed. The hold rode in L1.1's one `Exec::Level0Wait` arm, which carried
+  the `Resolution` (`Wait` or `Hold`) instead of the slot.
+- `Interpreter::level0_park` and `level0_park_send` cold and never inlined, each choosing the
+  frame and the wait; `level0_park_checkpoint` folded into the first.
+- The barrier gate in `send` L1.1's match again.
+
+I did not fold the hold into `Exec::Control`, as the brief had it. Building the parked step in the
+cold `level0_resolution` needs the instruction's `pc`, from which the `ReExecute` frame executes
+the instruction again, and that function does not have it. Passing it would add two arguments at
+every barrier's and observation's call site in `exec`: more code in the hot function, the
+opposite of the lever.
+
+Window: the lock taken 16:52:47, released 17:18:52. Numbers, this tree / main, the medians of the
+pads with their ranges:
+
+| row | flag off, ms | flag on, ms | cost under the flag |
+|---|---|---|---|
+| `Plain` | 3077 (3074–3091) / 3035 (3035–3044) | 3109 (3107–3120) / 3035 (3035–3103) | 0.97 % (0.94 to 1.14) / 0.00 % (0.00 to 1.94) |
+| `rejected:` | 3245 (3236–3246) / 3214 (3212–3228) | 3254 (3254–3262) / 3210 (3202–3225) | 0.28 % / −0.09 % |
+| `pure:` | 3220 (3217–3244) / 3191 (3162–3205) | 3230 (3212–3269) / 3206 (3190–3208) | 0.40 % / 0.47 % |
+
+- `attempt` (`one:`): 120 ns a send on one worker and 115 on 15, against main's 85 and 80.
+- `handoff` (`zero:`): 85 ns a send against 90.
+
+The keep rule was: the `Plain` loop's median cost under the flag falls, and no other row moves
+beyond its spread. The cost did not fall, and every loop ran about 1 % slower with the flag off,
+which is the binary's layout. **Reverted.**
+
+**Try 2: fail fast on a full table.** WS-P2.2's finding, from the code:
+- An accepted slot stays `Resolved` until its issuing frame returns (D.5).
+- So a loop that sends a candidate from its own frame — the doit's — makes eight attempts and then
+  runs with a full table.
+- Every later candidate send of that frame pays all of `level0_consider` and then runs inline:
+  the predictor's lookup, the process's and the operands' checks, the authority's `verdict_at`,
+  the scheduler's slot lookup, the `Arc` clone, `take_inline`, `level0_sweep` and the slot search.
+- The predictor learns nothing from it.
+
+The change: after the process's cheap checks, which come after the predictor's say so that its
+side effects stay as they were, an existing table is swept, and with no free slot the send runs
+inline at once. The later sweep went: an existing table has been swept by then, and a new one is
+all free. The counts are unchanged: a 2 000-send loop makes 2 000 candidates, 8 attempts and 8
+acceptances on both builds.
+
+Window: the lock taken 17:25:05, released 17:48:24. The quiet reading was 2 % at 17:36:08, after
+an 11-minute wait; the brackets were 2.3–2.8 %. Numbers:
+
+| row | flag off, ms | flag on, ms | cost under the flag |
+|---|---|---|---|
+| `Plain` | 3054 (3050–3056) / 3038 (3023–3043) | 3068 (3058–3075) / 3049 (3046–3051) | 0.39 % (0.13 to 0.82) / 0.26 % (0.26 to 0.86) |
+| `rejected:` | 3191 (3186–3209) / 3192 (3187–3199) | 3207 (3203–3240) / 3195 (3192–3221) | 0.38 % / 0.25 % |
+| `pure:` | 3174 (3168–3190) / 3196 (3179–3198) | 3178 (3155–3181) / 3186 (3164–3188) | 0.13 % / −0.38 % |
+
+- `attempt` (`one:`): 282 / 283 ms with the flag off and 294 / 301 ms with it on one worker, so
+  **60 against 90 ns a send**. On 15 workers, **55 against 85**.
+- `handoff` (`zero:`): **50 against 75 ns a send**.
+
+The full-table path fell by about a third, 25 to 30 ns a send. That is beyond the spread of main's
+readings over both windows (80 to 90 ns). But the `Plain` loop's times moved beyond their spread
+with the flag off and on alike: +16 and +19 ms, about 0.5 %, and the ranges do not overlap. The
+rule was: keep it if the `attempt` row falls beyond its spread and no idle row, the flag off or
+on, moves beyond its own. So it is **reverted**.
+
+The flag-off path does not run the changed code. Both tries' binaries ran the `Plain` loop 0.5 to
+1.4 % slower with the flag off than main's. That is a difference of the binaries' layout, not of
+the code measured: the two were built from trees at different paths, which alone changes the
+strings the binaries embed.
+
+The change, for P2.2's table and a later decision: in `level0_consider`, after the process's
+checks,
+
+```rust
+if let Some(table) = process.level0.as_deref() {
+    self.level0_sweep(heap, process, table);
+    if table.free_slot().is_none() {
+        return None;
+    }
+}
+```
+
+with the later `level0_sweep` removed.
+
+**The attempt and handoff rows, corrected.** L1.2's notes put those rows' "9 attempts, then none"
+down to the predictor's suppression. P2.2's reading is the right one:
+- The rows send their candidate from the doit's own loop.
+- Its eight accepted slots stay `Resolved` until the doit returns (D.5). The ninth attempt is the
+  one a guard dropped; its slot was rewound and freed.
+- Every later send runs inline through the full-table path above.
+
+So those rows never measured the predictor nor an attempt's round trip: they measure the
+full-table path's cost per send. So does L1.2's `pure50:` thrash row, which is observed at once
+from the doit's loop.
+
+**Verification**: the tree is main 4af8938's code, with no crate changed. `scripts/check.sh` is
+green on it with these notes. The constants are unchanged (P2.2's). Nothing of the slice runs,
+and the measuring lock is free.
+
 ## Implementation notes of slice A12.3 (WS-A12, round 2)
 
 Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37

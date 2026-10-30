@@ -1960,6 +1960,15 @@ thrash rows within 1.01×, and the idle `Plain` loop costs 2.08 % under the flag
 G.5 (ii)'s 2 % at risk, a layout reading with its lever named for WS-P2.2's table (ADR-022
 "Implementation notes of slice L1.2").
 
+Slice WS-L1.3 (2026-10-30), L1.2's follow-up, measured two levers for that idle row against main
+4af8938 in two quiet windows. The first took the hold's arms out of Level 0's hot loop; the second
+made a send fail fast on a full attempt table, WS-P2.2's finding. Both were reverted by their keep
+rules, so the slice changes no code. On a quiet machine L1.2's code costs 0.00 % on the idle
+`Plain` loop (0.26 % in the second window), so the 2.08 % of L1.2's hold was that session's
+layout and noise. The fail-fast cut the full-table path by a third (55–60 against 80–90 ns a send)
+but moved the `Plain` loop's times about 0.5 %, a layout difference between the binaries (ADR-022
+"Implementation notes of slice L1.3").
+
 Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
 every object it keeps in a census over the issued range, and inside its round the authority tables
 free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
