@@ -3711,6 +3711,147 @@ green on the section at 9e0b819, with and without `--with-benches` (above); ever
 quiet sections, each measured row's readings in `RESULTS.md`'s holds table; nothing of the slice
 runs and the measuring lock is free.
 
+## Implementation notes of slice B8.2 (WS-B8, round 2)
+
+Slice WS-B8.2 (2026-10-30; a hand-over of round 1, slice E9.0's departure 9) on main cfc388f: the
+in-image compiler's literals in time linear in their length whatever their characters, in
+`corpus/Kernel-Compiler` and its tests. No crate changes and no version touched (bytecode 2, image
+format 1, runtime layout 9); the parse tree's values and the compiled methods are the same byte for
+byte (the fixpoint below).
+
+**The paths found**, each timed on a synthetic source before it was changed (`Parser
+parseMethod:` in the image through `manytalk run`; data taken outside a hold, the machine read at 3
+to 10 % between the runs; the sizes are a literal's bytes, the times an ASCII literal's and then
+one's whose first character is é):
+
+- `Parser >> unquote:`, every string literal and quoted symbol: the token's text decoded to a
+  String, then `copyFrom: 2 to: size - 1` (ValueSequence's: an `at:` per character into an
+  OrderedCollection, rebuilt through a StringBuilder), `includesSubstring:` of a doubled quote (an
+  `at:` per position) and, when there is one, `do:` (an `at:` per character). A String of the ASCII
+  kind answers `at:` in O(1); any other decodes up to the index unless the bytes before it are ASCII
+  (`char_at`'s prefix check, slice A11.3), so a literal whose first character is not ASCII paid
+  O(L²): 4, 8 and 16 KB took 10/17, 20/50 and 41/159 ms, with a doubled quote every 64 bytes 11/19,
+  23/55 and 46/174 ms.
+- `Parser >> symbolBodyOf:`, every symbol literal: the hashes dropped by `at:`, the rest copied
+  with `copyFrom:to:` and a quoted body unquoted: a symbol of letters 10/14, 21/37 and 41/101 ms, a
+  quoted one with doubled quotes 19/32, 39/87 and 78/264 ms.
+- Beyond the parser, `CodeGenerator >> keyOfString:` and `keyOfSymbol:`, the literal frame's sharing
+  key of every String and Symbol literal and of every selector: the literal joined to its kind and
+  size with `,`, which `ValueSequence` implements by enumerating both operands with `do:`: 8/12,
+  17/32 and 33/94 ms. On `WebAssets` it was a third of the in-image compile: the model of
+  `mtBrowserJs` (97 KB in twelve literals) took 915 ms, its parse 587.
+- Linear already, and unchanged: a comment (the scanner's byte scan, `indexOfByte:from:`; the tree
+  keeps its span), 1 to 6 ms at 4 to 16 KB with é or without; a character literal
+  (`codePointAt:`); a number (ASCII); the scanner's walk over the bytes of `asByteArray`
+  (`ByteArray >> at:` is `basicAt:`, O(1)). `Scanner >> currentToken` counts its line and column
+  from the source's start, so `tokensOf:` is quadratic in the tokens of one source whatever their
+  characters; only the tests and `ClassDefinitionReader`'s short declaration texts call it.
+- The token's text (`Scanner >> textFrom:to:`, `ByteArray >> decodeUtf8From:to:`) is linear in the
+  token and blind to its characters, but the primitive `bytesDecodeUtf8` (WS-A's
+  `crates/mt-interp/src/primitives/text.rs`) copies its receiver whole (`app_bytes`) before it
+  decodes the range, so every token's text costs a copy of the method's source: sources of 32, 64
+  and 128 KB of two-byte tokens parsed in 138, 283 and 650 ms, 15 % above linear at the largest.
+  The corpus's methods average about 420 bytes and `WebAssets`' longest holds some forty tokens;
+  reading the receiver in place (`app_bytes_in`, as `stringAt` and `stringSize` read it) would
+  remove the copy. Not built: another stream's file, which nothing in the corpus pays for.
+- The Rust compiler: the lexer finds a quote with `str::find`, `parser::unquote` is one
+  `str::replace` and a token's text a slice, so it is linear. `Compiler primCompile:in:classified:`
+  over a string literal and over a quoted symbol of 64 KB, 256 KB and 1 MB (é first, a doubled
+  quote every 64 bytes): 0, 1 and 3 ms. `mt-syntax` and `mt-compiler` are unchanged.
+
+**The representation: the scanner's bytes.** The Scanner holds the source's UTF-8 encoding, the
+ByteArray whose offsets the tokens carry, and a quote (39) and a hash (35) are bytes no multi-byte
+sequence contains: the bytes between a literal's quotes, the second quote of each doubled pair
+dropped, decode to exactly the characters the decoded text gave unquoted. `Scanner >>
+unquotedFrom:to:` scans for the first quote after the opening one; when it is the closing quote the
+value is one `decodeUtf8From:to:` of the bytes between them, in place, and otherwise
+`unquotedBytesFrom:to:` copies the bytes once into a `ByteBuffer` of the literal's length, the
+pair's second quote dropped, and decodes the buffer once. `symbolBodyFrom:to:` skips the hash bytes
+and unquotes a quoted body the same way, or decodes the rest once. `Parser >> literal` takes a
+string's and a symbol's value from them; `unquote:` and `symbolBodyOf:`, which had no other sender,
+are removed. The keys are written into a `StringBuilder`, whose primitive `nextPutAll:` appends each
+part whole: the same Strings, so equal literals share the same slots. The alternative measured
+beside the copy — the segments between doubled quotes decoded from the source's bytes and appended
+to a StringBuilder — is a little cheaper on literals with few doubled quotes (64 KB with one every
+64 bytes: 26 against 33 ms) but pays the decode's whole copy once per segment, so a literal dense in
+doubled quotes stayed quadratic (one every other byte: 83 ms at 64 KB, 272 at 128 KB, where the copy
+took 49 and 97); the copy is linear whatever the literal and builds the value once. Its loop sends
+`basicAt:` and `basicAt:put:` itself, a third cheaper than `at:` and `at:put:` (31 against 48 ms at
+64 KB).
+
+**After** (data as before, the same sources): a string literal 2/3, 5/6 and 12/12 ms at 4, 8 and
+16 KB, with doubled quotes 3/4, 6/7 and 13/14; a symbol 2/2, 4/5 and 10/11; a quoted symbol with
+doubled quotes 3/3, 7/7 and 14/14; the keys at most 1 ms; the comment and the tokens as before.
+`WebAssets`' nine assets parse in 254 ms where they took 1773 and compile to their models in 278
+where they took 2832 (`mtBrowserJs` 80 and 89 ms); `manytalk verify corpus --fixpoint --package
+Web-Assets` 0.51 s where it took 3.09; the whole corpus's fixpoint on 15 workers 16.8 s where it
+took 18.7. `CorpusParseTest`, one run each: 9.4 s where it took 11.7, `testParsesClassGroup16`
+0.59 s where it took 2.15 (and the hold, below).
+
+**The hold** (the integrator's window on 2026-10-30, the measuring lock taken at 11:37:38 and
+released at 12:14:55; single-core release runs of cfc388f's image against the slice's, alternating
+run by run, each run bracketed by readings). The machine read 23 to 27 % for fifteen minutes, then
+4.97 % once and 4.4 to 11.3 % from then on: 52 of the 56 runs were marked at a bracket and repeated
+up to three times, and the repeats used the window — the script's deadline ended it after the first
+round, before `CorpusParseTest` and the fixpoint over `Web-Assets` had a run. The numbers are data,
+then, as the integrator's terms have it; a run's attempts agree within 2 % but for the slice's first
+64 KB string (62 against 52 and 53 ms). Medians of each run's attempts, cfc388f against the slice,
+in ms: a string literal (é first, a doubled quote every 64 bytes) 185/13 at 16 KB and 2301/53 at
+64 KB; a quoted symbol 290/14 and 3494/52; a symbol 104/10 and 1164/39; a comment 5/5 and 22/23;
+`keyOfString:` 104/0 and 1181/0. `CorpusParseTest` keeps the numbers taken outside the hold, two
+runs each: the eighteen tests 11.7 and 12.2 s on cfc388f against 9.4 and 9.7 s on the slice,
+`testParsesClassGroup16` 2.15 and 2.27 s against 0.59 and 0.60 s, every other group 3 to 25 %
+faster (group 3 1.06 and 1.10 s against 0.80 and 0.82); the fixpoint over `Web-Assets` 3.09 and
+3.32 s against 0.51 and 0.53 s.
+
+**Tests**, three in `Kernel-Compiler-Tests`. `ParserTest >>
+testQuotedLiteralsAreDecodedFromTheBytes`: doubled quotes alone, first, last and adjacent,
+characters of two, three and four bytes beside them, the empty literal, quoted and plain symbols
+with their hashes, a literal array, and 8 KB literals beginning with é or a, each value byte for
+byte the expected text and of the ASCII kind exactly when its bytes are ASCII. `ParserTest >>
+testLongLiteralsParseInTimeLinearInTheirLength`: a method holding a comment, a string literal, a
+quoted symbol and a symbol of 64 KB each, each beginning with é and the quoted ones with a doubled
+quote every 64 bytes (`ParserTest class >> literalsSourceOf:`), parses within 2.5 times what 64
+methods of 1 KB take together, the same bytes, the best of three rounds with the collections' pauses
+subtracted (`bestOf:large:small:`, as BorrowTest subtracts them): about 0.94 on the slice, 7.7 on
+cfc388f (7284 against 949 ms, data).
+`MethodCompilerTest >> testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`: the
+synthetic sources of 8 KB and of 64 bytes compile in the image to the model of the Rust compiler's
+method (`Recompiler compare:with:`, the fixpoint's comparison of the literals and their kinds), and
+a method of a 64 KB string literal and a 64 KB symbol (`keysSourceOf:`) compiles within 2.5 times
+what 64 methods of 1 KB take: about 0.6 on the slice, 7.6 on cfc388f (6780 against 890 ms). The
+bound is a ratio of two sizes of the same bytes, not a time limit: a loaded machine slows both sides
+alike, and the best of three rounds drops a disturbed one. The three take about 1.95 s under each
+executor, less than `CorpusParseTest` saves. The golden tests are unchanged.
+
+**Verification** on the slice's tree at cfc388f, its release binary and a fresh image:
+`manytalk verify corpus <image> --fixpoint` over the whole corpus 6584 methods, 7296 blocks and 0
+differences under each executor (16.8 s on 15 workers, 65.8 s under the reference executor); `cargo
+test -p mt-boot --test corpus` green; the suite under each executor 1665 tests, 1578 passing and 87
+skipped — cfc388f's 1662, 1575 and 87 and the three new tests —, and with `--level0` 1610 passing
+and 55 skipped (1607 and 55, and the three); the fault-injection build 1622 passing and 43 skipped
+under each executor (1619 and 43, and the three); `manytalk lint corpus` without a finding over 6584
+methods; `scripts/check.sh` green.
+
+**Departures.** (1) Beyond the scanner and the parser, the code generator's two keys: the in-image
+compiler's handling of a literal, which the fixpoint over `WebAssets` paid for a third of its time.
+(2) Two paths found and left: `tokensOf:`'s line and column per token (tests and declaration texts
+only, any characters) and the decode primitive's whole copy (another stream's file; nothing in the
+corpus pays for it). (3) The web texts — `web/EMBED.md`, the comment in `web/embed.py` and the
+`join:` comment it generates into `WebAssets` — still say that the image's parser takes quadratic
+time; they are WS-E9's, a wording change with `embed.py`'s regeneration, and the 8 KB cut stays as
+the brief asks. (4) The tests' synthetic sources are built on `ParserTest`'s class side, which
+`MethodCompilerTest` shares, with BorrowTest's subtraction of the collections' pauses.
+
+**For the other slices.** WS-W1.1 (`ClassDefinitionReader`): its quoted strings already decode the
+segments between doubled quotes from the bytes, linear but for the decode's copy per segment;
+nothing of it changed. WS-E9.x: the three web texts above. WS-A: `bytesDecodeUtf8`'s copy of its
+receiver. The new selectors: `Scanner >> unquotedFrom:to:`, `unquotedBytesFrom:to:` and
+`symbolBodyFrom:to:` (the offsets a token's span, 0-based and half-open); `ParserTest class >>
+literalsSourceOf:`, `keysSourceOf:`, `literalText:first:`, `symbolText:`,
+`millisecondsWithoutPausesToRun:` and `bestOf:large:small:`. Removed: `Parser >> unquote:` and
+`symbolBodyOf:`.
+
 ## Implementation notes of slice E9.2 (WS-E9, round 2)
 
 Slice WS-E9.2 (2026-10-30, on main cfc388f) ships J row 9 — the owner's cuts to 0.1.x (D37,

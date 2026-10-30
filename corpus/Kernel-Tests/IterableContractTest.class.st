@@ -10,7 +10,10 @@ meets an abstract test without a fixture; OrderedCollectionIterableTest, SetIter
 DictionaryIterableTest, IntervalIterableTest, StringIterableTest, SymbolIterableTest,
 ByteArrayIterableTest, ReadStreamIterableTest, ReadWriteStreamIterableTest,
 CollectStreamIterableTest, SelectStreamIterableTest and GeneratorIterableTest override the hooks
-for the other concrete classes. Every test fetches a fresh receiver with newIterable
+for the other concrete classes, and since slice WS-W1.1 WeakArrayIterableTest,
+WeakIdentitySetIterableTest and WeakIdentityKeyDictionaryIterableTest those of the weak tier
+(ADR-023 A.5), whose elements — or keys — are identity objects the fixture holds, run as fixtures
+of the second tier (fixtureKind #collection). Every test fetches a fresh receiver with newIterable
 whenever it needs one, because a stream fixture is consumed by its first enumeration, and
 computes the expected result from the elements Array, never from the receiver."
 Class {

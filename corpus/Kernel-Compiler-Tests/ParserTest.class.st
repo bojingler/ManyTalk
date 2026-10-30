@@ -4,7 +4,11 @@ ADR-012 §1 with their spans and errors, precedence, negative numbers against bi
 literals, the Smalltalk-80 literal arrays with Pharo's tolerances, blocks, cascades, statements
 and doits, assignment targets, brace arrays, comments in odd places, parenthesised spans, the
 positions errors carry and the full method shape — with the trees rendered in the compact prefix
-form of the Rust tests (ProgramNode printOn:) and every error's message and span the Rust parser's."
+form of the Rust tests (ProgramNode printOn:) and every error's message and span the Rust parser's.
+Since slice WS-B8.2 also the quoted literals' values decoded from the source's bytes, byte for byte
+and of the ASCII kind exactly when their bytes are ASCII, and long literals parsed in time linear in
+their length, a ratio of two sizes rather than a time limit; the class side builds the synthetic
+sources and times them for MethodCompilerTest too."
 Class {
 	#name : #ParserTest,
 	#superclass : #TestCase,
@@ -53,6 +57,102 @@ ParserTest >> literal: aString [
 	node := self expression: aString.
 	self assert: (node isLiteralNode or: [ node isLiteralArrayNode ]) description: aString.
 	^ node
+]
+
+{ #category : #helpers }
+ParserTest >> quoted: aTemplate [
+	"aTemplate with every Q written as a quote, so that a test spells a quoted literal legibly:
+	'QéQQxQ' is the source 'é''x'."
+	^ aTemplate collect: [ :each | each = $Q ifTrue: [ $' ] ifFalse: [ each ] ]
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> literalText: aSize first: aCharacter [
+	"About aSize bytes of literal text for slice WS-B8.2's synthetic sources, aCharacter first and
+	a quote every 64 characters after it, else a: { the text with every quote doubled, as a source
+	spells it inside quotes. the text, the literal's value }. Built with StringBuilders, as a
+	non-ASCII String's , enumerates it by index."
+	| source value |
+	source := StringBuilder new.
+	value := StringBuilder new.
+	source nextPut: aCharacter.
+	value nextPut: aCharacter.
+	2 to: aSize do: [ :index |
+		index \\ 64 = 0
+			ifTrue: [ source nextPutAll: ''''''. value nextPut: $' ]
+			ifFalse: [ source nextPut: $a. value nextPut: $a ] ].
+	^ Array with: source contents with: value contents
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> symbolText: aSize [
+	"A name of about aSize bytes, é and then a."
+	| builder |
+	builder := StringBuilder new.
+	builder nextPut: (Character value: 233).
+	3 to: aSize do: [ :index | builder nextPut: $a ].
+	^ builder contents
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> literalsSourceOf: aSize [
+	"The method literals, slice WS-B8.2's synthetic sources of about aSize bytes each, each
+	beginning with é: a comment, then a brace array of a string literal and a quoted symbol of
+	literalText:first:'s text and a symbol of letters (symbolText:)."
+	| text |
+	text := (self literalText: aSize first: (Character value: 233)) at: 1.
+	^ StringBuilder new
+		nextPutAll: 'literals "';
+		nextPutAll: text;
+		nextPutAll: '" ^ { ''';
+		nextPutAll: text;
+		nextPutAll: '''. #''';
+		nextPutAll: text;
+		nextPutAll: '''. #';
+		nextPutAll: (self symbolText: aSize);
+		nextPutAll: ' }';
+		contents
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> keysSourceOf: aSize [
+	"The method keys, a string literal and a symbol of about aSize bytes each, é first and no quote
+	doubled (symbolText:): what a literal frame's sharing keys cost (CodeGenerator keyOfString:,
+	keyOfSymbol:) beside a parse that costs little."
+	| text |
+	text := self symbolText: aSize.
+	^ StringBuilder new
+		nextPutAll: 'keys ^ { ''';
+		nextPutAll: text;
+		nextPutAll: '''. #';
+		nextPutAll: text;
+		nextPutAll: ' }';
+		contents
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> millisecondsWithoutPausesToRun: aBlock [
+	"The wall-clock milliseconds aBlock takes, less the collections' pauses inside it (ADR-021
+	E.1's counters, as BorrowTest subtracts them: a GC-stress run collects inside the block)."
+	| started pausesBefore |
+	started := SystemClock monotonicMillis.
+	pausesBefore := RuntimeDiagnostics collections at: 2.
+	aBlock value.
+	^ SystemClock monotonicMillis - started - (RuntimeDiagnostics collections at: 2) + pausesBefore
+]
+
+{ #category : #'synthetic sources' }
+ParserTest class >> bestOf: aCount large: aLargeBlock small: aSmallBlock [
+	"{ the fewest milliseconds aLargeBlock took. the fewest aSmallBlock took } over aCount rounds,
+	the two alternating, the collections' pauses subtracted: the pair a test of time linear in a
+	literal's length compares, the best rounds being the least disturbed by a loaded machine."
+	| var large var small |
+	large := SmallInteger maxVal.
+	small := SmallInteger maxVal.
+	aCount timesRepeat: [
+		large := large min: (self millisecondsWithoutPausesToRun: aLargeBlock).
+		small := small min: (self millisecondsWithoutPausesToRun: aSmallBlock) ].
+	^ Array with: large with: small
 ]
 
 { #category : #helpers }
@@ -285,6 +385,68 @@ ParserTest >> testLiteralArraysFollowSmalltalk80Rules [
 	self assert: ((self literal: '#(. ^ : := [ ] { })') literalValue collect: [ :each | each asString ]) equals: #('.' '^' ':' ':=' '[' ']' '{' '}').
 	self assert: (self expressionError: '#(1 2') mentions: ''')'' expected to close literal array'.
 	self assert: (self expressionError: '#(1 ''x') mentions: 'unterminated string'
+]
+
+{ #category : #tests }
+ParserTest >> testQuotedLiteralsAreDecodedFromTheBytes [
+	"Slice WS-B8.2: a string's and a quoted symbol's value is decoded from the source's bytes with
+	one quote of each doubled pair dropped, a symbol's after its hashes — character for character
+	and byte for byte the text parser::unquote answers, and of the ASCII kind (ADR-021 E.4 b)
+	exactly when its bytes are ASCII, as the fixpoint compares the two compilers' literals (B.4):
+	doubled quotes alone, first, last and adjacent, characters of two, three and four bytes beside
+	them, the empty literal, symbols and literal arrays, long literals beginning with é or a."
+	| e euro smile cases long ascii |
+	e := Character value: 233.
+	euro := Character value: 8364.
+	smile := Character value: 128512.
+	cases := {
+		'QQ' -> ''.
+		'QQQQ' -> (self quoted: 'Q').
+		'QQQQQQ' -> (self quoted: 'QQ').
+		'QQQéQQQ' -> (self quoted: 'QéQ').
+		'Q€QQ😀QQQQQ' -> (String withAll: { euro. $'. smile. $'. $' }).
+		'Qa€bQ' -> (String withAll: { $a. euro. $b }) }.
+	cases do: [ :each |
+		| value |
+		value := (self literal: (self quoted: each key)) value.
+		self assert: value equals: each value.
+		self assert: value asByteArray equals: each value asByteArray.
+		self assert: (RuntimeDiagnostics isAscii: value) equals: (each value allSatisfy: [ :c | c codePoint < 128 ]) ].
+	self assert: (self literal: (self quoted: '#QéQQxQ')) value equals: (String withAll: { e. $'. $x }) asSymbol.
+	self assert: (self literal: (self quoted: '##QaQQQ')) value equals: #'a'''.
+	self assert: (self literal: '#éa:b:') value equals: (String withAll: { e. $a. $:. $b. $: }) asSymbol.
+	self assert: (self literal: (self quoted: '#(QéQQQ #Q€Q é)')) literalValue
+		equals: { String withAll: { e. $' }. (String with: euro) asSymbol. (String with: e) asSymbol }.
+	long := self class literalText: 8192 first: e.
+	self assert: (self literal: (StringBuilder new nextPut: $'; nextPutAll: (long at: 1); nextPut: $'; contents)) value asByteArray
+		equals: (long at: 2) asByteArray.
+	self assert: (self literal: (StringBuilder new nextPutAll: '#'''; nextPutAll: (long at: 1); nextPut: $'; contents)) value
+		equals: (long at: 2) asSymbol.
+	self assert: (self literal: (StringBuilder new nextPut: $#; nextPutAll: (self class symbolText: 8192); contents)) value
+		equals: (self class symbolText: 8192) asSymbol.
+	ascii := self class literalText: 8192 first: $a.
+	self assert: (RuntimeDiagnostics isAscii: (self literal: (StringBuilder new nextPut: $'; nextPutAll: (ascii at: 1); nextPut: $'; contents)) value).
+	self deny: (RuntimeDiagnostics isAscii: (self literal: (StringBuilder new nextPut: $'; nextPutAll: (long at: 1); nextPut: $'; contents)) value)
+]
+
+{ #category : #tests }
+ParserTest >> testLongLiteralsParseInTimeLinearInTheirLength [
+	"Slice WS-B8.2 (ADR-022's notes): a literal costs time linear in its length whatever its
+	characters. Unquoting the token's decoded String by index — copyFrom:to:, includesSubstring:
+	and do: — was quadratic in the length of a literal holding a non-ASCII character, whose String
+	indexes its characters in linear time (ADR-021 E.4 b): WebAssets' pieces of 8 KB parsed in
+	about 2 s (web/EMBED.md). A method holding a comment, a string literal, a quoted symbol and a
+	symbol of 64 KB each, each beginning with é, parses within two and a half times what 64 methods
+	of a 64th of their size take together — the same bytes, which take about as long either way —,
+	where the quadratic paths took 7.7 times (main cfc388f: 7284 against 949 ms); the best of three
+	rounds, the collections' pauses subtracted (bestOf:large:small:)."
+	| large small times |
+	large := self class literalsSourceOf: 65536.
+	small := self class literalsSourceOf: 1024.
+	times := self class bestOf: 3 large: [ Parser parseMethod: large ] small: [ 64 timesRepeat: [ Parser parseMethod: small ] ].
+	self
+		assert: 2 * (times at: 1) <= ((5 * (times at: 2)) max: 100)
+		description: 'the 64 KB literals parsed in ' , (times at: 1) rounded printString , ' ms, 64 sources of 1 KB in ' , (times at: 2) rounded printString , ' ms'
 ]
 
 { #category : #tests }
