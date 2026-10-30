@@ -4258,17 +4258,18 @@ Every row below comes from a section whose CPU readings before and after it were
 rel-over-m80-image=<rel>,<m80 image> --base-manytalk <e4b4bfb's> --base-image <its image>`, the five
 alternating run by run), ms per million iterations:
 
-| build | 0 bytes (17:16, 3.4 / 4.8 %): runs, median | 2 560 bytes (17:27, 4.5 / 4.7 %): runs, median |
-|---|---|---|
-| M8.0 over its image | 3 004, 3 046, 3 040, 3 045, 3 017: 3 040 | 3 055, 3 080, 3 047, 3 037, 3 056: 3 055 |
-| M8.0 over the release tree's image | 3 043, 3 034, 2 991, 3 031, 3 033: 3 033 | 3 045, 3 048, 3 038, 3 068, 3 073: 3 048 |
-| the release tree over its image | 3 005, 3 045, 3 011, 3 021, 3 013: 3 013 | 3 286, 3 069, 3 267, 3 013, 3 030: 3 069 |
-| the release tree over M8.0's image | 2 975, 2 969, 2 940, 2 969, 3 082: 2 969 | 3 238, 3 371, 3 307, 3 032, 3 399: 3 307 |
-| e4b4bfb over its image | 3 427, 3 413, 3 417, 3 414, 3 392: 3 414 | 3 484, 3 443, 3 435, 3 439, 3 428: 3 439 |
+| build | 0 bytes (17:16, 3.4 / 4.8 %): runs, median | 1 280 bytes (hold AB, 2026-10-30 04:00, 3.1 / 3.2 %): runs, median | 2 560 bytes (17:27, 4.5 / 4.7 %): runs, median |
+|---|---|---|---|
+| M8.0 over its image | 3 004, 3 046, 3 040, 3 045, 3 017: 3 040 | 3 092, 3 065, 3 070, 3 058, 3 098: 3 070 | 3 055, 3 080, 3 047, 3 037, 3 056: 3 055 |
+| M8.0 over the release tree's image | 3 043, 3 034, 2 991, 3 031, 3 033: 3 033 | 3 068, 3 036, 3 084, 3 088, 3 051: 3 068 | 3 045, 3 048, 3 038, 3 068, 3 073: 3 048 |
+| the release tree over its image | 3 005, 3 045, 3 011, 3 021, 3 013: 3 013 | 3 024, 3 093, 3 036, 3 007, 3 024: 3 024 | 3 286, 3 069, 3 267, 3 013, 3 030: 3 069 |
+| the release tree over M8.0's image | 2 975, 2 969, 2 940, 2 969, 3 082: 2 969 | 3 055, 3 002, 3 051, 3 049, 3 027: 3 049 | 3 238, 3 371, 3 307, 3 032, 3 399: 3 307 |
+| e4b4bfb over its image | 3 427, 3 413, 3 417, 3 414, 3 392: 3 414 | 3 474, 3 464, 3 478, 3 471, 3 452: 3 471 | 3 484, 3 443, 3 435, 3 439, 3 428: 3 439 |
 
-At 1 280 bytes three runs were each marked at one reading (5.3 / 13.2, 5.6 / 4.9, 4.1 / 12.2 %),
-to be repeated; their medians agree with the two sizes above: M8.0 3 052–3 066 ms, the release tree
-3 022–3 052, the release tree over M8.0's image 3 006–3 031, e4b4bfb 3 442–3 454.
+At 1 280 bytes the first session's three runs were each marked at one reading (5.3 / 13.2, 5.6 /
+4.9, 4.1 / 12.2 %) and are left out; their medians agree with the quiet run of hold AB: M8.0
+3 052–3 066 ms, the release tree 3 022–3 052, the release tree over M8.0's image 3 006–3 031,
+e4b4bfb 3 442–3 454.
 
 **Rollback coverage, conflict detection and failure publication** (`tx_costs --runs 5 --only
 rollback,detection,failures --build m80=… --build rel=… --fi-manytalk <m80's fault-injection
@@ -4324,10 +4325,28 @@ beside it).
 | Q.2's 100 µs bodies inside one transaction, window 16 | **8.66×** (953 / 110) | 8.71× (975 / 112) | **8.53×** (8.53×) | 8.68× (8.45×) | 3.0 / 3.2; 3.8 / 3.4 |
 | G.5's 10 µs bodies inside one transaction, window 16 | **5.76×** (967 / 168) | 5.90× (992 / 168) | **5.75×** (5.72×) | 6.09× (5.88×) | 4.5 / 4.1; 3.6 / 3.0 |
 
-**An internal retry** (`tx_costs --only retry`, in-process): three runs, each marked at one reading,
-read the same every time, µs: rollback 0.12 with 1 undo entry, 0.38 with 101, 2.42 with 1 001, 22.96
-with 10 001, 0.12 whatever was allocated (8 KiB to 1 MiB), 0.25 with 1 000 cells read and written;
-re-entry 0.79–0.96, 64 backoff yields — to be repeated.
+**`family_costs --runs 3 --only scaling --warm` on M8.0** (hold AB, 04:02–04:07, 4.0 / 4.5 %;
+9e0b819's `manytalk` over its image, e773b04's bench): the scaling section's table, medians of 3,
+and the warm table beside it. The scaling table's rows on 15 workers: 1 µs bodies 4.63× outside a
+transaction (M4), 0.53× inside under window 0 and 0.84× under window 16; 10 µs bodies 9.99×,
+0.84×, 5.31×; 100 µs bodies 12.18×, 0.86×, 8.41×; an invocation on one worker over 1 µs bodies
+0.46 µs outside a transaction, 1.07 inside under window 0, 1.09 under window 16 (over 10 µs bodies
+0.62, 1.34, 1.61; over 100 µs bodies the difference of two one-second loops, −0.80, 5.30, 7.90).
+
+| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the scaling table's row |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | 8 | 957 | 145 | 142 | 6.60× | 6.74× | 6.39× |
+| Q.2's 100 µs bodies inside one transaction | 8 | 949 | 142 | 142 | 6.68× | 6.68× | 6.66× |
+| G.5's 10 µs bodies inside one transaction | 8 | 952 | 221 | 214.5 | 4.31× | 4.44× | 4.23× |
+| G.5's 10 µs bodies outside a transaction | 15 | 976 | 96 | 91 | 10.17× | **10.73×** | 9.99× |
+| Q.2's 100 µs bodies inside one transaction | 15 | 951 | 111 | 111 | 8.57× | **8.57×** | 8.41× |
+| G.5's 10 µs bodies inside one transaction | 15 | 971 | 174 | 168.5 | 5.58× | **5.76×** | 5.31× |
+
+**An internal retry** (`tx_costs --only retry`, in-process over 9e0b819's runtime, e773b04's bench;
+hold AB, 04:07, 4.2 / 4.7 %), µs: rollback 0.12 with 1 undo entry, 0.38 with 101, 2.42 with 1 001,
+22.92 with 10 001, 0.12 whatever was allocated (8 KiB to 1 MiB), 0.25 with 1 000 cells read and
+written; re-entry 0.79–0.92, 64 backoff yields. The first session's three marked runs read the
+same.
 
 ## ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on 9e0b819)
 
