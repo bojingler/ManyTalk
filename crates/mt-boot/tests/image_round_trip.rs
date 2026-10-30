@@ -1077,35 +1077,59 @@ fn lowering_errors_name_the_cause() {
         Some((Format::Weak, 0))
     );
 
-    // An ephemeron shape has no heap format: the lowering's guard, behind the Tonel reader's and
-    // the planner's refusals of `#ephemeron` until slice WS-W2.2 (ADR-023 A.6), so the planned
-    // class is edited after planning.
-    let mut plan = plan_kernel(
+    // ADR-023 A.6, D.1, D.6 (slice WS-W2.2): an `#ephemeron` class plans and lowers to the heap's
+    // format kind 5 — the lowering's guard of a shape without a heap format is gone with the last
+    // such shape —, its class record and FORMAT slot naming it with its two named slots, the key
+    // first, and the image of layout 10 travels with it.
+    let plan = plan_kernel(
         "ephemeron",
         &[(
-            "Ephemeron",
-            "Class { #name : #Ephemeron, #superclass : #IdentityObject }",
+            "Pairing",
+            "Class { #name : #Pairing, #superclass : #IdentityObject, #type : #ephemeron, #instVars : [ 'key', 'value' ] }",
         )],
         "",
     );
-    plan.classes
-        .iter_mut()
-        .find(|c| c.name == "Ephemeron")
-        .unwrap()
-        .shape = InstanceShape::Ephemeron;
-    let error = build_image_bytes(
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    assert_eq!(
+        plan.classes
+            .iter()
+            .find(|c| c.name == "Pairing")
+            .unwrap()
+            .shape,
+        InstanceShape::Ephemeron
+    );
+    let (bytes, _) = build_image_bytes(
         &plan,
         &BootOptions::default(),
         Box::new(ValuesCompleter::new()),
     )
-    .err()
     .unwrap();
+    let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
     assert_eq!(
-        error,
-        LowerError::UnsupportedShape {
-            class: "Ephemeron".into(),
-            shape: InstanceShape::Ephemeron,
-        }
+        image_flags::layout_version(loaded.meta.flags),
+        RUNTIME_LAYOUT_VERSION
+    );
+    let view = ImageView::new(&loaded.heap).unwrap();
+    let pairing = view.class_named("Pairing").unwrap();
+    let record = loaded
+        .heap
+        .classes()
+        .get(
+            mt_core::ClassIndex::new(
+                view.integer(view.slot(pairing, class_object::CLASS_INDEX).unwrap())
+                    .unwrap() as u32,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        (record.format, record.instance_size),
+        (Format::Ephemeron, 2)
+    );
+    assert_eq!(
+        view.integer(view.slot(pairing, class_object::FORMAT).unwrap())
+            .and_then(class_object::decode),
+        Some((Format::Ephemeron, 2))
     );
 
     // A global bound to a value class.

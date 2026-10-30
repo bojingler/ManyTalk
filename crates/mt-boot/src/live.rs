@@ -1577,6 +1577,9 @@ pub fn define_class(
         (ClassKind::Identity, InstanceShape::Words) => Format::Words,
         // ADR-023 A.6, B.2 (slice WS-W2.1): admitted with the collector's weak policy.
         (ClassKind::Identity, InstanceShape::Weak) => Format::Weak,
+        // ADR-023 A.6, D.1 (slice WS-W2.2): admitted with the heap's ephemeron format, named
+        // instance variables only, the first the key.
+        (ClassKind::Identity, InstanceShape::Ephemeron) => Format::Ephemeron,
         (ClassKind::Identity, shape) => {
             return Err(invalid(format!(
                 "{name}: the shape {shape:?} cannot be defined at run time"
@@ -1593,7 +1596,7 @@ pub fn define_class(
             mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED
         )));
     }
-    if format != Format::Pointers
+    if !matches!(format, Format::Pointers | Format::Ephemeron)
         && (!spec.instance_variables.is_empty() || !context.chain_fields.is_empty())
     {
         return Err(invalid(format!(
