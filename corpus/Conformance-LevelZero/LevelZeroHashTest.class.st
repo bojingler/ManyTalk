@@ -94,7 +94,6 @@ LevelZeroHashTest >> testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance 
 	structures hold exactly the keys: the hash the attempt observed is the hash after acceptance, and
 	every bucket it chose by that hash stands. The predictor is forgotten first (Level0Case), so the
 	send is a candidate in every seed."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
@@ -155,7 +154,6 @@ LevelZeroHashTest >> testADroppedAttemptsKeysAreGoneAndTheReexecutionsStand [
 	and nothing the dropped attempt allocated reached the continuation, no attempt of the test
 	living afterwards. The counters count the guard's drop and the rewind; the answer's hashes are
 	its keys' and its datum the fixture's."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	fixture := Level0Fixture datum: 191.

@@ -3475,6 +3475,19 @@ Speculative`, `txn → InAttempt`, `World::level0 → Level0`, else `Plain`), th
 skeletons whose access and steps are `Plain`'s, run out of line. Everything is called by nothing;
 with the flag off the dispatch is the release's.
 
+*As built in slice WS-L1.1 (2026-10-29; ADR-022 "Implementation notes of slice L1.1"):* the dispatch
+of C.4 also chooses the mode of `Interpreter::send` and of the public `Interpreter::step`, so that a
+re-dispatched send (`perform:`) and the one-step API run a shell in `Speculative` and a flagged
+continuation in `Level0`. The helper entry is live under `--level0`: in reference mode the token is
+one more entry of the one queue, which the seed picks like any other, and the owner helps an
+unclaimed attempt at its observation, so a seed replays the same interleaving (F.4: no clock is read
+for Level 0); in parallel mode the token goes onto the issuing worker's own deque with one
+`wake_one`, a thief or the owner claims it, and a park follows B.2's protocol over the slot's
+`waiting` word (`Parked::WokenMeanwhile` when the helper published first). The runtime-internal
+checkpoints of ADR-022 N.2 are ordinary checkpoints: every arrival recorded in the trace, an
+unconstrained one a seeded decision in reference mode (A.1's rule 4), the helper's under its
+owner's name.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

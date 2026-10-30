@@ -91,7 +91,11 @@ statement that is the session's rather than the image's, which StagedConformance
 —, and levelZero the session's record { mode. candidates. attempts. accepted. dropped.
 droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure.
 helped. waited. rewinds. suppressed. liveAttempts }: the mode, then counts only, never a value or
-a location — every count 0 until the speculative attempts are built (WS-L1.1). The third reader,
+a location. Since WS-L1.1 the attempts run and the counts move: a send whose method may speculate
+is a candidate, an attempt is issued for it on a helper worker and its result accepted at the
+first observation, or the attempt is dropped — by a guard, a signal, a moved code epoch, a
+cancellation or a resource refusal — and its issuing frame rewound to the send, which executes
+inline; a session without --level0 counts nothing, every count 0. The third reader,
 withoutLevelZeroDo:, which turns candidacy off for a block's extent in the calling process (F.2),
 arrives with its primitive (WS-L1.2). Like everything here, they are implementation observations
 outside the Level 0 refinement guarantee (§21.6): an application that reads them, or turns
@@ -181,10 +185,13 @@ RuntimeDiagnostics class >> levelZero [
 	{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException.
 	droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed.
 	liveAttempts } — the mode as levelZeroMode answers it, then session-wide counts: the sends
-	considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the
-	observations that ran an attempt themselves or waited for one, the rewinds, the predictor's
-	suppressions and the attempts live now. Counts only, never a value or a location; every count
-	is 0 until the attempts are built (WS-L1.1). Outside the Level 0 refinement guarantee (§21.6)."
+	considered for an attempt (a method that may speculate, its cost hint met), the attempts
+	issued, accepted and dropped, the drops by cause (a guard, a signal, a moved code epoch, a
+	cancellation or a rewind past the attempt, a resource refusal), the observations that ran an
+	attempt on their own worker or waited for one, the rewinds of an issuing frame to its send, the
+	candidacies the predictor suppressed and the attempts live now. Counts only, never a value or a
+	location; counted since WS-L1.1, every count 0 without manytalk --level0. Outside the Level 0
+	refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed
 ]

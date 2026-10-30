@@ -66,7 +66,6 @@ Level0ProgressTest >> testObservingAtOnceNeverWaitsForAnEntryNobodyRuns [
 	its attempt issued and untaken claims it and runs it on its own worker, so no observation waits
 	for an entry nobody runs, under either executor; the counters count observations that helped or
 	waited, and no attempt lives afterwards."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.

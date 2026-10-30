@@ -85,13 +85,13 @@
 //!   charges coalescing above the innermost layer's mark, B.2); [`Process::epoch`] is the
 //!   innermost layer's label inside one. Slice WS-F4.1 pushes the members' frame, parks them on
 //!   `#turn` and fills the members' fields (`mt_interp::families`).
-//! - **Restricted Level 0** (ADR-022 C.2–C.5, D.7; §22.1, §25, §29.1; slice M8.0 declares,
-//!   WS-L1.1 builds): a process that issues speculative attempts holds its attempt table
+//! - **Restricted Level 0** (ADR-022 C.2–C.5, D.7; §22.1, §25, §29.1; slice M8.0 declared,
+//!   WS-L1.1 built): a process that issues speculative attempts holds its attempt table
 //!   ([`Process::level0`], the module [`level0`]: the slots, their shells, the rewind snapshots
 //!   and the slot protocol H10), traced with it; a slot's shell is a `Process` of kind
 //!   [`ProcessKind::Shell`], without logical identity, whose attempt record is of kind
 //!   [`attempt::AttemptKind::Level0`]; the owner waits for a running attempt on
-//!   [`WaitReason::Level0`] (kind `#level0`). In slice M8.0 every process is
+//!   [`WaitReason::Level0`] (kind `#level0`). Without `--level0` every process is
 //!   [`ProcessKind::Logical`], every attempt [`attempt::AttemptKind::Transaction`] and no process
 //!   has a table.
 
@@ -112,30 +112,37 @@ use mt_heap::Roots;
 
 pub use attempt::{Attempt, AttemptKind, Labels, Layer, MemberLink, MemberMode, RetryWait};
 pub use frame::{
-    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker,
-    NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation, Termination,
+    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef,
+    Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation,
+    Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
 pub use mt_ledger::{MessageKind, WaitList};
 
-/// What a [`Process`] is (ADR-022 C.2; slice M8.0): a logical process — every process §5.2
-/// names, with its identity, its `Process` object and its place in the scheduler — or the
-/// execution **shell** of a speculative attempt, a `Process` without logical identity that only
-/// a slot of its owner's attempt table ([`level0::Level0Table`]) and the worker running it hold:
-/// `pid` its owner's, `object` `Oop::NULL`, never in a scheduler slot, never listed by
-/// reflection or diagnostics as a process. `Interpreter::run_for` reads the kind first and runs a
-/// shell in the `Speculative` mode (C.4). Slice M8.0 declares the kind; nothing makes a shell
-/// before WS-L1.1, so every process is [`ProcessKind::Logical`].
+/// What a [`Process`] is (ADR-022 C.2; slices M8.0 and WS-L1.1): a logical process — every
+/// process §5.2 names, with its identity, its `Process` object and its place in the scheduler —
+/// or the execution **shell** of a speculative attempt, a `Process` without logical identity that
+/// only a slot of its owner's attempt table ([`level0::Level0Table`]) and the worker running it
+/// hold: `pid` its owner's, never in a scheduler slot, never listed by reflection or diagnostics
+/// as a process. `Interpreter::run_for` reads the kind first and runs a shell in the
+/// `Speculative` mode (C.4). Since WS-L1.1 a shell's `object` is its owner's `Process` object
+/// (C.2 says `Oop::NULL`; departure of slice L1.1): the `Context`s the attempt materialises
+/// record it as their `PROCESS`, so a closure an accepted attempt answers belongs to the owner as
+/// the inline send's would (§25.3), its home dead as the inline send's home would be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ProcessKind {
-    /// A logical process (§5.2): the kind of every process of slice M8.0.
+    /// A logical process (§5.2).
     #[default]
     Logical,
-    /// The shell of a speculative attempt of the process `owner` (ADR-022 C.2).
+    /// The shell of a speculative attempt of the process `owner` (ADR-022 C.2), in slot `slot`
+    /// of the owner's table: what the `Speculative` mode's safepoints poll the owner's drop
+    /// request by (H10 step 6).
     Shell {
         /// The owning process's pid (the shell's `pid` too).
         owner: u64,
+        /// The slot of the owner's table the attempt occupies.
+        slot: u8,
     },
 }
 
@@ -144,6 +151,15 @@ impl ProcessKind {
     #[inline]
     pub const fn is_shell(self) -> bool {
         matches!(self, ProcessKind::Shell { .. })
+    }
+
+    /// The slot of a shell's attempt in its owner's table, `None` for a logical process.
+    #[inline]
+    pub const fn shell_slot(self) -> Option<u8> {
+        match self {
+            ProcessKind::Shell { slot, .. } => Some(slot),
+            ProcessKind::Logical => None,
+        }
     }
 }
 
@@ -214,7 +230,7 @@ pub enum WaitReason {
     /// under the slot's protocol — `waiting` set and the state re-read before the park
     /// (`mt_sched::Scheduler::park_level0`), the helper waking the owner after it published its
     /// outcome (`wake_level0`). `waitChains` shows it as a known edge to the owner's own attempt,
-    /// never a cycle. Declared by slice M8.0; nothing parks on it before WS-L1.1.
+    /// never a cycle. Declared by slice M8.0; parked on since WS-L1.1.
     Level0(u8),
 }
 
@@ -557,9 +573,10 @@ pub struct Process {
     /// while it names a storage.
     pub pending: Option<PendingKey>,
     /// The process's attempt table of restricted Level 0 (ADR-022 C.2; [`level0::Level0Table`]):
-    /// allocated at its first candidate send by WS-L1.1, `None` before and in every process of
-    /// slice M8.0. An `Arc`, not C.2's `Box`: the helpers running its slots' shells reach the
-    /// slots' words while the owner runs, and the table is freed after the last hand-back (C.8).
+    /// allocated at its first candidate send (slice WS-L1.1), `None` before and in every process
+    /// of a session without `--level0`. An `Arc`, not C.2's `Box`: the helpers running its
+    /// slots' shells reach the slots' words while the owner runs, and the table is freed after
+    /// the last hand-back (C.8).
     /// Its snapshots, results and the shells in its slots are traced with the process (D.7).
     pub level0: Option<Arc<level0::Level0Table>>,
     generation: u64,
@@ -1114,8 +1131,11 @@ impl Roots for Process {
             pending.trace(visitor);
         }
         // ADR-022 D.7: the attempt table's snapshots, results and the shells in its slots; a
-        // shell a helper runs is that worker's root.
-        if let Some(table) = &self.level0 {
+        // shell a helper runs is that worker's root. A running shell holds its owner's table only
+        // to poll the drop request (slice WS-L1.1): the owner traces the table, once.
+        if let Some(table) = &self.level0
+            && !self.kind.is_shell()
+        {
             table.trace(visitor);
         }
         if let ProcessState::Finished(v) = &mut self.state {
@@ -2062,7 +2082,12 @@ mod tests {
         assert_eq!(p.kind, ProcessKind::Logical);
         assert!(!p.kind.is_shell() && p.level0.is_none());
         assert_eq!(ProcessKind::default(), ProcessKind::Logical);
-        assert!(ProcessKind::Shell { owner: 1 }.is_shell());
+        assert!(ProcessKind::Shell { owner: 1, slot: 0 }.is_shell());
+        assert_eq!(
+            ProcessKind::Shell { owner: 1, slot: 4 }.shell_slot(),
+            Some(4)
+        );
+        assert_eq!(ProcessKind::Logical.shell_slot(), None);
         assert_eq!(WaitReason::Level0(3).kind(), "level0");
         let mut before = 0;
         p.trace(&mut |_| before += 1);
@@ -2072,7 +2097,10 @@ mod tests {
             Oop::NULL,
             AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
         );
-        shell.kind = ProcessKind::Shell { owner: p.pid };
+        shell.kind = ProcessKind::Shell {
+            owner: p.pid,
+            slot: 0,
+        };
         shell.stack.push(int(31));
         let r = table.issue(0, Box::new(shell), |issue| issue.temps.push(int(32)));
         p.level0 = Some(Arc::clone(&table));

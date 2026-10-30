@@ -291,6 +291,33 @@ pub enum NativeKind {
         /// Where the member's invocation is.
         phase: ChildPhase,
     },
+    /// The bottom frame of a speculative attempt's shell (ADR-022 C.2, C.4; slice WS-L1.1),
+    /// marked [`Marker::RuntimeCleanup`]: the attempt's method is activated above it, its return
+    /// lands here — the frame's step answers `Step::Done` with the value, the attempt's result —,
+    /// and a drop (a guard, a signal, a moved epoch, the owner's drop request; B.2) empties the
+    /// frames above it without their cleanups and records the cause in the phase
+    /// ([`Level0Phase::Dropped`]), which the helper reads. Its phase also records whether the
+    /// attempt has arrived at `#level0Started` (N.2), so that a preempted attempt resumed on
+    /// another worker does not arrive again.
+    Level0Boundary {
+        /// The slot of the owner's table the attempt occupies.
+        slot: u8,
+        /// Where the attempt is.
+        phase: Level0Phase,
+    },
+}
+
+/// The phase of a speculative attempt's [`NativeKind::Level0Boundary`] frame (ADR-022 C.4, N.2;
+/// slice WS-L1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level0Phase {
+    /// Issued, not yet run: the first run arrives at `#level0Started` before the first
+    /// instruction.
+    Start,
+    /// Running (or preempted after it ran).
+    Body,
+    /// Dropped with this cause: the frames above are gone, nothing of the attempt runs again.
+    Dropped(crate::level0::DropCause),
 }
 
 /// What a [`NativeKind::ReExecute`] frame's instruction waits for before it executes again
@@ -304,6 +331,14 @@ pub enum ReExecuteWait {
     /// its access met the grant of a preceding position, and it parks on `WaitReason::Turn` until
     /// it is promoted, holding no registration. Declared by slice M6.0, entered by WS-F4.2.
     Turn(ScopeIdx),
+    /// A speculative attempt of the process's own table, in slot `u8` (ADR-022 C.5; slice
+    /// WS-L1.1): an observation or a barrier of the `Level0` mode found it running or held, or
+    /// unclaimed (`Issued`, `Preempted`: the executor then helps), and the instruction waits for
+    /// its outcome on `WaitReason::Level0` — a managed wait and a cancellation point, the frame's
+    /// step delivering a cancellation by C.8's protocol — and executes again from its start,
+    /// resolving what it finds. Holds no registration: the slot's `waiting` flag is reset when
+    /// the owner proceeds and at the slot's reuse.
+    Level0(u8),
 }
 
 /// The phase of an `atomicNested:` layer's boundary frame (ADR-020 A.2, B.2, G.3–G.5).
@@ -592,7 +627,8 @@ impl NativeKind {
             | NativeKind::AccessWait { .. }
             | NativeKind::ReExecute { .. }
             | NativeKind::NestedBoundary { .. }
-            | NativeKind::ChildBoundary { .. } => {}
+            | NativeKind::ChildBoundary { .. }
+            | NativeKind::Level0Boundary { .. } => {}
         }
     }
 }

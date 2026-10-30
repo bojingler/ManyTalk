@@ -196,7 +196,6 @@ Level0BarrierTest >> passesOfBody: aSelector as: aRole answering: anObject [
 Level0BarrierTest >> testSpawningResolvesFirst [
 	"E.1 row 1, independent spawning (§22.3; ADR-022 E.1): childCreate resolves the live attempt
 	before the child is accepted — #level0Resolving before #childAccepted."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self
 		assert: #level0Resolving
 		before: #childAccepted
@@ -206,14 +205,12 @@ Level0BarrierTest >> testSpawningResolvesFirst [
 { #category : #tests }
 Level0BarrierTest >> testAFuturesObservationResolvesFirst [
 	"E.1 row 2, a future's observation (§22.4)."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #observationAs: as: 'barrier02' answering: 500502
 ]
 
 { #category : #tests }
 Level0BarrierTest >> testProcessControlResolvesFirst [
 	"E.1 row 3, process control (§22.4, §25.4): Processor yield."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #processControlAs: as: 'barrier03' answering: 500500
 ]
 
@@ -221,7 +218,6 @@ Level0BarrierTest >> testProcessControlResolvesFirst [
 Level0BarrierTest >> testSynchronisationResolvesFirst [
 	"E.1 row 4, synchronisation (§22.4): Checkpoint reach: resolves before it arrives —
 	#level0Resolving before the body's note #barrier04Sync."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self
 		assert: #level0Resolving
 		before: #barrier04Sync
@@ -232,7 +228,6 @@ Level0BarrierTest >> testSynchronisationResolvesFirst [
 Level0BarrierTest >> testAnAuthorityOperationResolvesFirst [
 	"E.1 row 5, ownership and authority operations (§22.4, §4.15.6): a region's creation; the
 	quiescence handshake it runs reaches the helpers, which hold no cache to flush."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #authorityAs: as: 'barrier05' answering: 500500
 ]
 
@@ -240,7 +235,6 @@ Level0BarrierTest >> testAnAuthorityOperationResolvesFirst [
 Level0BarrierTest >> testTransactionEntryResolvesFirst [
 	"E.1 row 6, transaction entry (§22.5): Transaction atomic: resolves before the attempt begins —
 	#level0Resolving before #atomicEntered — and its InAttempt mode issues nothing (C.9)."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self
 		assert: #level0Resolving
 		before: #atomicEntered
@@ -250,14 +244,12 @@ Level0BarrierTest >> testTransactionEntryResolvesFirst [
 { #category : #tests }
 Level0BarrierTest >> testAnIrrevocableEffectResolvesFirst [
 	"E.1 row 7, irrevocable effects (§22.6, §30.4): an External primitive, the monotonic clock."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #irrevocableEffectAs: as: 'barrier07' answering: 500500
 ]
 
 { #category : #tests }
 Level0BarrierTest >> testReflectiveModificationResolvesFirst [
 	"E.1 row 8, reflective control and modification (§25.4, §28.1, §28.3): instVarAt:put:."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #reflectiveModificationAs: as: 'barrier08' answering: 500508
 ]
 
@@ -265,7 +257,6 @@ Level0BarrierTest >> testReflectiveModificationResolvesFirst [
 Level0BarrierTest >> testASignalResolvesFirst [
 	"E.1 row 9, signals (§25.4): no handler runs while an attempt of the frame lives; the signal
 	resolves first and the issuing frame's handler answers 9."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #signalAs: as: 'barrier09' answering: 500509
 ]
 
@@ -273,7 +264,6 @@ Level0BarrierTest >> testASignalResolvesFirst [
 Level0BarrierTest >> testAManagedStoreResolvesFirst [
 	"E.1 row 10, managed stores (C.7's soundness): a shared cell's write resolves before its
 	acceptance — #level0Resolving before #sharedWriteBeforeAcceptance."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self
 		assert: #level0Resolving
 		before: #sharedWriteBeforeAcceptance
@@ -284,7 +274,6 @@ Level0BarrierTest >> testAManagedStoreResolvesFirst [
 Level0BarrierTest >> testABlocksCaptureResolvesFirst [
 	"E.1 row 11, a block's capture of a deferred binding (§25.2): the collect:'s block resolves
 	the binding before it exists."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #blockCaptureAs: as: 'barrier11' answering: #(500501 500502)
 ]
 
@@ -292,7 +281,6 @@ Level0BarrierTest >> testABlocksCaptureResolvesFirst [
 Level0BarrierTest >> testDiagnosticsResolveFirst [
 	"E.1 row 12, diagnostics (§21.6, §31): a Diagnostics primitive resolves first in the issuing
 	process (a watcher process sees live attempts, N.3)."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #diagnosticsAs: as: 'barrier12' answering: 500500
 ]
 
@@ -342,7 +330,6 @@ Level0BarrierTest >> testATurnsEndResolvesItsAttemptsFirst [
 	resolves the attempt first (#level0Resolving before the turn's #actorTurnEnded, ordered so, the
 	same process arriving at both: a turn ending with its attempt live would hold for ever). An
 	earlier request lets the init turn end before the script is installed."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	control := Actor spawn: Level0Fixture with: (ActorSpec named: 'barrier14').
@@ -362,6 +349,5 @@ Level0BarrierTest >> testAnIdReservationResolvesFirst [
 	"E.1 row 15, ID reservation (§2.5): objectId resolves first in the continuation — a reservation
 	a prefix made would be repeated by a rewind, and §2.5 forbids abandoned reservations — and is a
 	guard inside an attempt."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self passesOfBody: #idReservationAs: as: 'barrier15' answering: 500500
 ]

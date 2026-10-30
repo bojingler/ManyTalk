@@ -6,10 +6,12 @@
 //! mutability) is the guard. Callees are not analysed.
 //!
 //! The summary is stored nowhere in the image (`Kernel-Compiler` mirrors nothing, the fixpoint is
-//! untouched; ADR-005's amendment): WS-L1.1 computes it at the method cache on the first `Send`
-//! that reaches an entry in the `Level0` mode and keeps it beside the entry (B.1's `summary`
-//! byte, whose packing of these bits is that slice's; open question 14). Slice M8.0 declares the
-//! function and its bits, called by nothing.
+//! untouched; ADR-005's amendment). **As built (slice WS-L1.1; open question 14):** the
+//! interpreter's `Level0` mode computes it on the first `Send` that reaches a method-cache entry
+//! on a worker, keeps the nine bits in the worker's predictor record of the method (which
+//! survives a collection) and packs B.1's `summary` byte beside the entry with the decision they
+//! make — classified, a candidate (`may_speculate` and a cost hint), `NO_RECEIVER_READ` — so
+//! that a send of a method that may never speculate costs one bit test (C.1).
 //!
 //! The bits ([`Candidacy`]): `NO_MANAGED_STORE` (no `storeReceiverVariable` 0x10,
 //! `popStoreReceiverVariable` 0x18, `storeOuterTemporary` 0x12, `popStoreOuterTemporary` 0x1A,
@@ -97,13 +99,28 @@ impl Candidacy {
 /// The static candidacy summary of `method` (ADR-022 B.3): a pure function over its bytecodes and
 /// its blocks', depth first; see the module documentation for the bits.
 pub fn candidacy(method: &CompiledMethod) -> Candidacy {
+    let codes = std::iter::once(method.bytecodes.as_slice())
+        .chain(method.blocks().into_iter().map(|b| b.bytecodes.as_slice()));
+    let primitive = method
+        .primitive
+        .as_ref()
+        .map(|decl| (decl.name.as_str(), decl.effect));
+    candidacy_of(codes, primitive)
+}
+
+/// [`candidacy`] over the bytecode sequences of a method and of all its blocks, nested ones
+/// included, in any order, and the method's own primitive — its name and effect category, or
+/// `None` without one (slice WS-L1.1): the form the runtime computes at the method cache from a
+/// method object of the heap (B.1), the same function as the model's, so the two never differ.
+pub fn candidacy_of<'a>(
+    codes: impl IntoIterator<Item = &'a [u8]>,
+    primitive: Option<(&str, EffectCategory)>,
+) -> Candidacy {
     let mut no_managed_store = true;
     let mut no_this_context = true;
     let mut no_receiver_read = true;
     let mut has_loop = false;
     let mut sends: u8 = 0;
-    let codes = std::iter::once(method.bytecodes.as_slice())
-        .chain(method.blocks().into_iter().map(|b| b.bytecodes.as_slice()));
     for code in codes {
         let Ok(decoded) = Instruction::decode_all(code) else {
             return Candidacy::NONE;
@@ -129,12 +146,12 @@ pub fn candidacy(method: &CompiledMethod) -> Candidacy {
             }
         }
     }
-    let primitive_ok = match &method.primitive {
+    let primitive_ok = match primitive {
         None => true,
-        Some(decl) => {
-            decl.name != "objectId"
+        Some((name, effect)) => {
+            name != "objectId"
                 && matches!(
-                    decl.effect,
+                    effect,
                     EffectCategory::Pure
                         | EffectCategory::ImmutableRead
                         | EffectCategory::ManagedReadWrite

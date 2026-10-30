@@ -47,13 +47,27 @@ fn app_bytes_in<'h>(
     oop: Oop,
 ) -> Result<Cow<'h, [u8]>, AccessFault> {
     for _ in 0..2 {
-        match read_bytes(
-            &mut InAttempt::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            oop,
-        ) {
+        // ADR-022 C.4 (slice WS-L1.1): a speculative attempt's shell reads through the guarded
+        // barrier — tag 1 and its own chunks —, never the attempt's TL2 view or `Plain`'s slow
+        // path.
+        let read = if process.kind.is_shell() {
+            read_bytes(
+                &mut crate::transactions::Speculative::access(&mut process.attempt),
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                oop,
+            )
+        } else {
+            read_bytes(
+                &mut InAttempt::access(&mut process.attempt),
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                oop,
+            )
+        };
+        match read {
             Ok(b) => return Ok(b),
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),

@@ -1873,6 +1873,9 @@ contract final while every entry is still held strongly —, opening round 2 as 
 W2, the runtime that makes it weak — the collector's weak policy at runtime layout version 10,
 ephemerons, the weak symbol table and the reclamation of unreachable idle actors —, as slices
 WS-W2.1 to WS-W2.3 in round 2 after WS-A12.3, gating only P2.3's baseline and the release gate.
+In round 1, slice WS-L1.1 built the mechanism behind the flag — candidacy, the attempt on a
+helper worker, acceptance and the rewind, the barriers, the guards, the predictor, the counts —
+every answer the flag-off one (ADR-022 "Implementation notes of slice L1.1").
 
 Slice WS-B8.1 (2026-10-29) builds a literal `under:` plan once: written as a literal Symbol array
 it compiles in both compilers to a capture-plan literal, the plan `CapturePlan snapshotting: #(…)`

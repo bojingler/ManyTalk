@@ -183,7 +183,6 @@ LevelZeroRevocationTest >> testASendWithALentOperandIsNeverAccepted [
 	borrowed Array and is dropped and re-executed inline (the plan's ambiguity entry) — a
 	speculative read of borrowed storage is never part of the execution. The datum is read inline
 	under the grant: the borrower answers #lent."
-	self skip: 'needs WS-L1.1 (ADR-022 L)'.
 	self requireLevelZero.
 	self forgetPredictions.
 	region := OwnedRegion create.

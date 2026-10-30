@@ -41,8 +41,8 @@ pub const MEMBER_CHUNK_WORDS: usize = 1 << 5;
 /// Words in the first chunk opened for a Level 0 attempt's label (ADR-022 C.4; slice M8.0,
 /// WS-L's one change in this crate, L.7), opened with `Heap::begin_level0_attempt`: 256, a stream
 /// default P2.2 sizes by its numbers (open question 13) — a pure send allocates its result and
-/// little else —; doubled on every refill up to [`CHUNK_WORDS`], as every label's is. Opened by
-/// nothing in slice M8.0 (WS-L1.1 opens it on the helper worker that claims the attempt).
+/// little else —; doubled on every refill up to [`CHUNK_WORDS`], as every label's is. Opened on
+/// the helper worker that claims the attempt (slice WS-L1.1).
 pub const LEVEL0_CHUNK_WORDS: usize = 1 << 8;
 
 /// One contiguous allocation chunk of the active space (ADR-006 hook 11).

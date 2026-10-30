@@ -205,7 +205,7 @@ pub enum SlotKind {
     /// worker that picks it claims the attempt's shell under the slot's compare-and-swap
     /// ([`Scheduler::claim_level0`]) and runs it, or drops a stale token on the floor. No pid,
     /// never reflected as a process (`RuntimeDiagnostics attempts` lists Level 0 attempts, N.3).
-    /// Offered by nothing in slice M8.0; WS-L1.1 issues the attempts.
+    /// Declared by slice M8.0; offered at every issue since WS-L1.1.
     Helper(Level0Ref),
 }
 
@@ -2141,8 +2141,8 @@ impl Scheduler {
     // --- helper entries of restricted Level 0 (ADR-022 C.3, C.5, H.1, H10; slice M8.0) ---
     //
     // WS-L's functions of this file (ADR-022 L.7): the drivers' functions above are WS-A12's.
-    // Slice M8.0 lands them as real code called by nothing — no attempt is ever issued before
-    // WS-L1.1 —, tested in isolation below.
+    // Slice M8.0 landed them, tested in isolation below; WS-L1.1's issue, helpers and parks call
+    // them.
 
     /// Whether `id` names a helper entry (ADR-022 C.3): helper ids lie beyond the drivers', from
     /// [`HELPER_IDS`] up — one comparison with a constant, which every pick makes.
@@ -2341,6 +2341,14 @@ impl Scheduler {
     /// remembered for its park). Called by nothing in slice M8.0.
     pub fn wake_level0(&self, table: &Level0Table, slot: u8) -> bool {
         table.waiting(slot) && self.wake(Pid(table.pid()))
+    }
+
+    /// Nanoseconds on the monotonic clock since the scheduler was created (ADR-022 H.2; slice
+    /// WS-L1.1): what the predictor's floor measures an attempt's issue and observation by under
+    /// the parallel executor. The reference executor reads no clock for Level 0, so that a
+    /// seeded run replays (F.4).
+    pub fn level0_nanos(&self) -> u64 {
+        self.origin.elapsed().as_nanos() as u64
     }
 
     /// Settles the slot: the process (if given back) stays for the host, the state is
@@ -3369,7 +3377,7 @@ impl Scheduler {
         }
         // A live helper entry of restricted Level 0 (ADR-022 C.3, H.1) is queued, or a worker
         // runs its attempt's shell, for which its owner may wait on `#level0`: progress is
-        // possible while one lives (none before WS-L1.1).
+        // possible while one lives (none without `--level0`).
         if self.helpers.load(Ordering::Acquire) > 0 {
             return None;
         }
@@ -4797,7 +4805,10 @@ mod tests {
     /// An attempt issued in slot `slot` of `table`, its shell a fresh process of the owner's.
     fn issued_attempt(table: &Level0Table, slot: u8) -> Level0Ref {
         let mut shell = process(table.pid());
-        shell.kind = mt_process::ProcessKind::Shell { owner: table.pid() };
+        shell.kind = mt_process::ProcessKind::Shell {
+            owner: table.pid(),
+            slot,
+        };
         table.issue(slot, shell, |_| {})
     }
 
