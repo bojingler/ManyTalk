@@ -5327,9 +5327,9 @@ being no zero overlap under the reference rule (ADR-022's notes of slice P2.2, W
 8-way 6.40–6.56× on 8 and 15 workers (3.32× on 4 workers, which run four at a time); one worker
 and the reference executor 0.95–1.00×, but for one 1.08× of the flag-off loop's slower group. 226 of
 the section's 600 runs were kept marked, most just over the line (5.2–6.7 %); from about 00:15 to
-00:44 another slice (WS-W2.2) ran debug builds and filtered test runs inside this hold's lock, beside
-macOS's `mediaanalysisd` (system photo analysis, about one core), so the rows of that time — the
-10 µs 8-way rows' last executors and every 1 000 µs row — carry that load, its readings up to 66 %
+00:44 another slice (WS-W2.2) ran debug builds and filtered test runs inside this hold's lock,
+beside macOS's `mediaanalysisd` (system photo analysis, about one core), so the rows of that
+time — the 10 µs 8-way rows' last executors and every 1 000 µs row — carry that load, up to 66 %
 from about 00:30. Their speed-ups agree with their quieter neighbours' (the 8-way 6.40–6.56×), and
 they are no G.5 criterion; the decisive rows above (23:46–23:55) were not touched by it. Hold 6
 measures this tree's 10 µs kernels again beside a lower floor, and the floor's discussion uses
