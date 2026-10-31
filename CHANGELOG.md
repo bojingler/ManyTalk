@@ -333,8 +333,10 @@ from 0.1.0 on.
   so do two actors deadlocked in a request cycle. A spawn that finds the actor table full collects
   once before it signals `ResourceExhausted`. So a long `serve` no longer keeps the idle actors its
   evaluations dropped, and **`manytalk test` no longer closes the idle actors each test leaves**
-  (the owner's decision D47): the collections reclaim those nothing reaches, as outside the
-  runner, and what the runner reports about a test's actors it keeps by pid and as text.
+  (the owner's decision D47): a collection reclaims those nothing reaches, as outside the runner
+  — the runner collects between two tests once sixteen have accumulated, so that no test's
+  footprint checks see an earlier test's actors go —, and what the runner keeps about a test's
+  actors it keeps by serial, pid and text.
   `RuntimeDiagnostics weakReferences` now counts the Symbols dropped and the actors collected, the
   latter also among `actorCounts`' reclaimed.
 

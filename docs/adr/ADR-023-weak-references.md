@@ -1785,9 +1785,13 @@ ledger, so no word of an image changes its meaning.
   its oops set to `Oop::NULL`, and is reclaimed under the next generation, counted by
   `collected_actors` beside `reclaimed_actors`; `collectable_actors`, the count a full table asks.
   `close_idle_actors_since` is gone. The crate still depends on `mt-core` alone.
-- *`manytalk`* (`test.rs`): **the runner's close ended** (D47, question 6): no call of
-  `close_idle_actors_since` after a test, no spawn mark; the leftover-turn report keeps a turn's
-  pid and its actor's name as text, the module documentation says what the runner keeps and why.
+- *`manytalk`* (`test.rs`, `session.rs`): **the runner's close ended** (D47, question 6): no
+  call of `close_idle_actors_since` after a test. Once the tests since its last collection have
+  left sixteen idle, unheld actors (`retirement::ACTOR_BATCH`, counted by spawn serial,
+  `Ledger::collectable_actors_since`), the runner collects between two tests
+  (`Session::collect`) and forces the retirement batch (`retire_settled(true)`, ADR-018 G.3)
+  (departure 10); the leftover-turn report keeps a turn's pid and its actor's name as text, the
+  module documentation says what the runner keeps and why.
   `build.rs` (D.6): `manytalk build` collects over the session's roots before
   `persist_actors`, since the save's own collection keeps the persisted roots alone and never
   traces the ledger, so the idle actors nothing reaches are reclaimed before the idle accepting
@@ -1863,7 +1867,18 @@ the image's four actors, all reached.
    idle services are collectable records that something reaches, so `actorSpawn` collects once,
    reclaims nothing and refuses; "at once" holds where no collectable record exists, which
    `mt-ledger`'s `a_full_table_counts_the_records_a_collection_could_reclaim` checks.
-10. **`MANYTALK_LEDGER_WATCH` reports the actor table's slots** at the end of a run, the most
+10. **The runner collects between two tests once sixteen idle actors have accumulated** since
+    its last collection (`retirement::ACTOR_BATCH`; D47's "reclaimed by collections" given a
+    place): without it a collection inside a later test reclaimed them there, and the retirement
+    batch that followed changed `RuntimeDiagnostics ledgerCounts`' regions under that test's
+    before-and-after check — the first soak over 200 seeds failed so, `ActorMailboxTest >>
+    testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer` at seed 164, the regions 261
+    before and 8 after (the corpus makes 95 such checks), with at most 3026 actor records at once.
+    Fewer than sixteen leftovers cannot start a batch inside a test by themselves, the isolation
+    the close's reclaims between tests gave; collecting after every test that left one cost the
+    soak a quarter more time (359 s against main's 285, data outside a hold). The collection
+    reclaims only what nothing reaches; an actor something reaches lives on.
+11. **`MANYTALK_LEDGER_WATCH` reports the actor table's slots** at the end of a run, the most
     records that existed at once (a freed slot is reused before a new one is made), so that the
     soak's peak of actor records is read off a run (`crates/manytalk/src/test.rs`, WS-D8's file).
 
@@ -1872,10 +1887,12 @@ the image's four actors, all reached.
 - `docs/development.md`, the `manytalk test` row: "after each test the `Transcript` service is
   drained and the actors the test spawned that are still accepting and idle are closed (their
   records reclaimed, ADR-017 amendment "M4 slice 0")" becomes "after each test the `Transcript`
-  service is drained; the runner closes no actor — the collections reclaim a finished test's idle
-  actors that nothing reaches, as outside the runner (ADR-023 D.4; the owner's decision D47,
-  question 6; slice WS-W2.3)"; in "Debugging and fault injection", "`manytalk test` closes the
-  actors a test leaves idle when it ends, so their records are reclaimed too" becomes "an idle
+  service is drained; the runner closes no actor — a collection reclaims a finished test's idle
+  actors that nothing reaches, as outside the runner, the runner collecting between two tests
+  once the tests since its last collection have left sixteen of them (ADR-023 D.4; the owner's
+  decision D47, question 6; slice WS-W2.3)"; in "Debugging and fault injection", "`manytalk
+  test` closes the actors a test leaves idle when it ends, so their records are reclaimed too"
+  becomes "an idle
   actor nothing reaches is reclaimed by the next collection, and a spawn that finds the table full
   collects once first (ADR-023 D.4), so `--ledger-actors` bounds the actors alive at once"; and in
   the parallel paragraph "since M4 slice 0 it runs at the default `--ledger-actors`, the records

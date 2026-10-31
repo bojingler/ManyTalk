@@ -1896,9 +1896,14 @@ and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
   once and asks the ledger again before it signals `ResourceExhausted`; a table full of busy, held
   or initialising actors refuses at once.
 - **The test runner's departure ends** (the section above): `manytalk test` no longer calls
-  `Ledger::close_idle_actors_since`, which is gone; what it keeps about a test's actors — the
-  leftover-turn report of ADR-022 J row 8 — it keeps by pid and as text. D18's decision to keep
-  the clean-up is superseded by the owner's D47.
+  `Ledger::close_idle_actors_since`, which is gone. Once the tests since its last collection have
+  left sixteen idle, unheld actors (`retirement::ACTOR_BATCH`, by spawn serial,
+  `Ledger::collectable_actors_since`) it collects between two tests and forces the retirement
+  batch, so that fewer leftovers than can start a retirement batch inside a later test remain and
+  no later test's footprint check sees an earlier test's actors' regions go; an actor something
+  reaches lives on. What it keeps about a test's actors —
+  that mark and the leftover-turn report of ADR-022 J row 8 — it keeps by serial, pid and text.
+  D18's decision to keep the clean-up is superseded by the owner's D47.
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
