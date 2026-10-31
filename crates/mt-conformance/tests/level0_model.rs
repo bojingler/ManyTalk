@@ -182,7 +182,8 @@
 //!   step 4): once the owner has accepted the helper's attempt, freed the slot at the acceptance
 //!   (D.5 as slice WS-L1.5 amends it), issued it again and requested the new attempt's drop, the
 //!   stale look drops the new attempt and discards only its own chunks, decided already, so that
-//!   nobody decides the new attempt's: breaks (T).
+//!   nobody decides the new attempt's: breaks (T). It is the code's form from slices WS-L1.1 and
+//!   WS-L1.2 until slice WS-L1.5 (below).
 //!
 //! `WakeTakenAsOutcome` and `WakeForgotten` are the model's own additions: they show that (A) is
 //! not vacuous and that the park's window — between the re-read and the scheduler's park — is in
@@ -211,6 +212,13 @@
 //! own generation, as H10 step 4 words it (`(g, Done) → (g, Dropped)`): at the slot's current
 //! one, the look reads the drop request the owner stored for the slot's next attempt and drops
 //! that attempt, whose chunks nobody then decides (`SecondLookAtCurrentGeneration`'s trace).
+//! The code's two second looks — `Executor::run_level0_attempt`'s after the publication,
+//! `Executor::level0_hold`'s after the hand-back — had that form since slices WS-L1.1 and
+//! WS-L1.2: they called the owner's `Level0Table::abandon`, which moves the slot's current
+//! attempt. Lever 2 made the window likelier — before it, the slot came free only at the issuing
+//! frame's return and the next candidacy's sweep. Since slice WS-L1.5 they call
+//! `Level0Table::abandon_at`, bound to the runner's own generation, which the model's correct
+//! configuration now matches.
 //!
 //! # Bounds
 //!

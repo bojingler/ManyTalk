@@ -1036,9 +1036,11 @@ impl<'vm> Executor<'vm> {
             // The second look (H10 step 6 against step 4): a drop the owner requested after the
             // first look — its request stored before its own compare-and-swap (C.8's order), so
             // that this look or the owner's drops the attempt; whoever wins `Done → Dropped`
-            // discards.
+            // discards. Bound to this attempt's generation (slice WS-L1.5): the owner may have
+            // accepted it, freed the slot, issued it again and requested the new attempt's drop
+            // meanwhile, which this look must leave to its own runner and the owner.
             if let Some(cause) = table.drop_requested(slot)
-                && table.abandon(slot, cause)
+                && table.abandon_at(reference, cause)
             {
                 table.empty_shell(slot);
                 let _ = self.heap.discard_attempt(id);
@@ -1073,8 +1075,9 @@ impl<'vm> Executor<'vm> {
     ) -> (Level0End, u64) {
         let id = shell.attempt.as_ref().map(|attempt| attempt.id);
         table.hand_back(reference, shell, Level0State::Held);
+        // Bound to this attempt's generation (slice WS-L1.5; `Level0Table::abandon_at`).
         if let Some(cause) = table.drop_requested(reference.slot)
-            && table.abandon(reference.slot, cause)
+            && table.abandon_at(reference, cause)
         {
             table.empty_shell(reference.slot);
             if let Some(id) = id {

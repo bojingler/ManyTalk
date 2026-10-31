@@ -6085,6 +6085,52 @@ H.2's, C.5's, C.6's and D.4's text carries a note pointing here.
 6. *The Plain row at 1 280 and 2 560 bytes* was not measured on `final`, skipped by the
    integrator's order when Hold 2 ran short; the idle rows at pad 0 are all within 2 %.
 
+**The slot protocol's model, extended for lever 2, and the second looks' fix** (after the
+integrator's review). `level0_model` freed a `Resolved` slot only at the owner's `Return`, enabled
+once no slot was pending, so it did not check the amended D.5. It now does.
+- The acceptance frees the slot at once (`Done → Resolved → Free`).
+- `Return` became a frame's return that resolves the later of two live slots alone (D.5), so the
+  owner issues the freed slot again while the earlier slot is live.
+- The bounded configuration issues the first slot once and the second twice, so that this
+  re-issue falls inside it.
+
+H10 as recorded holds. The bounded configuration reads 2 222 913 states and 71 of 83 kinds of step
+(2 290 479 states and 69 of 80 before); the full bound reads 13 497 285 states (9 806 599 before);
+every seeded defect is found.
+
+The new seeded defect, `SecondLookAtCurrentGeneration`, is a helper's second look that drops the
+slot's current attempt rather than its own. It breaks (T) in 18 steps, and it was the code's form
+since slices L1.1 and L1.2. Both second looks — after `complete` in
+`Executor::run_level0_attempt`, after `hand_back` in `Executor::level0_hold` — called the owner's
+`Level0Table::abandon`, which moves the slot's current generation. Suppose a helper was delayed
+after publishing, while the owner did three things:
+- accepted the attempt and freed the slot;
+- issued the slot again;
+- requested the new attempt's drop, by a C.7 rewind of later slots or C.8's cancellation.
+
+The helper's look could then drop the new attempt and discard only its own chunks, already
+committed. The new attempt's chunks stayed undecided: a leak, and `Heap::open_attempt` never
+cleared, which refuses an image save (A7). Lever 2 made it likelier, since the slot comes free at
+the acceptance rather than at the issuing frame's return and a later sweep.
+
+The fix is `Level0Table::abandon_at(reference, cause)`, the compare-and-swap at the reference's own
+generation from `Issued`, `Preempted`, `Done` or `Held` to `Dropped`, with `abandon`'s effects.
+Both second looks use it, and the owner keeps `abandon`. `mt-process`'s new test
+`a_second_look_is_bound_to_its_own_generation` covers it: issue, complete, resolve and free a slot,
+issue it again and request the new attempt's drop. Then the old reference's `abandon_at` answers
+false, leaving the new attempt `Issued`, and the new one's answers true. The model's correct
+configuration now matches the code, and `SecondLookAtCurrentGeneration` stays as the old code's
+defect.
+
+Verified with the fix:
+- `mt-process`'s tests, 38;
+- `mt-interp`'s Level 0 tests, 15 of 15;
+- the model at both bounds and `level0_rows`;
+- `Conformance-LevelZero` under `--level0`, 47 of 47 over reference seeds 1 to 300 and parallel
+  seeds 1 to 100, and under GC stress 7 with each executor;
+- the suite under `--parallel --level0`, 1771 passed and 44 skipped;
+- clippy and the format check.
+
 **Verification.** Every heavy job was started through a guard that waits while the measuring lock
 exists. Before the holds, on the tree with every lever and its switches (97ddf26c):
 - the suite under both executors with and without the flag, and the fault-injection build's: the
