@@ -22,9 +22,7 @@ use mt_boot::{
 };
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig, Roots};
-use mt_interp::level0::{
-    LEVEL0_BACKOFF_MAX, LEVEL0_DROP_BACKOFF_MAX, LEVER_CAPS, LEVER_FREE, LEVER_REFUSAL,
-};
+use mt_interp::level0::LEVEL0_DROP_BACKOFF_MAX;
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Executor, Host,
     HostError, IntegerOp, Interpreter, PrimitiveRegistry, Run, ValueSemantics,
@@ -520,11 +518,7 @@ fn a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more() {
     // (the attempts issued before a lesson arrives are abandoned by its rewind), the suppressed
     // candidacies are about the back-off's 2 + 4 + … + 2^cap, and fewer than 3000 sends were
     // candidates. The cap of a drop's lesson is 2 since slice WS-L1.5 (lever 3), 10 before.
-    let cap = if LEVER_CAPS {
-        LEVEL0_DROP_BACKOFF_MAX
-    } else {
-        LEVEL0_BACKOFF_MAX
-    };
+    let cap = LEVEL0_DROP_BACKOFF_MAX;
     let lessons = u64::from(cap) + 1;
     let backoff: u64 = (1..=cap).map(|k| 1u64 << k).sum();
     let source = "| s | s := StringBuilder new. \
@@ -563,12 +557,8 @@ fn a_receiver_never_admissible_teaches_its_methods_record() {
         let (answer, counts) = both(seed, source);
         assert_eq!(answer, "45150", "seed {seed}");
         let refused = counts.candidates - counts.suppressed - counts.attempts;
-        if LEVER_REFUSAL {
-            assert!(refused < 40, "seed {seed}: {counts:?}");
-            assert!(counts.suppressed >= 6, "seed {seed}: {counts:?}");
-        } else {
-            assert!(refused >= 300, "seed {seed}: {counts:?}");
-        }
+        assert!(refused < 40, "seed {seed}: {counts:?}");
+        assert!(counts.suppressed >= 6, "seed {seed}: {counts:?}");
         assert_eq!(counts.live, 0);
     }
 }
@@ -583,11 +573,7 @@ fn an_accepted_slot_is_freed_at_its_acceptance() {
     let source = "| var sum | sum := 0. 1 to: 40 do: [ :i | sum := sum + (i + 20) factorial ]. sum";
     for seed in 1..=3 {
         let (_, counts) = both(seed, source);
-        if LEVER_FREE {
-            assert!(counts.attempts > 9, "seed {seed}: {counts:?}");
-        } else {
-            assert!(counts.attempts <= 9, "seed {seed}: {counts:?}");
-        }
+        assert!(counts.attempts > 9, "seed {seed}: {counts:?}");
         assert_eq!(
             counts.attempts,
             counts.accepted + counts.dropped,

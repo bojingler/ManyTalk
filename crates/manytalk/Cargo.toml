@@ -24,12 +24,6 @@ barrier-stats = ["mt-authority/barrier-stats"]
 # `MANYTALK_LEVEL0_STATS` is set (`1` or `stderr`: standard error; else a file to append to; the
 # table's columns: ADR-022's notes of slice L1.5).
 level0-stats = ["mt-interp/level0-stats"]
-# Slice WS-L1.5's measurement switches, forwarded (`mt-interp`'s `l15-no-*`).
-l15-no-refusal = ["mt-interp/l15-no-refusal"]
-l15-no-free = ["mt-interp/l15-no-free"]
-l15-no-caps = ["mt-interp/l15-no-caps"]
-l15-no-floor = ["mt-interp/l15-no-floor"]
-l15-run-floor-15 = ["mt-interp/l15-run-floor-15"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }
