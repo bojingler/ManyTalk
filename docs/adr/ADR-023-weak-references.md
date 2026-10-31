@@ -1600,7 +1600,8 @@ asserted kept is held from before it exists until after the assertion.
    the new space is installed, before the census's hooks, so that it may read the relocated objects.
 3. **An `#ephemeron` class needs no named instance variable**: A.6 names the shape's layout, and an
    ephemeron without slots has no key, so the collector never clears it (`decide_ephemeron`); no
-   reader refuses it. An ephemeron has no indexed part, so `basicAt:put:` writes none of its slots.
+   reader refuses it. `basicAt:put:` writes an indexed slot after the named ones — which only
+   `basicNew:` gives an ephemeron —, never the key.
 4. **The bytecode store of `key` in a method compiled into `Ephemeron` is not checked**: a format
    test in every instance-variable store would cost the dispatch-bound path, so the key's refusal
    is the store primitives' (`instVarAt:put:`), through which `Ephemeron`'s own methods store the

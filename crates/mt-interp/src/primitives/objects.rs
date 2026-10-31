@@ -365,8 +365,9 @@ pub fn basic_at_put<M: Mode>(
     let i = index as usize - 1;
     let format = heap.format(receiver);
     // D47 (ADR-023 A.3; slice WS-W2.1): a weak slot refuses a value, before any change. An
-    // ephemeron has no indexed part (A.6: named instance variables only), so the bound above
-    // fails every index of one and this never writes its key (slice WS-W2.2).
+    // ephemeron's key is its first named slot and an indexed slot lies after the named ones (the
+    // store below writes `instance_size + i`), so this never writes the key (slice WS-W2.2): the
+    // value part takes any object.
     if format == Format::Weak
         && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value, "")
     {

@@ -277,7 +277,8 @@ EphemeronTest >> testTheKeyRefusesAValueByItsBranch [
 	change, decided by the object's header branch, so that a value whose class redefines isValue is
 	refused by key:value: and by WeakIdentityKeyDictionary >> at:put: too; nil and identity objects
 	of every kind are stored (a simulated clear writes nil); the value part takes any object, by
-	reflection too; an ephemeron has no indexed part, so basicAt:put: writes nothing."
+	reflection too; an ephemeron key:value: made has no indexed part, so basicAt:put: writes
+	nothing (an indexed slot would lie after the named ones, never the key)."
 	| key ephemeron textRefusal disguised disguisedRefusal |
 	key := WeakElementFixture number: 1.
 	ephemeron := Ephemeron key: key value: 2.
