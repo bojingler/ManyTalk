@@ -193,6 +193,35 @@ RecompilerTest >> testTheImageIsRecompiledPackageByPackage [
 ]
 
 { #category : #tests }
+RecompilerTest >> testThePackageGroupsAreAllClassesGroupedByPackage [
+	"Slice WS-C9.1: packageGroupsOfImage and classesOf: take the classes in Object
+	withAllSubclasses' order and sort each group by name. Their answers are the ones Smalltalk
+	allClasses' order gave: the groups computed here over allClasses, as the method computed them
+	before, equal the method's, and each recorded package's classes equal classesOf:'s answer."
+	| all byPackage unpackaged expected unrecorded groups |
+	all := Smalltalk allClasses.
+	byPackage := Dictionary new.
+	unpackaged := OrderedCollection new.
+	all do: [ :each |
+		each package isNil
+			ifTrue: [ unpackaged add: each ]
+			ifFalse: [ (byPackage at: each package ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
+	expected := OrderedCollection new.
+	Smalltalk packages do: [ :record |
+		(byPackage includesKey: record name) ifTrue: [
+			expected add: (Array with: record name with: (Recompiler sortedByName: (byPackage removeKey: record name))) ] ].
+	unrecorded := byPackage keys asArray sorted: [ :a :b | a asString <= b asString ].
+	unrecorded do: [ :name | expected add: (Array with: name with: (Recompiler sortedByName: (byPackage at: name))) ].
+	unpackaged isEmpty ifFalse: [ expected add: (Array with: nil with: (Recompiler sortedByName: unpackaged)) ].
+	groups := Recompiler packageGroupsOfImage.
+	self assert: groups equals: expected asArray.
+	Smalltalk packages do: [ :record |
+		self
+			assert: (Recompiler classesOf: record name)
+			equals: (Recompiler sortedByName: (all select: [ :each | each package == record name asSymbol ])) ]
+]
+
+{ #category : #tests }
 RecompilerTest >> testAPackageNoClassBelongsToComparesNothing [
 	| report |
 	report := Recompiler fixpointReportFor: 'No-Such-Package'.
