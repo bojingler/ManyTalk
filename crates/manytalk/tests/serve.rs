@@ -2426,3 +2426,96 @@ fn a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sour
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The reply to request `id` among the next frames (events may come before it).
+fn reply_to(stream: &mut TcpStream, id: u32) -> String {
+    let tag = format!("\"id\":{id}");
+    let frames = read_texts_until(stream, 16, |frames| frames.iter().any(|f| f.contains(&tag)));
+    frames
+        .into_iter()
+        .find(|f| f.contains(&tag))
+        .unwrap_or_else(|| panic!("no reply to request {id}"))
+}
+
+/// The count `key` of a `diag.actors` reply (`"reclaimed":N`).
+fn count_in(reply: &str, key: &str) -> u64 {
+    let at = reply
+        .find(&format!("\"{key}\":"))
+        .unwrap_or_else(|| panic!("no {key} in {reply}"))
+        + key.len()
+        + 3;
+    reply[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap_or_else(|_| panic!("{key} is no count in {reply}"))
+}
+
+/// ADR-023 D.4 (slice WS-W2.3): a long `serve` no longer keeps the idle actors its evaluations
+/// dropped. An evaluation spawns three idle actors and keeps none; `diag.actors` lists them; a
+/// collection the workspace asks for (`RuntimeDiagnostics collectGarbage`) reclaims them, which
+/// `diag.actors` shows by no longer listing them and by counting them among the reclaimed, while
+/// the services something reaches stay.
+#[test]
+fn an_evaluations_idle_actors_are_reclaimed_by_a_collection() {
+    let Some(image) = kernel("reclaimed-actors") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "1 to: 3 do: [ :i | ((Actor spawn: ActorTestRecorder with: (ActorSpec named: 'servedIdle')) reference request: #yourself) value ]. 'spawned'"}}"#,
+    );
+    let reply = reply_to(&mut socket, 1);
+    assert!(reply.contains("spawned"), "{reply}");
+    send_text(&mut socket, r#"{"id": 2, "op": "diag.actors", "args": {}}"#);
+    let before = reply_to(&mut socket, 2);
+    assert_eq!(
+        before.matches("\"name\":\"servedIdle\"").count(),
+        3,
+        "{before}"
+    );
+    let reclaimed = count_in(&before, "reclaimed");
+    let mut after = String::new();
+    for attempt in 0..50u32 {
+        let id = 10 + 2 * attempt;
+        send_text(
+            &mut socket,
+            &format!(
+                r#"{{"id": {id}, "op": "eval.evaluate", "args": {{"source": "RuntimeDiagnostics collectGarbage. 'collected'"}}}}"#
+            ),
+        );
+        let collected = reply_to(&mut socket, id);
+        assert!(collected.contains("collected"), "{collected}");
+        send_text(
+            &mut socket,
+            &format!(r#"{{"id": {}, "op": "diag.actors", "args": {{}}}}"#, id + 1),
+        );
+        after = reply_to(&mut socket, id + 1);
+        if !after.contains("\"name\":\"servedIdle\"") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !after.contains("\"name\":\"servedIdle\""),
+        "the idle actors were never reclaimed: {after}"
+    );
+    assert!(count_in(&after, "reclaimed") >= reclaimed + 3, "{after}");
+    for name in ["Transcript", "SystemChangeNotifier", "web server"] {
+        assert!(
+            after.contains(&format!("\"name\":\"{name}\"")),
+            "{name}, which something reaches, stays: {after}"
+        );
+    }
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
