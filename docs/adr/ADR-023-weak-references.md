@@ -1627,10 +1627,13 @@ pass — `EphemeronTest`'s six, `WeakIdentityKeyDictionaryTest`'s six, `WeakRefe
 
 **Rows for WS-H2** (`docs/*`): `docs/web-tools.md`'s list of the `#type`s `definition` renders
 (`code.class`, "since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it") gains
-`#ephemeron` after `#weak`; `docs/architecture.md`'s header table, row "H0 8–15 FORMAT", gains
-"ephemeron (kind 5, ADR-023 D.1)" after "weak", its row of bit 0 (GC mark) "set during a copy on a
-from-space key deferred ephemerons wait on, whose H1 then threads their list (ADR-023 D.1)", and its
-`mt-heap` line "the weak policy, the ephemeron fixpoint and the ephemeron roots' interface".
+`#ephemeron` after `#weak`; `docs/development.md`'s row of `manytalk inspect` gains "the weak
+objects and ephemerons the image carries (`weak objects: N of kind 4 (weak), M of kind 5
+(ephemerons; ADR-023 B.2, D.1)`; slice WS-W2.2)" after the byte values; `docs/architecture.md`'s
+header table, row "H0 8–15 FORMAT", gains "ephemeron (kind 5, ADR-023 D.1)" after "weak", its row of
+bit 0 (GC mark) "set during a copy on a from-space key deferred ephemerons wait on, whose H1 then
+threads their list (ADR-023 D.1)", and its `mt-heap` line "the weak policy, the ephemeron fixpoint
+and the ephemeron roots' interface".
 
 **What W2.3 must know.**
 
