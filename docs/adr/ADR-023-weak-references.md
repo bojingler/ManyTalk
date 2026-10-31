@@ -1616,6 +1616,15 @@ asserted kept is held from before it exists until after the assertion.
    format alone**: an `#ephemeron` class defined at run time got no key (found by `EphemeronTest`);
    both size an ephemeron by its layout now.
 
+**Counts** (`manytalk test` on a fresh image of the slice's tree, main 20314f9 as its base): 1807
+tests under each executor, 1716 passing and 91 skipped (main: 1791, 1700 and 91; the 16 new tests
+pass — `EphemeronTest`'s six, `WeakIdentityKeyDictionaryTest`'s six, `WeakReferencesTest`'s four
+—); with `--level0` 1763 passing and 44 skipped under each executor (main 1747 and 44).
+`manytalk inspect`: runtime layout version 10, 579 classes, 6936 methods (main's 6907, less
+`ClassDefinitionReader class >> unhandledShapeMessageFor:`, and the slice's 30), `weak objects:
+2 of kind 4 (weak), 1 of kind 5 (ephemerons; ADR-023 B.2, D.1)`, `speculable methods: 5931 of
+6936`. The conformance matrix: 290 of 311 requirements passing, `R-28.4-04` among them.
+
 **Rows for WS-H2** (`docs/*`): `docs/web-tools.md`'s list of the `#type`s `definition` renders
 (`code.class`, "since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it") gains
 `#ephemeron` after `#weak`; `docs/architecture.md`'s header table, row "H0 8–15 FORMAT", gains
