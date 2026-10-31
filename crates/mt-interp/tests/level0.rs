@@ -20,6 +20,9 @@ use mt_boot::{
 };
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::level0::{
+    LEVEL0_BACKOFF_MAX, LEVEL0_DROP_BACKOFF_MAX, LEVER_CAPS, LEVER_FREE, LEVER_REFUSAL,
+};
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Executor, Host,
     HostError, IntegerOp, Interpreter, PrimitiveRegistry, Run, ValueSemantics,
@@ -468,7 +471,10 @@ fn a_full_table_runs_the_next_send_inline() {
                   g := 26 factorial. h := 27 factorial. i := 28 factorial. \
                   a + b + c + d + e + f + g + h + i";
     let (_, counts) = both(1, source);
-    assert!(counts.attempts <= 8, "{counts:?}");
+    // At most eight of the nine sends ran as attempts, all accepted at the sum. Since slice
+    // WS-L1.5 (lever 2) their slots are freed at their acceptance, so the answer's `printString`
+    // issues attempts of its own after them, which its writes drop: the accepted ones count.
+    assert!(counts.accepted <= 8, "{counts:?}");
     assert!(counts.candidates > counts.attempts, "{counts:?}");
 }
 
@@ -506,27 +512,86 @@ fn without_level_zero_do_turns_candidacy_off_for_its_extent_on_every_exit() {
 #[test]
 fn a_method_suppressed_until_the_epoch_moves_is_no_candidate_any_more() {
     // ADR-022 H.2 (slice WS-L1.2): a method whose every attempt a guard drops is suppressed after
-    // each drop for 2, 4, … 1024 candidacies — counted down on its cache entry's suppression bit,
-    // each a candidacy the predictor suppressed —, then until the epoch moves, when its byte has
-    // neither bit and its sends count nothing: about eleven guard drops teach the eleven lessons
+    // each drop for 2, 4, … 2^cap candidacies — counted down on its cache entry's suppression
+    // bit, each a candidacy the predictor suppressed —, then until the epoch moves, when its byte
+    // has neither bit and its sends count nothing: about cap + 1 guard drops teach the lessons
     // (the attempts issued before a lesson arrives are abandoned by its rewind), the suppressed
-    // candidacies are the back-off's 2 + 4 + … + 1024, and fewer than 3000 sends were candidates.
+    // candidacies are about the back-off's 2 + 4 + … + 2^cap, and fewer than 3000 sends were
+    // candidates. The cap of a drop's lesson is 2 since slice WS-L1.5 (lever 3), 10 before.
+    let cap = if LEVER_CAPS {
+        LEVEL0_DROP_BACKOFF_MAX
+    } else {
+        LEVEL0_BACKOFF_MAX
+    };
+    let lessons = u64::from(cap) + 1;
+    let backoff: u64 = (1..=cap).map(|k| 1u64 << k).sum();
     let source = "| s | s := StringBuilder new. \
                   1 to: 3000 do: [ :i | 7 printOn: s base: 10 ]. s size";
     let (answer, counts) = both(1, source);
     assert_eq!(answer, "3000");
-    assert!((10..=14).contains(&counts.by_guard), "{counts:?}");
+    assert!(
+        (lessons - 1..=lessons + 3).contains(&counts.by_guard),
+        "{counts:?}"
+    );
     assert_eq!(
         counts.dropped,
         counts.by_guard + counts.by_cancellation,
         "{counts:?}"
     );
-    assert!(counts.suppressed >= 2000, "{counts:?}");
+    assert!(counts.suppressed >= backoff * 9 / 10, "{counts:?}");
     assert!(
         counts.candidates < 3000,
         "the suppressed method stops counting: {counts:?}"
     );
     assert_eq!(counts.live, 0);
+}
+
+#[test]
+fn a_receiver_never_admissible_teaches_its_methods_record() {
+    // ADR-022 C.1 item 2, H.2 as slice WS-L1.5 amends them (lever 1): `OrderedCollection >> at:`
+    // reads its receiver's slots, and a collection of the process's own is no receiver an
+    // attempt may read, so every candidacy of the send is refused. The refusal teaches the
+    // method's record as a drop does — suppressed for 2, then 4 candidacies, then (with lever 3's
+    // cap of 2) until the epoch moves —, so that a few refusals stand for the 300 sends; before,
+    // each send paid the whole candidacy test and was refused.
+    let source = "| oc var sum | oc := OrderedCollection new. 1 to: 300 do: [ :i | oc addLast: i ]. \
+                  sum := 0. 1 to: 300 do: [ :i | sum := sum + (oc at: i) ]. sum";
+    for seed in 1..=2 {
+        let (answer, counts) = both(seed, source);
+        assert_eq!(answer, "45150", "seed {seed}");
+        let refused = counts.candidates - counts.suppressed - counts.attempts;
+        if LEVER_REFUSAL {
+            assert!(refused < 40, "seed {seed}: {counts:?}");
+            assert!(counts.suppressed >= 6, "seed {seed}: {counts:?}");
+        } else {
+            assert!(refused >= 300, "seed {seed}: {counts:?}");
+        }
+        assert_eq!(counts.live, 0);
+    }
+}
+
+#[test]
+fn an_accepted_slot_is_freed_at_its_acceptance() {
+    // ADR-022 D.5 as slice WS-L1.5 amends it (lever 2): an accepted slot is freed at its
+    // acceptance — its result substituted everywhere the deferred reference can stand —, so a
+    // loop whose candidate sends are each observed before the next issues more attempts than the
+    // table has slots from one frame; before, a resolved slot stayed until its frame returned,
+    // and the ninth send of the loop found the table full until the loop's frame returned.
+    let source = "| var sum | sum := 0. 1 to: 40 do: [ :i | sum := sum + (i + 20) factorial ]. sum";
+    for seed in 1..=3 {
+        let (_, counts) = both(seed, source);
+        if LEVER_FREE {
+            assert!(counts.attempts > 9, "seed {seed}: {counts:?}");
+        } else {
+            assert!(counts.attempts <= 9, "seed {seed}: {counts:?}");
+        }
+        assert_eq!(
+            counts.attempts,
+            counts.accepted + counts.dropped,
+            "{counts:?}"
+        );
+        assert_eq!(counts.live, 0);
+    }
 }
 
 #[test]

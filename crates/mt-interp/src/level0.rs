@@ -206,6 +206,46 @@ pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
 /// 3's question).
 pub const LEVEL0_BACKOFF_MAX: u8 = 10;
 
+/// The largest back-off exponent after a lesson of the drop kind — a drop of any cause, and since
+/// slice WS-L1.5 a refusal of the send's operands ([`LEVER_REFUSAL`]) — (H.2; slice WS-L1.5, a
+/// stream default): a method dropped or refused is suppressed for 2 and then 4 candidacies, and
+/// after its third such lesson until the code epoch moves, while a zero-overlap lesson keeps
+/// [`LEVEL0_BACKOFF_MAX`] (one exponent counts both kinds; each kind's lesson checks its own
+/// cap). WS-P2.2's Hold 6 measured a cap of 2 shortening the corpus's drops (3 before a lasting
+/// suppression instead of 11), and its Hold 7 found one cap of 2 for both kinds cutting the
+/// floor's gain on the 10 µs kernels: zero-overlap lessons need the longer back-off.
+pub const LEVEL0_DROP_BACKOFF_MAX: u8 = 2;
+
+/// Slice WS-L1.5's levers (ADR-022 H.2, D.5; the notes of slice L1.5), each on by default and
+/// each turned off by a measurement feature of this crate while the slice measures them one by one
+/// — the features go with the levers the slice does not keep:
+///
+/// - [`LEVER_REFUSAL`] (`l15-no-refusal`): a refusal of the send's receiver or arguments (C.1 item
+///   2) teaches the method's record, as a drop does;
+/// - [`LEVER_FREE`] (`l15-no-free`): an accepted slot is freed at its acceptance, not when its
+///   issuing frame returns (D.5);
+/// - [`LEVER_CAPS`] (`l15-no-caps`): lessons of the drop kind back off to
+///   [`LEVEL0_DROP_BACKOFF_MAX`], zero-overlap lessons to [`LEVEL0_BACKOFF_MAX`];
+/// - [`LEVER_FLOOR`] (`l15-no-floor`): the floor measures the attempt's own run, its first run's
+///   start to its completion, not its issue to its completion.
+pub const LEVER_REFUSAL: bool = !cfg!(feature = "l15-no-refusal");
+/// See [`LEVER_REFUSAL`].
+pub const LEVER_FREE: bool = !cfg!(feature = "l15-no-free");
+/// See [`LEVER_REFUSAL`].
+pub const LEVER_CAPS: bool = !cfg!(feature = "l15-no-caps");
+/// See [`LEVER_REFUSAL`].
+pub const LEVER_FLOOR: bool = !cfg!(feature = "l15-no-floor");
+
+/// The back-off cap of a lesson of the drop kind: [`LEVEL0_DROP_BACKOFF_MAX`] under
+/// [`LEVER_CAPS`], the one cap [`LEVEL0_BACKOFF_MAX`] otherwise.
+const fn drop_cap() -> u8 {
+    if LEVER_CAPS {
+        LEVEL0_DROP_BACKOFF_MAX
+    } else {
+        LEVEL0_BACKOFF_MAX
+    }
+}
+
 /// The cost hint's send count (H.2; a stream default): a method without a backward jump is
 /// eligible when its code makes at least this many sends — a short straight-line method cannot
 /// repay a wake.
@@ -502,10 +542,11 @@ impl PredictorRecord {
         }
     }
 
-    /// The record's next suppression (H.2): 2^k candidacies, k one more, and once k has passed
-    /// [`LEVEL0_BACKOFF_MAX`] until the epoch moves.
-    fn back_off(&mut self) {
-        if self.k >= LEVEL0_BACKOFF_MAX {
+    /// The record's next suppression (H.2): 2^k candidacies, k one more, and once k has reached
+    /// `cap` — the lesson's kind's cap, [`LEVEL0_BACKOFF_MAX`] for a zero-overlap lesson and
+    /// [`drop_cap`] for a drop or a refusal (slice WS-L1.5) — until the epoch moves.
+    fn back_off(&mut self, cap: u8) {
+        if self.k >= cap {
             self.forever = true;
         } else {
             self.k += 1;
@@ -852,7 +893,7 @@ impl Interpreter {
         // is but through a lesson that found the entry another method's) sets the byte.
         let epoch = self.code_epoch();
         let selector_hash = heap.ident_hash(selector);
-        {
+        let at = {
             let method_hash = heap.ident_hash(method);
             let predictor = self
                 .level0
@@ -870,7 +911,8 @@ impl Interpreter {
                     .level0_follow(index, method, epoch, at, Some(forever));
                 return None;
             }
-        }
+            at
+        };
         let summary = if byte & SUMMARY_NO_RECEIVER_READ != 0 {
             Candidacy::from_bits(Candidacy::NO_RECEIVER_READ)
         } else {
@@ -912,6 +954,12 @@ impl Interpreter {
             || !(0..arity)
                 .all(|i| self.level0_admissible_argument(heap, process, process.stack[base + i]))
         {
+            // Slice WS-L1.5: the refusal teaches the method's record, as a drop does — a send whose
+            // receiver is never admissible (`OrderedCollection >> roomFor:` reads its ordinary
+            // receiver's slots) stops paying its candidacy on every send.
+            if LEVER_REFUSAL {
+                self.level0_refused(at, index, method, epoch);
+            }
             return None;
         }
         // B.2, C.1 (slice WS-L1.1): the owner's authority over its own home subdivision is whole
@@ -1326,6 +1374,16 @@ impl Interpreter {
         bump(&counters.accepted);
         unbump(&counters.live_attempts);
         self.level0_learn(heap, table, slot, Some(zero));
+        // Slice WS-L1.5 (D.5 amended): the slot is freed at its acceptance. Its deferred
+        // reference is substituted everywhere it can stand — the issuing frame's region, later
+        // slots' snapshots (D.4); an operand of a send, a return, a store into the heap, a block's
+        // creation resolve it first (D.3, E.1) —, so nothing reads the slot again: a loop in a
+        // long-lived frame (a doit, a server's loop, an actor's turn method) no longer fills the
+        // table with resolved slots, and the result and the snapshot stop being roots at once
+        // (ADR-023's notes of slice W2.1, departure 7).
+        if LEVER_FREE {
+            table.free(slot);
+        }
     }
 
     /// Whether the acceptance of `slot` is a **zero-overlap observation** (ADR-022 H.2; the policy
@@ -1501,6 +1559,26 @@ impl Interpreter {
         self.level0_learn(heap, table, slot, None);
     }
 
+    /// The predictor's lesson of a refusal of the candidate send's receiver or arguments (C.1 item
+    /// 2; slice WS-L1.5, [`LEVER_REFUSAL`]): the method's record `at` — the one the predictor's say
+    /// found for the send — backs off as after a drop, and the method cache entry `cache_index`
+    /// follows its suppression. A receiver of the same class refused once is refused again but
+    /// for the arguments' kinds, so the back-off's countdown, and a renewed refusal at its end, is
+    /// what the send pays instead of the whole candidacy test each time.
+    fn level0_refused(&mut self, at: usize, cache_index: usize, method: Oop, epoch: u64) {
+        let Some(predictor) = self.level0.as_mut() else {
+            return;
+        };
+        let record = &mut predictor.records[at];
+        let before = record.suppression();
+        record.back_off(drop_cap());
+        let after = record.suppression();
+        if after != before {
+            self.cache
+                .level0_follow(cache_index, method, epoch, at, after);
+        }
+    }
+
     /// The predictor's lesson of `slot`'s outcome (H.2): `None` — a drop, which suppresses the
     /// method —, `Some(true)` — a zero-overlap acceptance, [`LEVEL0_ZERO_OVERLAP`] of which in a
     /// row suppress it —, `Some(false)` — an overlap, which clears the run. Since slice WS-L1.2
@@ -1544,11 +1622,11 @@ impl Interpreter {
         let record = &mut predictor.records[at];
         let before = record.suppression();
         match zero {
-            None => record.back_off(),
+            None => record.back_off(drop_cap()),
             Some(true) => {
                 record.zero += 1;
                 if record.zero >= LEVEL0_ZERO_OVERLAP {
-                    record.back_off();
+                    record.back_off(LEVEL0_BACKOFF_MAX);
                 }
             }
             Some(false) => record.zero = 0,
@@ -2035,7 +2113,14 @@ pub(crate) fn zero_overlap(
     if reference {
         return issue.helped || issue.waited;
     }
-    if issue.issued_ns != 0 && done.saturating_sub(issue.issued_ns) < LEVEL0_FLOOR_NS {
+    // Slice WS-L1.5 ([`LEVER_FLOOR`]): the floor measures the attempt's own run, from its first
+    // run's start, so that a wake's latency does not count against a short body.
+    let from = if LEVER_FLOOR && started != 0 {
+        started
+    } else {
+        issue.issued_ns
+    };
+    if from != 0 && done.saturating_sub(from) < LEVEL0_FLOOR_NS {
         return true;
     }
     if !(issue.helped || issue.waited) || issue.shared {
@@ -2214,15 +2299,27 @@ mod tests {
 
     #[test]
     fn the_predictor_backs_off_by_powers_of_two_and_then_until_the_epoch_moves() {
-        // H.2: the k-th lesson suppresses the next 2^k candidacies, k from 1 to 10, then for ever
-        // (until the epoch moves, which starts a fresh record).
-        let mut record = PredictorRecord::default();
-        for k in 1..=LEVEL0_BACKOFF_MAX {
-            record.back_off();
-            assert_eq!((record.k, record.skip, record.forever), (k, 1 << k, false));
+        // H.2: the k-th lesson suppresses the next 2^k candidacies, k from 1 to its kind's cap —
+        // 10 for zero-overlap lessons, and since slice WS-L1.5 2 for drops and refusals —, then
+        // for ever (until the epoch moves, which starts a fresh record).
+        for cap in [LEVEL0_BACKOFF_MAX, LEVEL0_DROP_BACKOFF_MAX] {
+            let mut record = PredictorRecord::default();
+            for k in 1..=cap {
+                record.back_off(cap);
+                assert_eq!((record.k, record.skip, record.forever), (k, 1 << k, false));
+            }
+            record.back_off(cap);
+            assert!(record.forever, "cap {cap}");
         }
-        record.back_off();
+        // One exponent counts both kinds: a drop after three zero-overlap back-offs is past the
+        // drop kind's cap.
+        let mut record = PredictorRecord::default();
+        for _ in 0..3 {
+            record.back_off(LEVEL0_BACKOFF_MAX);
+        }
+        record.back_off(LEVEL0_DROP_BACKOFF_MAX);
         assert!(record.forever);
+        assert_eq!(drop_cap(), if LEVER_CAPS { 2 } else { LEVEL0_BACKOFF_MAX });
         assert_eq!(Predictor::set(7, 99), Predictor::set(7, 99), "a pure index");
         assert!(Predictor::set(7, 99) + PREDICTOR_WAYS <= PREDICTOR_ENTRIES);
         assert_eq!(Predictor::set(7, 99) % PREDICTOR_WAYS, 0);
@@ -2296,6 +2393,19 @@ mod tests {
             us(1_008),
             done
         ));
+        // Slice WS-L1.5 (lever 4): an attempt whose wake took 50 µs and whose own run took 10 µs
+        // is under the floor measured on its run, not on its issue; without a start read (none
+        // recorded), the floor measures from the issue.
+        assert_eq!(
+            zero_overlap(false, &issue(false, false, false, 0), us(1_050), us(1_060)),
+            LEVER_FLOOR
+        );
+        assert!(!zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            0,
+            us(1_060)
+        ));
         // The reference executor: helped or waited, nothing else (no clock).
         assert!(zero_overlap(true, &issue(true, false, true, 0), 0, 0));
         assert!(!zero_overlap(true, &issue(false, false, false, 0), 0, 0));
@@ -2307,12 +2417,12 @@ mod tests {
         // moves.
         let mut record = PredictorRecord::default();
         assert_eq!(record.suppression(), None);
-        record.back_off();
+        record.back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!((record.suppression(), record.skip), (Some(false), 2));
         record.skip = 0;
         assert_eq!(record.suppression(), None, "the countdown ended");
         record.k = LEVEL0_BACKOFF_MAX;
-        record.back_off();
+        record.back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!(record.suppression(), Some(true));
         // The byte's bits are distinct and one test of SUMMARY_CONSIDER covers both.
         assert_eq!(SUMMARY_CONSIDER, SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
@@ -2339,7 +2449,7 @@ mod tests {
             .expect("the other way");
         assert_ne!(a, b);
         assert_eq!(predictor.find(class, selector, 100, 0), Some(a));
-        predictor.records[a].back_off();
+        predictor.records[a].back_off(LEVEL0_BACKOFF_MAX);
         let c = predictor
             .place(class, selector, 300, 0, 7)
             .expect("b had no history");
@@ -2349,7 +2459,7 @@ mod tests {
             None,
             "b's way is c's"
         );
-        predictor.records[c].back_off();
+        predictor.records[c].back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!(
             predictor.place(class, selector, 400, 0, 7),
             None,

@@ -19,6 +19,11 @@ fault-injection = ["mt-interp/fault-injection"]
 # returns when `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; else a file to
 # append to; `docs/development.md`).
 barrier-stats = ["mt-authority/barrier-stats"]
+# Slice WS-L1.5's measurement switches, forwarded (`mt-interp`'s `l15-no-*`).
+l15-no-refusal = ["mt-interp/l15-no-refusal"]
+l15-no-free = ["mt-interp/l15-no-free"]
+l15-no-caps = ["mt-interp/l15-no-caps"]
+l15-no-floor = ["mt-interp/l15-no-floor"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }
