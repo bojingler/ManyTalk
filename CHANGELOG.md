@@ -313,7 +313,10 @@ from 0.1.0 on.
   key: `instVarAt: 1 put:` on an ephemeron refuses every value but `nil` with `InvalidArgument`,
   decided by the object's header (the owner's decision D47), and so does `Ephemeron key:value:`,
   which stores through it. The runtime layout version stays **10**, but an image built before this
-  change holds `Ephemeron` of the pointers format: rebuild it with `manytalk build`.
+  change holds `Ephemeron` of the pointers format: rebuild it with `manytalk build`. A collection
+  over 10⁴ to 10⁵ ephemerons — in a chain, each value part the next key, or in a fan — pauses at
+  most 1.53 times as long as over the same pairs held strongly, linear in the pairs; a heap without
+  ephemerons collects no slower, and the dispatch-bound loop is unchanged.
 
 ### Fixed
 

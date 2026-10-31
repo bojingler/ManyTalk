@@ -1382,6 +1382,14 @@ held live, twenty forced collections) failed to compile in all ten runs — two 
 and never assigned, ADR-012's assign-once rule —; it is fixed, and its ten runs need about three
 minutes in a window of their own, which WS-P2.2's next hold took before they could run.
 
+*The weak heap, measured in slice WS-W2.2's hold* (2026-10-31 02:33:45 to 02:34:33, inside that
+slice's lock; W2.1's builds of 4af8938 and 5eb085c and its doit verbatim, alternating run by run,
+every run read under 5 %): a heap of 100 000 four-slot `WeakArray`s, every referent held live, costs
+10.035 ms per collection (9.900–10.246) on main 4af8938, where `WeakArray` is `#pointers`, and
+10.223 ms (10.058–10.596) on the slice, where it is `#weak` and every collection settles its
+400 000 slots under the policy — 1.019, about 0.19 ms per collection for the 100 000 weak objects
+(the slice's live words 3 907 876 against 3 842 340).
+
 **Departures**, each decided conservatively:
 
 1. **The owners inside attempts come from the traced processes**, not from an accessor in `mt-sched`
@@ -1642,6 +1650,52 @@ under the parallel one over seeds 1..3 (`--timeout 120`), over the weak suites w
 `ExampleForgettingRegistry` and `Conformance-Execution`: 131 tests each, 130 passing at first —
 W1.1's `testSimulatedClearsOnOneProbeChain` of the dictionary failing under both, departure 9 —,
 then the dictionary's 35 under both stress modes after the fix, every test passing.
+
+**The numbers.** One hold, 2026-10-31 02:24:06 to 02:34:33 (10.5 minutes): the first reading quiet
+(3.0 %), every run bracketed under 5 % (1.2 to 4.0 %), none repeated. Main 20314f9's build against
+the slice's (aa9489b3, the head's code), two trees at paths of equal length, the builds alternating
+run by run, medians of five. D.1's criterion with the harness (`cargo test --release -p mt-heap
+--test ephemeron_costs -- --ignored --nocapture`), the runtime's pause per collection in ms, the
+ephemerons and their strongly held twins alternating round by round, five rounds each:
+
+| shape, pairs | ephemerons (range) | twin (range) | ratio | deferred |
+|---|---:|---:|---:|---:|
+| chain, 10 000 | 0.299 (0.291–0.314) | 0.195 (0.180–0.203) | 1.53 | 9 999 |
+| fan, keys held, 10 000 | 0.334 (0.331–0.358) | 0.287 (0.284–0.313) | 1.16 | 0 |
+| fan through a hub, 10 000 | 0.384 (0.370–0.413) | 0.340 (0.317–0.368) | 1.13 | 10 000 |
+| fan, keys dropped, 10 000 | 0.207 (0.191–0.221) | 0.285 (0.277–0.292) | 0.73 | 10 000 |
+| chain, 100 000 | 2.940 (2.856–3.181) | 1.983 (1.865–2.059) | 1.48 | 99 999 |
+| fan, keys held, 100 000 | 3.388 (3.343–3.408) | 3.003 (2.990–3.013) | 1.13 | 0 |
+| fan through a hub, 100 000 | 3.966 (3.921–3.991) | 3.221 (3.158–3.289) | 1.23 | 100 000 |
+| fan, keys dropped, 100 000 | 2.076 (2.061–2.258) | 2.946 (2.893–3.105) | 0.70 | 100 000 |
+
+| `gc_costs --only heap`: graph, workers | base (range) | mine (range) | mine/base |
+|---|---:|---:|---:|
+| 10 MB, 1 worker | 7.09 (7.04–7.16) | 6.99 (6.90–7.03) | 0.986 |
+| 10 MB, 4 workers | 7.12 (7.09–7.22) | 7.03 (7.00–7.09) | 0.987 |
+| 10 MB, 15 workers | 7.28 (7.26–7.42) | 7.42 (7.26–7.60) | 1.019 |
+| 100 MB, 1 worker | 39.42 (39.17–39.57) | 38.63 (38.28–38.76) | 0.980 |
+| 100 MB, 4 workers | 39.97 (39.62–40.54) | 39.33 (38.49–39.37) | 0.984 |
+| 100 MB, 15 workers | 40.04 (39.90–40.18) | 39.75 (39.62–39.89) | 0.993 |
+| 1 GB, 1 worker | 352.69 (351.58–355.40) | 350.87 (350.45–351.37) | 0.995 |
+| 1 GB, 4 workers | 363.04 (361.24–363.73) | 359.84 (357.39–360.68) | 0.991 |
+| 1 GB, 15 workers | 366.05 (364.52–368.32) | 363.10 (362.48–364.00) | 0.992 |
+
+`tx_costs --only plain` (C.1's dispatch-bound loop; ms per million iterations): base 3008
+(2991–3076), mine 3026 (3010–3059), 1.006.
+
+What they say. **D.1's criterion holds**: every shape stays within twice its twin's pause, the chain
+the dearest at 1.53 and 1.48 — each link deferred and released once —, the hub at 1.13 and 1.23, a
+fan of held keys at 1.16 and 1.13 (no deferral: recording and deciding each ephemeron), and a fan of
+dropped keys cheaper than its twin (0.73, 0.70), its cleared keys and value parts not copied; the
+pause is linear in the pairs (the chain 0.299 to 2.940 ms for ten times the pairs). **A heap without
+ephemerons is no slower than main's**: the heap section's medians lie at 0.980 to 1.019 of main's —
+below main's whole range in eight rows, by 0.5 to 2 %, and above only at 10 MB on 15 workers, where
+the two ranges overlap. The one bit test per copied object does not show; the slice's collector is a
+little faster, perhaps because the scan now tests for the two scanned formats in one match, perhaps
+by the code's layout — stated, not taken apart. **C.1's `Plain` loop is unchanged** (1.006, each
+median inside the other's range): kind 5's decode is the bounds test of the five formats one higher,
+where A11.3's 3.3 % came from mapping a kind onto `Bytes`.
 
 **Rows for WS-H2** (`docs/*`): `docs/web-tools.md`'s list of the `#type`s `definition` renders
 (`code.class`, "since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it") gains
