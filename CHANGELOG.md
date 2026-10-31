@@ -112,6 +112,13 @@ from 0.1.0 on.
   compiler with data-flow analysis would gain more —, and a Windows version of `manytalk`,
   designed in ADR-024 before it is built, shipped for x86_64 and kept compiling for ARM64; the cut
   of 0.2.0, P2.3's baseline and the release gate follow them (ADR-022 L.6). Documentation only.
+- ADR-024 (Proposed, 2026-10-31), the design of the Windows version by the owner's decision D48
+  ([ADR-024](docs/adr/ADR-024-windows-version.md)): `manytalk` for Windows 11 on x86_64, shipped
+  as a second archive of 0.2.0 and verified on a machine the owner provides, and kept compiling for
+  ARM64 by a step of `scripts/check.sh`, without binaries; the platform layer (the entropy source,
+  standard input's kind, the browser launch, the host's path separator, the heap's reservation),
+  the gates under Git Bash, the slices of stream `WS-N` and five questions for the owner.
+  Documentation only.
 - Slice WS-B8.1 (ADR-022 J row 3, B.4): a literal `under:` plan is built once. The plan argument
   of an `under:` form written as a literal array of Symbols — `[ … ] futureUnder: #(total)`, the
   shortcut of `[ … ] futureUnder: (CapturePlan snapshotting: #(total))` — compiles in both
