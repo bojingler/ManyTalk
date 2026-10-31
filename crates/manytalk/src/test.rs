@@ -969,6 +969,17 @@ pub fn run(args: &TestArgs) -> ExitCode {
     for line in leftover_report(&results) {
         outln!("{line}");
     }
+    // `MANYTALK_LEDGER_WATCH`: the actor table's slots over the run — a freed slot is reused
+    // before a new one is made (ADR-017 A.2 as amended), so they are the most actor records that
+    // existed at once (or the slots the image's marks restored, if more) — beside the records that
+    // exist now; with the runner's close gone, collections bound them (ADR-023 D.4).
+    if std::env::var_os("MANYTALK_LEDGER_WATCH").is_some() {
+        errln!(
+            "ledger watch: at most {} actor record(s) at once over the run (the actor table's slots), {} exist now",
+            session.interp.ledger.actor_slot_marks().len(),
+            session.interp.ledger.actor_count()
+        );
+    }
     session.stop_workers();
     if let Some(output) = &args.output
         && args.coverage
