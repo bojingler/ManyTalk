@@ -2091,14 +2091,16 @@ criteria met on WS-P2.2's table —; ADR-022 and ADR-023 are accepted as built a
 WS-E9.2's question (D50): ADR-017 E.2's rule stays, an actor an earlier evaluation spawned closed
 by that evaluation or by its own turns.
 
-ADR-024 (Proposed, 2026-10-31), written in a design round of round 3 by the owner's decision D48,
-designs the Windows version: `x86_64-pc-windows-msvc` shipped as a second archive of 0.2.0 and
-verified on the owner's machine, `aarch64-pc-windows-msvc` kept compiling by a step of
-`scripts/check.sh`, without binaries; the platform layer — the entropy source and standard input's
-kind through one Windows-only module of `mt-net`, the browser launch, the host's path separator,
-the heap's reservation committed ahead of use —; the gates under Git Bash with Windows arms; slices
-WS-N1.1 to WS-N1.3 on the Mac and WS-N2.1 on the owner's machine before the candidate; five
-questions for the owner.
+ADR-024 (Proposed, 2026-10-31; revised the same day after its independent review), written in a
+design round of round 3 by the owner's decision D48, designs the Windows version:
+`x86_64-pc-windows-msvc` shipped as a second archive of 0.2.0 and verified on the owner's machine,
+`aarch64-pc-windows-msvc` kept compiling by a step of `scripts/check.sh`, without binaries, its
+atomics pinned to the ARMv8.1 instructions the macOS suites run and the default ones run on the Mac;
+the platform layer — the entropy source and standard input's kind through one Windows-only module
+of `mt-net`, the browser launch, the host's path separator, the heap's reservation committed ahead
+of use, a socket's timeouts —; the gates under Git Bash with Windows arms; slices WS-N1.1 to
+WS-N1.3 on the Mac and WS-N2.1 on the owner's machine before the candidate; five questions for the
+owner.
 
 ### After the first outcome
 
