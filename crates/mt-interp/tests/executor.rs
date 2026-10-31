@@ -2509,7 +2509,11 @@ fn a_full_actor_table_is_collected_once_and_an_unreached_idle_actor_reclaimed() 
         10
     );
     let ledger = Arc::clone(&s.interp.ledger);
-    assert!(ledger.collected_actors() >= 6, "{}", ledger.collected_actors());
+    assert!(
+        ledger.collected_actors() >= 6,
+        "{}",
+        ledger.collected_actors()
+    );
     assert!(ledger.reclaimed_actors() >= ledger.collected_actors());
     let (run, pid) = s.eval(
         "| r | r := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'held')) reference. \
