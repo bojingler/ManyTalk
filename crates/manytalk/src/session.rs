@@ -744,6 +744,15 @@ impl Session {
         self.executor().forget(pid);
     }
 
+    /// A stop-the-world collection led by this thread, worker 0, over the interpreter's roots
+    /// (`mt_heap::Heap::collect`; every other worker parks or lends its roots): the test runner's
+    /// after a test that left idle actors of its own, which it reclaims when nothing reaches them
+    /// (ADR-023 D.4; slice WS-W2.3).
+    pub fn collect(&mut self) {
+        let mut roots: [&mut dyn Roots; 1] = [&mut self.interp];
+        self.heap.collect(&mut roots);
+    }
+
     /// Drains the `Transcript` service (ADR-017 J) before the command reads the transcript
     /// device: `Transcript flush` — a request the service answers only after every message
     /// accepted before it, so after everything written so far has reached the device — runs in a
