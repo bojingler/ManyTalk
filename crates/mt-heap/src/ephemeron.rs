@@ -427,7 +427,10 @@ mod tests {
         assert!(index.is_empty());
     }
 
-    struct Recorder(Mutex<Vec<(u64, Option<Oop>, Vec<Oop>)>>);
+    /// What a settled pair told the recorder: its tag, its key and its value part.
+    type Told = (u64, Option<Oop>, Vec<Oop>);
+
+    struct Recorder(Mutex<Vec<Told>>);
 
     impl EphemeronRootHolder for Recorder {
         fn settle(&self, pairs: &[SettledEphemeronRoot<'_>]) {
