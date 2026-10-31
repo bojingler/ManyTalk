@@ -50,7 +50,8 @@
 //!   shaped as G.5's bodies inside one method, odd `f`s over Integers and even ones over Floats),
 //!   `f1:` … `f8:` as class-side methods (a class receiver) and as instance-side methods of an
 //!   ordinary object (which `NO_RECEIVER_READ` admits, C.1), under the reference executor (1.0×
-//!   expected) and on 1, 4, 8 and 15 workers; speed-up = flag-off time / flag-on time.
+//!   expected) and on 1, 4, 8 and 15 workers; speed-up = flag-off time / flag-on time. Bodies of
+//!   about 1 µs (`--bodies 1`, slice WS-P2.2) check what the predictor's floor keeps inline.
 //! - `collect`: a pure `collect:` over an `Interval` (a `ValueSequence`) of 1 000 elements, each
 //!   block sending a 100 µs body; the speed-up (none expected in M8, D.5).
 //! - `corpus`: the corpus's own work — `manytalk test` under each executor, `manytalk verify corpus
@@ -1251,8 +1252,9 @@ fn thrash(builds: &[Build], args: &Args, br: &mut Bracketer) {
 // ------------------------------------------------------------------------------------------
 
 /// The kernels' bodies: their name, their µs, the Integer bodies' iterations and the Float
-/// bodies'.
-const KERNEL_BODIES: [(&str, u64, u64, u64); 3] = [
+/// bodies'. The 1 µs bodies run only when `--bodies` names them.
+const KERNEL_BODIES: [(&str, u64, u64, u64); 4] = [
+    ("1 µs", 1, 5, 1),
     ("10 µs", 10, 50, 5),
     ("100 µs", 100, 500, 53),
     ("1 000 µs", 1_000, 5_000, 535),
