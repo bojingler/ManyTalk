@@ -1855,6 +1855,78 @@ builds byte-identical, and identical to the suites' image; `verify` ok, and the 
 under the parallel executor (`verify --fixpoint --parallel`, the release gate's step) 6959 methods
 and 7842 blocks without a difference.
 
+**The numbers.** One hold, 2026-10-31 06:12:05 to 07:03:59 (51.9 minutes): main 3b7b0b5's build —
+the slice's merge base, with the runner's close, and a measurement-only line printing the slice's
+`ledger watch` line — against the slice's head (ef51bb6b, the code of 73ae81ac), two trees at
+paths of equal length, the builds alternating run by run, every run bracketed by CPU readings.
+The first reading was quiet (3.7 %); of the 34 runs eight were repeated once for a reading of 5 %
+or more, and 32 of the 34 kept read 1.5 to 4.6 % on both sides; two suite runs of the slice's read
+above 5 % in both tries, and the table keeps their first (each within 0.06 s of its build's other
+runs).
+
+*The stage-3 soak selection* (`docs/conformance.md`'s filters, `--coverage`) over 200 parallel
+seeds at the default `--ledger-actors`, two runs per build:
+
+| build | wall, s | tests | actor records at most, at the end | peak RSS, MiB | user + sys, s |
+|---|---:|---|---:|---:|---:|
+| main 3b7b0b5, the close | 258.7, 258.9 | 635: 559 passing, 76 skipped | 7, 4 | 151.2, 151.6 | 537, 536 |
+| the slice, collections | 272.4, 273.6 | 637: 561 passing, 76 skipped | 22, 12 | 153.9, 153.6 | 625, 626 |
+
+The slice's soak takes 5.5 % longer (273.0 s against 258.8, the means). Its own two
+`RuntimeTablesTest` legs take about 10 s of the 14.2 (7.5 and 2.4 s over their 200 seeds); the 635
+tests both builds run take 262.1 and 263.2 s against 258.4 and 258.6, 1.6 % (about 4 s) more: the
+runner's collections between tests and the retirement batches they force, which the tests that
+leave idle actors pay (`ActorTest`'s legs 0.1 to 0.14 s more over their 200 seeds), and whose stops
+of fifteen workers show in the CPU time, the system's share most of it. No test comes near its
+budget (`--test-budget`, twenty times the per-test limit of 10 s): the longest,
+`ObjectBranchesTest >> testObjectHasExactlyTheTwoRoots`, takes 43.2 to 43.5 s over its 200 seeds
+on both builds. So the collections cost the soak within its budget, and the close stays ended.
+
+*The suite* (medians of five, the seconds `manytalk test` prints; and the same over the 1807 tests
+both builds run):
+
+| executor | main (range) | slice (range) | slice/main | the tests both run | peak RSS, MiB |
+|---|---:|---:|---:|---:|---:|
+| reference | 29.51 (29.41–29.73) | 29.65 (29.56–29.79) | 1.005 | 28.96, 28.91: 0.998 | 150.3, 164.7 |
+| parallel | 29.64 (29.53–29.75) | 29.96 (29.87–30.17) | 1.011 | 28.96, 29.08: 1.004 | 153.8, 170.1 |
+
+The suite's higher peak RSS is the slice's new legs': main's corpus run by the slice's binary peaks
+at 152.5 MiB, 2.2 MiB above main's binary, and the two test classes alone at 83.6 MiB against 50.6
+for main's legs of the same classes (both outside the hold; RSS, not time).
+
+*`gc_costs --only heap,roots`* (five runs per build, base, mine, mine, base, …; the runtime's
+pause per collection in ms, medians and ranges):
+
+| `gc_costs --only heap`: graph, workers | base (range) | mine (range) | mine/base |
+|---|---:|---:|---:|
+| 10 MB, 1 worker | 6.99 (6.97–7.05) | 7.11 (6.96–7.34) | 1.017 |
+| 10 MB, 4 workers | 7.07 (7.01–7.09) | 7.11 (7.03–7.54) | 1.006 |
+| 10 MB, 15 workers | 7.26 (7.25–7.27) | 7.54 (7.31–7.87) | 1.039 |
+| 100 MB, 1 worker | 38.64 (38.52–38.75) | 38.60 (38.32–39.31) | 0.999 |
+| 100 MB, 4 workers | 39.36 (38.56–39.44) | 39.39 (39.15–39.44) | 1.001 |
+| 100 MB, 15 workers | 39.55 (39.45–40.97) | 39.75 (39.49–39.92) | 1.005 |
+| 1 GB, 1 worker | 351.39 (351.21–352.29) | 351.77 (350.74–353.56) | 1.001 |
+| 1 GB, 4 workers | 359.84 (359.06–359.89) | 360.66 (356.66–361.90) | 1.002 |
+| 1 GB, 15 workers | 363.91 (362.26–364.86) | 364.54 (363.50–366.16) | 1.002 |
+
+| `gc_costs --only roots`: root kind | base: at the base, peak, after | mine | mine/base |
+|---|---:|---:|---:|
+| live children (10 000 futures) | 3.57, 5.58, 3.79 | 3.63, 5.67, 3.83 | 1.017, 1.016, 1.011 |
+| endpoints (10 000 receivers) | 3.59, 3.83, 3.53 | 3.67, 3.89, 3.63 | 1.022, 1.016, 1.028 |
+| leases and grants (10 000 forks) | 3.57, 6.11, 3.58 | 3.67, 6.11, 3.61 | 1.028, 1.000, 1.008 |
+| actors (4 000) | 3.57, 3.79, 3.56 | 3.60, 3.91, 3.62 | 1.008, 1.032, 1.017 |
+| regions | 3.56, 4.14, 3.56 | 3.61, 4.20, 3.63 | 1.014, 1.014, 1.020 |
+
+What they say. From 100 MB of live heap up the heap section's medians lie within 0.5 % of main's,
+inside main's range but for 1 GB on 4 workers (0.2 % above it). Below, the slice pays a fixed cost:
+0.04 to 0.28 ms of a 7 ms pause at 10 MB (0.6 to 3.9 %; the 15-worker row, with the widest range,
+the most) and 0.03 to 0.10 ms of 3.5 to 6.1 ms in the in-process roots section, slower in 14 of its
+15 rows — the symbol table's pass, which every collection makes (D.3), reading the header of each
+of its 9 847 entries' Symbols, scattered over the from-space, and closing the table up, so a table
+without a droppable Symbol pays it too: not within noise for small heaps; stated, not removed. At
+the actors' peak, where a holder keeps 4 000 idle actors reachable, each record is named as an
+ephemeron root and settled after the fixpoint: 0.12 ms more (1.032), about 30 ns a record.
+
 **Departures**, each decided conservatively:
 
 1. **The count of idle unheld records is counted when asked** (D.4: "a count the ledger keeps"):

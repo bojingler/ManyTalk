@@ -358,7 +358,11 @@ from 0.1.0 on.
   footprint checks see an earlier test's actors go —, and what the runner keeps about a test's
   actors it keeps by serial, pid and text.
   `RuntimeDiagnostics weakReferences` now counts the Symbols dropped and the actors collected, the
-  latter also among `actorCounts`' reclaimed.
+  latter also among `actorCounts`' reclaimed. Against the tree before the slice: the stage-3 soak
+  over 200 seeds runs 5.5 % longer — two thirds of it the slice's two new interning tests, 1.6 %
+  the runner's collections — with at most 22 actor records at once instead of 7; each collection
+  pays 0.03 to 0.3 ms for the symbol table's pass (within 0.5 % from 100 MB of live heap up); the
+  suite's time stays within 1.1 %.
 
 ### Fixed
 

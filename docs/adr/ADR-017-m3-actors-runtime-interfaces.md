@@ -1903,7 +1903,11 @@ and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
   no later test's footprint check sees an earlier test's actors' regions go; an actor something
   reaches lives on. What it keeps about a test's actors —
   that mark and the leftover-turn report of ADR-022 J row 8 — it keeps by serial, pid and text.
-  D18's decision to keep the clean-up is superseded by the owner's D47.
+  D18's decision to keep the clean-up is superseded by the owner's D47. Measured in the slice's
+  hold (ADR-023's notes of slice W2.3): the stage-3 soak selection over 200 parallel seeds takes
+  273 s against 259 s with the close — 10 s of it the slice's two new `RuntimeTablesTest` legs, 4 s
+  the collections between tests —, with at most 22 actor records at once against 7, no test near
+  its budget.
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
