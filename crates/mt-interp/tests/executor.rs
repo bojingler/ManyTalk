@@ -2485,3 +2485,60 @@ fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
     );
     drop(pool);
 }
+
+/// ADR-023 D.4 (slice WS-W2.3), end to end over the bridge to the heap's ephemeron roots: with room
+/// for four actor records, a doit spawns ten idle actors one after another and keeps none — each
+/// one's init turn ended before the next spawn, a request answered after it —, and never meets
+/// `ResourceExhausted`: the spawn that finds the table full collects once, which reclaims the idle
+/// actors nothing reaches, and tries again. The ledger counts those collected among the
+/// reclaimed; an actor the doit answers, which the host then holds, survives every collection,
+/// accepting, and goes at the first collection after the host lets go of it.
+#[test]
+fn a_full_actor_table_is_collected_once_and_an_unreached_idle_actor_reclaimed() {
+    let mut s = Session::open(1, None);
+    s.interp
+        .set_ledger(Arc::new(mt_ledger::Ledger::new(mt_ledger::Capacities {
+            actors: 4,
+            ..mt_ledger::Capacities::default()
+        })));
+    assert_eq!(
+        s.int(
+            "1 to: 10 do: [ :i | ((Actor spawn: ActorTestRecorder with: (ActorSpec named: 'idle')) \
+             reference request: #yourself) value ]. 10"
+        ),
+        10
+    );
+    let ledger = Arc::clone(&s.interp.ledger);
+    assert!(ledger.collected_actors() >= 6, "{}", ledger.collected_actors());
+    assert!(ledger.reclaimed_actors() >= ledger.collected_actors());
+    let (run, pid) = s.eval(
+        "| r | r := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'held')) reference. \
+         (r request: #yourself) value. r",
+    );
+    let Run::Done(reference) = run else {
+        panic!("{run:?}");
+    };
+    s.interp.pinned().push(reference);
+    // The host keeps its settled process's outcome — the reference — until it forgets the process,
+    // as `manytalk test` forgets every test's: from here on only the pin holds the reference.
+    Executor::new(&mut s.interp, &mut s.heap).forget(pid);
+    // Every turn ends and every message is done with: the actor is idle and unheld.
+    s.drain();
+    for _ in 0..3 {
+        s.heap.collect(&mut [&mut s.interp]);
+    }
+    let reference = *s.interp.pinned().last().unwrap();
+    let aid = s
+        .interp
+        .actor_of_reference(&s.heap, reference)
+        .expect("the held actor keeps its record");
+    assert_eq!(
+        ledger.with_actor(aid, |r| r.state),
+        Some(mt_ledger::ActorState::Accepting)
+    );
+    let collected = ledger.collected_actors();
+    s.interp.pinned().pop();
+    s.heap.collect(&mut [&mut s.interp]);
+    assert_eq!(ledger.with_actor(aid, |_| ()), None, "let go of: reclaimed");
+    assert_eq!(ledger.collected_actors(), collected + 1);
+}

@@ -4,13 +4,15 @@
 //! interpreter on that heap, in this process, and runs `Smalltalk bootstrap` from a
 //! shared-region process ([`crate::session::Session::boot`]), then runs every remaining process
 //! to quiescence ([`crate::session::Session::drain`]: the init turns and messages of the actors
-//! the boot spawned, ADR-017 H). Every actor must then be idle: the actor table and the
-//! authority marks become persisted roots 1 and 2 (`Interpreter::persist_actors`; a non-idle
-//! actor refuses the save, "actor 'X' is not idle"). The boot process and the interpreter are
-//! dropped afterwards, so the save's collection keeps only what the boot made reachable from
-//! the image and the actor table. The image is then saved with `mt_boot::save_heap`, its flags
-//! carrying `image_flags::IMAGE_FLAG_BOOTED`. The boot is deterministic, so two builds stay
-//! byte-identical. `--no-boot` skips the phase and produces a pre-boot image.
+//! the boot spawned, ADR-017 H). A collection over the session's roots then reclaims the idle
+//! actors nothing reaches (ADR-023 D.4, D.6; slice WS-W2.3). Every actor must then be idle: the
+//! actor table and the authority marks become persisted roots 1 and 2
+//! (`Interpreter::persist_actors`; a non-idle actor refuses the save, "actor 'X' is not idle").
+//! The boot process and the interpreter are dropped afterwards, so the save's collection keeps
+//! only what the boot made reachable from the image and the actor table. The image is then saved
+//! with `mt_boot::save_heap`, its flags carrying `image_flags::IMAGE_FLAG_BOOTED`. The boot is
+//! deterministic, so two builds stay byte-identical. `--no-boot` skips the phase and produces a
+//! pre-boot image.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -19,6 +21,7 @@ use mt_boot::{
     BootOptions, BootPlan, BuildReport, HeapImageBuilder, ImageView, ValuesCompleter, image_flags,
     image_meta, known_classes, lower_plan, save_heap,
 };
+use mt_heap::Roots;
 use mt_values::{Values, ValuesState};
 
 use crate::session::Session;
@@ -75,6 +78,13 @@ pub fn build(
             "cannot save the image: a shared region is live (an image keeps region 0 as its only shared region; ADR-019 J.8)"
                 .to_owned(),
         );
+    }
+    // ADR-023 D.6 (slice WS-W2.3): a collection over the session's roots first — the save's own
+    // collection keeps the persisted roots alone and never traces the ledger —, which reclaims the
+    // idle actors nothing reaches (D.4), so that only the idle actors something reaches travel.
+    {
+        let mut roots: [&mut dyn Roots; 1] = [&mut session.interp];
+        session.heap.collect(&mut roots);
     }
     let actors = session
         .interp
