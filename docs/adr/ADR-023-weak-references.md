@@ -1616,6 +1616,11 @@ asserted kept is held from before it exists until after the assertion.
 8. **`define_class` and the lowering of a global's instance sized named slots for the pointers
    format alone**: an `#ephemeron` class defined at run time got no key (found by `EphemeronTest`);
    both size an ephemeron by its layout now.
+9. **W1.1's `WeakIdentityKeyDictionaryTest >> testSimulatedClearsOnOneProbeChain` holds the twenty
+   keys that make its dictionary grow**, as W2.1's departure 10 made its set's twin hold its
+   elements: under `MANYTALK_GC_STRESS` a collection between two stores cleared some of them after
+   the rehash, two or three tombstones where the test counts none (the slice's stress runs); no
+   assertion changed, and one more checks that the twenty are keys after the rehash.
 
 **Counts** (`manytalk test` on a fresh image of the slice's tree, main 20314f9 as its base): 1807
 tests under each executor, 1716 passing and 91 skipped (main: 1791, 1700 and 91; the 16 new tests

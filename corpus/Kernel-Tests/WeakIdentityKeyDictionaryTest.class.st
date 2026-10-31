@@ -307,8 +307,11 @@ WeakIdentityKeyDictionaryTest >> testSimulatedClearsOnOneProbeChain [
 	consecutive slots from their home slot (A.7). A simulated clear of the second key's Ephemeron
 	leaves a tombstone that the lookups of the third and fourth pass; a removal of the third a nil
 	one; storing the second and the third again reuses the first tombstone each probe passed, with a
-	new Ephemeron; a rehash drops the tombstones and keeps every live entry."
-	| chain dictionary slots home indices rehashed |
+	new Ephemeron; a rehash drops the tombstones and keeps every live entry. The test holds every key
+	it stores, the twenty that make the dictionary grow included: since slice WS-W2.2 a collection
+	clears an entry whose key nothing else reaches, and under the parallel executor and
+	MANYTALK_GC_STRESS one may fall between two stores (as WeakIdentitySetTest's twin since WS-W2.1)."
+	| chain dictionary slots home indices extras rehashed |
 	chain := WeakElementFixture collidingElements: 4 modulo: 16.
 	dictionary := WeakIdentityKeyDictionary new: 8.
 	slots := self slotsOf: dictionary.
@@ -336,11 +339,13 @@ WeakIdentityKeyDictionaryTest >> testSimulatedClearsOnOneProbeChain [
 	self assert: (self keysOf: dictionary) equals: chain asArray sorted.
 	self clear: chain first in: dictionary.
 	self assert: (chain allButFirst allSatisfy: [ :each | dictionary includesKey: each ]).
-	(1 to: 20) do: [ :index | dictionary at: (WeakElementFixture number: 100 + index) put: index ].
+	extras := (1 to: 20) asArray collect: [ :index | WeakElementFixture number: 100 + index ].
+	extras doWithIndex: [ :each :index | dictionary at: each put: index ].
 	rehashed := self slotsOf: dictionary.
 	self deny: rehashed == slots.
 	self assert: (rehashed count: [ :each | each isNil or: [ (each isKindOf: Ephemeron) and: [ each isCleared ] ] ]) equals: 0.
 	self assert: (dictionary at: (chain at: 4)) equals: 4.
+	self assert: (extras allSatisfy: [ :each | dictionary includesKey: each ]).
 	self deny: (dictionary includesKey: chain first)
 ]
 
