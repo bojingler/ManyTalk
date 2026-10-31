@@ -1827,12 +1827,33 @@ Symbol, which the lookup's caller already read as "nothing has it":
 sites, as D.3 says.
 
 **Counts** (`manytalk test` on a fresh image of the slice's tree merged with main 3b7b0b5): 1815
-tests, 1724 passing and 91 skipped under the reference executor (main's 1807, 1716 and 91 and the
-slice's eight: `RuntimeTablesTest`'s two, `ActorReclamationTest`'s six). `manytalk inspect`: 580
-classes (main's 579 and `ActorReclamationFixture`), 6959 methods (6936 and 23), 9847 Symbols — every
-Symbol the build interned is used by something, so the save's collection drops none from a fresh
-image, while a session drops what it interns and lets go of (a probe dropped exactly 100) — and
-the image's four actors, all reached.
+tests, 1724 passing and 91 skipped under each executor (main's 1807, 1716 and 91 and the slice's
+eight: `RuntimeTablesTest`'s two, `ActorReclamationTest`'s six); with `--level0` 1771 passing and
+44 skipped under each executor (main's 1763 and 44); the fault-injection build 1768 passing and 47
+skipped under each executor (main's 1760 and 47). `manytalk inspect`: 580 classes (main's 579 and
+`ActorReclamationFixture`), 6959 methods (6936 and 23), 9847 Symbols and the image's four actors,
+all reached. Every Symbol the build of the slice's corpus interned is used by something; main's
+corpus built by the slice's binary keeps 9819 Symbols where main's binary keeps 9820, so the
+build's save drops one, and a session drops what it interns and lets go of (a probe of 100 fresh
+spellings: exactly 100 dropped at the next collection).
+
+**Verification** (the slice's tree merged with main 3b7b0b5, 2026-10-31, between WS-P2.2's holds):
+`scripts/check.sh` passed (05:13 to 05:33; its `cargo test` of the workspace 1186 tests, the
+slice's eight among them — two of `mt-heap`'s properties, three of `mt-ledger`, two of
+`mt-interp`'s executor tests, one of `serve.rs` — and `mt-boot`'s image round trip);
+`ActorReclamationTest` and `RuntimeTablesTest` over parallel seeds 1..20, 16 of 16;
+`MANYTALK_GC_STRESS=1` under the reference executor with the final binary (no per-test limit, the
+reference executor's default) — `ActorReclamationTest` at `--ledger-actors 32`, 11 of 11, and the
+actor suites (`ActorTest`, `Conformance-Actors`, `Example06`, `HandOverTest`) with
+`RuntimeTablesTest`, 83 tests, 82 passing and one skipped (a fault-injection test), in 270 s —
+and `=3` under the parallel executor over seeds 1..3 (`--timeout 120`), 11 of 11 and 82 passing,
+one skipped. (Under `=1` `ActorMailboxTest >> testAMailboxWithoutADeclarationIsBoundedByTheDefault`
+takes 131 s on main's build and 134 s on the slice's, alone; a `--timeout 120` stops it on both.)
+The stage-3 soak selection over 200 parallel seeds at the default `--ledger-actors` without the
+close: 637 tests, 561 passing and 76 skipped, at most 22 actor records at once (departure 10). Two
+builds byte-identical, and identical to the suites' image; `verify` ok, and the bootstrap fixpoint
+under the parallel executor (`verify --fixpoint --parallel`, the release gate's step) 6959 methods
+and 7842 blocks without a difference.
 
 **Departures**, each decided conservatively:
 
