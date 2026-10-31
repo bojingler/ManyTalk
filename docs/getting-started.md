@@ -821,12 +821,11 @@ and its own allocations, before it has any effect, and the send then runs again 
 **What does not gain:** loops and collections — `collect:`, `inject:into:`, a `do:` loop — whose
 block returns each result at once; work inside `Transaction atomic:`, where nothing speculates; a
 method that stores into mutable state, never tried, or reads it, dropped once and then left alone
-for a while by the predictor; sends that finish under the predictor's floor of 15 µs — four 10 µs
-bodies side by side gain nothing, eight about 1.9× (slice WS-L1.4) —; and a long-lived frame, a
-doit's own loop or a server's, once eight of its attempts were accepted: its table stays full until
-it returns. Code that only looks pure costs time: the corpus's own tests run 10–12 % longer under
-the flag, from attempts dropped and their sends run again in compiler-like code (ADR-022's notes of
-slice P2.2).
+for a while by the predictor; and sends whose own run is under the predictor's floor of 5 µs (just
+above it, four 10 µs bodies side by side gain about 1.5× and eight about 1.9×; slice WS-L1.5). Code
+that only looks pure costs time: the corpus's own tests run 10–12 % longer under the flag, from
+attempts dropped and their sends run again in compiler-like code (ADR-022's notes of slices P2.2
+and L1.5).
 
 `RuntimeDiagnostics levelZero` answers `{ mode. candidates. attempts. accepted. dropped. … }` —
 the session's mode and its counts, every one 0 without the flag —, `levelZeroMode` the mode alone,
@@ -872,8 +871,9 @@ Beside the statement, the known limits of 0.2:
 - Restricted Level 0 gains only what section 11 says: its deferred references live only on the
   stack of the method that issued them, so a store of one into an object waits for it (ADR-022
   D.2); nothing speculates inside a transaction (C.9); a send that touches borrowed storage runs
-  inline (B.2); and the predictor's defaults — the floor of 15 µs, a method left alone after a drop
-  or four attempts without overlap — are the measured ones (H.2; slice WS-L1.4).
+  inline (B.2); and the predictor's defaults — the floor of 5 µs on an attempt's own run, a method
+  left alone after a drop or a refused operand, or after four attempts without overlap — are the
+  measured ones (H.2; slices WS-L1.4 and WS-L1.5).
 - A weak structure in region 0, in a shared region, in lent storage or while its owner is inside a
   transaction holds every entry strongly (ADR-023 B.2), which the contract allows: no entry is ever
   promised to vanish (section 4).
