@@ -885,7 +885,7 @@ impl Ledger {
     }
 
     /// The spawn serial the next actor will get: a mark that tells the actors accepted after it
-    /// (the actors' order in [`Ledger::actor_ids`]).
+    /// (the actors' order in [`Ledger::actor_ids`]; [`Ledger::collectable_actors_since`]).
     pub fn next_actor_serial(&self) -> u64 {
         self.actors.read().next_serial
     }
@@ -909,10 +909,19 @@ impl Ledger {
     /// (`mt_interp`'s `actorSpawn`), so a table full of busy, held or initialising actors refuses
     /// at once, as before, and no transition pays for a count kept up to date.
     pub fn collectable_actors(&self) -> usize {
+        self.collectable_actors_since(0)
+    }
+
+    /// [`collectable_actors`](Self::collectable_actors) among the actors accepted at or after
+    /// spawn serial `mark` ([`Ledger::next_actor_serial`]): `manytalk test` asks it after a test
+    /// for the actors the test spawned and left idle, which a collection would reclaim if nothing
+    /// reaches them (ADR-023 D.4).
+    pub fn collectable_actors_since(&self, mark: u64) -> usize {
         self.actors
             .read()
             .entries
             .iter()
+            .filter(|slot| slot.serial >= mark)
             .filter_map(|slot| slot.record.as_ref())
             .filter(|record| lock(record).is_collectable())
             .count()
@@ -1526,12 +1535,16 @@ mod tests {
         // has ended and its message is done with, and is collected at the next collection after.
         let ledger = ledger();
         let before = spawn(&ledger, None, Admission::Reject);
+        let mark = ledger.next_actor_serial();
         let idle = spawn(&ledger, None, Admission::Reject);
         let busy = spawn(&ledger, None, Admission::Reject);
         for aid in [before, idle, busy] {
             initialize(&ledger, aid);
         }
         let (turn, _) = send(&ledger, busy, 10, 2).unwrap();
+        // Counted by spawn serial, as the test runner asks after a test (ADR-023 D.4).
+        assert_eq!(ledger.collectable_actors(), 2);
+        assert_eq!(ledger.collectable_actors_since(mark), 1);
         let named = named_by_a_collection(&ledger, &[]);
         assert_eq!(
             names(&named),
