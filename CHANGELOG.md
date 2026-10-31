@@ -277,6 +277,11 @@ from 0.1.0 on.
   command returns, any other value names a file it is appended to. The default build compiles none
   of it — its machine code is byte for byte the same with and without it —, and `scripts/check.sh`
   lints the feature (ADR-022 "Implementation notes of slice L1.5").
+- Slice WS-C9.1's step columns in that attribution: `steps_done`, `steps_preempted` and
+  `steps_dropped`, the interpreter steps of each candidate method's attempt runs by how they ended,
+  and `steps_rewound`, the continuation's steps a rewind threw away — what a drop costs, which the
+  counts alone did not show. Exact under either executor; the default build's machine code is
+  still byte for byte the same (ADR-022 "Implementation notes of slice C9.1").
 
 ### Changed
 
@@ -425,6 +430,24 @@ from 0.1.0 on.
   drops instead of 11) and the flag-off checks (10.07×, 8.99×, 5.59×) hold. The corpus's tests
   under the flag cost what they cost before (0.999×): that cost does not sit in refusals (ADR-022
   "Implementation notes of slice L1.5"). Without the flag nothing changes.
+- Three walks of the image sort only the classes they keep, not every class first (slice WS-C9.1,
+  the corpus reviewed for restricted Level 0 by the owner's decision D48): `BoundaryRules class >>
+  tableFromImage` keeps the classes that declare a boundary operation, `Recompiler class >>
+  packageGroupsOfImage` and `classesOf:` sort each package's group as before, and
+  `ClassDefinitionTest`'s own-header tests select their group first. The answers are the same —
+  `Smalltalk allClasses` is `Object withAllSubclasses` sorted by a stable sort — and three tests
+  compare them with the old computation. On the suite's tests both trees pass (parallel executor,
+  medians of 5) the corpus runs 4.2 % faster without the flag and 6.4 % faster with it, the
+  fixpoint's `RecompilerTest` 31 % faster without it, and the flag's cost on the suite falls from
+  10.6 % to 7.9 %: under `--level0` an attempt of these methods sorted every class and then met a
+  guard, throwing the sort away. The idle rows, the kernels, the soak's selection and the flag-off
+  checks (9.65×, 8.94×, 5.84×) hold. The review's findings — where the flag's cost sits, method by
+  method — are in ADR-022's notes of slice C9.1, with prototypes measured for the owner's question:
+  a hint pragma on 60 methods takes 1.7 % off the suite under the flag, a summary that counts sends
+  to `self` as receiver reads 3.0 %, a predictor that keeps its lessons across code modifications
+  and shares them among workers 4.1 % (13 % of the soak's selection), and three primitive columns
+  nothing. The recommendation is the runtime's levers, for M9, not a language mechanism; the owner
+  decides.
 
 ### Fixed
 

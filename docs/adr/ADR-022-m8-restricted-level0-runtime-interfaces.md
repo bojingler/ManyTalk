@@ -6166,3 +6166,493 @@ The attribution's builds — every lever configuration, `level0-stats` on — ga
 outcomes under the flag with both executors, as the default builds give them.
 
 No lock is held and no process of the slice is running at its end.
+
+## Implementation notes of slice C9.1 (WS-C, round 3)
+
+Slice WS-C9.1 (2026-10-31), on main 4e974f83 (slice WS-L1.5 merged with its rows), reviewed the
+corpus for restricted Level 0 by the owner's decision D48. The owner set two targets and one
+question:
+- use Level 0's features where the corpus can gain;
+- lower the flag's penalties where it cannot;
+- would a language mechanism (a pragma's hints) or a better compiler (data-flow analysis) help
+  further?
+
+What landed:
+- **step columns in the attribution** (`level0-stats`, the measuring build, never shipped);
+- **three corpus rewrites** that sort only the classes a walk needs, with tests that compare their
+  answers with the old computation;
+- **these notes**: the ranking, the findings, the prototypes' numbers, the answer with its
+  D-question, rows for WS-L and for the documents.
+
+**The attribution's step columns** (step 1). L1.5's counts cannot tell a cheap drop from a dear
+one. Four columns now count work in interpreter steps (`Process.steps`, one per bytecode or native
+transition). They are exact under either executor, and under the reference executor the same run
+after run:
+- `steps_done`, `steps_preempted` and `steps_dropped`: the steps of an attempt's runs
+  (`Executor::run_level0_attempt`), by how each run ended — a completion, a quantum's end, a drop;
+- `steps_rewound`: the continuation's own steps from the issue to a rewind to the send (C.7, C.8),
+  thrown away with the prefix (`level0_stats::note_issue` and `issued_at`, keyed by the owner's pid
+  and the slot).
+
+A method's **wasted steps** are its dropped and rewound steps, and, for a method none of whose
+attempts was accepted, its preempted steps too (prorated by its share of drops otherwise). Every
+recording statement is `#[cfg(feature = "level0-stats")]`. The default binary's machine code is
+unchanged: built from main and from this slice's tree at paths of the same length, the two
+`manytalk` binaries' `__TEXT,__text` sections are byte for byte equal (3 667 708 bytes, SHA-1
+0b9c11ac…); only the panic locations' line numbers in `__DATA_CONST` differ. One pitfall: a shell
+is reused, so its own `steps` count every attempt it ever ran; only a run's difference means
+anything.
+
+How to build and read it is L1.5's, with the four columns at the end of each row:
+
+```sh
+cargo build --release -p manytalk --features level0-stats
+export MANYTALK_LEVEL0_STATS=stats.tsv
+target/release/manytalk test --image kernel.mtimage --level0
+target/release/manytalk test --image kernel.mtimage --level0 --parallel
+```
+
+**Where the flag's cost sat** (main's corpus, data from one run each: the per-test durations of
+`--coverage` runs, the tests both settings pass, and the attribution; not measurements).
+- *By test class.* Under the reference executor the flag cost 1.056× (+1.66 s). `Kernel-Tests.
+  ClassDefinitionTest` carried 63 % of that, its own-header tests running 1.5–3× slower, and with
+  `RecompilerTest`, `PackageManagerTest`, `BoundaryRulesTest`, `CorpusParseTest`, `ToolSessionTest`
+  and `MethodCompilerTest` 95 %. Under the parallel executor: 1.109× (+3.18 s), the same classes
+  with `CodeGeneratorTest` and `ClassDefinitionReaderTest`. The soak's selection over 10 seeds:
+  1.183×, `PackageManagerTest` 51 % of it (1.84×).
+- *By wasted steps.* The reference executor's attempts ran 108.6 M steps and threw 22.4 M away,
+  70 % of them in two methods; the parallel executor's ran 265 M and threw 54.8 M away, 63 % in the
+  same two:
+  - `BoundaryRules class >> tableFromImage` computed `Smalltalk allClasses` — `Object
+    withAllSubclasses` sorted by name, about 2 M steps — and then met its first
+    `methodDictionary`, a primitive no attempt may run (`behaviorMethodDictionary`, a method
+    dictionary being the class's mutable state). Each attempt threw 2.08 M steps away, which the
+    inline run computed again: 3 attempts under the reference executor, 9 on 15 workers;
+  - `ClassDefinitionTest >> assertOwnHeadersOfGroup:` computed `corpusClasses`, the same sort and
+    a selection (2.7 M steps), then met `ToolSession >> definitionOf:extras:` →
+    `ifNil:ifNotNil:` → `BlockClosure >> cull:` → `numArgs`, whose primitive `blockNumArgs` has
+    no speculative column: 3.15 M steps an attempt. Its groups 1, 11 and 15 ran 3× slower with
+    the flag.
+- *By primitive.* A scratch build that printed each drop's frames and the refused primitive (never
+  committed) found 4 377 of the suite's 18 089 drops at the primitive gate: `arrayAsReadOnlyCopy`
+  931, `codeModificationState` 809, `blockNumArgs` 511, `actorCurrent` 444, `transactionIsActive`
+  216, `allocationDomainCurrent` 214, `actorsSnapshot` 136, `exceptionSignal` 131,
+  `escapeSchemaFor` 108, `behaviorMethodDictionary` 104. The rest were the barrier's guards: reads
+  and writes of storage the process owns.
+- *By mechanism.* Sample profiles of the suite under the reference executor, the flag on (data):
+  the speculative runs took 10.7 % of the interpreter thread's samples on main's corpus and 11.8 %
+  on this slice's. `Attempt::owns` — the guarded barrier's test whether an object is the attempt's
+  own, a linear scan of its chunk ranges — took 2.5 % of the thread in its own code on main's
+  corpus and 2.8 % on this slice's, more than the `Speculative` mode's bytecode loop itself (1.4
+  and 1.7 %); in the own-header test, whose attempts ran millions of steps, 6.6 %. So an accepted
+  attempt costs its fixed costs (the issue, the hand-off or the help, the acceptance) and the
+  guarded mode's per-access tests, a dropped one those, its wasted steps and the rewind.
+- *Counts are not costs.* `SystemChange class >> kind:behavior:selector:` dropped 711 times in the
+  suite (its last argument reads `RuntimeDiagnostics codeModificationEpoch`), 16 K steps in all;
+  `Integer >> printOn:base:` 527 times, 157 steps each. A ranking by `dropped` sends the review
+  after cheap drops; the wasted steps rank by what they cost.
+
+**The findings.** Wasted steps are the attribution's, the suite under the flag, main's corpus →
+this slice's (reference executor / 15 workers; data). Which of the four would have found or fixed
+each: (a) a corpus rewrite, (b) a pragma hint, (c) the compiler's analysis, (d) the runtime
+predictor; (e) is WS-L's mechanism, the primitives' columns.
+
+| # | methods | target | what the summary and the guard did | change, or why none | wasted steps | (a)–(e) |
+|---|---|---|---|---|---|---|
+| F1 | `BoundaryRules class >> tableFromImage` | 2 | `MAY_SPECULATE`, a class receiver; the gate at `behaviorMethodDictionary` after the 2 M-step sort | **kept**: the walk keeps the declaring classes and sorts them | 6.24 M / 18.67 M → 0 / 0 | (a), (b), (c) a selector table: `methodDictionary`'s one implementor is refused; (d) a cost-aware back-off, 1 drop in 3 |
+| F2 | `ClassDefinitionTest >> assertOwnHeadersOfGroup:` | 2 | `NO_RECEIVER_READ` admits the test case; the gate at `blockNumArgs` after the 2.7 M-step selection | **kept**: `corpusClassesOfGroup:` selects, then sorts the group | 9.45 M / 15.74 M → 2.29 M / 3.10 M | (a) the prefix; (b); (e) the column lets it run on |
+| F3 | `Recompiler class >> packageGroupsOfImage`, `classesOf:` | 2 | the same sort, then `Smalltalk packages` | **kept**: `Object withAllSubclasses`, each group sorted | — / 2.08 M → — / 0.82 M | (a), (b) |
+| F4 | the change machinery: `PackageManager`'s `applyNewClass:definition:`, `compiled:for:superclass:package:`, `compiledAll:…`, `textOf:…`, `classificationOf:…`; `SystemChange class >> kind:behavior:selector:`; `Class >> classVarNamed:put:`; `ToolSession`'s replies | 2 | pure validation, then the effect: `Checkpoint reach:`, `primDefine:`, a reply's write; each modification moves the epoch, so no lesson lasts | none: refusing before effect is the order ADR-021 C.1 asks | 1.90 M / 2.75 M, unchanged | (b); (d) records that survive the epoch; not (c): the refusals return before the effect |
+| F5 | tests that expect a signal: `TestCase >> should:raise:`, `PolicyRulesTest`, `ClassDefinitionReaderTest`, `BindingRulesTest` and `ParserTest` helpers, `WeakArray >> refuseValue:` | 2 | the signal is a guard (B.2), after the compile or the check | none: the signal is what the test tests | 1.21 M / 7.68 M → 1.25 M / 8.00 M | (b); (d) lessons shared by the workers |
+| F6 | writers into an argument: `Integer >> printOn:base:`, `Symbol >> printOn:`, `Collection >> printElementsOn:`, `Json class >> render:on:`, `ByteWriter`, `Bytecodes class >> encode:a:b:into:`, `CodeGenerator >> emit:a:b:` | 2 | the first write into the argument | none: writing is the method's job; cheap drops of 150–900 steps | 0.34 M / 1.32 M, unchanged | (b); (c) the callee's effect on its argument; (d) shared lessons |
+| F7 | parsers that keep their position in the receiver: `Json >> parse…`, `Parser`, `Scanner`, `ClassDefinitionReader` | 2 | `NO_RECEIVER_READ`: the reads go through `self next`, `self peek` | none: a rewrite reading the slots directly would turn 9 725 drops into refusals for little | 0.13 M / 0.36 M, unchanged | (c) sends to self as receiver reads |
+| F8 | collections over a receiver the process owns: `do:`, `select:`, `collect:`, `hash`, `indexOf:ifAbsent:`, `replaceFrom:to:with:startingAt:`, `,`, `copyFrom:to:` | 2 | admitted (`NO_RECEIVER_READ`); accepted on a read-only receiver, dropped on an owned one at its first `at:` | none: B.2's reach; the predictor's key, the receiver's class, cannot tell the two | 0.37 M / 0.64 M, unchanged | (d) per-site records (M9) |
+| F9 | attempts observed at once: 94 345 of 97 305 accepted (15 workers) — `Behavior >> inheritsFrom:`, `String >> compare:`, `indexOf:ifAbsent:`, `TestCase >> assert:equals:`, the parse nodes' constructors | 2 | accepted, zero overlap: 4 per back-off step, about 44 per method, epoch and worker | none in the corpus | the fixed costs of the attempts | (b) `#never`; (d) records that survive the epoch, shared lessons |
+| F10 | target 1: G.3's shape | 1 | 3 % of the accepted attempts overlapped anything, all short: `MethodModel class >> printCode:…` (`instructionText:` beside `annotationFor:…`), `PackageManager >> classifyClassSideOf:…` beside the classification's next statements | none: no method issues several independent pure sends of 100 µs; a loop cannot hold deferred references (D.2), owned data cannot be read (B.2) | — | — |
+| F11 | `TestCase >> should:raise:` builds its failure text before it knows it fails | 2, and the flag off | five sends: eligible | not changed: about 30 ms of the parallel suite; built lazily, as `assert:equals:` does, with the text in a helper, it would fall under the cost hint | 0.39 M / 1.04 M | (a) |
+
+**The changes kept** (5f167c81): three walks that sorted every class of the image and then used
+a few of them now sort only what they keep.
+- `BoundaryRules class >> tableFromImage`: `addClassesOf:declaringTo:` walks the class tree depth
+  first and keeps the classes that declare a boundary operation on either side (`declaresIn:`); only
+  those are sorted by name and folded into the table as before.
+- `Recompiler class >> packageGroupsOfImage` and `classesOf:`: `Object withAllSubclasses` in place
+  of `Smalltalk allClasses`; each group was, and is, sorted by `sortedByName:`.
+- `ClassDefinitionTest >> corpusClassesOfGroup:`: the own-header tests select their group from
+  `Object withAllSubclasses` and sort it, in place of selecting it from every corpus class sorted.
+
+*Why the answers are the same.* `Smalltalk allClasses` is defined as `Object withAllSubclasses
+sorted: [ :a :b | a name <= b name ]` (`SystemDictionary >> allClasses`), so the rewrites walk
+exactly its classes, by construction and whatever the image holds. Whether that walk is every
+class is `allClasses`' own contract, unchanged here: the corpus declares one class without a
+superclass, `Object`; `Behavior primDefine:` defines a class only under a class, never `Object`
+itself; and the boot planner refuses a third direct subclass of `Object` (`BootErrorKind::Branch`;
+Foundation §1, ADR-021 F.7, row `R-1-01`), though not a second class without a superclass, which
+nothing here relies on (a row for WS-B below). `sorted:` is a stable merge sort
+(`mergeSorted:with:using:` takes the left element on a tie), so sorting a subsequence taken in
+`Object withAllSubclasses`' order orders it exactly as the sort of the whole orders those
+elements, two classes of one name included; each filter depends on the
+class alone, not on its position; and the depth-first walk of `addClassesOf:declaringTo:` visits
+classes in `withAllSubclasses`' order (the argument `tableFromImageFor:` rests on since slice
+WS-K7). Three tests fail should that stop holding, each computing the old answer beside the new:
+- `BoundaryRulesTest >> testTheTableFromImageIsTheWalkOverEverySortedClass`: the table built over
+  every class of `allClasses` and `tableFromImage`'s, entry by entry, and their shareable forms,
+  whose pairs follow the order the declarations were made in;
+- `RecompilerTest >> testThePackageGroupsAreAllClassesGroupedByPackage`: the groups computed over
+  `allClasses` as the method computed them, and every recorded package's `classesOf:`;
+- `ClassDefinitionTest >> testTheOwnHeaderGroupsCoverTheCorpus`, extended: every group of
+  `corpusClassesOfGroup:` equals `corpusClasses`' selection of it, in order.
+
+The fixpoint stays at 0 differences: the in-image compiler's output is untouched, and its
+`fixpointReport` uses `tableFromImage` and `packageGroupsOfImage`, now cheaper.
+
+*What they changed* (Hold A, below; the suite's 1 724 tests both trees pass, the parallel
+executor, medians of 5): the suite runs **4.2 % faster without the flag** (0.958×, paired range
+0.951–0.968×) and **6.4 % faster with it** (0.936×, 0.928–0.938×), and the flag's cost on it falls
+from **10.6 % to 7.9 %** (base 1.106×, 1.094–1.112×; this tree 1.079×, 1.071–1.086×). Per test
+class, flag off → on:
+- `RecompilerTest`: 2 277 → 2 743 ms on main's corpus, 1 574 → 1 554 ms on this tree's (the
+  fixpoint report's two walks: 31 % faster without the flag, the flag's cost gone);
+- `ClassDefinitionTest`: 2 375 → 3 070 ms, now 2 010 → 2 423 ms (the flag's cost 1.29× → 1.21×);
+- `BoundaryRulesTest`: 192 → 265 ms, now 150 → 177 ms;
+- `MethodCompilerTest`: 1 206 → 1 280 ms, now 1 164 → 1 202 ms;
+- the rest within a few ms, `PackageManagerTest` (416 → 609, now 404 → 608) and `ToolSessionTest`
+  among them: their costs are F4's and F9's.
+
+In the attribution (data) the wasted steps of the suite under the flag fell from 22.4 M to 9.0 M
+(reference) and from 54.8 M to 22.7 M (15 workers). The three new tests, which compute the old
+walks, add about 0.2 s to the suite without the flag; they are not among the common tests.
+
+**Target 1: where the corpus could use Level 0.** The review looked for G.3's shape — several
+independent pure sends of 100 µs or more inside one method — and for code a small restructuring
+would give it, and found none worth a change:
+- *What overlaps today.* Of the 97 305 attempts the suite's tests accepted on 15 workers, 2 960
+  (3 %) overlapped anything, nearly all short: `MethodModel class >> printCode:…` sends
+  `instructionText:` (92 µs on average) and `annotationFor:…` (14 µs) one after the other before
+  it uses either; `PackageManager >> classifyClassSideOf:…` (36 µs) runs beside the next
+  statements of the classification, which use no result of it. Both already gain what they can.
+- *The long pure work* of the corpus is a chain — the compiler's parse, generation and
+  verification, each step consuming the last — or a loop over owned collections, or already
+  explicitly parallel (the fixpoint's `parallelCollect:`).
+- *A loop cannot hold deferred references* (D.2: only the issuing frame's stack and temporaries),
+  so a `collect:` of independent pure work, or a loop storing results into an Array, resolves each
+  attempt at once; the 2-way kernel's shape needs separate temporaries.
+- *An attempt cannot read storage the process owns* (B.2). Even `sorted:`, whose two recursive
+  halves are independent sends in one frame, drops both at once: each half's receiver is a fresh
+  Array the continuation made.
+
+What would open the corpus to Level 0 is M9's, not a rewrite's: deferred references in owned
+storage (D.2's alternative) and reads under validation (B.2's "in under validation").
+
+**The owner's question: hints, a better compiler, or the predictor.** Each remaining finding is a
+method the static summary admits and something at run time drops or finds overlapping nothing. The
+four ways to keep such a method out, each prototyped in a scratch tree on this slice's (never
+merged; `git archive`s at paths of equal length; Hold B measures them):
+
+- **(b) A method pragma**, `<levelZero: #never>` (and `#always`, which lifts the cost hint),
+  standard syntax (D6). Prototype `prb1`: the runtime's summary reads the method's other pragmas
+  (slot 8, where both compilers already keep a pragma they do not know), so the compilers, the
+  layout and the fixpoint are untouched, and 60 corpus methods carry the pragma: the 40 that never
+  had an attempt accepted and wasted the most, and the 20 most attempted whose every acceptance
+  overlapped nothing. They covered 15.1 M of the 22.7 M wasted steps and 19 024 of the 144 608
+  attempts on 15 workers.
+- **(c) The compiler's analysis.** Prototype `prc1`: the summary treats a push of `self` as a read
+  of the receiver, so a method that sends to `self` (a parser's `self next`, a collection's
+  `self at:`) admits only a read-only receiver, a class or an immediate, and an owned receiver is
+  refused at candidacy — a cheap refusal, which lever 1 of L1.5 then learns from — instead of an
+  attempt dropped at its first read.
+- **(d) The predictor.** Prototype `prd1`: a record survives a code modification (H.2's "until the
+  epoch moves" becomes "until the method changes": the record's key holds the method's identity,
+  so a recompiled method starts afresh anyway, and the guards keep soundness). Prototype `prd2`:
+  `prd1` and a drop lesson that suppresses a method until the epoch moves on every worker at once.
+- **(e) WS-L's mechanism**, the coordinator's addition. Prototype `pre1`: speculative columns for
+  the three `ImmutableRead` rows without one, `blockNumArgs` (a closure's code slot is never
+  written after its creation), `escapeSchemaFor` and `exportProjectionFor` (the argument a class
+  the runtime protects, its descriptor read as `valueDescriptor`'s column reads it).
+
+*What each would cost.*
+- *(b) the pragma.* Language surface: one pragma, `<levelZero: #never>`, perhaps `#always` —
+  standard syntax (D6), but an amendment of A.5, which says Level 0 adds no syntax, "no pragma, no
+  annotation". Compile time: none; both compilers keep a pragma they do not know among the
+  method's other pragmas, so the layout, the bytecode and the fixpoint are untouched. Run time: one
+  read of the method's pragmas when its summary is computed, once per method, epoch and worker.
+  The verifier: no rule, since soundness stays with the guards — a wrong `#never` loses a gain, a
+  wrong `#always` costs time, and neither changes an answer. Upkeep: a hint goes stale as its
+  method or its callees change, and only the attribution shows it; a lint can check the values,
+  not the truth.
+- *(c) the analysis.* The intraprocedural kind (`prc1`) is a few lines of `summary.rs`, computed
+  where the summary is computed today (at the first candidacy; open question 9's runtime route), at
+  no compile-time cost; its price is the candidates it refuses, a method that sends to `self` but
+  reads nothing of it. The G.1 kernels keep their gain: their bodies push no `self`
+  (`level0_costs`' `body_method`: `acc`, `i` and the argument), so the rule leaves them admitted on
+  an ordinary receiver, which is why Hold B does not measure them. The
+  interprocedural kind — a callee's effects — needs every implementor of every selector (dynamic
+  dispatch), so it is a whole-image analysis, stale at every code modification, and it is either
+  too wide or too narrow: nearly every method *may* reach a signal on an error path, so "may reach
+  a guard" refuses most candidates, while "must reach" misses the change machinery, whose refusals
+  return before the effect. Stored by the compiler (B.1's compiler route), the summary would need a
+  slot the method object lacks: a layout change, an in-image mirror and the fixpoint comparing it.
+- *(d) the predictor.* No language surface. `prd1` changes H.2's "until the epoch moves" to "until
+  the method changes": a record is keyed by the method's identity, so a recompiled method starts
+  afresh, and what the change keeps is the lesson of an unchanged method across other methods'
+  modifications. Its risk is a missed gain, never a wrong answer: a method that dropped because a
+  callee wrote, and whose callee a modification made pure since, stays suppressed. `prd2` consults
+  a table every worker shares when a worker classifies a method — once per method, epoch and
+  worker, off the send's path.
+- *(e) the columns.* No surface; each column is a trusted read that WS-L's tests must justify, as
+  L1.1's 37 rows are.
+
+*What each gained* (Hold B; the suite's tests under the flag against this slice's tree, the
+parallel executor, medians of 5, and the reference executor, 3 rounds):
+
+| | the way | parallel | reference | the flag's cost on the suite, derived |
+|---|---|---:|---:|---:|
+| (a) | the corpus rewrites kept (Hold A, against main) | 0.936× | — | 1.106× → 1.079× |
+| (b) | the pragma on 60 methods (`prb1`) | 0.983× | 0.970× | 1.061× |
+| (c) | sends to `self` as receiver reads (`prc1`) | 0.970× | 0.969× | 1.047× |
+| (d) | records that survive the epoch (`prd1`) | 0.966× | 0.961× | 1.042× |
+| (d) | and drop lessons the workers share (`prd2`) | 0.959× | 0.961× | 1.035× |
+| (e) | three primitive columns (`pre1`) | 1.008× | 0.997× | 1.088× |
+
+- *The rewrites* took the costliest findings, F1 to F3, and made the code faster without the flag
+  as well. What is left — F4 to F9 — has no rewrite that keeps the code's job: validation before
+  an effect, a signal a test expects, a write into an argument, a parser's or a collection's read
+  of its own receiver, a result used at once.
+- *The pragma* gains 1.7 % on 15 workers and 3.0 % on one, from 60 hand-picked methods: less than
+  (c) or (d), which need no annotation, and it costs A.5's amendment and an upkeep only the
+  attribution can check.
+- *The intraprocedural analysis* gains 3.0 % and 3.1 % at a few lines of the summary, with no
+  surface; the G.1 kernels cannot lose by it (their bodies push no `self`).
+- *The predictor's lessons kept* gain 3.4–3.9 %, and 4.1 % on 15 workers once the workers share
+  them; no surface, but H.2's "until the epoch moves" changes, and three or four of
+  `Conformance-LevelZero`'s tests need a way to start the predictor afresh.
+- *The columns alone* gain nothing (1.008× and 0.997×): the attempts `blockNumArgs` used to stop
+  run on to a later guard, or to an acceptance that overlaps nothing.
+- *An interprocedural analysis* (the callees' effects) was not prototyped: under dynamic dispatch
+  it is a whole-image analysis, stale at every code modification, either too wide or too narrow
+  (above).
+
+So the answer to the owner's question is: **a better runtime, not a language mechanism**. Of the
+two the owner named, the cheap intraprocedural kind of "a better compiler" helps (3 %), the hint
+pragma helps less (1.7–3 %) and costs language surface; the predictor that keeps what it learnt
+helps most (4 %). Measured one at a time, (c) and (d) each remove about half of the flag's
+remaining cost on the corpus's tests; together they overlap (a refusal (c) makes is a lesson (d)
+keeps) and were not measured together. With the rewrites, the corpus's flag cost would fall from
+10.6 % toward 3 % or less, the rest of it the fixed costs of attempts that overlap nothing.
+
+**The D-question for the owner** (D48's question; ADR-022 A.5 and open question 9): *should
+restricted Level 0 gain a hint — a method pragma — or a richer static summary, or should the
+runtime learn what a hint would say?*
+1. **Recommended: no hint and no compiler analysis.** A.5 stands. WS-L's rows below go to M9, or
+   to a 0.2.x slice should the owner want them sooner: the predictor's lessons kept across epochs
+   and shared by the workers (row 3), the summary's `NO_RECEIVER_READ` cleared by sends to `self`
+   (row 5), a constant-time `Attempt::owns` (row 2), measured together before they are kept.
+2. A pragma `<levelZero: #never>` besides, A.5 amended, for code its authors know never pays:
+   1.7–3 % on the corpus's tests, at the price of a hint to keep true.
+3. Neither now; the question returns with M9's design of broader Level 0, where cost classes might
+   matter more.
+
+**Rows for WS-L** (the mechanism is WS-L's; each row with the share of the corpus's flag cost it
+would remove, measured in Hold B or estimated):
+1. *The missing columns.* `blockNumArgs`, `escapeSchemaFor` and `exportProjectionFor` are
+   `ImmutableRead` rows without a speculative column (PRIMITIVES.md's "none" list): 669 of the
+   suite's gate drops, the own-header test's among them. `arrayAsReadOnlyCopy` (931 gate drops,
+   the most) qualifies too, with a guarded instantiation: a receiver of tag 1 or in the attempt's
+   chunks (any other a guard, which spares the local grants' resolution), its elements read
+   plainly, the copy allocated under the attempt's label and tagged 1 — whether
+   `Interpreter::new_runtime_array` allocates under the label is the point to check. *Share,
+   measured (`pre1`, the three `ImmutableRead` rows): none* — 1.008× and 0.997× of this tree under
+   the flag; the attempts they let through run on to a later guard or overlap nothing. Sound and
+   cheap, but worth building only beside rows 3 and 5, or for a workload that needs them.
+2. *`Attempt::owns`' linear scan.* Every guarded access to an object of the attempt's own scans
+   its chunk ranges; an attempt of millions of steps holds many 256-word chunks. A binary search
+   over the sorted ranges, or the last range hit first, makes it constant (open question 13's
+   chunk size is the other lever). *Share, estimated*: its own code is 2.5–2.8 % of the
+   interpreter thread under the flag (the reference executor's profiles), against the flag's
+   4.5 % there, so up to about half of the reference executor's remaining cost; a counter of the
+   ranges scanned per call would confirm it.
+3. *Re-learning per epoch and per worker.* A record lasts until the epoch moves, and every worker
+   keeps its own: a method that drops is tried 3 times per epoch on every worker that sends it,
+   one that never overlaps about 44 times, and a method that modifies code — the change machinery
+   — never keeps its lesson, its own call moving the epoch. The suite moves the epoch about 1 500
+   times (1 449 sends of `SystemChange class >> kind:behavior:selector:`, one per method change),
+   so its tests re-learn the corpus's hot methods hundreds of times. *Share, measured*: the
+   records kept (`prd1`) 3.4 % of the suite's time under the flag on 15 workers and 3.9 % under
+   the reference executor; shared by the workers too (`prd2`) 4.1 % — the flag's cost on the
+   suite from 7.9 % to about 3.5 %.
+   One cost the prototype found: with records that survive the epoch, three or four of
+   `Conformance-LevelZero`'s tests fail, each asserting that its fixture attempted (a test of
+   Level 0 is never vacuous) while a lesson an earlier test or seed taught still suppresses the
+   fixture:
+   - `Level0WorkloadTest`'s `testTheGuardedKernelsRewindTheLongPrefix` and
+     `testTheThrashWorkloadIsSuppressedAndAnswersTheOraclesResult`;
+   - `LevelZeroHashTest`'s `testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance`;
+   - once, `Level0OperandTest`'s `testAnOuterTemporaryStoreIsResolvedFirst`.
+
+   Over the soak's 10 seeds, 40 of `Conformance-LevelZero`'s tests fail or error, every one of the
+   package: their schedule scripts wait for `#level0Issued`, which a lesson of an earlier seed now
+   suppresses, and seven end deadlocked at the script's checkpoint. No other test changes its
+   outcome, and the answers do not change; the row needs a way for a test, or the runner between
+   seeds, to start the predictor afresh (a diagnostics primitive beside `withoutLevelZeroDo:`).
+4. *A cost-aware back-off.* After a drop whose attempt ran long (50 000 steps, or 1 ms), suppress
+   until the epoch moves at once: the first lesson costs the whole prefix, the next two cost it
+   again. *Share, estimated from the attribution*: on main's corpus 42 % of the thrown-away steps
+   on 15 workers, the long drops dominating; on this tree, whose rewrites removed most of them,
+   11 % on 15 workers and 18 % under the reference executor (2.6 M and 1.7 M steps), about 0.2 %
+   of the suite's time.
+5. *The summary's `NO_RECEIVER_READ` cleared by a push of `self`* (B.3; the intraprocedural
+   analysis, `summary.rs`): a method that sends to `self` admits only a receiver of tag 1, a class
+   or an immediate, so a parser's or a collection's read of its own receiver is refused at
+   candidacy rather than dropped at its first read, and a method observed at once on an ordinary
+   receiver stops being tried. *Share, measured (`prc1`)*: 3.0 % of the suite's time under the
+   flag on 15 workers, 3.1 % under the reference executor; the G.1 kernels cannot lose by it,
+   their bodies pushing no `self`. Its price is a gain refused to a method that sends to `self`
+   and reads nothing of it; none showed in the corpus.
+
+**A row for WS-B (B8)**: the boot planner refuses a third direct subclass of `Object`
+(`BootErrorKind::Branch`, `mt-boot`'s `plan.rs`, `Planner::resolve`), but not a second class
+without a superclass: a class declared `#superclass : nil` plans at depth 0, a root beside
+`Object`, and `Smalltalk allClasses` (`Object withAllSubclasses sorted: …`) would not list it,
+nor would any walk from `Object`. Nothing in the corpus declares one (`Object` is its one class
+without a superclass) and `Behavior primDefine:` never defines one at run time (its superclass is
+a class, never `Object` itself). Foundation §1's two roots suggest refusing it as the third
+subclass is refused; this slice's rewrites do not depend on it.
+
+**Rows for the documents** (WS-H2's; the integrator applies them):
+- `docs/development.md`, the `level0-stats` row, after "the accepted attempts' own runs": "and
+  since slice WS-C9.1 the interpreter steps of the attempts' runs by how each ended
+  (`steps_done`, `steps_preempted`, `steps_dropped`) and the continuation's steps a rewind threw
+  away (`steps_rewound`) — a drop's cost, exact under either executor".
+- `docs/getting-started.md`, section 11, after "Code that only looks pure costs time": the corpus's
+  tests now cost about 8 % under the flag (11 % before, slice WS-C9.1); and a rule the findings
+  teach — *put the
+  effect first*: a method that does long pure work and then reads mutable state, signals, or calls
+  a primitive no attempt may run throws that work away at every first lesson, and a select before
+  a sort keeps the pure prefix short (the corpus's costliest pattern was sorting every class
+  before reading a method dictionary, ADR-022's notes of slice C9.1).
+
+**Departures.**
+1. *The attribution extended* (the brief allowed it for step 1): four step columns, every
+   recording statement feature-gated; the default build's `__TEXT,__text` is byte for byte the
+   same.
+2. *A scratch build that printed every drop's frames and refused primitive* found the two costliest
+   guards; it was never committed (`guards-and-steps.diff` in the slice's scratch directory).
+3. *A rewrite of test code* (`ClassDefinitionTest`): the own-header tests were the largest single
+   cost of the flag on the suite; their assertions check exactly what they checked.
+4. *Prototype (e)*, the primitives' columns, added at the coordinator's request; it is WS-L's to
+   build, as (d) is.
+5. *F11 not changed*: about 30 ms of the parallel suite, in SUnit.
+6. *Two guard tests narrowed after Hold A* (the integrator accepted it): the measured tree checked
+   `classesOf:` for every package and the own-header comparison for all sixteen groups, about
+   0.9 s of the suite; the final tree samples `classesOf:` at the first and the last recorded
+   package and `Kernel-Compiler`, beside the whole `packageGroupsOfImage` comparison, and the
+   groups at 1, 6, 11 and 16 — one code path each, sampled at its ends, as each comment says.
+   The guards now cost about 0.4 s of the suite, the table's comparison 0.2 s of it.
+7. *The integrator's control build* (main with this slice's new methods and main's bodies of the
+   rewritten ones) was built and not measured: its rule asked for it only should `mine`'s 100 µs
+   four-way kernel read lower again with its range apart, and the repeat's ranges overlapped.
+
+**Verification** (before the holds, on 5f167c81; every heavy job through a guard that waits while
+the measuring lock exists):
+- **the suite**, 1817 tests — main's 1815 and this slice's two: 1726 passed and 91 skipped under
+  each executor without the flag, 1773 passed and 44 skipped with it;
+- **the fault-injection build**: 1770 passed and 47 skipped without the flag, all 1817 with it;
+- **`Conformance-LevelZero`** under `--level0`: 47 of 47 over reference seeds 1 to 300 and parallel
+  seeds 1 to 100;
+- **`level0_model`** and **`level0_rows`**: green;
+- **the fixpoint**: `manytalk verify corpus <image> --fixpoint --parallel`, 6964 methods and 7861
+  blocks, 0 differences; the image built twice, byte for byte the same;
+- **the default build's machine code**: main's and this tree's `__TEXT,__text`, built at paths of
+  the same length, byte for byte the same (3 667 708 bytes);
+- **`scripts/check.sh`**: green (17:29–17:48). The workspace's tests: 1 190 passed, 5 ignored.
+  Clippy with and without `barrier-stats` and `level0-stats`. `Conformance-LevelZero` 47 of 47
+  under each executor. The conformance matrix: 311 requirements. `tools/docs_check.py`: 122 links
+  in 81 files. The tools' tests: 307;
+- **the image**: 580 classes and 6964 methods (6959 and this slice's five); runtime layout 10;
+  version 0.1.0.
+
+**Hold A: the kept changes** (17:50:42–18:34:45, the integrator's window; the lock held
+throughout, 44.1 minutes; every run bracketed by CPU readings, a run read at 5 % or more repeated
+once; medians of 5; the ranges are the paired runs'). The builds were `git archive`s at paths of
+the same length: `base`, main 4e974f83, and `mine`, 5f167c81. No section was left out.
+
+| row | base | mine | mine / base |
+|---|---:|---:|---:|
+| the suite, 1 724 common tests, parallel, the flag off (ms) | 29 472 | 28 228 | **0.958×** (0.951–0.968) |
+| the same, the flag on (ms) | 32 551 | 30 442 | **0.936×** (0.928–0.938) |
+| the flag's cost on the suite, on / off | 1.106× (1.094–1.112) | **1.079×** (1.071–1.086) | |
+| `RecompilerTest`, off → on (ms) | 2 277 → 2 743 | 1 574 → 1 554 | |
+| `ClassDefinitionTest`, off → on (ms) | 2 375 → 3 070 | 2 010 → 2 423 | |
+| `BoundaryRulesTest`, off → on (ms) | 192 → 265 | 150 → 177 | |
+| `MethodCompilerTest`, off → on (ms) | 1 206 → 1 280 | 1 164 → 1 202 | |
+| `PackageManagerTest`, off → on (ms) | 416 → 609 | 404 → 608 | |
+| idle, the idle cost (on − off): `Plain` / rejected / pure / suppressed / full | 1.47 / −0.03 / −0.28 / −0.68 / 0.65 % | 0.03 / 1.05 / −0.19 / 0.22 / −0.45 % | flag-off loops within 1 % |
+| kernel, 10 µs, 4-way, class, 15 workers | 1.47× (1.40–1.50) | 1.50× (1.47–1.55) | |
+| kernel, 10 µs, 8-way | 1.93× (1.91–1.94) | 1.94× (1.92–1.97) | |
+| kernel, 100 µs, 4-way | 3.19× (3.18–3.22) | 3.10× (3.07–3.15) | |
+| kernel, 100 µs, 8-way | 5.15× (5.09–5.23) | 5.05× (5.01–5.11) | |
+| the soak's selection, 902 common tests, 10 seeds, the flag off | | | 0.998× (0.993–1.016) |
+| the same, the flag on | | | 1.001× (0.991–1.008) |
+| the soak's flag cost, on / off | 1.191× (1.189–1.203) | 1.198× (1.180–1.203) | |
+| the D38 checks, cold (at least 8×, 7×, 5×) | | **9.65×, 8.94×, 5.84×** | |
+| the same, warm (reported) | | 10.82×, 9.03×, 5.60× | |
+
+The brackets: the suite's 20 runs, 2 kept marked (a closing reading of 11.6 and 11.7 %, its
+repeat marked again; their ratios 0.936× and 0.928×, among the others); idle's 100 runs, 9
+repeated and 7 kept marked (readings 1.3–16.2 %); the kernels' 80, 7 repeated and 5 kept marked
+(up to 14.3 %); the soak's 20, 1 marked; the checks' none. The 100 µs 4-way kernel reads 3 % lower
+on `mine`, its paired ranges apart; the default build's machine code is byte for byte the same,
+the kernels send none of the rewritten methods, and the row read 3.09–3.45× over main's earlier
+holds (slice L1.5's 3.11× and 3.13× on main, P2.2's 3.14–3.45×): the image's layout, as P2.2 saw
+a build path move a loop. `tools/baseline_check.py` over the checks: the three pass; its one
+problem is its recorded section's commit (9e0b819, 186 files changed since), "re-measure the
+baseline on this tree", P2.3's. The soak's selection runs none of the rewritten methods and does
+not move; `PackageManagerTest` carries its flag cost (2.2 → 4.1 s), F4's and F9's.
+
+**Hold B: the prototypes** (18:38:02–19:31:36, the integrator's window, the lock held throughout,
+53.6 minutes; the method as Hold A's; no section left out). Builds `mine` (5f167c81), `pre1`,
+`prb1`, `prc1`, `prd1`, `prd2`, each a
+`git archive` of 5f167c81 at a path of the same length with its prototype's change (never
+merged), and `base` for the integrator's first section.
+
+*The 100 µs kernels again*, the integrator's first section, `mine` first this time (class
+receivers, 15 workers): the four-way kernel `mine` **3.12×** (3.06–3.16×) against `base` **3.19×**
+(3.15–3.26×), the paired ranges overlapping; the eight-way 5.08× (5.07–5.15×) against 5.08×
+(4.78–5.12×). By the integrator's rule — a control build should `mine` read lower again with its
+range apart — the control (main with this slice's new methods and main's bodies of the rewritten
+ones, an image grown like `mine`'s) was not needed, and its script said so. `mine`'s flag-off loop
+reads 1.7 % slower too (982 against 966 ms) on byte-identical machine code: the image's layout.
+40 runs, 3 repeated, 2 kept marked.
+
+*The suite under the flag*, parallel executor, the 1 767 tests every build passes:
+
+| build | the prototype | common tests, ms | / `mine` (range) | the flag's cost on the suite, derived |
+|---|---|---:|---:|---:|
+| `mine` | — | 31 198 | 1.000× | 1.079× (Hold A) |
+| `pre1` | (e) three columns | 31 432 | **1.008×** (1.002–1.011) | 1.088× |
+| `prb1` | (b) the pragma on 60 methods | 30 837 | **0.983×** (0.979–0.997) | 1.061× |
+| `prc1` | (c) sends to `self` as receiver reads | 30 383 | **0.970×** (0.967–0.978) | 1.047× |
+| `prd1` | (d) records that survive the epoch | 30 202 | **0.966×** (0.960–0.981) | 1.042× |
+| `prd2` | (d) and drop lessons the workers share | 30 019 | **0.959×** (0.957–0.966) | 1.035× |
+
+The last column is Hold A's 1.079× times the ratio: the prototypes change no flag-off path but
+`prb1`'s pragmas, and those cost nothing measurable without the flag (`prb1` against `mine`, the
+flag off, 3 rounds: 1.003×, 0.995–1.012×). Under the reference executor (3 rounds, the flag on,
+1 752 common tests): `pre1` 0.997× (0.993–1.008×), `prb1` 0.970× (0.969–0.981×), `prc1` 0.969×
+(0.963–0.970×), `prd1` 0.961× (0.956–0.962×), `prd2` 0.961× (0.959–0.976×) — one worker, so the
+shared lessons add nothing there; the four that remove attempts also take 0.6 s off
+`CorpusParseTest` (10 871 → about 10 270 ms), the parse nodes' constructors observed at once.
+Per test class under the parallel executor, `mine` → the prototype, ms:
+`PackageManagerTest` 603 → 606 / 584 / 533 / 439 / 426 (`pre1` to `prd2`), `ToolSessionTest` 5 384
+→ 5 450 / 5 368 / 5 247 / 5 114 / 5 087, `ClassDefinitionTest` 2 390 → 2 376 / 2 220 / 2 180 /
+2 177 / 2 177, `Kernel-Tests`' other classes 1 936 → 1 940 / 1 882 / 1 756 / 1 723 / 1 710,
+`ClassDefinitionReaderTest` 301 → 303 / 261 / 257 / 292 / 259. 38 runs, 8 repeated, 5 kept marked
+(readings 6–15 %).
+
+*The soak's selection under the flag* (10 seeds, test budget 100, the tests every build passes):
+`prd1` **0.870×** (0.869–0.895×) and `prd2` **0.868×** (0.861–0.884×) of `mine`, `prb1` 0.984×
+(0.965–0.994×), `pre1` 0.999× (0.989–1.011×). `PackageManagerTest`, whose every change moves the
+epoch, falls from 4 117 to 2 441 ms with the lessons kept: the soak's flag cost (Hold A, 1.198×)
+would fall to about 1.04×. 4 runs marked.
+
+No lock is held and no process of the slice is running at its end.
