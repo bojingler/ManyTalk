@@ -2026,6 +2026,20 @@ interface** — a root holder names pairs while a collection traces it and learn
 which keys were not reached — waits for WS-W2.3's idle actors (ADR-023 "Implementation notes of
 slice W2.2").
 
+Slice WS-P2.2 (2026-10-30 and 2026-10-31) measured every row of G.1 with the flag on against the
+flag off on the tree that speculates (c28a66e, main c4cf6df's runtime), in seven holds of the
+measuring lock with every run bracketed by CPU readings, and gives the owner G.5's go/no-go table
+for round 3: on 15 workers the 4-way kernel of 100 µs bodies runs 3.15–3.45× and the 8-way
+5.10–5.53× faster with the flag (G.5 asks 2× and 3×), the candidacy test's idle cost is −0.22 %
+and −0.65 % of C.1's `Plain` loop (2 % allowed), the thrash workload runs within 1.02× (1.5×), and
+the flag-off checks read 10.19×, 9.10× and 5.81×. With the stream defaults 10 µs bodies, loops and
+collections gain nothing, and the corpus's own tests run 10 to 12 % longer under the flag, from
+guard drops and their rewinds in compiler-like code. A predictor floor of 15 µs brings the 8-way
+kernel of 10 µs bodies to 1.6–1.9×; a back-off cap of 2, tried for the corpus's cost, was not
+confirmed beside WS-L1.3's try 2 and the floor and takes part of the floor's gain — slice WS-L1.4
+ships them as the integrator decides (`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.2:
+restricted Level 0 behind `--level0` (pass 2)"; ADR-022 "Implementation notes of slice P2.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
