@@ -2774,6 +2774,16 @@ status = "passing"
 notes = "Hand-selected row of ADR-023 F.1 as the owner's decision D47 words it (slice WS-W2.1, 2026-10-30): stage 1. Conformance-Execution.WeakReferencesTest: a weak slot keeps a referent the test's temporaries, a strong Array or a global reaches and loses one only weak slots reach, of one array or two, a cleared slot staying nil through later collections until a store; and a store into a weak slot — at:put:, basicAt:put:, the constructors, WeakIdentitySet >> add: — refuses every value with InvalidArgument before any change, decided by the value's header branch. Flipped to passing by WS-W2.1's run under both executors (2026-10-30)."
 
 [[requirement]]
+id = "R-28.4-04"
+group = "reflection"
+text = "Ephemerons have a legal reference explanation and expose no discarded allocation: an ephemeron's value part is kept while its key is reached from elsewhere and cleared with it, a value part that reaches its own key not keeping it; a store into an ephemeron's key refuses a value; after an attempt that stored its own allocations into one aborts or retries, it holds what it held before the attempt, never the discarded objects"
+source = "spec/foundation_specification.md:7736"
+stage = 1
+tests = ["Conformance-Execution.WeakReferencesTest>>testARetriedAttemptsAllocationIsNeverExposedThroughAnEphemeron", "Conformance-Execution.WeakReferencesTest>>testAStoreIntoAnEphemeronsKeyRefusesAValue", "Conformance-Execution.WeakReferencesTest>>testAnAbortedAttemptsAllocationIsNeverExposedThroughAnEphemeron", "Conformance-Execution.WeakReferencesTest>>testAnEphemeronsValuePartLivesExactlyAsLongAsItsKey"]
+status = "passing"
+notes = "Hand-selected row of ADR-023 F.1 as the owner's decision D47 words it (slice WS-W2.2, 2026-10-31): stage 1, as R-28.4-01 to R-28.4-03 are, its transactional legs using stage-5 facilities. Conformance-Execution.WeakReferencesTest: an ephemeron keeps its key and value part while its key is reached from the test's holder or a surviving ephemeron's value part and loses both together once nothing else reaches the key, a value part that refers back to its own key keeping nothing, a cleared ephemeron staying cleared; Ephemeron key:value:, instVarAt: 1 put: and WeakIdentityKeyDictionary >> at:put: refuse every value as the key, decided by the value's header branch; and an aborted and a retried attempt's own allocations stored into an ephemeron's key and value part are never exposed. Flipped to passing by WS-W2.2's run under both executors (2026-10-31)."
+
+[[requirement]]
 id = "F-34.3-095"
 group = "Delegated allocation"
 text = "unrelated child allocations retaining ordinary child ownership"

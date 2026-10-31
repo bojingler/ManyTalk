@@ -177,7 +177,12 @@ set's clearing legs (ADR-023 B.2, F.2): after RuntimeDiagnostics collectGarbage 
 returned helper made is gone and every held one kept, every probe path of the set runs after a
 real clear, the store primitives refuse a value by its branch, and the strong holds — region 0,
 a shared region, a lent region and a lease's storage, inside Transaction atomic: — keep what
-nothing else reaches; the fixture's class side keeps a region-0 WeakArray for them.
+nothing else reaches; the fixture's class side keeps a region-0 WeakArray for them. Slice WS-W2.2
+adds the ephemeron's and the dictionary's clearing legs (ADR-023 D.1, F.2): an ephemeron whose key
+only its own value part reaches is cleared, key and value part together, chains live as long as
+their first key, every probe path of the dictionary runs after real clears, a key's store refuses
+a value by its branch, and region 0, a shared region and Transaction atomic: hold strongly; the
+fixture's class side keeps a region-0 Ephemeron too.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

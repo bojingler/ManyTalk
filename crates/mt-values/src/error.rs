@@ -178,6 +178,9 @@ pub enum CompletionError {
     NotValueBranch,
     /// The value is already completed; its hash never changes afterwards (§1.7.5).
     AlreadyCompleted,
+    /// The object is an ephemeron (format kind 5), which is never a value's (ADR-023 D.1; slice
+    /// WS-W2.2): the heap's completion refuses it.
+    Ephemeron,
     /// The class has no value descriptor.
     NoDescriptor(ClassIndex),
     /// The object's shape does not match its descriptor.
@@ -229,6 +232,7 @@ impl From<mt_heap::CompletionError> for CompletionError {
         match e {
             mt_heap::CompletionError::NotValueBranch => CompletionError::NotValueBranch,
             mt_heap::CompletionError::AlreadyCompleted => CompletionError::AlreadyCompleted,
+            mt_heap::CompletionError::Ephemeron => CompletionError::Ephemeron,
         }
     }
 }
@@ -238,6 +242,7 @@ impl fmt::Display for CompletionError {
         match self {
             CompletionError::NotAHeapObject => f.write_str("not a heap object"),
             CompletionError::NotValueBranch => f.write_str("not in the value branch"),
+            CompletionError::Ephemeron => f.write_str("an ephemeron is never a value"),
             CompletionError::AlreadyCompleted => f.write_str("already completed"),
             CompletionError::NoDescriptor(c) => {
                 write!(f, "class {} has no value descriptor", c.get())

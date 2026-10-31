@@ -502,8 +502,8 @@ impl Heap {
         }
         // Relocation: the saved words are the from-space of one copy into the active space, which
         // takes no tag census (ADR-022 J row 5: the session's first collection takes one) and
-        // holds every weak object strongly but the runtime's tables (ADR-023 D.6: the save cleared
-        // what nothing reached, and no attempt or lend exists yet).
+        // holds every weak object strongly but the runtime's tables and every ephemeron strongly
+        // (ADR-023 D.6: the save cleared what nothing reached, and no attempt or lend exists yet).
         let from = Space::over(saved_base, words);
         let collected = shared.copy(
             &from,
@@ -517,6 +517,9 @@ impl Heap {
         );
         lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
+        // ADR-023 D.4: no holder names ephemeron roots among the persisted roots, but the
+        // relocation settles any it took, as every collection does.
+        collected.ephemeron_roots.settle();
         let threshold = shared
             .capacity_words()
             .max(shared.active_space().top() * 2)
@@ -550,7 +553,10 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// (`variableByteAscii`, ADR-021 E.4 b) is a completed value whose bytes are all ASCII — checked
 /// a word at a time —, so that none can make `String >> at:` answer a byte of a longer character.
 /// A completed byte value of the plain kind is valid whatever its bytes: an image of layout 8 or
-/// a value with other bytes.
+/// a value with other bytes. An ephemeron (format kind 5, ADR-023 D.1, D.6) is validated as a
+/// pointer object — every slot a reference to an object start, an immediate or `nil` — and must be
+/// in the identity branch, since it is never a value's; and no header carries the collector's
+/// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only.
 fn validate(
     words: &[u64],
     chunks: &[Chunk],
@@ -567,6 +573,12 @@ fn validate(
             let shape = shape_at(words, i).ok_or(ImageError::Corrupt("object header"))?;
             if Header0::from_raw(words[i]).forwarded() {
                 return Err(ImageError::Corrupt("forwarded object in image"));
+            }
+            // The GC mark bit is the copy's own, set only on a from-space key that deferred
+            // ephemerons wait on (ADR-023 D.1): the copy that relocates the image reads such a
+            // key's H1 as the list of its waiters, so no saved header may carry it.
+            if Header0::from_raw(words[i]).gc_mark() {
+                return Err(ImageError::Corrupt("collector mark on an object in image"));
             }
             let n = shape.total_words();
             if i + n > c.top {
@@ -630,13 +642,18 @@ fn validate(
                         Format::Pointers => words[i + shape.body_offset..i + shape.total_words()]
                             .iter()
                             .all(|&w| marked(Oop::from_raw(w))),
-                        Format::CompiledCode | Format::Weak => false,
+                        Format::CompiledCode | Format::Weak | Format::Ephemeron => false,
                     };
                 if !sound {
                     return Err(ImageError::Corrupt(
                         "reference-free mark on an object that is not a reference-free value",
                     ));
                 }
+            }
+            // ADR-023 D.1 (slice WS-W2.2): an ephemeron is an identity object the collector
+            // writes, never a value's — completion refuses it, and so does the loader.
+            if shape.format == Format::Ephemeron && h0.branch() == Branch::Value {
+                return Err(ImageError::Corrupt("an ephemeron in the value branch"));
             }
             if h0.ascii()
                 && !(h0.completed()

@@ -367,13 +367,6 @@ pub enum LowerError<E> {
         /// What it was needed for.
         needed_for: String,
     },
-    /// A Tonel shape without a heap format (`#ephemeron`).
-    UnsupportedShape {
-        /// The class.
-        class: String,
-        /// The shape.
-        shape: InstanceShape,
-    },
     /// A literal kind without a lowering (scaled decimals).
     UnsupportedLiteral {
         /// `Class>>selector`.
@@ -445,9 +438,6 @@ impl<E: fmt::Display> fmt::Display for LowerError<E> {
                     f,
                     "the corpus defines no class {name}, needed for {needed_for}"
                 )
-            }
-            LowerError::UnsupportedShape { class, shape } => {
-                write!(f, "{class}: the heap has no format for the {shape:?} shape")
             }
             LowerError::UnsupportedLiteral { method, literal } => {
                 write!(
@@ -625,11 +615,10 @@ fn kind_code(kind: ClassKind) -> i64 {
     }
 }
 
-fn format_of<E>(class: &PlannedClass) -> Result<Format, LowerError<E>> {
-    heap_format(class.shape).ok_or_else(|| LowerError::UnsupportedShape {
-        class: class.name.clone(),
-        shape: class.shape,
-    })
+/// The heap format of `class`'s instances: every Tonel shape has one since slice WS-W2.2 gave
+/// `#ephemeron` the format kind 5 (ADR-023 D.1).
+fn format_of(class: &PlannedClass) -> Format {
+    heap_format(class.shape)
 }
 
 /// Defines the class records, then the metaclass records; answers `(class, metaclass)`
@@ -646,7 +635,7 @@ fn define_records<B: ImageBuilder>(
             .as_deref()
             .map(|s| class_indices[positions[s]]);
         let index = b.define_class(ClassSpec {
-            format: format_of(class)?,
+            format: format_of(class),
             branch: branch_of(class.kind),
             instance_size: class.layout.instance.len() as u32,
             superclass,
@@ -1178,7 +1167,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             let superclass = class.superclass.as_deref().map(|s| self.handles(s));
             let name = self.sym(&class.name)?;
             let package = self.sym(&class.package)?;
-            let format = format_of(class)?;
+            let format = format_of(class);
             let subclasses: Vec<ClassHandles<B::Handle>> = self
                 .subclasses
                 .get(&class.name)
@@ -1538,12 +1527,13 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                     class: class_name.clone(),
                 });
             }
-            let format = format_of(class)?;
+            let format = format_of(class);
             let h = self.handles(class_name);
             let instance = self.b.allocate(
                 h.index,
                 format,
-                if format == Format::Pointers {
+                // An ephemeron's named slots too (ADR-023 A.6, D.1; slice WS-W2.2).
+                if matches!(format, Format::Pointers | Format::Ephemeron) {
                     class.layout.instance.len()
                 } else {
                     0
@@ -2207,14 +2197,6 @@ mod tests {
         assert_eq!(
             e.to_string(),
             "the corpus defines no class Array, needed for tables"
-        );
-        let e: LowerError<String> = LowerError::UnsupportedShape {
-            class: "E".into(),
-            shape: InstanceShape::Ephemeron,
-        };
-        assert_eq!(
-            e.to_string(),
-            "E: the heap has no format for the Ephemeron shape"
         );
         let e: LowerError<String> = LowerError::UnsupportedLiteral {
             method: "A>>b".into(),

@@ -2013,6 +2013,19 @@ them —, so `WeakArray`, now `#type : #weak`, and the `WeakIdentitySet` over it
 instance variables; `RuntimeDiagnostics weakReferences` counts the clears; §28.4's rows `R-28.4-01`
 to `R-28.4-03` pass; ephemerons follow with WS-W2.2 (ADR-023 "Implementation notes of slice W2.1").
 
+Slice WS-W2.2 (2026-10-31) gave the heap ephemerons, W2's second part, sharing layout 10: format
+kind 5, every body word an oop, the first the key; the collector decides each ephemeron by its tag
+as it decides a weak object and runs an indexed fixpoint over the others — an ephemeron whose key
+the copy has not reached waits, its key's from-space header marked and its waiters threaded through
+the key's H1, released when the copy reaches the key, each at most once, the ones still waiting
+when the scan drains cleared, key and value part together —, so `Ephemeron`, now `#type
+#ephemeron`, and the `WeakIdentityKeyDictionary` over it clear; an ephemeron's key refuses a value
+by its branch (D47); `#ephemeron` is definable at run time; `weakReferences` counts the cleared
+ephemerons; `inspect` lists kinds 4 and 5; §28.4's `R-28.4-04` passes; and the **ephemeron roots'
+interface** — a root holder names pairs while a collection traces it and learns after the fixpoint
+which keys were not reached — waits for WS-W2.3's idle actors (ADR-023 "Implementation notes of
+slice W2.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

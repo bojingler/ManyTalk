@@ -224,14 +224,9 @@ impl<'h> ImageView<'h> {
         self.heap.nil()
     }
 
-    /// Whether `oop` is a pointer or compiled-code object (something with slots).
+    /// Whether `oop` is an object with slots: a pointer, compiled-code, weak or ephemeron one.
     fn has_slots(&self, oop: Oop) -> bool {
-        oop.is_reference()
-            && self.heap.contains(oop)
-            && matches!(
-                self.heap.format(oop),
-                Format::Pointers | Format::CompiledCode | Format::Weak
-            )
+        oop.is_reference() && self.heap.contains(oop) && self.heap.format(oop).holds_oops()
     }
 
     /// Slot `index` of `object`, or `None` when `object` has no such slot.
@@ -724,6 +719,18 @@ impl<'h> ImageView<'h> {
         (values, ascii)
     }
 
+    /// The objects of the weak format (kind 4) and the ephemerons (kind 5) of the heap (ADR-023
+    /// B.2, D.1, D.6; slice WS-W2.2): a walk over every chunk.
+    pub fn weak_counts(&self) -> (usize, usize) {
+        let (mut weak, mut ephemerons) = (0, 0);
+        self.each_object(|oop| match self.heap.format(oop) {
+            Format::Weak => weak += 1,
+            Format::Ephemeron => ephemerons += 1,
+            _ => {}
+        });
+        (weak, ephemerons)
+    }
+
     /// Runs `f` over every object of the heap, chunk by chunk in address order.
     fn each_object(&self, mut f: impl FnMut(Oop)) {
         for chunk in self.heap.chunks() {
@@ -925,6 +932,10 @@ pub struct ImageReport {
     /// Those of them with the ASCII kind (`variableByteAscii`, ADR-021 E.4 b): their bytes all
     /// ASCII, recorded at completion.
     pub ascii_byte_values: usize,
+    /// Objects of the weak format, kind 4 (ADR-023 B.2; [`ImageView::weak_counts`]).
+    pub weak_objects: usize,
+    /// Ephemerons, kind 5 (ADR-023 D.1, D.6; slice WS-W2.2).
+    pub ephemerons: usize,
     /// Persisted roots (the value-domain state is the first; the actor table and the authority
     /// marks follow when the image carries actors, ADR-017 H).
     pub persisted_roots: usize,
@@ -1008,6 +1019,11 @@ impl fmt::Display for ImageReport {
             f,
             "byte values:      {} completed, {} of the ASCII kind (ADR-021 E.4 b)",
             self.byte_values, self.ascii_byte_values
+        )?;
+        writeln!(
+            f,
+            "weak objects:     {} of kind 4 (weak), {} of kind 5 (ephemerons; ADR-023 B.2, D.1)",
+            self.weak_objects, self.ephemerons
         )?;
         writeln!(
             f,
@@ -1116,6 +1132,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         .collect();
     let globals = view.global_names();
     let (byte_values, ascii_byte_values) = view.byte_value_counts();
+    let (weak_objects, ephemerons) = view.weak_counts();
     let (speculable_methods, census_methods) = view.speculable_census();
     Ok(ImageReport {
         file_bytes: bytes.len(),
@@ -1142,6 +1159,8 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         heap_words: heap.used_words(),
         byte_values,
         ascii_byte_values,
+        weak_objects,
+        ephemerons,
         persisted_roots: roots.len(),
         actors: persisted_actors(&view, &roots),
         value_state_bytes,

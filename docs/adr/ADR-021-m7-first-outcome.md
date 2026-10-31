@@ -8451,3 +8451,14 @@ defines an identity class of the weak shape — no named instance variable, its 
 the heap ephemerons, and `#immediate` and `#compiledMethod` as before; a subclass of `WeakArray` or
 `Ephemeron` is refused throughout M8 (A.6). Runtime layout version 10 comes with the policy
 (ADR-023 D.2): images of layout 9 are rebuilt, and `manytalk --version` prints `runtime layout 10`.
+
+## Amendment (ADR-023: `#ephemeron` defined at run time, 2026-10-31)
+
+ADR-023's slice WS-W2.2 lifts the run-time refusal of `#type : #ephemeron` that the notes of slice
+A11.1 recorded for WS-C8.2 and that the amendment of slice WS-W2.1 kept: since the heap's format
+kind 5 and the collector's fixpoint (ADR-023 D.1), `classDefine` defines an identity class of the
+ephemeron shape — named instance variables only, the first the key and the others the value part
+(A.6) —, `PackageManager class >> definableTypesOf: #identity` lists `#ephemeron`, `shapeOfType:`
+and `ToolSession >> typeOfShape:` render it, and `ClassDefinitionReader` reads it, refusing it for
+a value class as before. `#immediate` and `#compiledMethod` stay refused, and a subclass of
+`WeakArray` or `Ephemeron` throughout M8 (A.6). The runtime layout version stays 10 (ADR-023 D.2).

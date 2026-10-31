@@ -377,3 +377,22 @@ values, and would load an image of layout 10 without a word, the loader comparin
 only — the runtime layout version is **10** (`mt_core::layout::RUNTIME_LAYOUT_VERSION`; ADR-005's
 notes). No header bit, no slot index and no well-known class changed; H0's bits 6–7 stay reserved,
 and kind 5, the ephemeron, is WS-W2.2's.
+
+## Amendment (ADR-023 slice WS-W2.2: format kind 5, the ephemeron, 2026-10-31)
+
+Slice WS-W2.2 built the note's second half (ADR-023 D.1, D.2, D.6; the owner's decisions D47).
+FORMAT bits 8–13 take a seventh assigned kind, **5, the ephemeron** (`mt_core::Format::Ephemeron`):
+every body word an oop, the first the key and the rest the value part, which the object keeps only
+while its key is reached from somewhere other than ephemerons' value parts. It holds oops
+(`holds_oops`), and `Header0::live_format` decodes it with the bounds test the five formats had, one
+higher, so no access path pays for the kind; it is never a value's — completion refuses it and the
+loader refuses one in the value branch — and never reference-free. No header bit marks an
+ephemeron: H0's bits 6–7 stay reserved (ADR-006 hook 2). The collector decides an ephemeron by its
+own H1 tag, as it decides a weak object (ADR-001's amendment of slice WS-W2.1), and its fixpoint
+(ADR-023 D.1) uses **H0's GC mark bit (bit 0)**, which nothing used before, on a *from-space* key
+that deferred ephemerons wait on, threading their list through that key's from-space H1 for the
+length of the copy — the true H1, identity hash and tag, saved by the collector and the one `fwd`
+copies, so no hash and no tag is lost or seen changed. To-space headers are written without the
+collector's bits as before, and the image loader refuses a saved header carrying the mark, as it
+refuses a forwarded one. The kind shares runtime layout version 10 with the weak policy (ADR-023
+D.2: no binary of layout 10 had been released when it merged).

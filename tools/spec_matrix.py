@@ -149,9 +149,9 @@ SEEDED = [
      "No debugger: no debug authority, no context inspection or mutation of another process; the "
      "tools' inspect.* and server.cancelConnection reach no other process's context",
      r"^## 31\. "),
-    # ADR-023 F.1 (slice WS-W2.1, the owner's decisions D47): weak references' legal reference
-    # explanation — §28.4 is prose, so its rows are hand-selected, stage 1 as R-1-01's, their
-    # tests Conformance-Execution.WeakReferencesTest; R-28.4-04 (ephemerons) is WS-W2.2's.
+    # ADR-023 F.1 (slices WS-W2.1 and WS-W2.2, the owner's decisions D47): weak references' legal
+    # reference explanation — §28.4 is prose, so its rows are hand-selected, stage 1 as R-1-01's,
+    # their tests Conformance-Execution.WeakReferencesTest; R-28.4-04 (ephemerons) is WS-W2.2's.
     ("R-28.4-01", "reflection",
      "A weak slot never exposes a discarded allocation: after an attempt that stored its own "
      "allocation into one aborts or retries, the slot answers what it held before the attempt or "
@@ -167,6 +167,13 @@ SEEDED = [
      "Weak-slot observations have a legal reference explanation: a weak slot is cleared only when "
      "nothing outside it reaches its referent; a store into a weak slot refuses a value; a cleared "
      "slot stays nil until a store",
+     r"^### 28\.4 "),
+    ("R-28.4-04", "reflection",
+     "Ephemerons have a legal reference explanation and expose no discarded allocation: an "
+     "ephemeron's value part is kept while its key is reached from elsewhere and cleared with it, "
+     "a value part that reaches its own key not keeping it; a store into an ephemeron's key "
+     "refuses a value; after an attempt that stored its own allocations into one aborts or "
+     "retries, it holds what it held before the attempt, never the discarded objects",
      r"^### 28\.4 "),
 ]
 

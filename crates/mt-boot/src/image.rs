@@ -47,18 +47,20 @@ use mt_values::KnownClasses;
 use crate::plan::BootPlan;
 use crate::values::ValueClassDecl;
 
-/// The heap format of instances of a class with a given Tonel `#type`, or `None` when
-/// `mt-heap` has no such format (`#ephemeron`; a lowering error, not a panic).
-pub fn heap_format(shape: InstanceShape) -> Option<Format> {
+/// The heap format of instances of a class with a given Tonel `#type`. Every shape has one since
+/// slice WS-W2.2 gave `#ephemeron` the heap's format kind 5 (ADR-023 D.1, D.6; ADR-005's note of
+/// M1b — "rejected until a non-moving space exists" — superseded: the fixpoint runs inside the
+/// copy).
+pub fn heap_format(shape: InstanceShape) -> Format {
     match shape {
         InstanceShape::Normal | InstanceShape::Variable | InstanceShape::Immediate => {
-            Some(Format::Pointers)
+            Format::Pointers
         }
-        InstanceShape::Bytes => Some(Format::Bytes),
-        InstanceShape::Words => Some(Format::Words),
-        InstanceShape::Weak => Some(Format::Weak),
-        InstanceShape::CompiledMethod => Some(Format::CompiledCode),
-        InstanceShape::Ephemeron => None,
+        InstanceShape::Bytes => Format::Bytes,
+        InstanceShape::Words => Format::Words,
+        InstanceShape::Weak => Format::Weak,
+        InstanceShape::Ephemeron => Format::Ephemeron,
+        InstanceShape::CompiledMethod => Format::CompiledCode,
     }
 }
 
@@ -340,20 +342,18 @@ mod tests {
 
     #[test]
     fn instance_shapes_map_to_heap_formats() {
-        assert_eq!(heap_format(InstanceShape::Normal), Some(Format::Pointers));
-        assert_eq!(heap_format(InstanceShape::Variable), Some(Format::Pointers));
-        assert_eq!(
-            heap_format(InstanceShape::Immediate),
-            Some(Format::Pointers)
-        );
-        assert_eq!(heap_format(InstanceShape::Bytes), Some(Format::Bytes));
-        assert_eq!(heap_format(InstanceShape::Words), Some(Format::Words));
-        assert_eq!(heap_format(InstanceShape::Weak), Some(Format::Weak));
+        assert_eq!(heap_format(InstanceShape::Normal), Format::Pointers);
+        assert_eq!(heap_format(InstanceShape::Variable), Format::Pointers);
+        assert_eq!(heap_format(InstanceShape::Immediate), Format::Pointers);
+        assert_eq!(heap_format(InstanceShape::Bytes), Format::Bytes);
+        assert_eq!(heap_format(InstanceShape::Words), Format::Words);
+        assert_eq!(heap_format(InstanceShape::Weak), Format::Weak);
+        // ADR-023 D.1 (slice WS-W2.2): `#ephemeron` lowers to kind 5.
+        assert_eq!(heap_format(InstanceShape::Ephemeron), Format::Ephemeron);
         assert_eq!(
             heap_format(InstanceShape::CompiledMethod),
-            Some(Format::CompiledCode)
+            Format::CompiledCode
         );
-        assert_eq!(heap_format(InstanceShape::Ephemeron), None);
     }
 
     #[test]

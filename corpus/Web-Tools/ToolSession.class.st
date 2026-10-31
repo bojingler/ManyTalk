@@ -1349,10 +1349,10 @@ ToolSession >> typeOf: aClass extras: aDictionaryOrNil [
 
 { #category : #'operations - browsing' }
 ToolSession >> typeOfShape: aShape [
-	"The #type word of an instance shape Behavior >> instanceShape answers, in the corpus's spelling, or nil for pointers."
+	"The #type word of an instance shape Behavior >> instanceShape answers, in the corpus's spelling, or nil for pointers; #ephemeron since slice WS-W2.2 (ADR-023 D.1)."
 	aShape == #bytes ifTrue: [ ^ #variableByte ].
 	aShape == #words ifTrue: [ ^ #variableWord ].
-	(#(#weak #immediate #compiledMethod) includes: aShape) ifTrue: [ ^ aShape ].
+	(#(#weak #ephemeron #immediate #compiledMethod) includes: aShape) ifTrue: [ ^ aShape ].
 	^ nil
 ]
 

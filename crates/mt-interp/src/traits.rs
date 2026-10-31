@@ -250,6 +250,11 @@ pub enum DefinedShape {
     /// WS-W2.1): an identity class without named instance variables, its own or inherited, whose
     /// instances the collector's weak policy treats by their region.
     Weak,
+    /// Named slots whose first is a key and the others a value part held only while the key is
+    /// reached from elsewhere (`#ephemeron`; ADR-023 A.6, D.1; slice WS-W2.2): an identity
+    /// class's, whose instances the collector's fixpoint clears, key and value part together, once
+    /// nothing but ephemerons' value parts reaches the key.
+    Ephemeron,
 }
 
 /// The form of a class-side binding (§4.9.1; ADR-014 §2; ADR-021 F.1): a sealed constant, a
