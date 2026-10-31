@@ -14,6 +14,7 @@ remains justified by the reference language.
 
 ```
 manytalk (CLI)         build | inspect | verify | run | test | serve | lint    --reference | --parallel
+                       | --level0 (restricted Level 0, off by default; section 7)
 mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
@@ -26,6 +27,8 @@ mt-ledger              admission records (children, endpoints, actors; lease and
 mt-values              descriptors, equality domains, completion, semantic =/hash,
                        == as representation identity, the numeric domain's total order
 mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
+                       the tag census; the weak policy, the ephemeron fixpoint and the ephemeron
+                       roots' interface, the weak symbol table (ADR-022 J row 5, ADR-023)
 mt-core                Oop tagging, header layout, IDs, error categories
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net                 external effects: sockets, files, clock, entropy
@@ -45,11 +48,11 @@ Two 64-bit words precede every heap object and travel with it through relocation
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0; bits 6–7, reserved for transaction and Level 0 barriers, stay unused: an attempt's allocations, a transaction's or a speculative attempt's, are told by its chunk ranges (ADR-022 M.2) |
+| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0; the GC mark (bit 0) is set during a copy on a from-space key deferred ephemerons wait on, whose H1 then threads their list (ADR-023 D.1, slice WS-W2.2; an image's loader refuses a header carrying it); bits 6–7, reserved for transaction and Level 0 barriers, stay unused: an attempt's allocations, a transaction's or a speculative attempt's, are told by its chunk ranges (ADR-022 M.2) |
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, all-ASCII bytes (the kinds of bits 8–13; the last ADR-021 E.4 b's); reference-free (bit 14, ADR-016); overflow length (bit 15) |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, ephemeron (kind 5, ADR-023 D.1), all-ASCII bytes (the kinds of bits 8–13; the last ADR-021 E.4 b's); reference-free (bit 14, ADR-016); overflow length (bit 15) |
 | H0 16–39 | CLASS_INDEX | class table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects use a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker address-independent generator (§2.2); for values replaced at completion by the semantic hash so `identityHash = hash` (§1.1) |
@@ -62,14 +65,17 @@ deferred (since M8 `Oop::deferred`: a slot and a generation of the issuing proce
 never an address, never in a heap slot or an image; section 7). FORMAT bits 8–13 hold the kind,
 bit 14 marks a completed value as
 reference-free (no identity reference at any depth; set at completion, ADR-016 §2) and bit 15
-flags an overflow length word. The kinds are the five formats and, since slice WS-A11.3 (runtime
-layout version 9), a sixth, `variableByteAscii` (33, the bytes kind with bit 13 set): a completed
+flags an overflow length word. The kinds are the formats — six since slice WS-W2.2, the sixth
+`Ephemeron` (5; ADR-023 D.1) — and, since slice WS-A11.3 (runtime layout version 9),
+`variableByteAscii` (33, the bytes kind with bit 13 set): a completed
 byte value whose bytes are all ASCII, written by completion only (`SharedHeap::complete_value`,
 one pass over the bytes, ADR-015 §5.1) and read as `Bytes` by every reader of the format — the
 collector, the image, the barrier, the boundary, equality, hashing and `==` —, so that only
 `Header0::ascii` tells it apart. The runtime decodes its heap's headers from the kind's low five
-bits (`Header0::live_format`), the five formats' own code; the loader validates every kind
-exactly (`Header0::format`).
+bits (`Header0::live_format`), the formats' own code; the loader validates every kind exactly
+(`Header0::format`). Since runtime layout version 10 (slice WS-W2.1; ADR-023 D.2) the weak format
+means what the collector's weak policy decides (section 4, "Weak references"), and an ephemeron —
+never a value's, never reference-free — keeps its key first and its value part after it.
 
 A String is a byte value holding UTF-8; `at:` and `size` count characters. The primitives read
 the bytes in place: a String or Symbol of the ASCII kind (ADR-021 E.4 b, the ADR-001 amendment)
@@ -297,11 +303,46 @@ levers that short futures need:
 - *Shared state.* State every worker must see lives in the session's `World` (code epoch,
   outcomes, fault scope) and in `SharedTables` (`RwLock<AuthorityTables>`). The symbol table is
   read and changed under the heap's symbol lock (`SharedHeap::symbols_lock`), which the
-  interpreter's interning and the live compiler's share. Facility handles are published with
-  release/acquire ordering: settlement writes `STATE` last, and observers read it first.
+  interpreter's interning and the live compiler's share, a full table growing by a copy made and
+  installed in one critical section; since slice WS-W2.3 it is weak: every copy, a collection's
+  and an image load's, drops a Symbol nothing else reaches and compacts the table in its order
+  (ADR-023 D.3). Facility handles are published with release/acquire ordering: settlement writes
+  `STATE` last, and observers read it first.
 - *Code modification.* The code-modification world stop (ADR-015 H7) covers method
   installation and removal, `Smalltalk at:put:`, the publication of a value class declared at
   run time (its superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
+
+**Weak references (ADR-023; slices WS-W1.1, WS-W2.1, WS-W2.2 and WS-W2.3, runtime layout version
+10).** The corpus's weak structures — `WeakArray` (`#type : #weak`, the weak format, kind 4) with
+the `WeakIdentitySet` over it, and `Ephemeron` (`#type : #ephemeron`, kind 5) with the
+`WeakIdentityKeyDictionary` over it — are cleared by the copy itself. The copier records every weak
+object and ephemeron it moves and leaves their slots; once the roots are traced and the scan has
+drained, it asks the collection's **weak policy** for the treatment of each one's own H1 tag
+(ADR-023 B.2; `mt_heap::weak`, the tables' `AuthorityTables::weak_treatment` behind the hooks'
+`weak_policy`): the runtime's own tables (tag 0) allocation-weak; region 0 and every shared region
+strong; a process's or an actor's region strong while a grant or a structured operation's default
+allocation lease lends it, or while its domain is inside a transaction attempt — the processes the
+collection traces report it themselves —, and otherwise application-weak, an identity referent
+nothing else reaches cleared to `nil`, a value never (a store refuses one, decided by the
+referent's header branch: the owner's decision D47). A strong one's slots are forwarded as a
+pointer object's, so its referents live exactly as they would; the policy is computed afresh at
+every collection, and no access path, barrier or cache changes. An ephemeron whose key the copy has
+not reached waits — the first deferral on a key sets the GC mark of its from-space header and
+threads the waiters through its H1 —, and is released when the copy reaches the key, each at most
+once; those still waiting when the scan drains are cleared, key and value part together, so a value
+that reaches its own key keeps nothing alive (D.1). The weak pass then clears the weak slots whose
+referents did not survive. The runtime's own structures are weak too (slice WS-W2.3): the symbol
+table (above; D.3), and the actor table, whose idle, unheld records the ledger names to the copy as
+**ephemeron roots** — each record's reference the key, its behaviour, name, reporter and environment
+the value part (`mt_heap::EphemeronRoots`, settled after the fixpoint) —, so the collection that
+finds an idle actor unreached passes it to `#terminated` and reclaims its record (D.4), and a spawn
+that finds the table full collects once before it refuses. Nothing is finalized (Companion §1.4).
+An image's load holds every weak object but tag 0's, and every ephemeron, strongly (D.6). What it
+costs on the release machine: a heap without weak objects collects as before, 100 000 four-slot
+`WeakArray`s add about 0.19 ms to a 10 ms pause, a collection over 10⁵ ephemerons in a chain
+pauses 1.48 times as long as over the same pairs held strongly, linear in the pairs, and the symbol
+table's pass adds 0.03 to 0.3 ms to a collection of a small heap (ADR-023's notes of slices W2.1,
+W2.2 and W2.3).
 
 The **admission ledger** (§27.6) holds slabs of `ChildRecord` (in sixteen shards),
 `EndpointRecord`, `LeaseRecord` and `ScopeRecord` (each with its bounded aggregate inline), which
@@ -407,8 +448,10 @@ its id, which no later turn holds. `--ledger-actors` bounds the actors that exis
 `RuntimeDiagnostics actors` lists them and `actorCounts` counts the reclaimed ones. An image
 (runtime layout version 4) carries the idle accepting actors at their ids and, per slot, the
 generation its next actor takes, so a saved reference to a terminated or reclaimed actor restores
-terminated. Idle actors nobody can reach are not reclaimed (that needs weak references); `manytalk
-test` closes the idle actors a finished test leaves behind.
+terminated. An idle actor nobody can reach is reclaimed by the collection that finds it so — its
+record traced as an ephemeron root, its reference the key (ADR-023 D.4; slice WS-W2.3, "Weak
+references" above) —, which ended the test runner's close of idle actors (the owner's decision
+D47).
 
 **M4 interfaces (ADR-018, accepted 2026-10-19).** The design round of milestone M4 fixes structured
 execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
@@ -1556,7 +1599,8 @@ must stay a permitted reference trace (§21.4). Milestone M8 builds its restrict
 owner on 2026-10-29, D40): under `--level0`, a session switch off by default, a send whose method
 is pure or reads only immutable data may run ahead on a helper worker while its caller goes on
 with a deferred reference to the result. **The flag off is the product**: every execution without
-it is a reference execution, as in 0.1, and the flag stays only with a measured §34.4 win (G.5).
+it is a reference execution, as in 0.1, and the flag adds restricted Level 0 beside it, off by
+default, on a measured §34.4 win (G.5; slice WS-P2.2's go/no-go table, below).
 Broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback beyond
 suppression — is M9's; ADR-022 spends ADR-006's hooks. Level 0 has words of its own and never the
 closed children's *candidate*, *window* or *promotion* (section 4, "Ahead of their turn"; A.5;
@@ -1588,10 +1632,12 @@ may never speculate costs one bit test — may speculate, its operands are resol
 (immediates, values, read-only objects, classes, an object of the process's own home under a
 method that never reads its receiver's slots, blocks capturing only immutable bindings), the
 process is outside a transaction and unmasked, the predictor agrees and a slot of the process's
-attempt table is free; otherwise the send runs inline, as without the flag. `manytalk inspect`
-counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their
-bytecode, ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5607
-of 6573 on the kernel image.
+attempt table is free; otherwise the send runs inline, as without the flag — since slice WS-L1.4 a
+send that finds its table full at once, before the operands' checks, the authority's verdict and
+the scheduler's slot lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk
+inspect` counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their
+bytecode, ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5952
+of 6959 on 0.2's kernel image.
 
 **The speculative attempt** (C.2–C.4; slice WS-L1.1; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's
@@ -1643,18 +1689,25 @@ them before anything incorporated their values (§23.7.4).
 
 **Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1). A helper entry is ordinary
 runnable work on the idle workers the closed children's drivers draw on too (whose supply WS-A12.1
-changes, *in progress*). The **predictor** suppresses a method after its first drop or four
-observations without overlap (§26.3; slice WS-L1.1), an attempt's overlap credited since slice
-WS-L1.2 for what it ran while its owner was busy — a wait shared with a later attempt is no zero
-overlap — and a suppressed method's send one test of its method cache byte (its defaults P2.2's,
-*in progress*): fallback is inline execution, never displaced. No attempt exists inside a
-transaction — `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy
-code gains nothing in M8, nor do loops and collections whose
-block frame returns the deferred reference at once (D.5): the gain expected is on several
-independent pure sends of 100 µs or more inside one method (G.3). The table's snapshots, results
-and shells are its process's roots, a running shell its helper's; no deferred reference reaches a
-heap slot or an image, and image format 1, bytecode 2 and runtime layout 9 stay (M.2); an attempt
-across a code modification is dropped, the epoch validated again at acceptance.
+measured three levers on and kept none, *in progress*). The **predictor** suppresses a method after
+its first drop or four observations without overlap (§26.3; slice WS-L1.1), an attempt's overlap
+credited since slice WS-L1.2 for what it ran while its owner was busy — a wait shared with a later
+attempt is no zero overlap — and a suppressed method's send one test of its method cache byte (its
+defaults set on P2.2's numbers: the floor of 15 µs from the issue to the completion since slice
+WS-L1.4, where it was 30, the back-off cap kept at 10, *in progress*): fallback is inline
+execution, never displaced. No attempt exists inside a transaction — `Transaction atomic:` resolves
+the live ones first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and
+collections whose block frame returns the deferred reference at once (D.5); an accepted slot stays
+`Resolved` until its issuing frame returns, so a long-lived frame that sends from its own loop
+fills its eight slots and then runs every candidate send inline. The gain is on several
+independent pure sends of 100 µs or more inside one method (G.3): on 15 workers the 4-way kernel
+3.15–3.45× and the 8-way 5.10–5.53×, while 10 µs bodies gain nothing but in the 8-way kernel,
+about 1.9× with the 15 µs floor, and the corpus's own tests run 10–12 % longer under the flag, from
+guard drops and their rewinds in compiler-like code (ADR-022's notes of slices P2.2 and L1.4). The
+table's snapshots, results and shells are its process's roots, a running shell its helper's; no
+deferred reference reaches a heap slot or an image, and image format 1 and bytecode 2 stay (M.2;
+runtime layout 10 since the weak policy, ADR-023 D.2); an attempt across a code modification is
+dropped, the epoch validated again at acceptance.
 
 **The oracle and the measurement** (F, G, K; slices WS-D8.1, WS-D8.2, WS-L1.2, WS-P2.1 and WS-P2.2,
 *in progress*). Correctness is the differential oracle: workloads of pure sends compared as
@@ -1662,11 +1715,14 @@ program-level digests with and without Level 0 in one process (`Level0WorkloadTe
 suite's outcomes under the flag, both executors, against `--reference` without it
 (`tools/level0_diff.py`), in a stage-7 gate beside the rows `F-34.3-191` and `F-34.3-192`. The
 §34.4 baseline stays the flag-off one and must hold (G.4); the flag's numbers (`level0_costs`) go
-into a sibling section of `crates/mt-conformance/benches/RESULTS.md`, and in round 3 the owner's
-go/no-go applies G.5's rule to them — the flag stays, off by default, at 2× on the 4-way and 3× on
+into sibling sections of `crates/mt-conformance/benches/RESULTS.md`, and the owner's go/no-go
+applies G.5's rule to them in round 3 — the flag kept, off by default, at 2× on the 4-way and 3× on
 the 8-way kernel of 100 µs bodies on 15 workers, the idle cost within 2 %, the thrash workload
-within 1.5×, the flag-off rows and the three checks holding (D40) —, or the branch `m8-level0`
-keeps the work and the flag leaves `main` (A.4).
+within 1.5×, the flag-off rows and the three checks holding (D40). Slice WS-P2.2's table, on the
+release machine, meets every criterion: 3.15–3.45× and 5.10–5.53×, an idle cost of −0.22 % and
+−0.65 %, the thrash workload within 1.02×, the flag-off checks 10.19×, 9.10× and 5.81×, the suite's
+flag-off outcomes main's and the stage-7 gate's 3 193 outcomes and 65 traces the oracle's ("ManyTalk
+0.2: restricted Level 0 behind `--level0` (pass 2 …)").
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
@@ -1755,7 +1811,13 @@ last of them: the section names its commit, and a later change to code, corpus o
 step ask for a re-measure. A third section, "ManyTalk 0.1 on a second machine: §34.4's categories on
 an Apple M3 Ultra (studio1, 36770fa)" (slice WS-P1.5), measures every category again on a 32-core M3
 Ultra over the same binary and image; its heading does not name the baseline, which stays the
-release machine's.
+release machine's. M8 measures it again: "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base
+(9e0b819)" re-measures every category with the flag off on M8.0's base (slice WS-P2.1), and the
+sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on
+9e0b819)" holds the flag's numbers, its heading not naming the baseline, which stays the flag-off
+one (ADR-022 G.1). The second sibling, "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2,
+every row of G.1 on c28a66e)" (slice WS-P2.2), measures every row of G.1 with the flag on against
+the flag off, with the go/no-go table of G.5 and the flag-off rows G.4 needs (section 7).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
@@ -1780,12 +1842,38 @@ transcript and the server's controls, while its evaluator actor's turns run the 
 the operations that read what they answered (`inspect.*`, `diag.owner`, `lifecycle.regions`), so
 a long evaluation holds up the workspace and the inspector only. Every operation runs under its
 process's authority, and its namespace says what kind of fact it handles (§28.1, §31): `eval.*`
-evaluates, `code.*` reads and changes code through logical reflection, `inspect.*` and
-`lifecycle.*` answer what the session's own task may know, `diag.*` answers implementation
+evaluates, `code.*` reads and changes code through logical reflection (since slice WS-E9.1 also
+its implementors and senders), `inspect.*` and `lifecycle.*` answer what the session's own task may
+know (since slice WS-E9.2 also the actors it holds a handle for), `diag.*` answers implementation
 observations — the scheduler's processes, the actors and their wait chains, the provisional
-attempts (§5), the leases and scopes (§3), the collector's counters — and is never a lifecycle API,
-and `server.*` controls the server itself. Editing adds no privilege: whoever holds the session
-token can evaluate code, which already grants everything (ADR-021 D.8; `SECURITY.md`).
+attempts (§5), the leases and scopes (§3), the collector's counters, and since M8 the workers'
+counts, each process's Workers column and restricted Level 0's mode, counts and attempts (§7) —
+and is never a lifecycle API, and `server.*` controls the server itself. Editing adds no
+privilege: whoever holds the session token can evaluate code, which already grants everything
+(ADR-021 D.8; `SECURITY.md`).
+
+*Implementors and senders (ADR-022 J row 7; slice WS-E9.1).* `code.implementors` and `code.senders`
+answer from a selector index that `PackageManager` keeps: two `IdentityDictionary`s from a selector
+to the names of the bound classes whose own method dictionary, instance or class side, holds it,
+built at a session's first query — never at boot, since the code-modification epoch that tells
+whether it is exact starts again in every session — and maintained in place by every change the
+one writer applies, each of which advances the epoch by a number the manager knows; any other
+modification leaves the index at its old epoch, and the next query walks the classes again, so
+every answer is the image's at the manager's turn. Senders are found by a walk over the indexed
+methods' literal frames, a block's included; a selector the compiler inlines or sends by
+`sendSpecial` is named as such, since no literal records its sends. The browser's method menu pages
+both lists (100 rows a page).
+
+*The Workers column and restricted Level 0 in the tools (ADR-022 J row 9, N.3; the owner's decision
+D43; slice WS-E9.2).* Each worker publishes the pid it runs in a word of its own (`Scheduler.runs`,
+two relaxed stores per run in `run_quanta`, the parked object and steps only at a world stop), and
+`RuntimeDiagnostics processes` reads the snapshot inside a world stop under the parallel executor
+when another worker runs anything, so that each row counts the workers running the process, its
+speculative attempts' shells and its structured operations' members at any depth, and a process
+another worker holds is named with its steps; `RuntimeDiagnostics workers` answers the counts
+(`diag.workers`). `diag.levelZero` answers the session's Level 0 mode and counts, and
+`diag.attempts` lists the speculative attempts beside the transactions, a Level 0 record holding a
+transaction's seventeen elements and then its kind, its method's class and selector and its slot.
 
 *The browser's method editing (ADR-021 D.1, D.4; slice WS-E8.1, through the one writer since
 WS-C8.1).* `code.save` is one `MethodSave` sent to `PackageManager` (§6, "The one-writer path"):
@@ -1856,16 +1944,20 @@ reserves it (§2.5; the primitive `objectId`); `inspect.release` drops a handle;
 `diag.owner` names the owning domain (`RuntimeDiagnostics ownerOf:`). Every read is an ordinary
 read under the task's authority, through the access barrier, so an object another principal owns,
 or one a live grant suspends, answers `notReadable` and nothing of its contents (§28.2). Indexed
-elements are not listed in 0.1 (`inspect.elements` paging, one of the owner's cuts, D37 question 6).
+elements were not listed in 0.1 (`inspect.elements` paging, one of the owner's cuts, D37 question
+6); since slice WS-E9.2 `inspect.elements` pages them, 64 by default and at most 256 at a time,
+under the same authority. Since slice WS-E9.0 the inspected objects are the session's evaluator
+actor's and every read runs in its turns.
 
-*Where a debugger would be (ADR-021 D.5; slice WS-E8.4; D37, question 2).* 0.1 has no debugger and
-no debug authority. A failed evaluation answers its logical stack — one `{ className, selector,
-isBlock }` per activation of the session's own process, from the exception's signaller through
-`sender`, never a value —, which the workspace lists under its status line; under `serve` a
-callback's unhandled-error report reaches the `Transcript` service instead of standard error; and
+*Where a debugger would be (ADR-021 D.5; slice WS-E8.4; D37, question 2).* 0.1 and 0.2 have no
+debugger and no debug authority. A failed evaluation answers its logical stack — one `{ className,
+selector, isBlock }` per activation of the session's own process, from the exception's signaller
+through `sender`, never a value —, which the workspace lists under its status line; under `serve` a
+callback's unhandled-error report reaches the `Transcript` service instead of standard error;
 `server.cancelConnection` cancels another tab's connection task through the cancellation
-capability the listener holds for it, reading nothing of that process. The staged-conformance
-statement lists the debugger among what 0.1 leaves out (row `R-21.1-08`).
+capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
+`server.cancelEvaluation` cancels an evaluation through the session that started it. The
+staged-conformance statement lists the debugger among what 0.2 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless

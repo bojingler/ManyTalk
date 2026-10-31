@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestones M1 to M7:
+The baseline protections, as implemented in milestones M1 to M8:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
@@ -69,6 +69,15 @@ The baseline protections, as implemented in milestones M1 to M7:
   editor is a plain `<textarea>` (no inline script or style, no new kind of asset). The edits live
   in the running image and vanish with it, since no image is saved at run time, unless
   `--sources-dir <dir>` grants the one directory below (the owner's decision D37, question 9).
+  Since M8 the browser's Implementors and Senders (`code.implementors`, `code.senders`; slice
+  WS-E9.1) read the image's code as its other `code.*` reads do, through `PackageManager`'s
+  selector index, and change nothing.
+- **Restricted Level 0 grants nothing** (M8, ADR-022 A.1). `manytalk serve --level0` runs
+  restricted Level 0 in every connection's doit: an execution strategy, not an authority — a
+  speculative attempt reads only immutable data and its own allocations, publishes nothing and
+  performs no effect before it is accepted, and every execution's committed projection is a
+  permitted reference trace (§21.4) —, so the flag grants nothing that evaluation does not already
+  grant.
 - **One directory the image may write, on request** (M7, ADR-021 D.6, D.8). `manytalk serve
   --sources-dir <dir>` grants the image the Tonel files of one directory — the working copy of
   `corpus/` the image was built from — so that the browser's changes rewrite them:
@@ -100,19 +109,33 @@ The baseline protections, as implemented in milestones M1 to M7:
   process name, retry count, state, wait kind and read-set, redo and undo sizes of every live
   transaction — never contents, locations or versions, §31, §4.16.7; since M7 `diag.collections`:
   the collector's counts and pause times, and in `diag.grants` each lease's region kind and
-  diagnostic id, never an address) are available to anyone who holds the token, which already
-  grants evaluation; they reveal no worker identity, record index or other process's priority,
-  and a value the session does not know is answered as its class name, never printed. The region
-  and lease inspector's logical part (`lifecycle.regions`, M4) describes only the regions the
-  session's own evaluations created and answered — at most 16 per session, kept until the
-  session ends — through the owner-only protocol. Since M7 the inspector
-  (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`; ADR-021 D.3) reads only
+  diagnostic id, never an address; since M8 `diag.workers`: the executor and its workers by
+  number — the busy ones, those running a speculative attempt, the idle ones polling or asleep —,
+  and in `diag.processes` each process's Workers column, how many workers run it, its speculative
+  attempts and its structured operations' members, a count per process (the owner's decision D43;
+  slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, and under `serve
+  --level0` in `diag.attempts` the speculative attempts of restricted Level 0, each with its owner's
+  pid and name, its state, its method's class and selector and the slot of its owner's table —
+  never a value, a location or a worker, §21.6) are available to anyone who holds the token, which
+  already grants evaluation; they reveal no worker identity, record index or other process's
+  priority, and a value the session does not know is answered as its class name, never printed.
+  The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only the
+  regions the session's own evaluations created and answered — at most 16 per session, kept until
+  the session ends — through the owner-only protocol. Since M8 `lifecycle.actors` lists the actors
+  the session holds a handle for — its evaluator, the listener, the sources writer and at most 16
+  the session's evaluations answered — as their holders see them (name, role, state, the current
+  turn's pid), and `lifecycle.closeActor` closes one through its control only where the session's
+  process is the control's principal (§15.7; ADR-017 E.2): an actor an earlier evaluation spawned
+  is listed, never closable from the page. Since M7 the inspector
+  (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, and since M8
+  `inspect.elements`' pages of indexed elements; ADR-021 D.3) reads only
   what the session may read of the objects its own evaluations answered (since M8 in its
   evaluator actor's turns, whose authority is the actor's) — the class,
-  the print string, the hashes, the descriptor and the named fields, the numeric object ID only
-  on request (§2.5) — under the session's own authority, so another principal's object answers
-  `notReadable` and never its contents (§28.2); `diag.owner` names an object's owning domain,
-  with a pid or an actor's reference hash, never a worker, a tag or an address (§31).
+  the print string, the hashes, the descriptor, the named fields and the indexed elements, the
+  numeric object ID only on request (§2.5) — under the session's own authority, so another
+  principal's object answers `notReadable` and never its contents (§28.2); `diag.owner` names an
+  object's owning domain, with a pid or an actor's reference hash, never a worker, a tag or an
+  address (§31).
 - **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation
   it needs the authenticated WebSocket, and whoever holds the token can already end the process
   by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
@@ -130,10 +153,14 @@ The baseline protections, as implemented in milestones M1 to M7:
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the
 admission ledger admits and as many actors as the actor table holds at once (`--ledger-actors`,
 4096 by default). A closed actor's record is reclaimed once nothing refers to it (ADR-017
-amendment "M4 slice 0"), but an actor spawned from the workspace and never closed stays for the
-server's lifetime even when nothing can reach it any more (reclaiming those needs weak
-references), and two actors left in a request cycle stay deadlocked — a self-inflicted exhaustion,
-not a privilege escalation, as evaluation already is.
+amendment "M4 slice 0"), and since M8 an idle actor that nothing reaches any more — one spawned
+from the workspace and never closed, say — is reclaimed by the next collection, a spawn that finds
+the table full collecting once before it refuses (ADR-023 D.4, slice WS-W2.3). An actor something
+still reaches lives on — a reference kept among a session's evaluation results or inspected
+objects, a subscription —, a busy actor stays, and two actors left in a request cycle stay
+deadlocked, busy and never reclaimed — a self-inflicted exhaustion, not a privilege escalation, as
+evaluation already is. The Symbols an evaluation interns no longer accumulate: the symbol table
+drops those nothing uses (ADR-023 D.3).
 
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.
@@ -156,9 +183,12 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 
 ## Supported versions
 
+Only the current series is supported (the owner's decision D45, 2026-10-29).
+
 | Version | Supported |
 |---|---|
-| 0.1.x — `main`, from which ManyTalk 0.1 is cut (version `0.1.0` since slice M7.0, ADR-021 G.2) | yes: security fixes land on `main` and ship in the next 0.1.x archive |
+| 0.2.x — `main`, from which ManyTalk 0.2 is cut (version `0.2.0`, ADR-022 M as the owner's decision D47 amends it) | yes: security fixes land on `main` and ship in the next 0.2.x archive |
+| 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.2.x |
 | the milestone states before 0.1 (M0–M6) | no |
 
 ## Reporting a vulnerability

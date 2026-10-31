@@ -2066,6 +2066,14 @@ test` no longer closes each test's idle actors, ending D18's clean-up (ADR-017's
 2026-10-31); `RuntimeDiagnostics weakReferences` counts the Symbols dropped and the actors
 collected (ADR-023 "Implementation notes of slice W2.3").
 
+Slice WS-H2.2 (2026-10-31) wrote the documents of the release from round 2's reports, ADR-022's
+plan of slice H2.1 row by row: the staged-conformance statement of ManyTalk 0.2, the README's
+pointer with G.3's honest expectation and the archive of 0.2.0 at runtime layout 10,
+getting-started's "Restricted Level 0" and "What 0.2 leaves out", `SECURITY.md`'s 0.2.x alone
+(D45), the stage-7 gate and the measuring rules in `CONTRIBUTING.md`, weak references in the
+architecture and the glossary, and the development guide's and the web tools' rows; the CHANGELOG's
+section of 0.2.0, the version and the ADR index's acceptance lines are drafted for round 3.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

@@ -32,7 +32,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `cargo fmt --all --check`
 - `cargo build --workspace`
 - `cargo test --workspace`
-- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo clippy --workspace --all-targets -- -D warnings`, and again over `mt-authority` and
+  `manytalk` with the measuring feature `barrier-stats`, which no release ships (ADR-021 E.4 a)
 - `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
 - `manytalk lint corpus` (no capture-plan findings and no boundary captures: a block literal sent
   to a boundary operation that captures a `var` cell no plan snapshots or a process-owned `self`;
@@ -41,8 +42,12 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   class file and every `package.st` carries its comment — and `code-modification-primitive`, a
   code-modification primitive declared anywhere but the definitions of `Behavior`, `Class`,
   `ValueClass` and `SystemDictionary`)
+- `manytalk test --level0 --filter Conformance-LevelZero` under both executors over a freshly built
+  image (ADR-022 K.5): restricted Level 0's tests, which run only under the flag
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
-  staged-conformance statement's rows as the matrix has them, ADR-021 A.2)
+  staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M8 its list of
+  the stage-7 rows exactly those of stage 7, each `missing`, `planned` or `passing` behind the
+  flag, and its list of the rows of stages 8 and 9 exactly those, none `passing`; ADR-022 A.3)
 - `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the owner's links
   that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)
@@ -51,25 +56,44 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 ## The release
 
-A release is a milestone's close turned into a tag and an archive (ADR-021 G and J; the first is
-ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
+A release is a milestone's close turned into a tag and an archive (ADR-021 G and J; the first was
+ManyTalk 0.1, version `0.1.0`, decided by the owner, D37; the second ManyTalk 0.2, version `0.2.0`,
+ADR-022 M as the owner's decision D47 amends it):
 
-1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7; ADR-021 J.1) passes on the
-   release candidate with every step green: the stage-6 conformance gate over both executors, the
-   bootstrap fixpoint, the staged-conformance statement, the browser checks, the §34.4 baseline
-   measured on that candidate, the README quickstart from a fresh clone, `scripts/check.sh`, the
-   version and the archive. It runs on a machine with Chrome installed and a free
-   `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the measuring lock
-   `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
-   machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the ten steps with their commands
-   and limits (`docs/conformance.md`, "The release gate"). Between releases `scripts/check.sh` and
-   the stage-6 gate are what every merge keeps green.
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8; ADR-021 J.1, ADR-022 K.4)
+   passes on the release candidate with every step green: the stage-6 conformance gate over both
+   executors, since M8 the stage-7 gate on its results (step 1b), the bootstrap fixpoint, the
+   staged-conformance statement under both executors with and without `--level0`, the browser
+   checks, the §34.4 baseline measured on that candidate, the README quickstart from a fresh clone,
+   `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
+   (ADR-022 K.4; slice WS-D8.2), runs every row of stages 1 to 6 with the flag off, the suite and
+   `Conformance-LevelZero` with `--level0` under both executors, and `tools/level0_diff.py`, which
+   fails when a test's outcome or failure message under the flag differs from the reference
+   executor's without it; the release gate runs it with `--skip-stage6 --stage6-out`, on the
+   stage-6 gate's results of its step 1. The release gate runs on a machine with Chrome installed
+   and a free `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the
+   measuring lock `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on
+   a quiet machine; a rehearsal runs `--seeds 100`, and `--dry-run` lists the eleven steps with
+   their commands and limits (`docs/conformance.md`, "The release gate"). Between releases
+   `scripts/check.sh` and the stage gates are what every merge keeps green.
+
+   **Measuring** (ADR-021 E.2, ADR-022 G.2). A number the release states is measured on a quiet
+   machine — total CPU usage below 5 % in the second sample of `top -l 2 -n 0 -s 2` — under the
+   measuring lock, the medians of 5 runs; every run is bracketed by CPU readings, and a run read at
+   5 % or more is repeated, kept and marked when its repeat reads so too; two settings — the flag
+   on and off in one binary, or two builds — alternate run by run, two builds compiled from
+   sources at paths of the same length (a binary embeds its sources' paths, which alone moved C.1's
+   loop by 0.5 to 1.4 %, ADR-022's notes of slices L1.3 and P2.2); every table names its commit,
+   binary, command and conditions; and the regression checks bind the release machine, a rerun
+   elsewhere being data (the owner's decision D39). A timing taken outside these rules is data,
+   never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
    `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
    series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
-   `docs/adr/README.md` records the milestone's ADR as accepted, and the toolchain of the release
-   build (`rustc --version`) is recorded in the CHANGELOG section and the baseline (G.3).
+   `docs/adr/README.md` records the milestone's ADR as accepted (ADR-021 for 0.1, ADR-022 for
+   0.2), and the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG
+   section and the baseline (G.3).
    `[workspace.package] version` is the version `manytalk --version` prints with the image
    format, bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources

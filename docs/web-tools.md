@@ -1,13 +1,15 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves (mission
-statement, ADR-008). This guide covers what exists in milestone M7 — the **system browser** (editing
-methods, classes and packages since M7), the **workspace**, the **transcript**, the **processes**
-tool with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region
-and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one
-main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
-protocol of `ToolSession`, the security headers, the process model (a listener actor, one durable
-session of two processes per tab — since M8, the owner's decision D42 —, the `Transcript`
+statement, ADR-008). This guide covers what exists in milestone M8 — the **system browser** (editing
+methods, classes and packages since M7, its method menu's Implementors and Senders since M8), the
+**workspace**, the **transcript**, the **processes** tool with its actor inspector, since M5 its
+**provisional attempts** (ADR-019 N) and since M8 the session's actors, the **Workers** column (the
+owner's decision D43) and restricted Level 0's attempts under `serve --level0` (ADR-022 N.3), the
+**region and lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3)
+behind one main menu — how `manytalk serve` starts and stops them, the URL and token flow, the
+WebSocket protocol of `ToolSession`, the security headers, the process model (a listener actor, one
+durable session of two processes per tab — since M8, the owner's decision D42 —, the `Transcript`
 service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes the
 browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the
 threat model.
@@ -200,8 +202,8 @@ the kind, a class variable removed or its rule changed, any class-side instance 
 never applied to the class (§28.6.1) — the page names the deciding properties and offers **Create
 new version**, which defines a new class under the name with the new header (§28.6.2: its methods
 recompiled from their sources, a fresh descriptor and domain; the old class retired, its instances
-keeping it), or, when no new version is possible, says why: a class with subclasses gets none in
-0.1 (D37 question 12), and the sentence names the subclasses —; or *refused* (a rename — define the
+keeping it), or, when no new version is possible, says why: a class with subclasses gets none
+(D37 question 12), and the sentence names the subclasses —; or *refused* (a rename — define the
 new class and remove the old —, `Object` as the superclass, a privileged `#domain`, an unknown
 package, anything beyond the comment and the category of a class of `Kernel-*`, `System` or
 `SUnit`), with the reason. A header that does not read is marked under the pane at its line and
@@ -565,7 +567,10 @@ Milestone M7's tools are complete (ADR-008, ADR-021 D): the editing half of the 
 in slice WS-E8.1, classes and packages in slice WS-E8.2 —, the inspector in slice WS-E8.3, and the
 collection diagnostics, the lease records' regions, `server.cancelConnection`, the error-report
 viewer and `--sources-dir` in slice WS-E8.4 (above and below). Nothing of M7's tools is planned
-beyond them; what 0.1 leaves out are the cuts below.
+beyond them; what 0.1 left out are the cuts below. Milestone M8's are complete too (ADR-022 J rows
+7 and 9, L.4 and L.5 as the owner's decisions D42 and D43 amend them): durable sessions in slice
+WS-E9.0, the browser's Implementors and Senders in slice WS-E9.1, and in slice WS-E9.2 the cuts,
+the Workers column and restricted Level 0's attempts under *Provisional attempts*.
 
 The owner's cuts from 0.1 to a 0.1.x release (D37, question 6) ship with M8's release since slice
 WS-E9.2 (ADR-022 J row 9): `diag.workers` — the executor, its pools with their worker counts, how
@@ -602,7 +607,7 @@ numbers its requests; the server answers each by id and pushes events without an
 
 An `evaluationFailed` error's text is the exception's message text, or its description when it
 has no message of its own (`ToolSession >> failureText:`). Since slice WS-E8.4 (ADR-021 D.5, the
-error-report viewer; no debugger in 0.1, D37 question 2) it also carries `stack`, the **logical
+error-report viewer; no debugger, D37 question 2) it also carries `stack`, the **logical
 stack** of the evaluation at the signal (§31: a debugger distinguishes logical stacks; §28.1):
 from the exception's `signalerContext` outward through `Context >> sender`, one `{ className,
 selector, isBlock }` per activation — the class name of the activation's receiver (`Foo class`
@@ -1115,7 +1120,8 @@ constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nomina
 with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit }`
 for an exception class with one; `definition` is the Tonel class header as `code.export` renders it
 from the image — since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it
-(`#variableByte`, `#variableWord`, `#weak`, `#immediate`, `#compiledMethod`); the runtime records
+(`#variableByte`, `#variableWord`, `#weak`, `#ephemeron` since slice WS-W2.2, `#immediate`,
+`#compiledMethod`; ADR-023 B.2, D.1); the runtime records
 neither a `#variable` pointer class apart from a `#normal` one nor an `#exportDescriber`, which
 therefore appear only in an export under `--sources-dir`, taken from the class's file (below) —;
 `code.protocols { class, side, identityHash? }` (`side` is `instance` or `class`) answers `[{ name,
