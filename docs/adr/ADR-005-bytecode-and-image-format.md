@@ -613,6 +613,35 @@ of the weak shape.
 - **Primitives.** The kernel table gains `weakStats`, the §31 diagnostic `RuntimeDiagnostics
   weakReferences` (`corpus/PRIMITIVES.md`): 134 + 20 + 13 + 12 + 3 entries.
 
+## Implementation notes (format kind 5, the ephemeron, layout 10: slice WS-W2.2, 2026-10-31)
+
+Slice WS-W2.2 built ADR-023 D.1 and D.6 (ADR-001's amendment): `mt_core::Format::Ephemeron`, FORMAT
+kind 5, every body word an oop, the first the key and the rest the value part.
+
+- **M1b's note superseded.** "`#ephemeron` has no heap format and is rejected until a non-moving
+  space exists" no longer holds: the fixpoint runs inside the copy — an ephemeron whose key the
+  copy has not reached waits, indexed by its key, and is released when the copy reaches the key or
+  cleared when the scan drains without it (ADR-023 D.1) —, so no object needs to stay where it is.
+  `mt_boot::heap_format` answers a format for every Tonel shape, `#ephemeron` lowering to kind 5
+  with the class's named instance variables, the key first; the lowering's `UnsupportedShape`
+  guard went with the last shape it guarded.
+- **The version stays 10** (ADR-023 D.2): kind 5 shares it with slice WS-W2.1's weak policy, since
+  no binary of layout 10 had been released when the slice merged — between the two merges a binary
+  of layout 10 without the kind would have read an image carrying an ephemeron as corrupt while
+  `verify` answered "ok", and images are rebuilt across that window, as at every layout change of a
+  milestone. Image format 1 and bytecode 2 are unchanged.
+- **The loader** validates an ephemeron as a pointer object — every slot an immediate, `nil` or a
+  reference to an object start —, refuses one in the value branch, and refuses a header carrying
+  the GC mark bit, which the copy that relocates the image would read as a key's waiters (ADR-001's
+  amendment); the relocation holds every ephemeron strongly (ADR-023 D.6, the load's policy), the
+  save having cleared what nothing reached.
+- **`manytalk inspect`** lists the weak kinds: `weak objects:     N of kind 4 (weak), M of kind 5
+  (ephemerons; ADR-023 B.2, D.1)` — a fresh image of the corpus carries two weak objects and one
+  ephemeron: `WeakElementFixture`'s region-0 `WeakArray` and `Ephemeron`, and the empty `WeakArray`
+  of `WeakIdentitySet`'s marker.
+- **Primitives.** None added: `weakStats`' second field, `ephemeronsCleared`, now counts
+  (`mt_heap::GcStats::ephemerons_cleared`).
+
 ## Implementation notes (the weak symbol table, slice WS-W2.3, 2026-10-31)
 
 Section 4 of the format, the symbol table, keeps its form — special object 5 `{ SYMBOLS. SIZE }`,

@@ -40,10 +40,16 @@ The contract (A.4), final whatever the runtime does:
 My do: is ADR-010's weak tier (A.5): an immutable read of the receiver in that record's sense,
 repeatable for the entries whose keys something else holds.
 
-What the runtime does is no promise, and no code may rely on it: in the first step, W1, my
-ephemerons hold their keys and values strongly; from slice WS-W2.2 on they clear, except where
-M8's runtime holds strongly — in region 0 and shared regions, in lent storage, while my owner is
-inside a transaction (ADR-023 B.2, C.2, C.3).
+What the runtime does is no promise, and no code may rely on it. Since slice WS-W2.2 my
+ephemerons are of the heap's ephemeron format (ADR-023 D.1): where a private region holds them, a
+collection that finds nothing but ephemerons' value parts reaching a key clears its entry's
+Ephemeron — key and value together, a tombstone from then on —, even when the value, or another
+entry's value, refers back to the key; an entry whose key only another entry's value reaches
+lives exactly as long as that entry. M8's runtime holds them strongly in region 0 and shared
+regions, in lent storage and while my owner is inside a transaction (B.2, C.2, C.3). A key's store
+refuses a value by its header's branch as well (Ephemeron's primitive; D47), so that a class
+redefining isValue cannot pass. In the first step, W1, my ephemerons held their keys and values
+strongly.
 
 Representation (A.7). Open addressing over a strong Array, probed linearly from the key's
 identityHash \\ capacity. A slot holds an Ephemeron — live, or cleared, which is a tombstone —,

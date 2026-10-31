@@ -10,20 +10,27 @@ fresh class names for the run-time definitions. Since slice WS-W2.1 it also keep
 class variable RegionZero, a WeakArray its class-side initialize made at boot — in region 0, like
 everything the boot phase allocates — whose one slot holds a fixture of number 0 that nothing else
 reaches: what WeakArrayTest's region-0 leg reads after a forced collection (ADR-023 C.2: M8's
-runtime holds region 0's weak objects strongly)."
+runtime holds region 0's weak objects strongly). Since slice WS-W2.2 the sealed class variable
+RegionZeroEphemeron keeps an Ephemeron the same initialize made, whose key, a fixture of number 0,
+only its own value part reaches: what EphemeronTest's region-0 leg reads (C.2 for ephemerons), and
+what manytalk inspect counts among the image's objects of kind 5."
 Class {
 	#name : #WeakElementFixture,
 	#superclass : #IdentityObject,
 	#instVars : [ 'number' ],
-	#classVars : [ 'RegionZero' ],
+	#classVars : [ 'RegionZero', 'RegionZeroEphemeron' ],
 	#category : 'Kernel-Tests'
 }
 
 { #category : #'class initialization' }
 WeakElementFixture class >> initialize [
 	"Boot phase (ADR-014 §1): a region-0 WeakArray whose slot holds a region-0 fixture only it
-	reaches (ADR-023 C.2; slice WS-W2.1)."
-	RegionZero := WeakArray with: (self number: 0)
+	reaches (ADR-023 C.2; slice WS-W2.1), and a region-0 Ephemeron whose key only its own value
+	part reaches (slice WS-W2.2)."
+	| key |
+	RegionZero := WeakArray with: (self number: 0).
+	key := self number: 0.
+	RegionZeroEphemeron := Ephemeron key: key value: (Array with: key)
 ]
 
 { #category : #fixtures }
@@ -31,6 +38,13 @@ WeakElementFixture class >> regionZeroArray [
 	"The region-0 WeakArray the class-side initialize made at boot; its slot's referent is
 	reached through it alone (ADR-023 C.2)."
 	^ RegionZero
+]
+
+{ #category : #fixtures }
+WeakElementFixture class >> regionZeroEphemeron [
+	"The region-0 Ephemeron the class-side initialize made at boot: its key is reached through its
+	own value part alone, which only the key keeps (ADR-023 C.2, D.1)."
+	^ RegionZeroEphemeron
 ]
 
 { #category : #'instance creation' }

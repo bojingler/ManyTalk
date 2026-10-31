@@ -7,14 +7,17 @@
 //! them after the copy, the world still stopped. Since slice WS-W2.1 (ADR-023 B.2, C, D.6; runtime
 //! layout version 10) it applies the **weak policy** ([`crate::weak`]): each weak object's
 //! referents are cleared, kept or traced strongly as its own H1 tag decides, for that collection.
+//! Since slice WS-W2.2 (ADR-023 D.1, D.4) it runs the **indexed fixpoint** over the ephemerons
+//! ([`crate::ephemeron`]) — deferred by their key, released when the key is copied, the ones whose
+//! key nothing else reached cleared — and over the ephemeron roots the runtime's holders name.
 //!
 //! Since slice WS-W2.3 (ADR-023 D.3) the **symbol table** is weak on allocations: the array of
 //! special object 5 (`mt_core::layout::symbol_table::SYMBOLS`) is copied without its slots being
-//! traced, and once the strong edges are closed — after the weak policy's settlement, before the
-//! weak pass — a Symbol nothing else reached is dropped and the array compacted in the same round,
-//! the order kept and `SIZE` lowered, so that no reader ever meets a hole. The array keeps its
-//! pointer format: the weakness is the collector's treatment of one well-known object, found
-//! from the image root as `mt-boot` lays it out ([`SymbolTable`]).
+//! traced, and once the strong edges are closed — after the weak policy's settlement and the
+//! ephemerons' fixpoint, before the weak pass — a Symbol nothing else reached is dropped and the
+//! array compacted in the same round, the order kept and `SIZE` lowered, so that no reader ever
+//! meets a hole. The array keeps its pointer format: the weakness is the collector's treatment of
+//! one well-known object, found from the image root as `mt-boot` lays it out ([`SymbolTable`]).
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -24,9 +27,10 @@ use mt_core::{AttemptId, Branch, Format, Header0, ObjectId, Oop};
 
 use crate::SharedHeap;
 use crate::census::{CollectionHooks, TagCensus};
+use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
-use crate::space::{Chunk, Space, chunk_of, copy_chunk_words_for};
+use crate::space::{Chunk, Shape, Space, chunk_of, copy_chunk_words_for};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
 /// Something outside the heap that holds references: process stacks, ledgers, caches, and later
@@ -114,13 +118,23 @@ pub struct GcStats {
     /// tables' and the application's weak objects alike (ADR-023 B.2, D.5: `RuntimeDiagnostics
     /// weakReferences`' `cleared`).
     pub weak_refs_cleared: u64,
-    /// Weak objects the collections' weak policy held strongly (ADR-023 B.2, C.2, C.3; slice
-    /// WS-W2.1): those of tag 1, region 0, a shared region, a lent region and of an owner inside a
-    /// transaction attempt, each counted once per collection that copied it.
+    /// Weak objects and, since slice WS-W2.2, ephemerons the collections' weak policy held strongly
+    /// (ADR-023 B.2, C.2, C.3, D.1; slice WS-W2.1): those of tag 1, region 0, a shared region, a
+    /// lent region and of an owner inside a transaction attempt, each counted once per collection
+    /// that copied it.
     pub weak_held_strongly: u64,
     /// Value referents an application-weak object kept (ADR-023 B.2: "a value referent kept"; the
     /// collector's defence, which no store reaches since D47 refuses values at the store).
     pub weak_values_kept: u64,
+    /// Ephemerons cleared — key and value part set to `nil` together — because nothing but
+    /// ephemerons' value parts reached their key, or their key lay in a discarded chunk (ADR-023
+    /// D.1, D.5: `RuntimeDiagnostics weakReferences`' `ephemeronsCleared`; slice WS-W2.2). The
+    /// runtime's ephemeron roots are told apart, by their holders (D.4).
+    pub ephemerons_cleared: u64,
+    /// Ephemerons and ephemeron roots the fixpoint deferred by their key — each at most once per
+    /// collection, and released at most once (ADR-023 D.1): the fixpoint's work beyond a scan,
+    /// zero for a heap whose ephemerons' keys were all reached before they were decided.
+    pub ephemerons_deferred: u64,
     /// Strong references into discarded chunks cleared to `nil` (zero when undo logs did their
     /// job).
     pub discarded_refs_cleared: u64,
@@ -216,14 +230,24 @@ pub(crate) struct Copier<'a> {
     chunks: Vec<Chunk>,
     scan: Vec<usize>,
     frames: Vec<(Option<AttemptId>, usize)>,
-    /// Every weak object copied, by its to-space index, in copy order: its slots are not scanned
-    /// as it is copied, and the weak policy decides them once the roots are traced (ADR-023 B.2).
+    /// Every weak object and every ephemeron copied, by its to-space index, in copy order: its
+    /// slots are not scanned as it is copied, and the weak policy decides them once the roots are
+    /// traced (ADR-023 B.2, D.1).
     weak: Vec<usize>,
     /// How many of `weak` the policy has decided ([`Copier::settle_weak`]).
     settled: usize,
     /// The weak objects the weak pass processes ([`Copier::process_weak`]): the allocation-weak and
     /// application-weak ones; a strong one's slots are forwarded when it is decided.
     weak_pass: Vec<usize>,
+    /// The deferred ephemerons and ephemeron roots by their key's from-space index (ADR-023 D.1);
+    /// a key with waiters carries the GC mark bit in its from-space header.
+    deferred: EphemeronIndex,
+    /// The deferred ones whose key `fwd` has copied, for the scan ([`Copier::scan_all`]).
+    released: Vec<Waiter>,
+    /// The runtime's ephemeron roots named while the roots were traced (D.4).
+    roots: EphemeronRootTable,
+    /// Every ephemeron strong, whatever its tag: an image's relocation (D.6).
+    ephemerons_strong: bool,
     old_ids: &'a IdTable,
     new_ids: IdTable,
     nil: Oop,
@@ -231,6 +255,8 @@ pub(crate) struct Copier<'a> {
     weak_cleared: u64,
     weak_strong: u64,
     weak_values: u64,
+    ephemerons_cleared: u64,
+    ephemerons_deferred: u64,
     discarded_cleared: u64,
     /// The Symbols the symbol table's treatment dropped ([`Copier::settle_symbols`]).
     symbols_dropped: u64,
@@ -238,6 +264,17 @@ pub(crate) struct Copier<'a> {
     /// noted; an empty census, covering nothing, when none was asked for or the copy is an image's
     /// relocation.
     census: &'a mut TagCensus,
+}
+
+/// Where the fixpoint stands with an ephemeron's key ([`Copier::key_state`]; ADR-023 D.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyState {
+    /// An immediate, `nil`, a value or a key already copied: the ephemeron is scanned at once.
+    Reached,
+    /// In a discarded chunk (forwarding address 0): the ephemeron is cleared at once (§28.4).
+    Discarded,
+    /// An identity object not yet copied, at this from-space word index: the ephemeron waits.
+    Pending(usize),
 }
 
 /// Where a copy takes its weak policy from (ADR-023 B.2, D.6; slice WS-W2.1): `copy`'s policy
@@ -301,7 +338,10 @@ impl Copier<'_> {
 
     /// The to-space word for `w`, copying the object on first visit — and noting its H1 tag in the
     /// census (ADR-022 J row 5: every live object is copied exactly once, so the census sees
-    /// every tag a live object carries).
+    /// every tag a live object carries). An object whose from-space H0 carries the GC mark is a key
+    /// deferred ephemerons wait on, its from-space H1 threading their list: they are released to
+    /// the scan and the key's true H1 is copied (ADR-023 D.1; [`EphemeronIndex`]) — the one test a
+    /// heap without deferred ephemerons pays per copied object.
     fn fwd(&mut self, w: Oop) -> Oop {
         if !w.is_reference() {
             return w;
@@ -327,8 +367,14 @@ impl Copier<'_> {
             None
         };
         let dst = self.copy_target(attempt, n);
-        // H1 (every object has both header words): its tag goes into the census.
-        let h1 = self.from.load(i + 1);
+        // H1 (every object has both header words): its tag goes into the census. A key deferred
+        // ephemerons wait on holds their list there, its true H1 saved by the index.
+        let h1 = if h0.gc_mark() {
+            self.deferred
+                .release(self.from.load(i + 1), &mut self.released)
+        } else {
+            self.from.load(i + 1)
+        };
         self.to.store(dst + 1, h1);
         self.census.note((h1 >> 32) as u32);
         for k in 2..n {
@@ -342,18 +388,27 @@ impl Copier<'_> {
             self.new_ids
                 .insert(nref, ObjectId::from_raw(self.old_ids.raw(w)));
         }
-        if shape.format == Format::Weak {
+        if matches!(shape.format, Format::Weak | Format::Ephemeron) {
             self.weak.push(dst);
         }
         nref
     }
 
     /// Cheney scan over every to-space chunk until no chunk has unscanned objects (copying into
-    /// an attempt's chunk can add work to a chunk already passed). A weak object's slots are left
-    /// for the weak policy ([`settle_weak`](Self::settle_weak)).
+    /// an attempt's chunk can add work to a chunk already passed), and over the deferred
+    /// ephemerons and ephemeron roots whose key the copy has reached ([`Copier::released`]). A
+    /// weak object's slots are left for the weak policy and an ephemeron's for the fixpoint
+    /// ([`settle_weak`](Self::settle_weak)).
     fn scan_all(&mut self) {
         loop {
             let mut progress = false;
+            while let Some(waiter) = self.released.pop() {
+                match waiter {
+                    Waiter::Heap(at) => self.forward_slots(at),
+                    Waiter::Root(k) => self.reach_root(k as usize),
+                }
+                progress = true;
+            }
             let mut ci = 0;
             while ci < self.chunks.len() {
                 while self.scan[ci] < self.chunks[ci].top {
@@ -362,7 +417,7 @@ impl Copier<'_> {
                         .to
                         .shape_at(at)
                         .expect("copied objects have valid headers");
-                    if shape.format.holds_oops() && shape.format != Format::Weak {
+                    if matches!(shape.format, Format::Pointers | Format::CompiledCode) {
                         for s in at + shape.body_offset..at + shape.total_words() {
                             let f = self.fwd(Oop::from_raw(self.to.load(s)));
                             self.to.store(s, f.raw());
@@ -379,6 +434,113 @@ impl Copier<'_> {
         }
     }
 
+    /// Forwards every slot of the copied object at `at` as a pointer object's: a strong weak object
+    /// or ephemeron, an ephemeron whose key is reached, or a deferred one released.
+    fn forward_slots(&mut self, at: usize) {
+        let shape = self
+            .to
+            .shape_at(at)
+            .expect("copied objects have valid headers");
+        for s in at + shape.body_offset..at + shape.total_words() {
+            let f = self.fwd(Oop::from_raw(self.to.load(s)));
+            self.to.store(s, f.raw());
+        }
+    }
+
+    /// Where the fixpoint stands with an ephemeron's `key` (ADR-023 D.1), read from its from-space
+    /// header: reached — an immediate, `nil` (copied first), a key already copied, or a value,
+    /// which the scan copies (the collector's defence: no store places a value key since D47) —;
+    /// in a discarded chunk; or an identity object not yet copied, at the from-space word index
+    /// it answers.
+    fn key_state(&self, key: Oop) -> KeyState {
+        if !key.is_reference() {
+            return KeyState::Reached;
+        }
+        let ki = self.from.index(key);
+        let h0 = Header0::from_raw(self.from.load(ki));
+        match h0.forwarding_address() {
+            Some(0) => KeyState::Discarded,
+            Some(_) => KeyState::Reached,
+            None if h0.branch() == Branch::Value => KeyState::Reached,
+            None => KeyState::Pending(ki),
+        }
+    }
+
+    /// Defers `waiter` on the key at from-space word index `ki` (ADR-023 D.1): the index marks the
+    /// key's H0 with the GC mark bit, which `fwd` tests, and threads the waiter through its H1.
+    fn defer(&mut self, ki: usize, waiter: Waiter) {
+        self.deferred.defer(self.from, ki, waiter);
+        self.ephemerons_deferred += 1;
+    }
+
+    /// An application- or allocation-weak ephemeron, copied to `at` (ADR-023 D.1): scanned at once
+    /// when its key is reached, cleared at once when its key lies in a discarded chunk, deferred by
+    /// its key otherwise. An ephemeron without slots has no key and nothing to keep.
+    fn decide_ephemeron(&mut self, at: usize, shape: &Shape) {
+        if shape.len == 0 {
+            return;
+        }
+        let key = Oop::from_raw(self.to.load(at + shape.body_offset));
+        match self.key_state(key) {
+            KeyState::Reached => self.forward_slots(at),
+            KeyState::Discarded => self.clear_ephemeron(at, shape),
+            KeyState::Pending(ki) => self.defer(ki, Waiter::Heap(at)),
+        }
+    }
+
+    /// Clears the ephemeron at `at`: key and value part to `nil` together (ADR-023 D.1, C.7: no
+    /// message, no mourning).
+    fn clear_ephemeron(&mut self, at: usize, shape: &Shape) {
+        for s in at + shape.body_offset..at + shape.total_words() {
+            self.to.store(s, self.nil.raw());
+        }
+        self.ephemerons_cleared += 1;
+    }
+
+    /// Takes the ephemeron roots the holders named while the roots were traced (ADR-023 D.4): each
+    /// pair whose key is reached already has its key and value part forwarded, one whose key lies
+    /// in a discarded chunk stays unreached, every other is deferred by its key — the runtime's
+    /// own, decided by no tag.
+    fn take_roots(&mut self, roots: EphemeronRootTable) {
+        self.roots = roots;
+        for k in 0..self.roots.len() {
+            match self.key_state(self.roots.keys[k]) {
+                KeyState::Reached => self.reach_root(k),
+                KeyState::Discarded => {}
+                KeyState::Pending(ki) => self.defer(ki, Waiter::Root(k as u32)),
+            }
+        }
+    }
+
+    /// Ephemeron root `k`'s key is reached: its key and value part are forwarded in place in the
+    /// collection's table, for its holder to write back.
+    fn reach_root(&mut self, k: usize) {
+        self.roots.reached[k] = true;
+        self.roots.keys[k] = self.fwd(self.roots.keys[k]);
+        for v in self.roots.value_range(k) {
+            self.roots.values[v] = self.fwd(self.roots.values[v]);
+        }
+    }
+
+    /// The end of the fixpoint (ADR-023 D.1, D.4): the scan has drained and every weak object is
+    /// decided, so the ephemerons still deferred are those whose key nothing but ephemerons' value
+    /// parts reached — cleared and counted —, and the ephemeron roots still deferred stay
+    /// unreached for their holders. The weak pass comes after.
+    fn finish_ephemerons(&mut self) {
+        if self.deferred.is_empty() {
+            return;
+        }
+        for waiter in self.deferred.drain(self.from) {
+            if let Waiter::Heap(at) = waiter {
+                let shape = self
+                    .to
+                    .shape_at(at)
+                    .expect("copied objects have valid headers");
+                self.clear_ephemeron(at, &shape);
+            }
+        }
+    }
+
     /// The weak policy's decisions (ADR-023 B.2), once the roots are traced and the scan has
     /// drained: each weak object copied and not yet decided gets the treatment of its H1 tag —
     /// asked once for each run of objects of one tag, since an object's neighbours mostly share its
@@ -389,6 +551,12 @@ impl Copier<'_> {
     /// scanned, which may copy weak objects of its own, decided in turn, until none is left: the
     /// survivors are the closure of the strong edges whatever the order, so a strong weak object's
     /// referents live exactly as a pointer object's would.
+    ///
+    /// An **ephemeron** (ADR-023 D.1; slice WS-W2.2) is decided by the same treatment of its tag —
+    /// every one strong when an image is relocated (D.6): a **strong** one's slots are forwarded at
+    /// once; any other is scanned at once when its key is reached, cleared when its key lies in a
+    /// discarded chunk, and deferred by its key otherwise ([`Copier::decide_ephemeron`]), released
+    /// by `fwd` when the key is copied and scanned with what the forwarding copied.
     fn settle_weak(&mut self, policy: &mut dyn WeakPolicy) {
         let mut last: Option<(u32, WeakTreatment)> = None;
         while self.settled < self.weak.len() {
@@ -408,6 +576,15 @@ impl Copier<'_> {
                     .to
                     .shape_at(at)
                     .expect("copied objects have valid headers");
+                if shape.format == Format::Ephemeron {
+                    if self.ephemerons_strong || treatment == WeakTreatment::Strong {
+                        self.weak_strong += 1;
+                        self.forward_slots(at);
+                    } else {
+                        self.decide_ephemeron(at, &shape);
+                    }
+                    continue;
+                }
                 let slots = at + shape.body_offset..at + shape.total_words();
                 match treatment {
                     WeakTreatment::Strong => {
@@ -562,11 +739,17 @@ pub(crate) struct Collected {
     pub(crate) weak_strong: u64,
     /// The value referents application-weak objects kept (ADR-023 B.2).
     pub(crate) weak_values: u64,
+    /// The ephemerons cleared and the ephemerons and ephemeron roots deferred (ADR-023 D.1).
+    pub(crate) ephemerons_cleared: u64,
+    pub(crate) ephemerons_deferred: u64,
     pub(crate) discarded_cleared: u64,
     /// The Symbols dropped from the symbol table (ADR-023 D.3; slice WS-W2.3).
     pub(crate) symbols_dropped: u64,
     /// The root slots visited (ADR-021 E.1).
     pub(crate) roots: u64,
+    /// The runtime's ephemeron roots of the collection, relocated or unreached, for their holders
+    /// once the new space is installed ([`EphemeronRootTable::settle`]; ADR-023 D.4).
+    pub(crate) ephemeron_roots: EphemeronRootTable,
 }
 
 impl SharedHeap {
@@ -581,10 +764,15 @@ impl SharedHeap {
     /// policy comes from (ADR-023 B.2, D.6): the processes the roots hold report the owners inside
     /// transaction attempts while they are traced (`crate::weak`), and once the roots are traced
     /// and the scan has drained, a copy that met a weak object asks its policy for each weak
-    /// object's tag; one that met none asks nothing. The image's symbol table, when the image root
-    /// has one ([`SymbolTable::find`]), is weak on allocations under every source — a collection's
-    /// and the load's alike (D.3, D.6) —: its array is copied first with its slots untraced, and
-    /// compacted before the weak pass ([`Copier::settle_symbols`]).
+    /// object's tag; one that met none asks nothing. The ephemerons the copy meets are decided by
+    /// the same policy and run the indexed fixpoint (ADR-023 D.1; [`crate::ephemeron`]), every one
+    /// strong under [`WeakPolicySource::Load`] (D.6); the ephemeron roots the holders name while
+    /// they are traced join it (D.4), and the answer carries them for their holders, whom the
+    /// caller settles once the new space is installed ([`EphemeronRootTable::settle`]). The
+    /// image's symbol table, when the image root has one ([`SymbolTable::find`]), is weak on
+    /// allocations under every source — a collection's and the load's alike (D.3, D.6) —: its
+    /// array is copied first with its slots untraced, and compacted after the fixpoint and before
+    /// the weak pass ([`Copier::settle_symbols`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy(
         &self,
@@ -639,6 +827,10 @@ impl SharedHeap {
             weak: Vec::new(),
             settled: 0,
             weak_pass: Vec::new(),
+            deferred: EphemeronIndex::default(),
+            released: Vec::new(),
+            roots: EphemeronRootTable::default(),
+            ephemerons_strong: matches!(weak_policy, WeakPolicySource::Load),
             old_ids,
             new_ids,
             nil: Oop::NULL,
@@ -646,6 +838,8 @@ impl SharedHeap {
             weak_cleared: 0,
             weak_strong: 0,
             weak_values: 0,
+            ephemerons_cleared: 0,
+            ephemerons_deferred: 0,
             discarded_cleared: 0,
             symbols_dropped: 0,
             census,
@@ -655,8 +849,9 @@ impl SharedHeap {
         let symbol_array = symbols.map(|table| cp.copy_unscanned(table.array));
         // ADR-023 C.3: every process traced from here on that is inside a transaction attempt
         // reports itself, on this thread, where every root set — the leader's and the lent ones —
-        // is traced.
+        // is traced; and every holder of ephemeron roots names its pairs there (D.4).
         weak::begin_reports();
+        ephemeron::begin_naming();
         let mut nil = self.nil();
         nil = cp.fwd(nil);
         self.nil.store(nil.raw(), Ordering::Relaxed);
@@ -683,10 +878,19 @@ impl SharedHeap {
             });
         }
         let inside_attempts = weak::end_reports();
+        let named = ephemeron::end_naming();
         cp.scan_all();
+        if !named.is_empty() {
+            // ADR-023 D.4: the ephemeron roots named while the roots were traced join the
+            // fixpoint once the strong roots' closure is copied, so that a pair whose key it
+            // reaches is not deferred at all.
+            cp.take_roots(EphemeronRootTable::from_groups(named));
+            cp.scan_all();
+        }
         if !cp.weak.is_empty() {
-            // ADR-023 B.2: the policy is asked only when the copy met a weak object, and dropped
-            // before the census's hooks run (it may hold the tables' read lock).
+            // ADR-023 B.2: the policy is asked only when the copy met a weak object or an
+            // ephemeron, and dropped before the census's hooks run (it may hold the tables' read
+            // lock).
             match weak_policy {
                 WeakPolicySource::Collection(Some(hooks)) => {
                     let mut policy = hooks.weak_policy(&inside_attempts);
@@ -696,8 +900,11 @@ impl SharedHeap {
                 WeakPolicySource::Load => cp.settle_weak(&mut LoadPolicy),
             }
         }
-        // ADR-023 D.3: the strong edges are closed — nothing copies a Symbol from here on —, so
-        // the symbol table keeps exactly the Symbols something else reached.
+        // ADR-023 D.1: the ephemerons whose key nothing else reached are cleared before the weak
+        // pass, so that a weak slot keeps what a surviving ephemeron's value part keeps.
+        cp.finish_ephemerons();
+        // ADR-023 D.3: the strong edges are closed and the fixpoint done — nothing copies a Symbol
+        // from here on —, so the symbol table keeps exactly the Symbols something else reached.
         if let (Some(table), Some(at)) = (symbols, symbol_array) {
             cp.settle_symbols(table, at);
         }
@@ -709,9 +916,12 @@ impl SharedHeap {
             weak_cleared: cp.weak_cleared,
             weak_strong: cp.weak_strong,
             weak_values: cp.weak_values,
+            ephemerons_cleared: cp.ephemerons_cleared,
+            ephemerons_deferred: cp.ephemerons_deferred,
             discarded_cleared: cp.discarded_cleared,
             symbols_dropped: cp.symbols_dropped,
             roots: visited,
+            ephemeron_roots: cp.roots,
         }
     }
 
@@ -743,6 +953,13 @@ impl SharedHeap {
     /// the traced processes reported inside transaction attempts), and each weak object's
     /// referents are cleared, kept or traced strongly as its tag's treatment says; without hooks,
     /// B.2's table without the tables ([`crate::weak::DefaultWeakPolicy`]). Part of the pause too.
+    ///
+    /// **Ephemerons** (ADR-023 D.1, D.4; slice WS-W2.2): the same policy decides each ephemeron
+    /// the copy meets, and the indexed fixpoint ([`crate::ephemeron`]) clears those whose key
+    /// nothing but ephemerons' value parts reached ([`GcStats::ephemerons_cleared`]); the
+    /// ephemeron roots the holders named while they were traced join the fixpoint, and once the
+    /// new space is installed — the world still stopped, before the census's hooks — each holder
+    /// is told its pairs' fates ([`crate::EphemeronRootHolder::settle`]).
     pub(crate) fn collect_world(
         &self,
         roots: &mut [&mut dyn Roots],
@@ -793,6 +1010,9 @@ impl SharedHeap {
         *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()) = old_ids;
         self.active.store(1 - from_i, Ordering::Release);
         from.reset();
+        // ADR-023 D.4: the holders of ephemeron roots learn their pairs' fates, the world still
+        // stopped and the new space installed, before the census's hooks.
+        collected.ephemeron_roots.settle();
         let censused = census.is_taken();
         if censused && let Some(hooks) = hooks {
             hooks.census_taken(census);
@@ -830,6 +1050,8 @@ impl SharedHeap {
         stats.weak_refs_cleared += collected.weak_cleared;
         stats.weak_held_strongly += collected.weak_strong;
         stats.weak_values_kept += collected.weak_values;
+        stats.ephemerons_cleared += collected.ephemerons_cleared;
+        stats.ephemerons_deferred += collected.ephemerons_deferred;
         stats.discarded_refs_cleared += collected.discarded_cleared;
         stats.symbols_dropped += collected.symbols_dropped;
         stats.last_pause = pause;

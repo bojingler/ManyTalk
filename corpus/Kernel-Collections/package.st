@@ -19,7 +19,9 @@ decision D47), finalize nothing, and answer strong snapshots for their derived c
 class comments state the contract, final from this first step on. Since slice WS-W2.1 WeakArray is
 of #type #weak and the collector's weak policy clears it, and the WeakIdentitySet over it, where a
 private region holds them, M8's runtime holding them strongly in region 0, shared regions, lent
-storage and while their owner is inside a transaction (ADR-023 B.2); Ephemeron and
-WeakIdentityKeyDictionary hold their entries strongly until slice WS-W2.2 gives the heap
-ephemerons. WeakArray and Ephemeron take no subclass in M8."
+storage and while their owner is inside a transaction (ADR-023 B.2); since slice WS-W2.2
+Ephemeron is of #type #ephemeron, the heap's format kind 5, and the collector clears it — key and
+value part together, once nothing but ephemerons' value parts reaches its key — and with it the
+entries of WeakIdentityKeyDictionary, under the same strong holds (D.1). WeakArray and Ephemeron
+take no subclass in M8."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

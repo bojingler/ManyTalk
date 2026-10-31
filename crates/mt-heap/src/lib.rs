@@ -87,6 +87,14 @@
 //!   keeps its values; the runtime's hooks answer the policy ([`CollectionHooks::weak_policy`]),
 //!   and a loaded image holds every weak object strongly but the runtime's. A reference into a
 //!   discarded chunk is cleared, weak or strong (§28.4).
+//! - **An ephemeron keeps its value part only while its key is reached from elsewhere** (ADR-023
+//!   D.1, D.4; slice WS-W2.2, format kind 5 at runtime layout version 10; [`ephemeron`]): the
+//!   policy decides it by its tag as it decides a weak object, and a collection runs the indexed
+//!   fixpoint over the others — deferred by its key, released when the copy reaches the key,
+//!   cleared, key and value part to `nil`, when nothing but ephemerons' value parts did — and over
+//!   the ephemeron roots the runtime's holders name while they are traced, whose fates each holder
+//!   learns after the copy ([`EphemeronRootHolder`]). Completion refuses an ephemeron: it is
+//!   never a value's.
 //!
 //! # Physical accessors
 //!
@@ -101,6 +109,7 @@
 mod alloc;
 pub mod census;
 mod classes;
+pub mod ephemeron;
 mod gc;
 pub mod guard;
 mod handshake;
@@ -119,6 +128,7 @@ pub use alloc::{
 };
 pub use census::{CollectionHooks, FIRST_CENSUSED_TAG, TagCensus};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
+pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 pub use gc::{GcStats, RootSet, Roots};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
@@ -199,6 +209,10 @@ pub enum CompletionError {
     NotValueBranch,
     /// COMPLETED was already set; a value's hash never changes afterwards (§1.7.5).
     AlreadyCompleted,
+    /// The object is an ephemeron (format kind 5), which is never a value's: the collector writes
+    /// it, clearing key and value part when nothing else reaches the key (ADR-023 D.1; slice
+    /// WS-W2.2).
+    Ephemeron,
 }
 
 impl std::fmt::Display for CompletionError {
@@ -206,6 +220,7 @@ impl std::fmt::Display for CompletionError {
         f.write_str(match self {
             CompletionError::NotValueBranch => "the object is not in the value branch",
             CompletionError::AlreadyCompleted => "the value is already completed",
+            CompletionError::Ephemeron => "an ephemeron is never a value",
         })
     }
 }
@@ -764,6 +779,9 @@ impl SharedHeap {
     /// primitives, the image builder's completer, the interpreter's stub semantics), whatever its
     /// class, and at completion only (ADR-015 §5.1): never afterwards, since a value's bytes never
     /// change.
+    ///
+    /// An ephemeron is refused before any change ([`CompletionError::Ephemeron`]; ADR-023 D.1,
+    /// slice WS-W2.2): the collector writes it, so it is never a value's.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
@@ -785,6 +803,7 @@ impl SharedHeap {
                 (free, false)
             }
             Format::CompiledCode | Format::Weak => (false, false),
+            Format::Ephemeron => return Err(CompletionError::Ephemeron),
         };
         let completed = h0.with_completed(true).with_reference_free(reference_free);
         space.store(
@@ -849,16 +868,33 @@ impl SharedHeap {
         (space, i + shape.body_offset)
     }
 
-    const OOP_FORMATS: [Format; 3] = [Format::Pointers, Format::CompiledCode, Format::Weak];
+    /// The body of an object of one of the four oop formats — pointers, compiled code, weak and,
+    /// since slice WS-W2.2, ephemeron ([`Format::holds_oops`]; ADR-023 D.1) —, decided by one test
+    /// of the decoded format, as many oop formats as there are.
+    #[inline]
+    fn oop_body(&self, oop: Oop, index: usize) -> (&Space, usize) {
+        let (space, i, shape) = self.object(oop);
+        assert!(
+            shape.format.holds_oops(),
+            "{oop:?} has format {:?}, not an oop format",
+            shape.format
+        );
+        assert!(
+            index < shape.len,
+            "index {index} out of bounds for {oop:?} of length {}",
+            shape.len
+        );
+        (space, i + shape.body_offset)
+    }
 
-    /// Reads oop slot `index` of a pointer, compiled-code or weak object.
+    /// Reads oop slot `index` of a pointer, compiled-code, weak or ephemeron object.
     ///
     /// # Panics
     ///
     /// Panics on a wrong format or an index out of bounds.
     #[inline]
     pub fn slot(&self, oop: Oop, index: usize) -> Oop {
-        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        let (space, b) = self.oop_body(oop, index);
         Oop::from_raw(space.load(b + index))
     }
 
@@ -880,7 +916,7 @@ impl SharedHeap {
             "storing {value:?} into slot {index} of {oop:?}: not a reference into the active \
              space (stale across a collection?)"
         );
-        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        let (space, b) = self.oop_body(oop, index);
         space.store(b + index, value.raw());
     }
 
@@ -888,7 +924,7 @@ impl SharedHeap {
     /// storage, ADR-011 E.2).
     #[inline]
     pub fn slot_seqcst(&self, oop: Oop, index: usize) -> Oop {
-        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        let (space, b) = self.oop_body(oop, index);
         Oop::from_raw(space.words[b + index].load(Ordering::SeqCst))
     }
 
@@ -896,7 +932,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         debug_assert!(!value.is_deferred());
-        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        let (space, b) = self.oop_body(oop, index);
         space.words[b + index].store(value.raw(), Ordering::SeqCst);
     }
 
@@ -911,7 +947,7 @@ impl SharedHeap {
         new: Oop,
     ) -> Result<Oop, Oop> {
         debug_assert!(!new.is_deferred());
-        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        let (space, b) = self.oop_body(oop, index);
         space.words[b + index]
             .compare_exchange(
                 expected.raw(),
@@ -923,22 +959,22 @@ impl SharedHeap {
             .map_err(Oop::from_raw)
     }
 
-    /// The oop slots and the identity hash of a pointer, compiled-code or weak object, found in
-    /// one lookup of its header (ADR-019 D.2; slice WS-T2.2): what the versioned protocol of a
-    /// shared location needs for one access — an orec slot, a value slot and the orec slot again,
-    /// or a value slot and the identity hash its stripe is keyed by — without locating the object
-    /// once per load. The slots are the object's words, which the caller loads with the ordering
-    /// the protocol prescribes; a store of a reference goes through [`SharedHeap::set_slot_seqcst`]
-    /// and its checks, a compare-exchange of an orec — an immediate — may use the word. The view
-    /// is valid until the next safepoint (a collection moves the object). `None` for an
-    /// immediate or any other format.
+    /// The oop slots and the identity hash of a pointer, compiled-code, weak or ephemeron object,
+    /// found in one lookup of its header (ADR-019 D.2; slice WS-T2.2): what the versioned protocol
+    /// of a shared location needs for one access — an orec slot, a value slot and the orec slot
+    /// again, or a value slot and the identity hash its stripe is keyed by — without locating the
+    /// object once per load. The slots are the object's words, which the caller loads with the
+    /// ordering the protocol prescribes; a store of a reference goes through
+    /// [`SharedHeap::set_slot_seqcst`] and its checks, a compare-exchange of an orec — an
+    /// immediate — may use the word. The view is valid until the next safepoint (a collection
+    /// moves the object). `None` for an immediate or any other format.
     #[inline]
     pub fn pointer_body(&self, oop: Oop) -> Option<PointerBody<'_>> {
         if !oop.is_reference() {
             return None;
         }
         let (space, i, shape) = self.object(oop);
-        if !Self::OOP_FORMATS.contains(&shape.format) {
+        if !shape.format.holds_oops() {
             return None;
         }
         let body = i + shape.body_offset;

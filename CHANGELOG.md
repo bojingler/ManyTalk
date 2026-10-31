@@ -149,6 +149,17 @@ from 0.1.0 on.
   through a weak slot, an attempt's and a borrower's reads explained by one state, a slot cleared
   only when nothing else reaches its referent); and a programming-model idiom,
   `ExampleForgettingRegistry`: a registry of open documents that forgets the ones nothing holds.
+- With ephemerons (slice WS-W2.2, ADR-023 D.1): `RuntimeDiagnostics weakReferences`' second
+  field, `ephemeronsCleared`, counts the ephemerons the collections cleared; `#type : #ephemeron`
+  in a class definition — the Tonel reader, the boot planner, `ClassDefinitionReader` and
+  `Behavior primDefine:`, which `PackageManager` lists among an identity class's types — for an
+  identity class whose named instance variables are the key, first, and the value part; `manytalk
+  inspect` counts the image's weak objects and ephemerons (`weak objects: N of kind 4 (weak), M of
+  kind 5 (ephemerons; ADR-023 B.2, D.1)`); and the row `R-28.4-04` of §28.4 in the conformance
+  matrix, passing (`Conformance-Execution.WeakReferencesTest`: an ephemeron's value part kept
+  exactly while its key is reached from elsewhere, a value that refers back to its own key keeping
+  nothing; a value refused as its key; no aborted or retried attempt's allocation exposed through
+  one).
 - Implementors and senders in the browser (slice WS-E9.1, ADR-022 J row 7): a method's menu —
   **Method ▾** in the selectors' tool bar, or a selector's context menu — offers **Implementors**
   and **Senders** of its selector, which open a list above the source pane that browses each of its
@@ -289,6 +300,23 @@ from 0.1.0 on.
   and bytecode 2 are unchanged. Against 0.1.x's collector: a collection's pause over live heaps of
   10 MB to 1 GB stays within 1.6 % either way, the in-process root-set bench reads 0.3 to 1.9 %
   (at most 0.11 ms) slower, and the dispatch-bound loop, `at:put:` among its sends, is unchanged.
+- Ephemerons clear (ADR-023's second step, W2; slice WS-W2.2, its second part): an `Ephemeron`
+  — now of `#type : #ephemeron`, the heap's format kind 5 — keeps its value part only while its key
+  is reached from somewhere other than ephemerons' value parts, and a collection that finds nothing
+  else reaching the key clears key and value part together, so a value that refers back to its own
+  key no longer keeps it; a chain of ephemerons, each value reaching the next key, lives exactly as
+  long as its first key. The `WeakIdentityKeyDictionary` over them loses an entry whose key nothing
+  else reaches, its value with it. The same strong holds as for weak slots apply: region 0 and
+  shared regions, lent storage, an owner inside `Transaction atomic:`. The collector's fixpoint
+  defers an ephemeron whose key it has not reached yet and releases it when it reaches the key, each
+  at most once, so a chain costs what independent keys cost. Reflection cannot place a value as a
+  key: `instVarAt: 1 put:` on an ephemeron refuses every value but `nil` with `InvalidArgument`,
+  decided by the object's header (the owner's decision D47), and so does `Ephemeron key:value:`,
+  which stores through it. The runtime layout version stays **10**, but an image built before this
+  change holds `Ephemeron` of the pointers format: rebuild it with `manytalk build`. A collection
+  over 10⁴ to 10⁵ ephemerons — in a chain, each value part the next key, or in a fan — pauses at
+  most 1.53 times as long as over the same pairs held strongly, linear in the pairs; a heap without
+  ephemerons collects no slower, and the dispatch-bound loop is unchanged.
 - The runtime's own structures are weak (ADR-023's W2, its last part; slice WS-W2.3). **The symbol
   table** keeps a Symbol only while something else uses it — a method, a class, a binding, any
   object, the runtime's own known selectors —: a collection drops the others and closes the table
