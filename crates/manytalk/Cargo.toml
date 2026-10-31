@@ -29,6 +29,7 @@ l15-no-refusal = ["mt-interp/l15-no-refusal"]
 l15-no-free = ["mt-interp/l15-no-free"]
 l15-no-caps = ["mt-interp/l15-no-caps"]
 l15-no-floor = ["mt-interp/l15-no-floor"]
+l15-run-floor-15 = ["mt-interp/l15-run-floor-15"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

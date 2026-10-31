@@ -18,13 +18,15 @@ fault-injection = ["mt-ledger/fault-injection"]
 # drops by cause, rewinds, back-offs and the attempts' time (`level0_stats`); `manytalk --features
 # level0-stats` reports them at exit under `MANYTALK_LEVEL0_STATS`. `scripts/check.sh` lints it.
 level0-stats = []
-# Slice WS-L1.5's measurement switches (ADR-022's notes of slice L1.5): each turns one of the
-# slice's four levers off (`level0::LEVER_*`), so that each is measured alone; the slice removes
-# them with the levers it does not keep.
+# Slice WS-L1.5's measurement switches (ADR-022's notes of slice L1.5): each `l15-no-*` turns one
+# of the slice's four levers off (`level0::LEVER_*`), so that each is measured alone, and
+# `l15-run-floor-15` measures the fourth against the issue's 15 µs floor; the slice removes them
+# with the levers it does not keep.
 l15-no-refusal = []
 l15-no-free = []
 l15-no-caps = []
 l15-no-floor = []
+l15-run-floor-15 = []
 
 [dependencies]
 mt-core = { path = "../mt-core" }

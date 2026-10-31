@@ -203,6 +203,22 @@ pub const LEVEL0_FLOOR_NS: u64 = 15_000;
 /// WS-L1.4: an attempt that ran as long as the floor beside its owner has repaid its hand-off.
 pub const LEVEL0_CREDIT_NS: u64 = LEVEL0_FLOOR_NS;
 
+/// The floor on an attempt's own run (ADR-022 H.2; slice WS-L1.5, [`LEVER_FLOOR`], a stream
+/// default the slice sets by its numbers): under the parallel executor an attempt whose own run —
+/// its first run's start to its completion, `note_started` to `note_done` — is shorter than 5 µs
+/// counts as a zero-overlap observation, whatever its owner did; an attempt without a recorded
+/// start is measured from its issue against [`LEVEL0_FLOOR_NS`]. The run leaves the wake out, so
+/// its floor is the attempt's fixed cost — the issue, the hand-off and the acceptance, about
+/// 2.4 µs a round trip on 15 workers (WS-P2.2's `handoff` row with the zero-overlap lesson off) —
+/// twice over, not the wake's: against 15 µs every 10 µs body would be zero overlap, the run being
+/// never longer than the issue-to-completion time the issue's floor measures. Measured against
+/// [`LEVEL0_FLOOR_NS`] as well under the measurement switch `l15-run-floor-15`.
+pub const LEVEL0_RUN_FLOOR_NS: u64 = if cfg!(feature = "l15-run-floor-15") {
+    LEVEL0_FLOOR_NS
+} else {
+    5_000
+};
+
 /// Consecutive zero-overlap observations after which the predictor suppresses a method (H.2; a
 /// stream default).
 pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
@@ -239,7 +255,8 @@ pub const LEVEL0_DROP_BACKOFF_MAX: u8 = 2;
 /// - [`LEVER_CAPS`] (`l15-no-caps`): lessons of the drop kind back off to
 ///   [`LEVEL0_DROP_BACKOFF_MAX`], zero-overlap lessons to [`LEVEL0_BACKOFF_MAX`];
 /// - [`LEVER_FLOOR`] (`l15-no-floor`): the floor measures the attempt's own run, its first run's
-///   start to its completion, not its issue to its completion.
+///   start to its completion, against [`LEVEL0_RUN_FLOOR_NS`], not its issue to its completion
+///   against [`LEVEL0_FLOOR_NS`].
 pub const LEVER_REFUSAL: bool = !cfg!(feature = "l15-no-refusal");
 /// See [`LEVER_REFUSAL`].
 pub const LEVER_FREE: bool = !cfg!(feature = "l15-no-free");
@@ -2226,13 +2243,14 @@ pub(crate) fn zero_overlap(
         return issue.helped || issue.waited;
     }
     // Slice WS-L1.5 ([`LEVER_FLOOR`]): the floor measures the attempt's own run, from its first
-    // run's start, so that a wake's latency does not count against a short body.
-    let from = if LEVER_FLOOR && started != 0 {
-        started
+    // run's start, against a floor of its own, so that a wake's latency does not count against a
+    // short body.
+    let (from, floor) = if LEVER_FLOOR && started != 0 {
+        (started, LEVEL0_RUN_FLOOR_NS)
     } else {
-        issue.issued_ns
+        (issue.issued_ns, LEVEL0_FLOOR_NS)
     };
-    if from != 0 && done.saturating_sub(from) < LEVEL0_FLOOR_NS {
+    if from != 0 && done.saturating_sub(from) < floor {
         return true;
     }
     if !(issue.helped || issue.waited) || issue.shared {
@@ -2505,13 +2523,25 @@ mod tests {
             us(1_008),
             done
         ));
-        // Slice WS-L1.5 (lever 4): an attempt whose wake took 50 µs and whose own run took 10 µs
-        // is under the floor measured on its run, not on its issue; without a start read (none
-        // recorded), the floor measures from the issue.
-        assert_eq!(
-            zero_overlap(false, &issue(false, false, false, 0), us(1_050), us(1_060)),
-            LEVER_FLOOR
-        );
+        // Slice WS-L1.5 (lever 4): an attempt whose wake took 50 µs is measured on its own run
+        // against the run's floor — under it zero overlap, whatever the wake —, and from its issue
+        // against the issue's floor when no start was recorded.
+        let run = |ns: u64| {
+            zero_overlap(
+                false,
+                &issue(false, false, false, 0),
+                us(1_050),
+                us(1_050) + ns,
+            )
+        };
+        assert_eq!(run(LEVEL0_RUN_FLOOR_NS - 1), LEVER_FLOOR);
+        assert!(!run(LEVEL0_RUN_FLOOR_NS.max(LEVEL0_FLOOR_NS)));
+        assert!(zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            0,
+            us(1_000) + LEVEL0_FLOOR_NS - 1
+        ));
         assert!(!zero_overlap(
             false,
             &issue(false, false, false, 0),
