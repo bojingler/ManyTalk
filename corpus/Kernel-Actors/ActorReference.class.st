@@ -8,9 +8,21 @@ Once a terminated actor's record is reclaimed — when nothing in the runtime re
 (ADR-017, M4 slice 0) — I stay what I was: the same object, with my name, answering #terminated,
 and every message fails before acceptance with ActorUnavailable. The actor table reuses the
 record's slot for a later actor under a new generation, and the id I carry names the slot and its
-old generation, so I never reach that later actor. An actor that is idle and accepting is never
-reclaimed, even when nobody holds me any more: that needs weak references, which the baseline
-lacks; close it when it is no longer needed.
+old generation, so I never reach that later actor.
+
+An idle actor nothing reaches is reclaimed (ADR-023 D.4; slice WS-W2.3): once its init turn has
+ended, no turn runs, nothing waits in its mailbox, no message or endpoint still holds its record
+and nothing but its own state reaches me — no other object, process, message or root, and so no
+ActorControl of it either, which holds me —, a collection passes it to #terminated with nothing to
+drain, report or cancel and reclaims its record, as if it had been closed; no message could ever
+have arrived. Nothing observes that but RuntimeDiagnostics actors, actorCounts and
+weakReferences: a weak structure that held me was cleared in the same collection, and an actor
+something still reaches lives on, however long it stays idle. A busy actor stays, and so do the
+actors of a request cycle, which are busy (RuntimeDiagnostics waitChains names them); a spawn that
+finds the actor table full collects once before it signals ResourceExhausted, when idle actors
+could go. An actor that holds an external resource still closes it through its own protocol:
+reclamation sends it no message (Companion §1.4). Closing an actor that is no longer needed is
+still the way to end it at a moment of the program's choosing.
 
 Messages. send: aSymbol (and send:with:, send:with:with:, send:withArguments:) is a one-way send
 and answers me; request: aSymbol (and its with: forms and request:withArguments:) answers a Task

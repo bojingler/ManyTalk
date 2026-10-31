@@ -108,8 +108,9 @@ pub use mt_core::{
 
 use actors::ActorTable;
 pub use actors::{
-    Accepted, ActorInit, ActorRecord, ActorReservation, ActorState, Admission, Close, MessageKind,
-    PendingAdmission, Queued, Refused, TurnEnd,
+    ACTOR_VALUE_PART, Accepted, ActorEphemeron, ActorEphemerons, ActorInit, ActorRecord,
+    ActorReservation, ActorState, Admission, Close, MessageKind, PendingAdmission, Queued, Refused,
+    TurnEnd,
 };
 pub use leases::{
     GrantClass, Holder, Issuer, LeaseInfo, LeaseInit, LeaseKind, LeaseRecord, LeaseState,
@@ -2378,6 +2379,19 @@ impl Ledger {
 
     /// Visits every oop the records hold (the ledger is a GC root, ADR-003).
     pub fn trace_roots(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.trace_roots_with(visitor, &mut actors::Strong);
+    }
+
+    /// [`trace_roots`](Self::trace_roots) for a collection that takes ephemeron roots (ADR-023
+    /// D.4; slice WS-W2.3): every record as there, but an actor record that
+    /// [`ActorRecord::is_collectable`] answers for is named to `ephemerons` — its reference the
+    /// key, its behaviour, name, reporter and environment the value part — instead of being
+    /// visited; [`Ledger::settle_actor_ephemerons`] takes what the collection found of them.
+    pub fn trace_roots_with(
+        &self,
+        visitor: &mut dyn FnMut(&mut Oop),
+        ephemerons: &mut dyn ActorEphemerons,
+    ) {
         for shard in self.children.iter() {
             for record in lock(shard).slab.iter_mut() {
                 record.trace(visitor);
@@ -2390,7 +2404,7 @@ impl Ledger {
         for record in lock(&self.leases).slab.iter_mut() {
             record.trace(visitor);
         }
-        self.trace_actors(visitor);
+        self.trace_actors(visitor, ephemerons);
     }
 }
 

@@ -2844,10 +2844,11 @@ pub fn tag_budget(
 /// referent (`mt_heap::GcStats::weak_refs_cleared`, the runtime's own tables included); the
 /// ephemerons cleared (0 until slice WS-W2.2 counts them); the Symbols the collections dropped
 /// from the symbol table because nothing else reached them (`GcStats::symbols_dropped`, ADR-023
-/// D.3; slice WS-W2.3); and the idle actors a collection reclaimed, 0 until W2.3's actor table
-/// counts them. Counts only, never a referent: diagnostics (§21.6), outside the refinement
-/// guarantee and outside replay (§32.6); runs inside a transaction unrolled back, and is a guard
-/// under restricted Level 0.
+/// D.3; slice WS-W2.3); and the idle actors a collection reclaimed because nothing reached their
+/// reference (`Ledger::collected_actors`, D.4; W2.3), which `actorCounts`' reclaimed counts too.
+/// Counts only, never a referent: diagnostics (§21.6), outside the refinement guarantee and
+/// outside replay (§32.6); runs inside a transaction unrolled back, and is a guard under
+/// restricted Level 0.
 pub fn weak_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2860,7 +2861,7 @@ pub fn weak_stats(
         count(stats.weak_refs_cleared),
         small(0),
         count(stats.symbols_dropped),
-        small(0),
+        count(interp.ledger.collected_actors()),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

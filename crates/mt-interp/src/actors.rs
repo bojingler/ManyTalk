@@ -1355,7 +1355,21 @@ pub fn prim_spawn(
             "actor bookkeeping could not be allocated",
         );
     }
-    let Ok(actor_reservation) = ledger.reserve_actor() else {
+    // ADR-023 D.4 (slice WS-W2.3): a full table that holds idle unheld records is collected once
+    // and asked again — the collection reclaims those whose reference nothing reaches —; one full
+    // of busy, held or initialising actors refuses at once, as before. The collection is a GC
+    // point: every oop below is read afresh, and nothing is held across it.
+    let reserved = match ledger.reserve_actor() {
+        Err(_) if ledger.collectable_actors() > 0 => {
+            {
+                let mut roots: [&mut dyn Roots; 2] = [process, interp];
+                heap.collect(&mut roots);
+            }
+            ledger.reserve_actor()
+        }
+        reserved => reserved,
+    };
+    let Ok(actor_reservation) = reserved else {
         return interp.actor_exhausted(
             heap,
             process,

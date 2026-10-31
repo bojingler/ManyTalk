@@ -45,6 +45,18 @@
 //!   the actor that reuses the slot is never reached through it. A slot whose generations are
 //!   spent is retired, never reused. The published capacity ([`crate::Capacities::actors`], VM
 //!   flag `--ledger-actors`) bounds the records that exist at once.
+//! - **Collecting idle actors** (ADR-023 D.4; slice WS-W2.3). A record whose actor is accepting,
+//!   past its init turn, idle and unheld ([`ActorRecord::is_collectable`]) is traced as an
+//!   ephemeron root — its reference the key, its behaviour, name, reporter and environment the
+//!   value part ([`ActorEphemerons`], [`Ledger::trace_roots_with`]) —, so that a collection that
+//!   finds nothing but the actor's own state reaching the reference reclaims the record: after
+//!   the fixpoint, the world still stopped, [`Ledger::settle_actor_ephemerons`] passes it to
+//!   `Terminated` with nothing to drain, wake, report or cancel and frees its slot as above.
+//!   Every other record is traced strongly. A spawn that finds the table full collects once and
+//!   tries again when [`Ledger::collectable_actors`] counts such a record (`mt_interp`'s
+//!   `actorSpawn`). This ended `manytalk test`'s close of each test's idle actors (D47,
+//!   question 6), the clean-up ADR-017's amendment had made the runner's while weak references
+//!   were missing (D17, D18).
 //! - **Saving and restoring** (ADR-017 H, as amended): [`Ledger::actor_slot_marks`] answers, per
 //!   slot, the generation its next actor takes — every id the session issued for the slot has a
 //!   smaller one — and [`Ledger::restore_actors`] rebuilds a table with the saved actors at
@@ -256,6 +268,17 @@ impl ActorRecord {
             && self.handed.is_empty()
     }
 
+    /// Whether a collection may reclaim the record once nothing reaches its reference (ADR-023
+    /// D.4; slice WS-W2.3): the actor is accepting, past its init turn, idle
+    /// ([`is_idle`](Self::is_idle)) and held by nothing (`holds == 0`: no message is still being
+    /// done with, no endpoint names it). Such a record is traced as an **ephemeron root** — its
+    /// `reference` the key, its `behaviour`, `name`, `reporter` and `environment` the value part
+    /// ([`ActorEphemerons`]) —, every other record as before. A busy actor, one in its init turn
+    /// and one a message or an endpoint still holds stay strong: a request cycle's actors are busy.
+    pub fn is_collectable(&self) -> bool {
+        self.state == ActorState::Accepting && self.initialized && self.is_idle() && self.holds == 0
+    }
+
     /// Whether `sender` may be admitted now: the mailbox is unbounded, or the queue plus the
     /// slots held for other woken senders leave room, a slot held for `sender` itself counting
     /// as room.
@@ -302,6 +325,47 @@ impl ActorRecord {
             visitor(&mut active.message);
         }
     }
+
+    /// The value part of the record's ephemeron root (ADR-023 D.4), in the order of
+    /// [`ActorEphemerons::name`]: the behaviour, the name, the reporter, the environment.
+    fn value_part(&self) -> [Oop; ACTOR_VALUE_PART] {
+        [self.behaviour, self.name, self.reporter, self.environment]
+    }
+}
+
+/// The oops of an actor's ephemeron root's value part (ADR-023 D.4): `behaviour`, `name`,
+/// `reporter`, `environment`, in this order.
+pub const ACTOR_VALUE_PART: usize = 4;
+
+/// The collection's side of the actors' ephemeron roots (ADR-023 D.4; slice WS-W2.3), which the
+/// runtime implements over the heap's ephemeron roots (`mt_interp`, over `mt_heap`'s interface):
+/// while a collection traces the ledger ([`Ledger::trace_roots_with`]), every record that
+/// [`ActorRecord::is_collectable`] is named here instead of being traced — its `ActorReference`
+/// the key, which the collection does not trace, its value part traced only once the key is
+/// reached from elsewhere. After the collection's fixpoint, the world still stopped, the runtime
+/// hands the outcome to [`Ledger::settle_actor_ephemerons`].
+pub trait ActorEphemerons {
+    /// Names the record of `aid` as an ephemeron root: `key` its reference, `value_part` its
+    /// behaviour, name, reporter and environment ([`ACTOR_VALUE_PART`]). Answers `false` when the
+    /// trace takes no ephemeron roots — an image save's enumeration of persisted roots, a trace
+    /// outside a collection —: the record is then traced strongly, as before.
+    fn name(&mut self, aid: ActorId, key: Oop, value_part: [Oop; ACTOR_VALUE_PART]) -> bool;
+}
+
+/// What a collection found of a record named as an ephemeron root (ADR-023 D.4):
+/// [`Ledger::settle_actor_ephemerons`]'s input, per record in naming order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorEphemeron {
+    /// The reference was reached from elsewhere: the record's key and value part, relocated.
+    Reached {
+        /// The relocated `ActorReference`.
+        key: Oop,
+        /// The relocated behaviour, name, reporter and environment.
+        value_part: [Oop; ACTOR_VALUE_PART],
+    },
+    /// Nothing but the actor's own state reached the reference: no message can ever arrive, and
+    /// the record's oops, which the collection did not copy, are stale.
+    Unreached,
 }
 
 /// How [`Ledger::accept_message`] accepted a message.
@@ -459,6 +523,9 @@ pub(crate) struct ActorTable {
     capacity: u32,
     /// Records reclaimed in this session (`RuntimeDiagnostics actorCounts`).
     reclaimed: AtomicU64,
+    /// Of those, the idle actors a collection reclaimed because nothing reached their reference
+    /// (ADR-023 D.4, D.5: `RuntimeDiagnostics weakReferences`' `actorsCollected`).
+    collected: AtomicU64,
     /// The actor each waiting or handed sender is registered with (one at a time), so that a
     /// sender that settles returns what it holds without a scan.
     senders: Mutex<HashMap<u64, ActorId>>,
@@ -474,6 +541,7 @@ impl ActorTable {
             // A slot index must fit an id's half (`ActorId::pack`).
             capacity: capacity.min(INDEX_HALF_MAX),
             reclaimed: AtomicU64::new(0),
+            collected: AtomicU64::new(0),
             senders: Mutex::new(HashMap::new()),
             sender_count: AtomicUsize::new(0),
         };
@@ -557,11 +625,38 @@ impl ActorTable {
         removed
     }
 
-    pub(crate) fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+    /// Traces every record (ADR-017 A.2; the ledger is a GC root), naming to `ephemerons` the
+    /// collectable ones (ADR-023 D.4) when it takes ephemeron roots.
+    pub(crate) fn trace(
+        &self,
+        visitor: &mut dyn FnMut(&mut Oop),
+        ephemerons: &mut dyn ActorEphemerons,
+    ) {
         let slots = self.read();
-        for record in slots.entries.iter().filter_map(|s| s.record.as_ref()) {
-            lock(record).trace(visitor);
+        for (i, slot) in slots.entries.iter().enumerate() {
+            let Some(record) = slot.record.as_ref() else {
+                continue;
+            };
+            let mut actor = lock(record);
+            let named = actor.is_collectable()
+                && ephemerons.name(
+                    ActorId::new(i as u32, slot.generation),
+                    actor.reference,
+                    actor.value_part(),
+                );
+            if !named {
+                actor.trace(visitor);
+            }
         }
+    }
+}
+
+/// The [`ActorEphemerons`] of a trace that takes no ephemeron roots: every record strong.
+pub(crate) struct Strong;
+
+impl ActorEphemerons for Strong {
+    fn name(&mut self, _: ActorId, _: Oop, _: [Oop; ACTOR_VALUE_PART]) -> bool {
+        false
     }
 }
 
@@ -789,15 +884,97 @@ impl Ledger {
         ids.into_iter().map(|(_, aid)| aid).collect()
     }
 
-    /// The spawn serial the next actor will get: a mark that tells the actors accepted after
-    /// it ([`Ledger::close_idle_actors_since`]).
+    /// The spawn serial the next actor will get: a mark that tells the actors accepted after it
+    /// (the actors' order in [`Ledger::actor_ids`]).
     pub fn next_actor_serial(&self) -> u64 {
         self.actors.read().next_serial
     }
 
-    /// Records reclaimed in this session (ADR-017 F.1 as amended: counted, not listed).
+    /// Records reclaimed in this session (ADR-017 F.1 as amended: counted, not listed), those a
+    /// collection reclaimed included ([`Ledger::collected_actors`]).
     pub fn reclaimed_actors(&self) -> u64 {
         self.actors.reclaimed.load(Ordering::Relaxed)
+    }
+
+    /// Of the records reclaimed, the idle actors a collection reclaimed because nothing reached
+    /// their reference (ADR-023 D.4, D.5; slice WS-W2.3).
+    pub fn collected_actors(&self) -> u64 {
+        self.actors.collected.load(Ordering::Relaxed)
+    }
+
+    /// How many records a collection could reclaim now if nothing reached their references
+    /// (ADR-023 D.4): those [`ActorRecord::is_collectable`] answers for — accepting, past their
+    /// init turn, idle and unheld. Counted when asked, by one pass over the table under its read
+    /// lock: the spawn that finds the table full asks it before it collects once and tries again
+    /// (`mt_interp`'s `actorSpawn`), so a table full of busy, held or initialising actors refuses
+    /// at once, as before, and no transition pays for a count kept up to date.
+    pub fn collectable_actors(&self) -> usize {
+        self.actors
+            .read()
+            .entries
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .filter(|record| lock(record).is_collectable())
+            .count()
+    }
+
+    /// After a collection's fixpoint, the world still stopped (ADR-023 D.4; slice WS-W2.3): the
+    /// fate of every record [`Ledger::trace_roots_with`] named as an ephemeron root, in naming
+    /// order. A reached record takes its relocated reference and value part. An unreached one —
+    /// no `ActorReference` of the actor, and so no `ActorControl`, reachable but from the actor's
+    /// own state, so that no message can ever arrive — passes to `Terminated` with nothing to
+    /// drain, wake, report or cancel, as a closing of an idle actor would (§15.7), and is reclaimed
+    /// as the D17 amendment reclaims a terminated record, its slot freed for the next generation;
+    /// its oops, which the collection did not copy, are dropped unread. The runtime's authority
+    /// is reclamation (Companion §1.4; §15.8: the regions stay in the actor's domain "until
+    /// reclaimed"), not a termination request, and nothing observes it but the diagnostics: a
+    /// weak structure that held the reference was cleared in the same collection. Allocates
+    /// nothing. Answers how many records it reclaimed.
+    pub fn settle_actor_ephemerons(
+        &self,
+        settled: impl IntoIterator<Item = (ActorId, ActorEphemeron)>,
+    ) -> usize {
+        let mut collected = 0;
+        for (aid, fate) in settled {
+            match fate {
+                ActorEphemeron::Reached { key, value_part } => {
+                    self.with_actor(aid, |r| {
+                        r.reference = key;
+                        [r.behaviour, r.name, r.reporter, r.environment] = value_part;
+                    });
+                }
+                ActorEphemeron::Unreached => collected += usize::from(self.collect_actor(aid)),
+            }
+        }
+        collected
+    }
+
+    /// Reclaims the record of `aid`, which a collection found unreached (see
+    /// [`settle_actor_ephemerons`](Self::settle_actor_ephemerons)); `false` when the slot no
+    /// longer holds a collectable record (nothing changes it while the world is stopped).
+    fn collect_actor(&self, aid: ActorId) -> bool {
+        let Some(record) = self.actors.record(aid) else {
+            return false;
+        };
+        {
+            let mut actor = lock(&record);
+            if !actor.is_collectable() {
+                return false;
+            }
+            actor.state = ActorState::Terminated;
+            // Not copied by the collection: stale, never read again.
+            actor.reference = Oop::NULL;
+            actor.behaviour = Oop::NULL;
+            actor.name = Oop::NULL;
+            actor.reporter = Oop::NULL;
+            actor.environment = Oop::NULL;
+        }
+        // The actor's lock is released before the table's write lock is taken (table → actor).
+        let reclaimed = self.actors.reclaim(aid, &record).is_some();
+        if reclaimed {
+            self.actors.collected.fetch_add(1, Ordering::Relaxed);
+        }
+        reclaimed
     }
 
     /// The published actor capacity: the records that may exist at once.
@@ -839,45 +1016,6 @@ impl Ledger {
     /// "M4 slice 0"); `false` when the table no longer holds it.
     pub(crate) fn hold_actor(&self, aid: ActorId) -> bool {
         self.with_actor(aid, |r| r.holds += 1).is_some()
-    }
-
-    /// Closes every actor accepted at or after spawn serial `mark` that is accepting and idle
-    /// — no active turn, an empty queue, no waiting or handed sender — and reclaims it once
-    /// nothing holds it: `manytalk test` closes the idle actors a finished test leaves behind,
-    /// so that a long run of seeds keeps no record of them (ADR-017 amendment "M4 slice 0").
-    /// For an idle actor the closing of §15.7 has nothing to drain, wake or cancel, so the
-    /// transition establishes termination at once (step 7) and nothing else happens. Answers
-    /// the number of actors closed.
-    pub fn close_idle_actors_since(&self, mark: u64) -> usize {
-        let candidates: Vec<ActorId> = {
-            let slots = self.actors.read();
-            slots
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, slot)| slot.record.is_some() && slot.serial >= mark)
-                .map(|(i, slot)| ActorId::new(i as u32, slot.generation))
-                .collect()
-        };
-        let mut closed = 0;
-        for aid in candidates {
-            let Some(record) = self.actors.record(aid) else {
-                continue;
-            };
-            let reclaimable = {
-                let mut actor = lock(&record);
-                if actor.state != ActorState::Accepting || !actor.is_idle() {
-                    continue;
-                }
-                actor.state = ActorState::Terminated;
-                closed += 1;
-                actor.is_reclaimable()
-            };
-            if reclaimable {
-                self.actors.reclaim(aid, &record);
-            }
-        }
-        closed
     }
 
     /// The acceptance of §15.2 in one critical section under the actor's lock (ADR-017 B.4):
@@ -1131,9 +1269,14 @@ impl Ledger {
         Ok(())
     }
 
-    /// Visits every oop the actor table holds.
-    pub(crate) fn trace_actors(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.actors.trace(visitor);
+    /// Visits every oop the actor table holds, naming the collectable records to `ephemerons`
+    /// when it takes ephemeron roots (ADR-023 D.4).
+    pub(crate) fn trace_actors(
+        &self,
+        visitor: &mut dyn FnMut(&mut Oop),
+        ephemerons: &mut dyn ActorEphemerons,
+    ) {
+        self.actors.trace(visitor, ephemerons);
     }
 }
 
@@ -1376,35 +1519,228 @@ mod tests {
     }
 
     #[test]
-    fn idle_actors_since_a_mark_are_closed_and_reclaimed() {
-        // The test runner's cleanup: an idle actor spawned after the mark terminates and goes;
-        // one spawned before, and a busy one, are left as they are.
+    fn idle_actors_since_a_mark_are_collected_once_nothing_reaches_them() {
+        // ADR-023 D.4 (slice WS-W2.3), which ended the test runner's close (D47, question 6): an
+        // idle actor is traced as an ephemeron root, so a collection reclaims it once nothing
+        // reaches its reference, whenever it was spawned; a busy one stays strong until its turn
+        // has ended and its message is done with, and is collected at the next collection after.
         let ledger = ledger();
         let before = spawn(&ledger, None, Admission::Reject);
-        let mark = ledger.next_actor_serial();
         let idle = spawn(&ledger, None, Admission::Reject);
         let busy = spawn(&ledger, None, Admission::Reject);
+        for aid in [before, idle, busy] {
+            initialize(&ledger, aid);
+        }
         let (turn, _) = send(&ledger, busy, 10, 2).unwrap();
-        assert_eq!(ledger.close_idle_actors_since(mark), 1);
+        let named = named_by_a_collection(&ledger, &[]);
+        assert_eq!(
+            names(&named),
+            vec![before, idle],
+            "the busy one is traced strongly"
+        );
+        assert_eq!(ledger.settle_actor_ephemerons(unreached(&[idle])), 1);
         assert_eq!(ledger.with_actor(idle, |_| ()), None);
         assert_eq!(
             ledger.with_actor(busy, |r| r.state),
             Some(ActorState::Accepting)
         );
-        assert_eq!(
-            ledger.with_actor(before, |r| r.state),
-            Some(ActorState::Accepting)
-        );
         settle(&ledger, turn);
         assert_eq!(ledger.turn_ended(busy, turn), TurnEnd::Idle);
-        // Idle now, but its turn is not released yet: closed now, reclaimed at the release.
-        assert_eq!(ledger.close_idle_actors_since(mark), 1);
-        assert_eq!(
-            ledger.with_actor(busy, |r| r.state),
-            Some(ActorState::Terminated)
+        assert!(
+            !names(&named_by_a_collection(&ledger, &[])).contains(&busy),
+            "idle now, but its message still holds it"
         );
-        assert!(ledger.release_actor(busy, 1));
+        assert!(
+            !ledger.release_actor(busy, 1),
+            "still accepting: not reclaimed"
+        );
+        assert!(names(&named_by_a_collection(&ledger, &[])).contains(&busy));
+        assert_eq!(ledger.settle_actor_ephemerons(unreached(&[busy])), 1);
         assert_eq!(ledger.actor_ids(), vec![before]);
+        assert_eq!(
+            (ledger.collected_actors(), ledger.reclaimed_actors()),
+            (2, 2)
+        );
+    }
+
+    /// Marks the init turn of `aid` done, as the executor does when it ends (ADR-017 C.3).
+    fn initialize(ledger: &Ledger, aid: ActorId) {
+        ledger.with_actor(aid, |r| r.initialized = true).unwrap();
+    }
+
+    /// What one collection's trace named (ADR-023 D.4), every other oop it visited counted in
+    /// `strong`.
+    #[derive(Default)]
+    struct Named {
+        pairs: Vec<(ActorId, Oop, [Oop; ACTOR_VALUE_PART])>,
+        strong: Vec<Oop>,
+    }
+
+    impl ActorEphemerons for Named {
+        fn name(&mut self, aid: ActorId, key: Oop, value_part: [Oop; ACTOR_VALUE_PART]) -> bool {
+            self.pairs.push((aid, key, value_part));
+            true
+        }
+    }
+
+    /// The ledger traced as a collection that takes ephemeron roots traces it, after one extra
+    /// hold was taken on each actor of `held` (as an endpoint naming it takes one).
+    fn named_by_a_collection(ledger: &Ledger, held: &[ActorId]) -> Named {
+        for aid in held {
+            assert!(ledger.hold_actor(*aid));
+        }
+        let mut named = Named::default();
+        let mut strong = Vec::new();
+        ledger.trace_roots_with(&mut |o| strong.push(*o), &mut named);
+        named.strong = strong;
+        named
+    }
+
+    fn names(named: &Named) -> Vec<ActorId> {
+        named.pairs.iter().map(|(aid, _, _)| *aid).collect()
+    }
+
+    fn unreached(aids: &[ActorId]) -> Vec<(ActorId, ActorEphemeron)> {
+        aids.iter()
+            .map(|aid| (*aid, ActorEphemeron::Unreached))
+            .collect()
+    }
+
+    #[test]
+    fn collectable_records_are_named_as_ephemeron_roots_and_others_traced_strongly() {
+        // ADR-023 D.4: a record whose actor is accepting, past its init turn, idle and unheld is
+        // named — its reference the key, its behaviour, name, reporter and environment the value
+        // part — and not visited; one in its init turn, a busy one and a held one are visited as
+        // before. A trace that takes no ephemeron roots (`trace_roots`) visits all of them.
+        let ledger = ledger();
+        let collectable = spawn(&ledger, None, Admission::Reject);
+        let initialising = spawn(&ledger, None, Admission::Reject);
+        let busy = spawn(&ledger, None, Admission::Reject);
+        let held = spawn(&ledger, None, Admission::Reject);
+        let oop = |n: i64| Oop::small_integer(n).unwrap();
+        ledger
+            .with_actor(collectable, |r| {
+                r.initialized = true;
+                (r.reference, r.behaviour, r.name, r.reporter, r.environment) =
+                    (oop(100), oop(101), oop(102), oop(103), oop(104));
+            })
+            .unwrap();
+        for aid in [busy, held] {
+            initialize(&ledger, aid);
+        }
+        send(&ledger, busy, 10, 2).unwrap();
+        let named = named_by_a_collection(&ledger, &[held]);
+        assert_eq!(
+            named.pairs,
+            vec![(
+                collectable,
+                oop(100),
+                [oop(101), oop(102), oop(103), oop(104)]
+            )]
+        );
+        for n in 100..=104 {
+            assert!(
+                !named.strong.contains(&oop(n)),
+                "{n} is left to the collection"
+            );
+        }
+        assert!(named.strong.contains(&oop(10)), "the busy actor's message");
+        assert_eq!(
+            ledger.with_actor(initialising, |r| r.initialized),
+            Some(false),
+            "in its init turn, traced strongly"
+        );
+        let mut every = Vec::new();
+        ledger.trace_roots(&mut |o| every.push(*o));
+        assert!((100..=104).all(|n| every.contains(&oop(n))));
+        assert_eq!(ledger.collectable_actors(), 1);
+    }
+
+    #[test]
+    fn a_reached_record_takes_its_relocated_oops_and_an_unreached_one_is_reclaimed() {
+        // ADR-023 D.4: after the fixpoint a reached record takes the key and value part the
+        // collection relocated and stays accepting; an unreached one passes to Terminated with
+        // its oops dropped and is reclaimed as a closed actor's record is (D17): its slot goes to
+        // the next generation, its id names nobody, and the capacity it held is free again.
+        let ledger = ledger();
+        let reached = spawn(&ledger, None, Admission::Reject);
+        let unreached_one = spawn(&ledger, None, Admission::Reject);
+        for aid in [reached, unreached_one] {
+            initialize(&ledger, aid);
+        }
+        let named = named_by_a_collection(&ledger, &[]);
+        assert_eq!(names(&named), vec![reached, unreached_one]);
+        let oop = |n: i64| Oop::small_integer(n).unwrap();
+        let moved = [oop(201), oop(202), oop(203), oop(204)];
+        let collected = ledger.settle_actor_ephemerons([
+            (
+                reached,
+                ActorEphemeron::Reached {
+                    key: oop(200),
+                    value_part: moved,
+                },
+            ),
+            (unreached_one, ActorEphemeron::Unreached),
+        ]);
+        assert_eq!(collected, 1);
+        assert_eq!(
+            ledger.with_actor(reached, |r| (
+                r.state,
+                r.reference,
+                [r.behaviour, r.name, r.reporter, r.environment]
+            )),
+            Some((ActorState::Accepting, oop(200), moved))
+        );
+        assert_eq!(ledger.with_actor(unreached_one, |_| ()), None);
+        assert_eq!(ledger.actor_count(), 1);
+        let next = spawn(&ledger, None, Admission::Reject);
+        assert_eq!(next.slot, unreached_one.slot, "the slot is reused");
+        assert_ne!(next.generation, unreached_one.generation);
+        assert_eq!(
+            send(&ledger, unreached_one, 30, 2),
+            Err(Refused::Unavailable),
+            "the collected actor's id names nobody"
+        );
+        // A stale id, or a record that is no longer collectable, is left alone.
+        assert_eq!(
+            ledger.settle_actor_ephemerons(unreached(&[unreached_one])),
+            0
+        );
+        send(&ledger, reached, 31, 2).unwrap();
+        assert_eq!(ledger.settle_actor_ephemerons(unreached(&[reached])), 0);
+        assert_eq!(
+            ledger.with_actor(reached, |r| r.state),
+            Some(ActorState::Accepting)
+        );
+        assert_eq!(ledger.collected_actors(), 1);
+    }
+
+    #[test]
+    fn a_full_table_counts_the_records_a_collection_could_reclaim() {
+        // ADR-023 D.4: a spawn that finds the table full collects once and tries again only when
+        // the table holds idle unheld records; a table full of busy, held or initialising actors
+        // counts none, so the spawn refuses at once as before.
+        let ledger = ledger();
+        let actors: Vec<ActorId> = (0..4)
+            .map(|_| spawn(&ledger, None, Admission::Reject))
+            .collect();
+        assert!(ledger.reserve_actor().is_err(), "the table is full");
+        assert_eq!(
+            ledger.collectable_actors(),
+            0,
+            "every actor in its init turn"
+        );
+        initialize(&ledger, actors[0]);
+        initialize(&ledger, actors[1]);
+        send(&ledger, actors[1], 10, 2).unwrap();
+        initialize(&ledger, actors[2]);
+        assert!(ledger.hold_actor(actors[2]));
+        assert_eq!(ledger.collectable_actors(), 1, "the idle unheld one");
+        initialize(&ledger, actors[3]);
+        assert_eq!(ledger.collectable_actors(), 2);
+        assert_eq!(ledger.settle_actor_ephemerons(unreached(&actors)), 2);
+        assert_eq!(ledger.collectable_actors(), 0);
+        assert!(ledger.reserve_actor().is_ok(), "room again");
     }
 
     #[test]
