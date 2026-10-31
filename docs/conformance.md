@@ -293,7 +293,7 @@ budget is spent: its N seed(s) took T s, past K times the per-test limit of L s`
 sets none. A seed that has begun always ends, and a test whose last seed ends past the budget has
 run its seeds; a reference soak without `--timeout` has no budget, its seeds having no limit to
 multiply. After every seed the runner counts the actor turns still active — once it has drained
-the `Transcript` service and closed the idle actors — that began after the test's own process:
+the `Transcript` service — that began after the test's own process:
 turns that outlived their test. They are a **report, never a failure** (the owner's decision D40,
 question 8): the summary names them after its count line (`leftover turns: N actor turn(s)
 outlived the seed of their test, S of them of actors the test spawned, after M test(s) …` and, per
@@ -1054,8 +1054,8 @@ cargo build --release --features fault-injection -p manytalk --target-dir target
 MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
 # 3. The soak (parallel executor): the stage-2 selection plus the actor suites (Conformance- already
 #    matches Conformance-Actors; ActorTest is new). The selection spawns about 90 actors per seed;
-#    since M4 slice 0 the runner closes the actors a test leaves idle and terminated actors'
-#    records are reclaimed (ADR-017 amendment), so the actor table's default capacity holds.
+#    terminated actors' records are reclaimed (ADR-017 amendment), and since slice WS-W2.3 a
+#    collection reclaims an idle actor nothing reaches, so the actor table's default capacity holds.
 ./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
@@ -1120,14 +1120,16 @@ schedule-script and checkpoint names — refuse a retained alias into a unit an 
 `OwnershipError` before any effect. No row lists them; they are in the soak because every row's
 isolation rests on the barrier. Each test spawns one keeper actor, 9 per seed, which the raised
 `--ledger-actors` covers: at the default capacity of 4096 records, 1000 seeds exhaust the table.
-1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18). Since M4 slice 0 the runner
-closes each keeper when its test ends and the record is reclaimed, so the default capacity holds.
+1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18). From M4 slice 0 the runner
+closed each keeper when its test ended and the record was reclaimed; since slice WS-W2.3 (ADR-023
+D.4; the owner's decision D47) a collection reclaims each idle keeper once nothing reaches it, so
+the default capacity holds.
 
 **Freeing actor records** (M4 slice 0, WS-A5, 2026-10-18; ADR-017, "Amendment (M4 slice 0,
 D17)"). The soak runs at the default `--ledger-actors` (4096): a terminated actor's record is
-reclaimed once nothing refers to it, and `manytalk test` closes the actors a test leaves idle, so
-the actor table holds the image's actors and those of one test, and `RuntimeDiagnostics actors`
-stays as short. The actor suites now scale linearly: their 69 tests (`ActorTest`,
+reclaimed once nothing refers to it, and `manytalk test` closed the actors a test left idle, so
+the actor table held the image's actors and those of one test, and `RuntimeDiagnostics actors`
+stayed as short. The actor suites now scale linearly: their 69 tests (`ActorTest`,
 `Conformance-Actors`, `Example06ActorWaitCycle`) took 11.9 s for 100 parallel seeds and 35.9 s for
 300, with peaks of 34 MB and 57 MB — 22.9 s, 136.1 s, 89 MB and 171 MB on fef329d with
 `--ledger-actors 200000`. The soak selection's 297 tests passed 200 parallel seeds in 535 s with
@@ -1135,7 +1137,11 @@ a 183 MB peak (587 s and 321 MB before, its other suites dominating the time), t
 build's 65 tests 200 seeds in 16 s, and the gate passed at `--require-soak 200` with all 98 rows
 of stages 1 to 3 (87 for stage 2). The whole suite is 670 tests, 661 passing and 9 skipped, under
 each executor; `Kernel-Tests` `ActorReclamationTest` is not in the soak selection (its first test
-spawns twice the table's capacity of actors).
+spawns twice the table's capacity of actors). Since slice WS-W2.3 (ADR-023 D.4; the owner's
+decision D47) the runner closes no actor: a collection reclaims a finished test's idle actors that
+nothing reaches, the runner collecting between two tests once the tests since its last collection
+have left sixteen of them, and the stage-3 soak over 200 parallel seeds held at most 22 actor
+records at once (ADR-023's notes of slice W2.3).
 
 **A linear soak** (WS-K2, 2026-10-18; ADR-017, "Fix notes (WS-K2, M4)"). The selection still grew
 faster than its seeds — 7.3 s for 10 parallel seeds, 76.2 s for 40 and 540.0 s for 200 on fd163e2
@@ -2672,7 +2678,8 @@ requireLevelZero`), as a test the plan flags `level0` may in the oracle's run (K
 
 Slice WS-L1.1 removed the 32 lines that named it alone and slice WS-L1.2 the 8 that named it beside
 WS-L1.1 (five of those tests adjusted where the skeleton assumed a mechanism built otherwise,
-ADR-022 "Implementation notes of slice L1.2"); the 3 that name WS-D8.2 remain.
+ADR-022 "Implementation notes of slice L1.2"); slice WS-D8.2 removed the 3 that named it once
+WS-L1.2's `withoutLevelZeroDo:` had merged (Round 2, below), so no skip line is left.
 
 ### Vocabulary
 
@@ -2961,33 +2968,46 @@ digests. After WS-L1.2's merge (main 4af8938) the rehearsal passed every step in
 stage gate 7 with all 288 rows passing as a dry run, both stage-7 rows `passing` there, 3193
 outcomes and 65 traces the oracle's (ADR-022's notes of slice D8.2).
 
-## The staged-conformance statement of ManyTalk 0.1
+## The staged-conformance statement of ManyTalk 0.2
 
-ADR-021 A.2 (§21.1, §21.4, §21.6, §34.1, §34.2; slice WS-D7.1). ManyTalk 0.1 is a conforming
-implementation of the **reference language**: ManyTalk with Level 0 disabled (§21.1), which retains
-explicit concurrency, transactions, ownership, cancellation, logical reflection and external-effect
-semantics. Every execution of 0.1 is a reference execution, so §21.4's refinement obligation is met
-by construction: the committed projection of an execution is the execution. The speculation 0.1
-does perform — members of a closed-child family running ahead of their turn as candidates within
-the speculation window (ADR-020 J) — is §16.7's and §20's, inside transactions, and is not Level 0
+ADR-021 A.2 as ADR-022 A.3 changes it (§21.1, §21.4, §21.6, §34.1, §34.2; slices WS-D7.1, WS-D8.1,
+WS-D8.2 and WS-H2.2). ManyTalk 0.2 is a conforming implementation of the reference language; every
+execution without `--level0` is a reference execution, as 0.1's were. With `--level0` it runs
+**restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
+default, under which the committed projection of an execution refines the reference language
+(§21.4), checked by the differential oracle over seeds (ADR-022 F) and by the stage-7 rows. Broader
+Level 0 (stage 8) is left out: segments, conditional views, the irrevocable prefix, fallback — the
+stage-8 rows stay `missing`.
+
+The **reference language** is ManyTalk with Level 0 disabled (§21.1), which retains explicit
+concurrency, transactions, ownership, cancellation, logical reflection and external-effect
+semantics. For an execution without the flag §21.4's refinement obligation is met by construction:
+the committed projection of the execution is the execution. The speculation such an execution does
+perform — members of a closed-child family running ahead of their turn as candidates within the
+speculation window (ADR-020 J) — is §16.7's and §20's, inside transactions, and is not Level 0
 (§21–26). Diagnostics (`RuntimeDiagnostics`, the `diag.*` operations) are implementation
 observations outside the lifecycle APIs (§21.6, §31), and an application that depends on them is
-outside the whole-execution guarantee, which 0.1 states.
-
-**What M8 builds behind the flag** (ADR-022 A.3; until slice WS-H2.2 writes the statement of 0.2,
-this section stays 0.1's and says so). Every execution without the session flag `--level0` is a
-reference execution, as 0.1's are. With `--level0` the session runs **restricted Level 0** (stage
-7): speculative pure prefetch with deferred references, off by default, under which the committed
-projection of an execution refines the reference language (§21.4), checked by the differential
-oracle over seeds (ADR-022 F) and by the stage-7 rows, which pass behind the flag. Its mechanism is
-slice WS-L1.1's: until it merges nothing speculates under the flag, and the stage-7 rows' tests
-skip. Broader Level 0 (stage 8) stays left out — segments, conditional views, the irrevocable
-prefix, fallback —, the stage-8 rows `missing`. `RuntimeDiagnostics levelZero`, `levelZeroMode`
-and, from slice WS-L1.2, `withoutLevelZeroDo:` are diagnostics like the others: an application
-that reads them, or turns candidacy off with the third, is outside the whole-execution refinement
+outside the whole-execution guarantee, which 0.2 states; `RuntimeDiagnostics levelZero`,
+`levelZeroMode` and `withoutLevelZeroDo:` are diagnostics like the others: an application that
+reads them, or turns candidacy off with the third, is outside the whole-execution refinement
 guarantee (§21.6).
 
-The statement lists every facility 0.1 leaves out, how it is **rejected before effect**, and the
+**Restricted Level 0 behind the flag** (ADR-022 A to F; slices WS-L1.1 to WS-L1.4). The flag is the
+one entry point — no class, no application primitive —, for `run`, `test`, `serve` and `verify
+--fixpoint` under either executor; under `--reference` it is the deterministic form, a test form
+and never the oracle ("Reference mode"). A send of a method whose static candidacy summary admits
+it, its operands resolved and admissible, outside every transaction, may run ahead as a speculative
+attempt on a helper worker, guarded so that it reads only immutable data and its own allocations,
+publishes nothing and performs no effect; its result is a deferred reference on the issuing
+frame's stack, accepted at the first observation or barrier after the code epoch's check, or
+dropped, the frame rewound and the send executed inline at its own position. The oracle is the
+reference executor without the flag: the stage-7 gate compares with it every test's outcome and
+failure message under the flag, the pass traces of 65 scripted tests and the digests of seeded
+workloads of pure sends ("The differential check", "The stage-7 gate"), and the two stage-7 rows
+pass behind the flag under both executors in its rehearsals over 100 seeds (slice WS-D8.2) — the
+gate over 1000 seeds, the release gate's step 1b, records them `passing`.
+
+The statement lists every facility 0.2 leaves out, how it is **rejected before effect**, and the
 test that proves the rejection: `corpus/Conformance-Statement`, the class `StagedConformanceTest`,
 every test under both executors, with and without `--level0` (slice WS-D8.1), and in the stage-6
 gate's soak (`Conformance-` selects the package), beside the cargo tests of
@@ -2999,19 +3019,19 @@ reference language is §34.2's reference core, Level 0 disabled from the first s
 `--stage N` gate from 1 on, the stage-6 gate among them, requires them; the rows name their cargo
 tests in their notes.
 
-| Left out of 0.1 | Specification | Rejected before effect | Test | Expected in |
+| Left out of 0.2 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
-| Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14 | off by default; one entry point, the session flag; no class, no application primitive (ADR-022 A.3, slice WS-D8.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 — behind the flag, built by WS-L1.1; nothing speculates before it —, while any other value of it (`broad`, M9's) and `build --level0` are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode` and `levelZero` (and from WS-L1.2 `withoutLevelZeroDo:`), the session's mode and counts; `StagedConformance current levelZero` answers `#disabled` without the flag and `#restricted` with it, and without it every count is 0 (F.6); the stage-7 rows are restricted Level 0's, passing behind the flag (listed below), the stage-8 rows stay `missing` in the matrix | `R-21.1-01` ("Level 0 off by default, behind `--level0`"): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind the flag), M9 (stage 8) |
+| Level 0: broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback —, and restricted Level 0 (stage 7, deferred references) without the flag | §21–26, §16.7.14 | off by default; one entry point, the session flag; no class, no application primitive (ADR-022 A.3, slice WS-D8.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), while any other value of it (`broad`, M9's) and `build --level0` are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts and a block's extent without candidacy; `StagedConformance current levelZero` answers `#disabled` without the flag and `#restricted` with it, and without it every count is 0 (F.6); the stage-7 rows are restricted Level 0's, passing behind the flag (listed below), the stage-8 rows stay `missing` in the matrix | `R-21.1-01` ("Level 0 off by default, behind `--level0`"): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag) and `statement.rs` (the flag's forms and refusals, the session's mode under both executors, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind the flag), M9 (stage 8) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility 0.1 does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
 | Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | a class may declare the header key `#exportDescriber`, which the Tonel reader and `ClassDefinitionReader` keep as data since slices WS-B7.1 and WS-B6.1 (ADR-016's amendment) and nothing runs; a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. As A.2 says, the key is read and kept as data; the test's header leg — a class declaring the key, its describer never sent — is still to be added (WS-D7) | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.5), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — since WS-E8.3 `inspect.*` reads over the session's own task under its authority, where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents — since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3, `server.cancelConnection`'s since E8.4) | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.2 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the owner's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
 | Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only; `StagedConformance current platforms` answers `#(#'macos-arm64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
-Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
+Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
 ordinary Level 0 effect is published", `X-27.6.10-06`) is Level 0's; rows 1 to 5, 7 and 8 pass at
 their stages, and `F-34.3-142` ("every exhaustion scenario") therefore stays at stage 8 and
 `missing`. (2) **The withdrawn rows** are listed below by identifier with the revision that
@@ -3019,26 +3039,36 @@ withdrew them. (3) **Classes defined in the image** (ADR-021 C.3, C.8; D37, ques
 `local`, `dynamic` and `once` bindings are served by facilities the declaration path allocates;
 their other class-side bindings hold only shareable data, and a class-side `initialize` that stores
 a fresh identity object — which passes at boot, in region 0 — is refused at run time with
-`BoundaryViolation` (ADR-011 E.3).
+`BoundaryViolation` (ADR-011 E.3). (4) **Weak references** (§28.4) are ADR-023's, part of the
+reference language and no facility left out (its E.4): `WeakArray`, `WeakIdentitySet`, `Ephemeron`
+and `WeakIdentityKeyDictionary` hold identity objects without keeping them alive, a collection
+clearing an entry nothing else reaches (slices WS-W2.1 and WS-W2.2), and a weak position refuses a
+value at the store (the owner's decision D47); in 0.2 their structures hold strongly in region 0
+and shared storage, in lent regions and while their owner is inside a transaction attempt; and
+ManyTalk has no finalization and no instance enumeration, which §28.4 names beside them. Their rows
+are `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's are and passing under
+both executors (`Conformance-Execution.WeakReferencesTest`).
 
-**Known limits** beside the facilities left out — the tag budget (ADR-021 E.4 h; ADR-018 G.3),
-measured on the release candidate and re-checked on the release tree
-(`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.1: the §34.4 baseline", slices WS-P1.3 and
-WS-P1.4): *an image lineage issues at most 2³² − 3 region tags and reissues none before M8 (D37,
-question 10); every child process that allocates spends one, so parallel callbacks that each
-allocate exhaust a lineage in about an hour and a quarter on 15 workers (thirteen hours on one),
-while compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (eleven and
-a half days of soaking) and a browser session about 130 a minute (decades).* A lineage whose tags
-are spent refuses its next region creation with `ResourceExhausted` before any effect.
+**Known limits** beside the facilities left out — the tag budget (ADR-021 E.4 h; ADR-018 G.3; D37,
+question 10), since slice WS-A12.3 a bound on the tags held at once (ADR-022 J row 5; its notes of
+slice A12.3, Hold A, give the rates): *an image lineage holds at most 2³² − 3 region tags at once:
+since M8 every full collection returns the retired tags no live object carries, and they are issued
+again before the lineage's high-water mark grows (ADR-022 J row 5). A workload exhausts the budget
+only by spending it between two full collections — a parallel callback or a future that allocates
+spends one tag, about 1.3 hours of such callbacks on 15 workers without a collection (14 on one),
+while such a workload collects about every half second; compute-only callbacks and futures spend
+none, the stage-6 soak about 8 500 tags a seed.* A lineage whose tags are spent refuses its next
+region creation with `ResourceExhausted` before any effect.
 
-**Where the statement lives.** This section is the normative text. `README.md` carries a
-two-sentence pointer. The image carries its own copy as data, the read-only value
-`StagedConformance current` (`corpus/System/StagedConformance.class.st`, a value class with the
-fields `{ version. stages. levelZero. replay. become. nativeIntegration. describers.
-persistedImages. parcels. debugger. platforms }` — `'0.1.0'`, `#(1 2 3 4 5 6)`, `#disabled`,
-`#absent`, `#refused`, `#primitiveTable`, `#notRun`, `#quiescentOnly`, `#absent`, `#absent`,
-`#(#'macos-arm64')` —, bound in the class-side `initialize` at boot and sealed with it), so that a
-program — and `StagedConformanceTest` — can ask the image what it is. Its facts are stated, not
+**Where the statement lives.** This section is the normative text. `README.md` carries a pointer.
+The image carries its own copy as data, the read-only value `StagedConformance current`
+(`corpus/System/StagedConformance.class.st`, a value class with the fields `{ version. stages.
+levelZero. replay. become. nativeIntegration. describers. persistedImages. parcels. debugger.
+platforms }` — the release's version as `manytalk --version` prints it, `#(1 2 3 4 5 6)`, the
+session's Level 0 mode (`#disabled` in the boot-time record), `#absent`, `#refused`,
+`#primitiveTable`, `#notRun`, `#quiescentOnly`, `#absent`, `#absent`, `#(#'macos-arm64')` —, bound
+in the class-side `initialize` at boot and sealed with it), so that a program — and
+`StagedConformanceTest` — can ask the image what it is. Its facts are stated, not
 computed: no primitive answers the binary's version in the image, so `statement.rs` checks the
 record against `manytalk --version`; its one fact of the session, the Level 0 mode, is read at
 `StagedConformance current` from `RuntimeDiagnostics levelZeroMode` (ADR-022 A.3, slice M8.0).
@@ -3053,8 +3083,10 @@ the matrix and named here — so a row moving in or out of the statement fails `
 
 The two rows of restricted Level 0 (stage 7), which run behind the session flag `--level0` (ADR-022
 A.3, K.2; slice M8.0 split them from the later rows): `planned` since slice WS-D8.1 linked their
-tests, the skeletons of `Conformance-LevelZero` ("Stage 7 plan"), and `passing` once the stage-7
-gate ingests their runs under the flag, both executors.
+tests in `Conformance-LevelZero` ("Stage 7 plan"), every one of which runs under the flag since
+slices WS-L1.2 and WS-D8.2, and `passing` once the stage-7 gate over 1000 seeds ingests their runs
+under the flag, both executors (the release gate's step 1b; its rehearsals over 100 seeds pass
+them).
 
 - `F-34.3-191` (stage 7) — identity hash observed inside a speculative attempt, then validated at
   acceptance
@@ -3063,7 +3095,8 @@ gate ingests their runs under the flag, both executors.
 ### The rows of stages 8 and 9
 
 Nine rows keep their stage and the status `missing` (ADR-021 A.3): nothing is re-staged, withdrawn
-or marked by hand, and `conformance_results.py --stage 6` is the gate.
+or marked by hand, and `conformance_results.py --stage 6` is the gate, `--stage 7` behind the flag
+(the stage-7 gate's step 6).
 
 - `F-34.3-127` (stage 8) — whole-candidate validation followed by interference before suffix
   publication
@@ -3140,7 +3173,7 @@ with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs 
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.2.0` (ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.2.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)` and the CHANGELOG's `## [0.2.0]` heading — failing until round 3 sets the version and cuts the section (ADR-021 G.6; ADR-022 L.6), as J.1 intends; whether or not G.5 keeps the flag, the release is 0.2.0 (D47) | 60 s |
+| 8 | the release's version, `0.2.0` (ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.2.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.2.0]` heading — failing until round 3 sets the version and cuts the section (ADR-021 G.6; ADR-022 L.6), as J.1 intends; whether or not G.5 keeps the flag, the release is 0.2.0 (D47) | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3190,7 +3223,9 @@ P1.3's release-candidate pass satisfy:
    bookkeeping`, `conflict recovery`, `fallback progress`, `result and failure publication` or
    `garbage collection`. A row is **empty** — a failure — when no cell after the first holds more
    than a dash, or when a cell holds `PENDING`, `TODO` or `TBD`; the `fallback progress` row must
-   say `not applicable` (Level 0 is disabled, A.2).
+   say `not applicable` (Level 0 is disabled, A.2; since M8 the baseline is the one measured with
+   `--level0` off, the flag's numbers in a sibling section whose heading does not name it, ADR-022
+   G.1).
 4. **The checks**: a table whose header's first cell is `check` with a column `measured`, with a row
    whose first cell contains `10 µs bodies outside a transaction` (at least 8× on 15 workers,
    ADR-018 G.5, ratified), one with `100 µs bodies inside one transaction` (at least 7×, ADR-020
@@ -3198,7 +3233,11 @@ P1.3's release-candidate pass satisfy:
    target of M4 parity, 8× by D37 question 3, was not reached, and by D38 the value measured after
    slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks keep); the number is the
    first `N.NN×` of the `measured` cell. Each is reported as a check, and a missing row or a number
-   under its criterion fails.
+   under its criterion fails. Since slice WS-P2.1 (ADR-022 J row 2) a column whose header begins
+   with `warm` — the same check measured warm, `family_costs --only scaling --warm`'s three
+   operations in one process, the first discarded — is reported beside each check, its first
+   `N.NN×`, and never checked: the criterion stays the cold number's (the owner's decision D40,
+   question 4; D46 kept D38's row at at least 5× cold).
 5. **The machine** the checks bind (D39; ADR-022 J row 10): a paragraph before the section's first
    `###` heading that begins `**Machine:**` and names the release machine as the benches read it
    from `sysctl`, each key and its value in backticks — `` `hw.model` `Mac16,6` ``,
@@ -3215,7 +3254,8 @@ with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURIN
 lock). The bench's 15-worker rows give the same three numbers (window 16 inside a transaction),
 reported as checks against the same criteria on the release machine and as data elsewhere (item 5;
 "Which machine the checks bind" below), and a run the bench marked for its CPU readings is reported
-as marked. Exit status 0 when
+as marked; `--bench-output FILE` reads a saved bench output instead of running it, and an output of
+`--warm` gives its table "The checks warm" beside the checks, never checked. Exit status 0 when
 everything that binds here holds, 1 otherwise.
 `tools/tests/test_baseline_check.py` runs the contract over fixtures in a temporary git repository
 (both commit forms, the last section, a change under each measured path and none under Markdown, an

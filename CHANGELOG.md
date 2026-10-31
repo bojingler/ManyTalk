@@ -363,6 +363,22 @@ from 0.1.0 on.
   the runner's collections — with at most 22 actor records at once instead of 7; each collection
   pays 0.03 to 0.3 ms for the symbol table's pass (within 0.5 % from 100 MB of live heap up); the
   suite's time stays within 1.1 %.
+- The documents of the release (slice WS-H2.2; ADR-022 L.4–L.6, M as the owner's decision D47
+  amends it): `docs/conformance.md`'s statement is ManyTalk 0.2's — the reference language in every
+  execution without `--level0`, restricted Level 0 behind it, broader Level 0 left out, weak
+  references part of the reference language, the tag budget's horizon as the census leaves it —,
+  under the heading "The staged-conformance statement of ManyTalk 0.2" (`tools/spec_matrix.py`
+  reads it); the README points to it with restricted Level 0's measured gain and what gains nothing,
+  the flag-off baseline and the flag's sections, and names the archive `manytalk-0.2.0-…` with
+  runtime layout 10; `docs/getting-started.md` gains "Restricted Level 0" (section 11) and "What
+  0.2 leaves out" (12), the durable browser sessions, the Implementors and Senders and weak
+  references; `SECURITY.md` supports 0.2.x alone (the owner's decision D45), says that
+  `serve --level0` grants nothing, names the new diagnostics and lifecycle operations and states
+  that an idle actor nothing reaches is reclaimed; `CONTRIBUTING.md` names the stage-7 gate and
+  the measuring rules; `docs/architecture.md` gains weak references beside the collector and the
+  web tools' M8 operations, `docs/web-tools.md`, `docs/development.md`, the glossary,
+  `docs/compatibility-plan.md`, `corpus/README.md` and `corpus/PRIMITIVES.md` follow round 2's
+  slices.
 
 ### Fixed
 
