@@ -86,7 +86,9 @@ pub enum Level0State {
     Done = 5,
     /// Dropped with its [`DropCause`]; the owner rewinds to the send (C.7).
     Dropped = 6,
-    /// Accepted and substituted (D.4); the slot keeps the result until the issuing frame returns.
+    /// Accepted and substituted (D.4). Until slice WS-L1.5 the slot kept the result until the
+    /// issuing frame returned; since then the owner frees it at the acceptance (D.5 amended), so a
+    /// slot is `Resolved` only between [`Level0Table::resolve`] and [`Level0Table::free`].
     Resolved = 7,
 }
 
@@ -680,9 +682,9 @@ impl Level0Table {
     }
 
     /// C.5's acceptance: a `Done` slot becomes `Resolved` and answers its result, acquire-loaded,
-    /// which the continuation substitutes (D.4) and the slot keeps until the frame returns;
-    /// `None` for a slot in any other state (the epoch check and the relabel are the caller's,
-    /// before this step).
+    /// which the continuation substitutes (D.4) before it frees the slot (since slice WS-L1.5, D.5
+    /// amended: no longer kept until the frame returns); `None` for a slot in any other state (the
+    /// epoch check and the relabel are the caller's, before this step).
     pub fn resolve(&self, slot: u8) -> Option<Oop> {
         let s = self.slot(slot);
         if !s.transition_current(Level0State::Done, Level0State::Resolved) {
@@ -692,11 +694,11 @@ impl Level0Table {
         Some(Oop::from_raw(s.result.load(Ordering::Acquire)))
     }
 
-    /// Frees a `Resolved` or `Dropped` slot (the issuing frame's return, D.5; a rewind, C.7): the
-    /// result, the cause and `waiting` reset, the temporaries cleared (capacity kept), the shell
-    /// kept for reuse with its frames and stack emptied (capacity kept), so that a free slot's
-    /// shell holds no oop, the live count down for a dropped slot (a resolved one left it at its
-    /// resolution). `false` for a slot in another state.
+    /// Frees a `Resolved` or `Dropped` slot (the acceptance, D.5 as slice WS-L1.5 amends it; a
+    /// rewind, C.7): the result, the cause and `waiting` reset, the temporaries cleared (capacity
+    /// kept), the shell kept for reuse with its frames and stack emptied (capacity kept), so that
+    /// a free slot's shell holds no oop, the live count down for a dropped slot (a resolved one
+    /// left it at its resolution). `false` for a slot in another state.
     pub fn free(&self, slot: u8) -> bool {
         let s = self.slot(slot);
         let was_dropped = s.transition_current(Level0State::Dropped, Level0State::Free);
@@ -836,8 +838,8 @@ impl Level0Table {
             .any(|s| s.state().is_live() && s.frame.load(Ordering::Relaxed) >= index)
     }
 
-    /// Whether any slot is `Resolved` (the accepted results its frames keep until they return,
-    /// D.5): one load per slot.
+    /// Whether any slot is `Resolved` — between an acceptance and its free since slice WS-L1.5
+    /// (D.5 amended), so never at an owner's candidacy —: one load per slot.
     pub fn has_resolved(&self) -> bool {
         self.slots
             .iter()

@@ -25,26 +25,32 @@
 //! - the owner's program (C.3, C.5–C.8). It **issues** an attempt into the lowest free slot under
 //!   the slot's next generation (the shell into the slot, `waiting`, the cause and the result
 //!   reset, the token offered), at most [`Bound::issues`] per slot, so that a slot freed by its
-//!   frame's return or by a rewind is issued again and its old tokens are stale. It **resolves**
-//!   its live slots in issue order (C.6), one observation each: `Done` is accepted (`Done →
-//!   Resolved`, the chunks committed); `Dropped` is rewound (`Dropped → Free`, every later live
-//!   slot abandoned, and the replay may issue again); `Issued` or `Preempted` is **helped** (the
-//!   owner's claim, H10 step 5: it runs the attempt itself to `Done`, to a guard's `Dropped`, to
-//!   a preemption or — since slice WS-L1.2 — to a held checkpoint, whose hold it lists and whose
+//!   acceptance or by a rewind is issued again and its old tokens are stale. It **resolves** its
+//!   live slots in issue order (C.6), one observation each: `Done` is accepted (the chunks
+//!   committed, `Done → Resolved → Free`: since slice WS-L1.5 the acceptance frees the slot at
+//!   once, D.5 amended, so that it may be issued again while another slot is live and while its
+//!   helper's second look is still to come); `Dropped` is rewound (`Dropped → Free`, every later
+//!   live slot abandoned, and the replay may issue again); `Issued` or `Preempted` is **helped**
+//!   (the owner's claim, H10 step 5: it runs the attempt itself to `Done`, to a guard's `Dropped`,
+//!   to a preemption or — since slice WS-L1.2 — to a held checkpoint, whose hold it lists and whose
 //!   shell it hands back `Held` as a helper does, below; then it observes again); `Running` or
-//!   `Held` is waited for by C.5's protocol in
-//!   three steps — `waiting := true`; the **re-read**, which clears `waiting` and observes again
-//!   when the slot has moved on; the **park**, which a remembered wake answers with
-//!   `WokenMeanwhile` —, and a woken owner observes again. It may be **cancelled** in its frame or
-//!   at its park (C.8): every live slot is abandoned and the process ends. An **abandonment** takes
-//!   two steps, C.8's "first marks every live slot dropped (`Level0Slot.cause = Cancelled`)":
-//!   the drop request stored, then the CAS that drops an `Issued`, `Preempted`, `Done` or —
-//!   since slice WS-L1.2 — `Held` attempt at once and discards its chunks, a `Running` one left
-//!   to its runner. The owner
-//!   **looks again** at the slots a rewind abandoned — the abandonment's CAS once more, now that
-//!   their shells are back, then the free —, frees its resolved slots when the issuing frame
-//!   returns (D.5), and **ends**, which leaves an abandoned attempt still out to its runner ("its
-//!   `Level0Table` is freed with it after the last helper's hand-back").
+//!   `Held` is waited for by C.5's protocol in three steps — `waiting := true`; the **re-read**,
+//!   which clears `waiting` and observes again when the slot has moved on; the **park**, which a
+//!   remembered wake answers with `WokenMeanwhile` —, and a woken owner observes again. It may be
+//!   **cancelled** in its frame or at its park (C.8): every live slot is abandoned and the process
+//!   ends. An **abandonment** takes two steps, C.8's "first marks every live slot dropped
+//!   (`Level0Slot.cause = Cancelled`)": the drop request stored, then the CAS that drops an
+//!   `Issued`, `Preempted`, `Done` or — since slice WS-L1.2 — `Held` attempt at once and discards
+//!   its chunks, a `Running` one left to its runner. The owner **looks again** at the slots a
+//!   rewind abandoned — the abandonment's CAS once more, now that their shells are back, then the
+//!   free —, and **ends**, which leaves an abandoned attempt still out to its runner ("its
+//!   `Level0Table` is freed with it after the last helper's hand-back"). A frame's **return**
+//!   resolves the slots it issued first (D.5): the model's `Return` observes the later of two live
+//!   slots alone — an inner frame's —, the earlier one's frame running on, so that, the acceptance
+//!   freeing the slot (slice WS-L1.5), the owner issues it again while the earlier slot is live.
+//!   Until slice WS-L1.5 an accepted slot stayed `Resolved` until its frame returned, and `Return`
+//!   freed the resolved slots, enabled only once no slot was pending; a return frees nothing
+//!   resolved any more, and the step is the partial resolution.
 //! - a helper's loop (C.4; H10 steps 2–4). It pops any token and drops it on the floor unless the
 //!   slot has the token's generation and is `Issued` or `Preempted` (or `Held`, for a released
 //!   hold's token); **claims** by the CAS to `Running`, the shell out and the chunks open on it —
@@ -107,12 +113,12 @@
 //!   runner, and it is the slot unless the slot is `Running` (D.7) — so a dropped attempt's shell
 //!   returns;
 //! - **(C)** every attempt's chunks are decided exactly once and never while a runner has them
-//!   open: committed only by the acceptance of a `Done` slot, discarded only closed, decided
-//!   before their slot is freed, and a `Resolved` slot's committed (C.4, C.5, H10 step 7);
+//!   open: committed only by the acceptance of a `Done` slot, discarded only closed, and decided
+//!   before their slot is freed (C.4, C.5, H10 step 7);
 //! - **(T)** nothing leaks at the end (C.8): in every terminal state the owner has ended, every
-//!   attempt's chunks are decided, every shell is in its slot and every slot is `Free` or
-//!   `Resolved` — or `Dropped`, abandoned by an owner that ended without looking at it again
-//!   ("its `Level0Table` is freed with it after the last helper's hand-back");
+//!   attempt's chunks are decided, every shell is in its slot and every slot is `Free` — or
+//!   `Dropped`, abandoned by an owner that ended without looking at it again ("its `Level0Table`
+//!   is freed with it after the last helper's hand-back");
 //! - **(O)** no held attempt outlives its owner (slice WS-L1.2, D.7): once the owner has ended, no
 //!   slot is `Held` but one whose runner has still to take its second look — a held shell lies in
 //!   its slot, which only the owner's process traces, so a hold's token claiming it after the
@@ -121,7 +127,7 @@
 //!
 //! Every step decreases the model's progress measure ([`SlotModel::progress`]: issues left, the
 //! attempts' preemptions and holds, listed holds, queued tokens, the helpers' phases, the owner's
-//! live, abandoned and resolved slots, its pending wake and its phase, in that order), which every
+//! live and abandoned slots, its pending wake and its phase, in that order), which every
 //! step the search takes asserts; so the state graph is acyclic and every behaviour ends in a
 //! terminal state. (T) is therefore the protocol's liveness, checked at every terminal state as an
 //! `always` property: stateright 0.31 judges its `eventually` properties at terminal states too,
@@ -169,7 +175,14 @@
 //!   leg (a) reading a collected `Process` object through the held shell once its hold was
 //!   released;
 //! - `NoHoldLook` (slice WS-L1.2) — the hand-back parks the hold's entry without its second look:
-//!   an owner that abandoned the attempt while it ran and then ended leaves it held, breaking (O).
+//!   an owner that abandoned the attempt while it ran and then ended leaves it held, breaking (O);
+//! - `SecondLookAtCurrentGeneration` (slice WS-L1.5) — a helper's second look, after its
+//!   publication or after its hold's hand-back, reads the slot's drop request and drops the slot's
+//!   current attempt, whatever its generation, instead of its own (`(g, Done) → (g, Dropped)`, H10
+//!   step 4): once the owner has accepted the helper's attempt, freed the slot at the acceptance
+//!   (D.5 as slice WS-L1.5 amends it), issued it again and requested the new attempt's drop, the
+//!   stale look drops the new attempt and discards only its own chunks, decided already, so that
+//!   nobody decides the new attempt's: breaks (T).
 //!
 //! `WakeTakenAsOutcome` and `WakeForgotten` are the model's own additions: they show that (A) is
 //! not vacuous and that the park's window — between the re-read and the scheduler's park — is in
@@ -190,21 +203,33 @@
 //! request first (`Level0Table::request_drop`, then `Level0Table::abandon`), and the helper's
 //! second look drops a `Done` attempt with the cause requested.
 //!
+//! Slice WS-L1.5's extension (D.5 amended: the acceptance frees the slot, and an inner frame's
+//! return accepts the later slot alone) finds H10 as recorded holding: no property breaks, and the
+//! search reaches the slot issued again while the other slot is live and a helper's second look
+//! finding its slot accepted, freed and issued again. The freed slot makes one order matter that
+//! the frame's return had kept rare. A second look must try its compare-and-swap at the helper's
+//! own generation, as H10 step 4 words it (`(g, Done) → (g, Dropped)`): at the slot's current
+//! one, the look reads the drop request the owner stored for the slot's next attempt and drops
+//! that attempt, whose chunks nobody then decides (`SecondLookAtCurrentGeneration`'s trace).
+//!
 //! # Bounds
 //!
 //! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], two slots, two helpers, the
-//!   first slot issued twice and the second once, one preemption and one hold per attempt (a
-//!   helper's or the owner's help's) — 2 290 479 states since slice WS-L1.2 (2 347 460 with
-//!   WS-L1.1's requeued token at a hold), about 1.5 s in a release build (on sixteen threads) —
-//!   and every seeded defect searched in it. The run also asserts that it reaches every [`Kind`]
-//!   of step but the seeded defects' own ([`DEFECT_KINDS`], which it must not reach) — 69 of the
-//!   80 —, so that no property holds vacuously.
+//!   first slot issued once and the second twice — since slice WS-L1.5, so that the later of two
+//!   live slots, which an inner frame's return accepts and frees, is issued again while the first
+//!   is live (the first slot issued twice and the second once before) —, one preemption and one
+//!   hold per attempt (a helper's or the owner's help's): 2 222 913 states, about 1 s in a
+//!   release build (on sixteen threads), and every seeded defect searched in it. The run also
+//!   asserts that it reaches every [`Kind`] of step but the seeded defects' own
+//!   ([`DEFECT_KINDS`], which it must not reach) — 71 of the 83 —, so that no property holds
+//!   vacuously. Slice WS-L1.2's bound read 2 290 479 states, 69 of 80 kinds (2 347 460 with
+//!   WS-L1.1's requeued token at a hold).
 //! - **Full** (`the_slot_protocol_holds_at_its_full_bound`, ignored; for the stage-7 gate's exit
 //!   tests, K.4 step 5: `cargo test --release -p mt-conformance --test level0_model --
-//!   --include-ignored`): [`FULL`], both slots issued twice — 9 806 599 states since slice
-//!   WS-L1.2 (7 577 753 before), about 5 s in a release build; there a released hold's token can
-//!   outlive its attempt, dropped and its slot issued again, and is dropped on the floor when
-//!   popped.
+//!   --include-ignored`): [`FULL`], both slots issued twice — 13 497 285 states since slice WS-L1.5
+//!   (9 806 599 since slice WS-L1.2, 7 577 753 before), about 3.5 s in a release build; there a
+//!   released hold's token can outlive its attempt, dropped and its slot issued again, and is
+//!   dropped on the floor when popped.
 //!
 //! A trace prints the configuration and, step by step, the action and what it did, in ADR-022's
 //! terms, then the state it ends in; `-- --nocapture` prints every seeded defect's.
@@ -265,7 +290,9 @@ enum SlotState {
     Done,
     /// Dropped with its cause; the owner rewinds or frees it.
     Dropped,
-    /// Accepted; kept until the issuing frame returns (D.5).
+    /// Accepted (`Level0Table::resolve`). Since slice WS-L1.5 the acceptance frees the slot at
+    /// once (D.5 amended): the model's acceptance takes `Done → Resolved → Free` in one owner step,
+    /// and no slot rests here.
     Resolved,
 }
 
@@ -380,11 +407,13 @@ impl fmt::Display for Bound {
 }
 
 /// The configuration `cargo test` checks: a slot issued again, so stale tokens, beside a second
-/// slot, so the issue order, the rewind's abandonment and wakes for another slot.
+/// slot, so the issue order, the rewind's abandonment and wakes for another slot. Since slice
+/// WS-L1.5 the slot issued again is the second: the later of two live slots, which an inner
+/// frame's return accepts and frees (D.5 amended) while the first is live.
 const BOUNDED: Bound = Bound {
     name: "bounded",
     helpers: 2,
-    issues: [2, 1],
+    issues: [1, 2],
     preempts: 1,
     holds: 1,
 };
@@ -440,6 +469,10 @@ enum Defect {
     /// C.8, F.4 (slice WS-L1.2): the hand-back parks the hold's entry at once, without its
     /// second look at the drop request.
     NoHoldLook,
+    /// H10 step 4, F.4, D.5 amended (slice WS-L1.5): a helper's second look — after its
+    /// publication, after its hold's hand-back — reads the slot's drop request and drops the
+    /// slot's current attempt at whatever generation it has, discarding its own attempt's chunks.
+    SecondLookAtCurrentGeneration,
 }
 
 /// A set of defects.
@@ -525,7 +558,7 @@ enum Helper {
 /// What the owner does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Phase {
-    /// It runs its frame: it issues, resolves, looks at an abandoned slot, returns or ends.
+    /// It runs its frame: it issues, resolves, looks at an abandoned slot or ends.
     Frame,
     /// It observes the slot (an observation in issue order, C.5–C.6).
     Observe(u8),
@@ -708,6 +741,7 @@ enum Action {
     // The owner (the continuation).
     Issue(u8),
     Resolve,
+    Return,
     Observe(u8),
     HelpReturns(u8),
     HelpGuard(u8),
@@ -720,7 +754,6 @@ enum Action {
     Cancel,
     Abandon(u8),
     LookAgain(u8),
-    Return,
     End,
     // A helper, by its index.
     Pop(u8, Token),
@@ -745,6 +778,10 @@ impl fmt::Debug for Action {
         match self {
             Action::Issue(p) => write!(f, "owner issues an attempt into slot {p} (C.3)"),
             Action::Resolve => write!(f, "owner resolves its live slots in issue order (C.6)"),
+            Action::Return => write!(
+                f,
+                "the frame that issued the later live slot returns: it resolves first (D.5)"
+            ),
             Action::Observe(p) => write!(f, "owner observes slot {p} (C.5)"),
             Action::HelpReturns(p) => write!(f, "owner's help of slot {p} returns (C.5)"),
             Action::HelpGuard(p) => write!(f, "owner's help of slot {p} meets a guard (C.4)"),
@@ -762,7 +799,6 @@ impl fmt::Debug for Action {
             Action::Cancel => write!(f, "owner accepts a cancellation request (C.8)"),
             Action::Abandon(p) => write!(f, "owner abandons slot {p} (C.7, C.8)"),
             Action::LookAgain(p) => write!(f, "owner looks again at abandoned slot {p} (C.7)"),
-            Action::Return => write!(f, "the issuing frame returns (D.5)"),
             Action::End => write!(f, "owner's process ends"),
             Action::Pop(h, t) => write!(f, "H{h} pops token {t:?} (H10 step 1)"),
             Action::Claim(h) => write!(f, "H{h} claims by CAS (H10 step 2)"),
@@ -866,6 +902,12 @@ impl SlotModel {
                     out.push(Action::Resolve);
                     out.push(Action::Cancel);
                 }
+                // D.5: an inner frame's return resolves the slots it issued — the later ones —
+                // first, and the outer frame runs on with its earlier slot live; with the slot
+                // freed at its acceptance (slice WS-L1.5), the owner may issue it again at once.
+                if s.later_pending(s.owner.first).is_some() && s.pending(s.owner.first) {
+                    out.push(Action::Return);
+                }
                 for p in 0..SLOTS as u8 {
                     let state = s.slot(p).state;
                     if s.abandoned(p)
@@ -878,9 +920,6 @@ impl SlotModel {
                     }
                 }
                 if !pending {
-                    if (0..SLOTS as u8).any(|p| s.slot(p).state == SlotState::Resolved) {
-                        out.push(Action::Return);
-                    }
                     out.push(Action::End);
                 }
             }
@@ -971,6 +1010,12 @@ impl SlotModel {
                 let p = s.earliest_pending().expect("a live slot to resolve");
                 s.owner.phase = Phase::Observe(p);
             }
+            Action::Return => {
+                let p = s
+                    .later_pending(s.owner.first)
+                    .expect("a later live slot to resolve");
+                s.owner.phase = Phase::Observe(p);
+            }
             Action::Observe(p) => self.observe(s, p),
             Action::HelpReturns(p) => {
                 s.owner.phase = Phase::Observe(p);
@@ -1054,13 +1099,6 @@ impl SlotModel {
                 }
                 self.free(s, p);
             }
-            Action::Return => {
-                for p in 0..SLOTS as u8 {
-                    if s.slot(p).state == SlotState::Resolved {
-                        self.free(s, p);
-                    }
-                }
-            }
             Action::End => s.owner.phase = Phase::Ended,
             Action::Pop(h, token) => {
                 s.queue[token.index()] -= 1;
@@ -1111,7 +1149,9 @@ impl SlotModel {
                 };
                 s.helpers[usize::from(h)] = Helper::Idle;
                 let sl = *s.slot(a.slot);
-                if sl.cause == Cause::Cancelled
+                if self.has(Defect::SecondLookAtCurrentGeneration) {
+                    self.look_at_current(s, a);
+                } else if sl.cause == Cause::Cancelled
                     && sl.generation == a.generation
                     && sl.state == SlotState::Held
                 {
@@ -1181,8 +1221,12 @@ impl SlotModel {
                 };
                 s.helpers[usize::from(h)] = Helper::Idle;
                 let sl = *s.slot(a.slot);
-                // The CAS `(g, Done) → (g, Dropped)` at the helper's own generation.
-                if sl.cause == Cause::Cancelled
+                // The CAS `(g, Done) → (g, Dropped)` at the helper's own generation: since slice
+                // WS-L1.5 the slot may have been accepted, freed and issued again before this look
+                // (D.5 amended), and then the CAS fails on the new generation.
+                if self.has(Defect::SecondLookAtCurrentGeneration) {
+                    self.look_at_current(s, a);
+                } else if sl.cause == Cause::Cancelled
                     && sl.generation == a.generation
                     && sl.state == SlotState::Done
                 {
@@ -1208,6 +1252,29 @@ impl SlotModel {
                     s.early |= bit;
                 }
             }
+        }
+    }
+
+    /// `SecondLookAtCurrentGeneration`'s second look by the runner of `own`: the slot's drop
+    /// request read and the CAS tried at the slot's current generation, from any state the
+    /// abandonment drops (`Issued`, `Preempted`, `Done`, `Held`); won, the slot's current attempt
+    /// is dropped and its result cleared, and the runner discards its own attempt's chunks — a
+    /// discard of an attempt already decided changes nothing (`Heap::discard_attempt` finds no
+    /// chunk of it), so the current attempt's chunks stay undecided when it is another one.
+    fn look_at_current(&self, s: &mut State, own: Attempt) {
+        let sl = *s.slot(own.slot);
+        let droppable = matches!(
+            sl.state,
+            SlotState::Issued | SlotState::Preempted | SlotState::Done | SlotState::Held
+        );
+        if sl.cause != Cause::Cancelled || !droppable {
+            return;
+        }
+        let sl = s.slot_mut(own.slot);
+        sl.state = SlotState::Dropped;
+        sl.result = false;
+        if s.chunks(own) == Chunks::Undecided {
+            self.decide(s, own, Chunks::Discarded);
         }
     }
 
@@ -1290,6 +1357,10 @@ impl SlotModel {
                 let a = s.current(p);
                 self.decide(s, a, Chunks::Committed);
                 s.slot_mut(p).state = SlotState::Resolved;
+                // D.5 as slice WS-L1.5 amends it: the slot is freed at its acceptance, so the owner
+                // may issue it again at once, while a later slot is live and while the helper that
+                // published its outcome is still to take its second look.
+                self.free(s, p);
             }
             SlotState::Dropped => {
                 // C.7: the rewind frees the slot and abandons every later live slot.
@@ -1502,11 +1573,11 @@ impl SlotModel {
     /// each counting two while listed and one once released before its hand-back (a release
     /// before the hand-back, then the hand-back's offer, each lower it); the queued tokens; the
     /// helpers' phases, each its distance from `Idle`; the owner's live slots it has not
-    /// abandoned, its abandoned and its resolved slots; its pending wake; and its phase's rank,
+    /// abandoned and its abandoned slots; its pending wake; and its phase's rank,
     /// which for an observation depends on the slot's state, a `Running` one ranked above the
     /// waiting protocol's steps and a resolvable one below them, and a held help's hand-back above
     /// the observation it goes on to.
-    fn progress(&self, s: &State) -> [u8; 10] {
+    fn progress(&self, s: &State) -> [u8; 9] {
         let issues_left = (0..SLOTS)
             .map(|p| self.bound.issues[p] - s.slots[p].generation)
             .sum();
@@ -1553,7 +1624,6 @@ impl SlotModel {
             helpers,
             count(&|p| s.pending(p)),
             count(&|p| s.abandoned(p)),
-            count(&|p| s.slot(p).state == SlotState::Resolved),
             u8::from(s.owner.wake_pending),
             rank,
         ]
@@ -1658,13 +1728,10 @@ impl SlotModel {
         None
     }
 
-    /// (C) in a state: no transition broke it, and a `Resolved` slot's chunks are committed.
+    /// (C) in a state: no transition broke it (a slot is freed — since slice WS-L1.5 at its
+    /// acceptance too — only with its chunks decided, which [`free`](Self::free) checks).
     fn chunks_hold(&self, s: &State) -> bool {
         s.broken & BROKE_C == 0
-            && (0..SLOTS as u8).all(|p| {
-                s.slot(p).state != SlotState::Resolved
-                    || s.chunks(s.current(p)) == Chunks::Committed
-            })
     }
 
     /// Whether nothing can happen any more in `s`.
@@ -1698,8 +1765,8 @@ impl SlotModel {
             if sl.generation > 0 && sl.home != 1 {
                 wrong.push(format!("slot {p} holds {} shells", sl.home));
             }
-            let settled = matches!(sl.state, SlotState::Free | SlotState::Resolved)
-                || (sl.state == SlotState::Dropped && s.abandoned(p));
+            let settled =
+                sl.state == SlotState::Free || (sl.state == SlotState::Dropped && s.abandoned(p));
             if !settled {
                 wrong.push(format!(
                     "slot {p} is left g{} {:?}",
@@ -1812,9 +1879,11 @@ macro_rules! kinds {
 kinds! {
     Issue => "issue: Free → Issued, the shell in, the token offered (C.3)",
     Reissue => "re-issue under the slot's next generation (C.3)",
+    ReissueAccepted => "re-issue of a slot its acceptance freed, another slot live (D.5 amended)",
     StaleTokens => "a re-issue makes a queued token stale: dropped on the floor",
     Resolve => "resolution begins at the earliest live slot (C.6)",
-    Accept => "acceptance: Done → Resolved, the chunks committed (C.5)",
+    Return => "a frame's return resolves its later slot first, the earlier left live (D.5)",
+    Accept => "acceptance: Done → Resolved → Free, the chunks committed (C.5, D.5 amended)",
     Rewind => "rewind: Dropped → Free (C.7)",
     RewindAbandoning => "rewind, a later slot to abandon (C.6, C.7)",
     HelpIssued => "help: the owner claims Issued (C.5, H10 step 5)",
@@ -1846,7 +1915,6 @@ kinds! {
     LookAgainPreempted => "the owner drops an abandoned Preempted slot and frees it (C.7)",
     LookAgainHeld => "the owner drops an abandoned slot handed back Held and frees it (C.7)",
     LookAgainDropped => "the owner frees an abandoned slot its runner dropped (C.7)",
-    Return => "the frame returns: its resolved slots freed (D.5)",
     End => "the process ends",
     EndLeaving => "the process ends, an abandoned attempt left to its runner (C.8)",
     Pop => "a token popped, its slot claimable",
@@ -1878,6 +1946,7 @@ kinds! {
     WakeEnded => "the wake finds the owner's process ended",
     SecondRecheckDrops => "second re-check: the request raced the completion, Done → Dropped",
     SecondRecheckLoses => "second re-check: the request found, the owner's CAS was first",
+    SecondRecheckReissued => "second re-check: its slot accepted, freed and issued again, no CAS",
     SecondRecheckNothing => "the second re-check finds no drop request",
     // Only with a seeded defect switched on (`DEFECT_KINDS`).
     PopStale => "a stale token dropped on the floor: another generation (H10 step 2)",
@@ -1891,6 +1960,7 @@ kinds! {
     ReleaseLost => "a hold released before its hand-back: the release is lost",
     AbandonLeavesHeld => "abandon leaves a Held slot to its hold's token",
     HandBackParksAtOnce => "the hand-back parks the hold's entry without a second look",
+    LookDropsAnother => "a second look drops its slot's next attempt, another generation",
 }
 
 /// The kinds of step only a seeded defect takes: the configurations without defects must not
@@ -1907,6 +1977,7 @@ const DEFECT_KINDS: &[Kind] = &[
     Kind::ReleaseLost,
     Kind::AbandonLeavesHeld,
     Kind::HandBackParksAtOnce,
+    Kind::LookDropsAnother,
 ];
 
 impl SlotModel {
@@ -1915,8 +1986,12 @@ impl SlotModel {
         let helper = |h: u8| (b.helpers[usize::from(h)], t.helpers[usize::from(h)]);
         let kind = match a {
             Action::Issue(p) if b.slot(p).generation == 0 => Kind::Issue,
+            Action::Issue(p) if b.chunks(b.current(p)) == Chunks::Committed && b.pending(1 - p) => {
+                Kind::ReissueAccepted
+            }
             Action::Issue(_) => Kind::Reissue,
             Action::Resolve => Kind::Resolve,
+            Action::Return => Kind::Return,
             Action::Observe(p) => match b.slot(p).state {
                 SlotState::Done => Kind::Accept,
                 SlotState::Dropped if matches!(t.owner.phase, Phase::Abandon { .. }) => {
@@ -1986,7 +2061,6 @@ impl SlotModel {
                 SlotState::Held => Kind::LookAgainHeld,
                 _ => Kind::LookAgainDropped,
             },
-            Action::Return => Kind::Return,
             Action::End
                 if (0..SLOTS as u8)
                     .any(|p| b.abandoned(p) && b.slot(p).state != SlotState::Dropped) =>
@@ -2044,7 +2118,9 @@ impl SlotModel {
                     unreachable!("H{h} handed a held attempt back");
                 };
                 let (before, after) = (b.slot(held.slot), t.slot(held.slot));
-                if before.state == SlotState::Held && after.state == SlotState::Dropped {
+                if before.generation != held.generation && before.state != after.state {
+                    Kind::LookDropsAnother
+                } else if before.state == SlotState::Held && after.state == SlotState::Dropped {
                     Kind::HoldLookDrops
                 } else if before.generation != held.generation || before.state != SlotState::Held {
                     Kind::HoldLookLoses
@@ -2085,8 +2161,12 @@ impl SlotModel {
                     unreachable!("H{h} published a completion");
                 };
                 let (before, after) = (b.slot(attempt.slot), t.slot(attempt.slot));
-                if before.state == SlotState::Done && after.state == SlotState::Dropped {
+                if before.generation != attempt.generation && before.state != after.state {
+                    Kind::LookDropsAnother
+                } else if before.state == SlotState::Done && after.state == SlotState::Dropped {
                     Kind::SecondRecheckDrops
+                } else if before.generation != attempt.generation {
+                    Kind::SecondRecheckReissued
                 } else if before.cause == Cause::Cancelled {
                     Kind::SecondRecheckLoses
                 } else {
@@ -2463,6 +2543,12 @@ const SEEDED: &[Seeded] = &[
     Seeded {
         defect: Defect::NoHoldLook,
         breaks: PROPERTY_O,
+    },
+    // Slice WS-L1.5's amended D.5: a slot freed at its acceptance is issued again while the
+    // helper that published its outcome has still to take its second look.
+    Seeded {
+        defect: Defect::SecondLookAtCurrentGeneration,
+        breaks: PROPERTY_T,
     },
 ];
 
