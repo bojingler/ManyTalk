@@ -268,6 +268,15 @@ from 0.1.0 on.
   defines its class and waits for the image's actors with candidacy off, measures the kernels over
   environment sizes and 1 µs bodies, and gains the `idle` rows of a suppressed callee and of a full
   table, the reference executor in `thrash` and the seeded workloads in `corpus`.
+- Slice WS-L1.5's per-method attribution of restricted Level 0, a measuring build never shipped
+  (`cargo build --release --features level0-stats -p manytalk`; for WS-C9.1's review of the
+  corpus): per candidate method its candidacies and suppressions, the refusals by C.1's cause,
+  attempts, acceptances (the zero-overlap ones among them), drops by cause, rewinds, the lessons
+  that lengthened its suppression and the accepted attempts' own runs, every worker's counts summed
+  by `Class>>selector`. `MANYTALK_LEVEL0_STATS=1` prints the table to standard error as the
+  command returns, any other value names a file it is appended to. The default build compiles none
+  of it — its machine code is byte for byte the same with and without it —, and `scripts/check.sh`
+  lints the feature (ADR-022 "Implementation notes of slice L1.5").
 
 ### Changed
 
@@ -398,6 +407,24 @@ from 0.1.0 on.
   web tools' M8 operations, `docs/web-tools.md`, `docs/development.md`, the glossary,
   `docs/compatibility-plan.md`, `corpus/README.md` and `corpus/PRIMITIVES.md` follow round 2's
   slices.
+- Under `--level0`, restricted Level 0's own penalties are lower (slice WS-L1.5, four levers
+  measured alone and together; ADR-022 C.1, D.5, H.2):
+  - a candidate send refused for its receiver or an argument teaches the method's predictor
+    record, as a drop does, so a receiver that is never admissible stops costing a candidacy test
+    at every send (the suite's refusals −88 %);
+  - an accepted attempt's slot is freed at its acceptance, not when its frame returns, so a loop
+    in a long-lived frame keeps speculating (a doit's own loop of four 470 µs sends on 15
+    workers: 2.34× where it ran 1.01×);
+  - a drop or a refusal backs a method off with a cap of 2 (`LEVEL0_DROP_BACKOFF_MAX`), suppressing
+    it for good after three lessons, while zero-overlap lessons keep 10;
+  - the predictor's floor measures an attempt's own run, its wake left out, against 5 µs
+    (`LEVEL0_RUN_FLOOR_NS`): the four-way kernel of 10 µs bodies runs 1.46–1.51× faster on 15
+    workers where it ran 1.00×, the eight-way 1.94× where it ran 1.87×.
+
+  The 100 µs kernels, the idle rows (all within 2 %), thrash (within 1.00×, suppressed after 3
+  drops instead of 11) and the flag-off checks (10.07×, 8.99×, 5.59×) hold. The corpus's tests
+  under the flag cost what they cost before (0.999×): that cost does not sit in refusals (ADR-022
+  "Implementation notes of slice L1.5"). Without the flag nothing changes.
 
 ### Fixed
 

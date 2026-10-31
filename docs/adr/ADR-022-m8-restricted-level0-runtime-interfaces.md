@@ -684,8 +684,8 @@ acceptance"). The continuation resolving slot *s* finds it:
   nothing else: no read of mutable storage was made and no grant was used, so there is no read set,
   no datum and no verdict to check (the restricted form's whole point); then `Heap::commit_attempt
   (id, None)` relabels the chunks into committed state, the result is acquire-loaded and substituted
-  (D.4), the slot becomes `Resolved` until the issuing frame returns (D.5), `#level0Accepted` is
-  arrived at and the counters move;
+  (D.4), the slot becomes `Resolved` until the issuing frame returns (D.5) — since slice L1.5 it
+  is freed at its acceptance (its notes) —, `#level0Accepted` is arrived at and the counters move;
 - **`Dropped(cause)`**: the continuation rewinds the frame to the send and re-executes it inline
   there (C.7), `#level0Dropped` arrived at;
 - **`Issued` or `Preempted`** (no worker runs it now): the continuation **helps** — it performs the
@@ -714,7 +714,8 @@ every later slot — the replay issues them again, or not — and ends the resol
 operation being reached again by the replay if at all. The order keeps every re-execution at its
 own position in program order (§23.7.2 asks for one legal ordered history of the individual
 accesses), and an earlier slot accepted in the same resolution stands in the restored frame (its
-slot stays `Resolved`, D.5). Live slots are at most eight (C.2).
+slot stays `Resolved`, D.5; since slice L1.5 its result alone stands there, the slot freed at the
+acceptance). Live slots are at most eight (C.2).
 
 **C.7 The drop and the rewind: every drop re-executes the send at its own position.** A drop is the
 proof that the prefix's assumption — "the send was pure" — was wrong: a guard drop says the callee
@@ -832,7 +833,10 @@ tests the tag beside its `true`/`false` test, which it fails as a non-boolean to
 **D.4 Resolution forwards and exchanges nothing** (§25.3). When slot *s* resolves to the result *r*,
 the continuation replaces `deferred(s, gen)` by *r* in every stack and temporary slot of the issuing
 frame that holds it (a scan of at most `max_stack + num_temps` words) and keeps `Resolved(r)` in the
-slot until the frame returns (D.5), so a copy that the scan could miss cannot exist. No replacement
+slot until the frame returns (D.5), so a copy that the scan could miss cannot exist. (Amended by
+slice L1.5: the slot is freed at the acceptance, the scan of the frame's region to the stack's top
+and of the later live slots' snapshots covering every place the reference can stand; see its
+notes.) No replacement
 identity is created, no identities are exchanged, nothing is copied into a placeholder, nothing is
 published, nothing is rewritten heap-wide, and `become:` is not involved (§28.5): *r* is the object
 the attempt produced. A value result has representation identity (`==` by representation, §1.8.4)
@@ -1158,7 +1162,9 @@ the next 2^k candidacies, k growing from 1 to 10 and then until the epoch moves;
 attempt shorter than `LEVEL0_FLOOR_NS` — three times the measured wake, 30 µs by
 default (A11.6's 7–13 µs) — counts as zero overlap. Per-site records (method and pc) are M9's,
 should a method's sites behave differently. The predictor's say costs the eligible path one byte's
-test.
+test. (Slice L1.5's notes: a refusal of the operands is a lesson too; drops and refusals back off
+to 2, zero-overlap runs to 10; the floor measures an attempt's own run against 5 µs, and from its
+issue against `LEVEL0_FLOOR_NS` only when no start was recorded.)
 
 **H.3 Fallback is inline execution, never displaced** (§26.3). A dropped send is re-executed inline
 after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
@@ -1578,9 +1584,10 @@ fresh image (ADR-023 G.8). C.4 needs no new guard for weak objects: one is never
 `Speculative` mode's guard drops an attempt that touches a weak object it did not allocate (ADR-023
 C.4). One interplay the weak suites met: a resolved attempt's result stays in its owner's table
 until the owner's next candidate send after the issuing frame returned (D.5, freed lazily by
-`Interpreter::level0_sweep`), a root like any other, so under `--level0` a referent only such a
-result reaches survives a forced collection — which ADR-023 A.4 allows — and the suites' clearing
-legs make what they drop with candidacy off (ADR-023's notes of slice W2.1, departure 7).
+`Interpreter::level0_sweep`), a root like any other (since slice L1.5 the slot is freed at the
+acceptance, and the result is no root after it), so under `--level0` a referent only such a result
+reaches survives a forced collection — which ADR-023 A.4 allows — and the suites' clearing legs
+make what they drop with candidacy off (ADR-023's notes of slice W2.1, departure 7).
 
 **M.3 The 0.1.x cuts** ship with M8's release (E9.2); no 0.1.1 before M8's close by default — the
 owner's question.
@@ -5677,3 +5684,439 @@ name its commit (5194744, b36407f, 435385f, f1997780), and every command's outpu
 readings. `tools/baseline_check.py` answers "re-measure" on this tree (149 files changed since
 9e0b819) and, given Hold 5's `family_costs` output, reports the three checks passing. Seven holds,
 each lock released on its exit; no lock held and no process of the slice running at its end.
+
+## Implementation notes of slice L1.5 (WS-L, round 3)
+
+Slice WS-L1.5 (2026-10-31), on main c81b0a81 (D48–D50 recorded). It does two things:
+- it answers the four WS-L questions L1.4's notes left, as four levers, each measured alone, then
+  together, and kept by the brief's rule;
+- it builds the per-method attribution that WS-C9.1's review of the corpus starts from (D48).
+
+The levers live in `mt-interp::level0`. The integrator kept all four.
+
+1. **A refusal teaches the record.** A candidacy refused at C.1 item 2 — a receiver or an argument
+   an attempt may not read — now backs the method's record off as a drop does
+   (`Interpreter::level0_refused`, on the record the predictor's say found), and the method cache's
+   entry follows the suppression. Before, a refusal taught nothing. `OrderedCollection >> roomFor:`,
+   `at:` and `do:` and `HashedCollection >> scanFor:` paid the whole candidacy test and were
+   refused at every send.
+2. **An accepted slot is freed at its acceptance** (D.5 amended; C.5, C.6 and D.4 with it).
+   `level0_accept` frees the slot after the predictor's lesson. The deferred reference can stand in
+   only two places, both substituted at the acceptance:
+   - the issuing frame's region, from its base to the stack's top, which covers every frame above
+     it;
+   - the later live slots' snapshots (D.4).
+
+   Everything else resolves it first (D.3, E.1, C.1 item 2): an operand of a send (a deferred
+   operand is never admissible, so no shell or later operand holds one), a return, a store into
+   the heap or into a materialised frame's temporaries, a block's creation, `thisContext`. So
+   nothing reads the slot again, and D.4's "a copy that the scan could miss cannot exist" now rests
+   on the scan alone. A loop in a long-lived frame — a doit, a server's loop, an actor's turn
+   method — no longer fills the table with eight resolved slots and speculates no more. The result
+   and the snapshot stop being roots at the acceptance, so ADR-023's notes of slice W2.1, departure
+   7 (a result kept until the owner's next candidate send), no longer arises.
+3. **One cap per kind of lesson.** A drop of any cause, and lever 1's refusal, back off to the new
+   `LEVEL0_DROP_BACKOFF_MAX`, 2: suppressed for 2, then 4 candidacies, and after the third lesson
+   until the code epoch moves. A run of zero-overlap observations keeps `LEVEL0_BACKOFF_MAX`, 10.
+   One exponent counts both kinds; each lesson checks its own cap.
+4. **The floor on the attempt's own run.** Under the parallel executor an attempt is measured from
+   its first run's start to its completion (`note_started` to `note_done`, kept per slot since
+   L1.2) against the new `LEVEL0_RUN_FLOOR_NS`, 5 µs. An attempt without a recorded start is
+   measured from its issue against `LEVEL0_FLOOR_NS`, 15 µs, as before. `LEVEL0_CREDIT_NS` keeps
+   `LEVEL0_FLOOR_NS`.
+
+While they were measured, each lever had a cargo switch (`l15-no-refusal`, `-free`, `-caps`,
+`-floor`, and `l15-run-floor-15` for lever 4 against 15 µs). The final commit removes them; the
+tests state the kept behaviour:
+- `a_receiver_never_admissible_teaches_its_methods_record`: `OrderedCollection >> at:` over 300
+  sends, fewer than 40 refusals;
+- `an_accepted_slot_is_freed_at_its_acceptance`: a loop of 40 observed sends in one frame, more
+  than nine attempts;
+- the suppression test in lever 3's terms (cap + 1 drops, 2 + 4 suppressed candidacies);
+- the floor's unit test for the run and the issue.
+
+`a_full_table_runs_the_next_send_inline` now counts accepted attempts, at most eight. Its answer's
+`printString` issues attempts of its own once the nine sends' slots are freed.
+
+**Why lever 4 has a floor of its own, and why 5 µs.** An attempt's run starts no earlier than its
+issue (`note_started` is the first runner's reading), so the run from `note_started` to
+`note_done` is never longer than the time from issue to completion. Measured against the same
+15 µs floor, the run can only find more attempts zero-overlap than the issue does:
+- every attempt of a 10 µs body, since its run lasts about 10 µs however long its wake took;
+- with them, the eight-way 10 µs kernel's gain. L1.4's 15 µs floor gave it 1.86×, because there
+  waiting for a free helper made issue-to-completion 15 µs or more.
+
+L1.4's notes expected the measure alone to bring the full gain of the 10 µs kernels. It cannot.
+
+The floor the run needs is another quantity: the attempt's own fixed cost, not the wake's latency.
+The run leaves the wake out by construction, and the wake (A11.6's push wake of 7–13 µs) is what
+the 15 µs issue floor, and the 30 µs before it, were sized for. WS-P2.2 measured the fixed cost two
+ways:
+- its `handoff` row with the zero-overlap lesson off (build `nosupzo`, Hold 2): 200 000 sends of a
+  0 µs body, each observed at once on 15 workers, took 570 ms with the flag against 99 ms without.
+  That is 2.36 µs an attempt for the round trip — the issue, the hand-off or the owner's help, the
+  publication and the acceptance;
+- its `attempt` row: 0.86 µs an attempt on one worker, 1.37 µs on 15.
+
+A run of twice the round trip, about 5 µs, leaves at least half of itself as overlap once the
+owner's share of that cost is paid. A shorter run spends more on its own bookkeeping than it
+overlaps, whatever the owner did meanwhile, so it is a zero-overlap observation. An attempt without
+a recorded start is measured from its issue against `LEVEL0_FLOOR_NS` as before. Under the
+parallel executor that never happens once the attempt has run; under the reference executor the
+floor is not read at all, since it reads no clock (F.4). `LEVEL0_CREDIT_NS` keeps `LEVEL0_FLOOR_NS`.
+The credit counts a run beside an owner that then came to wait, which is H.2's other rule.
+
+**Hold 1: each lever alone, and the four together** (12:37–13:31, the integrator's window, the
+lock held throughout; every run bracketed by CPU readings, medians of 5, on 15 workers unless
+noted). The builds were `git archive`s at paths of the same length:
+- m, main c81b0a81;
+- l1 to l4, one lever each, the others' switches on; l4 is lever 4 against its 5 µs run floor;
+- l4b, lever 4 against 15 µs;
+- all, every lever;
+- all-no-l2, every lever but the second.
+
+Beside `level0_costs`' sections (run as committed, main's bench binary) ran one scratch row, lever
+2's target: **the long loop**. It is a doit's own loop of 200 iterations, each making four
+independent sends — `400 factorial` to `403 factorial`, about 470 µs each — observed at the
+iteration's end, on 15 workers, flag off and on alternating, timed inside the doit.
+
+The integrator refined the keep rule as the hold began: a lever is judged alone and by its share
+in the combination. A lever whose cost alone another kept lever removes stays if `all` costs no
+more than `all` without it on that lever's target row and on the corpus row, and no G.5 row loses;
+a lever that fails both alone and in the combination goes. So the corpus section gained `all` and
+`all-no-l2`. The refinement reached the hold one minute into that section. The hold's script was
+stopped by its pids with the lock left in place, `all-no-l2` was built (about 20 s, nothing
+measuring), and the script started again, taking the same lock over (12:39:21).
+
+| row (G.1) | m | l1 | l2 | l3 | l4 | l4b | all |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| kernel, 10 µs bodies, 4-way, class (speed-up) | 1.00× | | | 1.01× | **1.40×** | 0.99× | **1.48×** |
+| kernel, 10 µs, 8-way | 1.89× | | | 1.84× | 1.85× | **1.01×** | 1.93× |
+| kernel, 100 µs, 4-way | 3.13× | | | 3.20× | 3.22× | 3.09× | 3.17× |
+| kernel, 100 µs, 8-way | 5.08× | | | 5.07× | 5.06× | 5.07× | 5.04× |
+| idle `plain` (reference executor; on − off) | 0.52 % | 1.80 % | 0.33 % | | | | 0.42 % |
+| idle `full`, the loop's own frame | 2.35 % | 2.72 % | **−0.56 %** | | | | 0.14 % |
+| thrash, guarded, short prefix (on / off) | 0.99× | | | 1.00× | | | 0.98× |
+| thrash, guarded, long prefix | 1.00× | | | 1.00× | | | 0.99× |
+| thrash, pure 50 µs observed at once | 0.99× | | | 1.00× | | | 0.99× |
+| the long loop (speed-up) | 1.01× | | **2.32×** | | | | **2.65×** |
+| the corpus's tests under the flag, parallel (/ m) | 1.000× | 1.009× | 1.017× | 1.009× | 1.018× | | 0.997× |
+
+The paired ranges, run by run:
+- 10 µs kernels: m 1.00–1.02× (4-way) and 1.82–1.91× (8-way); l4 1.37–1.42× and 1.83–1.87×; all
+  1.42–1.53× and 1.89–2.03×; l3's 8-way 1.82–1.89×.
+- Idle: m's `plain` −0.42 to 1.76 %, l1's 1.11 to 2.34 %.
+- The long loop: l2 2.10–2.38×, all 2.50–2.75×.
+- The corpus row, each build paired with m in the same round:
+
+  | build | ratio to m | paired range |
+  |---|---:|---|
+  | l1 | 1.009× | 0.965–1.016× |
+  | l2 | 1.017× | 0.976–1.029× |
+  | l3 | 1.009× | 0.980–1.017× |
+  | l4 | 1.018× | 0.984–1.022× |
+  | all | 0.997× | 0.980–1.016× |
+  | all-no-l2 | 0.996× | 0.978–1.000× |
+
+  m's own rounds spread 32.4–33.6 s. All against all-no-l2, paired: 1.002× (0.994–1.024×).
+- Counts in the rows: m's `plain` loop 47 512 candidacies (about 45 000 of them refusals of
+  `roomFor:`'s receiver), l1's 4 114, all's 18. The `full` row: m 9 attempts then the full table,
+  l2 55 then the predictor's suppression for good. Thrash's short prefix: drops 11 → 3 with lever
+  3, and the sends never considered 17 933 → 19 989. The long loop: m 8 attempts, l2 and all
+  800 of 800.
+
+The single-lever builds read +0.9 to +1.8 % on the corpus row and both combinations −0.3 to −0.4 %:
+at the edge of the row's spread, and m is another tree than the w builds. No build had every switch
+off to give a same-tree baseline.
+
+**The counts behind the corpus row** (the attribution, the whole suite under `--reference --level0`,
+seed 1; data, not a measurement):
+
+| configuration | candidates | suppressed | refused | attempts | accepted | dropped | rewinds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| main's behaviour | 2 653 319 | 1 054 104 | 1 512 642 | 86 573 | 65 813 | 20 760 | 19 535 |
+| lever 1 alone | 1 266 318 | 1 004 867 | 176 862 | 84 589 | 64 876 | 19 713 | 18 504 |
+| lever 2 alone | 2 022 982 | 939 513 | 983 530 | 99 939 | 75 375 | 24 564 | 23 056 |
+| lever 3 alone | 1 790 251 | 542 077 | 1 166 982 | 81 192 | 64 835 | 16 357 | 15 426 |
+| every lever but the second | 429 323 | 226 454 | 124 371 | 78 498 | 62 934 | 15 564 | 14 647 |
+| every lever | 352 597 | 240 954 | 21 528 | 90 115 | 71 348 | 18 767 | 17 621 |
+
+Lever 4 reads no clock under the reference executor and changes none of these. Under `--parallel
+--level0` (timing-dependent, one run each): every lever, 147 677 attempts, 100 008 accepted (97 176
+of them zero overlap) and 47 669 dropped; every lever but the fourth, 146 406, 98 448 and 47 958;
+main's behaviour, 146 647, 92 427 and 54 220.
+
+Lever 2 adds about 20 % drops and rewinds even inside the combination (18 767 against 15 564):
+- a freed slot lets a drop-prone method try again where the full table had stopped it —
+  `SystemChange class >> kind:behavior:selector:`, `Integer >> printOn:base:`,
+  `SequenceableCollection >> replaceFrom:to:with:startingAt:`;
+- lever 3's cap shortens each method's run of drops but does not take that back;
+- the corpus row does not see it within its spread.
+
+**The integrator's decisions** on Hold 1 (`final` = every lever, lever 4 against its 5 µs run
+floor, the switches removed; l4b rejected):
+- **Lever 1, kept.** Its count target falls 88 %. The `Plain` row alone reads 1.80 %, within G.5's
+  2 %: the lever only removes work, about 45 000 candidacy tests or some 3 ms of the 3 s loop, and
+  l1's flag-off loop moved too (3054 against 3074 ms), a layout reading. In the combination the row
+  reads 0.42 %, under m's 0.52 %.
+- **Lever 2, kept.** Its targets gain well outside the spread: the long loop 1.01× → 2.32× alone
+  and 2.65× in `all`; the `full` row 2.35 % → −0.56 % alone and 0.14 % in `all`. The corpus row
+  ties in the combination, which meets "costs no more".
+- **Lever 3, kept.** The eight-way 10 µs kernel holds within its spread, where Hold 7's single cap
+  gave 1.67×. Thrash drops 11 → 3 before a lasting suppression, every factor 1.00×.
+- **Lever 4, kept.** The four-way 10 µs kernel goes 1.00× → 1.40× alone and 1.48× in `all`; the
+  eight-way holds. Against 15 µs (l4b) it loses the eight-way's gain, 1.89× → 1.01×, as the
+  derivation above predicts: rejected.
+
+**Hold 2: the combination as it ships** (13:41–14:36, the integrator's window). The builds:
+- `final`, 810bba16: every lever, the switches removed, a `git archive` at a path of main's
+  length;
+- m;
+- `all-no-l4` (every lever but the fourth), beside them in the corpus row and the class 10 µs
+  kernels, for lever 4's share as the refined rule asks.
+
+The sections ran in the integrator's order. The `plain` row at 1 280 and 2 560 bytes, the order's
+last but one, did not fit the 58 minutes and was skipped. The idle rows at pad 0 are all within 2 %,
+and P2.3 measures the release candidate.
+
+| row (G.1) | m | final |
+|---|---:|---:|
+| kernel, class, 10 µs, 4-way | 1.02× | **1.51×** (1.44–1.54) |
+| kernel, class, 10 µs, 8-way | 1.87× | **1.94×** (1.93–1.97) |
+| kernel, class, 100 µs, 4-way | 3.11× | 3.16× |
+| kernel, class, 100 µs, 8-way | 5.11× | 5.12× |
+| kernel, instance, 10 µs, 4-way | 1.00× | **1.46×** |
+| kernel, instance, 10 µs, 8-way | 1.87× | **1.95×** |
+| kernel, instance, 100 µs, 4-way | 3.18× | 3.16× |
+| kernel, instance, 100 µs, 8-way | 5.02× | 5.03× |
+| kernel, class, 10 µs, 8-way, reference executor | 0.91× | 0.90× |
+| idle `plain` (reference; on − off) | 0.69 % | 0.86 % |
+| idle `rejected` | 0.31 % | 0.91 % |
+| idle `pure` | 0.60 % | 0.16 % |
+| idle `suppressed` | 1.59 % | 0.69 % |
+| idle `full` | 1.66 % | **−1.05 %** |
+| thrash, reference executor (three rows) | 0.98, 1.00, 0.98× | 0.99, 0.99, 0.99× |
+| thrash, 15 workers (three rows) | 0.99, 1.00, 0.99× | 0.98, 1.00, 0.98× |
+| attempt (1 µs, 1 and 15 workers), handoff | 1.01–1.02× | 1.00–1.02× |
+| the long loop | 1.01× | **2.34×** (2.26–2.42) |
+| the corpus's tests under the flag, parallel (/ m) | 1.000× | 0.999× (0.994–1.020) |
+
+Beside them, `all-no-l4`:
+- 4-way 10 µs, 1.01×, and 8-way, 1.89×, against final's 1.51× and 1.94×;
+- the corpus row 0.999× (0.992–1.007), final against `all-no-l4` 1.003× (0.996–1.016).
+
+Lever 4's share is the 10 µs kernels' gain, at no corpus cost beyond the spread.
+
+The reference executor's eight-way 10 µs kernel stays at 0.90× against 0.91×, with the same
+68 162 attempts. None of the levers acts there: nothing is refused or dropped, its candidate
+frames return, and the reference executor reads no clock. Its 0.89–0.91× is the cost of the
+attempts the seed lets run beside nothing, and the slice leaves it alone, as the brief asks.
+
+The thrash rows suppress after 3 drops instead of 11: the sends never considered go
+17 933 → 19 989 of 20 000, and 3 of 2 000 with the long prefix.
+
+**The flag-off checks on `final`** (`family_costs --only scaling --warm`, then
+`tools/baseline_check.py --bench-output`):
+- Cold: **10.07×, 8.99× and 5.59×**, against at least 8×, 7× and 5×. Warm: 10.76×, 8.74× and
+  5.66×.
+- The tool exits 1, for one reason only: its recorded section's commit, 9e0b819, is not this tree
+  (183 files changed since), so it answers "re-measure the baseline on this tree", as its contract
+  says it should. None of the three checks fails; P2.3 re-measures on the candidate.
+- The bench marked its section: the closing reading was 8.6 %.
+
+**The per-method attribution** (its own commit; for WS-C9.1's ranking). The feature
+`level0-stats` of `mt-interp`, forwarded by `manytalk`, builds a measuring binary that is never
+shipped, as `barrier-stats` is. It counts per candidate method what `RuntimeDiagnostics levelZero`
+counts per session (N.1):
+- `candidates` and `suppressed`, N.1's counters, a countdown under back-off included;
+- `refused`, the candidacies the predictor let through that issued no attempt, by C.1's cause:
+  `refused_process` (item 3), `refused_full` (item 5), `refused_receiver` and `refused_argument`
+  (item 2), `refused_authority` (B.2), `refused_unscheduled`, `refused_inline` (H.3) and
+  `refused_other`, the remainder (no attempt id left, a wrong arity), so that `candidates =
+  suppressed + refused + attempts` for every method;
+- `attempts`, `accepted` and of those `zero_overlap` (H.2's verdict), `dropped` and its causes as
+  N.1 counts them, `rewinds` (C.7, C.8);
+- `backoffs`, the lessons that lengthened the method's suppression;
+- `attempt_us`, the accepted attempts' own runs (`note_started` to `note_done`), summed; 0 under
+  the reference executor, which reads no clock.
+
+Each worker counts into a table of its own (`mt_interp::level0_stats::Local`, a field of the
+interpreter in this build only), keyed by the method's and its selector's identity hashes and
+named `Class>>selector` (`Class class>>selector` on the class side) at the method's first event.
+The default build compiles none of it: the module, the field and every recording statement are
+`#[cfg(feature = "level0-stats")]`, and a refusal the default build answers with `?` is counted by
+a look of its own before it. **The default binary's machine code is the same with and without the
+attribution.** Built from the levers alone and from the levers with the attribution, at paths of
+the same length (the trees of 97ddf26c), the two `manytalk` binaries' `__TEXT,__text` sections
+are byte for byte equal: 3 667 516 bytes, the same SHA-1. Only `__DATA_CONST`'s panic locations
+differ, by their line numbers.
+
+How to build and read it:
+
+```sh
+cargo build --release -p manytalk --features level0-stats
+export MANYTALK_LEVEL0_STATS=stats.tsv
+target/release/manytalk test --image kernel.mtimage --level0
+target/release/manytalk test --image kernel.mtimage --level0 --parallel
+```
+
+`MANYTALK_LEVEL0_STATS=1` (or `stderr`) prints the report to standard error; any other value names
+a file the report is appended to, as the command returns. A report is a line `# level0-stats:
+<the command line>`, a header row, one tab-separated row per method name — every worker's counts
+summed; a method replaced by a code change summed with its predecessor under their one name —
+sorted by `candidates`, then `refused`, then `attempts`, all descending, and a last line `#
+totals:` with each column's sum. Any column ranks: `refused` for the candidacies that never pay,
+`dropped` and `rewinds` for the attempts a guard undoes, `zero_overlap` for those that overlap
+nothing, `attempt_us` over `accepted` for the bodies' length. A test of the measuring build
+(`the_per_method_attribution_sums_to_the_session_counters`) checks that the reference executor's
+per-method counts sum to the session's counters cause by cause; `scripts/check.sh` lints the
+feature.
+
+**What WS-C9.1 must know.**
+
+- **The corpus's flag-on cost does not sit in refusals.** On `final` the corpus's tests under the
+  flag cost what they cost on main: 0.999× (paired 0.994–1.020×, Hold 2). That holds although the
+  suite's refusals fell 88 %, its candidacies 87 % and its drops about 10 %. The 10–12 % the flag
+  costs the corpus (WS-P2.2) is elsewhere. As far as the counts and the attribution show, it sits
+  in **attempts that overlap nothing**.
+
+  Under `--parallel --level0` with every lever, the suite makes 147 677 attempts:
+  - 100 008 accepted, 97 176 of them zero overlap;
+  - 47 669 dropped, with 44 625 rewinds.
+
+  So nearly every attempt in the corpus is observed at once. Its owner helps it or waits for it, so
+  the attempt runs on the owner's own critical path in the guarded `Speculative` mode:
+  - an accepted one adds the attempt's fixed cost (about 2.4 µs a round trip, WS-P2.2's `handoff`
+    row) and the mode's checks to work the owner would have done anyway;
+  - a dropped one is paid twice. The owner runs it until its guard, rewinds, then runs the send
+    again inline.
+
+  The accepted attempts' own runs sum to 5.18 s, about 52 µs each, against the suite's 33 s. If the
+  dropped attempts ran as long before their guards, the 47 669 drops alone would waste about 2.5 s,
+  most of the flag's 3–4 s.
+
+  Where the drops come from:
+  - compiler-like code and the change machinery (below);
+  - re-learning after every code modification (the epoch point below).
+
+  **What the attribution cannot see:**
+  - the time spent in dropped attempts, since a drop records no completion (`note_done` is a
+    completion's);
+  - the owner's own time helping or waiting;
+  - the rewind and the inline re-execution;
+  - the `Speculative` mode's per-access checks against the `Plain` mode;
+  - the resolutions at observations and barriers.
+
+  A profile or an extension of the measuring build (a drop's elapsed time from the owner's clock;
+  helped and waited per method) would close those gaps. These are rows for WS-L, not this slice's.
+
+- **Rank on a binary with the levers that ship** (`cargo build --release --features level0-stats
+  -p manytalk` on this slice or later). The levers change the ranking. On main the top of the
+  suite's table (reference executor, seed 1) is refusals:
+  - `HashedCollection >> scanFor:`, 341 943 candidacies;
+  - `OrderedCollection >> at:`, 307 946;
+  - `OrderedCollection >> do:`, 100 613;
+  - `SequenceableCollection >> do:`, 99 938;
+  - `Dictionary >> at:ifAbsent:`, 62 374;
+  - `PackageManager >> literalsOf:include:`;
+  - `Parser >> expression`, `skipPeriods`, `statement`, `keywordParts` and `literal`;
+  - `Scanner >> indexOfByte:from:`;
+  - `ToolSession >> takeSharedActors`.
+
+  Each is refused at its receiver or an argument at every send, and lever 1 leaves a few hundred of
+  each. A ranking built on main would send the review after costs that are gone.
+- **What remains is drops and their rewinds** (`dropped`, `rewinds`). These are target 2's first
+  rows:
+  - the change machinery and compiler-like code: `SystemChange class >> kind:behavior:selector:`
+    (every attempt dropped by a guard), `SequenceableCollection >> replaceFrom:to:with:startingAt:`,
+    `Integer >> printOn:base:`, `SequenceableCollection >> hash`, `Parser >> pragmas` and
+    `temporaries`, `String class >> withAll:`, `ClassDefinitionReader >> pairs:at:`;
+  - collection iteration with blocks: `ValueSequence >> do:`, `SequenceableCollection >> select:`
+    and `,`, `OrderedCollection >> collect:`;
+  - `TestCase >> assert:equals:`.
+- **Lever 2's extra drops are target 2's too.** A slot freed at its acceptance lets a drop-prone
+  method attempt again where the full table had stopped it. The shipped levers drop about 20 % more
+  than every lever but the second: 18 767 against 15 564 in the suite under the reference
+  executor, rewinds 17 621 against 14 647. The methods behind those drops are the ones above. A
+  rewrite that keeps such a method out of candidacy removes the drops at their source: the summary
+  rejecting it, or its write moved out of the speculated callee.
+- **The predictor forgets at every code modification** (H.2: a record lasts "until the epoch
+  moves"). The corpus's tests compile and install code hundreds of times, so a drop-prone method is
+  re-learnt after each modification: 3 drops before a lasting suppression with lever 3's cap, 11
+  before it. With every lever, `SystemChange class >> kind:behavior:selector:` made 711 attempts,
+  all dropped, with 738 back-offs, over a couple of hundred epochs. That cost belongs to
+  code-modifying workloads, not to a program's steady state. Before calling a method expensive,
+  rank by `dropped` against `backoffs` (about 3 back-offs per epoch under the cap), or run the
+  workload without modifying code. Whether a record should survive a modification that leaves its
+  own method untouched is a **mechanism question for later**, WS-L's and not this slice's: it
+  would change H.2's "until the epoch moves".
+- **The counts are per candidate method, not per call site.** A method sent from many sites sums
+  them. The receiver's class is in the predictor's key but not in the table, which sums every
+  class's sends under the defining class's `Class>>selector`.
+- **Deterministic counts come from `--reference --level0`.** The parallel executor's counts move
+  with timing — zero overlap, the floor, the table's fill — and only it fills `attempt_us`.
+
+**H.2's stream defaults after the slice:**
+- `LEVEL0_DROP_BACKOFF_MAX` 2 (new): drops and refusals.
+- `LEVEL0_BACKOFF_MAX` 10: zero-overlap lessons only.
+- `LEVEL0_RUN_FLOOR_NS` 5 µs (new): an attempt's own run.
+- `LEVEL0_FLOOR_NS` 15 µs: an attempt without a recorded start.
+- `LEVEL0_CREDIT_NS` 15 µs, `LEVEL0_ZERO_OVERLAP` 4, `LEVEL0_ELIGIBLE_SENDS` 4: unchanged.
+
+H.2's, C.5's, C.6's and D.4's text carries a note pointing here.
+
+**Departures.**
+1. *Lever 4's floor.* The brief named the measure: the attempt's own run. The slice also gives the
+   run a floor of its own, 5 µs (the derivation above). The integrator accepted it for measurement,
+   with the run against 15 µs measured beside it, and the keep rule decided.
+2. *The keep rule refined during Hold 1.* The integrator added a lever's share in the combination
+   to the rule. Lever 2's corpus row ties in the combination (`all` against `all-no-l2`, 1.002×) and
+   lever 4's (`final` against `all-no-l4`, 1.003×), both within the spread. "Costs no more" is met;
+   "beats" would not have been.
+3. *Hold 1 restarted once, its lock kept.* The refinement arrived one minute into the corpus
+   section. That section's script was stopped by its pids and `all-no-l2` was built while nothing
+   measured. The section then started again under the same lock, the hold's 58 minutes counted
+   from the first taking.
+4. *The zero cost of the attribution* is shown by the machine code, not by idle timings (the
+   attribution above). The integrator took that as stronger evidence than a timing, which settles
+   the brief's verify item 4.
+5. *`a_full_table_runs_the_next_send_inline`* counts accepted attempts, at most eight. Its answer's
+   `printString` now issues attempts of its own once the nine sends' slots are freed (lever 2).
+6. *The Plain row at 1 280 and 2 560 bytes* was not measured on `final`, skipped by the
+   integrator's order when Hold 2 ran short; the idle rows at pad 0 are all within 2 %.
+
+**Verification.** Every heavy job was started through a guard that waits while the measuring lock
+exists. Before the holds, on the tree with every lever and its switches (97ddf26c):
+- the suite under both executors with and without the flag, and the fault-injection build's: the
+  counts below;
+- `Conformance-LevelZero` over reference seeds 1 to 300 and parallel seeds 1 to 100, and under
+  GC stress 7 with each executor;
+- `level0_model` at its full bound, and `level0_rows`;
+- `scripts/check.sh`, green;
+- the Level 0 tests under each switch, and under `level0-stats`.
+
+After the holds, on the final tree merged with main 1a28e49c (47a761e0, the code of 810bba16):
+- **the suite**, 1815 tests: 1724 passed and 91 skipped under each executor without the flag; 1771
+  passed and 44 skipped with it;
+- **the fault-injection build**: 1768 passed and 47 skipped without the flag; all 1815 with it.
+  These are main's counts; the slice adds no SUnit test;
+- **`mt-interp`'s Level 0 tests**: 15 of 15, two of them new. With `level0-stats`, 16, the
+  attribution's own test among them, and the module's unit test;
+- **`Conformance-LevelZero`** under `--level0`: 47 of 47 over reference seeds 1 to 300 and
+  parallel seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the debug build, 47 of 47 with the
+  reference executor and 47 of 47 with the parallel one (under `--timeout 300`);
+- **`level0_model`** at its full bound, and **`level0_rows`**: 3 and 6 tests passed;
+- **`scripts/check.sh`**: green (14:56–15:15). The workspace's tests: 1 189 passed, 5 ignored.
+  Clippy with and without `barrier-stats` and `level0-stats`. The conformance matrix: 311
+  requirements. `tools/docs_check.py`: 122 links in 81 files. The tools' tests: 307;
+- **the stage-7 gate over 100 seeds**, a rehearsal (`scripts/stage7-gate.sh --seeds 100`,
+  15:15–15:40): every step passed. That covers the stage-6 gate under both executors, the flag on
+  under each executor, the soaks, GC stress, the differential check and the workloads, the exit
+  tests, the model check, the stage plans and the matrix. Stage 7's 292 rows pass, every test of
+  stages 1 to 7 over 100 seeds. It was a dry run, as below 1000 seeds, so nothing was recorded;
+- **the image**: 580 classes and 6959 methods, as main's; runtime layout 10; version 0.1.0.
+
+The attribution's builds — every lever configuration, `level0-stats` on — gave the suite's
+outcomes under the flag with both executors, as the default builds give them.
+
+No lock is held and no process of the slice is running at its end.

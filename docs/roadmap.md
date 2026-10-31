@@ -2102,6 +2102,22 @@ of use, a socket's timeouts —; the gates under Git Bash with Windows arms; sli
 WS-N1.3 on the Mac and WS-N2.1 on the owner's machine before the candidate; five questions for the
 owner.
 
+Slice WS-L1.5 (2026-10-31) answered L1.4's four WS-L questions with four levers on restricted
+Level 0's own penalties, each measured alone and together in two holds, and all four kept:
+- a refusal of a candidate's receiver or argument teaches the method's predictor record, as a drop
+  does — the suite's refusals −88 %;
+- an accepted slot is freed at its acceptance (D.5 amended), so a loop in a long-lived frame keeps
+  speculating — a doit's own loop of four independent sends ran 1.01× and now runs 2.34×;
+- drops and refusals back off to a cap of 2, zero-overlap lessons to 10;
+- the predictor's floor measures an attempt's own run against 5 µs, its wake left out — the
+  four-way kernel of 10 µs bodies, 1.00× before, runs 1.46–1.51× on 15 workers.
+
+The 100 µs kernels, the idle rows, thrash and the flag-off checks hold. The corpus's tests under
+the flag cost what they cost before (0.999×), so their 10–12 % does not sit in refusals: in attempts
+that overlap nothing, the dropped ones above all, WS-C9.1's starting point. The slice also built
+that review's tool, restricted Level 0's per-method attribution: a measuring build, never shipped,
+whose default binary's machine code is unchanged (ADR-022 "Implementation notes of slice L1.5").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
