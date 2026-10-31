@@ -7,10 +7,19 @@
 //! them after the copy, the world still stopped. Since slice WS-W2.1 (ADR-023 B.2, C, D.6; runtime
 //! layout version 10) it applies the **weak policy** ([`crate::weak`]): each weak object's
 //! referents are cleared, kept or traced strongly as its own H1 tag decides, for that collection.
+//!
+//! Since slice WS-W2.3 (ADR-023 D.3) the **symbol table** is weak on allocations: the array of
+//! special object 5 (`mt_core::layout::symbol_table::SYMBOLS`) is copied without its slots being
+//! traced, and once the strong edges are closed — after the weak policy's settlement, before the
+//! weak pass — a Symbol nothing else reached is dropped and the array compacted in the same round,
+//! the order kept and `SIZE` lowered, so that no reader ever meets a hole. The array keeps its
+//! pointer format: the weakness is the collector's treatment of one well-known object, found
+//! from the image root as `mt-boot` lays it out ([`SymbolTable`]).
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use mt_core::layout::{special_objects, symbol_table};
 use mt_core::{AttemptId, Branch, Format, Header0, ObjectId, Oop};
 
 use crate::SharedHeap;
@@ -132,6 +141,69 @@ pub struct GcStats {
     /// The collections that took a tag census for their hooks (ADR-022 J row 5; slice WS-A12.3):
     /// those whose hooks had retired tags awaiting a proof.
     pub censuses: u64,
+    /// Symbols dropped from the symbol table because nothing else reached them (ADR-023 D.3,
+    /// D.5; slice WS-W2.3: `RuntimeDiagnostics weakReferences`' `symbolsDropped`).
+    pub symbols_dropped: u64,
+}
+
+/// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
+/// object 5 of the image root, `{ SYMBOLS. SIZE }` (`mt_core::layout::symbol_table`), whose
+/// `SYMBOLS` array the collection treats as weak on allocations. Found by the layout `mt-boot`
+/// gives an image — a special-objects array of exactly `special_objects::COUNT` slots whose slot
+/// 5 is a pointer object of `symbol_table::SLOT_COUNT` slots holding a pointer array and a
+/// `SIZE` within it —, so a heap without an image (a test's, the builder's before it installs the
+/// root) has none and its collections treat nothing so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SymbolTable {
+    /// The table object `{ SYMBOLS. SIZE }`, in from-space.
+    table: Oop,
+    /// Its `SYMBOLS` array, in from-space.
+    array: Oop,
+    /// Its `SIZE`: the entries in use, sorted by their bytes; the slots past it are `nil`.
+    size: usize,
+}
+
+impl SymbolTable {
+    /// The symbol table under `root`, the image root, in `space` (from-space before the copy:
+    /// no header is a forwarding one yet but a discarded chunk's, which fails the check), or
+    /// `None` when `root` is no special-objects array as `mt-boot` lays it out.
+    pub(crate) fn find(space: &Space, root: Oop) -> Option<SymbolTable> {
+        /// The index and shape of a pointer object of `space` referenced by `oop`.
+        fn pointers(space: &Space, oop: Oop) -> Option<(usize, crate::space::Shape)> {
+            if !oop.is_reference() || !space.covers(oop.raw()) {
+                return None;
+            }
+            let i = ((oop.raw() - space.base) >> 3) as usize;
+            if i >= space.top()
+                || Header0::from_raw(space.load(i))
+                    .forwarding_address()
+                    .is_some()
+            {
+                return None;
+            }
+            let shape = space.shape_at(i)?;
+            (shape.format == Format::Pointers).then_some((i, shape))
+        }
+        let slot = |at: usize, shape: crate::space::Shape, k: usize| {
+            Oop::from_raw(space.load(at + shape.body_offset + k))
+        };
+        let (r, root_shape) = pointers(space, root)?;
+        if root_shape.len != special_objects::COUNT {
+            return None;
+        }
+        let table = slot(r, root_shape, special_objects::SYMBOL_TABLE);
+        let (t, table_shape) = pointers(space, table)?;
+        if table_shape.len != symbol_table::SLOT_COUNT {
+            return None;
+        }
+        let array = slot(t, table_shape, symbol_table::SYMBOLS);
+        let (_, array_shape) = pointers(space, array)?;
+        let size = slot(t, table_shape, symbol_table::SIZE)
+            .small_integer_value()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n <= array_shape.len)?;
+        Some(SymbolTable { table, array, size })
+    }
 }
 
 /// The copier: from-space and to-space are two spaces at disjoint virtual bases.
@@ -160,6 +232,8 @@ pub(crate) struct Copier<'a> {
     weak_strong: u64,
     weak_values: u64,
     discarded_cleared: u64,
+    /// The Symbols the symbol table's treatment dropped ([`Copier::settle_symbols`]).
+    symbols_dropped: u64,
     /// The tag census the hooks asked for (ADR-022 J row 5): every copied object's H1 tag is
     /// noted; an empty census, covering nothing, when none was asked for or the copy is an image's
     /// relocation.
@@ -366,6 +440,88 @@ impl Copier<'_> {
         }
     }
 
+    /// Copies `w` — the symbol table's array (ADR-023 D.3) — as the first object of the copy, so
+    /// that it opens its chunk, and moves that chunk's scan past it: its slots are never traced,
+    /// whatever reaches the array (the table, a grower's root), and
+    /// [`settle_symbols`](Self::settle_symbols) decides them. Answers the copy's to-space index.
+    /// Nothing else may have been copied before it.
+    fn copy_unscanned(&mut self, w: Oop) -> usize {
+        let copied = self.fwd(w);
+        let at = self.to.index(copied);
+        let ci = self
+            .chunks
+            .iter()
+            .rposition(|c| c.start <= at && at < c.end)
+            .expect("the copy lies in a to-space chunk");
+        debug_assert_eq!(
+            self.scan[ci], at,
+            "the symbol array is its chunk's first object"
+        );
+        self.scan[ci] = at
+            + self
+                .to
+                .shape_at(at)
+                .expect("copied objects have valid headers")
+                .total_words();
+        at
+    }
+
+    /// The symbol table's treatment (ADR-023 D.3), once the strong edges are closed — after the
+    /// weak policy's settlement and, with ephemerons, their fixpoint — and before the weak pass:
+    /// each of the first `table.size` entries of the array copied at `at` is kept when something
+    /// else copied its Symbol — a method's literal or selector, a binding's key, a class's name, a
+    /// field of any object, a traced root such as the interpreter's `KnownSelectors` — and dropped
+    /// otherwise; the survivors move down in their order (byte order, so the binary searches stay
+    /// valid), every slot after them becomes `nil` and the table's `SIZE` their count. So no
+    /// reader — `find_symbol`, `intern`, the live compiler, `inspect`, `verify`, a saved image —
+    /// meets a hole. Copies nothing. A Symbol is a value with no lifetime of its own: interned
+    /// again later, it is `==` to every Symbol of its spelling (§1.1) and hashes alike.
+    fn settle_symbols(&mut self, table: SymbolTable, at: usize) {
+        let shape = self
+            .to
+            .shape_at(at)
+            .expect("copied objects have valid headers");
+        let body = at + shape.body_offset;
+        let mut kept = 0;
+        for i in 0..table.size {
+            let w = Oop::from_raw(self.to.load(body + i));
+            let survivor = if w.is_reference() {
+                // A Symbol something else reached is forwarded; one in a discarded chunk
+                // (forwarding address 0) cannot be — the table's Symbols are allocated outside
+                // every attempt (ADR-019 C.6) — and goes with the dead ones.
+                match Header0::from_raw(self.from.load(self.from.index(w))).forwarding_address() {
+                    Some(addr) if addr != 0 => Some(addr),
+                    _ => None,
+                }
+            } else {
+                Some(w.raw())
+            };
+            match survivor {
+                Some(word) => {
+                    self.to.store(body + kept, word);
+                    kept += 1;
+                }
+                None => self.symbols_dropped += 1,
+            }
+        }
+        // The slots past the survivors — the dropped entries' and those past the old `SIZE`,
+        // which still hold from-space words — become the new `nil`.
+        for i in kept..shape.len {
+            self.to.store(body + i, self.nil.raw());
+        }
+        let h0 = Header0::from_raw(self.from.load(self.from.index(table.table)));
+        if let Some(addr) = h0.forwarding_address().filter(|&addr| addr != 0) {
+            let t = self.to.index(Oop::from_raw(addr));
+            let t_shape = self
+                .to
+                .shape_at(t)
+                .expect("copied objects have valid headers");
+            let size = Oop::small_integer(kept as i64).expect("a table size fits a SmallInteger");
+            self.to
+                .store(t + t_shape.body_offset + symbol_table::SIZE, size.raw());
+        }
+    }
+
     /// The weak pass (ADR-023 B.2) over the allocation-weak and application-weak objects: a
     /// forwarded referent is followed — something else reached it, or it is a value an
     /// application-weak object kept —, anything else is cleared to `nil`: dead, or in a discarded
@@ -407,6 +563,8 @@ pub(crate) struct Collected {
     /// The value referents application-weak objects kept (ADR-023 B.2).
     pub(crate) weak_values: u64,
     pub(crate) discarded_cleared: u64,
+    /// The Symbols dropped from the symbol table (ADR-023 D.3; slice WS-W2.3).
+    pub(crate) symbols_dropped: u64,
     /// The root slots visited (ADR-021 E.1).
     pub(crate) roots: u64,
 }
@@ -423,7 +581,10 @@ impl SharedHeap {
     /// policy comes from (ADR-023 B.2, D.6): the processes the roots hold report the owners inside
     /// transaction attempts while they are traced (`crate::weak`), and once the roots are traced
     /// and the scan has drained, a copy that met a weak object asks its policy for each weak
-    /// object's tag; one that met none asks nothing.
+    /// object's tag; one that met none asks nothing. The image's symbol table, when the image root
+    /// has one ([`SymbolTable::find`]), is weak on allocations under every source — a collection's
+    /// and the load's alike (D.3, D.6) —: its array is copied first with its slots untraced, and
+    /// compacted before the weak pass ([`Copier::settle_symbols`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn copy(
         &self,
@@ -448,6 +609,19 @@ impl SharedHeap {
                 i += n;
             }
         }
+        // ADR-023 D.3: the symbol table, read before anything moves (a discarded chunk's objects,
+        // marked above, fail the check). The world is stopped and every interning path holds the
+        // symbol lock only around reads and in-place writes, never across a safepoint, so the
+        // lock is free and the table consistent here.
+        let symbols = SymbolTable::find(from, self.image_root());
+        debug_assert!(
+            symbols.is_none()
+                || !matches!(
+                    self.symbols.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ),
+            "the symbol lock is never held across a safepoint (ADR-023 D.3)"
+        );
         let mut new_ids =
             std::mem::take(&mut *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()));
         new_ids.clear_for(old_ids.len());
@@ -473,8 +647,12 @@ impl SharedHeap {
             weak_strong: 0,
             weak_values: 0,
             discarded_cleared: 0,
+            symbols_dropped: 0,
             census,
         };
+        // ADR-023 D.3: the symbol table's array first, its slots never traced — whatever else
+        // reaches the array —, so that only what reaches a Symbol from elsewhere keeps it.
+        let symbol_array = symbols.map(|table| cp.copy_unscanned(table.array));
         // ADR-023 C.3: every process traced from here on that is inside a transaction attempt
         // reports itself, on this thread, where every root set — the leader's and the lent ones —
         // is traced.
@@ -518,6 +696,11 @@ impl SharedHeap {
                 WeakPolicySource::Load => cp.settle_weak(&mut LoadPolicy),
             }
         }
+        // ADR-023 D.3: the strong edges are closed — nothing copies a Symbol from here on —, so
+        // the symbol table keeps exactly the Symbols something else reached.
+        if let (Some(table), Some(at)) = (symbols, symbol_array) {
+            cp.settle_symbols(table, at);
+        }
         cp.process_weak();
         Collected {
             chunks: cp.chunks,
@@ -527,6 +710,7 @@ impl SharedHeap {
             weak_strong: cp.weak_strong,
             weak_values: cp.weak_values,
             discarded_cleared: cp.discarded_cleared,
+            symbols_dropped: cp.symbols_dropped,
             roots: visited,
         }
     }
@@ -647,6 +831,7 @@ impl SharedHeap {
         stats.weak_held_strongly += collected.weak_strong;
         stats.weak_values_kept += collected.weak_values;
         stats.discarded_refs_cleared += collected.discarded_cleared;
+        stats.symbols_dropped += collected.symbols_dropped;
         stats.last_pause = pause;
         stats.total_pause += pause;
         stats.max_pause = stats.max_pause.max(pause);

@@ -3,8 +3,9 @@
 //! stability (§2.1, §2.2), the Feistel bijection, ID exhaustion, order-free IDs, per-attempt
 //! chunks (ADR-006 hook 11), `Roots` rewriting, weak slots — since slice WS-W2.1 under the weak
 //! policy (ADR-023 B.2, D.6): the policy table under a policy function standing for the tables,
-//! the owners traced inside attempts, the load's strong treatment —, value completion, gc_stress
-//! and image corruption (ADR-005).
+//! the owners traced inside attempts, the load's strong treatment —, since slice WS-W2.3 the
+//! symbol table weak on allocations and compacted in its order (ADR-023 D.3, D.6), value
+//! completion, gc_stress and image corruption (ADR-005).
 
 use std::collections::{HashMap, HashSet};
 
@@ -1546,6 +1547,160 @@ fn weak_objects_keep_their_format_and_live_referents_through_save_and_load() {
     );
     assert_eq!(h.format(referent), Format::Pointers);
     assert_eq!(h.tag(lent), Tag(6));
+}
+
+/// The spellings of the image's symbol table at the image root's special object 5, in table
+/// order, its `SIZE` and its capacity (ADR-023 D.3).
+fn symbol_table_of(heap: &Heap) -> (Vec<String>, usize, usize) {
+    use mt_core::layout::{special_objects, symbol_table};
+    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = heap.slot(table, symbol_table::SYMBOLS);
+    let size = heap
+        .slot(table, symbol_table::SIZE)
+        .small_integer_value()
+        .unwrap() as usize;
+    let spellings = (0..size)
+        .map(|i| String::from_utf8(heap.bytes(heap.slot(array, i)).to_vec()).unwrap())
+        .collect();
+    for i in size..heap.len(array) {
+        assert_eq!(heap.slot(array, i), heap.nil(), "slot {i} past SIZE is nil");
+    }
+    (spellings, size, heap.len(array))
+}
+
+#[test]
+fn the_symbol_table_drops_the_symbols_nothing_else_reaches_and_stays_compact() {
+    // ADR-023 D.3 (slice WS-W2.3): the image's symbol table, special object 5 laid out as
+    // `mt-boot` lays it out, is weak on allocations. A Symbol only the table holds is dropped at
+    // the next collection; one a field reaches (an object the image root reaches, as a method's
+    // literal frame) or a root reaches is kept, even when the array itself is a root too (a
+    // grower's): its slots are never traced. The array is compacted in the same round in its
+    // order, `SIZE` lowered, every slot past it nil, and its capacity kept. The image travels
+    // compacted and the load's relocation, which treats the table alike (D.6), drops nothing more.
+    use mt_core::layout::{special_objects, symbol_table};
+    let small = |n: i64| Oop::small_integer(n).unwrap();
+    let mut heap = heap(47, 1);
+    let mut roots = RootSet::new();
+    let names = [
+        "alpha", "beta", "delta", "epsilon", "gamma", "kappa", "omega",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let symbol = heap
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::bytes(class(30), name.len()).in_branch(Branch::Value),
+            )
+            .unwrap();
+        heap.set_bytes(symbol, name.as_bytes());
+        heap.complete_value(symbol, 100 + i as u32).unwrap();
+        roots.push(symbol);
+    }
+    for len in [16, symbol_table::SLOT_COUNT, special_objects::COUNT, 1] {
+        let object = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
+            .unwrap();
+        roots.push(object);
+    }
+    let (array, table, special, literals) = (roots[7], roots[8], roots[9], roots[10]);
+    for i in 0..names.len() {
+        heap.set_slot(array, i, roots[i]);
+    }
+    heap.set_slot(table, symbol_table::SYMBOLS, array);
+    heap.set_slot(table, symbol_table::SIZE, small(names.len() as i64));
+    heap.set_slot(special, special_objects::SYMBOL_TABLE, table);
+    heap.set_slot(special, special_objects::SPECIAL_SELECTORS, literals);
+    heap.set_slot(literals, 0, roots[2]);
+    heap.set_image_root(special);
+    // Rooted from here on: `beta` and `omega`, and the array itself.
+    roots.oops = vec![roots[1], roots[6], array];
+    let dropped = heap.stats().symbols_dropped;
+    heap.collect(&mut [&mut roots]);
+    let kept = (
+        vec!["beta".to_string(), "delta".into(), "omega".into()],
+        3,
+        16,
+    );
+    assert_eq!(symbol_table_of(&heap), kept);
+    assert_eq!(
+        heap.stats().symbols_dropped - dropped,
+        4,
+        "alpha, epsilon, gamma, kappa"
+    );
+    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = heap.slot(table, symbol_table::SYMBOLS);
+    assert_eq!(
+        roots[2], array,
+        "the array is the same object, compacted in place"
+    );
+    assert_eq!(
+        heap.slot(array, 0),
+        roots[0],
+        "beta is the rooted Symbol itself"
+    );
+    assert_eq!(heap.slot(array, 2), roots[1]);
+    assert_eq!(
+        heap.ident_hash(roots[0]),
+        101,
+        "a kept Symbol keeps its hash"
+    );
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        symbol_table_of(&heap),
+        kept,
+        "a second collection drops nothing"
+    );
+    assert_eq!(heap.stats().symbols_dropped - dropped, 4);
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
+    assert_eq!(
+        symbol_table_of(&loaded.heap),
+        kept,
+        "saved compacted, loaded alike"
+    );
+    assert_eq!(
+        loaded.heap.slot(loaded.roots[2], 2),
+        loaded.roots[1],
+        "omega, the persisted root, is the table's entry"
+    );
+    // A Symbol let go of goes at the next collection; the rest close up in order.
+    roots.oops.remove(0);
+    heap.collect(&mut [&mut roots]);
+    let after = (vec!["delta".to_string(), "omega".into()], 2, 16);
+    assert_eq!(symbol_table_of(&heap), after);
+    assert_eq!(heap.stats().symbols_dropped - dropped, 5);
+}
+
+#[test]
+fn a_root_that_is_no_special_objects_array_has_no_symbol_table() {
+    // ADR-023 D.3: only an image root laid out as `mt-boot` lays it out — exactly
+    // `special_objects::COUNT` slots, slot 5 a two-slot table over a pointer array, `SIZE` within
+    // it — has a table the collection treats as weak; any other root's objects are strong.
+    use mt_core::layout::{special_objects, symbol_table};
+    let mut heap = heap(53, 1);
+    let mut roots = RootSet::new();
+    let symbol = heap
+        .alloc(W0, &mut roots, AllocRequest::bytes(class(30), 1))
+        .unwrap();
+    roots.push(symbol);
+    for len in [4, symbol_table::SLOT_COUNT, special_objects::COUNT + 1] {
+        let object = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(31), len))
+            .unwrap();
+        roots.push(object);
+    }
+    let (array, table, root) = (roots[1], roots[2], roots[3]);
+    heap.set_slot(array, 0, roots[0]);
+    heap.set_slot(table, symbol_table::SYMBOLS, array);
+    heap.set_slot(table, symbol_table::SIZE, Oop::small_integer(1).unwrap());
+    heap.set_slot(root, special_objects::SYMBOL_TABLE, table);
+    heap.set_image_root(root);
+    roots.oops.clear();
+    heap.collect(&mut [&mut roots]);
+    let table = heap.slot(heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = heap.slot(table, symbol_table::SYMBOLS);
+    assert_ne!(heap.slot(array, 0), heap.nil(), "an ordinary array: strong");
+    assert_eq!(heap.stats().symbols_dropped, 0);
 }
 
 #[test]
