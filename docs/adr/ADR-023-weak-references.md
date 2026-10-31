@@ -1855,6 +1855,12 @@ builds byte-identical, and identical to the suites' image; `verify` ok, and the 
 under the parallel executor (`verify --fixpoint --parallel`, the release gate's step) 6959 methods
 and 7842 blocks without a difference.
 
+**Verification on the tree merged with main 8b5a8ef** (slices WS-P2.2 and WS-L1.4, after the
+hold): the suite on a fresh image, 1815 tests, 1724 passing and 91 skipped under each executor and
+with `--level0` 1771 passing and 44 skipped under each, the counts above, since main's corpus did
+not change; `scripts/check.sh` passed (07:10 to 07:30; its `cargo test` 1187 tests, WS-L1.4's one
+among them).
+
 **The numbers.** One hold, 2026-10-31 06:12:05 to 07:03:59 (51.9 minutes): main 3b7b0b5's build —
 the slice's merge base, with the runner's close, and a measurement-only line printing the slice's
 `ledger watch` line — against the slice's head (ef51bb6b, the code of 73ae81ac), two trees at
