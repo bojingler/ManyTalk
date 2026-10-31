@@ -125,9 +125,12 @@ worker publishing its process's object and steps as it parks), where before it s
 
 Weak references (ADR-023 D.5; slice WS-W2.1): weakReferences answers the session's record
 { cleared. ephemeronsCleared. symbolsDropped. actorsCollected } — the weak slots the collections
-cleared, the runtime's tables included, then the counts slices WS-W2.2 and WS-W2.3 add (0 until
-then). Like collections, a count of what the collector did, never of what an application may rely
-on: when a collection clears an entry nothing else reaches is not promised (ADR-023 A.4)."
+cleared, the runtime's tables included; the ephemerons cleared, which slice WS-W2.2 counts (0
+until then); since slice WS-W2.3 the Symbols the collections dropped from the symbol table,
+which nothing else reached (D.3), and the idle actors they reclaimed because nothing reached
+their reference (D.4), counted among actorCounts' reclaimed too. Like collections, a count of
+what the collector did, never of what an application may rely on: when a collection clears an
+entry nothing else reaches is not promised (ADR-023 A.4)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -171,8 +174,9 @@ RuntimeDiagnostics class >> actors [
 	terminated and not yet reclaimed — in spawn order (§31.1; ADR-017 F.1): counts and pids only,
 	never actor contents; activeTurn is the active turn's pid or nil, referenceHash the identity
 	hash of the actor's reference (no table index is exposed). A terminated actor's record is
-	reclaimed once nothing refers to it any more (ADR-017, M4 slice 0): it is then counted by
-	actorCounts, not listed, and its reference still answers #terminated."
+	reclaimed once nothing refers to it any more (ADR-017, M4 slice 0), and since slice WS-W2.3 an
+	idle actor's once a collection finds nothing reaching its reference (ADR-023 D.4): it is then
+	counted by actorCounts, not listed, and its reference still answers #terminated."
 	<primitive: #actorsSnapshot>
 	self primitiveFailed
 ]
@@ -180,8 +184,9 @@ RuntimeDiagnostics class >> actors [
 { #category : #actors }
 RuntimeDiagnostics class >> actorCounts [
 	"A read-only { existing. reclaimed. capacity }: how many actor records exist now (the records
-	actors lists), how many were reclaimed in this session, and how many may exist at once (the
-	actor table's capacity, manytalk --ledger-actors; ADR-017 F.1, M4 slice 0). Counts only."
+	actors lists), how many were reclaimed in this session — the idle actors a collection reclaimed
+	included (ADR-023 D.4; weakReferences counts those apart) —, and how many may exist at once
+	(the actor table's capacity, manytalk --ledger-actors; ADR-017 F.1, M4 slice 0). Counts only."
 	<primitive: #actorCounts>
 	self primitiveFailed
 ]
@@ -462,12 +467,13 @@ RuntimeDiagnostics class >> weakReferences [
 	"The session's weak-reference counts as a read-only record { cleared. ephemeronsCleared.
 	symbolsDropped. actorsCollected } (ADR-023 D.5; §31; slice WS-W2.1): the weak slots the
 	collections cleared because nothing else reached their referent — the runtime's own tables'
-	and the application's alike —, then the ephemerons cleared, the Symbols dropped from the symbol
-	table and the idle actors a collection reclaimed, which stay 0 until slices WS-W2.2 and WS-W2.3
-	count them. Counts only, never a referent: an implementation observation outside replay (§32.6)
-	and outside the refinement guarantee (§21.6), which no decision meant to have reference
-	semantics may read — when and whether a collection clears an entry is not promised (ADR-023
-	A.4 item 2)."
+	and the application's alike —; the ephemerons cleared, 0 until slice WS-W2.2 counts them; and
+	since slice WS-W2.3 the Symbols the collections dropped from the symbol table because nothing
+	else reached them (D.3) and the idle actors they reclaimed because nothing reached their
+	reference (D.4; actorCounts' reclaimed counts them too). Counts only, never a referent: an
+	implementation observation outside replay (§32.6) and outside the refinement guarantee
+	(§21.6), which no decision meant to have reference semantics may read — when and whether a
+	collection clears an entry is not promised (ADR-023 A.4 item 2)."
 	<primitive: #weakStats>
 	self primitiveFailed
 ]
