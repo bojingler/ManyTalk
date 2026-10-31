@@ -158,6 +158,8 @@ pub mod executor;
 pub mod families;
 mod invocations;
 pub mod level0;
+#[cfg(feature = "level0-stats")]
+pub mod level0_stats;
 pub mod local_grants;
 pub mod placeholders;
 mod plans;
@@ -975,6 +977,11 @@ pub struct Interpreter {
     /// static summaries and the histories of the methods its continuations considered, allocated
     /// at the first consideration; `None` while the worker ran no `Level0` send. No oop.
     pub(crate) level0: Option<Box<level0::Predictor>>,
+    /// This worker's per-method counts of restricted Level 0 in the measuring build
+    /// (`level0-stats`; slice WS-L1.5, [`level0_stats`]), registered for the report at its first
+    /// event. No oop.
+    #[cfg(feature = "level0-stats")]
+    pub(crate) level0_stats: level0_stats::Local,
     /// Whether this interpreter's trace covers the shared state — the authority tables, the
     /// scheduler's processes, the ledger's records and the [`World`] — besides its own roots:
     /// true for the interpreter a host creates, false for the siblings of the other workers, so
@@ -1112,6 +1119,8 @@ impl Interpreter {
             yield_requested: false,
             pending_renewed: false,
             level0: None,
+            #[cfg(feature = "level0-stats")]
+            level0_stats: level0_stats::Local::default(),
             traces_shared: false,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);

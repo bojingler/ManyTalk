@@ -21,6 +21,10 @@ step "cargo clippy --features barrier-stats (ADR-021 E.4 a's measuring build, ne
 cargo clippy -p mt-authority -p manytalk --all-targets \
     --features mt-authority/barrier-stats,manytalk/barrier-stats --quiet -- -D warnings
 
+step "cargo clippy --features level0-stats (slice WS-L1.5's measuring build, never shipped)"
+cargo clippy -p mt-interp -p manytalk --all-targets \
+    --features mt-interp/level0-stats,manytalk/level0-stats --quiet -- -D warnings
+
 step "cargo doc (warnings are errors)"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 

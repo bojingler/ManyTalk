@@ -115,6 +115,16 @@
 //!   park it under a `Level0Checkpoint` frame that arrives again; the cancellation's arrivals are
 //!   passes that never hold (`Interpreter::level0_pass`).
 //!
+//! # The per-method attribution (slice WS-L1.5, for WS-C9.1)
+//!
+//! The measuring build `level0-stats` (never shipped) counts the session's events per candidate
+//! method — candidacies, suppressions, refusals by C.1's cause, attempts, acceptances, drops by
+//! cause, rewinds, the lessons that lengthen a suppression, the accepted attempts' own runs —
+//! into the worker's table of `crate::level0_stats`, which `manytalk` reports at exit. Its
+//! statements stand beside the session's counters under `#[cfg(feature = "level0-stats")]`, a
+//! refusal the default build answers with `?` counted by a look of its own before it, so that the
+//! default build compiles none of it.
+//!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
 
@@ -134,6 +144,8 @@ use mt_process::{
 };
 use mt_sched::{Level0Reach, Reach};
 
+#[cfg(feature = "level0-stats")]
+use crate::level0_stats::Refusal;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_bytes, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
@@ -830,6 +842,13 @@ impl Interpreter {
                 heap, process, site, method, selector, class, index, arity, byte,
             );
         }
+        #[cfg(feature = "level0-stats")]
+        if process.level0_off == 0 {
+            self.level0_stat(heap, method, |s| {
+                s.candidates += 1;
+                s.suppressed += 1;
+            });
+        }
         self.level0_countdown(process, index);
         None
     }
@@ -887,6 +906,8 @@ impl Interpreter {
         let worker = self.worker;
         let counters = self.world.level0_counters().worker(worker);
         bump(&counters.candidates);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.candidates += 1);
         // H.2: the predictor's say, from this worker's record of the method — none left (its
         // way given to another method since the entry was classified) is a no. The byte follows
         // the record's suppression since slice WS-L1.2; a record found suppressed here (it never
@@ -900,6 +921,8 @@ impl Interpreter {
                 .get_or_insert_with(|| Box::new(Predictor::new()));
             let Some(at) = predictor.find(class, selector_hash, method_hash, epoch) else {
                 bump(&counters.suppressed);
+                #[cfg(feature = "level0-stats")]
+                self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             };
             let record = &mut predictor.records[at];
@@ -909,6 +932,8 @@ impl Interpreter {
                 bump(&counters.suppressed);
                 self.cache
                     .level0_follow(index, method, epoch, at, Some(forever));
+                #[cfg(feature = "level0-stats")]
+                self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             }
             at
@@ -933,6 +958,8 @@ impl Interpreter {
             || process.authority.default.is_some()
             || !matches!(frame.kind, FrameKind::Method | FrameKind::Block)
         {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Process));
             return None;
         }
         // C.1 item 5 first (slice WS-L1.4, WS-L1.3's second try on WS-P2.2's finding): a table
@@ -945,6 +972,10 @@ impl Interpreter {
         // their side effects are as they were.
         if let Some(table) = process.level0.as_deref() {
             self.level0_sweep(heap, process, table);
+            #[cfg(feature = "level0-stats")]
+            if table.free_slot().is_none() {
+                self.level0_stat(heap, method, |s| s.refuse(Refusal::Full));
+            }
             table.free_slot()?;
         }
         // C.1 item 2: the operands, resolved already (D.3), admissible.
@@ -957,8 +988,23 @@ impl Interpreter {
             // Slice WS-L1.5: the refusal teaches the method's record, as a drop does — a send whose
             // receiver is never admissible (`OrderedCollection >> roomFor:` reads its ordinary
             // receiver's slots) stops paying its candidacy on every send.
+            #[cfg(feature = "level0-stats")]
+            let lesson = self.level0_lesson(at);
             if LEVER_REFUSAL {
                 self.level0_refused(at, index, method, epoch);
+            }
+            #[cfg(feature = "level0-stats")]
+            {
+                let cause = if self.level0_admissible_receiver(heap, process, receiver, summary) {
+                    Refusal::Argument
+                } else {
+                    Refusal::Receiver
+                };
+                let lengthened = lesson != self.level0_lesson(at);
+                self.level0_stat(heap, method, |s| {
+                    s.refuse(cause);
+                    s.backoffs += u64::from(lengthened);
+                });
             }
             return None;
         }
@@ -979,7 +1025,13 @@ impl Interpreter {
                 .verdict,
             Ok(mt_authority::Verdict::Owner)
         ) {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Authority));
             return None;
+        }
+        #[cfg(feature = "level0-stats")]
+        if self.sched.slot(Pid(process.pid)).is_none() {
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Unscheduled));
         }
         let pool = self.sched.slot(Pid(process.pid))?.pool();
         let table = Arc::clone(
@@ -989,10 +1041,16 @@ impl Interpreter {
         );
         // H.3: a send a rewind left its frame at executes inline, once.
         if table.take_inline(process.frame_ref(site.frame), site.pc) {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Inline));
             return None;
         }
         // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait) — an
         // existing table swept above, a new one all free.
+        #[cfg(feature = "level0-stats")]
+        if table.free_slot().is_none() {
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Full));
+        }
         let slot = table.free_slot()?;
         let key = SendKey {
             class,
@@ -1078,6 +1136,8 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.attempts);
         bump(&counters.live_attempts);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.attempts += 1);
         // H10 step 1: the token to the issuing worker's own deque (the reference executor's one
         // queue), one idle worker woken; a refusal leaves the attempt to the continuation's help.
         let _ = self
@@ -1374,6 +1434,21 @@ impl Interpreter {
         bump(&counters.accepted);
         unbump(&counters.live_attempts);
         self.level0_learn(heap, table, slot, Some(zero));
+        #[cfg(feature = "level0-stats")]
+        {
+            let (started, done) = table.timing(slot);
+            let run = if started != 0 {
+                done.saturating_sub(started)
+            } else {
+                0
+            };
+            let method = table.with_issue(slot, |issue| issue.method);
+            self.level0_stat(heap, method, |s| {
+                s.accepted += 1;
+                s.zero_overlap += u64::from(zero);
+                s.attempt_ns += run;
+            });
+        }
         // Slice WS-L1.5 (D.5 amended): the slot is freed at its acceptance. Its deferred
         // reference is substituted everywhere it can stand — the issuing frame's region, later
         // slots' snapshots (D.4); an operand of a send, a return, a store into the heap, a block's
@@ -1428,6 +1503,8 @@ impl Interpreter {
         table: &Arc<Level0Table>,
         slot: u8,
     ) {
+        #[cfg(feature = "level0-stats")]
+        let method = table.with_issue(slot, |issue| issue.method);
         let order = table.order(slot);
         let mut live = [0u8; LEVEL0_SLOTS];
         let n = table.live_slots_in_order(&mut live);
@@ -1441,6 +1518,8 @@ impl Interpreter {
             table.free(slot);
         }
         bump(&self.world.level0_counters().worker(self.worker).rewinds);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.rewinds += 1);
     }
 
     /// Restores the issuing frame of `slot` to its send (C.7): the frames above it dropped without
@@ -1497,6 +1576,10 @@ impl Interpreter {
             let counters = self.world.level0_counters().worker(self.worker);
             counters.count_drop(cause);
             unbump(&counters.live_attempts);
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, table.with_issue(slot, |issue| issue.method), |s| {
+                s.drop_of(cause);
+            });
         }
         table.request_drop(slot, cause);
         if table.abandon(slot, cause) {
@@ -1556,7 +1639,20 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         counters.count_drop(cause);
         unbump(&counters.live_attempts);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, table.with_issue(slot, |issue| issue.method), |s| {
+            s.drop_of(cause);
+        });
         self.level0_learn(heap, table, slot, None);
+    }
+
+    /// The back-off state of the predictor's record `at` (its exponent, whether it lasts until the
+    /// epoch moves), for the measuring build's count of the lessons that lengthen a suppression
+    /// (slice WS-L1.5's attribution, [`crate::level0_stats`]).
+    #[cfg(feature = "level0-stats")]
+    fn level0_lesson(&self, at: usize) -> Option<(u8, bool)> {
+        let record = &self.level0.as_ref()?.records[at];
+        Some((record.k, record.forever))
     }
 
     /// The predictor's lesson of a refusal of the candidate send's receiver or arguments (C.1 item
@@ -1621,6 +1717,8 @@ impl Interpreter {
         let predictor = self.level0.as_mut().expect("found or placed above");
         let record = &mut predictor.records[at];
         let before = record.suppression();
+        #[cfg(feature = "level0-stats")]
+        let lesson = (record.k, record.forever);
         match zero {
             None => record.back_off(drop_cap()),
             Some(true) => {
@@ -1632,9 +1730,15 @@ impl Interpreter {
             Some(false) => record.zero = 0,
         }
         let after = record.suppression();
+        #[cfg(feature = "level0-stats")]
+        let lengthened = lesson != (record.k, record.forever);
         if after != before {
             self.cache
                 .level0_follow(cache_index, method, epoch, at, after);
+        }
+        #[cfg(feature = "level0-stats")]
+        if lengthened {
+            self.level0_stat(heap, method, |s| s.backoffs += 1);
         }
     }
 
@@ -1665,6 +1769,14 @@ impl Interpreter {
         if let Some(&earliest) = wanted.first() {
             self.level0_restore(process, &table, earliest);
             bump(&self.world.level0_counters().worker(self.worker).rewinds);
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(
+                heap,
+                table.with_issue(earliest, |issue| issue.method),
+                |s| {
+                    s.rewinds += 1;
+                },
+            );
             self.level0_pass(heap, process, REWOUND);
         }
         for &slot in &wanted {

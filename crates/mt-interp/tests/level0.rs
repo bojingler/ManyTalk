@@ -7,9 +7,11 @@
 //! `thisContext`), the full table (C.2), the counters (N.3), the flag off (A.4), the seeded replay
 //! (F.4) and collections with attempts live (D.7, I); since slice WS-L1.2 `withoutLevelZeroDo:`'s
 //! extent (N.1, F.2) and a method the predictor suppresses until the epoch moves (H.2's
-//! suppression bit). Every answer is the inline execution's: each doit runs with the flag and
-//! without it, and the two answers' `printString`s are equal. The image is built once per test
-//! binary.
+//! suppression bit); since slice WS-L1.5 a refusal of the operands teaching the method's record,
+//! a slot freed at its acceptance and, in the measuring build `level0-stats`, the per-method
+//! attribution summing to the session's counters. Every answer is the inline execution's: each
+//! doit runs with the flag and without it, and the two answers' `printString`s are equal. The
+//! image is built once per test binary.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -554,7 +556,8 @@ fn a_receiver_never_admissible_teaches_its_methods_record() {
     // method's record as a drop does — suppressed for 2, then 4 candidacies, then (with lever 3's
     // cap of 2) until the epoch moves —, so that a few refusals stand for the 300 sends; before,
     // each send paid the whole candidacy test and was refused.
-    let source = "| oc var sum | oc := OrderedCollection new. 1 to: 300 do: [ :i | oc addLast: i ]. \
+    let source = "| oc var sum | oc := OrderedCollection new. \
+                  1 to: 300 do: [ :i | oc addLast: i ]. \
                   sum := 0. 1 to: 300 do: [ :i | sum := sum + (oc at: i) ]. sum";
     for seed in 1..=2 {
         let (answer, counts) = both(seed, source);
@@ -591,6 +594,78 @@ fn an_accepted_slot_is_freed_at_its_acceptance() {
             "{counts:?}"
         );
         assert_eq!(counts.live, 0);
+    }
+}
+
+#[cfg(feature = "level0-stats")]
+#[test]
+fn the_per_method_attribution_sums_to_the_session_counters() {
+    // Slice WS-L1.5's measuring build (`level0-stats`): the per-method counts of the reference
+    // executor's one worker sum to `RuntimeDiagnostics levelZero`'s, cause by cause, every
+    // candidacy ends suppressed, refused or issued, and the rows name their methods.
+    use mt_interp::level0_stats::MethodStats;
+    for (seed, source) in [
+        (1, "| a b | a := 30 factorial. b := 1071 gcd: 462. a + b"),
+        (
+            2,
+            "| s | s := StringBuilder new. 1 to: 40 do: [ :i | i printOn: s base: 10 ]. s size",
+        ),
+        (
+            1,
+            "[ | a b | a := -3 factorial. b := 20 factorial. a + b ] on: Error do: [ :e | 42 ]",
+        ),
+        (
+            3,
+            "| oc var sum | oc := OrderedCollection new. 1 to: 30 do: [ :i | oc addLast: i ]. \
+             sum := 0. 1 to: 30 do: [ :i | sum := sum + (oc at: i) ]. sum",
+        ),
+        (
+            1,
+            "| a b c d e f g h i | a := 20 factorial. b := 21 factorial. c := 22 factorial. \
+             d := 23 factorial. e := 24 factorial. f := 25 factorial. g := 26 factorial. \
+             h := 27 factorial. i := 28 factorial. a + b + c + d + e + f + g + h + i",
+        ),
+    ] {
+        let mut session = Session::open(seed, true);
+        session.eval(source);
+        let counts = session.counts();
+        let rows = session.interp.level0_stats().rows();
+        let mut sum = MethodStats::default();
+        for (_, row) in &rows {
+            sum.add(row);
+            assert_eq!(
+                row.candidates,
+                row.suppressed + row.refused_total() + row.attempts,
+                "{source}: {row:?}"
+            );
+        }
+        assert_eq!(sum.candidates, counts.candidates, "{source}");
+        assert_eq!(sum.suppressed, counts.suppressed, "{source}");
+        assert_eq!(sum.attempts, counts.attempts, "{source}");
+        assert_eq!(sum.accepted, counts.accepted, "{source}");
+        assert_eq!(
+            sum.dropped,
+            [
+                counts.by_guard,
+                counts.by_exception,
+                counts.by_epoch,
+                counts.by_cancellation,
+                counts.by_pressure
+            ],
+            "{source}"
+        );
+        assert_eq!(sum.rewinds, counts.rewinds, "{source}");
+        assert!(sum.accepted >= sum.zero_overlap, "{source}");
+        assert!(
+            rows.iter().all(|(name, _)| name.contains(">>")),
+            "{source}: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|(name, row)| name.ends_with(">>factorial") && row.attempts > 0)
+                || !source.contains("factorial"),
+            "{source}: {rows:?}"
+        );
     }
 }
 

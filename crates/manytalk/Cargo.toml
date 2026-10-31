@@ -19,6 +19,11 @@ fault-injection = ["mt-interp/fault-injection"]
 # returns when `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; else a file to
 # append to; `docs/development.md`).
 barrier-stats = ["mt-authority/barrier-stats"]
+# A measuring binary (slice WS-L1.5, for WS-C9.1; never shipped): restricted Level 0's per-method
+# attribution (`mt_interp::level0_stats`), reported as the command returns when
+# `MANYTALK_LEVEL0_STATS` is set (`1` or `stderr`: standard error; else a file to append to; the
+# table's columns: ADR-022's notes of slice L1.5).
+level0-stats = ["mt-interp/level0-stats"]
 # Slice WS-L1.5's measurement switches, forwarded (`mt-interp`'s `l15-no-*`).
 l15-no-refusal = ["mt-interp/l15-no-refusal"]
 l15-no-free = ["mt-interp/l15-no-free"]

@@ -74,5 +74,10 @@ fn main() -> ExitCode {
     // shipped), reported as the command returns when `MANYTALK_BARRIER_STATS` is set.
     #[cfg(feature = "barrier-stats")]
     mt_authority::barrier_stats::report_from_env(&args.join(" "));
+    // The measuring build's per-method attribution of restricted Level 0 (slice WS-L1.5; the
+    // feature `level0-stats`, never shipped), reported as the command returns when
+    // `MANYTALK_LEVEL0_STATS` is set.
+    #[cfg(feature = "level0-stats")]
+    mt_interp::level0_stats::report_from_env(&args.join(" "));
     code
 }
