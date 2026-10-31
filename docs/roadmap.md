@@ -2013,6 +2013,17 @@ them —, so `WeakArray`, now `#type : #weak`, and the `WeakIdentitySet` over it
 instance variables; `RuntimeDiagnostics weakReferences` counts the clears; §28.4's rows `R-28.4-01`
 to `R-28.4-03` pass; ephemerons follow with WS-W2.2 (ADR-023 "Implementation notes of slice W2.1").
 
+Slice WS-W2.3 (2026-10-31) made the runtime's own structures weak, W2's last part (ADR-023 D.3,
+D.4; the owner's decision D47, question 6): the symbol table keeps a Symbol only while something
+else reaches it, every collection — the save's and the load's included — compacting it in its
+order, and a full table grows by a copy made and installed under the symbol lock; the twelve
+non-creating lookups were audited, one of them moved into a traced root; the actor table traces an
+idle, unheld record as an ephemeron root over WS-W2.2's interface, so a collection reclaims an
+idle actor nothing reaches, and a spawn that finds the table full collects once first; `manytalk
+test` no longer closes each test's idle actors, ending D18's clean-up (ADR-017's amendment of
+2026-10-31); `RuntimeDiagnostics weakReferences` counts the Symbols dropped and the actors
+collected (ADR-023 "Implementation notes of slice W2.3").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

@@ -1427,6 +1427,10 @@ below; the protocol of sections B to E and G is unchanged, and one diagnostic pr
 
 ### The test runner (departure)
 
+*Ended by slice WS-W2.3 (ADR-023 D.4; the owner's decision D47, question 6): the runner no longer
+closes a test's idle actors; collections reclaim those nothing reaches ("Amendment (ADR-023, slice
+WS-W2.3)" below).* As built in M4 slice 0:
+
 Idle actors that nobody can reach are not reclaimed (that needs weak references, D17), and the
 suites leave their actors idle: the stage-3 selection spawns about 90 actors per seed and closes few.
 `manytalk test` therefore closes, after each test and its transcript drain, the actors the test
@@ -1546,7 +1550,9 @@ the value part —, so that an actor whose reference only its own state reaches 
 collection that finds it so: a reclamation (Companion §1.4, §15.8), not a termination request, the
 record passing to `Terminated` with nothing to drain and reclaimed as above. A spawn that finds the
 table full collects once before `ResourceExhausted` when idle, unheld records exist; and the
-runner's close stays unless the owner decides otherwise (ADR-023 D.4, open question 6).
+runner's close stays unless the owner decides otherwise (ADR-023 D.4, open question 6). *The owner
+decided otherwise on 2026-10-30 (D47, question 6): the runner relies on weak references, and slice
+WS-W2.3 ends the close (the amendment below).*
 
 ## Fix notes (WS-K2, M4): the soak's quadratic growth (2026-10-18)
 
@@ -1853,6 +1859,46 @@ turn in `waitChains`; turn authority (§14.1) is untouched.
 in the wait chains (`mt_interp::actor_diagnostics`): a known edge to the owner's own attempt that
 ends its chain, never a cycle — the attempt is a scheduler entry, not a process. Nothing parks on it
 before WS-L1.1.
+
+## Amendment (ADR-023, slice WS-W2.3): idle actors nothing reaches are reclaimed (2026-10-31)
+
+D17's wait ends: "unreachable idle actors wait for weak references" (this record's open question 4
+and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
+
+- **The trace's split** (`crates/mt-ledger/src/actors.rs`). A record whose actor is accepting, past
+  its init turn, idle and held by nothing (`ActorRecord::is_collectable`: `Accepting`,
+  `initialized`, `is_idle`, `holds == 0`) is traced as an ephemeron root when a collection takes
+  them (`Ledger::trace_roots_with` over the trait `ActorEphemerons`, which `mt-interp` implements
+  over the heap's ephemeron roots of ADR-023 D.1; the ledger still depends on `mt-core` alone): its
+  `ActorReference` the key, which the collection does not trace, its `behaviour`, `name`,
+  `reporter` and `environment` the value part, traced only once the key is reached from elsewhere.
+  Every other record is traced as before, and so is every record when no collection takes
+  ephemeron roots (an image save's enumeration of its persisted roots).
+- **The reclamation** (`Ledger::settle_actor_ephemerons`). After the collection's fixpoint, the
+  world still stopped, a reached record takes its relocated key and value part; an unreached one —
+  no `ActorReference` of the actor, and so no `ActorControl`, reachable but from the actor's own
+  state: no message can ever arrive — passes to `Terminated` with nothing to drain, wake, report or
+  cancel, as the runner's close did, its uncopied oops dropped unread, and its slot is freed under
+  the next generation as section A.2 as amended frees a terminated record. The runtime's authority
+  is reclamation (Companion §1.4; §15.8: the regions stay in the actor's domain "until
+  reclaimed"), not a termination request: no principal asked for §15.7's termination, and nothing
+  observes it but the diagnostics — `RuntimeDiagnostics actors` stops listing the actor,
+  `actorCounts` counts it among the reclaimed and `weakReferences` among `actorsCollected` —, a
+  weak structure that held the reference being cleared in the same collection. The domain rule
+  above is unchanged: the actor's regions keep its id and deny every later principal; the
+  retirement batches retire them as they retire a closed actor's (ADR-018 G.3).
+- **What stays.** A busy actor (an active turn, a queued message, a waiting or handed sender), one
+  in its init turn, one a message or an endpoint still holds, and one something reaches; two actors
+  deadlocked in a request cycle are busy and stay, as `SECURITY.md`'s known limits say. Two idle
+  actors that hold only each other's references go together.
+- **A full table.** `actorSpawn` that finds the table full asks `Ledger::collectable_actors` — a
+  pass over the table, counted when asked — and, when it counts an idle unheld record, collects
+  once and asks the ledger again before it signals `ResourceExhausted`; a table full of busy, held
+  or initialising actors refuses at once.
+- **The test runner's departure ends** (the section above): `manytalk test` no longer calls
+  `Ledger::close_idle_actors_since`, which is gone; what it keeps about a test's actors — the
+  leftover-turn report of ADR-022 J row 8 — it keeps by pid and as text. D18's decision to keep
+  the clean-up is superseded by the owner's D47.
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 

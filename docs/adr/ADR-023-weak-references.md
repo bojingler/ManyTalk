@@ -1450,3 +1450,81 @@ minutes in a window of their own, which WS-P2.2's next hold took before they cou
   interface; `weakStats`' last two fields; `GcStats` is where their counts go. The policy's
   reports (`note_inside_attempt`) are per process; an actor's turn reports its actor, so a turn
   inside an attempt keeps its actor's weak objects.
+
+## Implementation notes of slice W2.3 (WS-W, round 2)
+
+Slice WS-W2.3 (G.5; D.3, D.4, D.5, D.6, F with D47's question 6) on main 20314f9, 2026-10-31: the
+runtime's own weak structures, W2's last part. Runtime layout 10 (W2.1's), image format 1 and
+bytecode 2 unchanged: the symbol table keeps its pointer format and an actor record lives in the
+ledger, so no word of an image changes its meaning.
+
+**What landed, crate by crate.**
+
+- *`mt-heap`* (`gc.rs`): the **weak symbol table** (D.3). `SymbolTable::find` reads special
+  object 5 of the image root before anything moves, by the layout `mt-boot` gives an image — a
+  special-objects array of exactly `special_objects::COUNT` slots whose slot 5 is a two-slot pointer
+  object over a pointer array, `SIZE` within it —, so a heap without an image (a test's, the
+  builder's before it installs the root) has none. The copy moves the array first, as its chunk's
+  first object, and sets that chunk's scan past it (`Copier::copy_unscanned`), so its slots are
+  never traced whatever else reaches the array — a grower's root included — and no copied object
+  pays a test. Once the strong edges are closed — after `settle_weak`, before `process_weak` —
+  `Copier::settle_symbols` keeps each of the first `SIZE` entries whose Symbol something else
+  copied (a literal or a selector, a binding's key, a class's name, a field, a traced root), moves
+  the survivors down in their byte order, writes `nil` into every slot after them and the count
+  into the table's `SIZE`; the array keeps its capacity. Every copy does it, a collection's and
+  the load's alike (D.6): the save compacts, and the load, whose roots reach what the save's did,
+  drops nothing more. `GcStats::symbols_dropped` counts the drops; a debug build asserts that the
+  symbol lock is free when the copy starts (D.3: never held across a safepoint).
+- *`mt-interp`*: **the grower** (`runtime.rs`): `Interpreter::intern` allocates a larger array
+  outside the lock when the table is full and, in the next round under the lock, copies the full
+  table into it and installs it in the same critical section, as `LiveHeap::intern_symbol` does —
+  the allocation alone outside the lock —; `grow_symbols` is gone. A failed allocation leaves the
+  scratch holder as it found it. **The audit's one change** (`runtime.rs`, `plans.rs`; below):
+  `KnownSelectors` keeps the five Symbols lease handles carry (`HANDLE_SYMBOLS`, the field
+  `handle_symbols`), which `intern_handle_symbols` interns into it at an operation's admission and
+  `fill_child_authority` reads at each materialisation. **The actor table's executor part**
+  (`actors.rs`): `actorSpawn` that finds the table full collects once and asks again when the
+  ledger counts a collectable record (D.4). `weakStats` (`primitives/system.rs`) answers
+  `symbolsDropped` from `GcStats` and `actorsCollected` from the ledger.
+- *`mt-ledger`* (`actors.rs`, `lib.rs`): **the actor table's split** (D.4).
+  `ActorRecord::is_collectable` — accepting, initialised, idle, `holds == 0` —; the trait
+  `ActorEphemerons`, through which `Ledger::trace_roots_with` names each collectable record — its
+  reference the key, `[behaviour, name, reporter, environment]` the value part
+  (`ACTOR_VALUE_PART`) — instead of visiting it, `trace_roots` tracing every record strongly as
+  before; `Ledger::settle_actor_ephemerons` over `ActorEphemeron::Reached { key, value_part }` and
+  `Unreached`: a reached record takes its relocated oops, an unreached one passes to `Terminated`,
+  its oops set to `Oop::NULL`, and is reclaimed under the next generation, counted by
+  `collected_actors` beside `reclaimed_actors`; `collectable_actors`, the count a full table asks.
+  `close_idle_actors_since` is gone. The crate still depends on `mt-core` alone.
+- *`manytalk`* (`test.rs`): **the runner's close ended** (D47, question 6): no call of
+  `close_idle_actors_since` after a test, no spawn mark; the leftover-turn report keeps a turn's
+  pid and its actor's name as text, the module documentation says what the runner keeps and why.
+- *The corpus*: `ActorReference`'s class comment (the new contract: an idle actor nothing reaches
+  is reclaimed, busy ones and a request cycle's stay, no message is sent); `RuntimeDiagnostics`'
+  comments of `weakReferences`, `actors` and `actorCounts` and `corpus/PRIMITIVES.md`'s rows of
+  `weakStats`, `actorCounts`, `stringAsSymbol` and `actorSpawn` (WS-L's files, a commit of their
+  own); `RuntimeTablesTest`'s two legs; `ActorReclamationTest`'s six legs with the fixture
+  `ActorReclamationFixture`.
+
+**The audit** (D.3): the 12 non-creating lookups in 11 files, each with its verdict — *interns*,
+*traced root*, or *absence as before*, where absence now also means that nothing uses the
+Symbol, which the lookup's caller already read as "nothing has it":
+
+| Site | Symbols | Verdict |
+|---|---|---|
+| `mt-interp/src/runtime.rs`, `KnownSelectors::resolve` (at `Interpreter::new`) | `doesNotUnderstand:`, `handles:`, `mustBeBoolean`, `signal`, `value`, `value:`, `new`, `at:put:`, `var` | traced root (`selectors`); each a kernel method's selector, `var` a declarations record's form; absence as before (`MissingSelector`, `declares_var`'s bytes) |
+| `mt-interp/src/lib.rs`, `resolve_outcome_symbols` | the outcome Symbols | traced root (`outcome_symbols`); `ensure_outcome_symbols` interns a missing one before an acceptance |
+| `mt-interp/src/actors.rs`, `ActorSymbols::resolve` | the actor Symbols | traced root (`actor_symbols`); `ensure_actor_symbols` interns a missing one before a spawn or a send |
+| `mt-interp/src/transactions.rs`, `abort_exhausted` | `ResourceExhausted`, `error` | absence as before (`nil`, allocation-free by design): a class record's name, a root of every collection, and a literal of `TransactionFailure class >> origins` |
+| `mt-interp/src/invocations.rs`, `callback_entry_selector` | `privateCallback:` and its two siblings | absence as before (`None`): `SafeCallable`'s selectors; its cache is dropped at every collection and read afresh, never stale |
+| `mt-interp/src/executor.rs`, `send_to_actor` | the host's selector (`serve`'s `#stop`) | absence as before (`MissingSelector`): `HttpServer >> stop`'s selector |
+| `mt-interp/src/plans.rs`, `fill_child_authority` | `exclusive`, `readOnly`, `active`, `explicit`, `nondelegable` | **traced root, changed**: interned at the admission into `KnownSelectors::handle_symbols`, read from there at each materialisation (the table as the fallback of another worker's interpreter, which the admitting one keeps interned); before the change `#explicit`, no literal of the corpus, would have been dropped by a collection between the admission and a materialisation and an allocation lease's `kind` read `nil` |
+| `mt-interp/src/primitives/system.rs`, `parse_definition` | the new class's name | absence as before: a name bound in `Smalltalk` is a key of the globals table, so absence means unbound |
+| `mt-facilities/src/projection.rs`, `named_slot` | an instance variable's name | absence as before: every instance variable name is a Symbol of its class's `INSTANCE_VARIABLE_NAMES` |
+| `mt-tx/src/export.rs`, `find` (the fill under exhaustion) | `error`, a reason's Symbol | absence as before (`nil`): `TransactionFailure class >> reasons` and `origins` and `StructuredFailure`'s literals name them; a reason no literal names (`cleanupFailureNoDetail`, `vmFault`) reads `nil` as before, now also when an earlier export interned it and nothing kept it — the packed minimal record carries the reason |
+| `mt-tx/src/export.rs`, `symbol` | an origin, a reason | interns (found or interned, outside any attempt's chunks) |
+| `manytalk/src/session.rs`, `Session::symbol` | `bootstrap`, `flush`, `selector:`, `runCase`, `printString`, a test's selector | absence as before (an error): each a method's selector in the image |
+
+`ownership.rs`' byte-comparing `symbol_named`, `runtime.rs`' wrappers (`find_symbol`,
+`find_symbol_bytes`, `symbol_named`) and `inspect`'s offline `ImageView::find_symbol` are no
+sites, as D.3 says.

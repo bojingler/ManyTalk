@@ -377,3 +377,16 @@ values, and would load an image of layout 10 without a word, the loader comparin
 only — the runtime layout version is **10** (`mt_core::layout::RUNTIME_LAYOUT_VERSION`; ADR-005's
 notes). No header bit, no slot index and no well-known class changed; H0's bits 6–7 stay reserved,
 and kind 5, the ephemeron, is WS-W2.2's.
+
+## Amendment (ADR-023 slice WS-W2.3: the weak symbol table, 2026-10-31)
+
+The symbol table (special object 5, `{ SYMBOLS. SIZE }`) is weak on allocations (ADR-023 D.3): the
+collector finds its array from the image root, copies it with its slots untraced and, once the
+strong edges are closed, drops each Symbol nothing else reached and compacts the array in its
+byte order, `SIZE` lowered (`mt_heap::gc`). The array keeps kind 0, its pointer format, in the
+heap and the image: the weakness is the collector's treatment of one well-known object, decided by
+where the object sits, not by a format or a tag, so no header word, kind or tag changes and the
+runtime layout version stays 10. A Symbol is a value (§1.1): its hash is its semantic hash, held
+in its header from completion (`identityHash = hash`), so a spelling interned again after its
+Symbol went answers a Symbol `==` to every Symbol of it with the same hash, and nothing records
+which allocation a Symbol was.
