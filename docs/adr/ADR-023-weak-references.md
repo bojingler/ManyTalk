@@ -1507,3 +1507,138 @@ before the rest of the notes: `crates/mt-heap/src/ephemeron.rs`, re-exported at 
   chunk —, written back and dropped as told, a weak slot of an unreached key cleared in the same
   collection, a second collection dropping nothing more, and an image save whose collection names
   the pairs while its enumeration of the persisted roots traces them strongly.
+
+**What landed, crate by crate.**
+
+- *`mt-core`*: `Format::Ephemeron = 5` (`ALL` six formats, `from_u8`, `holds_oops`), its
+  documentation and tests; `RUNTIME_LAYOUT_VERSION` stays 10, its paragraph naming the kind
+  (ADR-001's and ADR-005's notes).
+- *`mt-heap`* (`ephemeron.rs`, new; `gc.rs`, `lib.rs`, `image.rs`): the roots' interface above; the
+  fixpoint in the copier (`settle_weak`, `fwd`, `scan_all`, `decide_ephemeron`, `take_roots`,
+  `finish_ephemerons`); `GcStats::ephemerons_cleared` and `ephemerons_deferred`, and
+  `weak_held_strongly` counting the strong ephemerons too; `complete_value` refusing an ephemeron
+  (`CompletionError::Ephemeron`, mapped in `mt-values`); the oop accessors' format test made one
+  `holds_oops` test (`oop_body`), whatever the number of oop formats; the loader refusing an
+  ephemeron of the value branch and a header carrying the GC mark, the relocation holding every
+  ephemeron strongly (D.6) and settling the roots it took (none).
+- *`mt-interp`*: `behaviorInstanceShape` answers `#ephemeron`; `instVarAt: 1 put:` on an ephemeron
+  refuses a value by its branch (`weak_store_refusal`, now with the key's text); `parse_definition`
+  admits `#ephemeron` (`DefinedShape::Ephemeron`); `weakStats`' second field. *`manytalk`*: the
+  host maps the shape (`host.rs`).
+- *`mt-syntax`*, *`mt-boot`* (WS-B8's, commits of their own): the Tonel reader reads `#ephemeron`
+  for an identity class, the planner plans it, `define_class` and the lowering give it kind 5 and
+  its named slots; `unhandled_shape_message` and the lowering's `UnsupportedShape` went with the
+  last shape they refused, and `heap_format` answers a `Format`; `inspect` counts kinds 4 and 5.
+- *The corpus*: `Ephemeron`'s `#type : #ephemeron`, its key stored through `instVarAt: 1 put:`, the
+  class comments of `Ephemeron`, `WeakIdentityKeyDictionary` and the package, `Behavior >>
+  instanceShape`'s comment; `ClassDefinitionReader` (WS-B8's), `PackageManager class >>
+  definableTypesOf:` and `shapeOfType:` and `ToolSession >> typeOfShape:` (WS-E9's),
+  `RuntimeDiagnostics weakReferences` and `corpus/PRIMITIVES.md`'s rows (WS-L's), each in a commit
+  of its own; the tests below.
+- *The row* `R-28.4-04` in `tools/spec_matrix.py`'s `SEEDED` (WS-D8's, a commit of its own), stage
+  1, its four tests in `Conformance-Execution.WeakReferencesTest`.
+
+**The fixpoint as built** (D.1). The copier records every ephemeron it moves in the list of weak
+objects and leaves its slots to `settle_weak`, which asks the policy for its tag as for a weak
+object — every ephemeron strong while an image is relocated (D.6) — and forwards a strong one's
+slots at once. Any other is decided by its key, read from the from-space header: an immediate,
+`nil` (copied first), a value (copied with the slots: the collector's defence, D47 refusing a value
+key at the store) or a key already copied scan it at once; a key in a discarded chunk clears it at
+once; an identity key not yet copied defers it. **The index** is the key itself: the first deferral
+on a key sets the GC mark bit of its from-space H0 and saves its from-space H1, which then holds
+the key's number and the head of a list of waiters threaded through one vector; `fwd`, copying an
+object, tests the mark on the H0 it has loaded anyway and, set, copies the saved H1 and pushes the
+waiters to the scan's released list, which `scan_all` drains beside the Cheney scan. Each
+ephemeron — and each named root pair — is deferred at most once and released at most once, with no
+hashing; a heap without deferred ephemerons pays the one bit test per copied object. When the scan
+drains with every weak object decided, the ephemerons still waiting are cleared, key and value part
+to `nil`, and counted, the root pairs still waiting stay unreached; then the weak pass runs, so a
+weak slot keeps what a surviving ephemeron's value part keeps. The named root pairs join after the
+strong roots' closure is copied, so that a pair whose key the strong roots reach is never deferred.
+`mt-heap`'s `tests/properties.rs` checks the cases (a reached key, a value part reaching its own
+key, a key reached through another ephemeron's surviving or cleared value part, an immediate and a
+value key, region 0 strong, a key in a discarded chunk, a weak slot kept by a value part and lost
+with a cleared one), a chain of 1 000 defined last link first — 999 deferrals, each released once,
+and 1 000 deferrals and clears without its first key —, the fixpoint against a model of
+reachability (the least fixpoint of the strong edges) over 40 random graphs of plain objects,
+ephemerons and weak objects, private and region 0's, read through an allocation-weak registry
+that keeps nothing, and kind 5 through save and load.
+
+**The corpus's tests** (F.2). `EphemeronTest` gains seven legs: after `collectGarbage` an
+ephemeron whose key only its own value part reaches is cleared, key and value part together, and
+stays cleared, its `value:` storing nothing; a chain of six lives as long as its first key; a key
+reached only through another ephemeron's value part lives with it; the key's store refuses a value
+by its branch — `WeakDisguisedValue` through `key:value:`, `instVarAt: 1 put:` and the dictionary
+—, the value part taking any object; `#ephemeron` admitted for an identity class at run time and by
+`ClassDefinitionReader`, refused for a value class; region 0 (`WeakElementFixture`'s boot-time
+ephemeron, whose key only its value part reaches) strong; an owner inside `Transaction atomic:` and
+a shared region strong. `WeakIdentityKeyDictionaryTest` gains seven: the entries whose keys only the
+dictionary reached cleared into tombstones, every held one kept; every probe path after real clears
+on one chain and through a whole table, as the simulated clears' tests run them; a chain of entries
+living as long as its first key; a disguised value refused as a key, the dictionary unchanged; and
+the strong holds. `WeakReferencesTest` gains `R-28.4-04`'s four: an ephemeron's value part kept
+exactly while its key is reached from elsewhere; a value refused as its key by every store; an
+aborted and a retried attempt's own allocations, stored as an ephemeron's key and value part, never
+exposed. Every object whose clear a test asserts is made in a helper whose frame has returned, with
+candidacy off (`WeakArrayTest class >> withoutSpeculation:`, W2.1's departure 7), and every object
+asserted kept is held from before it exists until after the assertion.
+
+**Departures**, each decided conservatively:
+
+1. **The index is threaded through the keys' own from-space headers**, not a table keyed by the
+   from-space index (D.1's "indexed by its key (the key's from-space index)", the brief's "one
+   test of an empty index per copied object"): a hash table cost two lookups per deferred
+   ephemeron, which D.1's chain criterion could not afford — a debug run of the harness put a chain
+   at 2.2 times its twin with one, 1.4 without —, where marking the key's H0 with the GC mark bit,
+   which nothing used, and saving its H1 costs a few loads and stores, and `fwd` tests the bit of a
+   header it has loaded anyway, which is the empty index's test. Since the copy that relocates an
+   image reads a marked key's H1 as its waiters, **the loader refuses a header carrying the mark**,
+   as it refuses a forwarded one (the corruption sweep of `properties.rs` found the gap).
+2. **The roots' interface rides on `Roots::trace`** — a thread-local naming the copy opens, a shared
+   `EphemeronRootHolder` told after the copy —, not a method of the `Roots` trait, which every
+   wrapper presenting several holders as one would have had to forward; the holder is settled once
+   the new space is installed, before the census's hooks, so that it may read the relocated objects.
+3. **An `#ephemeron` class needs no named instance variable**: A.6 names the shape's layout, and an
+   ephemeron without slots has no key, so the collector never clears it (`decide_ephemeron`); no
+   reader refuses it. An ephemeron has no indexed part, so `basicAt:put:` writes none of its slots.
+4. **The bytecode store of `key` in a method compiled into `Ephemeron` is not checked**: a format
+   test in every instance-variable store would cost the dispatch-bound path, so the key's refusal
+   is the store primitives' (`instVarAt:put:`), through which `Ephemeron`'s own methods store the
+   key; a method a tool adds to `Ephemeron` could still place a value there, which the collector
+   then keeps (a value key is never cleared).
+5. **The load holds every ephemeron strongly, tag 0 included** (D.6's "every ephemeron"), where the
+   load's policy keeps the runtime's treatment of tag 0 for weak objects; no tag-0 ephemeron exists.
+6. **`WeakElementFixture` keeps a boot-time region-0 `Ephemeron`** beside W2.1's `WeakArray`, for
+   the region-0 leg and so that a fresh image carries one (`inspect`: 2 of kind 4, 1 of kind 5).
+7. **`inspect` counts kinds 4 and 5** (`weak objects:`), D.6's "`inspect` lists the new kind";
+   W2.1's departure 9 had left `inspect` unchanged.
+8. **`define_class` and the lowering of a global's instance sized named slots for the pointers
+   format alone**: an `#ephemeron` class defined at run time got no key (found by `EphemeronTest`);
+   both size an ephemeron by its layout now.
+
+**Rows for WS-H2** (`docs/*`): `docs/web-tools.md`'s list of the `#type`s `definition` renders
+(`code.class`, "since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it") gains
+`#ephemeron` after `#weak`; `docs/architecture.md`'s header table, row "H0 8–15 FORMAT", gains
+"ephemeron (kind 5, ADR-023 D.1)" after "weak", its row of bit 0 (GC mark) "set during a copy on a
+from-space key deferred ephemerons wait on, whose H1 then threads their list (ADR-023 D.1)", and its
+`mt-heap` line "the weak policy, the ephemeron fixpoint and the ephemeron roots' interface".
+
+**What W2.3 must know.**
+
+- *The interface* is the section above: `mt_heap::{EphemeronRoots, EphemeronRootHolder,
+  SettledEphemeronRoot}`, opened inside the holder's `Roots::trace`, settled once per naming after
+  the copy. A pair the holder names must not also be visited with the visitor in the same trace;
+  `open` answering `None` (no collection on this thread) means trace the pair strongly. The
+  stand-in holder of `mt-heap`'s `tests/properties.rs` is the model of a holder's two sides.
+- *An image save* names the pairs in its own collection — the holder may reclaim the unreached ones
+  when it is settled, before the image is written — and its enumeration of the persisted roots,
+  outside that collection, traces the remaining pairs strongly, so the idle actors a save writes
+  travel with their records (D.6); `Heap::load`'s relocation settles a table no holder fills.
+- *Counts*: `GcStats::ephemerons_cleared` counts the heap's ephemerons only, so `weakStats`'
+  `actorsCollected` (its fourth field, `system.rs`'s `weak_stats`) is the holder's own count;
+  `ephemerons_deferred` counts the named pairs it deferred too. The third field, `symbolsDropped`,
+  is still 0.
+- *The symbol table's round* fits where W2.1 said, after `settle_weak` — now after
+  `finish_ephemerons`, so that a Symbol a surviving ephemeron's value part reaches is kept — and
+  before `process_weak`.
+- W2.1's Level 0 note (its departure 7) applies to every clearing leg of the actors' tests.
