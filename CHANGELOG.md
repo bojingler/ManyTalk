@@ -446,8 +446,8 @@ from 0.1.0 on.
   a hint pragma on 60 methods takes 1.7 % off the suite under the flag, a summary that counts sends
   to `self` as receiver reads 3.0 %, a predictor that keeps its lessons across code modifications
   and shares them among workers 4.1 % (13 % of the soak's selection), and three primitive columns
-  nothing. The recommendation is the runtime's levers, for M9, not a language mechanism; the owner
-  decides.
+  nothing. The recommendation is the runtime's levers in a 0.2.x slice, not a language mechanism;
+  the owner decides.
 
 ### Fixed
 

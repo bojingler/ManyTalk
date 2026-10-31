@@ -6443,10 +6443,38 @@ keeps) and were not measured together. With the rewrites, the corpus's flag cost
 **The D-question for the owner** (D48's question; ADR-022 A.5 and open question 9): *should
 restricted Level 0 gain a hint — a method pragma — or a richer static summary, or should the
 runtime learn what a hint would say?*
-1. **Recommended: no hint and no compiler analysis.** A.5 stands. WS-L's rows below go to M9, or
-   to a 0.2.x slice should the owner want them sooner: the predictor's lessons kept across epochs
-   and shared by the workers (row 3), the summary's `NO_RECEIVER_READ` cleared by sends to `self`
-   (row 5), a constant-time `Attempt::owns` (row 2), measured together before they are kept.
+1. **Recommended: no hint and no compiler analysis.** A.5 stands. A WS-L slice takes rows 3, 5
+   and 2 below — the predictor's lessons kept across epochs and shared by the workers, the
+   summary's `NO_RECEIVER_READ` cleared by sends to `self`, a constant-time `Attempt::owns` —,
+   measured together before they are kept. When:
+   - (i) in round 3, beside the Windows slices, which wait for the owner's answers and the x86_64
+     machine, before P2.3 and 0.2.0's cut;
+   - (ii) **recommended:** a 0.2.x slice after 0.2.0;
+   - (iii) M9.
+
+   Why (ii): the flag is off by default (D49), so no user of 0.2.0 pays for the rows' absence, and
+   P2.3's baseline and the 1000-seed gate then measure the mechanism the owner accepted as built.
+   Row 3 changes H.2's rule and adds a diagnostics primitive and the mechanism tests' use of it,
+   too much to fit between the Windows slices and the cut. The rows are small and measured, and
+   need nothing of M9's redesign (per-site records, reads under validation), so M9 is later than
+   they need. Should the owner want a step inside 0.2.0, row 5 alone fits (i): a few lines, and
+   it can only refuse.
+
+   What the slice touches:
+   - *Row 5*: `mt-bytecode/src/summary.rs` alone, with its unit tests, and B.3's text. The summary
+     is stored nowhere (B.3), so the in-image compiler, the image and the fixpoint stay untouched.
+     `manytalk inspect`'s census counts `MAY_SPECULATE`, which the row leaves alone.
+     `level0_costs` prints the bit. `Conformance-LevelZero`'s fixtures on an ordinary receiver are
+     to be checked: one that sends to `self` would now be refused.
+   - *Row 3*: the predictor in `mt-interp/src/level0.rs` — the record's key without the epoch, and
+     a table the workers share, consulted when a worker classifies a method — and H.2's text: "until
+     the method changes". Also the reset its precondition names: a diagnostics primitive beside
+     `withoutLevelZeroDo:` (N.1, `corpus/PRIMITIVES.md`, `RuntimeDiagnostics`' façade), called at
+     the start of `Conformance-LevelZero`'s mechanism tests (WS-D8's package) or by the runner
+     between tests and seeds (`crates/manytalk/src/test.rs`, the integrator's).
+   - *`level0_model`* is untouched: it leaves the code epoch and the predictor out, "which decide
+     whether a send is issued at all", so a record that survives the epoch changes no modelled
+     step.
 2. A pragma `<levelZero: #never>` besides, A.5 amended, for code its authors know never pays:
    1.7–3 % on the corpus's tests, at the price of a hint to keep true.
 3. Neither now; the question returns with M9's design of broader Level 0, where cost classes might
