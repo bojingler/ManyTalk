@@ -1480,6 +1480,12 @@ branch `m8-level0` kept), P2.3, the gate, `0.1.1`. *Amended on 2026-10-30 (D47, 
 11):* that branch ends in `0.2.0` as well — L1.3, P2.3, the gate, the version `0.2.0` and its
 CHANGELOG section.
 
+*Amended on 2026-10-31 (D48):* before P2.3 and the gate, round 3 takes two more items the owner
+earmarked for 0.2.0 — a review of the corpus with regard to restricted Level 0 (the candidates the
+static summary misses, the ones the guards drop or rewind again and again, the changes that pay
+measured under the flag) and a Windows version of `manytalk`, designed in ADR-024 before it is
+built —; the go/no-go on P2.2's table needs neither and may come first.
+
 **L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
 (M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
 `crates/mt-sched/src/scheduler.rs` is split by function: A12's for `request_drivers`,

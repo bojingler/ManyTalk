@@ -101,6 +101,10 @@ from 0.1.0 on.
   a weak structure refuses a value at the store, which `docs/compatibility-plan.md` notes for the
   compatibility package (row 36), and `manytalk test`'s close of idle actors ends once W2 reclaims
   the idle actors nothing reaches. The release is 0.2.0 whether or not the Level 0 flag is kept.
+- Two more items earmarked for 0.2.0 by the owner on 2026-10-31 (roadmap decision D48): a review
+  of the corpus with regard to restricted Level 0, with the changes that pay measured under the
+  flag, and a Windows version of `manytalk`, designed in ADR-024 before it is built; the cut of
+  0.2.0, P2.3's baseline and the release gate follow them (ADR-022 L.6). Documentation only.
 - Slice WS-B8.1 (ADR-022 J row 3, B.4): a literal `under:` plan is built once. The plan argument
   of an `under:` form written as a literal array of Symbols — `[ … ] futureUnder: #(total)`, the
   shortcut of `[ … ] futureUnder: (CapturePlan snapshotting: #(total))` — compiles in both
