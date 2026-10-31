@@ -5087,8 +5087,8 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Holds 1 to 6 of seven are written up; the
-go/no-go table follows the last hold.*
+M8.0's base, where nothing speculated. The go/no-go table follows the holds; the sections after
+it give every row's numbers.
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
 code: its `manytalk` is c4cf6df's runtime. The bench is this slice's `level0_costs`, rebuilt from
@@ -5138,11 +5138,56 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % — from about 00:15 WS-W2.2's debug builds and test runs inside the lock, beside `mediaanalysisd` | 435385f |
 | 5 | 01:06:02–01:45:06 (39.1 min) | 01:06:04, 4.2 % — macOS's `mediaanalysisd` at about 60 % of a core throughout, the likely source of the marks | `family_costs --runs 3 --only scaling --warm` 01:06:06–01:11:07 (no section marked); the checks with the release tree 01:11:09–01:16:23; `tx_costs --only plain` at 0, 1 280 and 2 560 bytes 01:16:26–01:20:49; the 10 µs kernels on `nosupzo` 01:21:39–01:27:24; the suite's and the soak's per-test durations 01:27:26–01:40:30; `family_costs --only members` on three trees, twice, 01:40:32–01:45:06 — every run's readings in the commands' outputs, 1.1–24.8 % | 435385f |
 | 6 | 03:16:23–03:51:52 (35.5 min) | 03:18:00, 4.8 % | the scratch builds `floor15` and `bkoff02` beside this tree: `kernels --bodies 1,10,100 --ways 4,8 --shapes class --executors 15` 03:18:02–03:31:59: 180 runs (20, 17), 1.4–17.1 %; `thrash --executors 15` 03:32:01–03:37:56: 90 runs (7, 6), 1.8–13.4 %; `idle --idle-rows plain --pads 0` 03:37:58–03:41:16: 30 runs (1, 1), 1.3–18.0 %; the suite's per-test durations under the parallel executor 03:41:19–03:51:52: 18 runs, 2.0–8.7 % | f1997780 |
+| 7 | 03:56:29–04:32:20 (35.9 min) | 03:56:58, 3.0 % | the scratch build `l14-all` (WS-L1.4's patch eeb47be5, `LEVEL0_FLOOR_NS` 15 µs and `LEVEL0_BACKOFF_MAX` 2) beside this tree: `kernels --bodies 10,100 --ways 4,8 --executors 15` 03:57:00–04:07:54: 160 runs (25, 21), 1.7–16.3 %; `thrash --executors 15` 04:07:59–04:12:05: 60 runs (6, 5), 1.3–13.8 %; `idle --idle-rows plain,full` 04:12:07–04:25:36: 120 runs (6, 5), 1.8–15.9 %; the suite's per-test durations under the parallel executor 04:25:38–04:32:20: 12 runs, 1.9–5.0 % | f1997780 |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
 ordinary receivers on 15 workers (five of ten runs marked), which Hold 2 measures again for the
 defect below.
+
+### The go/no-go table (G.5) — the owner's decision in round 3
+
+On the release machine, this tree (c28a66e: main c4cf6df's runtime), the flag on against the flag
+off in one binary, medians of 5 (the `idle` rows' of 7 in Hold 1), every run bracketed; the
+sections below give each row's numbers, holds and conditions.
+
+| G.5 | criterion | measured | met? |
+|---|---|---|---|
+| (i) | the 4-way kernel of 100 µs bodies at least 2× on 15 workers | **3.15×** ordinary receivers, **3.45×** class receivers — medians of three environment sizes, 3.14–3.48× at every size (Hold 4); 3.14–3.43× in Holds 1, 6 and 7, the flag-on runs in two groups by a helper's placement, the slower still about 2.9× | **met** |
+| (i) | the 8-way kernel of 100 µs bodies at least 3× on 15 workers | **5.10×** ordinary, **5.53×** class — 5.09–5.55× at every size (Hold 4); 4.92–5.53× in Holds 2, 6 and 7 | **met** |
+| (ii) | the idle cost of the candidacy test at most 2 % of the `Plain` loop | over a method the summary rejects **−0.22 %**, over a `MAY_SPECULATE` method under the cost hint **−0.65 %** (Hold 1, 7 runs, medians of three sizes; Hold 2 −0.62 % and −0.16 %); C.1's loop verbatim −0.29 %, −0.62 % and −0.82 % (Holds 1, 2 and 7) | **met** |
+| — | *not named by G.5:* a candidate sent from a loop's own frame, its table full after eight acceptances (D.5) | **+3.03 %** on this tree in Hold 2 and +2.13 % in Hold 7 (86 and 92 ns a send); **+1.37 %** with WS-L1.3's try 2 (Hold 2, 60 ns) and +1.97 % with WS-L1.4's three changes (Hold 7, 50 ns) — medians of three sizes, the paired runs a point or more wide | 2 to 3 % on this tree, 1.4 to 2.0 % with WS-L1.4 |
+| (iii) | the thrash workload within 1.5× of its flag-off time, its long-prefix row included, the suppression visible | **1.00×** short prefix, **1.02×** long prefix, **1.00×** no overlap under the reference executor (Hold 1); 0.98–1.02× on 15 workers in Holds 1, 6 and 7; 11 drops, then 2 046 suppressed candidacies, then 17 933 sends never considered | **met** |
+| (iv) | the flag-off rows hold (G.4), the suite's flag-off outcomes and traces unchanged (F.6) | the checks **10.19×, 9.10×, 5.81×** against 8×, 7×, 5× (warm 10.21×, 8.87×, 5.89×), the release tree beside them within 4 %; C.1's loop within 2 % of M8.0's and the release tree's at three sizes, 10.4–11.3 % below e4b4bfb (Hold 5); the suite 1 772 tests, 1 681 passing and 91 skipped under each executor without the flag, main's; the stage-7 gate over 100 seeds (WS-D8.2): 3 193 outcomes and 65 traces the oracle's; the pass traces against the 0.1.0 binary not compared (D8.2's departure 7: its results files carry none) | **met** (the trace comparison with 0.1.0 as WS-D8.2 left it) |
+
+**The honest expectation G.3 asks the README and the CHANGELOG to state**: restricted Level 0 wins
+on several independent pure sends of 100 µs or more inside one method — on 15 workers the 4-way
+kernel runs 3.15–3.45× and the 8-way 5.10–5.53× faster, the 8-way of 1 000 µs bodies 6.4× —; with
+the stream defaults 10 µs bodies gain nothing (the predictor's floor keeps them inline), and
+WS-L1.4's floor of 15 µs brings the 8-way kernel of 10 µs bodies to 1.6–1.9× but not the 4-way;
+loops, collections and transaction-heavy code gain nothing (`collect:` 1.00×); and code the
+summary takes for pure but that reads mutable state pays: on the tests the corpus runs with the
+flag and without, the flag costs about 10 to 12 % of the suite's time and about 14 % of the soak's
+selection's, from guard drops and their rewinds in compiler-like code.
+
+**G.1's rows at a glance** (this tree; the sections below give each row's conditions):
+
+| G.1 row | the numbers |
+|---|---|
+| `attempt` | an attempt's own cost 0.86 µs on one worker and 1.37 µs on 15 (the scratch build `nosupzo`, every send attempted); a send of a suppressed candidate 5 to 15 ns |
+| `handoff` | the round trip of a 0 µs send 2.35 µs on 15 workers (`nosupzo`); the continuation helps 99.9 % of the attempts it observes at once |
+| `idle` | G.1's two rows −0.22 % and −0.65 %, the verbatim loop −0.29 %; a suppressed callee −0.49 %; the full table +3.03 % (+1.37 % with try 2) |
+| `thrash` | 0.98–1.02× on both executors; 11 drops and 2 046 suppressed candidacies, then no candidate |
+| `kernels` | 100 µs bodies on 15 workers: the 4-way 3.15–3.45×, the 8-way 5.10–5.53×; 1 000 µs bodies on 8 and 15 workers: the 2-way 1.86–1.96×, the 4-way 3.42–3.66×, the 8-way 6.40–6.56×; 10 µs and 1 µs bodies about 1.0× (the 8-way kernel of 10 µs bodies 0.89–0.90× under the reference executor), 10 µs bodies 1.63–2.04× when every send is attempted |
+| `collect` | 0.99× on one worker, 1.00× on 15 (none expected, D.5) |
+| `corpus` | the suite 1.11× and 1.14× its flag-off wall time (reference, parallel), the tests both settings pass 1.112× and 1.121× (10.0–12.0 % in Holds 6 and 7); the soak's selection 1.38× its wall time, 1.14× on its common tests; the fixpoint 1.01×; the seeded workloads 1.04× and 0.95× |
+
+Should the flag be removed (A.4, L.6), the removal touches the `--level0` option and its help, the
+`Level0` and `Speculative` modes' dispatch and their modules, `Conformance-LevelZero` with its
+workloads, the stage-7 plan and gate (`scripts/stage7-gate.sh`, `tools/level0_diff.py` with their
+tests, the release gate's step 1b and step 3's two flagged legs), the statement's stage-7 rows
+(back to `missing`, `STATEMENT_STAGE` 7), `level0_costs` and this section (WS-D8.2's notes "For
+the integrator"); the release is 0.2.0 either way (D47).
 
 ### Two defects of the bench, found in Hold 1 and fixed
 
@@ -5685,6 +5730,55 @@ they ship with slice WS-L1.4, beside WS-L1.3's try 2, once this pass is done, so
 here stays on c28a66e: this hold and Hold 2 are their measurement, and Hold 7 measures the three
 changes together.
 
+### The three changes together: WS-L1.4's combination (Hold 7)
+
+The integrator ruled after Hold 6 that WS-L1.3's try 2 and the two constants ship together in
+slice WS-L1.4 once this pass is done, and that the reserve hold measure them together: the scratch
+build `l14-all` — c28a66e with WS-L1.4's change to `level0_consider` (eeb47be5, whose base is this
+tree's `level0.rs`), `LEVEL0_FLOOR_NS` 15 µs and `LEVEL0_BACKOFF_MAX` 2, its image byte for byte
+this tree's — against this tree, the builds in turn (the bench of f1997780; the corpus's durations
+by the scratch `durations.py`); the kernels and `thrash` on 15 workers, the `idle` rows under the
+reference executor at 0, 1 280 and 2 560 bytes.
+
+| row | this tree | `l14-all` |
+|---|---:|---:|
+| the 4-way kernel of 10 µs bodies, class / ordinary receivers | 0.99× / 0.98× | 1.00× / 0.99× |
+| **the 8-way kernel of 10 µs bodies**, class / ordinary (paired runs) | 1.01× (1.00–1.02) / 0.99× (0.98–1.00) | **1.67×** (1.62–1.70) / **1.63×** (1.61–1.66) |
+| … its attempts and its candidacies counted down, class receivers (Hold 6's `floor15`: 96 744 and 3 256) | 4 886 and 65 477 | 91 956 and 168 |
+| the 4-way kernel of 100 µs bodies, class / ordinary | 3.43× / 3.20× | 3.49× / 3.13× |
+| the 8-way kernel of 100 µs bodies, class / ordinary; attempts of 10 000 sends | 5.53× / 5.05×; 10 000 | 5.46× / 4.98×; 10 000 |
+| `thrash`: short prefix, long prefix, no overlap | 1.01×, 1.01×, 1.01× | 1.01×, 1.02×, 1.00× |
+| … drops before the suppression lasts; zero-overlap attempts of `pure50:` | 11; 44 | 3; 12 |
+| the verbatim `Plain` loop under the flag, the median of the sizes | −0.82 % | −1.04 % |
+| the full table, size by size; ns a send over the medians of the sizes | +1.91, +3.18, +2.13 %; 92 | +0.90, +1.97, +2.03 %; 50 |
+| the suite's tests both settings pass: the flag's cost (parallel executor, 3 rounds; the runs' range) | +10.0 % (9.7 to 11.4 %) | +10.9 % (10.0 to 10.9 %) |
+
+**Two things move beyond Holds 2 and 6.** The 100 µs kernels, the thrash workload and the idle
+loop read as before, and the full table costs less with the three
+changes at every size, as try 2 did alone in Hold 2 (50 against 92 ns a send here, 60 against 86
+there). **The floor and the back-off cap interact on the 8-way kernel of 10 µs bodies**: 1.67×
+together (class receivers) where the floor alone read 1.86× in Hold 6. The floor alone attempted
+96 744 of its 100 000 sends and counted the other 3 256 down; the three changes attempt 91 956 and
+count 168 down — 2 + 4 candidacies for each record that backs off twice, its third back-off lasting
+with the cap at 2 —, and their other 7 876 sends count as no candidate at all, which is what a
+record suppressed until the epoch moves makes of a send (WS-L1.2's byte; `thrash` shows it, 19 989
+of its 20 000 sends never considered). An 8-way call's attempts that finish under 15 µs from their
+issue give a worker four zero-overlap observations in a row now and then: with the cap at 10 the
+back-off passes, with the cap at 2 the third one lasts. That reading is the counts'; the kernels'
+table does not print the candidates that would tell such sends from sends that found the table
+full, but the 8-way kernel of 100 µs bodies attempts all its 10 000 sends with the three changes,
+so try 2 finds no full table in that kernel. **The cap's gain on the corpus is not confirmed**:
+the flag costs 10.9 % with the three changes against this tree's 10.0 % in this hold, where Hold 6
+read 9.9 % against 12.0 % — this tree's own reading moves between 10.0 and 12.1 % over Holds 5 to
+7, so Hold 6's two points lie within the row's spread —, though the cap does what it should: three
+drops before a suppression lasts, not eleven.
+
+**By the keep rule the floor and try 2 are kept, and the back-off cap is not**: the floor moves its
+target (the 8-way kernel of 10 µs bodies from 1.0× to 1.6–1.9×), try 2 its own (the full table),
+and the cap's target, the corpus's cost, does not move beyond its spread while the cap takes part
+of the floor's gain. This section's reading for slice WS-L1.4: try 2 and `LEVEL0_FLOOR_NS` 15 µs,
+`LEVEL0_BACKOFF_MAX` left at 10; what WS-L1.4 ships is the integrator's decision.
+
 ## Commands
 
 ```
@@ -5893,6 +5987,37 @@ MANYTALK_BARRIER_STATS=<file> <dir>/stats-9e0b819/release/manytalk test --image 
 <level0_costs> --runs 5 --only idle --manytalk <m80> --image <m80 image>     # --pads 0,1280,2560 by default
 <level0_costs> --runs 5 --only attempt,handoff,thrash,collect --manytalk <m80> --image <m80 image>
 <level0_costs> --quick --only kernels,corpus
+# restricted Level 0's sibling section, pass 2 (slice WS-P2.2): every binary a release build of a
+# `git archive` of c28a66e in a directory of its own, sources and targets at paths of the same
+# length (src-NAME, target-NAME), each over the image it built; the scratch builds nosupzo
+# (`level0_learn`'s zero-overlap lesson off) and fullfst (WS-L1.3's try 2) from the same archive
+# with their one change, never merged; one group per hold of the measuring lock, every command from
+# a quiet reading of its own, every timed run bracketed by CPU readings (the bench's Bracketer)
+git archive --format=tar --output=<dir>/src-c28a66e.tar c28a66e && tar -xf <dir>/src-c28a66e.tar -C <dir>/src-<NAME>
+CARGO_TARGET_DIR=<dir>/target-<NAME> cargo build --release -p manytalk --manifest-path <dir>/src-<NAME>/Cargo.toml
+CARGO_TARGET_DIR=<dir>/target-c28a66e cargo bench -p mt-conformance --no-run --manifest-path <dir>/src-c28a66e/Cargo.toml
+<dir>/target-<NAME>/release/manytalk build <dir>/src-<NAME>/corpus -o <dir>/img-<NAME>.mtimage
+<level0_costs> --runs 5 --only kernels --bodies 100 | --bodies 10,1000 --manytalk <tree> --image <its image>
+<level0_costs> --runs 5 --idle-runs 7 --idle-rows plain,rejected,pure --only idle --manytalk <tree> --image <its image>
+<level0_costs> --runs 5 --only thrash | attempt,handoff | collect | corpus --manytalk <tree> --image <its image>
+<level0_costs> --runs 5 --only attempt,handoff --build tree=… --build nosupzo=… --build fullfst=…
+<level0_costs> --runs 5 --only idle --build tree=… --build fullfst=…      # all five idle rows
+<family_costs> --runs 3 --only scaling --warm --manytalk <tree> --image <its image>
+python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md --bench-output <family_costs' output>
+P22_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build l0=<tree>,<image> \
+    --build m80=<9e0b819's>,<its image> --build rel=<9b2c121's>,<its image> --base-manytalk <e4b4bfb's> --base-image <its image>
+<family_costs> --runs 5 --only members --manytalk <tree | m80 | rel> --image <its image>   # alternating invocations
+<level0_costs> --runs 5 --only kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560
+<level0_costs> --runs 5 --only kernels --bodies 10 --ways 4,8 --executors 15 --build tree=… --build nosupzo=…
+# the tests' own durations (the scratch durations.py): the flag off and on alternating run by run,
+# each test's `duration_ms` in the results file summed over the tests that pass under both settings
+manytalk test --image <image> [--parallel] --coverage -o <results.json> [--level0] [--seeds 1..20 <the soak's filters>]
+# Hold 6: the scratch builds floor15 (LEVEL0_FLOOR_NS 15 µs) and bkoff02 (LEVEL0_BACKOFF_MAX 2);
+# Hold 7: l14-all (WS-L1.4's eeb47be5 with both); each beside this tree, the builds in turn
+<level0_costs> --runs 5 --only kernels --bodies 1,10,100 --ways 4,8 --shapes class --executors 15 --build …
+<level0_costs> --runs 5 --only kernels --bodies 10,100 --ways 4,8 --executors 15 --build tree=… --build l14all=…
+<level0_costs> --runs 5 --only thrash --executors 15 --build tree=… --build <floor15 and bkoff02 | l14all>=…
+<level0_costs> --runs 5 --only idle --idle-rows plain --pads 0 | --idle-rows plain,full --build …
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
@@ -5909,7 +6034,10 @@ usage and the load recorded before and after it, and repeated the sections a rea
 more had marked once the machine was quiet again. Since slice WS-P2.1 `family_costs` takes
 `--warm` for `scaling` (the checks warm), and `level0_costs` takes `--only`, `--workers`, `--runs`,
 `--pads` (`idle`'s environment sizes), `--build NAME=MANYTALK,IMAGE` (repeated), `--manytalk PATH
---image PATH` and `--quick`.
+--image PATH` and `--quick`. Since slice WS-P2.2 `level0_costs` brackets every timed run (`--tries
+N`, `--brackets off`) and takes `--executors`, `--idle-runs`, `--idle-rows`, `--bodies`, `--ways`,
+`--shapes` and `--workload-seeds` (its module documentation); the corpus's per-test durations and
+the checks' doits were the scratch drivers' of pass 2, whose commands the lines above give.
 
 ## Threats to validity
 

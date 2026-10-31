@@ -206,6 +206,26 @@ from 0.1.0 on.
   `SystemChangeNotifier` turns it had started speculate inside a test's region, and
   `TaskSchedulingTest`'s read the processes' snapshot twice where a process another worker runs is
   listed without its name.
+- Slice WS-P2.2, restricted Level 0's win measured for the owner's go/no-go (ADR-022 G.1–G.5,
+  H.2): every row of G.1 with the flag on against the flag off on main c4cf6df's runtime, in seven
+  holds of the measuring lock, every run bracketed by CPU readings. On 15 workers the 4-way kernel
+  of 100 µs bodies runs 3.15–3.45× and the 8-way 5.10–5.53× faster with the flag (G.5 asks 2× and
+  3×), the 8-way of 1 000 µs bodies 6.4×; the idle cost of the candidacy test is −0.2 to −0.7 % of
+  C.1's `Plain` loop (2 % allowed), the thrash workload within 1.02× (1.5×), the flag-off checks
+  10.19×, 9.10× and 5.81×; an attempt costs 0.86 µs on one worker and 1.37 µs on 15. With the
+  stream defaults 10 µs bodies, loops and collections gain nothing, and the corpus's own tests run
+  10 to 12 % longer under the flag, from guard drops and their rewinds in compiler-like code. A
+  predictor floor of 15 µs brings the 8-way kernel of 10 µs bodies to 1.6–1.9×; a back-off cap of
+  2, tried for the corpus's cost, was not confirmed beside it and takes part of its gain — both
+  measured in scratch builds with slice WS-L1.4's change, which ships them as the integrator
+  decides. The go/no-go table is in
+  [crates/mt-conformance/benches/RESULTS.md](crates/mt-conformance/benches/RESULTS.md) and
+  [ADR-022](docs/adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)'s notes of slice P2.2.
+  `level0_costs` brackets every run, gives every candidate send a method of its own — a send from
+  a doit's own loop filled its frame's eight slots and measured the full-table path instead —,
+  defines its class and waits for the image's actors with candidacy off, measures the kernels over
+  environment sizes and 1 µs bodies, and gains the `idle` rows of a suppressed callee and of a full
+  table, the reference executor in `thrash` and the seeded workloads in `corpus`.
 
 ### Changed
 
