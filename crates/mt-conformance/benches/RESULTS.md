@@ -5087,7 +5087,7 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Holds 1 to 4 of seven are written up; the
+M8.0's base, where nothing speculated. *In progress: Holds 1 to 5 of seven are written up; the
 go/no-go table follows the last hold.*
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
@@ -5136,6 +5136,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | 2 | 20:49:18–21:36:13 (46.9 min) | 20:49:20, 2.9 % | `kernels --bodies 100 --ways 8` 20:49:23–20:55:33: 100 runs (6, 5), 1.1–18.2 %; `attempt,handoff` on this tree, `nosupzo` and `fullfst` 20:55:38–21:00:11: 90 runs (7, 7), 1.1–15.3 %; `idle` on this tree and `fullfst`, all five rows 21:00:14–21:34:38: 300 runs (28, 24), 1.3–17.8 %; `collect` 21:34:47–21:36:13: 20 runs (1, 1), 1.9–6.6 % | b36407f |
 | 3 | 22:17:03–23:02:50 (45.8 min) | 22:33:56, 3.3 %, after 17 minutes of another slice's workspace test run, begun at 22:17:00 while the lock was free | `corpus` 22:33:58–23:02:50: the commands 40 runs (4, 4), 2.0–15.1 %; the workloads 20 runs (1, 1), 2.1–8.0 % | b36407f |
 | 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % | 435385f |
+| 5 | 01:06:02–01:45:06 (39.1 min) | 01:06:04, 4.2 % — macOS's `mediaanalysisd` at about 60 % of a core throughout, the likely source of the marks | `family_costs --runs 3 --only scaling --warm` 01:06:06–01:11:07 (no section marked); the checks with the release tree 01:11:09–01:16:23; `tx_costs --only plain` at 0, 1 280 and 2 560 bytes 01:16:26–01:20:49; the 10 µs kernels on `nosupzo` 01:21:39–01:27:24; the suite's and the soak's per-test durations 01:27:26–01:40:30; `family_costs --only members` on three trees, twice, 01:40:32–01:45:06 — every run's readings in the commands' outputs, 1.1–24.8 % | 435385f |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
@@ -5329,6 +5330,27 @@ the section's 600 runs were kept marked, most just over the line (5.2–6.7 %, t
 level); the 1 000 µs 4-way ordinary-receiver rows and the 8-way rows ran during readings of up to
 66 % (about 00:30–00:44, another process's load inside the lock), their speed-ups agreeing with
 their quiet neighbours' (the 8-way 6.40–6.56×).
+
+**The floor's price on 10 µs bodies** (Hold 5, the bench of f1997780: `level0_costs --runs 5
+--only kernels --bodies 10 --ways 4,8 --executors 15` with `--build` this tree and the scratch
+build `nosupzo`, whose predictor never suppresses for zero overlap):
+
+| n | receiver | build | flag off, ms | flag on, ms | **speed-up** (paired runs) | attempts | waited | suppressed |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 4 | class | this tree | 1 052 | 1 056 | 1.00× (0.90–1.00) | 1 909 | 870 | 27 016 |
+| 4 | class | `nosupzo` | 1 050 | 635 | **1.65×** (1.63–1.67) | 100 000 | 59 354 | 0 |
+| 4 | ordinary | this tree | 1 045 | 1 050 | 1.00× (0.99–1.01) | 1 818 | 766 | 26 357 |
+| 4 | ordinary | `nosupzo` | 1 052 | 644 | **1.63×** (1.56–1.67) | 100 000 | 60 601 | 0 |
+| 8 | class | this tree | 1 063 | 1 050 | 1.01× (1.00–1.02) | 4 754 | 2 226 | 71 724 |
+| 8 | class | `nosupzo` | 1 067 | 523 | **2.04×** (1.98–2.09) | 100 000 | 38 925 | 0 |
+| 8 | ordinary | this tree | 1 041 | 1 060 | 0.98× (0.97–1.00) | 4 896 | 2 332 | 75 700 |
+| 8 | ordinary | `nosupzo` | 1 042 | 517 | **2.02×** (1.90–2.02) | 100 000 | 38 920 | 0 |
+
+**Attempted at every send, the 4-way kernel of 10 µs bodies runs 1.63–1.65× and the 8-way
+2.02–2.04× faster on 15 workers**, where the stream defaults keep both at 1.0×: the predictor's
+floor counts an attempt shorter than 30 µs from issue to completion as zero overlap whatever its
+owner did (H.2 as slice WS-L1.2 built it), so a kernel's 10 µs attempts — about 15 to 25 µs with
+the wake — are suppressed although their waits are shared. Hold 6 tries a floor of 15 µs.
 
 ### The idle cost (G.1 `idle`, G.5 rule ii)
 
@@ -5547,6 +5569,68 @@ equality is `Level0WorkloadTest`'s and `tools/level0_diff.py`'s):
 The workloads, built to produce every outcome an attempt has, run 4 % slower under the reference
 executor and 5 % faster on 15 workers: their multi-way numeric families gain about what their
 guarded, signalling and thrashing families lose.
+
+**The flag's cost on the tests both settings run** (Hold 5: the scratch `durations.py`, `manytalk
+test --coverage` with the flag off and on alternating run by run, every run bracketed, the tests'
+own `duration_ms` summed over the tests that pass under both, apart from the 47 that run under the
+flag only):
+
+| run | executor | wall, off / on, s | common tests (1 681 / 889): off, s | on, s | **on / off** | the 47 flag-only tests, s |
+|---|---|---:|---:|---:|---:|---:|
+| the suite, 3 rounds | reference | 28.89 / 32.42 | 28.34 | 31.51 | **1.112×** (1.111–1.115) | 0.31 |
+| the suite, 3 rounds | parallel (15 workers) | 29.27 / 33.13 | 28.58 | 32.04 | **1.121×** (1.119–1.121) | 0.34 |
+| the soak's selection, seeds 1..20, 2 rounds | parallel | 39.12 / 51.87 | 38.36 | 43.86 | **1.143×** (1.097, 1.194) | 7.34 |
+
+**On the tests both settings pass the flag costs 11 to 12 % of the suite's time, and about 14 % of
+the soak's selection's** (its two rounds 9.7 %, the flag-off run marked at 24.8 %, and 19.4 %
+quiet); the 47 flag-only tests explain little of the suite's difference (0.3 s) and half of the
+soak's (7.3 s over 20 seeds). The cost concentrates in compiler-like code: Kernel-Compiler-Tests
++1.4 s, `ClassDefinitionTest`'s header groups two to three times their flag-off time, Web-Server and
+Web-Tools; `ParserTest >> testLongLiteralsParseInTimeLinearInTheirLength` alone +0.55 s (+49 %).
+Probed one test at a time under the flag (a doit around `runCase`, not a measurement), it is guard
+drops and their rewinds: that test makes 52 attempts but 10 rewinds, each replaying a long prefix
+of the parse (C.7) — about 55 ms each —, `testOwnHeadersOfGroup8` 1 077 attempts with 183 guard
+drops and as many rewinds, `RecompilerTest >> testPlantedLiteralsBlocksAndErrorsAreReported` 861
+attempts with 235. The compiler's many small methods look pure to the summary and read mutable
+state, and H.2 tries each again after every back-off, up to eleven drops per method and worker.
+Hold 6 tries `LEVEL0_BACKOFF_MAX` 2 (three drops) against 10.
+
+### The flag-off rows G.4 needs (Hold 5)
+
+The three checks, cold and warm — `family_costs --runs 3 --only scaling --warm` on this tree (its
+scaling table's 15-worker rows and its warm table; no section marked) and the checks' doits through
+`manytalk run --workers 15 [--speculation-window 16]`, this tree and the release tree alternating
+run by run, medians of 5, every run bracketed (the scratch `checks.py`):
+
+| check | criterion | `scaling`, cold (inline / operation, ms) | warm | medians of 5, cold: this tree / the release tree | warm: this tree / the release tree |
+|---|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction (ratified) | 8× | **10.19×** (978 / 96) | 10.21× | 9.95× / 10.20× | 10.63× / 11.08× |
+| Q.2's 100 µs bodies inside one transaction, window 16 (ratified) | 7× | **9.10×** (956 / 105) | 8.87× | 8.90× / 8.82× | 8.93× / 8.80× |
+| G.5's 10 µs bodies inside one transaction, window 16 (D38) | 5× | **5.81×** (976 / 168) | 5.89× | 5.99× / 5.84× | 5.81× / 5.96× |
+
+C.1's `Plain` loop with the flag off — `tx_costs --runs 5 --only plain` with this tree, M8.0 and the
+release tree alternating and e4b4bfb's base, the environment grown by 0, 1 280 and 2 560 bytes:
+
+| environment, bytes | this tree, ms | M8.0 (9e0b819) | the release tree (9b2c121) | e4b4bfb | this tree against e4b4bfb |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 3 060 | 3 035 (−0.8 %) | 3 040 (−0.7 %) | 3 414 | −10.4 % |
+| 1 280 | 3 059 | 2 998 (−2.0 %) | 3 029 (−1.0 %) | 3 424 | −10.7 % |
+| 2 560 | 3 074 | 3 085 (+0.4 %) | 3 034 (−1.3 %) | 3 464 | −11.3 % |
+
+**The flag-off rows hold on the round-2 tree: the three checks 10.19×, 9.10× and 5.81× against 8×,
+7× and 5× (warm 10.21×, 8.87×, 5.89×), the release tree beside them within 4 %; C.1's loop within
+2 % of M8.0's and the release tree's, 10.4–11.3 % below e4b4bfb (P2.1: within 1.5 % of the release
+tree, 11.0–11.6 % below e4b4bfb).** `tools/baseline_check.py` reads P2.1's section and answers
+"re-measure" — 149 files changed under `*.rs`, `Cargo.*`, `corpus/` and `web/` since 9e0b819, as its
+contract means it to —; given this hold's bench output (`--bench-output`) it reports the three
+checks passing and the warm numbers beside them. The full baseline is slice P2.3's, on the
+candidate.
+
+P2.1's lead, a member inside a transaction 0.05 µs dearer on M8.0 than on the release tree
+(`family_costs --runs 5 --only members` on the three trees, twice each, alternating invocations):
+on one worker, window 16, 0.86 and 0.89 µs a member on this tree, 0.86 and 0.85 on M8.0, 0.85 and
+0.82 on the release tree — 0.02 to 0.04 µs, inside the runs' own spread; not located (no profile
+taken), left to slice P2.3.
 
 ## Commands
 
