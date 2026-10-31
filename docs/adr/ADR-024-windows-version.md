@@ -131,9 +131,10 @@ item of the integrator's survey verified in the code, with what the survey misse
     `#[cfg(target_endian = "big")]` in `mt-heap`, the same on both), none uses `std::arch` or
     inline assembly. They do not compile it to the same instructions as macOS: rustc 1.99.1's
     `aarch64-pc-windows-msvc` enables only `neon` (`rustc --print cfg`), so an atomic
-    compare-and-swap or add becomes a load-exclusive/store-exclusive loop (`ldaxr`, `stlxr`) and an
-    acquire load `ldar`, where `aarch64-apple-darwin` emits the ARMv8.1 atomics (`casal`,
-    `ldaddal`) and `ldapr` (an `--emit asm` probe of both, D.4). A cross-check proves that every
+    compare-and-swap or add becomes a load-exclusive/store-exclusive loop (`ldaxr`, `stlxr`) — with
+    a `dmb ish` after a sequentially consistent one — and an acquire load `ldar`, where
+    `aarch64-apple-darwin` emits the ARMv8.1 atomics (`casal`, `ldaddal`) and `ldapr` (an
+    `--emit asm` probe of both, D.4). A cross-check proves that every
     `#[cfg(windows)]` and `#[cfg(not(unix))]` arm compiles and lints; it proves nothing of linking
     or running.
 15. *What is already portable* (read, to be confirmed by the machine's runs): the sockets but a
@@ -199,11 +200,12 @@ rustflags = ["-C", "target-feature=+crt-static,+lse", "-C", "link-arg=/STACK:838
 the Visual C++ Redistributable (Context, item 9), which the archive's smoke test checks through the
 executable's imports (E.1); `/STACK:8388608` gives the main thread the 8 MiB macOS gives it (item
 8), so what compiles and runs under the reference executor on macOS has the same room on Windows;
-`+lse` makes the ARM64 build's atomics the instructions the macOS suites run (D.4). Cargo ignores
-the tables when `RUSTFLAGS` is set: `scripts/quickstart-check.sh` already unsets it, and
-`scripts/package.sh` refuses to build on Windows with it set. Alternative: a build script in
-`crates/manytalk` passing the linker argument — it cannot make the runtime static (a target
-feature of every crate) and would add a build step to macOS.
+`+lse` makes the workspace's atomics the instructions the macOS suites run (D.4; the standard
+library's, precompiled, stay the target's default, D.4's point 8). Cargo ignores the tables when
+`RUSTFLAGS` is set: `scripts/quickstart-check.sh` already unsets it, and `scripts/package.sh`
+refuses to build on Windows with it set. Alternative: a build script in `crates/manytalk` passing
+the linker argument — it cannot make the runtime static (a target feature of every crate) and
+would add a build step to macOS.
 
 **A.5 The compile gate on the Mac.** `scripts/check.sh` gains a step after its clippy steps: for
 each of the two targets, `cargo clippy --workspace --all-targets --target <t> -- -D warnings`,
@@ -231,9 +233,9 @@ existing code, or a Windows arm of a script, so that macOS compiles and runs wha
 its outputs, the suites' counts, the archive and the image — byte for byte, P1.5's check — stay as
 they are (the release binary's bytes may differ, since line numbers move in edited files and panic
 locations carry them). The platform's foreign calls live in two places (question 1): a
-Windows-only module of `mt-net`, `mt_net::windows`, for the entropy, standard input's kind and —
-only if B.8's measurement asks for it — the timer's resolution; and `mt-heap`, which may hold
-`unsafe` already, for the reservation's virtual memory (B.6).
+Windows-only module of `mt-net`, `mt_net::windows`, for the entropy, standard input's kind, a
+socket's readability (B.12) and — only if B.8's measurement asks for it — the timer's resolution;
+and `mt-heap`, which may hold `unsafe` already, for the reservation's virtual memory (B.6).
 
 **B.1 The entropy source** (item 2; §30.4). `mt_net::entropy::fill` gains a `#[cfg(windows)]` arm
 that calls `ProcessPrng` in `bcryptprimitives.dll` — on Windows 10 and later "the primary
@@ -330,22 +332,24 @@ then reports out-of-memory). The collector cannot take it: its copy chunk is car
 and the image's load relocates through the same copy (`image.rs`). So on Windows a collection and
 a load first commit the to-space up to the bound that comment states — the from-space's carved
 words and a copy chunk per worker —, and a refusal there is reported as the heap's out-of-memory
-before any object moves; the copy's carves then stay inside committed pages. Two workers'
-overlapping commits are harmless (committing a committed page changes nothing), and no word is
-touched before its page is committed. `Space::over`, the loader's from-space, keeps its plain
-allocation, and so does the class table's reservation (`classes.rs`: `CLASS_CAPACITY` records of
-five words, 40 MiB zeroed lazily on macOS), which Windows charges at once — 40 MiB per heap, which
-needs no reservation of its own. The words are reached through the same `[AtomicU64]` slice — a
-Windows reservation type dereferences to it and is freed with `VirtualFree` —, so no access path
-changes, and macOS keeps `zeroed_words`' `Vec`, whose lazy mapping is the contract its comment
-states. `mt-heap` may already hold `unsafe`: the reservation, its slice and its commits join
-ADR-007's list of its `unsafe` items, each with its `// SAFETY:` comment. The cost is one atomic
-load per carve (a chunk, never an object) and on Windows a system call per 16 MiB. Verified by
-`mt-heap`'s tests and `MANYTALK_GC_STRESS` on the machine, and by a `manytalk run`'s commit charge
-there (its private bytes far below the 4 GiB a heap charges today). Alternatives: a smaller
-reservation on Windows (a 512 MiB semispace would still charge 1 GiB per heap and refuse
-`gc_costs`' 1 GB heaps); fewer test threads on Windows (`RUST_TEST_THREADS`), which hides the
-charge from `cargo test` and leaves every `manytalk` process at 4 GiB.
+before any object moves; the copy's carves then stay inside committed pages. Should a copy still
+pass that bound — the comment states it, nothing enforces it —, `acquire` commits on demand as for
+any carve, and a refusal there meets the `.expect`, as a carve beyond the reservation does on
+macOS. Two workers' overlapping commits are harmless (committing a committed page changes
+nothing), and no word is touched before its page is committed. `Space::over`, the loader's
+from-space, keeps its plain allocation, and so does the class table's reservation (`classes.rs`:
+`CLASS_CAPACITY` records of five words, 40 MiB zeroed lazily on macOS), which Windows charges at
+once — 40 MiB per heap, which needs no reservation of its own. The words are reached through the
+same `[AtomicU64]` slice — a Windows reservation type dereferences to it and is freed with
+`VirtualFree` —, so no access path changes, and macOS keeps `zeroed_words`' `Vec`, whose lazy
+mapping is the contract its comment states. `mt-heap` may already hold `unsafe`: the reservation,
+its slice and its commits join ADR-007's list of its `unsafe` items, each with its `// SAFETY:`
+comment. The cost is one atomic load per carve (a chunk, never an object) and on Windows a system
+call per 16 MiB. Verified by `mt-heap`'s tests and `MANYTALK_GC_STRESS` on the machine, and by a
+`manytalk run`'s commit charge there (its private bytes far below the 4 GiB a heap charges today).
+Alternatives: a smaller reservation on Windows (a 512 MiB semispace would still charge 1 GiB per
+heap and refuse `gc_costs`' 1 GB heaps); fewer test threads on Windows (`RUST_TEST_THREADS`), which
+hides the charge from `cargo test` and leaves every `manytalk` process at 4 GiB.
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more
@@ -419,25 +423,40 @@ awaitRequestHead`), about fifty timeouts a second per tab, at any of which a rac
 timeout and arriving bytes could lose WebSocket bytes, too rarely for a verification to catch. So
 on Windows:
 
-- **A read waits by peeking.** Under the same slice the read first calls `TcpStream::peek` — a
-  receive that consumes nothing, so a timeout that races with arriving bytes loses none — and calls
-  `read` only once bytes are waiting (or the peer has closed), when it returns at once. The slices
-  stay, and with them the invariant.
-- **A write takes one timeout.** It sets the operation's remaining time as its timeout — at most
-  30 s, the corpus's `NetSocket class >> writeTimeoutMillis` — and a send that times out fails the
-  operation with `TimedOut` and shuts the connection's sending side down: never retried, never
-  answering a count it cannot know. The corpus's one writer, `NetSocket >> write:`, already takes a
-  short write for the connection's failure (`NetError`), so the image behaves alike on both
-  platforms; the `netWrite` row of `corpus/Web-Server/PRIMITIVES.md` says that on Windows a timeout
-  fails instead of answering fewer bytes, and `crates/mt-net/tests/sync_net.rs`' flood test, which
-  expects the short count, gains a Windows arm. Whether `close` and `close_all`, which shut the
+- **A read waits with `WSAPoll`, and never times out.** On Windows the pool sets no receive
+  timeout at all. A read waits for the socket's readability with `WSAPoll` (`ws2_32`, through
+  `mt_net::windows`), for at most the slice — `POLLRDNORM` for data, `POLLHUP` or `POLLERR` for a
+  connection the peer closed or reset —, looks at its flags between two waits as today, and reads
+  only once the poll has reported the socket, the case of which Microsoft writes that "a subsequent
+  recv operation is guaranteed to complete without blocking" (`WSAPoll`, Remarks). So no receive
+  times out, the documented route, and the pool's bounded wait holds. `WSAPoll` rather than
+  `select`: it states that guarantee in so many words, takes the slice in milliseconds, and asks
+  one small structure where `select` asks an `fd_set` and a `timeval`; its one documented defect,
+  failed `connect`s left unreported before Windows 10 version 2004, concerns connections the pool
+  never makes.
+- **A write takes one timeout.** It sets the operation's remaining time as its timeout, capped at
+  30 s — the corpus's own `NetSocket class >> writeTimeoutMillis`, which `NetSocket >> write:`
+  passes —, so that a `netWrite` with `nil`, which macOS waits for in slices without end, is one
+  send of at most 30 s on Windows; a send that times out fails the operation with `TimedOut` and
+  shuts the connection down, never retried, never answering a count it cannot know. The corpus's
+  one writer already takes a short write for the connection's failure (`NetError`), which ends its
+  serving and closes the socket (`ConnectionTask >> run`'s `ensure:`), as Microsoft advises, so the
+  image behaves alike on both platforms; the `netWrite` row of `corpus/Web-Server/PRIMITIVES.md`
+  says that on Windows a timeout fails instead of answering fewer bytes and that `nil` means 30 s,
+  and `crates/mt-net/tests/sync_net.rs`' flood test, which expects the short count, gains a Windows
+  arm. Whether `close` and `close_all`, which shut the
   socket down, wake a `send` blocked in another thread is not documented: WS-N2.1 tests "a close
   during a blocked send". Until that test passes, a Windows write's bound is its own timeout — the
   stated worst case 30 s, which `ServicePool::shutdown`'s join inherits —, and `pool.rs`' module
   documentation says so.
 
-Rejected: non-blocking sockets polled as `accept` is — a socket's mode is shared by its reader and
-its writer, so a waiting read would turn into a busy poll.
+WS-N2.1 also runs a byte-exact race test of the reads: frames streamed to a served session for
+several minutes against its 20 ms polls, every byte compared with what was sent. Rejected: a read
+that waits by `TcpStream::peek` under a receive timeout — a peek is a blocking receive call too,
+and Microsoft's sentence covers every receive that times out, so that a timed-out peek loses
+nothing would be our inference, not documented behaviour; and non-blocking sockets polled as
+`accept` is — a socket's mode is shared by its reader and its writer, so a waiting read would turn
+into a busy poll.
 
 **B.13 Floating point** (found while reading): `Float >> exp`, `ln`, `sin`, `cos` and `arcTan` call
 the platform's math library (`crates/mt-interp/src/primitives/numbers.rs`), and so does
@@ -593,7 +612,7 @@ for the access itself when the time comes (below):
 |---|---|
 | Windows | Windows 11 on x86_64, a current feature update (24H2 or later); Pro or higher for D.1's sandbox (optional) |
 | Processor | 8 or more hardware threads (the parallel soaks run on cores − 1 workers) |
-| Memory | 16 GB for the build and the suites. The release gate's Rust rows peak at 16.8 GB, and its exit tests take about 4 GB per test thread, which cargo starts as many of as the machine has hardware threads — about 32 GB on 8 (64.4 GB on the release machine's 16; `docs/conformance.md`); with less memory the gate runs them on fewer test threads (question 3) |
+| Memory | 16 GB for the build and the suites. The release gate runs its steps one after another, so it needs its largest step's peak: the Rust rows and the exit tests take about 4 GB per test thread (`docs/conformance.md`: the Rust rows peaked at 16.8 GB and the exit tests at 64.4 GB on the release machine's 16 threads), and cargo starts as many test threads as the machine has hardware threads; the model check at its full bound takes about 17 GB whatever the threads (`docs/development.md`). At the defaults that is about 32 GB on 8 hardware threads; with less memory the gate runs the Rust rows and the exit tests on fewer test threads, down to the model check's 17 GB (question 3) |
 | Disk | 60 GB free for the debug, release and fault-injection builds; a Dev Drive, or a Defender exclusion for the work directory, if the owner allows (real-time scanning slows a build) |
 | Installed by the owner (administrator rights; an agent never elevates) | Git for Windows (Git Bash); Visual Studio Build Tools 2022 or later with "Desktop development with C++" and the MSVC ARM64 build tools component; rustup (`rustup-init.exe`, default host `x86_64-pc-windows-msvc`); Python 3.15 or later answering as `python3` in Git Bash and PowerShell; Microsoft Edge (Windows' own), Google Chrome optional |
 | Rust | the Mac's toolchain version, 1.99.1 today (`rustup toolchain install 1.99.1` with the `aarch64-pc-windows-msvc` target), set for the work directory (`rustup override set 1.99.1`): `rust-toolchain.toml` names the `stable` channel, and a newer stable's lints would fail `-D warnings` on Windows alone; both gates' summaries name `rustc --version` |
@@ -668,18 +687,23 @@ a run, on the Mac, and none runs on Windows' ARM64:
    14), which no macOS run executes. With `+lse` the ARM64 build uses the ARMv8.1 atomics the macOS
    suites run (`casal`, `ldaddal`; an `--emit asm` probe of the pinned target shows them); its
    acquire loads stay `ldar`, which orders more strongly than macOS's `ldapr`, so nothing proven
-   there is weakened. The floor holds on every machine Windows 11 supports: the atomics are part of
-   ARMv8.1-A; every processor on Microsoft's list for 24H2 — the Snapdragon 7c+ Gen 3, 8cx Gen 2
-   and Gen 3, QCM and QCS6490 and 5430, Microsoft SQ1 to SQ3 and Snapdragon X — is ARMv8.2-A or
-   later ("Windows 11, version 24H2 supported Qualcomm processors", Microsoft Learn, read on
-   2026-10-31); and, as the press reported when it shipped, Windows 11 24H2 no longer boots on an
-   ARMv8.0 processor (the Snapdragon 835).
+   there is weakened; the standard library's atomics, precompiled, stay the target's default (point
+   8). The floor holds on every machine Windows 11 supports: the atomics are part of ARMv8.1-A, and
+   every processor on Microsoft's lists is ARMv8.2-A or later — for Windows 11 as first released
+   the Snapdragon 850, 7c, 7c Gen 2, 7c+ Gen 3, 8c, 8cx, 8cx Gen 2 and Gen 3, the QCM and QCS6490
+   and 5430 and Microsoft SQ1 to SQ3 ("Windows 11 supported Qualcomm processors"), for 24H2 a
+   shorter list with Snapdragon X added ("Windows 11, version 24H2 supported Qualcomm processors";
+   both Microsoft Learn, read on 2026-10-31); and from 24H2 on Windows 11 itself
+   "requires ARM v8.1 to run", an ARMv8.0 processor crashing at boot (OSnews, "First generation
+   Windows on ARM PCs will not be able to run Windows 11 24H2", 2024-05-06, story 139585).
 5. **The default instructions, run on the Mac.** A build that bypasses the configuration
    (`RUSTFLAGS` set, or built outside the checkout) gets the default sequences, and those have one
    behaviour no LSE processor shows: a `compare_exchange_weak` that fails spuriously. A run on the
    Mac with `RUSTFLAGS="-C target-feature=-lse,-rcpc"`, in a target directory of its own, compiles
-   the workspace's atomics to exactly the Windows sequences (the same probe; the standard library
-   stays precompiled, which point 8 covers): `cargo test --workspace --release`, both suites,
+   the workspace's atomics to the same load-exclusive/store-exclusive families and `ldar` as the
+   default Windows target, which adds only a `dmb ish` after a sequentially consistent
+   read-modify-write, a barrier that orders more (the same probe; the standard library stays
+   precompiled, which point 8 covers): `cargo test --workspace --release`, both suites,
    `Conformance-LevelZero` under `--level0` on both executors and the stage-6 soak's selection over
    100 parallel seeds. WS-N1.1 runs it once and the integrator again on the release candidate,
    each under the measuring lock. With it a rule in `CONTRIBUTING.md` from WS-N1.1 on: a
@@ -801,20 +825,22 @@ roadmap's M10 takes it.
 
 **G.2 WS-N1.1 — the platform layer and the compile gate** (size M, on the Mac). Files:
 `crates/mt-net/src/windows.rs` (new), `entropy.rs`, `sources.rs` (the device names, B.5),
-`pool.rs` (`write_file`'s retry, B.5; the peeking read and the write's timeout, B.12, with the
-module documentation's invariant) and `lib.rs` (its documentation); `crates/manytalk/src/serve.rs`
-(B.2, B.3), `host.rs` (B.5; the Transcript echo, B.9) and `output.rs` (the rustdoc of B.4); the
-Rust tests of C.1 (`crates/manytalk/tests/lookup.rs`, `serve.rs` and `test_cmd.rs`, `mt-boot`'s
-`plan.rs` test, `mt-net`'s `sources.rs` test and `tests/sync_net.rs`) and B.5's Windows tests;
-`.cargo/config.toml` (A.4) and `.gitattributes` (B.7), both new; ADR-007's amendment as question
-1 decides; the rows of E.5 that this slice's facts settle (CONTRIBUTING's line on `unsafe`, its
-targets and its rules, the development guide's prerequisites, the architecture's paragraph); and
-D.4's run without the ARMv8.1 atomics, once, under the measuring lock. `scripts/check.sh`'s step
-(A.5), `cli.rs`'s help (B.15) and the `netWrite` row of `corpus/Web-Server/PRIMITIVES.md` (B.12)
-go in separate commits — to WS-D8's file, to the integrator and to WS-E's file —, the step's after
-B.2's arm, since today's warning fails it. It verifies on the Mac: `check.sh` green with A.5's
-step for both targets (the warning gone); macOS unchanged (B.0) — both suites' counts, the image's
-SHA-256 against main's, `package.sh`'s listing —; `git add --renormalize .` changing nothing.
+`pool.rs` (`write_file`'s retry, B.5; the read's `WSAPoll` and the write's capped timeout, B.12,
+with the module documentation's invariant) and `lib.rs` (its documentation);
+`crates/manytalk/src/serve.rs` (B.2, B.3), `host.rs` (B.5; the Transcript echo, B.9) and
+`output.rs` (the rustdoc of B.4); the Rust tests of C.1 (`crates/manytalk/tests/lookup.rs`,
+`serve.rs` and `test_cmd.rs`, `mt-boot`'s `plan.rs` test, `mt-net`'s `sources.rs` test and
+`tests/sync_net.rs`) and B.5's Windows tests; `.cargo/config.toml` (A.4) and `.gitattributes`
+(B.7), both new; ADR-007's amendment as question 1 decides; the rows of E.5 that this slice's
+facts settle (CONTRIBUTING's line on `unsafe`, its targets and its rules, the development guide's
+prerequisites, the architecture's paragraph); and D.4's run without the ARMv8.1 atomics, once,
+under the measuring lock. `scripts/check.sh`'s step (A.5), `cli.rs`'s help (B.15) and the
+`netWrite` row of `corpus/Web-Server/PRIMITIVES.md` (B.12: on Windows a timeout fails instead of
+answering fewer bytes, and `nil` means 30 s) go in separate commits — to WS-D8's file, to the
+integrator and to WS-E's file —, the step's after B.2's arm, since today's warning fails it. It
+verifies on the Mac: `check.sh` green with A.5's step for both targets (the warning gone); macOS
+unchanged (B.0) — both suites' counts, the image's SHA-256 against main's, `package.sh`'s
+listing —; `git add --renormalize .` changing nothing.
 
 **G.3 WS-N1.2 — the scripts and tools** (size M, on the Mac). Files: `tools/proctree.py`,
 `tools/package_zip.py`, `tools/pe_imports.py` and `tools/machine.py` (new, with their tests in
@@ -823,13 +849,15 @@ SHA-256 against main's, `package.sh`'s listing —; `git add --renormalize .` ch
 `tools/quickstart_check.py`, `tools/browser_check.py`, `tools/browser_legs.py` and
 `tools/baseline_check.py` (C.2), the tools that write text and the tools' tests (C.1, B.7); the
 benches' `support/` (F.3); the gates' summaries naming `rustc --version` (C.2, item 7); and the
-stage-6 gate's switch for the exit tests' thread count (`--test-threads`), which the release gate
-passes on a machine with less memory (question 3). The scripts and tools are WS-D8's and
-`browser_check.py` WS-E9's (ADR-022 L.7), the benches WS-P's; no slice of those streams runs in
-round 3, and each change goes in a separate commit named in the report. It verifies on the Mac:
-the tools' tests and the gates' stub tests (`test_release_gate.py`, `test_stage7_gate.py`,
-`test_package.py`) passing as before, the Windows branches' command lines through the platform
-override, `release-gate.sh --dry-run` and the stage-7 gate over 10 seeds as before.
+stage gates' switch for the test threads of the Rust rows and the exit tests (`--test-threads N`,
+in `stage5-gate.sh`, `stage6-gate.sh` and `stage7-gate.sh`, whose own exit tests run Level 0's
+Rust rows), which the release gate passes on a machine with less memory (question 3). The scripts
+and tools are WS-D8's and `browser_check.py` WS-E9's (ADR-022 L.7), the benches WS-P's; no slice
+of those streams runs in round 3, and each change goes in a separate commit named in the report.
+It verifies on the Mac: the tools' tests and the gates' stub tests (`test_release_gate.py`,
+`test_stage7_gate.py`, `test_package.py`) passing as before, the Windows branches' command lines
+through the platform override, `release-gate.sh --dry-run` and the stage-7 gate over 10 seeds as
+before.
 
 **G.4 WS-N1.3 — the heap's reservation on Windows** (size S, on the Mac). Files:
 `crates/mt-heap/src/space.rs` (B.6: the reservation type, `acquire`'s commit), `gc.rs` and
@@ -844,9 +872,11 @@ count.
 **G.5 WS-N2.1 — the first visit: verification and fixes** (size M, on the owner's machine), after
 N1.1 to N1.3 have merged: D.1's items 1 to 6 at a rehearsal size — the release gate over 100
 seeds, through the scheduled task (D.3), whose wall time sets the candidate's run's (D.2) —,
-B.6's commit charge, B.8's timer probe, B.12's "close during a blocked send" (a send to a peer
-that does not read, closed from another thread: does `close` wake it, or does it wait for its
-timeout?), the images compared, the ARM64 link; every finding fixed on the Mac as a Windows arm
+B.6's commit charge, B.8's timer probe, B.12's two tests — "a close during a blocked send" (a send
+to a peer that does not read, closed from another thread: does `close` wake it, or does it wait
+for its timeout?) and the byte-exact race of the reads (frames streamed to a served session for
+several minutes against its 20 ms polls, every byte compared) —, the images compared, the ARM64
+link; every finding fixed on the Mac as a Windows arm
 (B.0) and confirmed on the machine; the documents of E.5 that need the machine — the README's
 Windows lines, getting-started's Windows forms, SECURITY.md's Windows lines — in separate commits
 to WS-H2's files; its notes in this record.
@@ -946,16 +976,16 @@ The owner's:
    `CONTRIBUTING.md`). Default: two homes of Windows-only `unsafe`, each block with its
    `// SAFETY:` comment — a module `mt_net::windows`, compiled only for Windows, for `ProcessPrng`
    (the entropy, without which `serve` cannot make its token), `GetFileType` (standard input's
-   kind) and, only if WS-N2.1's timer probe asks for it, `timeBeginPeriod` (B.8); and `mt-heap`,
-   which may hold `unsafe` already, for the reservation's `VirtualAlloc` and `VirtualFree` (B.6).
-   ADR-007's rule ("`mt-core` and `mt-heap` opt in at crate level") and the line of
-   `CONTRIBUTING.md` that repeats it ("`unsafe` only in `mt-core`, `mt-heap` and header access",
-   line 115) are amended to name the module.
-   Alternatives: a small platform crate — Windows-only foreign declarations behind safe wrappers,
-   `mt-heap`'s virtual-memory calls among them, opting in at crate level — which keeps ADR-007's
-   rule crate by crate for one more crate; or `getrandom` 0.3 as a Windows-only normal dependency
-   of `mt-net` for the entropy (ADR-007's first third-party normal dependency, with a `cargo deny`
-   configuration), standard input then classified less exactly (B.2's alternative).
+   kind), `WSAPoll` (a socket's readability, B.12) and, only if WS-N2.1's timer probe asks for it,
+   `timeBeginPeriod` (B.8); and `mt-heap`, which may hold `unsafe` already, for the reservation's
+   `VirtualAlloc` and `VirtualFree` (B.6). ADR-007's rule ("`mt-core` and `mt-heap` opt in at crate
+   level") and the line of `CONTRIBUTING.md` that repeats it ("`unsafe` only in `mt-core`,
+   `mt-heap` and header access", line 115) are amended to name the module. Alternatives: a small
+   platform crate — Windows-only foreign declarations behind safe wrappers, `mt-heap`'s
+   virtual-memory calls among them, opting in at crate level — which keeps ADR-007's rule crate by
+   crate for one more crate; or `getrandom` 0.3 as a Windows-only normal dependency of `mt-net` for
+   the entropy (ADR-007's first third-party normal dependency, with a `cargo deny` configuration),
+   standard input then classified less exactly (B.2's alternative).
 2. **Signing** (E.2). Default: unsigned, as the macOS archive is (D37, question 15), with the digest
    and `Unblock-File` in the README. Its consequence is more than SmartScreen's warning: on a
    machine with Smart App Control on, Windows refuses an unsigned program it does not know, so the
@@ -969,10 +999,12 @@ The owner's:
    1000 seeds on the owner's machine on the candidate — every step but step 5's checks,
    information there (D39) —, as the second macOS machine did before 0.1.0 (WS-P1.5), with D.1's
    items 4 to 7, run as D.3's scheduled task; its length is unknown until the 100-seed rehearsal
-   measures it (6 to 10 hours are plausible). Memory: the Rust rows peak at 16.8 GB, and the exit
-   tests take about 4 GB per test thread at as many threads as the machine has hardware threads —
-   about 32 GB on 8 —, so a machine with less runs them on fewer test threads (the gate's switch,
-   G.3); only a machine that cannot spare one thread's 4 GB leaves them out, named in the summary.
+   measures it (6 to 10 hours are plausible). Memory: the gate needs its largest step's peak — the
+   Rust rows and the exit tests about 4 GB per test thread at as many threads as the machine has
+   hardware threads, the model check about 17 GB —, so about 32 GB on 8 hardware threads at the
+   defaults; a machine with less runs the Rust rows and the exit tests on fewer test threads (the
+   gates' switch, G.3), down to the model check's 17 GB, and a step that does not fit even then
+   runs on macOS alone, named in the summary.
    Alternative: 100 seeds, the rehearsal size every M8 slice used, if the rehearsal shows the 1000
    seeds taking longer than the owner wants to give the machine.
 4. **Access to the machine** (D.3). Default: SSH with a dedicated key pair the integrator generates
@@ -1003,11 +1035,11 @@ the revision, none disputed.
 
 1. *Reads kept the hazard B.12 removed from writes* — Microsoft's sentence covers receives as
    sends, and an idle session's 20 ms read polls time out about fifty times a second per tab.
-   Resolved in B.12: on Windows a read waits by `TcpStream::peek` under the slice, which consumes
-   nothing, and reads only once bytes wait, so the slices and the pool's invariant stay; that a
-   close wakes a blocked send is no longer asserted — WS-N2.1 tests "a close during a blocked
-   send" (G.5), and until it passes a Windows write's bound is its own timeout, 30 s at worst,
-   which `ServicePool::shutdown`'s join inherits and `pool.rs`' documentation will state.
+   Resolved in B.12: reads no longer wait under a receive timeout on Windows — first by a peek,
+   then, after the re-check below, by `WSAPoll` —, so the slices and the pool's invariant stay;
+   that a close wakes a blocked send is no longer asserted — WS-N2.1 tests "a close during a
+   blocked send" (G.5), and until it passes a Windows write's bound is its own timeout, 30 s at
+   worst, which `ServicePool::shutdown`'s join inherits and `pool.rs`' documentation will state.
 2. *The ARM64 argument claimed more than it covered* — the Windows target compiles atomics to
    load-exclusive/store-exclusive loops and `ldar`, which no macOS run executes, and only those can
    fail a `compare_exchange_weak` spuriously. Resolved by both remedies the review offered (D.4,
@@ -1037,4 +1069,28 @@ D.3 and question 4 (where the key lives, key-only `sshd`, Git Bash by its full p
 counter names are translated); B.9 (the lossy echo on a console only); C.1 and G.3 (four scripts
 carry `limit_pl`, `package.sh` its own `limit`); B.11, B.14 and E.5 (a reserved port range, the
 running executable's locked file); and Context, item 8 (`mt-values`' recursion).
+
+**The re-check** of dff20e0 (2026-10-31) judged the record mergeable as Proposed after one more fix
+and two minors, all accepted:
+
+1. *The peek was an inference* — Microsoft's sentence on `SO_RCVTIMEO` covers every blocking
+   receive call that times out, a peek included. The integrator decided for the documented route:
+   on Windows a read waits for readability with `WSAPoll`, chosen over `select` because its
+   documentation states that a `recv` after a reported socket completes without blocking (B.12),
+   and then reads with no receive timeout set, so the pool's bounded wait still holds; the peek is
+   the rejected alternative; WS-N2.1 adds a byte-exact race test of the reads (G.5); question 1
+   lists `WSAPoll`.
+2. *Memory* — the Rust rows' own tests take about 4 GB each as well: the gates' thread switch now
+   covers the Rust rows beside the exit tests, and D.2 and question 3 state the gate's peak at the
+   default thread count (about 32 GB on 8 hardware threads, the model check's 17 GB the floor).
+3. *`netWrite` with `nil`* — on Windows it would have been one unbounded send: the Windows write's
+   timeout is capped at 30 s (B.12), and the `netWrite` row's change is listed among WS-N1.1's
+   (G.2).
+
+The nits: D.4 cites Microsoft's list for Windows 11 as first released beside 24H2's (every model
+ARMv8.2-A or later) and gives the press report its source; D.4's point 5 says that the run reaches
+the same load-exclusive/store-exclusive families, the default Windows target adding a `dmb ish`
+after a sequentially consistent read-modify-write (Context, item 14, too); A.4 speaks of the
+workspace's atomics, the standard library's staying the default; and B.6 says that a copy past the
+pre-committed bound still commits on demand and meets the `.expect` on a refusal.
 
