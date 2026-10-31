@@ -28,7 +28,17 @@
 //!   refusal of the operands under slice L1.5's first lever, the last of a zero-overlap run);
 //! - `attempt_us`: the accepted attempts' own runs, first run's start to completion, summed in
 //!   microseconds (the parallel executor's clock; 0 under the reference executor, which reads
-//!   none, F.4).
+//!   none, F.4);
+//! - since slice WS-C9.1, the work in interpreter steps (`Process.steps`, one per bytecode or
+//!   native transition), exact under either executor and the same under the reference executor
+//!   run after run: `steps_done`, the steps of the attempts' runs that ended in a completion —
+//!   the method's body run in the guarded `Speculative` mode instead of inline —,
+//!   `steps_preempted`, those of runs a quantum's end interrupted (the attempt went on later),
+//!   `steps_dropped`, those of runs that ended dropped — work thrown away, to be done again
+//!   inline —, and `steps_rewound`, the continuation's own steps from the issue to a rewind
+//!   (C.7, C.8), thrown away with the prefix and replayed. A drop's cost is
+//!   `steps_dropped + steps_rewound` steps beside its fixed costs; ADR-022's notes of slice C9.1
+//!   rank the corpus's methods by them.
 //!
 //! # The report
 //!
@@ -111,6 +121,15 @@ pub struct MethodStats {
     pub backoffs: u64,
     /// The accepted attempts' own runs, in nanoseconds.
     pub attempt_ns: u64,
+    /// Steps of attempt runs that ended in a completion (slice WS-C9.1).
+    pub steps_done: u64,
+    /// Steps of attempt runs a quantum's end interrupted (slice WS-C9.1).
+    pub steps_preempted: u64,
+    /// Steps of attempt runs that ended dropped: thrown away (slice WS-C9.1).
+    pub steps_dropped: u64,
+    /// The continuation's steps from an issue to the rewind to its send: thrown away and replayed
+    /// (slice WS-C9.1).
+    pub steps_rewound: u64,
 }
 
 impl MethodStats {
@@ -130,6 +149,10 @@ impl MethodStats {
         self.rewinds += other.rewinds;
         self.backoffs += other.backoffs;
         self.attempt_ns += other.attempt_ns;
+        self.steps_done += other.steps_done;
+        self.steps_preempted += other.steps_preempted;
+        self.steps_dropped += other.steps_dropped;
+        self.steps_rewound += other.steps_rewound;
     }
 
     /// Counts a refusal of `cause`.
@@ -167,6 +190,29 @@ type Table = HashMap<u64, (String, MethodStats)>;
 
 /// Every worker's table, for the report: each registered at its worker's first event.
 static TABLES: Mutex<Vec<Arc<Mutex<Table>>>> = Mutex::new(Vec::new());
+
+/// The continuation's step count at each issue, by the owner's pid and the slot (slice WS-C9.1):
+/// read again at a rewind to the slot's send, for `steps_rewound`. One lock for every worker: the
+/// measuring build's.
+static ISSUED_STEPS: Mutex<Option<HashMap<(u64, u8), u64>>> = Mutex::new(None);
+
+/// Notes that the process `pid` issued its slot `slot` at its step count `steps` (slice WS-C9.1).
+pub fn note_issue(pid: u64, slot: u8, steps: u64) {
+    ISSUED_STEPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert((pid, slot), steps);
+}
+
+/// The step count at which the process `pid` issued its slot `slot`, if noted (slice WS-C9.1).
+pub fn issued_at(pid: u64, slot: u8) -> Option<u64> {
+    ISSUED_STEPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(|issued| issued.get(&(pid, slot)).copied())
+}
 
 /// A worker's handle on its own table (the interpreter's field in the measuring build).
 #[derive(Debug, Default)]
@@ -291,10 +337,14 @@ fn columns(s: &MethodStats) -> String {
         out.push_str(&format!("\t{n}"));
     }
     out.push_str(&format!(
-        "\t{}\t{}\t{}",
+        "\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         s.rewinds,
         s.backoffs,
-        s.attempt_ns / 1_000
+        s.attempt_ns / 1_000,
+        s.steps_done,
+        s.steps_preempted,
+        s.steps_dropped,
+        s.steps_rewound
     ));
     out
 }
@@ -309,7 +359,9 @@ pub fn table() -> String {
     for cause in DROPS {
         out.push_str(&format!("\tdropped_{cause}"));
     }
-    out.push_str("\trewinds\tbackoffs\tattempt_us\n");
+    out.push_str(
+        "\trewinds\tbackoffs\tattempt_us\tsteps_done\tsteps_preempted\tsteps_dropped\tsteps_rewound\n",
+    );
     let mut sums = MethodStats::default();
     for (name, stats) in totals() {
         sums.add(&stats);
@@ -385,7 +437,7 @@ mod tests {
         let text = table();
         let header = text.lines().next().expect("a header");
         let width = header.split('\t').count();
-        assert_eq!(width, 1 + 3 + 7 + 1 + 4 + 5 + 3);
+        assert_eq!(width, 1 + 3 + 7 + 1 + 4 + 5 + 3 + 4);
         assert!(
             text.lines()
                 .all(|l| l.starts_with('#') || l.split('\t').count() == width)
@@ -406,5 +458,41 @@ mod tests {
                 .last()
                 .is_some_and(|l| l.starts_with("# totals:\t"))
         );
+    }
+
+    #[test]
+    fn the_steps_of_attempts_and_rewinds_are_counted_by_how_they_ended() {
+        // Slice WS-C9.1: the four step columns end every row, in the header's order.
+        let local = Local::default();
+        local.record(
+            11,
+            || "C91Foo>>steps".to_string(),
+            |s| {
+                s.steps_done += 40;
+                s.steps_preempted += 3;
+                s.steps_dropped += 25;
+                s.steps_rewound += 6;
+            },
+        );
+        local.record(12, || "C91Foo>>steps".to_string(), |s| s.steps_done += 2);
+        let text = table();
+        let header: Vec<&str> = text.lines().next().expect("a header").split('\t').collect();
+        let row: Vec<&str> = text
+            .lines()
+            .find(|l| l.starts_with("C91Foo>>steps\t"))
+            .expect("a row")
+            .split('\t')
+            .collect();
+        let column = |name: &str| row[header.iter().position(|h| *h == name).expect(name)];
+        assert_eq!(column("steps_done"), "42", "two keys of one name summed");
+        assert_eq!(column("steps_preempted"), "3");
+        assert_eq!(column("steps_dropped"), "25");
+        assert_eq!(column("steps_rewound"), "6");
+        // The issue's step count is kept per process and slot until the next issue of the slot.
+        note_issue(9_001, 3, 120);
+        assert_eq!(issued_at(9_001, 3), Some(120));
+        note_issue(9_001, 3, 150);
+        assert_eq!(issued_at(9_001, 3), Some(150));
+        assert_eq!(issued_at(9_001, 4), None);
     }
 }
