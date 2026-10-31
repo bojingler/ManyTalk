@@ -14,6 +14,7 @@ remains justified by the reference language.
 
 ```
 manytalk (CLI)         build | inspect | verify | run | test | serve | lint    --reference | --parallel
+                       | --level0 (restricted Level 0, off by default; section 7)
 mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
