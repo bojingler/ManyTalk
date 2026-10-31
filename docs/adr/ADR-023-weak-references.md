@@ -1642,14 +1642,15 @@ fault-injection build 1760 passing and 47 skipped under each executor (main 1744
 
 **Verification before the merge** (the slice's tree on main 20314f9, 2026-10-31). `scripts/check.sh`
 green (01:45 to 02:03, after WS-P2.2's Hold 5). Two builds of the image byte-identical; `manytalk
-verify` ok; `verify corpus <image> --fixpoint --parallel`: 6936 methods, 7816 blocks, 0
-differences (17.5 s on 15 workers). The suite under each executor, with and without `--level0`, and
-the fault-injection build's under each executor, as counted above — the weak suites, under
-`--level0` too (C.4), among them. `MANYTALK_GC_STRESS=1` under the reference executor and `=3`
-under the parallel one over seeds 1..3 (`--timeout 120`), over the weak suites with
+verify` ok; `verify corpus <image> --fixpoint --parallel`: 6936 methods, 7816 blocks, 0 differences
+(17.5 s on 15 workers); on the head, after departure 9's fix, 7818 blocks, 0 differences, two builds
+byte-identical again. The suite under each executor, with and without `--level0`, and the
+fault-injection build's under each executor, as counted above — the weak suites, under `--level0`
+too (C.4), among them. `MANYTALK_GC_STRESS=1` under the reference executor and `=3` under the
+parallel one over seeds 1..3 (`--timeout 120`), over the weak suites with
 `ExampleForgettingRegistry` and `Conformance-Execution`: 131 tests each, 130 passing at first —
-W1.1's `testSimulatedClearsOnOneProbeChain` of the dictionary failing under both, departure 9 —,
-then the dictionary's 35 under both stress modes after the fix, every test passing.
+W1.1's `testSimulatedClearsOnOneProbeChain` of the dictionary failing under both, departure 9 —, and
+on the head, after the fix, 131 of 131 under each (383 s and 397 s).
 
 **The numbers.** One hold, 2026-10-31 02:24:06 to 02:34:33 (10.5 minutes): the first reading quiet
 (3.0 %), every run bracketed under 5 % (1.2 to 4.0 %), none repeated. Main 20314f9's build against
