@@ -4538,6 +4538,38 @@ L1.3's +16 ms reading of the `Plain` loop did not reproduce. It came from the pa
 changes the strings a binary embeds, as L1.3's notes suspected. By L1.3's keep rule — the full-table
 path falls beyond its spread, and no idle row moves beyond its own — the change is kept.
 
+**The floor, and a cap tried and not kept** (a commit of its own, after the fail-fast). The
+measurement is WS-P2.2's Holds 6 (03:16–03:51, mostly quiet) and 7 (03:56–04:32, quiet), in the
+`RESULTS.md` of its branch `worktree-agent-a5777db4e6504b9bc` once written up. Hold 6 measured each
+constant as a one-constant scratch build against c28a66e at an equal-length path. Hold 7 measured
+the three changes together as a scratch build `l14-all`: this slice's fail-fast, the floor at
+15 µs and the cap at 2.
+- **`LEVEL0_FLOOR_NS`, 30 → 15 µs, kept**, and `LEVEL0_CREDIT_NS` with it, which equals the floor
+  by definition.
+  - The eight-way kernel of 10 µs bodies goes from 1.01× to 1.86× on 15 workers (96 744 of
+    100 000 sends attempted): its attempts are no longer found zero-overlap.
+  - The four-way one stays at 1.00×: its attempts still finish under 15 µs, since the floor counts
+    from the issue to the completion and so takes the wake's time in with the body's.
+  - `thrash`, idle and the 1 µs and 100 µs kernels do not move.
+- **`LEVEL0_BACKOFF_MAX`, 10 → 2, tried and not kept.** With it, a method is suppressed for 2 and
+  then 4 candidacies, and after its third lesson until the code epoch moves.
+  - Alone (Hold 6), it took the corpus's common tests to +9.9 % under the flag from +12.0 %: 3
+    guard drops before a method's lasting suppression instead of 11, and 12 zero-overlap attempts
+    instead of 44.
+  - Beside the floor (Hold 7), that gain was not confirmed: the flag cost 10.9 % with `l14-all`
+    against 10.0 % on c28a66e, and c28a66e alone ranges 10.0–12.1 % across Holds 5 to 7.
+  - It also cut the floor's gain. The eight-way 10 µs kernel read 1.67× / 1.63× against 1.86×
+    with the floor alone: a record's third back-off lasts until the epoch moves, so 7 876 of
+    100 000 sends were no candidates at all, and 168 were counted down, (2 + 4) per record.
+  - The 100 µs kernels, thrash, idle and the full-table row (50 against 92 ns a send) were as
+    before.
+
+Following P2.2's recommendation, the integrator decided: this slice ships the fail-fast and the
+15 µs floor, and the cap stays at 10. The floor had been set at three times A11.6's measured push
+wake (7–13 µs) before anything speculated; P2.2's table shows the shorter floor gaining where
+attempts of 10 µs run beside each other, and costing no row. No test asserts either constant's
+value.
+
 **Verification** (on main c4cf6df with the change, each heavy job started through a guard that
 waits while the measuring lock exists):
 - **The suite**, 1772 tests: 1681 passing and 91 skipped without the flag under each executor;
@@ -4556,6 +4588,19 @@ waits while the measuring lock exists):
 - **The live gauge's test** (below): `mt-interp`'s Level 0 tests, 13 of 13, the new one among
   them.
 - **The image**: 574 classes and 6847 methods, as main's; runtime layout 9; version 0.1.0.
+
+All of it again on the final code, the fail-fast and the 15 µs floor (05:08–05:44, the lock
+free throughout):
+- every suite count above;
+- `Conformance-LevelZero` 47 of 47 over reference seeds 1 to 300 and parallel seeds 1 to 100, and
+  under GC stress 7 with each executor;
+- `level0_model` at its full bound and `level0_rows`;
+- `mt-interp`'s Level 0 tests, 13 of 13;
+- `scripts/check.sh` green (05:26–05:44).
+
+A run with the cap at 2 as well had passed the suites, the soaks, GC stress, the model and the
+rows (03:55–04:49) before the decision. Its `check.sh` was stopped, and the back-off test it had
+needed restated in the cap's terms is back as it was.
 
 **The live gauge** (WS-P2.2's question from its Hold 3). After the soak's selection ran once under
 the flag on 15 workers — 118 classes and 974 tests; 31 374 attempts, 17 950 accepted, 13 163
@@ -4585,7 +4630,7 @@ process of the pass has ended, the gauge is 0. No accounting bug, so no fix.
 
 **Round 3's open WS-L questions**, from P2.2's notes. The same pass refused about 2.1 million
 candidacies past the predictor — full tables, inadmissible operands, a receiver never admissible —
-against its 31 374 attempts, so both questions weigh:
+against its 31 374 attempts, so the first two questions weigh:
 - **A candidate whose receiver is never admissible.** `OrderedCollection >> roomFor:` in the
   `Plain` loop's wrap-around is refused at the receiver test (C.1, an ordinary receiver whose slots
   it reads) on every send. The predictor never learns of it, since a refusal teaches it nothing, so
@@ -4596,6 +4641,16 @@ against its 31 374 attempts, so both questions weigh:
   method — fills the table with eight resolved slots and speculates no more until it returns.
   This slice makes that state cheap, not rare. A lever would free a resolved slot once its result
   has been substituted wherever the frame can still read the deferred reference.
+- **One back-off cap for two kinds of lesson** (P2.2's Hold 7). `LEVEL0_BACKOFF_MAX` serves both
+  guard drops, which repeat at a cost, and zero-overlap lessons, which a run beside other work may
+  undo. The cap at 2 cut the floor's gain by taking a kernel's records out of candidacy for good.
+  A cap for drops alone would separate them.
+- **The floor measured on the attempt's own run.** The floor counts from the issue to the
+  completion, so it mixes the body's time with the wake's (P2.2's Hold 6). An attempt of 10 µs
+  waited for 10 µs reads 20, and one woken at once 10. The four-way 10 µs kernel stays under
+  15 µs and gains nothing. Measuring the floor on the run alone — `note_started` to `note_done`,
+  both already kept per slot — would give the full gain of the 10 µs kernels, and would not count
+  against the attempt a wake the owner's own scheduling caused.
 
 ## Implementation notes of slice A12.3 (WS-A12, round 2)
 
