@@ -1969,6 +1969,21 @@ layout and noise. The fail-fast cut the full-table path by a third (55–60 agai
 but moved the `Plain` loop's times about 0.5 %, a layout difference between the binaries (ADR-022
 "Implementation notes of slice L1.3").
 
+Slice WS-L1.4 (2026-10-30) adopted that second lever, the fail-fast on a full attempt table, once
+WS-P2.2's Hold 2 had measured it at a same-length source path. The full-table idle row went to
++1.37 % under the flag from +3.03 % (about 60 against 86 ns a send), every other idle row within
+−0.6 to +0.3 % of main's; L1.3's +16 ms was the path length. On P2.2's Holds 6 and 7 it also set
+the predictor's floor to 15 µs (30 before): the eight-way 10 µs kernel runs 1.86× on 15 workers
+where it ran 1.01×. A back-off cap of 2 was tried and not kept (10 stays): its corpus gain was not
+confirmed beside the floor, and it cut the kernel to 1.67×. Round 3 keeps four WS-L questions:
+- the floor measured on the attempt's own run, not from issue to completion;
+- one back-off cap serving guard drops and zero-overlap lessons alike;
+- a candidate whose receiver is never admissible, which the predictor never learns of
+  (`OrderedCollection >> roomFor:` in the `Plain` loop);
+- a slot held by a long-lived frame (D.5).
+
+(ADR-022 "Implementation notes of slice L1.4").
+
 Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
 every object it keeps in a census over the issued range, and inside its round the authority tables
 free the retired tags no live object carries, with every authority cache flushed; a free tag goes to

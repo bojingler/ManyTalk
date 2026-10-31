@@ -172,25 +172,38 @@ pub const CHECKPOINTS: [&str; 7] = [
 
 /// The predictor's floor (ADR-022 H.2, H.5; open question 13, a stream default P2.2 sets by its
 /// numbers): under the parallel executor an attempt whose duration from its issue to its
-/// completion is shorter than 30 µs counts as a zero-overlap observation, whatever its owner did
-/// meanwhile — three times the measured push wake of A11.6 (7–13 µs). Slice WS-L1.1 measured the
-/// issue to the observation; slice WS-L1.2 measures H.2's "`issued_ns` to `Done`".
-pub const LEVEL0_FLOOR_NS: u64 = 30_000;
+/// completion is shorter than 15 µs counts as a zero-overlap observation, whatever its owner did
+/// meanwhile. Slice WS-L1.1 measured the issue to the observation; slice WS-L1.2 measures H.2's
+/// "`issued_ns` to `Done`". 30 µs until slice WS-L1.4 — three times the measured push wake of
+/// A11.6 (7–13 µs) —; 15 µs since, on WS-P2.2's Hold 6 (a one-constant build against c28a66e at
+/// an equal-length path; its Hold 7 measured it beside the full table's fail-fast): the eight-way
+/// kernel of 10 µs bodies goes from 1.01× to 1.86× on 15 workers, its attempts no longer found
+/// under the floor, while the four-way one stays at 1.00× (its attempts still finish under 15 µs)
+/// and `thrash`, idle and the 1 µs and 100 µs kernels do not move. The duration still mixes the
+/// body's time with the wake's (round 3's question: the floor measured on the attempt's own run).
+pub const LEVEL0_FLOOR_NS: u64 = 15_000;
 
 /// The run that credits an attempt its owner waited for or helped (ADR-022 H.2 as slice WS-L1.2
 /// built it; a stream default P2.2 sets by its numbers): under the parallel executor, an attempt
 /// that ran on a helper at least this long before its owner came to wait for it overlapped the
 /// owner's own work by that much, and its observation is no zero-overlap one though the owner
-/// waited for the rest. Set to [`LEVEL0_FLOOR_NS`]: an attempt that ran three wakes' worth beside
-/// its owner has repaid its hand-off.
+/// waited for the rest. Set to [`LEVEL0_FLOOR_NS`] by definition, and so 15 µs since slice
+/// WS-L1.4: an attempt that ran as long as the floor beside its owner has repaid its hand-off.
 pub const LEVEL0_CREDIT_NS: u64 = LEVEL0_FLOOR_NS;
 
 /// Consecutive zero-overlap observations after which the predictor suppresses a method (H.2; a
 /// stream default).
 pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
 
-/// The largest back-off exponent (H.2; a stream default): a method suppressed for the 2^k
-/// candidacies after its k-th lesson, k from 1 to 10, and then until the code epoch moves.
+/// The largest back-off exponent (H.2; a stream default P2.2 sets by its numbers): a method
+/// suppressed for the 2^k candidacies after its k-th lesson, k from 1 to 10, and then until the
+/// code epoch moves. Slice WS-L1.4 tried 2 and kept 10. WS-P2.2's Hold 6 measured the corpus's
+/// common tests at +9.9 % under the flag with the cap at 2 against +12.0 % without, but its Hold
+/// 7, beside the 15 µs floor and the full table's fail-fast, did not confirm it (10.9 % against
+/// 10.0 %, the base ranging 10.0–12.1 % across holds) and cut the eight-way 10 µs kernel's gain to
+/// 1.67× from the floor's 1.86×: a third back-off lasting until the epoch moves took 7 876 of
+/// 100 000 sends out of candidacy. One cap serves both guard drops and zero-overlap lessons (round
+/// 3's question).
 pub const LEVEL0_BACKOFF_MAX: u8 = 10;
 
 /// The cost hint's send count (H.2; a stream default): a method without a backward jump is
@@ -810,7 +823,10 @@ impl Interpreter {
     /// attempt (C.3) when every condition holds: `Some(step)` once issued, `None` for the send to
     /// run inline, exactly as without the flag. Inside `RuntimeDiagnostics withoutLevelZeroDo:`
     /// (N.1, F.2; slice WS-L1.2: the process's `level0_off`) candidacy is off before anything is
-    /// counted.
+    /// counted. Since slice WS-L1.4 the table's free slot (C.1 item 5) is looked for right after
+    /// the process's checks, its sweep first: a send that finds the table full — eight slots
+    /// resolved in a loop's own frame, D.5 — runs inline before the operands' checks, the
+    /// authority's verdict and the scheduler's slot.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn level0_consider(
         &mut self,
@@ -877,6 +893,18 @@ impl Interpreter {
         {
             return None;
         }
+        // C.1 item 5 first (slice WS-L1.4, WS-L1.3's second try on WS-P2.2's finding): a table
+        // without a free slot even after the sweep — its slots live, or resolved in frames still
+        // running (D.5: an accepted slot is freed when its issuing frame returns, so a loop
+        // sending from its own frame keeps its eight) — runs the send inline at once (C.2),
+        // before the operands' checks, the authority's verdict and the scheduler's slot, which
+        // the full table makes moot. The sweep comes first: it frees what a returned frame or a
+        // returned shell let go. The predictor's say and the process's checks come before it, so
+        // their side effects are as they were.
+        if let Some(table) = process.level0.as_deref() {
+            self.level0_sweep(heap, process, table);
+            table.free_slot()?;
+        }
         // C.1 item 2: the operands, resolved already (D.3), admissible.
         let base = process.stack.len() - arity;
         let receiver = process.stack[base - 1];
@@ -915,8 +943,8 @@ impl Interpreter {
         if table.take_inline(process.frame_ref(site.frame), site.pc) {
             return None;
         }
-        self.level0_sweep(heap, process, &table);
-        // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait).
+        // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait) — an
+        // existing table swept above, a new one all free.
         let slot = table.free_slot()?;
         let key = SendKey {
             class,

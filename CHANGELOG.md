@@ -350,6 +350,14 @@ from 0.1.0 on.
   string literal beginning with é parses in 53 ms where it took 2.3 s, `WebAssets` in 0.25 s where
   it took 1.8 s, `CorpusParseTest >> testParsesClassGroup16` in 0.6 s where it took 2.2 s (ADR-022
   "Implementation notes of slice B8.2").
+- Under `--level0`, a candidate send that finds its process's attempt table full now runs inline at
+  once, before the operands' checks, the authority's verdict and the scheduler's slot lookup. The
+  table fills when a loop's own frame keeps its eight resolved slots until it returns. On that path
+  a send costs about 60 ns where it took 86 (the idle full-table row +1.37 % under the flag where it
+  was +3.03 %, WS-P2.2's measurement), and nothing else moves. The predictor's floor is 15 µs where
+  it was 30 (WS-P2.2's Holds 6 and 7): the eight-way kernel of 10 µs bodies runs 1.86× faster with
+  the flag on 15 workers where it ran 1.01× (slice WS-L1.4; ADR-022 "Implementation notes of slice
+  L1.4"). Without the flag nothing changes.
 
 ## [0.1.0] - 2026-10-28
 
