@@ -436,8 +436,8 @@ from 0.1.0 on.
   packageGroupsOfImage` and `classesOf:` sort each package's group as before, and
   `ClassDefinitionTest`'s own-header tests select their group first. The answers are the same —
   `Smalltalk allClasses` is `Object withAllSubclasses` sorted by a stable sort — and three tests
-  compare them with the old computation. On the suite's tests both trees pass (parallel executor,
-  medians of 5) the corpus runs 4.2 % faster without the flag and 6.4 % faster with it, the
+  compare them with the old computation. Over the tests both trees pass (parallel executor,
+  medians of 5), the corpus runs 4.2 % faster without the flag and 6.4 % faster with it, the
   fixpoint's `RecompilerTest` 31 % faster without it, and the flag's cost on the suite falls from
   10.6 % to 7.9 %: under `--level0` an attempt of these methods sorted every class and then met a
   guard, throwing the sort away. The idle rows, the kernels, the soak's selection and the flag-off
