@@ -254,9 +254,24 @@ pub(crate) fn declares_var(heap: &Heap, declarations: Oop, name: Oop, var_form: 
     })
 }
 
+/// The Symbols a structured child's lease handles carry (ADR-018 E.1; `plans`), in the order of
+/// [`KnownSelectors::handle_symbols`]: a borrow's mode, the state of every handle, an allocation
+/// lease's kind.
+pub const HANDLE_SYMBOLS: [&str; 5] = [
+    "exclusive",
+    "readOnly",
+    "active",
+    "explicit",
+    "nondelegable",
+];
+
 /// The selectors the runtime sends itself, resolved once from the symbol table. A missing
 /// selector stays `Oop::NULL`; the paths that need it then fail with
 /// [`VmError::MissingSelector`].
+///
+/// A traced root of every interpreter (`impl Roots for Interpreter`): since the symbol table is
+/// weak on allocations (ADR-023 D.3; slice WS-W2.3), a Symbol resolved here stays interned while
+/// the interpreter lives, so the runtime may look it up later without allocating.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KnownSelectors {
     /// `doesNotUnderstand:`
@@ -281,6 +296,14 @@ pub struct KnownSelectors {
     /// `Oop::NULL` in an image that interned no `var` (no class declares one): the path then
     /// compares bytes.
     pub var_form: Oop,
+    /// [`HANDLE_SYMBOLS`], not selectors: the Symbols a structured child's lease handles carry,
+    /// which a materialisation writes without interning (`plans`' `fill_child_authority`, two
+    /// processes to keep rooted). Interned at the operation's admission
+    /// (`Interpreter::intern_handle_symbols`) when the image lacks them and kept here, so that the
+    /// weak symbol table (ADR-023 D.3) cannot drop one between the admission and the
+    /// materialisations, which may come many collections later — `#explicit` is no literal of
+    /// the corpus. `Oop::NULL` until resolved or interned.
+    pub handle_symbols: [Oop; 5],
 }
 
 impl KnownSelectors {
@@ -297,6 +320,7 @@ impl KnownSelectors {
             new: find("new"),
             at_put: find("at:put:"),
             var_form: find(class_object::FORM_VAR),
+            handle_symbols: HANDLE_SYMBOLS.map(find),
         }
     }
 
@@ -315,6 +339,7 @@ impl KnownSelectors {
         ] {
             visitor(s);
         }
+        self.handle_symbols.iter_mut().for_each(&mut *visitor);
     }
 }
 
@@ -714,6 +739,11 @@ impl Interpreter {
     /// interned Symbol is runtime metadata: inside a transaction's attempt it and a grown table
     /// are allocated outside the attempt's chunks (ADR-019 C.6), so an abort's discard takes no
     /// entry of the shared table with it; the Symbol survives the abort harmlessly.
+    ///
+    /// The table is weak on allocations (ADR-023 D.3; slice WS-W2.3): a collection drops a Symbol
+    /// nothing else reaches and compacts the array in place, so the answer stays interned exactly
+    /// while something holds it, and interning the spelling again later answers a Symbol `==` to
+    /// every Symbol of that spelling (§1.1).
     pub fn intern(
         &mut self,
         heap: &mut Heap,
@@ -740,11 +770,14 @@ impl Interpreter {
             true,
         )?;
         self.scratch.push(symbol);
+        // A larger array for a full table, prepared outside the lock in an earlier round: its
+        // place in the scratch holder.
+        let mut larger: Option<usize> = None;
         loop {
-            let full = {
+            let (full, class, tag) = {
                 let _symbols = shared.symbols_lock();
                 let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-                let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
+                let mut symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
                 let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
                 let at = match search_symbols(heap, symbols, size, name)? {
                     Ok(found) => {
@@ -754,6 +787,25 @@ impl Interpreter {
                     }
                     Err(at) => at,
                 };
+                if size == heap.len(symbols)
+                    && let Some(grown) = larger
+                        .map(|i| self.scratch[i])
+                        .filter(|grown| heap.len(*grown) > size)
+                {
+                    // ADR-023 D.3: the full table is copied into the prepared array and the copy
+                    // installed in this one critical section — no insertion and no collection can
+                    // come between the two, as `LiveHeap::intern_symbol` does —, since a
+                    // collection compacts the table in place: a copy made outside the lock could
+                    // miss an insertion into the room a compaction made, and be installed all the
+                    // same once `SIZE` came back to its value. C.11 bookkeeping: the symbol table
+                    // under its lock; the grown array lies outside every attempt's chunks (C.6).
+                    for i in 0..size {
+                        let entry = rt_slot(heap, symbols, i)?;
+                        rt_set_bookkeeping_slot(heap, grown, i, entry)?;
+                    }
+                    rt_set_bookkeeping_slot(heap, table, symbol_table::SYMBOLS, grown)?;
+                    symbols = grown;
+                }
                 if size < heap.len(symbols) {
                     let symbol = self.scratch[mark];
                     // Insert at `at` (byte order); the entries after it shift up by one. C.11
@@ -774,22 +826,30 @@ impl Interpreter {
                     self.scratch.truncate(mark);
                     return Ok(symbol);
                 }
-                (symbols, size)
+                (size, heap.class_index(symbols), heap.tag(symbols))
             };
-            // The table is full: grow a copy outside the lock, install it under the lock only
-            // when nobody grew or filled the table meanwhile, and try again.
-            let (symbols, size) = full;
-            self.scratch.push(symbols);
-            let grown = self.grow_symbols(heap, process, symbols, (size * 2).max(8))?;
-            let old = self.scratch.pop().expect("pushed above");
-            let _symbols = shared.symbols_lock();
-            let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-            if rt_slot(heap, table, symbol_table::SYMBOLS)? == old
-                && rt_int(heap, table, symbol_table::SIZE)? as usize == size
-            {
-                // C.11 bookkeeping: the symbol table under its lock (the grown array lies
-                // outside every attempt's chunks).
-                rt_set_bookkeeping_slot(heap, table, symbol_table::SYMBOLS, grown)?;
+            // The table is full: a larger array is allocated outside the lock — the allocation
+            // alone, a GC point after which the table may have grown, filled or been compacted —
+            // and the next round finds the table as it is.
+            let grown = match self.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, (full * 2).max(8))
+                    .with_tag(tag)
+                    .outside_attempt(),
+            ) {
+                Ok(grown) => grown,
+                Err(refused) => {
+                    self.scratch.truncate(mark);
+                    return Err(refused);
+                }
+            };
+            match larger {
+                Some(i) => self.scratch[i] = grown,
+                None => {
+                    larger = Some(self.scratch.len());
+                    self.scratch.push(grown);
+                }
             }
         }
     }
@@ -797,35 +857,6 @@ impl Interpreter {
     /// The interned Symbol spelled `name` (under the heap's symbol lock, as every lookup).
     pub fn symbol_named(&self, heap: &Heap, name: &str) -> Option<Oop> {
         find_symbol(heap, self, name)
-    }
-
-    /// [`grow_array`](Self::grow_array) for the symbol table's array, outside the running
-    /// attempt's chunks (ADR-019 C.6): the table outlives every attempt.
-    fn grow_symbols(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        array: Oop,
-        new_len: usize,
-    ) -> Result<Oop, VmError> {
-        self.scratch.push(array);
-        let class = heap.class_index(array);
-        let tag = heap.tag(array);
-        let grown = self.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(class, new_len)
-                .with_tag(tag)
-                .outside_attempt(),
-        )?;
-        let array = self.scratch.pop().expect("pushed above");
-        for i in 0..heap.len(array).min(new_len) {
-            let v = rt_slot(heap, array, i)?;
-            // C.11 bookkeeping: the symbol table's new array, allocated outside the attempt's
-            // chunks to outlive it (C.6), filled before anything else can reach it.
-            rt_set_bookkeeping_slot(heap, grown, i, v)?;
-        }
-        Ok(grown)
     }
 
     /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated

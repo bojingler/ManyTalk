@@ -1727,3 +1727,301 @@ and the ephemeron roots' interface".
   `finish_ephemerons`, so that a Symbol a surviving ephemeron's value part reaches is kept — and
   before `process_weak`.
 - W2.1's Level 0 note (its departure 7) applies to every clearing leg of the actors' tests.
+
+## Implementation notes of slice W2.3 (WS-W, round 2)
+
+Slice WS-W2.3 (G.5; D.3, D.4, D.5, D.6, F with D47's question 6) on main 20314f9 and, from the
+bridge on, main 3b7b0b5 (WS-W2.2 merged), 2026-10-31: the runtime's own weak structures, W2's last
+part. Runtime layout 10 (W2.1's), image format 1 and
+bytecode 2 unchanged: the symbol table keeps its pointer format and an actor record lives in the
+ledger, so no word of an image changes its meaning.
+
+**What landed, crate by crate.**
+
+- *`mt-heap`* (`gc.rs`): the **weak symbol table** (D.3). `SymbolTable::find` reads special
+  object 5 of the image root before anything moves, by the layout `mt-boot` gives an image — a
+  special-objects array of exactly `special_objects::COUNT` slots whose slot 5 is a two-slot pointer
+  object over a pointer array, `SIZE` within it —, so a heap without an image (a test's, the
+  builder's before it installs the root) has none. The copy moves the array first, as its chunk's
+  first object, and sets that chunk's scan past it (`Copier::copy_unscanned`), so its slots are
+  never traced whatever else reaches the array — a grower's root included — and no copied object
+  pays a test. Once the strong edges are closed — after `settle_weak` and W2.2's
+  `finish_ephemerons`, before `process_weak`, so that a Symbol a surviving ephemeron's value part
+  reaches is kept — `Copier::settle_symbols` keeps each of the first `SIZE` entries whose Symbol
+  something else copied (a literal or a selector, a binding's key, a class's name, a field, a
+  traced root), moves
+  the survivors down in their byte order, writes `nil` into every slot after them and the count
+  into the table's `SIZE`; the array keeps its capacity. Every copy does it, a collection's and
+  the load's alike (D.6): the save compacts, and the load, whose roots reach what the save's did,
+  drops nothing more. `GcStats::symbols_dropped` counts the drops; a debug build asserts that the
+  symbol lock is free when the copy starts (D.3: never held across a safepoint).
+- *`mt-interp`*: **the grower** (`runtime.rs`): `Interpreter::intern` allocates a larger array
+  outside the lock when the table is full and, in the next round under the lock, copies the full
+  table into it and installs it in the same critical section, as `LiveHeap::intern_symbol` does —
+  the allocation alone outside the lock —; `grow_symbols` is gone. A failed allocation leaves the
+  scratch holder as it found it. **The audit's one change** (`runtime.rs`, `plans.rs`; below):
+  `KnownSelectors` keeps the five Symbols lease handles carry (`HANDLE_SYMBOLS`, the field
+  `handle_symbols`), which `intern_handle_symbols` interns into it at an operation's admission and
+  `fill_child_authority` reads at each materialisation. **The bridge to W2.2's ephemeron roots**
+  (`actors.rs`; D.4): `trace_ledger`, which the interpreter that traces the shared state calls
+  in place of `Ledger::trace_roots` (WS-L's `lib.rs`, a commit of its own, one line), opens
+  `mt_heap::EphemeronRoots` over a holder made afresh over the ledger the interpreter holds now
+  (`Interpreter::set_ledger` may replace it) and has the ledger name its collectable records
+  through `NamedActors`, the record's `ActorId` the tag (slot high, generation low); outside a
+  collection's root tracing it traces every record strongly. `ActorRoots`, the
+  `EphemeronRootHolder`, hands each pair's fate to `Ledger::settle_actor_ephemerons` after the
+  fixpoint. **The actor table's executor part** (`actors.rs`): `actorSpawn` that finds the table
+  full collects once and asks again when the ledger counts a collectable record (D.4).
+  `weakStats` (`primitives/system.rs`) answers `symbolsDropped` from `GcStats` and
+  `actorsCollected` from the ledger, which counts its collections apart, since
+  `GcStats::ephemerons_cleared` counts the heap's ephemerons alone.
+- *`mt-ledger`* (`actors.rs`, `lib.rs`): **the actor table's split** (D.4).
+  `ActorRecord::is_collectable` — accepting, initialised, idle, `holds == 0` —; the trait
+  `ActorEphemerons`, through which `Ledger::trace_roots_with` names each collectable record — its
+  reference the key, `[behaviour, name, reporter, environment]` the value part
+  (`ACTOR_VALUE_PART`) — instead of visiting it, `trace_roots` tracing every record strongly as
+  before; `Ledger::settle_actor_ephemerons` over `ActorEphemeron::Reached { key, value_part }` and
+  `Unreached`: a reached record takes its relocated oops, an unreached one passes to `Terminated`,
+  its oops set to `Oop::NULL`, and is reclaimed under the next generation, counted by
+  `collected_actors` beside `reclaimed_actors`; `collectable_actors`, the count a full table asks.
+  `close_idle_actors_since` is gone. The crate still depends on `mt-core` alone.
+- *`manytalk`* (`test.rs`, `session.rs`): **the runner's close ended** (D47, question 6): no
+  call of `close_idle_actors_since` after a test. Once the tests since its last collection have
+  left sixteen idle, unheld actors (`retirement::ACTOR_BATCH`, counted by spawn serial,
+  `Ledger::collectable_actors_since`), the runner collects between two tests
+  (`Session::collect`) and forces the retirement batch (`retire_settled(true)`, ADR-018 G.3)
+  (departure 10); the leftover-turn report keeps a turn's pid and its actor's name as text, the
+  module documentation says what the runner keeps and why.
+  `build.rs` (D.6): `manytalk build` collects over the session's roots before
+  `persist_actors`, since the save's own collection keeps the persisted roots alone and never
+  traces the ledger, so the idle actors nothing reaches are reclaimed before the idle accepting
+  ones are written.
+- *The corpus*: `ActorReference`'s class comment (the new contract: an idle actor nothing reaches
+  is reclaimed, busy ones and a request cycle's stay, no message is sent); `RuntimeDiagnostics`'
+  comments of `weakReferences`, `actors` and `actorCounts` and `corpus/PRIMITIVES.md`'s rows of
+  `weakStats`, `actorCounts`, `stringAsSymbol` and `actorSpawn` (WS-L's files, a commit of their
+  own); `RuntimeTablesTest`'s two legs; `ActorReclamationTest`'s six legs with the fixture
+  `ActorReclamationFixture`.
+
+**The audit** (D.3): the 12 non-creating lookups in 11 files, each with its verdict — *interns*,
+*traced root*, or *absence as before*, where absence now also means that nothing uses the
+Symbol, which the lookup's caller already read as "nothing has it":
+
+| Site | Symbols | Verdict |
+|---|---|---|
+| `mt-interp/src/runtime.rs`, `KnownSelectors::resolve` (at `Interpreter::new`) | `doesNotUnderstand:`, `handles:`, `mustBeBoolean`, `signal`, `value`, `value:`, `new`, `at:put:`, `var` | traced root (`selectors`); each a kernel method's selector, `var` a declarations record's form; absence as before (`MissingSelector`, `declares_var`'s bytes) |
+| `mt-interp/src/lib.rs`, `resolve_outcome_symbols` | the outcome Symbols | traced root (`outcome_symbols`); `ensure_outcome_symbols` interns a missing one before an acceptance |
+| `mt-interp/src/actors.rs`, `ActorSymbols::resolve` | the actor Symbols | traced root (`actor_symbols`); `ensure_actor_symbols` interns a missing one before a spawn or a send |
+| `mt-interp/src/transactions.rs`, `abort_exhausted` | `ResourceExhausted`, `error` | absence as before (`nil`, allocation-free by design): a class record's name, a root of every collection, and a literal of `TransactionFailure class >> origins` |
+| `mt-interp/src/invocations.rs`, `callback_entry_selector` | `privateCallback:` and its two siblings | absence as before (`None`): `SafeCallable`'s selectors; its cache is dropped at every collection and read afresh, never stale |
+| `mt-interp/src/executor.rs`, `send_to_actor` | the host's selector (`serve`'s `#stop`) | absence as before (`MissingSelector`): `HttpServer >> stop`'s selector |
+| `mt-interp/src/plans.rs`, `fill_child_authority` | `exclusive`, `readOnly`, `active`, `explicit`, `nondelegable` | **traced root, changed**: interned at the admission into `KnownSelectors::handle_symbols`, read from there at each materialisation (the table as the fallback of another worker's interpreter, which the admitting one keeps interned); before the change `#explicit`, no literal of the corpus, would have been dropped by a collection between the admission and a materialisation and an allocation lease's `kind` read `nil` |
+| `mt-interp/src/primitives/system.rs`, `parse_definition` | the new class's name | absence as before: a name bound in `Smalltalk` is a key of the globals table, so absence means unbound |
+| `mt-facilities/src/projection.rs`, `named_slot` | an instance variable's name | absence as before: every instance variable name is a Symbol of its class's `INSTANCE_VARIABLE_NAMES` |
+| `mt-tx/src/export.rs`, `find` (the fill under exhaustion) | `error`, a reason's Symbol | absence as before (`nil`): `TransactionFailure class >> reasons` and `origins` and `StructuredFailure`'s literals name them; a reason no literal names (`cleanupFailureNoDetail`, `vmFault`) reads `nil` as before, now also when an earlier export interned it and nothing kept it — the packed minimal record carries the reason |
+| `mt-tx/src/export.rs`, `symbol` | an origin, a reason | interns (found or interned, outside any attempt's chunks) |
+| `manytalk/src/session.rs`, `Session::symbol` | `bootstrap`, `flush`, `selector:`, `runCase`, `printString`, a test's selector | absence as before (an error): each a method's selector in the image |
+
+`ownership.rs`' byte-comparing `symbol_named`, `runtime.rs`' wrappers (`find_symbol`,
+`find_symbol_bytes`, `symbol_named`) and `inspect`'s offline `ImageView::find_symbol` are no
+sites, as D.3 says.
+
+**Counts** (`manytalk test` on a fresh image of the slice's tree merged with main 3b7b0b5): 1815
+tests, 1724 passing and 91 skipped under each executor (main's 1807, 1716 and 91 and the slice's
+eight: `RuntimeTablesTest`'s two, `ActorReclamationTest`'s six); with `--level0` 1771 passing and
+44 skipped under each executor (main's 1763 and 44); the fault-injection build 1768 passing and 47
+skipped under each executor (main's 1760 and 47). `manytalk inspect`: 580 classes (main's 579 and
+`ActorReclamationFixture`), 6959 methods (6936 and 23), 9847 Symbols and the image's four actors,
+all reached. Every Symbol the build of the slice's corpus interned is used by something; main's
+corpus built by the slice's binary keeps 9819 Symbols where main's binary keeps 9820, so the
+build's save drops one, and a session drops what it interns and lets go of (a probe of 100 fresh
+spellings: exactly 100 dropped at the next collection).
+
+**Verification** (the slice's tree merged with main 3b7b0b5, 2026-10-31, between WS-P2.2's holds):
+`scripts/check.sh` passed (05:13 to 05:33; its `cargo test` of the workspace 1186 tests, the
+slice's eight among them — two of `mt-heap`'s properties, three of `mt-ledger`, two of
+`mt-interp`'s executor tests, one of `serve.rs` — and `mt-boot`'s image round trip);
+`ActorReclamationTest` and `RuntimeTablesTest` over parallel seeds 1..20, 16 of 16;
+`MANYTALK_GC_STRESS=1` under the reference executor with the final binary (no per-test limit, the
+reference executor's default) — `ActorReclamationTest` at `--ledger-actors 32`, 11 of 11, and the
+actor suites (`ActorTest`, `Conformance-Actors`, `Example06`, `HandOverTest`) with
+`RuntimeTablesTest`, 83 tests, 82 passing and one skipped (a fault-injection test), in 270 s —
+and `=3` under the parallel executor over seeds 1..3 (`--timeout 120`), 11 of 11 and 82 passing,
+one skipped. (Under `=1` `ActorMailboxTest >> testAMailboxWithoutADeclarationIsBoundedByTheDefault`
+takes 131 s on main's build and 134 s on the slice's, alone; a `--timeout 120` stops it on both.)
+The stage-3 soak selection over 200 parallel seeds at the default `--ledger-actors` without the
+close: 637 tests, 561 passing and 76 skipped, at most 22 actor records at once (departure 10). Two
+builds byte-identical, and identical to the suites' image; `verify` ok, and the bootstrap fixpoint
+under the parallel executor (`verify --fixpoint --parallel`, the release gate's step) 6959 methods
+and 7842 blocks without a difference.
+
+**Verification on the tree merged with main 8b5a8ef** (slices WS-P2.2 and WS-L1.4, after the
+hold): the suite on a fresh image, 1815 tests, 1724 passing and 91 skipped under each executor and
+with `--level0` 1771 passing and 44 skipped under each, the counts above, since main's corpus did
+not change; `scripts/check.sh` passed (07:10 to 07:30; its `cargo test` 1187 tests, WS-L1.4's one
+among them).
+
+**The numbers.** One hold, 2026-10-31 06:12:05 to 07:03:59 (51.9 minutes): main 3b7b0b5's build —
+the slice's merge base, with the runner's close, and a measurement-only line printing the slice's
+`ledger watch` line — against the slice's head (ef51bb6b, the code of 73ae81ac), two trees at
+paths of equal length, the builds alternating run by run, every run bracketed by CPU readings.
+The first reading was quiet (3.7 %); of the 34 runs eight were repeated once for a reading of 5 %
+or more, and 32 of the 34 kept read 1.5 to 4.6 % on both sides; two suite runs of the slice's read
+above 5 % in both tries, and the table keeps their first (each within 0.06 s of its build's other
+runs).
+
+*The stage-3 soak selection* (`docs/conformance.md`'s filters, `--coverage`) over 200 parallel
+seeds at the default `--ledger-actors`, two runs per build:
+
+| build | wall, s | tests | actor records at most, at the end | peak RSS, MiB | user + sys, s |
+|---|---:|---|---:|---:|---:|
+| main 3b7b0b5, the close | 258.7, 258.9 | 635: 559 passing, 76 skipped | 7, 4 | 151.2, 151.6 | 537, 536 |
+| the slice, collections | 272.4, 273.6 | 637: 561 passing, 76 skipped | 22, 12 | 153.9, 153.6 | 625, 626 |
+
+The slice's soak takes 5.5 % longer (273.0 s against 258.8, the means). Its own two
+`RuntimeTablesTest` legs take about 10 s of the 14.2 (7.5 and 2.4 s over their 200 seeds); the 635
+tests both builds run take 262.1 and 263.2 s against 258.4 and 258.6, 1.6 % (about 4 s) more: the
+runner's collections between tests and the retirement batches they force, which the tests that
+leave idle actors pay (`ActorTest`'s legs 0.1 to 0.14 s more over their 200 seeds), and whose stops
+of fifteen workers show in the CPU time, the system's share most of it. No test comes near its
+budget (`--test-budget`, twenty times the per-test limit of 10 s): the longest,
+`ObjectBranchesTest >> testObjectHasExactlyTheTwoRoots`, takes 43.2 to 43.5 s over its 200 seeds
+on both builds. So the collections cost the soak within its budget, and the close stays ended.
+
+*The suite* (medians of five, the seconds `manytalk test` prints; and the same over the 1807 tests
+both builds run):
+
+| executor | main (range) | slice (range) | slice/main | the tests both run | peak RSS, MiB |
+|---|---:|---:|---:|---:|---:|
+| reference | 29.51 (29.41–29.73) | 29.65 (29.56–29.79) | 1.005 | 28.96, 28.91: 0.998 | 150.3, 164.7 |
+| parallel | 29.64 (29.53–29.75) | 29.96 (29.87–30.17) | 1.011 | 28.96, 29.08: 1.004 | 153.8, 170.1 |
+
+The suite's higher peak RSS is the slice's new legs': main's corpus run by the slice's binary peaks
+at 152.5 MiB, 2.2 MiB above main's binary, and the two test classes alone at 83.6 MiB against 50.6
+for main's legs of the same classes (both outside the hold; RSS, not time).
+
+*`gc_costs --only heap,roots`* (five runs per build, base, mine, mine, base, …; the runtime's
+pause per collection in ms, medians and ranges):
+
+| `gc_costs --only heap`: graph, workers | base (range) | mine (range) | mine/base |
+|---|---:|---:|---:|
+| 10 MB, 1 worker | 6.99 (6.97–7.05) | 7.11 (6.96–7.34) | 1.017 |
+| 10 MB, 4 workers | 7.07 (7.01–7.09) | 7.11 (7.03–7.54) | 1.006 |
+| 10 MB, 15 workers | 7.26 (7.25–7.27) | 7.54 (7.31–7.87) | 1.039 |
+| 100 MB, 1 worker | 38.64 (38.52–38.75) | 38.60 (38.32–39.31) | 0.999 |
+| 100 MB, 4 workers | 39.36 (38.56–39.44) | 39.39 (39.15–39.44) | 1.001 |
+| 100 MB, 15 workers | 39.55 (39.45–40.97) | 39.75 (39.49–39.92) | 1.005 |
+| 1 GB, 1 worker | 351.39 (351.21–352.29) | 351.77 (350.74–353.56) | 1.001 |
+| 1 GB, 4 workers | 359.84 (359.06–359.89) | 360.66 (356.66–361.90) | 1.002 |
+| 1 GB, 15 workers | 363.91 (362.26–364.86) | 364.54 (363.50–366.16) | 1.002 |
+
+| `gc_costs --only roots`: root kind | base: at the base, peak, after | mine | mine/base |
+|---|---:|---:|---:|
+| live children (10 000 futures) | 3.57, 5.58, 3.79 | 3.63, 5.67, 3.83 | 1.017, 1.016, 1.011 |
+| endpoints (10 000 receivers) | 3.59, 3.83, 3.53 | 3.67, 3.89, 3.63 | 1.022, 1.016, 1.028 |
+| leases and grants (10 000 forks) | 3.57, 6.11, 3.58 | 3.67, 6.11, 3.61 | 1.028, 1.000, 1.008 |
+| actors (4 000) | 3.57, 3.79, 3.56 | 3.60, 3.91, 3.62 | 1.008, 1.032, 1.017 |
+| regions | 3.56, 4.14, 3.56 | 3.61, 4.20, 3.63 | 1.014, 1.014, 1.020 |
+
+What they say. From 100 MB of live heap up the heap section's medians lie within 0.5 % of main's,
+inside main's range but for 1 GB on 4 workers (0.2 % above it). Below, the slice pays a fixed cost:
+0.04 to 0.28 ms of a 7 ms pause at 10 MB (0.6 to 3.9 %; the 15-worker row, with the widest range,
+the most) and 0.03 to 0.10 ms of 3.5 to 6.1 ms in the in-process roots section, slower in 14 of its
+15 rows — the symbol table's pass, which every collection makes (D.3), reading the header of each
+of its 9 847 entries' Symbols, scattered over the from-space, and closing the table up, so a table
+without a droppable Symbol pays it too: not within noise for small heaps; stated, not removed. At
+the actors' peak, where a holder keeps 4 000 idle actors reachable, each record is named as an
+ephemeron root and settled after the fixpoint: 0.12 ms more (1.032), about 30 ns a record.
+
+**Departures**, each decided conservatively:
+
+1. **The count of idle unheld records is counted when asked** (D.4: "a count the ledger keeps"):
+   `Ledger::collectable_actors` passes over the table under its read lock on the full-table path
+   alone, exact and costing no transition anything; a counter kept up to date would have to follow
+   every acceptance, turn end, hold, sender and init turn.
+2. **The symbol table is recognised by its structure**: no flag tells the heap that it holds an
+   image, so `SymbolTable::find` requires the layout `mt-boot` gives every image (above); a test's
+   heap or the builder's before it installs the root treats nothing so.
+3. **The array is copied first, as its chunk's first object**, its chunk's scan set past it,
+   instead of a test per copied or scanned object; the to-space order of the Symbols changes (they
+   are copied where something first reaches them, no longer together behind the table).
+4. **`close_idle_actors_since` is removed**, not kept unused; `next_actor_serial` stays, still
+   public.
+5. **The audit's traced root is `KnownSelectors`** (`handle_symbols`, beside `var_form`, which is
+   no selector either), rather than a new root in WS-L's `lib.rs`.
+6. **The holder is made afresh at every trace** of the ledger, one small allocation per
+   collection, rather than kept beside the ledger: `Interpreter::set_ledger` may replace the
+   ledger after the interpreter was made.
+7. **`manytalk build` collects before `persist_actors`** (D.6's "the save's collection reclaims
+   the unreachable idle actors before the idle accepting ones are written"): the save's own
+   collection traces the persisted roots alone, never the ledger, so a collection over the
+   session's roots comes first. Of the boot's actors the image keeps its four, all of them reached
+   (`PackageManager`, `SystemChangeNotifier`, `Transcript`, `persisted`).
+8. **`RuntimeTablesTest` cannot see the table's capacity** (no diagnostic answers it, and
+   compatibility row 41 keeps it so), so its concurrent leg grows the table only where a session's
+   room runs out; the growth itself is certain in `mt-interp`'s
+   `the_symbol_table_grows_under_concurrent_interning_and_collector_stress`, which trims the
+   table to its `SIZE` first.
+9. **A table full of busy actors refuses after one collection in a real session**: the image's
+   idle services are collectable records that something reaches, so `actorSpawn` collects once,
+   reclaims nothing and refuses; "at once" holds where no collectable record exists, which
+   `mt-ledger`'s `a_full_table_counts_the_records_a_collection_could_reclaim` checks.
+10. **The runner collects between two tests once sixteen idle actors have accumulated** since
+    its last collection (`retirement::ACTOR_BATCH`; D47's "reclaimed by collections" given a
+    place): without it a collection inside a later test reclaimed them there, and the retirement
+    batch that followed changed `RuntimeDiagnostics ledgerCounts`' regions under that test's
+    before-and-after check — the first soak over 200 seeds failed so, `ActorMailboxTest >>
+    testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer` at seed 164, the regions 261
+    before and 8 after (the corpus makes 95 such checks), with at most 3026 actor records at once.
+    Fewer than sixteen leftovers cannot start a batch inside a test by themselves, the isolation
+    the close's reclaims between tests gave; collecting after every test that left one cost the
+    soak a quarter more time (359 s against main's 285, data outside a hold). The collection
+    reclaims only what nothing reaches; an actor something reaches lives on.
+11. **`MANYTALK_LEDGER_WATCH` reports the actor table's slots** at the end of a run, the most
+    records that existed at once (a freed slot is reused before a new one is made), so that the
+    soak's peak of actor records is read off a run (`crates/manytalk/src/test.rs`, WS-D8's file).
+
+**Rows for WS-H2** (`docs/*`, sent as rows):
+
+- `docs/development.md`, the `manytalk test` row: "after each test the `Transcript` service is
+  drained and the actors the test spawned that are still accepting and idle are closed (their
+  records reclaimed, ADR-017 amendment "M4 slice 0")" becomes "after each test the `Transcript`
+  service is drained; the runner closes no actor — a collection reclaims a finished test's idle
+  actors that nothing reaches, as outside the runner, the runner collecting between two tests
+  once the tests since its last collection have left sixteen of them (ADR-023 D.4; the owner's
+  decision D47, question 6; slice WS-W2.3)"; in "Debugging and fault injection", "`manytalk
+  test` closes the actors a test leaves idle when it ends, so their records are reclaimed too"
+  becomes "an idle
+  actor nothing reaches is reclaimed by the next collection, and a spawn that finds the table full
+  collects once first (ADR-023 D.4), so `--ledger-actors` bounds the actors alive at once"; and in
+  the parallel paragraph "since M4 slice 0 it runs at the default `--ledger-actors`, the records
+  of terminated actors being reclaimed" gains ", and since slice WS-W2.3 those of idle actors
+  nothing reaches"; the "Ledger watch" bullet gains "and, at the end of the run, `ledger watch: at
+  most N actor record(s) at once over the run (the actor table's slots), M exist now` (slice
+  WS-W2.3)".
+- `docs/architecture.md`: the shared-state bullet's "The symbol table is read and changed under
+  the heap's symbol lock" gains "and is weak on allocations: every collection drops a Symbol
+  nothing else reaches and compacts the table in its order (ADR-023 D.3)"; the actors paragraph's
+  "Idle actors nobody can reach are not reclaimed (that needs weak references); `manytalk test`
+  closes the idle actors a finished test leaves behind" becomes "An idle actor nobody can reach is
+  reclaimed by the collection that finds it so — its record traced as an ephemeron root, its
+  reference the key (ADR-023 D.4) —, which ended the test runner's close of idle actors (D47)";
+  and `mt-heap`'s line gains "the weak symbol table".
+- `docs/conformance.md`: the leftover-turn paragraph's "once it has drained the `Transcript`
+  service and closed the idle actors" loses "and closed the idle actors"; the stage-3 gate's
+  comment "since M4 slice 0 the runner closes the actors a test leaves idle and terminated actors'
+  records are reclaimed" becomes "terminated actors' records are reclaimed, and since slice
+  WS-W2.3 a collection reclaims an idle actor nothing reaches"; and the paragraphs "Freeing actor
+  records" and `PrimitiveBarrierTest`'s keeper actors, which say the runner closes them, say that
+  the collections reclaim them.
+
+**What H2.2 must know** (`SECURITY.md`'s known limits, ADR-022's notes of slice H2.1): "an actor
+spawned from the workspace and never closed stays for the server's lifetime even when nothing can
+reach it any more (reclaiming those needs weak references)" no longer holds: since slice WS-W2.3
+an idle actor nothing reaches is reclaimed by the next collection, and a spawn that finds the table
+full collects once before it refuses. What stays: an actor something still reaches — a reference
+kept in a session's evaluation results or inspected objects, a subscription — lives on; a busy
+actor stays, and two actors left in a request cycle stay deadlocked, busy, never reclaimed; the
+table's capacity (`--ledger-actors`, 4096) still bounds the actors alive at once, a self-inflicted
+exhaustion as before. Symbols an evaluation interns no longer accumulate either: the symbol table
+drops those nothing uses.

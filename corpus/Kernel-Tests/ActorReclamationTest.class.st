@@ -10,7 +10,24 @@ RuntimeDiagnostics actors stops listing a reclaimed actor and actorCounts counts
 carries the reference of an actor the build reclaimed (ActorTestRecorder retired), which every
 session finds terminated. The ledger, the authority tables and the executor check the same rules
 in Rust (mt-ledger, mt-authority, mt-interp's executor tests). A test waits for a reclamation by
-polling isTerminated and then the snapshot: the snapshot lists the actors that exist, a few."
+polling isTerminated and then the snapshot: the snapshot lists the actors that exist, a few.
+
+Since slice WS-W2.3 (ADR-023 D.4) a collection also reclaims an idle actor nothing reaches: its
+record — accepting, past its init turn, idle, held by no message or endpoint — is traced as an
+ephemeron root, its reference the key and its behaviour, name, reporter and environment the value
+part, so once nothing but the actor's own state reaches the reference the collection passes the
+actor to #terminated with nothing to drain and frees its record, as if it had been closed; a weak
+structure that held the reference is cleared in the same collection. The legs here: idle actors
+nobody keeps go at RuntimeDiagnostics collectGarbage (weakReferences counts them among
+actorsCollected, actorCounts among the reclaimed); a held actor, a busy one and one in its init
+turn stay, and go once let go of and done; two idle actors that hold only each other's
+references go too; a WeakArray holding the only reference is cleared with its actor; spawning
+more idle actors than the table holds never meets ResourceExhausted, a spawn that finds the table
+full collecting once first; and a table full of busy actors still refuses a spawn, the busy ones
+all staying. The helpers that make an actor nobody keeps run with restricted Level 0's candidacy
+off, so that no speculative attempt keeps a reference past their frame (ADR-022 D.5). Under the
+reference executor's GC stress run them at a small capacity (--ledger-actors 32), as the
+capacity's tests always were."
 Class {
 	#name : #ActorReclamationTest,
 	#superclass : #TestCase,
@@ -83,6 +100,208 @@ ActorReclamationTest >> spawnAndCloseEphemeral [
 	reference := control reference.
 	control close.
 	self waitUntil: [ reference isTerminated ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> isListedNamed: aString [
+	"Whether RuntimeDiagnostics actors lists an actor named aString: whether its record exists."
+	^ RuntimeDiagnostics actors anySatisfy: [ :row | (row at: 1) = aString ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> hasActiveTurn: aString [
+	"Whether the actor named aString has an active turn (RuntimeDiagnostics actors, element 3)."
+	^ RuntimeDiagnostics actors anySatisfy: [ :row |
+		(row at: 1) = aString and: [ (row at: 3) notNil ] ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> collectedSoFar [
+	"The idle actors the collections reclaimed in this session (RuntimeDiagnostics
+	weakReferences, element 4; ADR-023 D.4, D.5)."
+	^ RuntimeDiagnostics weakReferences at: 4
+]
+
+{ #category : #support }
+ActorReclamationTest >> collectUntilGone: aString [
+	"Forces collections until no actor named aString is listed: an idle actor nothing reaches goes
+	at the first collection after its last message is done with (ADR-023 D.4)."
+	self waitUntil: [
+		RuntimeDiagnostics collectGarbage.
+		(self isListedNamed: aString) not ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> spawnIdle: count named: aString [
+	"Spawns count fixture actors named aString and waits for each one's init turn to end (a request
+	answered after it), keeping none: once this method has returned nothing reaches their
+	references. With restricted Level 0's candidacy off."
+	RuntimeDiagnostics withoutLevelZeroDo: [
+		1 to: count do: [ :i | | reference |
+			reference := (Actor spawn: ActorReclamationFixture with: (ActorSpec named: aString)) reference.
+			(reference request: #yourself) value ] ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> spawnBusyNamed: aString until: aFlag [
+	"Spawns a recorder named aString whose turn runs until aFlag's first cell is set and waits until
+	that turn is active, keeping nothing."
+	RuntimeDiagnostics withoutLevelZeroDo: [
+		(self recorderNamed: aString on: nil) reference send: #holdUntil: with: aFlag ].
+	self waitUntil: [ self hasActiveTurn: aString ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> spawnInitialisingNamed: aString until: aFlag [
+	"Spawns a fixture named aString whose init turn runs until aFlag's first cell is set and waits
+	until that turn is active, keeping nothing."
+	RuntimeDiagnostics withoutLevelZeroDo: [
+		Actor
+			spawn: ActorReclamationFixture
+			with: (ActorSpec build: [ :spec | spec name: aString; arguments: aFlag ]) ].
+	self waitUntil: [ self hasActiveTurn: aString ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> spawnPairNamed: aString [
+	"Spawns two fixtures named aString , 'A' and aString , 'B', each remembering the other's
+	reference in its own state, and waits for both turns to end, keeping neither."
+	RuntimeDiagnostics withoutLevelZeroDo: [ | a b |
+		a := (Actor spawn: ActorReclamationFixture with: (ActorSpec named: aString , 'A')) reference.
+		b := (Actor spawn: ActorReclamationFixture with: (ActorSpec named: aString , 'B')) reference.
+		a send: #remember: with: b.
+		b send: #remember: with: a.
+		(a request: #yourself) value.
+		(b request: #yourself) value ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> weakArrayHoldingIdleNamed: aString [
+	"A WeakArray whose one slot holds the reference of an idle fixture named aString, which nothing
+	else keeps."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [ | reference |
+		reference := (Actor spawn: ActorReclamationFixture with: (ActorSpec named: aString)) reference.
+		(reference request: #yourself) value.
+		WeakArray with: reference ]
+]
+
+{ #category : #support }
+ActorReclamationTest >> fillWithBusyNamed: aString waitingOn: aFuture [
+	"Spawns recorders named aString whose turn waits on aFuture until a spawn signals
+	ResourceExhausted, and answers how many it spawned; keeps none."
+	| var spawned |
+	spawned := 0.
+	RuntimeDiagnostics withoutLevelZeroDo: [
+		[ [ true ] whileTrue: [
+			(self recorderNamed: aString on: nil) reference send: #waitOn: with: aFuture.
+			spawned := spawned + 1 ] ]
+			on: ResourceExhausted
+			do: [ :e | e return: nil ] ].
+	^ spawned
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testIdleActorsNothingReachesAreCollected [
+	"ADR-023 D.4 (slice WS-W2.3): an idle actor whose reference nothing reaches is reclaimed by a
+	collection — it passes to #terminated with nothing to drain and its record is freed, as a
+	closed actor's —: RuntimeDiagnostics actors stops listing it, weakReferences counts it among
+	actorsCollected and actorCounts among the reclaimed."
+	| name collected reclaimed |
+	name := 'collectedIdle' , (Array new: 1) identityHash printString.
+	collected := self collectedSoFar.
+	reclaimed := self reclaimedSoFar.
+	self spawnIdle: 3 named: name.
+	self collectUntilGone: name.
+	self assert: self collectedSoFar - collected >= 3.
+	self assert: self reclaimedSoFar - reclaimed >= 3
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testHeldBusyAndInitialisingActorsAreKept [
+	"ADR-023 D.4: a collection reclaims only an idle actor nothing reaches. One whose reference the
+	test holds, one whose turn runs and one whose init turn runs — the last two kept by nobody —
+	survive forced collections; once their turns end the busy and the initialising one go at a
+	later collection, and the held one stays accepting while the test holds it."
+	| suffix flag held |
+	suffix := (Array new: 1) identityHash printString.
+	flag := SharedStorage size: 1 initial: 0.
+	held := (Actor
+		spawn: ActorReclamationFixture
+		with: (ActorSpec named: 'keptHeld' , suffix)) reference.
+	(held request: #yourself) value.
+	self spawnBusyNamed: 'keptBusy' , suffix until: flag.
+	self spawnInitialisingNamed: 'keptInitialising' , suffix until: flag.
+	3 timesRepeat: [ RuntimeDiagnostics collectGarbage ].
+	#('keptHeld' 'keptBusy' 'keptInitialising') do: [ :each |
+		self assert: (self isListedNamed: each , suffix) ].
+	self assert: #accepting equals: held state.
+	flag at: 1 put: 1.
+	self collectUntilGone: 'keptBusy' , suffix.
+	self collectUntilGone: 'keptInitialising' , suffix.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (self isListedNamed: 'keptHeld' , suffix).
+	self assert: held isAccepting
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testTwoIdleActorsHoldingOnlyEachOthersReferencesGoToo [
+	"ADR-023 D.4: an idle actor's reference is the key of its ephemeron root, its behaviour the value
+	part, so a reference that only another collectable actor's state holds keeps nothing: two idle
+	actors that remember each other, and that nothing else reaches, are both reclaimed."
+	| name collected |
+	name := 'pair' , (Array new: 1) identityHash printString.
+	collected := self collectedSoFar.
+	self spawnPairNamed: name.
+	self collectUntilGone: name , 'A'.
+	self collectUntilGone: name , 'B'.
+	self assert: self collectedSoFar - collected >= 2
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testAWeakArrayHoldingTheOnlyReferenceIsClearedWithItsActor [
+	"ADR-023 D.4: a weak structure holding the only reference of an idle actor does not keep it, and
+	the collection that reclaims the actor clears the slot."
+	| name weak |
+	name := 'weaklyHeld' , (Array new: 1) identityHash printString.
+	weak := self weakArrayHoldingIdleNamed: name.
+	self collectUntilGone: name.
+	self assert: (weak at: 1) isNil
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testSpawningMoreIdleActorsThanTheTableHoldsCollectsFirst [
+	"ADR-023 D.4: --ledger-actors bounds the actors alive at once. Spawning more idle actors than the
+	table holds, none closed and none kept, never signals ResourceExhausted: a spawn that finds the
+	table full while it holds idle, unheld actors collects once, which reclaims those nothing
+	reaches, and tries again."
+	| capacity name collected |
+	capacity := RuntimeDiagnostics actorCounts at: 3.
+	name := 'overCapacity' , (Array new: 1) identityHash printString.
+	collected := self collectedSoFar.
+	self spawnIdle: capacity + 8 named: name.
+	self assert: self collectedSoFar - collected >= 8.
+	self collectUntilGone: name
+]
+
+{ #category : #tests }
+ActorReclamationTest >> testATableFullOfBusyActorsRefusesASpawn [
+	"ADR-023 D.4: a busy actor is never reclaimed, so a table full of busy actors refuses the next
+	spawn with ResourceExhausted — at once when no idle, unheld actor exists, after one collection
+	that reclaims none of them otherwise (the image's idle services count among those) — and every
+	busy one stays; done, they go at a later collection."
+	| name flag gate spawned |
+	name := 'busyFill' , (Array new: 1) identityHash printString.
+	flag := SharedStorage size: 1 initial: 0.
+	gate := [ [ (flag at: 1) = 0 ] whileTrue: [ SystemClock sleepMillis: 1 ] ] future.
+	spawned := self fillWithBusyNamed: name waitingOn: gate.
+	self assert: spawned > 0.
+	self
+		should: [ self recorderNamed: name on: nil ]
+		raise: ResourceExhausted.
+	self assert: spawned equals: (RuntimeDiagnostics actors count: [ :row | (row at: 1) = name ]).
+	flag at: 1 put: 1.
+	gate value.
+	self collectUntilGone: name
 ]
 
 { #category : #tests }

@@ -33,6 +33,15 @@
 //!    the next generation, so the actor's reference, controls and regions keep an id that names
 //!    nobody: sends fail `ActorUnavailable` before acceptance, `state` answers `#terminated`,
 //!    and no later actor's turn has authority over the regions (§15.8).
+//! 6. **Collection** (ADR-023 D.4; slice WS-W2.3): an idle, unheld actor past its init turn whose
+//!    reference nothing reaches but its own state is reclaimed by the collection that finds it
+//!    so. The ledger names such a record to the collection as an ephemeron root — its reference
+//!    the key, its behaviour, name, reporter and environment the value part — through
+//!    `trace_ledger`, the bridge between `mt-ledger`, which depends on `mt-core` alone, and
+//!    `mt-heap`'s ephemeron roots, and after the fixpoint the holder `ActorRoots` hands the
+//!    outcome to `Ledger::settle_actor_ephemerons`, which passes an unreached record to
+//!    `Terminated` with nothing to drain and reclaims it as in step 5. A spawn that finds the
+//!    table full collects once when the ledger counts such a record ([`prim_spawn`]).
 //!
 //! The hand-over H5 of ADR-015: the actor's lock orders a turn's end (`turn_ended` clears
 //! `active`) before the next turn's start (`turn_ended` or `accept_message` sets it), and the
@@ -65,11 +74,13 @@ use mt_core::layout::{
 use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
-use mt_heap::{AllocRequest, Heap, Roots};
+use mt_heap::{
+    AllocRequest, EphemeronRootHolder, EphemeronRoots, Heap, Roots, SettledEphemeronRoot,
+};
 use mt_ledger::{
-    Accepted, ActorInit, ActorState, Admission, ChildInit, MessageKind, MinimalFailure,
-    PendingAdmission, Plan, Queued, Reason, Refused, ResultMode, Settled, TurnEnd,
-    flags as failure_flags,
+    ACTOR_VALUE_PART, Accepted, ActorEphemeron, ActorEphemerons, ActorInit, ActorState, Admission,
+    ChildInit, Ledger, MessageKind, MinimalFailure, PendingAdmission, Plan, Queued, Reason,
+    Refused, ResultMode, Settled, TurnEnd, flags as failure_flags,
 };
 use mt_process::{Cancellation, Process, Turn, WaitReason};
 
@@ -1355,7 +1366,21 @@ pub fn prim_spawn(
             "actor bookkeeping could not be allocated",
         );
     }
-    let Ok(actor_reservation) = ledger.reserve_actor() else {
+    // ADR-023 D.4 (slice WS-W2.3): a full table that holds idle unheld records is collected once
+    // and asked again — the collection reclaims those whose reference nothing reaches —; one full
+    // of busy, held or initialising actors refuses at once, as before. The collection is a GC
+    // point: every oop below is read afresh, and nothing is held across it.
+    let reserved = match ledger.reserve_actor() {
+        Err(_) if ledger.collectable_actors() > 0 => {
+            {
+                let mut roots: [&mut dyn Roots; 2] = [process, interp];
+                heap.collect(&mut roots);
+            }
+            ledger.reserve_actor()
+        }
+        reserved => reserved,
+    };
+    let Ok(actor_reservation) = reserved else {
         return interp.actor_exhausted(
             heap,
             process,
@@ -2376,4 +2401,60 @@ pub(crate) fn actor_id_oop(aid: ActorId) -> Result<Oop, VmError> {
 /// packed one.
 pub(crate) fn read_actor_id(heap: &Heap, oop: Oop, index: usize) -> Option<ActorId> {
     rt_int(heap, oop, index).ok().and_then(ActorId::unpack)
+}
+
+/// Traces the ledger, a GC root (ADR-003), for the interpreter that traces the shared state
+/// (`Interpreter`'s `Roots::trace`): when a collection's leader is tracing its roots on this
+/// thread, every actor record that `ActorRecord::is_collectable` answers for — accepting, past its
+/// init turn, idle, unheld — is named to the collection as an ephemeron root (ADR-023 D.4; slice
+/// WS-W2.3; `mt_heap::EphemeronRoots`), its reference the key and its behaviour, name, reporter and
+/// environment the value part, and every other oop the ledger holds is visited; at any other time
+/// — an image save's enumeration of its persisted roots, a test's trace — every record is visited
+/// strongly. The naming is dropped, handing the pairs to the collection, before this returns. The
+/// holder ([`ActorRoots`]) is made afresh over the ledger the interpreter holds now, which
+/// `Interpreter::set_ledger` may have replaced.
+pub(crate) fn trace_ledger(ledger: &Arc<Ledger>, visitor: &mut dyn FnMut(&mut Oop)) {
+    let holder: Arc<dyn EphemeronRootHolder> = Arc::new(ActorRoots(Arc::clone(ledger)));
+    match EphemeronRoots::open(&holder) {
+        Some(mut roots) => ledger.trace_roots_with(visitor, &mut NamedActors(&mut roots)),
+        None => ledger.trace_roots(visitor),
+    }
+}
+
+/// The holder of the actor table's ephemeron roots (ADR-023 D.4; `mt_heap::EphemeronRootHolder`):
+/// after the fixpoint of a collection that took them, the world still stopped and the new space
+/// installed, it hands each named record's fate to its ledger
+/// (`Ledger::settle_actor_ephemerons`): a reached record takes its relocated reference and value
+/// part, an unreached one is passed to `Terminated` and reclaimed, its oops dropped unread. Neither
+/// allocates in the heap.
+pub(crate) struct ActorRoots(Arc<Ledger>);
+
+impl EphemeronRootHolder for ActorRoots {
+    fn settle(&self, pairs: &[SettledEphemeronRoot<'_>]) {
+        self.0.settle_actor_ephemerons(pairs.iter().map(|pair| {
+            let aid = ActorId::new((pair.tag >> 32) as u32, pair.tag as u32);
+            let fate = match pair.key {
+                Some(key) => ActorEphemeron::Reached {
+                    key,
+                    value_part: <[Oop; ACTOR_VALUE_PART]>::try_from(pair.value_part)
+                        .expect("a record's value part is named whole (ADR-023 D.4)"),
+                },
+                None => ActorEphemeron::Unreached,
+            };
+            (aid, fate)
+        }));
+    }
+}
+
+/// The ledger's naming of its collectable records into one collection's ephemeron roots (ADR-023
+/// D.4): the tag is the record's [`ActorId`], its slot in the high and its generation in the low
+/// half, which [`ActorRoots`] reads back.
+struct NamedActors<'a>(&'a mut EphemeronRoots);
+
+impl ActorEphemerons for NamedActors<'_> {
+    fn name(&mut self, aid: ActorId, key: Oop, value_part: [Oop; ACTOR_VALUE_PART]) -> bool {
+        let tag = (u64::from(aid.slot) << 32) | u64::from(aid.generation);
+        self.0.name(tag, key, &value_part);
+        true
+    }
 }

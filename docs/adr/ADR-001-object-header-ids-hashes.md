@@ -396,3 +396,16 @@ copies, so no hash and no tag is lost or seen changed. To-space headers are writ
 collector's bits as before, and the image loader refuses a saved header carrying the mark, as it
 refuses a forwarded one. The kind shares runtime layout version 10 with the weak policy (ADR-023
 D.2: no binary of layout 10 had been released when it merged).
+
+## Amendment (ADR-023 slice WS-W2.3: the weak symbol table, 2026-10-31)
+
+The symbol table (special object 5, `{ SYMBOLS. SIZE }`) is weak on allocations (ADR-023 D.3): the
+collector finds its array from the image root, copies it with its slots untraced and, once the
+strong edges are closed, drops each Symbol nothing else reached and compacts the array in its
+byte order, `SIZE` lowered (`mt_heap::gc`). The array keeps kind 0, its pointer format, in the
+heap and the image: the weakness is the collector's treatment of one well-known object, decided by
+where the object sits, not by a format or a tag, so no header word, kind or tag changes and the
+runtime layout version stays 10. A Symbol is a value (§1.1): its hash is its semantic hash, held
+in its header from completion (`identityHash = hash`), so a spelling interned again after its
+Symbol went answers a Symbol `==` to every Symbol of it with the same hash, and nothing records
+which allocation a Symbol was.

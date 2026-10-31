@@ -4042,7 +4042,9 @@ watched in M5's soaks. From the earlier records: the runner keeps closing a test
 endpoints keep their hold on actor records, `actorCounts` stays beside `ledgerCounts`, and G.3
 answered region records (WS-A5); constant-time string indexing goes to M7's performance baseline,
 the per-seed value classes are accepted (WS-K2); a cancelled sleep will drop its timer in a later
-small fix, and `manytalk run` gets no virtual-clock flag (WS-K3).
+small fix, and `manytalk run` gets no virtual-clock flag (WS-K3). *The runner's clean-up ended on
+2026-10-31 with slice WS-W2.3, by the owner's decision D47 (question 6): collections reclaim the
+idle actors nothing reaches (ADR-023 D.4; ADR-017's amendment of that date).*
 
 **After the specification's revision of 2026-10-19.** The owner's editorial revision of the
 Foundation added eleven bullets to §34.3 (F-34.3-189 to F-34.3-199; `tools/spec_matrix.py` now

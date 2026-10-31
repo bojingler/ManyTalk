@@ -33,10 +33,22 @@
 //! the service ([`Session::drain_transcript`]), so the section holds every test's output, in
 //! order per sender, and no transcript turn of one test runs inside the next.
 //!
-//! After the drain the runner closes the actors the test spawned that are still accepting and
-//! idle (`Ledger::close_idle_actors_since`, ADR-017 amendment "M4 slice 0"): their records are
-//! reclaimed, so a run of many seeds keeps only the image's actors and those still busy, and
-//! `--ledger-actors` bounds the actors of one test rather than those of the whole run.
+//! The runner keeps nothing about a test's actors strongly (ADR-023 D.4; the owner's decision
+//! D47, question 6; slice WS-W2.3): a finished test's idle actors that nothing reaches are
+//! reclaimed by the collections, which trace an idle, unheld actor's record as an ephemeron root,
+//! so a run of many seeds keeps only the image's actors, those still busy and those something
+//! still reaches — as it would outside the runner —, and a spawn that finds the table full
+//! collects once before it refuses, so `--ledger-actors` bounds the actors alive at once rather
+//! than those of the whole run. Once the tests since its last collection have left
+//! `retirement::ACTOR_BATCH` idle, unheld actors (counted by spawn serial,
+//! `Ledger::collectable_actors_since`), the runner collects between two tests and retires their
+//! regions at once: fewer leftovers can never start a retirement batch inside a later test by
+//! themselves, so a later test's footprint checks (`RuntimeDiagnostics ledgerCounts`) never see
+//! an earlier test's actors' regions retired under them — the isolation the close gave. What the
+//! runner keeps about a test's actors — that mark, and the leftover-turn report below — it keeps
+//! by serial, pid and text. Until slice WS-W2.3 the runner closed the idle actors each test
+//! spawned (`Ledger::close_idle_actors_since`, ADR-017's amendment "M4 slice 0", kept by D18),
+//! reachable ones included, a clean-up that stood in for the weak references it now relies on.
 //!
 //! A test whose process does not settle — a timeout, a deadlock, an exhausted step budget —
 //! leaves its processes behind in the one session every test shares. The runner cancels them
@@ -60,7 +72,7 @@
 //!   executor without `--timeout` — has no budget, as its seeds have no limit.
 //! - **Leftover turns, a report**: after every seed, an actor turn begun after the test's own
 //!   process (a larger pid) that is still active — once the runner has drained the `Transcript`
-//!   service and closed the idle actors — outlived its test. It is counted and named in the
+//!   service — outlived its test. It is counted and named in the
 //!   summary (`leftover turns: …`, the test, the seeds, the actors) and in the results entry
 //!   (`leftover_turns`), and never fails a test: what a turn outliving a passing test means is
 //!   the owner's to decide (D40, question 8). The runner neither waits for it nor cancels it
@@ -154,7 +166,8 @@ struct SeedResult {
 
 /// An actor's turn that outlived the seed of a test (ADR-022 J row 8; D40, question 8): begun
 /// after the test's own process and still active once the runner drained the `Transcript`
-/// service and closed the idle actors.
+/// service. Kept by pid and as text, never as a reference to the actor (ADR-023 D.4; D47,
+/// question 6): the report keeps no actor alive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LeftoverTurn {
     /// The turn's process.
@@ -257,9 +270,12 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
 }
 
 /// Runs one test in a fresh process under `seed`.
-fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
-    // The actors the test spawns are those accepted after this mark.
-    let actors = session.interp.ledger.next_actor_serial();
+fn run_test(
+    session: &mut Session,
+    test: &TestMethod,
+    seed: u64,
+    idle_since: &mut u64,
+) -> SeedResult {
     // `MANYTALK_LEDGER_WATCH`: name the test after which an endpoint record stays live (a
     // diagnostic for leak hunts; docs/development.md).
     let watched = std::env::var_os("MANYTALK_LEDGER_WATCH")
@@ -298,13 +314,21 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
         .effective_timeout()
         .map(|limit| Instant::now() + limit);
     session.drain_transcript(deadline);
-    // The idle actors the test left behind are closed and reclaimed (ADR-017 amendment "M4
-    // slice 0"): a finished test's actors are not meant to outlive it, and unreachable idle
-    // actors are not reclaimed otherwise (that needs weak references), so a long run of seeds
-    // keeps no record of them and `RuntimeDiagnostics actors` stays as short as one test's
-    // actors. An idle actor's closing drains, wakes, reports and cancels nothing (§15.7); a busy
-    // one is left as it is.
-    session.interp.ledger.close_idle_actors_since(actors);
+    // The idle actors the test left behind are not closed (ADR-023 D.4; D47, question 6): a
+    // collection reclaims those nothing reaches, as outside the runner, and an actor something
+    // still reaches lives on. Once the tests since the runner's last collection have left
+    // `retirement::ACTOR_BATCH` idle, unheld actors (counted by spawn serial), the runner collects
+    // and retires their regions at once (ADR-018 G.3): fewer than that can never start a
+    // retirement batch inside a later test by themselves, so a collection there reclaiming them
+    // never changes the ledger's footprint (`RuntimeDiagnostics ledgerCounts`' regions) under that
+    // test's before-and-after checks, which the close's reclaims between tests never did either.
+    // Nothing below keeps an actor alive.
+    let batch = usize::try_from(mt_interp::retirement::ACTOR_BATCH).unwrap_or(usize::MAX);
+    if session.interp.ledger.collectable_actors_since(*idle_since) >= batch {
+        session.collect();
+        session.interp.retire_settled(true);
+        *idle_since = session.interp.ledger.next_actor_serial();
+    }
     // ADR-022 J row 8 (D40, question 8): the turns that outlived the seed, a report.
     let turns = pid.map_or_else(Vec::new, |pid| leftover_turns(session, pid));
     if let Some(before) = watched {
@@ -333,9 +357,9 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
 
 /// The actor turns that outlived the seed of a test whose process was `test` (ADR-022 J row 8;
 /// D40, question 8): an active turn begun after the test's process — its pid the larger, as
-/// every process the test caused to run is — once the runner drained the `Transcript` service and
-/// closed the idle actors. Read from the ledger's actor records (`ActorRecord::active`) and
-/// named by the actor's name; counted, never a failure, and neither waited for nor cancelled.
+/// every process the test caused to run is — once the runner drained the `Transcript` service.
+/// Read from the ledger's actor records (`ActorRecord::active`) and named by the actor's name,
+/// copied as text; counted, never a failure, and neither waited for nor cancelled.
 fn leftover_turns(session: &Session, test: Pid) -> Vec<LeftoverTurn> {
     let ledger = &session.interp.ledger;
     let nil = session.interp.nil();
@@ -905,6 +929,9 @@ pub fn run(args: &TestArgs) -> ExitCode {
     let soak = args.runtime.seeds.is_some();
     // ADR-022 J row 8: a soak's per-test budget, `--test-budget` times the per-test limit.
     let budget = args.runtime.test_budget_limit();
+    // The spawn serial from which the runner counts the idle actors the tests leave, until it
+    // collects (`run_test`; ADR-023 D.4).
+    let mut idle_since = session.interp.ledger.next_actor_serial();
     let mut results: Vec<TestResult> = Vec::with_capacity(tests.len());
     let (mut passed, mut failed, mut errors, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     for test in &tests {
@@ -915,7 +942,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             || began.elapsed(),
             |seed| {
                 session.reseed(seed);
-                run_test(&mut session, test, seed)
+                run_test(&mut session, test, seed, &mut idle_since)
             },
         );
         let mut result = aggregate(&test.name, &runs);
@@ -967,6 +994,17 @@ pub fn run(args: &TestArgs) -> ExitCode {
     );
     for line in leftover_report(&results) {
         outln!("{line}");
+    }
+    // `MANYTALK_LEDGER_WATCH`: the actor table's slots over the run — a freed slot is reused
+    // before a new one is made (ADR-017 A.2 as amended), so they are the most actor records that
+    // existed at once (or the slots the image's marks restored, if more) — beside the records that
+    // exist now; with the runner's close gone, collections bound them (ADR-023 D.4).
+    if std::env::var_os("MANYTALK_LEDGER_WATCH").is_some() {
+        errln!(
+            "ledger watch: at most {} actor record(s) at once over the run (the actor table's slots), {} exist now",
+            session.interp.ledger.actor_slot_marks().len(),
+            session.interp.ledger.actor_count()
+        );
     }
     session.stop_workers();
     if let Some(output) = &args.output

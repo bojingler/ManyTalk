@@ -2357,3 +2357,192 @@ fn invocations_on_one_parallel_worker_never_wait_behind_a_waiting_one() {
 fn invocations_run_on_their_drivers_worker_under_collector_stress() {
     run_invocations_in_parallel(3, Some(3), 200);
 }
+
+/// The symbol table's spellings checked strictly ascending — each spelling once, no hole, every
+/// entry a byte object — and every slot past `SIZE` nil (ADR-023 D.3): its `SIZE` and its
+/// capacity.
+fn symbol_table_shape(s: &Session) -> (usize, usize) {
+    use mt_core::layout::{special_objects, symbol_table};
+    let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
+    let array = slot_of(s, table, symbol_table::SYMBOLS);
+    let size = slot_of(s, table, symbol_table::SIZE)
+        .small_integer_value()
+        .unwrap() as usize;
+    let mut previous: Option<Vec<u8>> = None;
+    for i in 0..size {
+        let entry = slot_of(s, array, i);
+        assert!(
+            entry.is_reference() && s.heap.format(entry) == mt_core::Format::Bytes,
+            "entry {i} is a Symbol"
+        );
+        let bytes = s.heap.bytes(entry).to_vec();
+        if let Some(previous) = &previous {
+            assert!(
+                *previous < bytes,
+                "sorted, each spelling once: {:?} before {:?}",
+                String::from_utf8_lossy(previous),
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+        previous = Some(bytes);
+    }
+    let nil = s.interp.nil();
+    for i in size..s.heap.len(array) {
+        assert_eq!(slot_of(s, array, i), nil, "slot {i} past SIZE is nil");
+    }
+    (size, s.heap.len(array))
+}
+
+/// Trims the symbol table's array to its `SIZE`, so that the next interning finds the table full
+/// (ADR-023 D.3's grower): an array as long as the entries, allocated first, then filled and
+/// installed under the symbol lock — again should a collection have compacted the table during
+/// the allocation. Answers the capacity it left.
+fn fill_symbol_table(s: &mut Session) -> usize {
+    use mt_core::layout::{special_objects, symbol_table};
+    let size_of = |s: &Session| {
+        let table = slot_of(s, s.heap.image_root(), special_objects::SYMBOL_TABLE);
+        let array = slot_of(s, table, symbol_table::SYMBOLS);
+        let size = slot_of(s, table, symbol_table::SIZE)
+            .small_integer_value()
+            .unwrap() as usize;
+        (table, array, size)
+    };
+    loop {
+        let (_, array, size) = size_of(s);
+        let request = mt_heap::AllocRequest::pointers(s.heap.class_index(array), size)
+            .with_tag(s.heap.tag(array));
+        let worker = s.heap.worker();
+        let full = s.heap.alloc(worker, &mut s.interp, request).unwrap();
+        let shared = Arc::clone(s.heap.shared());
+        let _symbols = shared.symbols_lock();
+        let (table, array, now) = size_of(s);
+        if now != size {
+            continue;
+        }
+        for i in 0..size {
+            s.heap.set_slot(full, i, s.heap.slot(array, i));
+        }
+        s.heap.set_slot(table, symbol_table::SYMBOLS, full);
+        return size;
+    }
+}
+
+/// ADR-023 D.3 (slice WS-W2.3): the symbol table's grower under concurrent interning. A
+/// collection compacts the table in place, so a full table's copy is made and installed under the
+/// symbol lock in one critical section, the larger array alone allocated outside it. Here the
+/// table is compacted and then made full, and four workers intern at once — names their process
+/// keeps in shared storage and names nothing holds — with a collection at every third allocation
+/// of each worker, so that compactions fall between the growth and the insertions around it.
+/// The full table grew, every name has exactly one Symbol whichever worker interned it, and the
+/// table holds each spelling once, sorted, without a hole.
+#[test]
+fn the_symbol_table_grows_under_concurrent_interning_and_collector_stress() {
+    const NAMES: i64 = 24;
+    let (mut s, pool) = open_parallel(4);
+    let deadline = Some(std::time::Instant::now() + Duration::from_secs(300));
+    let method = s.compile(&format!(
+        "| prefix cells futures | \
+         prefix := 'growRace'. \
+         cells := SharedStorage size: 4 * {NAMES} initial: nil. \
+         futures := (1 to: 4) collect: [ :k | [ 1 to: {NAMES} do: [ :i | \
+             cells at: k - 1 * {NAMES} + i put: (prefix , i printString) asSymbol. \
+             ('growGone' , k printString , 'x' , i printString) asSymbol ]. k ] future ]. \
+         futures do: [ :f | f value ]. \
+         (1 to: {NAMES}) inject: 0 into: [ :sum :i | | expected | \
+             expected := (prefix , i printString) asSymbol. \
+             sum + ((1 to: 4) inject: 0 into: [ :n :k | \
+                 (cells at: k - 1 * {NAMES} + i) == expected ifTrue: [ n + 1 ] ifFalse: [ n ] ]) ]"
+    ));
+    s.interp.pinned().push(method);
+    // Compacted first, so that no Symbol only the table holds is left to make room.
+    s.heap.collect(&mut [&mut s.interp]);
+    let capacity = fill_symbol_table(&mut s);
+    s.heap.set_gc_stress_every(3);
+    let method = s.interp.pinned().pop().unwrap();
+    let nil = s.interp.nil();
+    let process = s.interp.spawn(&mut s.heap, nil, method, &[]).unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let pid = executor.admit(process).unwrap();
+    let found = match executor.run_until(pid, None, deadline) {
+        Run::Done(v) => v.small_integer_value().unwrap(),
+        other => panic!("the interning ended with {other:?}"),
+    };
+    s.heap.set_gc_stress_every(0);
+    assert_eq!(
+        found,
+        4 * NAMES,
+        "one Symbol per name, whichever worker interned it"
+    );
+    let (size, grown) = symbol_table_shape(&s);
+    assert!(
+        grown > capacity,
+        "the full table grew: {capacity} slots, now {grown}"
+    );
+    assert!(size > NAMES as usize);
+    assert!(
+        s.heap.stats().symbols_dropped > 0,
+        "the transient names were dropped meanwhile"
+    );
+    drop(pool);
+}
+
+/// ADR-023 D.4 (slice WS-W2.3), end to end over the bridge to the heap's ephemeron roots: with room
+/// for four actor records, a doit spawns ten idle actors one after another and keeps none — each
+/// one's init turn ended before the next spawn, a request answered after it —, and never meets
+/// `ResourceExhausted`: the spawn that finds the table full collects once, which reclaims the idle
+/// actors nothing reaches, and tries again. The ledger counts those collected among the
+/// reclaimed; an actor the doit answers, which the host then holds, survives every collection,
+/// accepting, and goes at the first collection after the host lets go of it.
+#[test]
+fn a_full_actor_table_is_collected_once_and_an_unreached_idle_actor_reclaimed() {
+    let mut s = Session::open(1, None);
+    s.interp
+        .set_ledger(Arc::new(mt_ledger::Ledger::new(mt_ledger::Capacities {
+            actors: 4,
+            ..mt_ledger::Capacities::default()
+        })));
+    assert_eq!(
+        s.int(
+            "1 to: 10 do: [ :i | ((Actor spawn: ActorTestRecorder with: (ActorSpec named: 'idle')) \
+             reference request: #yourself) value ]. 10"
+        ),
+        10
+    );
+    let ledger = Arc::clone(&s.interp.ledger);
+    assert!(
+        ledger.collected_actors() >= 6,
+        "{}",
+        ledger.collected_actors()
+    );
+    assert!(ledger.reclaimed_actors() >= ledger.collected_actors());
+    let (run, pid) = s.eval(
+        "| r | r := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'held')) reference. \
+         (r request: #yourself) value. r",
+    );
+    let Run::Done(reference) = run else {
+        panic!("{run:?}");
+    };
+    s.interp.pinned().push(reference);
+    // The host keeps its settled process's outcome — the reference — until it forgets the process,
+    // as `manytalk test` forgets every test's: from here on only the pin holds the reference.
+    Executor::new(&mut s.interp, &mut s.heap).forget(pid);
+    // Every turn ends and every message is done with: the actor is idle and unheld.
+    s.drain();
+    for _ in 0..3 {
+        s.heap.collect(&mut [&mut s.interp]);
+    }
+    let reference = *s.interp.pinned().last().unwrap();
+    let aid = s
+        .interp
+        .actor_of_reference(&s.heap, reference)
+        .expect("the held actor keeps its record");
+    assert_eq!(
+        ledger.with_actor(aid, |r| r.state),
+        Some(mt_ledger::ActorState::Accepting)
+    );
+    let collected = ledger.collected_actors();
+    s.interp.pinned().pop();
+    s.heap.collect(&mut [&mut s.interp]);
+    assert_eq!(ledger.with_actor(aid, |_| ()), None, "let go of: reclaimed");
+    assert_eq!(ledger.collected_actors(), collected + 1);
+}

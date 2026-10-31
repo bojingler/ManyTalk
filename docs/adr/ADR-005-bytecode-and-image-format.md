@@ -642,6 +642,20 @@ kind 5, every body word an oop, the first the key and the rest the value part.
 - **Primitives.** None added: `weakStats`' second field, `ephemeronsCleared`, now counts
   (`mt_heap::GcStats::ephemerons_cleared`).
 
+## Implementation notes (the weak symbol table, slice WS-W2.3, 2026-10-31)
+
+Section 4 of the format, the symbol table, keeps its form — special object 5 `{ SYMBOLS. SIZE }`,
+a pointer array sorted by the Symbols' bytes, `SIZE` the entries in use, `nil` past it, and the
+empty symbols segment — and changes what it holds (ADR-023 D.3): the collector treats the array
+as weak on allocations, so every collection, the save's included, drops a Symbol nothing else
+reaches and compacts the array in its order, `SIZE` lowered and the capacity kept. An image holds
+the Symbols its objects use, which `manytalk inspect`'s `symbols:` counts, no longer every Symbol
+the build interned (`lower`'s count, `BuildReport::stats`, is the upper bound); the load relocates
+through the same copy and, its roots reaching what the save's reached, drops nothing more. No
+version moves: a binary of layout 10 without the treatment (WS-W2.1's) reads such an image and
+keeps every Symbol, and an image of WS-W2.1 is compacted by its first collection under WS-W2.3.
+Two builds stay byte-identical, the boot and its collections being deterministic.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

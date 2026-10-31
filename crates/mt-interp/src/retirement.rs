@@ -11,7 +11,8 @@
 //!   regions it created, the units claimed into it, and the units it left sealed, which only it
 //!   could unseal (§4.17.3; slice A7.4). A host's process that its host re-arms under the same pid
 //!   (`Executor::readmit`) is not forgotten and keeps its regions.
-//! - **A reclaimed actor** (`Ledger::release_actor`, `Ledger::close_idle_actors_since`): every
+//! - **A reclaimed actor** (`Ledger::release_actor`; since slice WS-W2.3 also a collection's,
+//!   `Ledger::settle_actor_ephemerons`, ADR-023 D.4): every
 //!   region of `Domain::Actor(id)` outside escrow whose actor record is gone — ids carry their
 //!   slot's generation and are never reused, so a gone record never comes back. The ledger counts
 //!   its reclaims; a batch scans the actor regions only when the count moved.

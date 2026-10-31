@@ -712,21 +712,22 @@ pub(crate) fn thaw_view(process: &mut Process, frozen: &FrozenView) {
 }
 
 impl Interpreter {
-    /// Interns the Symbols lease handles carry (`#exclusive`, `#readOnly`, `#active`), so that a
-    /// materialisation, which has two processes to keep rooted, never interns one.
+    /// Interns the Symbols lease handles carry (`#exclusive`, `#readOnly`, `#active`,
+    /// `#explicit`, `#nondelegable`), so that a materialisation, which has two processes to keep
+    /// rooted, never interns one. They are kept in the interpreter's `KnownSelectors`, a traced
+    /// root: the symbol table is weak on allocations (ADR-023 D.3; slice WS-W2.3), and a Symbol
+    /// only the table held — `#explicit` is no literal of the corpus — would be dropped by a
+    /// collection between this admission and a materialisation's lookup.
     pub(crate) fn intern_handle_symbols(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
     ) -> Result<(), VmError> {
-        for name in [
-            &b"exclusive"[..],
-            b"readOnly",
-            b"active",
-            b"explicit",
-            b"nondelegable",
-        ] {
-            self.intern(heap, process, name)?;
+        for (i, name) in crate::runtime::HANDLE_SYMBOLS.iter().enumerate() {
+            if self.selectors.handle_symbols[i].is_null() {
+                let symbol = self.intern(heap, process, name.as_bytes())?;
+                self.selectors.handle_symbols[i] = symbol;
+            }
         }
         Ok(())
     }
@@ -801,15 +802,17 @@ impl Interpreter {
         mark: usize,
     ) -> Result<(), VmError> {
         let nil = self.nil;
-        let symbol =
-            |interp: &Interpreter, name: &str| interp.symbol_named(heap, name).unwrap_or(nil);
-        let (exclusive, read_only, active, explicit, nondelegable) = (
-            symbol(self, "exclusive"),
-            symbol(self, "readOnly"),
-            symbol(self, "active"),
-            symbol(self, "explicit"),
-            symbol(self, "nondelegable"),
-        );
+        // ADR-023 D.3: this interpreter's traced copy when it interned or resolved the Symbol,
+        // else the table's, which the admitting worker's `KnownSelectors` keeps interned (a
+        // materialisation may run on another worker than the admission).
+        let held = self.selectors.handle_symbols;
+        let [exclusive, read_only, active, explicit, nondelegable] =
+            std::array::from_fn(|i| match held[i] {
+                symbol if !symbol.is_null() => symbol,
+                _ => self
+                    .symbol_named(heap, crate::runtime::HANDLE_SYMBOLS[i])
+                    .unwrap_or(nil),
+            });
         let plan = self.scratch[plan_slot];
         let (borrowing, allocating) = request_facets(self, heap, plan);
         let borrow_requests = elements(self, heap, borrowing);

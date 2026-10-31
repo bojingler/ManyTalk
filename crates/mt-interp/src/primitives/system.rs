@@ -2838,11 +2838,14 @@ pub fn tag_budget(
 /// actorsCollected }` — the weak slots the collections cleared because nothing else reached their
 /// referent (`mt_heap::GcStats::weak_refs_cleared`, the runtime's own tables included); since
 /// slice WS-W2.2 the ephemerons cleared, key and value part together, because nothing but
-/// ephemerons' value parts reached their key (`mt_heap::GcStats::ephemerons_cleared`, D.1); the
-/// Symbols dropped from the symbol table and the idle actors a collection reclaimed, 0 until slice
-/// WS-W2.3 counts them. Counts only, never a referent:
-/// diagnostics (§21.6), outside the refinement guarantee and outside replay (§32.6); runs inside
-/// a transaction unrolled back, and is a guard under restricted Level 0.
+/// ephemerons' value parts reached their key (`mt_heap::GcStats::ephemerons_cleared`, D.1); since
+/// slice WS-W2.3 the Symbols the collections dropped from the symbol table because nothing else
+/// reached them (`GcStats::symbols_dropped`, D.3) and the idle actors a collection reclaimed
+/// because nothing reached their reference (`Ledger::collected_actors`, D.4), which
+/// `actorCounts`' reclaimed counts too — the actors' ephemeron roots are the ledger's, which
+/// `ephemerons_cleared` does not count. Counts only, never a referent: diagnostics (§21.6),
+/// outside the refinement guarantee and outside replay (§32.6); runs inside a transaction unrolled
+/// back, and is a guard under restricted Level 0.
 pub fn weak_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2850,11 +2853,12 @@ pub fn weak_stats(
     _: &PrimCall,
 ) -> Out {
     let stats = heap.stats();
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
     let values = [
-        small(i64::try_from(stats.weak_refs_cleared).unwrap_or(i64::MAX)),
-        small(i64::try_from(stats.ephemerons_cleared).unwrap_or(i64::MAX)),
-        small(0),
-        small(0),
+        count(stats.weak_refs_cleared),
+        count(stats.ephemerons_cleared),
+        count(stats.symbols_dropped),
+        count(interp.ledger.collected_actors()),
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

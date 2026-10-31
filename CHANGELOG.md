@@ -337,6 +337,32 @@ from 0.1.0 on.
   over 10⁴ to 10⁵ ephemerons — in a chain, each value part the next key, or in a fan — pauses at
   most 1.53 times as long as over the same pairs held strongly, linear in the pairs; a heap without
   ephemerons collects no slower, and the dispatch-bound loop is unchanged.
+- The runtime's own structures are weak (ADR-023's W2, its last part; slice WS-W2.3). **The symbol
+  table** keeps a Symbol only while something else uses it — a method, a class, a binding, any
+  object, the runtime's own known selectors —: a collection drops the others and closes the table
+  up in its order, so a long session that interns names without end no longer keeps them all, and
+  an image carries only the Symbols its objects use. Interning stays unobservable: a name interned
+  again answers a Symbol `==` to every Symbol of that name, with the same hash. A full table now
+  grows by a copy made and installed under the symbol lock at once, so that no collection between
+  the two can lose an insertion. **Idle actors nothing reaches are reclaimed**: an actor past its
+  init turn, with no turn running, nothing in its mailbox and no message still being done with,
+  whose reference only its own state reaches — no other object, process, message, root or
+  `ActorControl` —, is passed to `#terminated` by the next collection and its record freed, as if
+  it had been closed; nothing is sent to it, a weak structure that held its reference is cleared,
+  and an actor something still reaches lives on however long it is idle. A busy actor stays, and
+  so do two actors deadlocked in a request cycle. A spawn that finds the actor table full collects
+  once before it signals `ResourceExhausted`. So a long `serve` no longer keeps the idle actors its
+  evaluations dropped, and **`manytalk test` no longer closes the idle actors each test leaves**
+  (the owner's decision D47): a collection reclaims those nothing reaches, as outside the runner
+  — the runner collects between two tests once sixteen have accumulated, so that no test's
+  footprint checks see an earlier test's actors go —, and what the runner keeps about a test's
+  actors it keeps by serial, pid and text.
+  `RuntimeDiagnostics weakReferences` now counts the Symbols dropped and the actors collected, the
+  latter also among `actorCounts`' reclaimed. Against the tree before the slice: the stage-3 soak
+  over 200 seeds runs 5.5 % longer — two thirds of it the slice's two new interning tests, 1.6 %
+  the runner's collections — with at most 22 actor records at once instead of 7; each collection
+  pays 0.03 to 0.3 ms for the symbol table's pass (within 0.5 % from 100 MB of live heap up); the
+  suite's time stays within 1.1 %.
 
 ### Fixed
 

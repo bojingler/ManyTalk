@@ -9,7 +9,20 @@ loses another's entry. Under the parallel executor (manytalk test --parallel, th
 docs/conformance.md) the processes run on several workers at once; under the reference executor
 they interleave by the seed. Every run uses fresh names (an identity hash in the prefix), so a
 soak inserts new entries at every seed. The patterns live on the class side so that the spawned
-blocks reach them without capturing the test case, which is process-owned."
+blocks reach them without capturing the test case, which is process-owned.
+
+Since slice WS-W2.3 the symbol table is weak on allocations (ADR-023 D.3): a collection drops a
+Symbol nothing but the table holds and compacts the table in place, in its order, so a spelling
+interned again later answers a Symbol == to every Symbol of that spelling and hashing alike
+(identityHash = hash, §1.1) — interning stays unobservable but for RuntimeDiagnostics
+weakReferences' symbolsDropped. A full table grows by a copy made and installed under the
+symbol lock in one critical section, the larger array alone allocated outside it, so that a
+compaction can never let a stale copy replace insertions made meanwhile. Two legs check it: a
+Symbol only the table held dropped by a forced collection and interned again, and several
+processes interning at once — held names and transient ones — while collections compact the
+table between their insertions (run under MANYTALK_GC_STRESS=1 a collection falls at every
+allocation; the Rust test the_symbol_table_grows_under_concurrent_interning_and_collector_stress
+of mt-interp fills the table first, so that its workers grow it)."
 Class {
 	#name : #RuntimeTablesTest,
 	#superclass : #TestCase,
@@ -25,6 +38,84 @@ RuntimeTablesTest class >> intern: count namesAfter: prefix into: cells from: fi
 		cells at: first + (2 * i) - 2 put: name asSymbol.
 		cells at: first + (2 * i) - 1 put: (Compiler evaluate: '#' , name) ].
 	^ count
+]
+
+{ #category : #patterns }
+RuntimeTablesTest class >> hashesOfSymbolsAfter: prefix count: count [
+	"Interns prefix , i printString for i from 1 to count and answers their hashes, holding none
+	of the Symbols: once this method has returned only the symbol table holds them (ADR-023 D.3).
+	With restricted Level 0's candidacy off (RuntimeDiagnostics withoutLevelZeroDo:), so that no
+	speculative attempt keeps a snapshot of the frame that made them past it (ADR-022 D.5)."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		(1 to: count) collect: [ :i | (prefix , i printString) asSymbol hash ] ]
+]
+
+{ #category : #patterns }
+RuntimeTablesTest class >> intern: n namesAfter: prefix into: cells from: first dropping: gone [
+	"As intern:namesAfter:into:from:, and beside each name interns gone , i printString, which
+	nothing holds, so that a collection drops it from the symbol table and compacts the array
+	while the other processes intern (ADR-023 D.3); halfway through it forces one."
+	1 to: n do: [ :i | | name |
+		name := prefix , i printString.
+		cells at: first + (2 * i) - 2 put: name asSymbol.
+		(gone , i printString) asSymbol.
+		i = (n // 2) ifTrue: [ RuntimeDiagnostics collectGarbage ].
+		cells at: first + (2 * i) - 1 put: (Compiler evaluate: '#' , name) ].
+	^ n
+]
+
+{ #category : #tests }
+RuntimeTablesTest >> testASymbolOnlyTheTableHeldIsDroppedAndInternedAgain [
+	"ADR-023 D.3 (slice WS-W2.3): a Symbol nothing but the symbol table holds is dropped by the
+	next collection — RuntimeDiagnostics weakReferences counts it among symbolsDropped — and
+	interning stays unobservable: each spelling interned again answers a Symbol == to every
+	Symbol of its spelling, through asSymbol and through the compiler, with the hash its dropped
+	predecessor had (identityHash = hash, §1.1)."
+	| prefix before hashes |
+	prefix := 'tablesDropped' , (Array new: 1) identityHash printString , 'x'.
+	before := RuntimeDiagnostics weakReferences at: 3.
+	hashes := RuntimeTablesTest hashesOfSymbolsAfter: prefix count: 20.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (RuntimeDiagnostics weakReferences at: 3) - before >= 20.
+	1 to: 20 do: [ :i | | spelling symbol |
+		spelling := prefix , i printString.
+		symbol := spelling asSymbol.
+		self assert: symbol == (Compiler evaluate: '#' , spelling).
+		self assert: symbol == spelling asSymbol.
+		self assert: (hashes at: i) equals: symbol hash.
+		self assert: symbol hash equals: symbol identityHash.
+		self assert: spelling equals: symbol asString ]
+]
+
+{ #category : #tests }
+RuntimeTablesTest >> testInterningAcrossCompactionsKeepsOneSymbolPerName [
+	"ADR-023 D.3 (slice WS-W2.3): four processes intern names they hold and names nobody holds
+	at once, and each forces a collection halfway, which drops the unheld Symbols and compacts
+	the table under the others' insertions: every held name still has exactly one Symbol,
+	whichever path and process interned it, and every unheld one is interned again as one."
+	| processes names prefix transient cells futures |
+	processes := 4.
+	names := 8.
+	prefix := ('tablesCompact' , (Array new: 1) identityHash printString , 'x') asSymbol.
+	transient := 'tablesTransient' , (Array new: 1) identityHash printString , 'x'.
+	cells := SharedStorage size: processes * names * 2 initial: nil.
+	futures := (1 to: processes) collect: [ :k |
+		[ RuntimeTablesTest
+			intern: names
+			namesAfter: prefix
+			into: cells
+			from: (k - 1) * names * 2 + 1
+			dropping: transient , k printString , 'y' ] future ].
+	futures do: [ :f | self assert: names equals: f value ].
+	1 to: names do: [ :i | | expected |
+		expected := (prefix , i printString) asSymbol.
+		1 to: processes do: [ :k | | base |
+			base := (k - 1) * names * 2.
+			self assert: expected == (cells at: base + (2 * i) - 1).
+			self assert: expected == (cells at: base + (2 * i)) ].
+		1 to: processes do: [ :k | | again |
+			again := (transient , k printString , 'y' , i printString) asSymbol.
+			self assert: again == (Compiler evaluate: '#' , again asString) ] ]
 ]
 
 { #category : #tests }
