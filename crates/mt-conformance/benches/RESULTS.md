@@ -5135,7 +5135,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | 1 | 2026-10-30 19:03:38–19:43:50 (40.2 min) | 19:04:29, 2.6 % | `kernels --bodies 100` 19:04:32–19:23:50: 300 runs (35, 31), 1.1–21.3 %; `idle --idle-runs 7 --idle-rows plain,rejected,pure` 19:23:52–19:37:51: 126 runs (13, 9), 1.3–13.3 %; `thrash` 19:37:53–19:42:09: 60 runs (9, 8), 1.1–18.5 %; `attempt,handoff` 19:42:11–19:43:50: 30 runs (1, 1), 1.1–14.6 % | 5194744 |
 | 2 | 20:49:18–21:36:13 (46.9 min) | 20:49:20, 2.9 % | `kernels --bodies 100 --ways 8` 20:49:23–20:55:33: 100 runs (6, 5), 1.1–18.2 %; `attempt,handoff` on this tree, `nosupzo` and `fullfst` 20:55:38–21:00:11: 90 runs (7, 7), 1.1–15.3 %; `idle` on this tree and `fullfst`, all five rows 21:00:14–21:34:38: 300 runs (28, 24), 1.3–17.8 %; `collect` 21:34:47–21:36:13: 20 runs (1, 1), 1.9–6.6 % | b36407f |
 | 3 | 22:17:03–23:02:50 (45.8 min) | 22:33:56, 3.3 %, after 17 minutes of another slice's workspace test run, begun at 22:17:00 while the lock was free | `corpus` 22:33:58–23:02:50: the commands 40 runs (4, 4), 2.0–15.1 %; the workloads 20 runs (1, 1), 2.1–8.0 % | b36407f |
-| 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % | 435385f |
+| 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % — from about 00:15 WS-W2.2's debug builds and test runs inside the lock, beside `mediaanalysisd` | 435385f |
 | 5 | 01:06:02–01:45:06 (39.1 min) | 01:06:04, 4.2 % — macOS's `mediaanalysisd` at about 60 % of a core throughout, the likely source of the marks | `family_costs --runs 3 --only scaling --warm` 01:06:06–01:11:07 (no section marked); the checks with the release tree 01:11:09–01:16:23; `tx_costs --only plain` at 0, 1 280 and 2 560 bytes 01:16:26–01:20:49; the 10 µs kernels on `nosupzo` 01:21:39–01:27:24; the suite's and the soak's per-test durations 01:27:26–01:40:30; `family_costs --only members` on three trees, twice, 01:40:32–01:45:06 — every run's readings in the commands' outputs, 1.1–24.8 % | 435385f |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
@@ -5326,10 +5326,14 @@ being no zero overlap under the reference rule (ADR-022's notes of slice P2.2, W
 **1 000 µs bodies come near the ideal**: the 2-way kernel 1.86–1.96×, the 4-way 3.42–3.66× and the
 8-way 6.40–6.56× on 8 and 15 workers (3.32× on 4 workers, which run four at a time); one worker
 and the reference executor 0.95–1.00×, but for one 1.08× of the flag-off loop's slower group. 226 of
-the section's 600 runs were kept marked, most just over the line (5.2–6.7 %, the desktop's own
-level); the 1 000 µs 4-way ordinary-receiver rows and the 8-way rows ran during readings of up to
-66 % (about 00:30–00:44, another process's load inside the lock), their speed-ups agreeing with
-their quiet neighbours' (the 8-way 6.40–6.56×).
+the section's 600 runs were kept marked, most just over the line (5.2–6.7 %); from about 00:15 to
+00:44 another slice (WS-W2.2) ran debug builds and filtered test runs inside this hold's lock, beside
+macOS's `mediaanalysisd` (system photo analysis, about one core), so the rows of that time — the
+10 µs 8-way rows' last executors and every 1 000 µs row — carry that load, its readings up to 66 %
+from about 00:30. Their speed-ups agree with their quieter neighbours' (the 8-way 6.40–6.56×), and
+they are no G.5 criterion; the decisive rows above (23:46–23:55) were not touched by it. Hold 6
+measures this tree's 10 µs kernels again beside a lower floor, and the floor's discussion uses
+those.
 
 **The floor's price on 10 µs bodies** (Hold 5, the bench of f1997780: `level0_costs --runs 5
 --only kernels --bodies 10 --ways 4,8 --executors 15` with `--build` this tree and the scratch
