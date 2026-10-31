@@ -177,12 +177,13 @@ SEEDED = [
      r"^### 28\.4 "),
 ]
 
-# The staged-conformance statement of ManyTalk 0.1 in docs/conformance.md (ADR-021 A.2): its
-# section, the three lists `--check` compares with the matrix, and the rows it carries. Since
-# slice M8.0 (ADR-022 A.3) the rows of stage 7 — restricted Level 0, behind the session flag
-# `--level0` — have a list of their own, and the statement leaves out stage 8 and higher.
+# The staged-conformance statement in docs/conformance.md (ADR-021 A.2): its section, the three
+# lists `--check` compares with the matrix, and the rows it carries. Since slice M8.0 (ADR-022
+# A.3) the rows of stage 7 — restricted Level 0, behind the session flag `--level0` — have a list
+# of their own, and the statement leaves out stage 8 and higher; since slice WS-H2.2 the section
+# is the statement of ManyTalk 0.2 (its heading, the README's and getting-started's links).
 CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
-STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.1"
+STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.2"
 FLAG_ROWS_HEADING = "### The rows of stage 7, passing behind the flag"
 LATER_ROWS_HEADING = "### The rows of stages 8 and 9"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
