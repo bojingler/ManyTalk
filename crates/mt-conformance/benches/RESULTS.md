@@ -5087,7 +5087,7 @@ defaults set by the numbers (H.2), and the go/no-go table the owner decides on i
 Its heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the
 flag-off section above; the flag-off rows G.4 needs on this tree are here, the full baseline is
 slice P2.3's on the release candidate. P2.1's section just above holds the flag's `idle` row on
-M8.0's base, where nothing speculated. *In progress: Holds 1 to 5 of seven are written up; the
+M8.0's base, where nothing speculated. *In progress: Holds 1 to 6 of seven are written up; the
 go/no-go table follows the last hold.*
 
 **Commit:** `c28a66e` — main c4cf6df merged into this slice's branch, which changes no runtime
@@ -5137,6 +5137,7 @@ timed loops (a stray attempt a row in this slice's first smoke run).
 | 3 | 22:17:03–23:02:50 (45.8 min) | 22:33:56, 3.3 %, after 17 minutes of another slice's workspace test run, begun at 22:17:00 while the lock was free | `corpus` 22:33:58–23:02:50: the commands 40 runs (4, 4), 2.0–15.1 %; the workloads 20 runs (1, 1), 2.1–8.0 % | b36407f |
 | 4 | 23:46:43–00:45:12 (58.5 min) | 23:46:45, 3.6 % | `kernels --bodies 100 --ways 4,8 --executors 15 --pads 0,1280,2560` 23:46:47–23:55:46: 120 runs (39, 37), 2.9–28.4 %; `kernels --bodies 10,1000` 23:55:49–00:45:12: 600 runs (248, 226), 3.1–66.0 % — from about 00:15 WS-W2.2's debug builds and test runs inside the lock, beside `mediaanalysisd` | 435385f |
 | 5 | 01:06:02–01:45:06 (39.1 min) | 01:06:04, 4.2 % — macOS's `mediaanalysisd` at about 60 % of a core throughout, the likely source of the marks | `family_costs --runs 3 --only scaling --warm` 01:06:06–01:11:07 (no section marked); the checks with the release tree 01:11:09–01:16:23; `tx_costs --only plain` at 0, 1 280 and 2 560 bytes 01:16:26–01:20:49; the 10 µs kernels on `nosupzo` 01:21:39–01:27:24; the suite's and the soak's per-test durations 01:27:26–01:40:30; `family_costs --only members` on three trees, twice, 01:40:32–01:45:06 — every run's readings in the commands' outputs, 1.1–24.8 % | 435385f |
+| 6 | 03:16:23–03:51:52 (35.5 min) | 03:18:00, 4.8 % | the scratch builds `floor15` and `bkoff02` beside this tree: `kernels --bodies 1,10,100 --ways 4,8 --shapes class --executors 15` 03:18:02–03:31:59: 180 runs (20, 17), 1.4–17.1 %; `thrash --executors 15` 03:32:01–03:37:56: 90 runs (7, 6), 1.8–13.4 %; `idle --idle-rows plain --pads 0` 03:37:58–03:41:16: 30 runs (1, 1), 1.3–18.0 %; the suite's per-test durations under the parallel executor 03:41:19–03:51:52: 18 runs, 2.0–8.7 % | f1997780 |
 
 The marked runs came in short bursts of 10 to 21 % — the desktop's own, one round of a row as a
 rule —, and each row's median stands on at least four unmarked pairs, but for the 8-way kernel of
@@ -5635,6 +5636,54 @@ P2.1's lead, a member inside a transaction 0.05 µs dearer on M8.0 than on the r
 on one worker, window 16, 0.86 and 0.89 µs a member on this tree, 0.86 and 0.85 on M8.0, 0.85 and
 0.82 on the release tree — 0.02 to 0.04 µs, inside the runs' own spread; not located (no profile
 taken), left to slice P2.3.
+
+### The predictor's defaults: the values tried (H.2; Hold 6)
+
+H.2's stream defaults, as slice WS-L1.2 left them, are `LEVEL0_FLOOR_NS` 30 µs (with
+`LEVEL0_CREDIT_NS` equal to it by construction), `LEVEL0_ZERO_OVERLAP` 4, `LEVEL0_BACKOFF_MAX` 10,
+`LEVEL0_ELIGIBLE_SENDS` 4, `PREDICTOR_ENTRIES` 1 024 in two ways, `LEVEL0_SLOTS` 8 and
+`LEVEL0_CHUNK_WORDS` 256. G.5's rows are met with them all, and none of them can move those rows:
+the 100 µs kernels are attempted and accepted at every send with nothing suppressed, the thrash
+workload follows H.2's pattern to the unit, and the idle rows' costs are the mechanism's. Two
+numbers suggested two values, each tried in a scratch build of its own beside this tree (one
+constant changed, sources and target at paths of the same length, never merged): **`floor15`**,
+`LEVEL0_FLOOR_NS` 15 µs, for the 10 µs kernels the floor keeps at 1.0× though they reach 1.6–2.0×
+attempted at every send (Hold 5); and **`bkoff02`**, `LEVEL0_BACKOFF_MAX` 2 — a method suppressed
+for ever after its third drop rather than its eleventh —, for the corpus's guard drops and rewinds
+(Hold 3, Hold 5). The other constants had no number pointing at them and were not tried.
+
+`level0_costs --runs 5` with `--build` this tree, `floor15` and `bkoff02`, the builds in turn, the
+flag alternating within each (Hold 6, the bench of f1997780), 15 workers, class receivers:
+
+| row | this tree | `floor15` | `bkoff02` |
+|---|---:|---:|---:|
+| the 4-way kernel of 1 µs bodies (250 000 calls): speed-up; attempts, suppressed | 1.03× (1.02–1.05); 1 836, 31 195 | 1.00× (0.98–1.04); 1 897, 42 427 | 1.04× (0.99–1.08); 460, 212 |
+| the 8-way kernel of 1 µs bodies (125 000 calls) | 1.00× (0.99–1.02); 3 766, 57 735 | 1.00× (0.98–1.02); 3 615, 52 298 | 1.00× (0.99–1.01); 954, 415 |
+| the 4-way kernel of 10 µs bodies | 1.00× (0.98–1.01); 1 947, 37 234 | 1.00× (0.94–1.01); 11 383, 15 447 | 1.00× (0.99–1.02); 425, 169 |
+| **the 8-way kernel of 10 µs bodies** | 1.01× (0.98–1.01); 4 686, 54 077 | **1.86×** (1.67–1.89); 96 744, 3 256 | 1.02× (1.01–1.03); 1 430, 523 |
+| the 4-way kernel of 100 µs bodies | 3.33× (2.85–3.43) | 2.96× (2.86–3.41) | 2.90× (2.84–3.33) |
+| the 8-way kernel of 100 µs bodies | 5.48× (5.08–5.67) | 5.49× (5.44–5.67) | 5.53× (5.49–5.79) |
+| `thrash`: `guarded:` short prefix, long prefix, `pure50:` | 1.01×, 1.01×, 1.00× | 1.01×, 1.01×, 1.01× | 1.01×, 1.02×, 1.00× |
+| … drops before the suppression lasts; zero-overlap attempts of `pure50:` | 11; 44 | 11; 44 | **3; 12** |
+| the verbatim `Plain` loop under the flag (0 bytes, the reference executor) | +0.20 % | −0.10 % | −0.62 % |
+| **the suite's tests both settings pass, the flag's cost** (parallel executor, medians of 3) | +12.0 % (10.8 to 13.1 %) | +11.0 % (10.5 to 11.2 %) | **+9.9 %** (9.3 to 11.5 %) |
+
+**`floor15` doubles the 8-way kernel of 10 µs bodies (1.86×) and leaves the 4-way at 1.0×; `bkoff02`
+takes two points off the corpus's cost under the flag (12.0 % to 9.9 %); neither moves the 1 µs
+bodies (which stay inline), the 100 µs kernels, the thrash workload or the idle loop.** The floor
+counts an attempt's duration from its issue to its completion, the wake included: an 8-way call's
+attempts queue and pass 15 µs, a 4-way call's — taken by helpers that are spinning — finish under
+it; counting the attempt's own run instead (from its start) is a change of the policy, not of a
+constant, and WS-L's. The 100 µs 4-way medians differ by the flag-on runs' two groups — about 305
+and about 350–364 ms, two, four and three of the five runs in the slower group, every attempt
+accepted on every build —, a helper placed on an efficiency core (12 performance and 4 efficiency
+cores for 15 workers; H.5's placement), not the constants.
+
+**By the keep rule — a value is kept when it moves its target without hurting the thrash workload,
+the idle loop or the 100 µs kernels — both are kept.** The integrator decided after this hold that
+they ship with slice WS-L1.4, beside WS-L1.3's try 2, once this pass is done, so that every table
+here stays on c28a66e: this hold and Hold 2 are their measurement, and Hold 7 measures the three
+changes together.
 
 ## Commands
 
