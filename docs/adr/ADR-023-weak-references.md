@@ -1625,11 +1625,23 @@ asserted kept is held from before it exists until after the assertion.
 **Counts** (`manytalk test` on a fresh image of the slice's tree, main 20314f9 as its base): 1807
 tests under each executor, 1716 passing and 91 skipped (main: 1791, 1700 and 91; the 16 new tests
 pass — `EphemeronTest`'s six, `WeakIdentityKeyDictionaryTest`'s six, `WeakReferencesTest`'s four
-—); with `--level0` 1763 passing and 44 skipped under each executor (main 1747 and 44).
+—); with `--level0` 1763 passing and 44 skipped under each executor (main 1747 and 44); the
+fault-injection build 1760 passing and 47 skipped under each executor (main 1744 and 47).
 `manytalk inspect`: runtime layout version 10, 579 classes, 6936 methods (main's 6907, less
 `ClassDefinitionReader class >> unhandledShapeMessageFor:`, and the slice's 30), `weak objects:
 2 of kind 4 (weak), 1 of kind 5 (ephemerons; ADR-023 B.2, D.1)`, `speculable methods: 5931 of
 6936`. The conformance matrix: 290 of 311 requirements passing, `R-28.4-04` among them.
+
+**Verification before the merge** (the slice's tree on main 20314f9, 2026-10-31). `scripts/check.sh`
+green (01:45 to 02:03, after WS-P2.2's Hold 5). Two builds of the image byte-identical; `manytalk
+verify` ok; `verify corpus <image> --fixpoint --parallel`: 6936 methods, 7816 blocks, 0
+differences (17.5 s on 15 workers). The suite under each executor, with and without `--level0`, and
+the fault-injection build's under each executor, as counted above — the weak suites, under
+`--level0` too (C.4), among them. `MANYTALK_GC_STRESS=1` under the reference executor and `=3`
+under the parallel one over seeds 1..3 (`--timeout 120`), over the weak suites with
+`ExampleForgettingRegistry` and `Conformance-Execution`: 131 tests each, 130 passing at first —
+W1.1's `testSimulatedClearsOnOneProbeChain` of the dictionary failing under both, departure 9 —,
+then the dictionary's 35 under both stress modes after the fix, every test passing.
 
 **Rows for WS-H2** (`docs/*`): `docs/web-tools.md`'s list of the `#type`s `definition` renders
 (`code.class`, "since slice WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it") gains
