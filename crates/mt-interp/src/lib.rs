@@ -1996,12 +1996,13 @@ impl Roots for Interpreter {
         self.outcome_symbols = symbols;
         self.actor_symbols.trace(visitor);
         // The shared state, the scheduler's processes and the ledger's records: once per
-        // collection, by the host's interpreter (see `traces_shared`).
+        // collection, by the host's interpreter (see `traces_shared`). An idle, unheld actor's
+        // record is named to the collection as an ephemeron root (ADR-023 D.4; slice WS-W2.3).
         if self.traces_shared {
             self.authority.trace_roots(visitor);
             self.world.trace(visitor);
             self.sched.trace_roots(visitor);
-            self.ledger.trace_roots(visitor);
+            actors::trace_ledger(&self.ledger, visitor);
         }
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them. The operation views and entry selectors of the
