@@ -13,6 +13,11 @@ workspace = true
 [features]
 # Development images: `faultInject` installs a `CountingGovernor` runtime-wide (ADR-011 G).
 fault-injection = ["mt-ledger/fault-injection"]
+# A measuring build, never shipped (slice WS-L1.5, for WS-C9.1; ADR-022's notes of slice L1.5):
+# restricted Level 0 counts per method its candidacies, refusals by cause, attempts, acceptances,
+# drops by cause, rewinds, back-offs and the attempts' time (`level0_stats`); `manytalk --features
+# level0-stats` reports them at exit under `MANYTALK_LEVEL0_STATS`. `scripts/check.sh` lints it.
+level0-stats = []
 
 [dependencies]
 mt-core = { path = "../mt-core" }

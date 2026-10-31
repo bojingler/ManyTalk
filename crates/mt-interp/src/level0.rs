@@ -45,7 +45,8 @@
 //!   issue order — `Done`: the code epoch validated, the chunks relabelled committed
 //!   (`Heap::commit_attempt(id, None)`), `#level0Accepted`, the result substituted in every
 //!   stack and temporary slot of the issuing frame and in the later slots' snapshots, the slot
-//!   `Resolved` until its frame has returned (D.5; freed lazily, `Interpreter::level0_sweep`);
+//!   `Resolved` until its frame has returned (D.5; freed lazily, `Interpreter::level0_sweep`) —
+//!   since slice WS-L1.5 freed at its acceptance;
 //!   `Dropped`: `#level0Dropped`, the rewind, `#level0Rewound`; `Issued`, `Preempted`, `Running`
 //!   or `Held`: the observing instruction waits (`ReExecuteWait::Level0`, `WaitReason::Level0`),
 //!   the executor helping an unclaimed attempt or parking the owner under C.5's protocol
@@ -84,7 +85,8 @@
 //!
 //! - **The predictor's policy** (`zero_overlap`, `Interpreter::level0_zero_overlap`, H.2): an
 //!   attempt's overlap is credited for what it ran while its owner was busy. Under the parallel
-//!   executor an attempt shorter from its issue to its completion than [`LEVEL0_FLOOR_NS`] is
+//!   executor an attempt shorter from its issue to its completion than [`LEVEL0_FLOOR_NS`] — since
+//!   slice WS-L1.5 an attempt whose own run is shorter than [`LEVEL0_RUN_FLOOR_NS`] — is
 //!   zero overlap whatever its owner did; one its owner neither helped nor waited for is overlap;
 //!   one it helped or waited for is overlap when that wait was shared with a later attempt — in
 //!   flight on another worker or done beside it (the n-way kernel's first observation, its other
@@ -115,6 +117,33 @@
 //!   park it under a `Level0Checkpoint` frame that arrives again; the cancellation's arrivals are
 //!   passes that never hold (`Interpreter::level0_pass`).
 //!
+//! # What slice WS-L1.5 changes here (ADR-022 C.1, D.5, H.2)
+//!
+//! - **A refusal teaches the record** (`Interpreter::level0_refused`): a candidacy refused at
+//!   C.1 item 2 — a receiver or an argument an attempt may not read — backs the method's record
+//!   off as a drop does, and the method cache's entry follows the suppression; a send whose
+//!   receiver is never admissible (`OrderedCollection >> roomFor:`) stops paying its candidacy
+//!   test at every send.
+//! - **An accepted slot is freed at its acceptance** (`Interpreter::level0_accept`; D.5 amended):
+//!   its deferred reference substituted wherever it can stand — the issuing frame's region to the
+//!   stack's top, the later live slots' snapshots (D.4) —, nothing reads the slot again, so a loop
+//!   in a long-lived frame keeps speculating instead of filling the table with resolved slots.
+//! - **One cap per kind of lesson**: a drop or a refusal backs off to
+//!   [`LEVEL0_DROP_BACKOFF_MAX`], a run of zero-overlap observations to [`LEVEL0_BACKOFF_MAX`].
+//! - **The floor on the attempt's own run** (`zero_overlap`): an attempt that ran is measured from
+//!   its first run's start to its completion against [`LEVEL0_RUN_FLOOR_NS`]; one without a
+//!   recorded start from its issue against [`LEVEL0_FLOOR_NS`].
+//!
+//! # The per-method attribution (slice WS-L1.5, for WS-C9.1)
+//!
+//! The measuring build `level0-stats` (never shipped) counts the session's events per candidate
+//! method — candidacies, suppressions, refusals by C.1's cause, attempts, acceptances, drops by
+//! cause, rewinds, the lessons that lengthen a suppression, the accepted attempts' own runs —
+//! into the worker's table of `crate::level0_stats`, which `manytalk` reports at exit. Its
+//! statements stand beside the session's counters under `#[cfg(feature = "level0-stats")]`, a
+//! refusal the default build answers with `?` counted by a look of its own before it, so that the
+//! default build compiles none of it.
+//!
 //! Every one of the diagnostics is an implementation observation outside the whole-execution
 //! refinement guarantee (§21.6, §31): it changes no reference semantics.
 
@@ -134,6 +163,8 @@ use mt_process::{
 };
 use mt_sched::{Level0Reach, Reach};
 
+#[cfg(feature = "level0-stats")]
+use crate::level0_stats::Refusal;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_bytes, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
@@ -179,8 +210,9 @@ pub const CHECKPOINTS: [&str; 7] = [
 /// an equal-length path; its Hold 7 measured it beside the full table's fail-fast): the eight-way
 /// kernel of 10 µs bodies goes from 1.01× to 1.86× on 15 workers, its attempts no longer found
 /// under the floor, while the four-way one stays at 1.00× (its attempts still finish under 15 µs)
-/// and `thrash`, idle and the 1 µs and 100 µs kernels do not move. The duration still mixes the
-/// body's time with the wake's (round 3's question: the floor measured on the attempt's own run).
+/// and `thrash`, idle and the 1 µs and 100 µs kernels do not move. Since slice WS-L1.5 it measures
+/// only an attempt without a recorded start; an attempt that ran is measured on its own run, the
+/// wake left out, against [`LEVEL0_RUN_FLOOR_NS`].
 pub const LEVEL0_FLOOR_NS: u64 = 15_000;
 
 /// The run that credits an attempt its owner waited for or helped (ADR-022 H.2 as slice WS-L1.2
@@ -190,6 +222,18 @@ pub const LEVEL0_FLOOR_NS: u64 = 15_000;
 /// waited for the rest. Set to [`LEVEL0_FLOOR_NS`] by definition, and so 15 µs since slice
 /// WS-L1.4: an attempt that ran as long as the floor beside its owner has repaid its hand-off.
 pub const LEVEL0_CREDIT_NS: u64 = LEVEL0_FLOOR_NS;
+
+/// The floor on an attempt's own run (ADR-022 H.2; slice WS-L1.5, a stream default the slice sets
+/// by its numbers): under the parallel executor an attempt whose own run —
+/// its first run's start to its completion, `note_started` to `note_done` — is shorter than 5 µs
+/// counts as a zero-overlap observation, whatever its owner did; an attempt without a recorded
+/// start is measured from its issue against [`LEVEL0_FLOOR_NS`]. The run leaves the wake out, so
+/// its floor is the attempt's fixed cost — the issue, the hand-off and the acceptance, about
+/// 2.4 µs a round trip on 15 workers (WS-P2.2's `handoff` row with the zero-overlap lesson off) —
+/// twice over, not the wake's: against 15 µs every 10 µs body would be zero overlap, the run being
+/// never longer than the issue-to-completion time the issue's floor measures (the slice measured
+/// the run against 15 µs as well: ADR-022's notes of slice L1.5).
+pub const LEVEL0_RUN_FLOOR_NS: u64 = 5_000;
 
 /// Consecutive zero-overlap observations after which the predictor suppresses a method (H.2; a
 /// stream default).
@@ -202,9 +246,19 @@ pub const LEVEL0_ZERO_OVERLAP: u8 = 4;
 /// 7, beside the 15 µs floor and the full table's fail-fast, did not confirm it (10.9 % against
 /// 10.0 %, the base ranging 10.0–12.1 % across holds) and cut the eight-way 10 µs kernel's gain to
 /// 1.67× from the floor's 1.86×: a third back-off lasting until the epoch moves took 7 876 of
-/// 100 000 sends out of candidacy. One cap serves both guard drops and zero-overlap lessons (round
-/// 3's question).
+/// 100 000 sends out of candidacy. Since slice WS-L1.5 it serves the zero-overlap lessons alone:
+/// a drop or a refusal backs off to [`LEVEL0_DROP_BACKOFF_MAX`].
 pub const LEVEL0_BACKOFF_MAX: u8 = 10;
+
+/// The largest back-off exponent after a lesson of the drop kind — a drop of any cause, or a
+/// refusal of the send's operands — (H.2; slice WS-L1.5, a stream default): a method dropped or
+/// refused is suppressed for 2 and then 4 candidacies, and after its third such lesson until the
+/// code epoch moves, while a zero-overlap lesson keeps
+/// [`LEVEL0_BACKOFF_MAX`] (one exponent counts both kinds; each kind's lesson checks its own
+/// cap). WS-P2.2's Hold 6 measured a cap of 2 shortening the corpus's drops (3 before a lasting
+/// suppression instead of 11), and its Hold 7 found one cap of 2 for both kinds cutting the
+/// floor's gain on the 10 µs kernels: zero-overlap lessons need the longer back-off.
+pub const LEVEL0_DROP_BACKOFF_MAX: u8 = 2;
 
 /// The cost hint's send count (H.2; a stream default): a method without a backward jump is
 /// eligible when its code makes at least this many sends — a short straight-line method cannot
@@ -502,10 +556,11 @@ impl PredictorRecord {
         }
     }
 
-    /// The record's next suppression (H.2): 2^k candidacies, k one more, and once k has passed
-    /// [`LEVEL0_BACKOFF_MAX`] until the epoch moves.
-    fn back_off(&mut self) {
-        if self.k >= LEVEL0_BACKOFF_MAX {
+    /// The record's next suppression (H.2): 2^k candidacies, k one more, and once k has reached
+    /// `cap` — the lesson's kind's cap, [`LEVEL0_BACKOFF_MAX`] for a zero-overlap lesson and
+    /// [`LEVEL0_DROP_BACKOFF_MAX`] for a drop or a refusal (slice WS-L1.5) — until the epoch moves.
+    fn back_off(&mut self, cap: u8) {
+        if self.k >= cap {
             self.forever = true;
         } else {
             self.k += 1;
@@ -789,6 +844,13 @@ impl Interpreter {
                 heap, process, site, method, selector, class, index, arity, byte,
             );
         }
+        #[cfg(feature = "level0-stats")]
+        if process.level0_off == 0 {
+            self.level0_stat(heap, method, |s| {
+                s.candidates += 1;
+                s.suppressed += 1;
+            });
+        }
         self.level0_countdown(process, index);
         None
     }
@@ -824,9 +886,10 @@ impl Interpreter {
     /// run inline, exactly as without the flag. Inside `RuntimeDiagnostics withoutLevelZeroDo:`
     /// (N.1, F.2; slice WS-L1.2: the process's `level0_off`) candidacy is off before anything is
     /// counted. Since slice WS-L1.4 the table's free slot (C.1 item 5) is looked for right after
-    /// the process's checks, its sweep first: a send that finds the table full — eight slots
-    /// resolved in a loop's own frame, D.5 — runs inline before the operands' checks, the
-    /// authority's verdict and the scheduler's slot.
+    /// the process's checks, its sweep first: a send that finds the table full — eight live
+    /// slots; before slice WS-L1.5 freed an accepted slot at its acceptance, eight slots resolved
+    /// in a loop's own frame (D.5) — runs inline before the operands' checks, the authority's
+    /// verdict and the scheduler's slot.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn level0_consider(
         &mut self,
@@ -846,19 +909,23 @@ impl Interpreter {
         let worker = self.worker;
         let counters = self.world.level0_counters().worker(worker);
         bump(&counters.candidates);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.candidates += 1);
         // H.2: the predictor's say, from this worker's record of the method — none left (its
         // way given to another method since the entry was classified) is a no. The byte follows
         // the record's suppression since slice WS-L1.2; a record found suppressed here (it never
         // is but through a lesson that found the entry another method's) sets the byte.
         let epoch = self.code_epoch();
         let selector_hash = heap.ident_hash(selector);
-        {
+        let at = {
             let method_hash = heap.ident_hash(method);
             let predictor = self
                 .level0
                 .get_or_insert_with(|| Box::new(Predictor::new()));
             let Some(at) = predictor.find(class, selector_hash, method_hash, epoch) else {
                 bump(&counters.suppressed);
+                #[cfg(feature = "level0-stats")]
+                self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             };
             let record = &mut predictor.records[at];
@@ -868,9 +935,12 @@ impl Interpreter {
                 bump(&counters.suppressed);
                 self.cache
                     .level0_follow(index, method, epoch, at, Some(forever));
+                #[cfg(feature = "level0-stats")]
+                self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             }
-        }
+            at
+        };
         let summary = if byte & SUMMARY_NO_RECEIVER_READ != 0 {
             Candidacy::from_bits(Candidacy::NO_RECEIVER_READ)
         } else {
@@ -891,18 +961,24 @@ impl Interpreter {
             || process.authority.default.is_some()
             || !matches!(frame.kind, FrameKind::Method | FrameKind::Block)
         {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Process));
             return None;
         }
         // C.1 item 5 first (slice WS-L1.4, WS-L1.3's second try on WS-P2.2's finding): a table
-        // without a free slot even after the sweep — its slots live, or resolved in frames still
-        // running (D.5: an accepted slot is freed when its issuing frame returns, so a loop
-        // sending from its own frame keeps its eight) — runs the send inline at once (C.2),
+        // without a free slot even after the sweep — its slots live; until slice WS-L1.5 freed an
+        // accepted slot at its acceptance, also resolved in frames still running (D.5), so that a
+        // loop sending from its own frame kept its eight — runs the send inline at once (C.2),
         // before the operands' checks, the authority's verdict and the scheduler's slot, which
         // the full table makes moot. The sweep comes first: it frees what a returned frame or a
         // returned shell let go. The predictor's say and the process's checks come before it, so
         // their side effects are as they were.
         if let Some(table) = process.level0.as_deref() {
             self.level0_sweep(heap, process, table);
+            #[cfg(feature = "level0-stats")]
+            if table.free_slot().is_none() {
+                self.level0_stat(heap, method, |s| s.refuse(Refusal::Full));
+            }
             table.free_slot()?;
         }
         // C.1 item 2: the operands, resolved already (D.3), admissible.
@@ -912,6 +988,25 @@ impl Interpreter {
             || !(0..arity)
                 .all(|i| self.level0_admissible_argument(heap, process, process.stack[base + i]))
         {
+            // Slice WS-L1.5: the refusal teaches the method's record, as a drop does — a send whose
+            // receiver is never admissible (`OrderedCollection >> roomFor:` reads its ordinary
+            // receiver's slots) stops paying its candidacy on every send.
+            #[cfg(feature = "level0-stats")]
+            let lesson = self.level0_lesson(at);
+            self.level0_refused(at, index, method, epoch);
+            #[cfg(feature = "level0-stats")]
+            {
+                let cause = if self.level0_admissible_receiver(heap, process, receiver, summary) {
+                    Refusal::Argument
+                } else {
+                    Refusal::Receiver
+                };
+                let lengthened = lesson != self.level0_lesson(at);
+                self.level0_stat(heap, method, |s| {
+                    s.refuse(cause);
+                    s.backoffs += u64::from(lengthened);
+                });
+            }
             return None;
         }
         // B.2, C.1 (slice WS-L1.1): the owner's authority over its own home subdivision is whole
@@ -931,7 +1026,13 @@ impl Interpreter {
                 .verdict,
             Ok(mt_authority::Verdict::Owner)
         ) {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Authority));
             return None;
+        }
+        #[cfg(feature = "level0-stats")]
+        if self.sched.slot(Pid(process.pid)).is_none() {
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Unscheduled));
         }
         let pool = self.sched.slot(Pid(process.pid))?.pool();
         let table = Arc::clone(
@@ -941,10 +1042,16 @@ impl Interpreter {
         );
         // H.3: a send a rewind left its frame at executes inline, once.
         if table.take_inline(process.frame_ref(site.frame), site.pc) {
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Inline));
             return None;
         }
         // C.1 item 5: a free slot (C.2: a full table makes the send inline, never a wait) — an
         // existing table swept above, a new one all free.
+        #[cfg(feature = "level0-stats")]
+        if table.free_slot().is_none() {
+            self.level0_stat(heap, method, |s| s.refuse(Refusal::Full));
+        }
         let slot = table.free_slot()?;
         let key = SendKey {
             class,
@@ -1030,6 +1137,8 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         bump(&counters.attempts);
         bump(&counters.live_attempts);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.attempts += 1);
         // H10 step 1: the token to the issuing worker's own deque (the reference executor's one
         // queue), one idle worker woken; a refusal leaves the attempt to the continuation's help.
         let _ = self
@@ -1287,9 +1396,10 @@ impl Interpreter {
 
     /// C.5's acceptance of the `Done` `slot`, its code epoch validated by the caller: the chunks
     /// relabelled into committed state, the result substituted (D.4) in every stack and temporary
-    /// slot of the issuing frame and in the snapshots of the later live slots, the slot
-    /// `Resolved` until its frame has returned (D.5), the predictor told. `#level0Accepted` is the
-    /// caller's, before (slice WS-L1.2: so that a hold there leaves the slot untouched).
+    /// slot of the issuing frame and in the snapshots of the later live slots, the predictor told,
+    /// the slot freed (D.5 as slice WS-L1.5 amends it; it stayed `Resolved` until its frame
+    /// returned before). `#level0Accepted` is the caller's, before (slice WS-L1.2: so that a hold
+    /// there leaves the slot untouched).
     fn level0_accept(
         &mut self,
         heap: &mut Heap,
@@ -1326,6 +1436,29 @@ impl Interpreter {
         bump(&counters.accepted);
         unbump(&counters.live_attempts);
         self.level0_learn(heap, table, slot, Some(zero));
+        #[cfg(feature = "level0-stats")]
+        {
+            let (started, done) = table.timing(slot);
+            let run = if started != 0 {
+                done.saturating_sub(started)
+            } else {
+                0
+            };
+            let method = table.with_issue(slot, |issue| issue.method);
+            self.level0_stat(heap, method, |s| {
+                s.accepted += 1;
+                s.zero_overlap += u64::from(zero);
+                s.attempt_ns += run;
+            });
+        }
+        // Slice WS-L1.5 (D.5 amended): the slot is freed at its acceptance. Its deferred
+        // reference is substituted everywhere it can stand — the issuing frame's region, later
+        // slots' snapshots (D.4); an operand of a send, a return, a store into the heap, a block's
+        // creation resolve it first (D.3, E.1) —, so nothing reads the slot again: a loop in a
+        // long-lived frame (a doit, a server's loop, an actor's turn method) no longer fills the
+        // table with resolved slots, and the result and the snapshot stop being roots at once
+        // (ADR-023's notes of slice W2.1, departure 7).
+        table.free(slot);
     }
 
     /// Whether the acceptance of `slot` is a **zero-overlap observation** (ADR-022 H.2; the policy
@@ -1334,7 +1467,9 @@ impl Interpreter {
     ///
     /// - under the reference executor, which reads no clock (F.4) and whose one worker overlaps
     ///   nothing, an attempt the owner helped or waited for — L1.1's rule, unchanged;
-    /// - under the parallel executor, an attempt whose duration from its issue to its completion
+    /// - under the parallel executor, an attempt whose own run — its first run's start to its
+    ///   completion — is under [`LEVEL0_RUN_FLOOR_NS`] (slice WS-L1.5: it cannot repay its own
+    ///   fixed cost), or, without a recorded start, whose duration from its issue to its completion
     ///   is under [`LEVEL0_FLOOR_NS`] (H.2's floor: it cannot repay a wake), whatever its owner
     ///   did;
     /// - otherwise an attempt the owner neither helped nor waited for is overlap;
@@ -1370,6 +1505,8 @@ impl Interpreter {
         table: &Arc<Level0Table>,
         slot: u8,
     ) {
+        #[cfg(feature = "level0-stats")]
+        let method = table.with_issue(slot, |issue| issue.method);
         let order = table.order(slot);
         let mut live = [0u8; LEVEL0_SLOTS];
         let n = table.live_slots_in_order(&mut live);
@@ -1383,6 +1520,8 @@ impl Interpreter {
             table.free(slot);
         }
         bump(&self.world.level0_counters().worker(self.worker).rewinds);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, method, |s| s.rewinds += 1);
     }
 
     /// Restores the issuing frame of `slot` to its send (C.7): the frames above it dropped without
@@ -1439,6 +1578,10 @@ impl Interpreter {
             let counters = self.world.level0_counters().worker(self.worker);
             counters.count_drop(cause);
             unbump(&counters.live_attempts);
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(heap, table.with_issue(slot, |issue| issue.method), |s| {
+                s.drop_of(cause);
+            });
         }
         table.request_drop(slot, cause);
         if table.abandon(slot, cause) {
@@ -1473,7 +1616,9 @@ impl Interpreter {
     }
 
     /// Frees what the table may let go (D.5, C.8): a `Resolved` slot whose issuing frame has
-    /// returned, an abandoned slot whose shell is back. The owner's, at a candidacy.
+    /// returned — none since slice WS-L1.5 frees an accepted slot at its acceptance; the arm stays
+    /// with the table's states —, an abandoned slot whose shell is back. The owner's, at a
+    /// candidacy.
     pub(crate) fn level0_sweep(&mut self, heap: &mut Heap, process: &Process, table: &Level0Table) {
         for slot in 0..LEVEL0_SLOTS as u8 {
             match table.state(slot) {
@@ -1498,7 +1643,40 @@ impl Interpreter {
         let counters = self.world.level0_counters().worker(self.worker);
         counters.count_drop(cause);
         unbump(&counters.live_attempts);
+        #[cfg(feature = "level0-stats")]
+        self.level0_stat(heap, table.with_issue(slot, |issue| issue.method), |s| {
+            s.drop_of(cause);
+        });
         self.level0_learn(heap, table, slot, None);
+    }
+
+    /// The back-off state of the predictor's record `at` (its exponent, whether it lasts until the
+    /// epoch moves), for the measuring build's count of the lessons that lengthen a suppression
+    /// (slice WS-L1.5's attribution, [`crate::level0_stats`]).
+    #[cfg(feature = "level0-stats")]
+    fn level0_lesson(&self, at: usize) -> Option<(u8, bool)> {
+        let record = &self.level0.as_ref()?.records[at];
+        Some((record.k, record.forever))
+    }
+
+    /// The predictor's lesson of a refusal of the candidate send's receiver or arguments (C.1 item
+    /// 2; slice WS-L1.5): the method's record `at` — the one the predictor's say
+    /// found for the send — backs off as after a drop, and the method cache entry `cache_index`
+    /// follows its suppression. A receiver of the same class refused once is refused again but
+    /// for the arguments' kinds, so the back-off's countdown, and a renewed refusal at its end, is
+    /// what the send pays instead of the whole candidacy test each time.
+    fn level0_refused(&mut self, at: usize, cache_index: usize, method: Oop, epoch: u64) {
+        let Some(predictor) = self.level0.as_mut() else {
+            return;
+        };
+        let record = &mut predictor.records[at];
+        let before = record.suppression();
+        record.back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let after = record.suppression();
+        if after != before {
+            self.cache
+                .level0_follow(cache_index, method, epoch, at, after);
+        }
     }
 
     /// The predictor's lesson of `slot`'s outcome (H.2): `None` — a drop, which suppresses the
@@ -1543,20 +1721,28 @@ impl Interpreter {
         let predictor = self.level0.as_mut().expect("found or placed above");
         let record = &mut predictor.records[at];
         let before = record.suppression();
+        #[cfg(feature = "level0-stats")]
+        let lesson = (record.k, record.forever);
         match zero {
-            None => record.back_off(),
+            None => record.back_off(LEVEL0_DROP_BACKOFF_MAX),
             Some(true) => {
                 record.zero += 1;
                 if record.zero >= LEVEL0_ZERO_OVERLAP {
-                    record.back_off();
+                    record.back_off(LEVEL0_BACKOFF_MAX);
                 }
             }
             Some(false) => record.zero = 0,
         }
         let after = record.suppression();
+        #[cfg(feature = "level0-stats")]
+        let lengthened = lesson != (record.k, record.forever);
         if after != before {
             self.cache
                 .level0_follow(cache_index, method, epoch, at, after);
+        }
+        #[cfg(feature = "level0-stats")]
+        if lengthened {
+            self.level0_stat(heap, method, |s| s.backoffs += 1);
         }
     }
 
@@ -1587,6 +1773,14 @@ impl Interpreter {
         if let Some(&earliest) = wanted.first() {
             self.level0_restore(process, &table, earliest);
             bump(&self.world.level0_counters().worker(self.worker).rewinds);
+            #[cfg(feature = "level0-stats")]
+            self.level0_stat(
+                heap,
+                table.with_issue(earliest, |issue| issue.method),
+                |s| {
+                    s.rewinds += 1;
+                },
+            );
             self.level0_pass(heap, process, REWOUND);
         }
         for &slot in &wanted {
@@ -2022,7 +2216,8 @@ pub fn prim_level0_without_do(
 /// WS-L1.2, `Interpreter::level0_zero_overlap`'s table): `reference` for the reference executor
 /// (no clock: helped or waited), else from the owner's facts in `issue` and the attempt's first
 /// run and completion, `started` and `done` (nanoseconds of the scheduler's clock, 0 unknown) —
-/// zero overlap when the attempt's duration from its issue to its completion is under
+/// zero overlap when the attempt's own run is under [`LEVEL0_RUN_FLOOR_NS`] (slice WS-L1.5), or,
+/// without a recorded start, its duration from its issue to its completion is under
 /// [`LEVEL0_FLOOR_NS`], or when the owner helped or waited for it alone — no later attempt in
 /// flight or done beside it (`issue.shared` false) — before it had run [`LEVEL0_CREDIT_NS`] on a
 /// helper.
@@ -2035,7 +2230,14 @@ pub(crate) fn zero_overlap(
     if reference {
         return issue.helped || issue.waited;
     }
-    if issue.issued_ns != 0 && done.saturating_sub(issue.issued_ns) < LEVEL0_FLOOR_NS {
+    // Slice WS-L1.5: the floor measures the attempt's own run, from its first run's start, against
+    // a floor of its own, so that a wake's latency does not count against a short body.
+    let (from, floor) = if started != 0 {
+        (started, LEVEL0_RUN_FLOOR_NS)
+    } else {
+        (issue.issued_ns, LEVEL0_FLOOR_NS)
+    };
+    if from != 0 && done.saturating_sub(from) < floor {
         return true;
     }
     if !(issue.helped || issue.waited) || issue.shared {
@@ -2214,14 +2416,25 @@ mod tests {
 
     #[test]
     fn the_predictor_backs_off_by_powers_of_two_and_then_until_the_epoch_moves() {
-        // H.2: the k-th lesson suppresses the next 2^k candidacies, k from 1 to 10, then for ever
-        // (until the epoch moves, which starts a fresh record).
-        let mut record = PredictorRecord::default();
-        for k in 1..=LEVEL0_BACKOFF_MAX {
-            record.back_off();
-            assert_eq!((record.k, record.skip, record.forever), (k, 1 << k, false));
+        // H.2: the k-th lesson suppresses the next 2^k candidacies, k from 1 to its kind's cap —
+        // 10 for zero-overlap lessons, and since slice WS-L1.5 2 for drops and refusals —, then
+        // for ever (until the epoch moves, which starts a fresh record).
+        for cap in [LEVEL0_BACKOFF_MAX, LEVEL0_DROP_BACKOFF_MAX] {
+            let mut record = PredictorRecord::default();
+            for k in 1..=cap {
+                record.back_off(cap);
+                assert_eq!((record.k, record.skip, record.forever), (k, 1 << k, false));
+            }
+            record.back_off(cap);
+            assert!(record.forever, "cap {cap}");
         }
-        record.back_off();
+        // One exponent counts both kinds: a drop after three zero-overlap back-offs is past the
+        // drop kind's cap.
+        let mut record = PredictorRecord::default();
+        for _ in 0..3 {
+            record.back_off(LEVEL0_BACKOFF_MAX);
+        }
+        record.back_off(LEVEL0_DROP_BACKOFF_MAX);
         assert!(record.forever);
         assert_eq!(Predictor::set(7, 99), Predictor::set(7, 99), "a pure index");
         assert!(Predictor::set(7, 99) + PREDICTOR_WAYS <= PREDICTOR_ENTRIES);
@@ -2296,6 +2509,32 @@ mod tests {
             us(1_008),
             done
         ));
+        // Slice WS-L1.5 (lever 4): an attempt whose wake took 50 µs is measured on its own run
+        // against the run's floor — under it zero overlap, whatever the wake —, and from its issue
+        // against the issue's floor when no start was recorded.
+        let run = |ns: u64| {
+            zero_overlap(
+                false,
+                &issue(false, false, false, 0),
+                us(1_050),
+                us(1_050) + ns,
+            )
+        };
+        assert!(run(LEVEL0_RUN_FLOOR_NS - 1));
+        assert!(!run(LEVEL0_RUN_FLOOR_NS));
+        assert!(!run(LEVEL0_RUN_FLOOR_NS.max(LEVEL0_FLOOR_NS)));
+        assert!(zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            0,
+            us(1_000) + LEVEL0_FLOOR_NS - 1
+        ));
+        assert!(!zero_overlap(
+            false,
+            &issue(false, false, false, 0),
+            0,
+            us(1_060)
+        ));
         // The reference executor: helped or waited, nothing else (no clock).
         assert!(zero_overlap(true, &issue(true, false, true, 0), 0, 0));
         assert!(!zero_overlap(true, &issue(false, false, false, 0), 0, 0));
@@ -2307,12 +2546,12 @@ mod tests {
         // moves.
         let mut record = PredictorRecord::default();
         assert_eq!(record.suppression(), None);
-        record.back_off();
+        record.back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!((record.suppression(), record.skip), (Some(false), 2));
         record.skip = 0;
         assert_eq!(record.suppression(), None, "the countdown ended");
         record.k = LEVEL0_BACKOFF_MAX;
-        record.back_off();
+        record.back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!(record.suppression(), Some(true));
         // The byte's bits are distinct and one test of SUMMARY_CONSIDER covers both.
         assert_eq!(SUMMARY_CONSIDER, SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
@@ -2339,7 +2578,7 @@ mod tests {
             .expect("the other way");
         assert_ne!(a, b);
         assert_eq!(predictor.find(class, selector, 100, 0), Some(a));
-        predictor.records[a].back_off();
+        predictor.records[a].back_off(LEVEL0_BACKOFF_MAX);
         let c = predictor
             .place(class, selector, 300, 0, 7)
             .expect("b had no history");
@@ -2349,7 +2588,7 @@ mod tests {
             None,
             "b's way is c's"
         );
-        predictor.records[c].back_off();
+        predictor.records[c].back_off(LEVEL0_BACKOFF_MAX);
         assert_eq!(
             predictor.place(class, selector, 400, 0, 7),
             None,

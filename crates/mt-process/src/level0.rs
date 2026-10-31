@@ -86,7 +86,9 @@ pub enum Level0State {
     Done = 5,
     /// Dropped with its [`DropCause`]; the owner rewinds to the send (C.7).
     Dropped = 6,
-    /// Accepted and substituted (D.4); the slot keeps the result until the issuing frame returns.
+    /// Accepted and substituted (D.4). Until slice WS-L1.5 the slot kept the result until the
+    /// issuing frame returned; since then the owner frees it at the acceptance (D.5 amended), so a
+    /// slot is `Resolved` only between [`Level0Table::resolve`] and [`Level0Table::free`].
     Resolved = 7,
 }
 
@@ -619,7 +621,9 @@ impl Level0Table {
     /// ([`request_drop`](Self::request_drop); C.8's order, the Dekker pair of the helper's
     /// `Running → Done` or `Running → Held` and its second look), and the generation protects
     /// the shell until its hand-back. `Held` since slice WS-L1.2: a held shell lies in its slot,
-    /// which only the owner's process traces, so a held attempt may not outlive its owner.
+    /// which only the owner's process traces, so a held attempt may not outlive its owner. The
+    /// owner's alone: it moves the slot's current attempt, the generation read first; a runner's
+    /// second look takes [`abandon_at`](Self::abandon_at), bound to its own attempt's generation.
     pub fn abandon(&self, slot: u8, cause: DropCause) -> bool {
         debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         let s = self.slot(slot);
@@ -633,6 +637,44 @@ impl Level0Table {
                 s.cause.store(cause as u8, Ordering::SeqCst);
                 // A done attempt's result lies in the chunks its dropper discards next: no root
                 // may keep it (the collector would clear it, ADR-019 B.7's check).
+                s.result.store(Oop::NULL.raw(), Ordering::Release);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A runner's second look (H10 step 4 after its publication, F.4 after its hold's hand-back;
+    /// C.8's Dekker pair with the owner's [`request_drop`](Self::request_drop) and
+    /// [`abandon`](Self::abandon)): drops the attempt `reference` names, by the CAS at
+    /// `reference.generation` from `Issued`, `Preempted`, `Done` or `Held` to `Dropped`, with
+    /// `abandon`'s effects — `cause` stored, the result cleared. `false` when the slot is in
+    /// another state or has another generation, or for another table's reference.
+    ///
+    /// The look must be bound to the runner's own generation, as H10 step 4 words it (`(g, Done)
+    /// → (g, Dropped)`). Once its attempt is published the owner may accept it and free the slot
+    /// at the acceptance (D.5 as slice WS-L1.5 amends it; before, at the issuing frame's return),
+    /// issue the slot again and request the new attempt's drop, all before the look. A look at
+    /// the slot's current generation would then drop the new attempt and discard only the
+    /// runner's own chunks, decided already, leaving the new attempt's undecided for good — the
+    /// slot protocol's model (`level0_model`) has it as the seeded defect
+    /// `SecondLookAtCurrentGeneration`, the second looks' form from slices WS-L1.1 and WS-L1.2
+    /// until slice WS-L1.5.
+    pub fn abandon_at(&self, reference: Level0Ref, cause: DropCause) -> bool {
+        debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
+        if reference.pid != self.pid || usize::from(reference.slot) >= LEVEL0_SLOTS {
+            return false;
+        }
+        let s = self.slot(reference.slot);
+        for from in [
+            Level0State::Issued,
+            Level0State::Preempted,
+            Level0State::Done,
+            Level0State::Held,
+        ] {
+            if s.transition(reference.generation, from, Level0State::Dropped) {
+                s.cause.store(cause as u8, Ordering::SeqCst);
+                // As `abandon`: the result lies in the chunks the dropper discards next.
                 s.result.store(Oop::NULL.raw(), Ordering::Release);
                 return true;
             }
@@ -680,9 +722,9 @@ impl Level0Table {
     }
 
     /// C.5's acceptance: a `Done` slot becomes `Resolved` and answers its result, acquire-loaded,
-    /// which the continuation substitutes (D.4) and the slot keeps until the frame returns;
-    /// `None` for a slot in any other state (the epoch check and the relabel are the caller's,
-    /// before this step).
+    /// which the continuation substitutes (D.4) before it frees the slot (since slice WS-L1.5, D.5
+    /// amended: no longer kept until the frame returns); `None` for a slot in any other state (the
+    /// epoch check and the relabel are the caller's, before this step).
     pub fn resolve(&self, slot: u8) -> Option<Oop> {
         let s = self.slot(slot);
         if !s.transition_current(Level0State::Done, Level0State::Resolved) {
@@ -692,11 +734,11 @@ impl Level0Table {
         Some(Oop::from_raw(s.result.load(Ordering::Acquire)))
     }
 
-    /// Frees a `Resolved` or `Dropped` slot (the issuing frame's return, D.5; a rewind, C.7): the
-    /// result, the cause and `waiting` reset, the temporaries cleared (capacity kept), the shell
-    /// kept for reuse with its frames and stack emptied (capacity kept), so that a free slot's
-    /// shell holds no oop, the live count down for a dropped slot (a resolved one left it at its
-    /// resolution). `false` for a slot in another state.
+    /// Frees a `Resolved` or `Dropped` slot (the acceptance, D.5 as slice WS-L1.5 amends it; a
+    /// rewind, C.7): the result, the cause and `waiting` reset, the temporaries cleared (capacity
+    /// kept), the shell kept for reuse with its frames and stack emptied (capacity kept), so that
+    /// a free slot's shell holds no oop, the live count down for a dropped slot (a resolved one
+    /// left it at its resolution). `false` for a slot in another state.
     pub fn free(&self, slot: u8) -> bool {
         let s = self.slot(slot);
         let was_dropped = s.transition_current(Level0State::Dropped, Level0State::Free);
@@ -836,8 +878,8 @@ impl Level0Table {
             .any(|s| s.state().is_live() && s.frame.load(Ordering::Relaxed) >= index)
     }
 
-    /// Whether any slot is `Resolved` (the accepted results its frames keep until they return,
-    /// D.5): one load per slot.
+    /// Whether any slot is `Resolved` — between an acceptance and its free since slice WS-L1.5
+    /// (D.5 amended), so never at an owner's candidacy —: one load per slot.
     pub fn has_resolved(&self) -> bool {
         self.slots
             .iter()
@@ -1157,6 +1199,42 @@ mod tests {
         assert!(table.abandon(3, DropCause::Cancelled));
         assert_eq!(table.resolve(3), None, "a dropped slot is never accepted");
         assert!(table.free(3));
+    }
+
+    #[test]
+    fn a_second_look_is_bound_to_its_own_generation() {
+        // H10 step 4, C.8, D.5 as slice WS-L1.5 amends it: a helper published its attempt and
+        // has still to take its second look when the owner accepts it, frees the slot at the
+        // acceptance, issues the slot again and requests the new attempt's drop. The late look
+        // must not drop the new attempt (`level0_model`'s `SecondLookAtCurrentGeneration`).
+        let table = Level0Table::new(4);
+        let old = issued(&table, 0, int(0));
+        let shell = table.claim(old, false).expect("claimed");
+        assert!(!table.complete(old, shell, int(7)));
+        assert_eq!(table.resolve(0), Some(int(7)));
+        assert!(table.free(0));
+        let new = issued(&table, 0, int(0));
+        assert_eq!((new.slot, new.generation), (0, old.generation + 1));
+        table.request_drop(0, DropCause::Cancelled);
+        assert_eq!(table.drop_requested(0), Some(DropCause::Cancelled));
+        assert!(
+            !table.abandon_at(old, DropCause::Cancelled),
+            "the late look at the old generation drops nothing"
+        );
+        assert_eq!(table.state(0), Level0State::Issued);
+        assert!(table.claimable(new), "the new attempt is untouched");
+        assert!(table.abandon_at(new, DropCause::Cancelled));
+        assert_eq!(
+            (table.state(0), table.cause(0)),
+            (Level0State::Dropped, DropCause::Cancelled)
+        );
+        assert!(!table.abandon_at(new, DropCause::Cancelled), "dropped once");
+        let elsewhere = Level0Ref { pid: 5, ..new };
+        assert!(
+            !table.abandon_at(elsewhere, DropCause::Cancelled),
+            "another table's"
+        );
+        assert!(table.free(0));
     }
 
     #[test]
