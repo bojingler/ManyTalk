@@ -2,7 +2,9 @@
 
 Status: Proposed; its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
 record proposed or recommended, the stream defaults 13 to 16 standing ("Owner decisions" at the
-end). Written as the design round of milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's,
+end); the go/no-go taken on 2026-10-31 (D49): the flag is kept, off by default, and the record is
+accepted as built at M8's close ("Owner decisions (D49, D50, 2026-10-31)"). Written as the design
+round of milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's,
 ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M8 is specification stage 7, **restricted Level 0**
 (§34: "pure or otherwise readily validated computations and deferred references"), built **as a
 flagged experiment** (roadmap "After the first outcome", decision D3): a session switch, off by
@@ -1483,12 +1485,12 @@ CHANGELOG section.
 *Amended on 2026-10-31 (D48):* before P2.3 and the gate, round 3 takes two more items the owner
 earmarked for 0.2.0 — a review of the corpus with regard to restricted Level 0 and a Windows
 version of `manytalk`, designed in ADR-024 before it is built —; the go/no-go on P2.2's table needs
-neither and may come first. The review has the owner's two targets — the corpus making use of
-Level 0 where it gains (the shape G.3 names: independent pure sends of 100 µs or more inside one
-method), and the flag's penalties lowered where it does not (the candidates the static summary
-admits and the guards drop or rewind again and again) —, both measured as the code's efficiency
-with the flag on and off, and answers one question from its findings: whether hints to speculation
-(a pragma, standard syntax by D6) or a compiler with data-flow analysis would gain more.
+neither and may come first (it came first: D49). The review has the owner's two targets — the corpus
+making use of Level 0 where it gains (the shape G.3 names: independent pure sends of 100 µs or more
+inside one method), and the flag's penalties lowered where it does not (the candidates the static
+summary admits and the guards drop or rewind again and again) —, both measured as the code's
+efficiency with the flag on and off, and answers one question from its findings: whether hints to
+speculation (a pragma, standard syntax by D6) or a compiler with data-flow analysis would gain more.
 
 **L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
 (M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
@@ -1894,6 +1896,24 @@ briefs.
 
 *Consequence*: slice M8.0 (L.3), then round 1 — WS-L1.1, WS-A12.1, WS-A12.2, WS-B8.1, WS-D8.1,
 WS-P2.1 and WS-H2.1 — as L.4 tables it. The design round's worktree was removed after the merge.
+
+## Owner decisions (D49, D50, 2026-10-31)
+
+After round 2's report, the integrator asked the owner for the go/no-go on P2.2's table, proposing
+to take this record's acceptance as built — and ADR-023's — at M8's close, after the corpus review
+and the Windows version (D48) add their notes, and recommended keeping ADR-017 E.2's rule for E9.2's
+departure 1. The owner answered: "Regarding my decisions 1. and 2.: approved".
+
+1. **The go/no-go** (G.5, L.6; D49). *Decided*: the flag is kept, off by default. All four of
+   G.5's criteria are met on P2.2's table (the notes of slice P2.2, on c28a66e): (i) the 4-way
+   kernel of 100 µs bodies 3.15–3.45× and the 8-way 5.10–5.53× on 15 workers, (ii) the idle cost
+   −0.22 % and −0.65 %, (iii) the thrash workload 0.98–1.02× with suppression visible, (iv) the
+   flag-off checks 10.19×, 9.10× and 5.81×. Round 3 follows L.6's kept branch as amended by D47 and
+   D48; this record and ADR-023 are accepted as built at M8's close, before the tag `v0.2.0`.
+2. **An actor an earlier evaluation spawned** (the notes of slice E9.2, departure 1; D50).
+   *Decided*: ADR-017 E.2's rule stays — such an actor is closed by the evaluation that spawned it
+   or by its own turns; the processes tool lists it and says so. The documents describe it as
+   built.
 
 ## Implementation notes (M8.0, integrator, 2026-10-29)
 
@@ -5068,6 +5088,7 @@ What landed, with the exact names:
    actors. Letting a later turn of the spawning turn's actor speak for the control — the actor
    being the turn's principal for its regions already (ADR-017 A.3) — would change ADR-017's
    authorization rule, not the tools; it is a question for the owner, not built.
+   *Decided on 2026-10-31 (D50):* the rule stays as built.
 2. **Two more words beside the per-worker word**: the parked object and steps, written only at a
    safepoint's park. Naming a running process needs its object, which only its worker holds; a
    world stop orders the worker's stores before the leader's reads, and no collection moves an

@@ -101,6 +101,11 @@ from 0.1.0 on.
   a weak structure refuses a value at the store, which `docs/compatibility-plan.md` notes for the
   compatibility package (row 36), and `manytalk test`'s close of idle actors ends once W2 reclaims
   the idle actors nothing reaches. The release is 0.2.0 whether or not the Level 0 flag is kept.
+- The go/no-go of restricted Level 0 taken by the owner on 2026-10-31 (roadmap decision D49): the
+  `--level0` flag is kept, off by default, all four of ADR-022 G.5's criteria met on slice
+  WS-P2.2's table; ADR-022 and ADR-023 are accepted as built at M8's close. Slice WS-E9.2's
+  question (D50): ADR-017 E.2's rule stays for an actor an earlier evaluation spawned.
+  Documentation only.
 - Two more items earmarked for 0.2.0 by the owner on 2026-10-31 (roadmap decision D48): a review
   of the corpus with regard to restricted Level 0 — the corpus using Level 0 where it gains and the
   flag's penalties lowered where it does not, measured, and whether hints to speculation or a
