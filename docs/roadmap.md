@@ -2118,6 +2118,19 @@ that overlap nothing, the dropped ones above all, WS-C9.1's starting point. The 
 that review's tool, restricted Level 0's per-method attribution: a measuring build, never shipped,
 whose default binary's machine code is unchanged (ADR-022 "Implementation notes of slice L1.5").
 
+Slice WS-C9.1 (2026-10-31) reviewed the corpus for restricted Level 0 (D48), ranking its methods by
+the work the flag threw away, which new step columns of the attribution count, rather than by
+counts. Two thirds of it came from walks that sorted every class of the image and then met a guard;
+those walks now sort only the classes they keep, with the same answers, which three tests compare
+with the old computation. The corpus's tests run 4.2 % faster without the flag and 6.4 % faster
+with it, and the flag's cost on them falls from 10.6 % to 7.9 %. G.3's shape is absent from the
+corpus: 3 % of its accepted attempts overlapped anything. For the owner's question, prototypes
+measured a hint pragma (1.7 % of the suite under the flag), a summary that counts sends to `self`
+as receiver reads (3.0 %), a predictor that keeps its lessons across code modifications and shares
+them among workers (4.1 %) and three primitive columns (nothing). The recommendation is the
+runtime's levers, not a language mechanism, with a question for the owner (ADR-022
+"Implementation notes of slice C9.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

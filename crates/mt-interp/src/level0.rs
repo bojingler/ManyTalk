@@ -1138,7 +1138,11 @@ impl Interpreter {
         bump(&counters.attempts);
         bump(&counters.live_attempts);
         #[cfg(feature = "level0-stats")]
-        self.level0_stat(heap, method, |s| s.attempts += 1);
+        {
+            self.level0_stat(heap, method, |s| s.attempts += 1);
+            // Slice WS-C9.1: the continuation's step count at the issue, for a rewind's count.
+            crate::level0_stats::note_issue(process.pid, slot, process.steps);
+        }
         // H10 step 1: the token to the issuing worker's own deque (the reference executor's one
         // queue), one idle worker woken; a refusal leaves the attempt to the continuation's help.
         let _ = self
@@ -1507,6 +1511,10 @@ impl Interpreter {
     ) {
         #[cfg(feature = "level0-stats")]
         let method = table.with_issue(slot, |issue| issue.method);
+        // Slice WS-C9.1: the continuation's steps since the issue, thrown away by the rewind.
+        #[cfg(feature = "level0-stats")]
+        let rewound = crate::level0_stats::issued_at(process.pid, slot)
+            .map_or(0, |at| process.steps.saturating_sub(at));
         let order = table.order(slot);
         let mut live = [0u8; LEVEL0_SLOTS];
         let n = table.live_slots_in_order(&mut live);
@@ -1521,7 +1529,10 @@ impl Interpreter {
         }
         bump(&self.world.level0_counters().worker(self.worker).rewinds);
         #[cfg(feature = "level0-stats")]
-        self.level0_stat(heap, method, |s| s.rewinds += 1);
+        self.level0_stat(heap, method, |s| {
+            s.rewinds += 1;
+            s.steps_rewound += rewound;
+        });
     }
 
     /// Restores the issuing frame of `slot` to its send (C.7): the frames above it dropped without
@@ -1771,6 +1782,10 @@ impl Interpreter {
             self.level0_pass(heap, process, DROPPED);
         }
         if let Some(&earliest) = wanted.first() {
+            // Slice WS-C9.1: the continuation's steps since the earliest issue, thrown away.
+            #[cfg(feature = "level0-stats")]
+            let rewound = crate::level0_stats::issued_at(process.pid, earliest)
+                .map_or(0, |at| process.steps.saturating_sub(at));
             self.level0_restore(process, &table, earliest);
             bump(&self.world.level0_counters().worker(self.worker).rewinds);
             #[cfg(feature = "level0-stats")]
@@ -1779,6 +1794,7 @@ impl Interpreter {
                 table.with_issue(earliest, |issue| issue.method),
                 |s| {
                     s.rewinds += 1;
+                    s.steps_rewound += rewound;
                 },
             );
             self.level0_pass(heap, process, REWOUND);

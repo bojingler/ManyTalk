@@ -145,6 +145,26 @@ BoundaryRulesTest >> testPragmasDeclareTheTableAndChainsClassifyTheReceiver [
 ]
 
 { #category : #tests }
+BoundaryRulesTest >> testTheTableFromImageIsTheWalkOverEverySortedClass [
+	"Slice WS-C9.1: tableFromImage visits only the classes that declare a boundary operation, in
+	Smalltalk allClasses' order. Its table is the one the walk over every class of allClasses builds,
+	each class's methods and then its metaclass's, a later declaration replacing an earlier one: the
+	same selectors with the same declarations, and the same shareable form, whose pairs follow the
+	order the declarations were made in (the fixpoint's callbacks capture it, ADR-021 B.5)."
+	| expected table |
+	expected := Dictionary new.
+	Smalltalk allClasses do: [ :class |
+		class methodDictionary do: [ :method | BoundaryRules tableFromPragmas: method into: expected ].
+		class class methodDictionary do: [ :method | BoundaryRules tableFromPragmas: method into: expected ] ].
+	table := BoundaryRules tableFromImage.
+	self deny: expected isEmpty.
+	self assert: table size equals: expected size.
+	expected keysAndValuesDo: [ :selector :spec |
+		self assert: (table at: selector ifAbsent: [ nil ]) equals: spec ].
+	self assert: (BoundaryRules shareableTable: table) equals: (BoundaryRules shareableTable: expected)
+]
+
+{ #category : #tests }
 BoundaryRulesTest >> testTheLintFixtureWarnsAsManytalkLintDoes [
 	"manytalk lint's fixture: Savings (balance), an owned receiver, spawn: independent at
 	position 1. The texts are the lint's, its file positions 6:16 and 13:16 the methods' 2:16 and

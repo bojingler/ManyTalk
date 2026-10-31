@@ -70,13 +70,44 @@ BoundaryRules class >> tableFromPragmas: aCompiledMethod into: aDictionary [
 { #category : #tables }
 BoundaryRules class >> tableFromImage [
 	"The boundary operations every class and metaclass of the image declares
-	(mt_boot::live::boundary_table)."
-	| table |
+	(mt_boot::live::boundary_table): each class in Smalltalk allClasses' order, its methods and then
+	its metaclass's, a later declaration of a selector replacing an earlier one. Only the classes
+	that declare one on either side are visited in that order, which builds the same table: they are
+	found in Object withAllSubclasses' order (addClassesOf:declaringTo:) and put in allClasses' order
+	by allClasses' own stable sort by name, since allClasses is Object withAllSubclasses sorted by
+	name and a stable sort orders a subsequence as it orders the whole (tableFromImageFor:'s argument,
+	slice WS-K7). Sorting every class of the image was most of this method's cost; the walk sorts the
+	few that declare (slice WS-C9.1, ADR-022's notes of slice C9.1). Under restricted Level 0 the walk
+	reads a method dictionary in its first steps, a guard of a speculative attempt (a method
+	dictionary is the class's mutable state), so an attempt of this method ends there instead of
+	after the whole sort, which the drop threw away and the inline run then did again.
+	BoundaryRulesTest compares the table with the walk over every sorted class."
+	| table declaring |
 	table := Dictionary new.
-	Smalltalk allClasses do: [ :class |
+	declaring := OrderedCollection new.
+	self addClassesOf: Object declaringTo: declaring.
+	(declaring sorted: [ :a :b | a name <= b name ]) do: [ :class |
 		class methodDictionary do: [ :method | self tableFromPragmas: method into: table ].
 		class class methodDictionary do: [ :method | self tableFromPragmas: method into: table ] ].
 	^ table
+]
+
+{ #category : #tables }
+BoundaryRules class >> addClassesOf: aClass declaringTo: aCollection [
+	"Add aClass when one of its own methods or of its metaclass's carries the boundary pragma, then,
+	depth first, those of its subclasses: Object withAllSubclasses' order, as
+	addClassesOf:definingAnyOf:to: walks it (slice WS-C9.1)."
+	| subclasses |
+	((self declaresIn: aClass) or: [ self declaresIn: aClass class ]) ifTrue: [ aCollection add: aClass ].
+	subclasses := aClass subclasses.
+	1 to: subclasses size do: [ :index | self addClassesOf: (subclasses at: index) declaringTo: aCollection ]
+]
+
+{ #category : #tables }
+BoundaryRules class >> declaresIn: aBehavior [
+	"Whether one of aBehavior's own methods carries a boundaryBlock:kind: pragma, well formed or not
+	(tableFromPragmas:into: judges it; a class without one declares nothing)."
+	^ aBehavior methodDictionary anySatisfy: [ :method | (method pragmaAt: self boundaryPragma) notNil ]
 ]
 
 { #category : #tables }

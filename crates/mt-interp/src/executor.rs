@@ -962,6 +962,21 @@ impl<'vm> Executor<'vm> {
         let step = self.run_quanta(&mut shell, RUN_ON_QUANTA);
         let ran = shell.steps.saturating_sub(before);
         let _ = self.heap.end_attempt(worker, id);
+        // Slice WS-C9.1 (the measuring build `level0-stats`): the run's steps, by how it ended.
+        #[cfg(feature = "level0-stats")]
+        {
+            let method = table.with_issue(reference.slot, |issue| issue.method);
+            let ended = match step {
+                Step::Continue | Step::Yield | Step::ModeSwitch => 0,
+                Step::Done(_) => 1,
+                _ => 2,
+            };
+            self.interp.level0_stat(self.heap, method, |s| match ended {
+                0 => s.steps_preempted += ran,
+                1 => s.steps_done += ran,
+                _ => s.steps_dropped += ran,
+            });
+        }
         match step {
             Step::Continue | Step::Yield | Step::ModeSwitch => {
                 shell.level0 = None;

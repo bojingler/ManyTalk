@@ -104,11 +104,17 @@ Recompiler class >> compiled: aTriple policy: aSymbol table: aSharedTable [
 Recompiler class >> packageGroupsOfImage [
 	"The classes of the image grouped by package, each group { package name or nil. its classes in
 	name order }: the packages of Smalltalk packages in load order, then the packages the image has
-	no record of in name order, then the classes of no package (defined at run time)."
+	no record of in name order, then the classes of no package (defined at run time). The classes
+	are those of Smalltalk allClasses, which is Object withAllSubclasses sorted by name: they are
+	taken in Object withAllSubclasses' order and every group is sorted by name (sortedByName:, a
+	stable sort, which puts classes of one name in that order as allClasses' stable sort did), so
+	the groups are the ones allClasses' order gave, without sorting every class first (slice
+	WS-C9.1: under restricted Level 0 an attempt of this method computed that sort and threw it
+	away at its first guard; RecompilerTest compares the groups with allClasses' grouping)."
 	| byPackage unpackaged groups unrecorded |
 	byPackage := Dictionary new.
 	unpackaged := OrderedCollection new.
-	Smalltalk allClasses do: [ :each |
+	Object withAllSubclasses do: [ :each |
 		each package isNil
 			ifTrue: [ unpackaged add: each ]
 			ifFalse: [ (byPackage at: each package ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
@@ -129,8 +135,11 @@ Recompiler class >> sortedByName: classes [
 
 { #category : #reporting }
 Recompiler class >> classesOf: aPackageName [
-	"The classes of the image loaded from the package, in name order."
-	^ self sortedByName: (Smalltalk allClasses select: [ :each | each package == aPackageName asSymbol ])
+	"The classes of the image loaded from the package, in name order: Smalltalk allClasses'
+	classes of the package, selected from Object withAllSubclasses — allClasses' classes in
+	another order — and sorted by name (sortedByName:, stable), as allClasses' order sorted them,
+	without sorting every class first (slice WS-C9.1)."
+	^ self sortedByName: (Object withAllSubclasses select: [ :each | each package == aPackageName asSymbol ])
 ]
 
 { #category : #comparing }

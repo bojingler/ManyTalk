@@ -193,6 +193,38 @@ RecompilerTest >> testTheImageIsRecompiledPackageByPackage [
 ]
 
 { #category : #tests }
+RecompilerTest >> testThePackageGroupsAreAllClassesGroupedByPackage [
+	"Slice WS-C9.1: packageGroupsOfImage and classesOf: take the classes in Object
+	withAllSubclasses' order and sort each group by name. Their answers are the ones Smalltalk
+	allClasses' order gave: the groups computed here over allClasses, as the method computed them
+	before, equal the method's, every package's classes among them. classesOf: is sampled: it
+	answers the same for the first and the last recorded package and for Kernel-Compiler. One code
+	path serves every package and each answer walks every class of the image, so three answers
+	stand for the rest at a fraction of the cost (the whole groups above cover every package)."
+	| all byPackage unpackaged expected unrecorded groups |
+	all := Smalltalk allClasses.
+	byPackage := Dictionary new.
+	unpackaged := OrderedCollection new.
+	all do: [ :each |
+		each package isNil
+			ifTrue: [ unpackaged add: each ]
+			ifFalse: [ (byPackage at: each package ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
+	expected := OrderedCollection new.
+	Smalltalk packages do: [ :record |
+		(byPackage includesKey: record name) ifTrue: [
+			expected add: (Array with: record name with: (Recompiler sortedByName: (byPackage removeKey: record name))) ] ].
+	unrecorded := byPackage keys asArray sorted: [ :a :b | a asString <= b asString ].
+	unrecorded do: [ :name | expected add: (Array with: name with: (Recompiler sortedByName: (byPackage at: name))) ].
+	unpackaged isEmpty ifFalse: [ expected add: (Array with: nil with: (Recompiler sortedByName: unpackaged)) ].
+	groups := Recompiler packageGroupsOfImage.
+	self assert: groups equals: expected asArray.
+	(Array with: Smalltalk packages first name with: Smalltalk packages last name with: #'Kernel-Compiler') do: [ :name |
+		self
+			assert: (Recompiler classesOf: name)
+			equals: (Recompiler sortedByName: (all select: [ :each | each package == name asSymbol ])) ]
+]
+
+{ #category : #tests }
 RecompilerTest >> testAPackageNoClassBelongsToComparesNothing [
 	| report |
 	report := Recompiler fixpointReportFor: 'No-Such-Package'.

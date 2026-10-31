@@ -647,6 +647,23 @@ ClassDefinitionTest >> corpusClasses [
 ]
 
 { #category : #'support - classifier' }
+ClassDefinitionTest >> corpusClassesOfGroup: anInteger [
+	"corpusClasses select: [ :each | (self groupOf: each) = anInteger ], computed without sorting
+	every class: Smalltalk allClasses is Object withAllSubclasses sorted by name, and its stable
+	sort orders the classes of one group as it orders them among all, so the group is selected from
+	Object withAllSubclasses and only its classes are sorted, with allClasses' sort block. Sorting
+	every class was most of each own-header test's cost, and under restricted Level 0 an attempt of
+	assertOwnHeadersOfGroup: computed that sort and threw it away at its first guard (slice
+	WS-C9.1). testTheOwnHeaderGroupsCoverTheCorpus compares four groups with corpusClasses'."
+	| packages |
+	packages := (Smalltalk packages collect: [ :each | each name ]) asArray.
+	^ (Object withAllSubclasses select: [ :class |
+		(self groupOf: class) = anInteger and: [
+			(packages includes: class package) and: [ (Smalltalk at: class name asSymbol ifAbsent: [ nil ]) == class ] ] ])
+		sorted: [ :a :b | a name <= b name ]
+]
+
+{ #category : #'support - classifier' }
 ClassDefinitionTest >> groupOf: aClass [
 	"The group, 1 to ownHeaderGroups, whose test classifies aClass's own header: the sum of its
 	name's characters, so a class defined meanwhile moves no other class to another group."
@@ -662,7 +679,7 @@ ClassDefinitionTest >> assertOwnHeadersOfGroup: anInteger [
 	| session failures classes |
 	session := ToolSession on: nil.
 	failures := OrderedCollection new.
-	classes := self corpusClasses select: [ :each | (self groupOf: each) = anInteger ].
+	classes := self corpusClassesOfGroup: anInteger.
 	self deny: classes isEmpty.
 	classes do: [ :class |
 		| outcome |
@@ -692,6 +709,13 @@ ClassDefinitionTest >> testTheOwnHeaderGroupsCoverTheCorpus [
 		counts at: group put: (counts at: group) + 1 ].
 	self assert: classes size equals: (counts inject: 0 into: [ :sum :each | sum + each ]).
 	self assert: (counts allSatisfy: [ :each | each > 0 ]).
+	"Slice WS-C9.1: an own-header test's classes are corpusClasses' of its group, in order. The
+	groups are sampled, four across the sixteen: one code path serves every group, and each answer
+	walks every class of the image, so the sixteen would cost the suite a quarter of a second."
+	(Array with: 1 with: 6 with: 11 with: self class ownHeaderGroups) do: [ :group |
+		self
+			assert: (self corpusClassesOfGroup: group)
+			equals: (classes select: [ :each | (self groupOf: each) = group ]) ].
 	{ String. Float. Array. SmallInteger. Character. ExampleGraphNode. ClassSideFormsFixture. ClassSideFormsFixtureChild. CodeChangeRefused. ProjectionBoundedFixture. Object. ValueObject. PackageManager }
 		do: [ :each | self assert: (classes includes: each) description: each name , ' is no class of the corpus' ]
 ]
