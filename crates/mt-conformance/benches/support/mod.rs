@@ -15,7 +15,10 @@
 //! taken just before it and just after it — the bench's own threads have ended by then — beside
 //! the one-minute load average (`sysctl -n vm.loadavg`, which on macOS stays near 3 on an idle
 //! machine and counts the bench's own threads), and is marked when the CPU usage before or after it
-//! was 5 % or more: such a run is repeated or reported as marked.
+//! was 5 % or more: such a run is repeated or reported as marked. Since slice WS-P2.2 a bench may
+//! bracket **every run** the same way ([`Bracketer`], ADR-022 G.2): a reading before and after each
+//! timed run, a run read at 5 % or more repeated (`--tries N`, default 2) and, when every try was,
+//! kept and reported as marked ([`Bracket`], [`brackets_summary`]).
 #![allow(dead_code)]
 
 pub mod image;
@@ -273,6 +276,133 @@ impl Section {
             self.name, self.cpu_before, cpu_after, self.load_before, load_after,
         );
     }
+}
+
+/// One timed run's CPU bracket (ADR-021 E.2, ADR-022 G.2; slice WS-P2.2): the machine's total CPU
+/// usage read just before the run and just after it, and the tries the run took — a try read at
+/// [`QUIET_CPU`] or more before or after is repeated, up to the [`Bracketer`]'s limit, and the last
+/// try is kept, marked, when every try was.
+#[derive(Clone, Copy, Debug)]
+pub struct Bracket {
+    /// The reading before the kept try, in per cent (NaN: not read).
+    pub before: f64,
+    /// The reading after it.
+    pub after: f64,
+    /// The tries the run took, the kept one included.
+    pub tries: usize,
+}
+
+impl Bracket {
+    /// Whether a reading of the kept try was [`QUIET_CPU`] or more.
+    pub fn marked(&self) -> bool {
+        self.before >= QUIET_CPU || self.after >= QUIET_CPU
+    }
+
+    /// `before/after` with one decimal, `×n` after a repeated run, in bold when marked; `-` when
+    /// nothing was read.
+    pub fn shown(&self) -> String {
+        if self.before.is_nan() && self.after.is_nan() {
+            return "-".into();
+        }
+        let pair = format!("{:.1}/{:.1}", self.before, self.after);
+        let pair = if self.marked() {
+            format!("**{pair}**")
+        } else {
+            pair
+        };
+        if self.tries > 1 {
+            format!("{pair}×{}", self.tries)
+        } else {
+            pair
+        }
+    }
+}
+
+/// Brackets every timed run with CPU readings (ADR-021 E.2, ADR-022 G.2: "every run bracketed by
+/// CPU readings, a run read at 5 % or more marked and repeated"; slice WS-P2.2): a reading before
+/// the run — the reading after the run before it, when that one ran at once before — and a reading
+/// after it, each `top`'s two-second sample ([`cpu_usage`]); a try read at [`QUIET_CPU`] or more
+/// is repeated, up to `tries` tries a run. Disabled, it runs once and reads nothing.
+pub struct Bracketer {
+    /// Whether runs are bracketed at all (`--brackets off` and `--quick` turn it off).
+    pub enabled: bool,
+    /// The tries a run may take (`--tries N`, at least 1).
+    pub tries: usize,
+    last: Option<f64>,
+}
+
+impl Bracketer {
+    /// A bracketer from the command line: `--brackets off` (or `--quick`) disables it, `--tries N`
+    /// (default 2: one repeat) bounds the tries.
+    pub fn from_args(args: &Args) -> Bracketer {
+        Bracketer {
+            enabled: !args.quick && args.option("brackets") != Some("off"),
+            tries: args
+                .option("tries")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2usize)
+                .max(1),
+            last: None,
+        }
+    }
+
+    /// Forgets the last reading: work ran since without a bracket (a warm-up), so the next run
+    /// reads before it again.
+    pub fn forget(&mut self) {
+        self.last = None;
+    }
+
+    /// Runs `f` bracketed, repeating a marked try while tries are left; answers the kept try's
+    /// value and bracket.
+    pub fn run<T>(&mut self, mut f: impl FnMut() -> T) -> (T, Bracket) {
+        if !self.enabled {
+            return (
+                f(),
+                Bracket {
+                    before: f64::NAN,
+                    after: f64::NAN,
+                    tries: 1,
+                },
+            );
+        }
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let before = self.last.take().unwrap_or_else(cpu_usage);
+            let value = f();
+            let after = cpu_usage();
+            self.last = Some(after);
+            let bracket = Bracket {
+                before,
+                after,
+                tries,
+            };
+            if !bracket.marked() || tries >= self.tries {
+                return (value, bracket);
+            }
+        }
+    }
+}
+
+/// A summary of `brackets`: the runs, how many were repeated, how many were kept marked, and the
+/// range of the readings (`-` when none was read).
+pub fn brackets_summary(brackets: &[Bracket]) -> String {
+    let read: Vec<f64> = brackets
+        .iter()
+        .flat_map(|b| [b.before, b.after])
+        .filter(|x| !x.is_nan())
+        .collect();
+    if read.is_empty() {
+        return format!("{} runs, not bracketed", brackets.len());
+    }
+    let lo = read.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = read.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    format!(
+        "{} runs, {} repeated, {} kept marked; readings {lo:.1} to {hi:.1} %",
+        brackets.len(),
+        brackets.iter().filter(|b| b.tries > 1).count(),
+        brackets.iter().filter(|b| b.marked()).count(),
+    )
 }
 
 /// The median of `values` (sorted in place); NaN for none.

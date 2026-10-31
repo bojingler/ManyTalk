@@ -1969,6 +1969,21 @@ layout and noise. The fail-fast cut the full-table path by a third (55–60 agai
 but moved the `Plain` loop's times about 0.5 %, a layout difference between the binaries (ADR-022
 "Implementation notes of slice L1.3").
 
+Slice WS-L1.4 (2026-10-30) adopted that second lever, the fail-fast on a full attempt table, once
+WS-P2.2's Hold 2 had measured it at a same-length source path. The full-table idle row went to
++1.37 % under the flag from +3.03 % (about 60 against 86 ns a send), every other idle row within
+−0.6 to +0.3 % of main's; L1.3's +16 ms was the path length. On P2.2's Holds 6 and 7 it also set
+the predictor's floor to 15 µs (30 before): the eight-way 10 µs kernel runs 1.86× on 15 workers
+where it ran 1.01×. A back-off cap of 2 was tried and not kept (10 stays): its corpus gain was not
+confirmed beside the floor, and it cut the kernel to 1.67×. Round 3 keeps four WS-L questions:
+- the floor measured on the attempt's own run, not from issue to completion;
+- one back-off cap serving guard drops and zero-overlap lessons alike;
+- a candidate whose receiver is never admissible, which the predictor never learns of
+  (`OrderedCollection >> roomFor:` in the `Plain` loop);
+- a slot held by a long-lived frame (D.5).
+
+(ADR-022 "Implementation notes of slice L1.4").
+
 Slice WS-A12.3 (2026-10-30) issues retired tags again by proof: a full collection notes the tag of
 every object it keeps in a census over the issued range, and inside its round the authority tables
 free the retired tags no live object carries, with every authority cache flushed; a free tag goes to
@@ -2025,6 +2040,20 @@ ephemerons; `inspect` lists kinds 4 and 5; §28.4's `R-28.4-04` passes; and the 
 interface** — a root holder names pairs while a collection traces it and learns after the fixpoint
 which keys were not reached — waits for WS-W2.3's idle actors (ADR-023 "Implementation notes of
 slice W2.2").
+
+Slice WS-P2.2 (2026-10-30 and 2026-10-31) measured every row of G.1 with the flag on against the
+flag off on the tree that speculates (c28a66e, main c4cf6df's runtime), in seven holds of the
+measuring lock with every run bracketed by CPU readings, and gives the owner G.5's go/no-go table
+for round 3: on 15 workers the 4-way kernel of 100 µs bodies runs 3.15–3.45× and the 8-way
+5.10–5.53× faster with the flag (G.5 asks 2× and 3×), the candidacy test's idle cost is −0.22 %
+and −0.65 % of C.1's `Plain` loop (2 % allowed), the thrash workload runs within 1.02× (1.5×), and
+the flag-off checks read 10.19×, 9.10× and 5.81×. With the stream defaults 10 µs bodies, loops and
+collections gain nothing, and the corpus's own tests run 10 to 12 % longer under the flag, from
+guard drops and their rewinds in compiler-like code. A predictor floor of 15 µs brings the 8-way
+kernel of 10 µs bodies to 1.6–1.9×; a back-off cap of 2, tried for the corpus's cost, was not
+confirmed beside WS-L1.3's try 2 and the floor and takes part of the floor's gain — slice WS-L1.4
+ships them as the integrator decides (`crates/mt-conformance/benches/RESULTS.md`, "ManyTalk 0.2:
+restricted Level 0 behind `--level0` (pass 2)"; ADR-022 "Implementation notes of slice P2.2").
 
 Slice WS-W2.3 (2026-10-31) made the runtime's own structures weak, W2's last part (ADR-023 D.3,
 D.4; the owner's decision D47, question 6): the symbol table keeps a Symbol only while something

@@ -229,6 +229,26 @@ from 0.1.0 on.
   `SystemChangeNotifier` turns it had started speculate inside a test's region, and
   `TaskSchedulingTest`'s read the processes' snapshot twice where a process another worker runs is
   listed without its name.
+- Slice WS-P2.2, restricted Level 0's win measured for the owner's go/no-go (ADR-022 G.1–G.5,
+  H.2): every row of G.1 with the flag on against the flag off on main c4cf6df's runtime, in seven
+  holds of the measuring lock, every run bracketed by CPU readings. On 15 workers the 4-way kernel
+  of 100 µs bodies runs 3.15–3.45× and the 8-way 5.10–5.53× faster with the flag (G.5 asks 2× and
+  3×), the 8-way of 1 000 µs bodies 6.4×; the idle cost of the candidacy test is −0.2 to −0.7 % of
+  C.1's `Plain` loop (2 % allowed), the thrash workload within 1.02× (1.5×), the flag-off checks
+  10.19×, 9.10× and 5.81×; an attempt costs 0.86 µs on one worker and 1.37 µs on 15. With the
+  stream defaults 10 µs bodies, loops and collections gain nothing, and the corpus's own tests run
+  10 to 12 % longer under the flag, from guard drops and their rewinds in compiler-like code. A
+  predictor floor of 15 µs brings the 8-way kernel of 10 µs bodies to 1.6–1.9×; a back-off cap of
+  2, tried for the corpus's cost, was not confirmed beside it and takes part of its gain — both
+  measured in scratch builds with slice WS-L1.4's change, which ships them as the integrator
+  decides. The go/no-go table is in
+  [crates/mt-conformance/benches/RESULTS.md](crates/mt-conformance/benches/RESULTS.md) and
+  [ADR-022](docs/adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)'s notes of slice P2.2.
+  `level0_costs` brackets every run, gives every candidate send a method of its own — a send from
+  a doit's own loop filled its frame's eight slots and measured the full-table path instead —,
+  defines its class and waits for the image's actors with candidacy off, measures the kernels over
+  environment sizes and 1 µs bodies, and gains the `idle` rows of a suppressed callee and of a full
+  table, the reference executor in `thrash` and the seeded workloads in `corpus`.
 
 ### Changed
 
@@ -352,6 +372,14 @@ from 0.1.0 on.
   string literal beginning with é parses in 53 ms where it took 2.3 s, `WebAssets` in 0.25 s where
   it took 1.8 s, `CorpusParseTest >> testParsesClassGroup16` in 0.6 s where it took 2.2 s (ADR-022
   "Implementation notes of slice B8.2").
+- Under `--level0`, a candidate send that finds its process's attempt table full now runs inline at
+  once, before the operands' checks, the authority's verdict and the scheduler's slot lookup. The
+  table fills when a loop's own frame keeps its eight resolved slots until it returns. On that path
+  a send costs about 60 ns where it took 86 (the idle full-table row +1.37 % under the flag where it
+  was +3.03 %, WS-P2.2's measurement), and nothing else moves. The predictor's floor is 15 µs where
+  it was 30 (WS-P2.2's Holds 6 and 7): the eight-way kernel of 10 µs bodies runs 1.86× faster with
+  the flag on 15 workers where it ran 1.01× (slice WS-L1.4; ADR-022 "Implementation notes of slice
+  L1.4"). Without the flag nothing changes.
 
 ## [0.1.0] - 2026-10-28
 

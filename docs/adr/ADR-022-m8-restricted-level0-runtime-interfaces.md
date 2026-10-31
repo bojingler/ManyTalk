@@ -4510,6 +4510,162 @@ from the doit's loop.
 green on it with these notes. The constants are unchanged (P2.2's). Nothing of the slice runs,
 and the measuring lock is free.
 
+## Implementation notes of slice L1.4 (WS-L, round 2)
+
+Slice WS-L1.4 (2026-10-30) on main c4cf6df, where WS-E9.2, WS-D8.2 and L1.3's notes are merged. It
+adopts L1.3's second try, the fail-fast on a full attempt table (WS-P2.2's finding), which L1.3
+had reverted on a reading that did not reproduce.
+
+**The change** (`mt-interp::level0`, `Interpreter::level0_consider`). After the process's cheap
+checks — themselves after the predictor's say, so that its side effects stay as they were — an
+existing table is swept, and with no free slot the send runs inline at once:
+
+```rust
+if let Some(table) = process.level0.as_deref() {
+    self.level0_sweep(heap, process, table);
+    table.free_slot()?;
+}
+```
+
+The later `level0_sweep` before the slot search went: an existing table has been swept by then,
+and a new one is all free. A send whose table is full — eight slots resolved and kept by a loop's
+own frame until it returns (D.5), or live — so no longer pays the operands' checks, the authority's
+`verdict_at`, the scheduler's slot lookup, the `Arc` clone or `take_inline`, which the full table
+makes moot. Candidacy is counted where it was, and the suites' and soaks' counts are main's. One
+corner behaves differently. A send that a rewind left its frame at (H.3's inline-once flag) and
+that finds the table full now keeps its flag for its next candidacy, where the old order spent it
+on the full table; it still runs inline once, a little later. The code is the patch L1.3's notes
+recorded, which P2.2 measured: only its comment and `level0_consider`'s rustdoc name this slice,
+and its `if table.free_slot().is_none() { return None; }` is written `table.free_slot()?;` for
+clippy's `question_mark` lint, the same code.
+
+**The measurement: WS-P2.2's Hold 2** (20:49–21:36, quiet), in the `RESULTS.md` section of commit
+f58963ef on branch `worktree-agent-a5777db4e6504b9bc`. P2.2 built a scratch build `fullfst` of
+exactly this patch, at a source path of the same length as the tree it was compared with: c28a66e,
+main c4cf6df plus P2.2's benches.
+- **The full-table idle row** (P2.2's `full` row, a looped pure method sent from the loop's own
+  frame): +3.03 % (2.18–3.61 %) under the flag on main, about 86 ns a send; +1.37 % (1.25–2.50 %)
+  with `fullfst`, about 60 ns.
+- **Every other idle row**, flag off and on, within −0.6 % to +0.3 % of main's.
+
+L1.3's +16 ms reading of the `Plain` loop did not reproduce. It came from the path length, which
+changes the strings a binary embeds, as L1.3's notes suspected. By L1.3's keep rule — the full-table
+path falls beyond its spread, and no idle row moves beyond its own — the change is kept.
+
+**The floor, and a cap tried and not kept** (a commit of its own, after the fail-fast). The
+measurement is WS-P2.2's Holds 6 (03:16–03:51, mostly quiet) and 7 (03:56–04:32, quiet), in the
+`RESULTS.md` of its branch `worktree-agent-a5777db4e6504b9bc` once written up. Hold 6 measured each
+constant as a one-constant scratch build against c28a66e at an equal-length path. Hold 7 measured
+the three changes together as a scratch build `l14-all`: this slice's fail-fast, the floor at
+15 µs and the cap at 2.
+- **`LEVEL0_FLOOR_NS`, 30 → 15 µs, kept**, and `LEVEL0_CREDIT_NS` with it, which equals the floor
+  by definition.
+  - The eight-way kernel of 10 µs bodies goes from 1.01× to 1.86× on 15 workers (96 744 of
+    100 000 sends attempted): its attempts are no longer found zero-overlap.
+  - The four-way one stays at 1.00×: its attempts still finish under 15 µs, since the floor counts
+    from the issue to the completion and so takes the wake's time in with the body's.
+  - `thrash`, idle and the 1 µs and 100 µs kernels do not move.
+- **`LEVEL0_BACKOFF_MAX`, 10 → 2, tried and not kept.** With it, a method is suppressed for 2 and
+  then 4 candidacies, and after its third lesson until the code epoch moves.
+  - Alone (Hold 6), it took the corpus's common tests to +9.9 % under the flag from +12.0 %: 3
+    guard drops before a method's lasting suppression instead of 11, and 12 zero-overlap attempts
+    instead of 44.
+  - Beside the floor (Hold 7), that gain was not confirmed: the flag cost 10.9 % with `l14-all`
+    against 10.0 % on c28a66e, and c28a66e alone ranges 10.0–12.1 % across Holds 5 to 7.
+  - It also cut the floor's gain. The eight-way 10 µs kernel read 1.67× / 1.63× against 1.86×
+    with the floor alone: a record's third back-off lasts until the epoch moves, so 7 876 of
+    100 000 sends were no candidates at all, and 168 were counted down, (2 + 4) per record.
+  - The 100 µs kernels, thrash, idle and the full-table row (50 against 92 ns a send) were as
+    before.
+
+Following P2.2's recommendation, the integrator decided: this slice ships the fail-fast and the
+15 µs floor, and the cap stays at 10. The floor had been set at three times A11.6's measured push
+wake (7–13 µs) before anything speculated; P2.2's table shows the shorter floor gaining where
+attempts of 10 µs run beside each other, and costing no row. No test asserts either constant's
+value.
+
+**Verification** (on main c4cf6df with the change, each heavy job started through a guard that
+waits while the measuring lock exists):
+- **The suite**, 1772 tests: 1681 passing and 91 skipped without the flag under each executor;
+  1728 and 44 with it — main c4cf6df's counts, its reference runs taken beside.
+- **The fault-injection build**: 1725 and 47 without the flag, all 1772 passing with it.
+- **`Conformance-LevelZero` under `--level0`**: 47 of 47 over reference seeds 1 to 300 and parallel
+  seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the debug build with each executor: 47 of 47 with
+  each (the parallel run under `--timeout 300`, the 10 s default too short for a debug build
+  collecting at every seventh allocation).
+- **The model and the rows**: `level0_model` at its full bound with every seeded defect;
+  `level0_rows`.
+- **`scripts/check.sh`**: green (23:02–23:20, begun through the guard once WS-P2.2's lock was
+  gone). A first run from 22:16 stopped at clippy's `question_mark` lint on the patch's
+  `if … is_none() { return None; }`, now `table.free_slot()?;`. The suite's counts above were
+  taken before that rewrite, which is the same code.
+- **The live gauge's test** (below): `mt-interp`'s Level 0 tests, 13 of 13, the new one among
+  them.
+- **The image**: 574 classes and 6847 methods, as main's; runtime layout 9; version 0.1.0.
+
+All of it again on the final code, the fail-fast and the 15 µs floor (05:08–05:44, the lock
+free throughout):
+- every suite count above;
+- `Conformance-LevelZero` 47 of 47 over reference seeds 1 to 300 and parallel seeds 1 to 100, and
+  under GC stress 7 with each executor;
+- `level0_model` at its full bound and `level0_rows`;
+- `mt-interp`'s Level 0 tests, 13 of 13;
+- `scripts/check.sh` green (05:26–05:44).
+
+A run with the cap at 2 as well had passed the suites, the soaks, GC stress, the model and the
+rows (03:55–04:49) before the decision. Its `check.sh` was stopped, and the back-off test it had
+needed restated in the cap's terms is back as it was.
+
+**The live gauge** (WS-P2.2's question from its Hold 3). After the soak's selection ran once under
+the flag on 15 workers — 118 classes and 974 tests; 31 374 attempts, 17 950 accepted, 13 163
+dropped — 100 attempts were counted live at the pass's end. Does the gauge stay exact when owners
+end with abandoned attempts? It does, by construction:
+- Every attempt raises the gauge once, at its issue (`level0_issue`, beside `attempts`).
+- It lowers the gauge exactly once, with exactly one of `accepted` or `dropped`:
+  - `level0_accept` at an acceptance;
+  - `level0_count_drop` at the owner's look at a dropped slot or a stale one;
+  - `level0_abandon` at an abandonment — C.7's later slots, C.8's cancellation, or the owner's end
+    in `level0_end` — counted once under the issue record's `abandoned`.
+- The drops that follow an abandonment count nothing more: the owner's `Held → Dropped` and
+  `Done → Dropped` compare-and-swaps, the runner's second looks after its publication and after
+  its hand-back (818edce), and the owner's look again (`level0_settle_abandoned`).
+
+So within any one snapshot `attempts − accepted − dropped` equals the gauge, and an owner that
+settles leaves nothing live: `level0_end` abandons whatever it has not resolved. The new test
+`an_owner_cancelled_with_live_attempts_gives_each_back_to_the_live_gauge_once` (`mt-interp`'s
+Level 0 tests, seeds 1 to 3) checks this for a structured child cancelled by its sibling's failure
+with an attempt it never observed: the attempt is counted as dropped by cancellation, every
+attempt is accepted or dropped, and nothing is live afterwards.
+
+The pass's 100 are attempts of processes that had not ended when it read the gauge, for instance
+a process parked with attempts issued and not yet observed. Its own figures differ from that
+identity, 261 against 100, so they mix windows or snapshots; read in one snapshot, after every
+process of the pass has ended, the gauge is 0. No accounting bug, so no fix.
+
+**Round 3's open WS-L questions**, from P2.2's notes. The same pass refused about 2.1 million
+candidacies past the predictor — full tables, inadmissible operands, a receiver never admissible —
+against its 31 374 attempts, so the first two questions weigh:
+- **A candidate whose receiver is never admissible.** `OrderedCollection >> roomFor:` in the
+  `Plain` loop's wrap-around is refused at the receiver test (C.1, an ordinary receiver whose slots
+  it reads) on every send. The predictor never learns of it, since a refusal teaches it nothing, so
+  the send pays its candidacy each time. One lever: a refusal that teaches the record, as a drop
+  does.
+- **A slot held by a long-lived frame** (D.5). An accepted slot is freed only when its issuing
+  frame returns, so a loop in a long-lived frame — a doit, a server's loop, an actor's turn
+  method — fills the table with eight resolved slots and speculates no more until it returns.
+  This slice makes that state cheap, not rare. A lever would free a resolved slot once its result
+  has been substituted wherever the frame can still read the deferred reference.
+- **One back-off cap for two kinds of lesson** (P2.2's Hold 7). `LEVEL0_BACKOFF_MAX` serves both
+  guard drops, which repeat at a cost, and zero-overlap lessons, which a run beside other work may
+  undo. The cap at 2 cut the floor's gain by taking a kernel's records out of candidacy for good.
+  A cap for drops alone would separate them.
+- **The floor measured on the attempt's own run.** The floor counts from the issue to the
+  completion, so it mixes the body's time with the wake's (P2.2's Hold 6). An attempt of 10 µs
+  waited for 10 µs reads 20, and one woken at once 10. The four-way 10 µs kernel stays under
+  15 µs and gains nothing. Measuring the floor on the run alone — `note_started` to `note_done`,
+  both already kept per slot — would give the full gain of the 10 µs kernels, and would not count
+  against the attempt a wake the owner's own scheduling caused.
+
 ## Implementation notes of slice A12.3 (WS-A12, round 2)
 
 Slice WS-A12.3 (J rows 5 and 6, L.5, L.9's row A12.3; ADR-018 G.3 and its open question 6; D37
@@ -5263,3 +5419,230 @@ other slices' runs, so no time here is a measurement):
   and the model check at its full bound (3 tests, 4.4 s); and `gate-stage7` — a dry run below 1000
   seeds — stage gate 7 with all 288 rows passing, both stage-7 rows `planned` → `passing`, the
   mode and soak gates passed. Nothing was written: the gate over 1000 seeds records the rows.
+
+## Implementation notes of slice P2.2 (WS-P2, round 2)
+
+Slice WS-P2.2 (L.5's round 2; L.9's row P2.2; G.1–G.5, H.2, H.4, H.5) on main 4af8938, merged with
+main c4cf6df (slices WS-E9.2, WS-D8.2 and WS-L1.3) before its first hold, so that every hold
+measured one tree: **c28a66e**, whose `manytalk` is c4cf6df's runtime — this slice changes no
+runtime code; main moved on during the pass (slices WS-W2.1 and WS-W2.2, runtime layout 10) and
+the pass stayed on c28a66e, as the integrator ruled. It measured every row of G.1 with the flag on
+against the flag off in seven holds of the measuring lock (2026-10-30 19:03 to 2026-10-31 04:32),
+tried the predictor's defaults the numbers pointed at, and gives the owner G.5's go/no-go table for
+round 3. What landed, with the exact names:
+
+- **`crates/mt-conformance/benches/support/mod.rs`**: `Bracket` (a timed run's two CPU readings
+  and its tries; `marked`, `shown`), `Bracketer` (`from_args`: `--tries N`, default 2, and
+  `--brackets off`; `run`; `forget`; the reading after a run is the next run's before) and
+  `brackets_summary` — G.2's "every run bracketed by CPU readings", which P2.1's benches did per
+  section.
+- **`crates/mt-conformance/benches/level0_costs.rs`**:
+  - every timed run bracketed and a marked one repeated, every section printing each run's time
+    and readings under its tables, and every ratio with its range over the paired runs (round k's
+    flag-off run against its flag-on run);
+  - **every candidate send in a method of its own**: `attempt` sends `one:` from `oneVia:`,
+    `handoff` `zero:` from `zeroVia:`, `thrash`'s no-overlap row `pure50:` from `pure50Via:`;
+  - every doit defines `Level0Bench` inside `RuntimeDiagnostics withoutLevelZeroDo:` (the class
+    its block's answer) and waits there, before its counts and its clock, until the image's actors
+    are idle (`Level0Case >> waitForIdleActors`' condition);
+  - `idle` gains two rows (`--idle-rows plain,rejected,pure,suppressed,full`, `--idle-runs N`): a
+    candidate the predictor suppresses (`looped:` from `loopedVia:`) and the same candidate sent
+    from the loop's own frame (the full table);
+  - `thrash` runs under the reference executor too and names the method each count comes from;
+    `kernels` takes `--bodies` (1 µs bodies on request), `--ways`, `--shapes` and `--pads` (each
+    row at each environment size, the speed-ups size by size and their median); every section but
+    `corpus` takes `--executors`; `corpus` takes medians of `--runs` (P2.1 capped it at 3) and
+    times `Conformance-LevelZero`'s seeded workloads (`--workload-seeds`, WS-D8.2's families) with
+    their counts.
+
+**What P2.1's bench measured, and what it did not.** An accepted slot stays `Resolved` until its
+issuing frame returns (D.5). P2.1's `attempt`, `handoff` and `pure50:` rows sent their candidate
+from the doit's own loop: after eight acceptances the table was full, and every later send ran
+inline through the whole candidacy test (`level0_consider`) — those rows measured that path, about
+90 ns a send, not an attempt and not the predictor (WS-L1.2's "9 attempts, then none", which
+WS-L1.3's notes corrected on this slice's reading). Two defects of this slice's own bench were found
+in Hold 1 and fixed before their rows were measured again: the `SystemChangeNotifier`'s turns that
+a doit's definition of `Level0Bench` starts ran inside the timed loops under the flag (a stray
+attempt a row; 5194744), and one send of that definition — the in-image compiler's, a class
+receiver with literal arguments — was attempted and accepted in the doit's own frame, so that its
+slot stayed `Resolved` for the whole loop and every 8-way kernel call had seven slots (8 750
+attempts for 10 000 sends, 3.12–3.13× on 15 workers where all eight attempted read 4.92–5.53×;
+b36407f, 8408ded).
+
+**The method as run.** Seven holds in the integrator's windows, each held by the scratch
+`hold.py` (the lock created with `O_EXCL`; a quiet reading — total CPU, user + sys of the second
+sample of `top -l 2 -n 0 -s 2`, below 5 % — before a hold's first command, at most 25 minutes'
+wait, and before every command, at most 3 minutes', then run anyway with every run's readings
+given; at most 60 minutes; the lock released on every exit). The flag on and off alternate run by
+run in one binary, the first of a pair round by round, the builds in turn where several run; one
+warm-up of each, the median of 5 (the `idle` row's of 7 in Hold 1); every timed run bracketed, a
+run read at 5 % or more repeated once and kept marked when both tries were. Every binary is a
+release build of a `git archive` of c28a66e, its sources and target at paths of the same length
+(a binary embeds its sources' paths, and WS-L1.3 saw a path's length alone move C.1's loop by
+0.5–1.4 %), over the image it built — byte for byte this tree's for every build. Scratch builds
+from the same archive with one change each, never merged: `nosupzo` (`level0_learn`'s zero-overlap
+lesson off), `fullfst` (WS-L1.3's try 2), `floor15` (`LEVEL0_FLOOR_NS` 15 µs), `bkoff02`
+(`LEVEL0_BACKOFF_MAX` 2) and `l14-all` (WS-L1.4's patch eeb47be5 with both constants). P2.1's builds
+of the release tree (9b2c121), M8.0 (9e0b819) and e4b4bfb served the flag-off rows.
+
+**The holds** (each one's commands, runs, repeats and readings in `RESULTS.md`'s holds table):
+
+| hold | the lock | what it measured |
+|---|---|---|
+| 1 | 19:03:38–19:43:50 | the kernels of 100 µs bodies; `idle` (7 runs); `thrash`; `attempt`, `handoff` |
+| 2 | 20:49:18–21:36:13 | the 8-way kernels again; `attempt`, `handoff` on `nosupzo` and `fullfst`; five `idle` rows against `fullfst`; `collect` |
+| 3 | 22:17:03–23:02:50 | `corpus` (no quiet reading until 22:33:56: another slice's test run, begun before the lock) |
+| 4 | 23:46:43–00:45:12 | the decisive kernel rows over three sizes; the 10 µs and 1 000 µs kernels (from about 00:15 WS-W2.2's debug builds inside the lock) |
+| 5 | 01:06:02–01:45:06 | G.4's flag-off rows; the 10 µs kernels on `nosupzo`; the per-test durations; the member lead |
+| 6 | 03:16:23–03:51:52 | `floor15` and `bkoff02` against this tree |
+| 7 | 03:56:29–04:32:20 | `l14-all` (the three changes together) against this tree: the 10 µs and 100 µs kernels, `thrash`, two `idle` rows, the per-test durations |
+
+**The numbers at a glance** (15 workers unless named; `RESULTS.md`, "ManyTalk 0.2: restricted
+Level 0 behind `--level0` (pass 2, every row of G.1 on c28a66e)"):
+
+- *The win* (`kernels`): 100 µs bodies — the 4-way **3.15× and 3.45×** (ordinary and class
+  receivers, medians of three environment sizes), the 8-way **5.10× and 5.53×**; 1 000 µs bodies
+  1.86–1.96×, 3.42–3.66× and 6.40–6.56× for n = 2, 4, 8 on 8 and 15 workers; 10 µs and 1 µs bodies
+  1.0× (the predictor's floor keeps them inline; attempted at every send, 10 µs bodies reach 1.63×
+  and 2.04×; with WS-L1.4's three changes the 8-way kernel of 10 µs bodies 1.63–1.67×); the
+  reference executor and one worker 0.95–1.08× (layout spread on 1.0) but for the 8-way of 10 µs
+  bodies under the reference executor, **0.89–0.90×**.
+- *The idle cost*: G.1's two rows **−0.22 % and −0.65 %** (Hold 1, medians of three sizes, 7 runs),
+  −0.62 % and −0.16 % in Hold 2; C.1's loop verbatim −0.29 % and −0.62 %; a suppressed callee
+  −0.49 %; a candidate sent from its loop's own frame (the full table) **+3.03 %**, +1.37 % with
+  try 2 (Hold 7: +2.13 % on this tree, +1.97 % with WS-L1.4's three changes).
+- *Fallback progress* (`thrash`): **1.00–1.02×** with H.2's counts to the unit (11 drops, then 2 046
+  suppressed candidacies, then the sends never considered).
+- *Speculative bookkeeping*: an attempt **0.86 µs** on one worker and **1.37 µs** on 15, a 0 µs
+  round trip **2.35 µs** (the continuation helps 99.9 % of what it observes at once); a send of a
+  method suppressed until the epoch moves 5–15 ns.
+- *`collect:`*: 0.99× and 1.00× (D.5).
+- *The corpus*: the fixpoint 1.01×; on the tests both settings pass, the flag costs **10–12 % of
+  the suite** and about 14 % of the soak's selection, from guard drops and their rewinds in
+  compiler-like code; the seeded workloads 1.04× under the reference executor and 0.95× on 15
+  workers.
+- *The flag-off rows* (G.4): the checks **10.19×, 9.10× and 5.81×** (warm 10.21×, 8.87×, 5.89×), the
+  release tree beside them within 4 %; C.1's loop within 2 % of M8.0's and the release tree's.
+
+**The go/no-go table (G.5)** — the owner's in round 3; c28a66e, the release machine:
+
+| G.5 | criterion | measured | met? |
+|---|---|---|---|
+| (i) | the 4-way kernel of 100 µs bodies at least 2× on 15 workers | **3.15×** ordinary receivers, **3.45×** class receivers — medians of three environment sizes, 3.14–3.48× at every size; 3.14–3.43× in Holds 1, 6 and 7, the flag-on runs in two groups by a helper's placement, the slower still about 2.9× | **met** |
+| (i) | the 8-way kernel of 100 µs bodies at least 3× on 15 workers | **5.10×** ordinary, **5.53×** class — 5.09–5.55× at every size; 4.92–5.53× in Holds 2, 6 and 7 | **met** |
+| (ii) | the idle cost of the candidacy test at most 2 % of the `Plain` loop | over a method the summary rejects **−0.22 %**, over a `MAY_SPECULATE` method under the cost hint **−0.65 %** (medians of three sizes, 7 runs; Hold 2 −0.62 % and −0.16 %); C.1's loop verbatim −0.29 %, −0.62 % and −0.82 % (Holds 1, 2 and 7) | **met** |
+| — | not named by G.5: a candidate sent from a loop's own frame, its table full after eight acceptances (D.5) | **+3.03 %** on this tree in Hold 2 and +2.13 % in Hold 7 (86 and 92 ns a send); **+1.37 %** with try 2 (`fullfst`, Hold 2, 60 ns) and +1.97 % with WS-L1.4's three changes (Hold 7, 50 ns) | 2 to 3 % on this tree, 1.4 to 2.0 % with WS-L1.4 |
+| (iii) | the thrash workload within 1.5× of its flag-off time, its long-prefix row included, the suppression visible | **1.00×** short prefix, **1.02×** long prefix, **1.00×** no overlap (reference executor; 0.98–1.02× on 15 workers in Holds 1, 6 and 7); 11 drops, 2 046 suppressed candidacies, 17 933 sends never considered | **met** |
+| (iv) | the flag-off rows hold (G.4), the suite's flag-off outcomes and traces unchanged (F.6) | the checks **10.19×, 9.10×, 5.81×** against 8×, 7×, 5× (warm 10.21×, 8.87×, 5.89×); C.1's loop within 2 % of M8.0's and the release tree's at three sizes; the suite 1 772 tests, 1 681 passing and 91 skipped without the flag under each executor, main's; the stage-7 gate over 100 seeds: 3 193 outcomes and 65 traces the oracle's (WS-D8.2); the pass traces against the 0.1.0 binary not compared (D8.2's departure 7: its results carry none) | **met** (the trace comparison with 0.1.0 as WS-D8.2 left it) |
+
+**The honest expectation G.3 asks the README and the CHANGELOG to state**: restricted Level 0 wins
+on several independent pure sends of 100 µs or more inside one method — on 15 workers the 4-way
+kernel runs 3.15–3.45× and the 8-way 5.10–5.53× faster, the 8-way of 1 000 µs bodies 6.4× —; with
+the stream defaults 10 µs bodies gain nothing (the predictor's floor keeps them inline), and
+WS-L1.4's floor of 15 µs brings the 8-way kernel of 10 µs bodies to 1.6–1.9× but not the 4-way;
+loops, collections and transaction-heavy code gain nothing (`collect:` 1.00×); and code the summary
+takes for pure but that reads mutable state pays: on the tests the corpus runs with the flag and
+without, the flag costs about 10 to 12 % of the suite's time and about 14 % of the soak's
+selection's, from guard drops and their rewinds in compiler-like code — with WS-L1.4's three changes
+as without them (Hold 7). Should the flag be removed (A.4, L.6), the removal touches the
+`--level0` option and its help, the `Level0` and `Speculative` modes' dispatch and modules,
+`Conformance-LevelZero` with its workloads, the stage-7 plan and gate (`scripts/stage7-gate.sh`,
+`tools/level0_diff.py` with their tests, the release gate's step 1b and step 3's two flagged legs),
+the statement's stage-7 rows (back to `missing`, `STATEMENT_STAGE` 7), `level0_costs` and this
+section of `RESULTS.md` (WS-D8.2's notes "For the integrator"); the release is 0.2.0 either way
+(D47).
+
+**The predictor's defaults (H.2).** G.5's rows are met with the stream defaults, and no constant
+can move them. Two numbers pointed at two values, each tried alone in Hold 6 and together with
+try 2 in Hold 7: `LEVEL0_FLOOR_NS` 15 µs (the 10 µs kernels, attempted at every send, reach
+1.6–2.0×) doubles the 8-way kernel of 10 µs bodies (1.01× to 1.86×) and leaves the 4-way at 1.0× —
+the floor counts from the issue to the completion, the wake included, and a 4-way call's attempts
+finish under 15 µs —; `LEVEL0_BACKOFF_MAX` 2 took the corpus's cost under the flag from 12.0 % to
+9.9 % of the suite's common tests in Hold 6 (three drops rather than eleven before a method's
+suppression lasts). Neither moves the 1 µs bodies, the 100 µs kernels, the thrash workload or the
+idle loop. By the keep rule both were kept after Hold 6; the integrator ruled that they ship with
+slice WS-L1.4, beside try 2, after this pass, so that every table stays on c28a66e, and that the
+reserve hold measure the three together (`l14-all`, WS-L1.4's eeb47be5 with both constants). **Hold
+7 moves two things beyond Holds 2 and 6.** The floor and the back-off cap interact on the 8-way
+kernel of 10 µs bodies: 1.67× (class receivers; 1.63× ordinary) where the floor alone read 1.86×;
+the floor alone attempted 96 744 of the 100 000 sends and counted 3 256 down, the three changes
+attempt 91 956 and count 168 down, and their other 7 876 sends count as no candidate — what a
+record suppressed until the epoch moves makes of a send: an 8-way call's attempts that finish
+under 15 µs give a worker four zero-overlap observations in a row now and then, and with the cap at
+2 a record's third back-off lasts (the 8-way kernel of 100 µs bodies attempts all its 10 000 sends
+with the three changes, so try 2 does not find the table full there). And the cap's gain on the
+corpus is not confirmed: 10.9 % with the three changes against this tree's 10.0 % in the same hold,
+this tree's own reading between 10.0 and 12.1 % over Holds 5 to 7. The rest reads as in Holds 2 and
+6: the 100 µs kernels, the thrash workload (three drops before the suppression lasts), the idle
+loop, and the full table cheaper with try 2 at every size (50 against 92 ns a send). **By the keep
+rule the floor and try 2 are kept and the back-off cap is not**: its target is not moved beyond
+the spread, and it takes part of the floor's gain — this slice's reading for WS-L1.4 is try 2 and
+`LEVEL0_FLOOR_NS` 15 µs, `LEVEL0_BACKOFF_MAX` left at 10; what WS-L1.4 ships is the integrator's
+decision. Not tried, no number pointing at them: `LEVEL0_ZERO_OVERLAP`, `LEVEL0_ELIGIBLE_SENDS`,
+`PREDICTOR_ENTRIES` and
+`PREDICTOR_WAYS`, `LEVEL0_SLOTS` (eight suffice an 8-way kernel once no long-lived frame holds a
+slot), `LEVEL0_CHUNK_WORDS`.
+
+**For WS-L in round 3** (the mechanism is not this slice's; each question went to the integrator as
+it came): (1) *the full table* — WS-L1.4, try 2, after this pass; (2) *a candidate whose receiver
+is never admissible*: `OrderedCollection >> roomFor:` passes the cost hint and reads its ordinary
+receiver, so each of its sends counts a candidacy, takes the predictor's lookup and the process's
+checks and is refused at the receiver's test, for ever (10 000 sends, 10 000 candidacies, no
+attempt); C.1's loop meets it at every wrap-around of its `OrderedCollection` — the lever a test of
+the receiver's shape before the consider path, or a lesson from the refusal; (3) *a slot held by
+a long-lived frame* (D.5): a doit, a server's loop or a test that once had an attempt accepted keeps
+the slot for its life — the bench's own defect above; (4) *the reference executor's attempts*: H.2's
+reference rule counts zero overlap only for an attempt its owner helped or waited for, and one the
+seed runs as an entry before the owner looks is neither, so the 8-way kernel keeps issuing — 68 162
+of 100 000 sends of 10 µs bodies, 0.89–0.90× —; (5) *the floor on the attempt's own run*: counted
+from the attempt's start rather than its issue, a floor would admit the 4-way kernel of 10 µs bodies
+as it admits the 8-way; (6) *one back-off cap for two lessons*: `LEVEL0_BACKOFF_MAX` serves the
+guard drops (the corpus's, where a cap of 2 would spare rewinds) and the zero-overlap observations
+(the 10 µs kernels', where it suppresses for good a method that overlaps most of the time, Hold 7)
+— a cap for drops alone would separate them. The live gauge's question (100 at the end of the
+composed soak pass) is answered by WS-L1.4: exact by construction.
+
+**Departures**, each decided conservatively:
+
+1. *Seven holds, not six*: the integrator added WS-L1.3's try 2 (`fullfst`) to Hold 2 and moved the
+   10 µs and 1 000 µs kernels to a hold of their own; the reserve hold measured the three changes
+   WS-L1.4 ships, together.
+2. *The rows P2.1's bench built, rebuilt*: each candidate send in a method of its own, the class's
+   definition and the wait for idle actors with candidacy off — what G.1's rows mean, which the
+   bench as built did not measure.
+3. *Every run bracketed by the bench itself* (`Bracketer`), not by a driver around whole commands;
+   a marked run repeated once, kept marked when both tries were.
+4. *An attempt's cost on a scratch build* (`nosupzo`): with the stream defaults a send observed at
+   once is suppressed after four observations, and G.3's µs per attempt needs every send attempted.
+5. *The corpus's ratios read on the tests both settings pass* (the per-test durations of
+   `--coverage` runs): under the flag 47 tests run that skip without it, so the commands' wall
+   times compare different work.
+6. *The constants not committed here*: the floor kept by the keep rule, the back-off cap kept after
+   Hold 6 and not confirmed by Hold 7; with try 2 they are WS-L1.4's to ship after this pass (the
+   integrator's ruling), Holds 2, 6 and 7 their measurement.
+7. *No profile of the member's 0.05 µs*: it read 0.02–0.04 µs, inside its runs' spread; left to
+   P2.3.
+
+**For P2.3 and WS-H2.2.** `level0_costs` as now built (above): give `--pads 0,1280,2560` to the
+decisive kernel rows, whose flag-off loop falls in two layout groups about 8 % apart, and read the
+paired runs' ranges; the 4-way kernel's flag-on runs fall in two groups by a helper's placement on
+an efficiency core (about 305 and 355 ms). The idle row: the verbatim loop now considers candidates
+of its own (its `OrderedCollection`'s wrap-around). The corpus row: compare the tests both settings
+pass. The flag-off baseline's checks on this tree read 10.19×, 9.10× and 5.81×, and
+`tools/baseline_check.py` answers "re-measure" on every tree after 9e0b819, as its contract means it
+to, until P2.3's section. For H2.2: the honest expectation above, and G.3's numbers — the 4-way
+3.15–3.45×, the 8-way 5.10–5.53×, the idle cost within 0.7 %, the thrash workload within 1.02×,
+the corpus about 10 to 12 %, with WS-L1.4's three changes as without them.
+
+**Verification.** The slice changes no runtime code: its `manytalk` is c4cf6df's, and the suite's
+counts are main's — 1 772 tests, 1 681 passed and 91 skipped under each executor without the flag,
+1 728 passed and 44 skipped with it, in every run of the corpus's commands and durations (Holds 3,
+5, 6 and 7). `scripts/check.sh` passed on the final tree (2026-10-31, the lock free): the format,
+the build, the workspace's tests (1 161 passed, 4 ignored), clippy with and without
+`barrier-stats`, rustdoc, the corpus lint, `Conformance-LevelZero` under the flag 47 of 47 under
+each executor, the conformance matrix (307 requirements), `tools/docs_check.py` (119 links in 80
+files), the embedded assets and the tools' 307 tests. The bench ran as committed in the holds that
+name its commit (5194744, b36407f, 435385f, f1997780), and every command's output gives each run's
+readings. `tools/baseline_check.py` answers "re-measure" on this tree (149 files changed since
+9e0b819) and, given Hold 5's `family_costs` output, reports the three checks passing. Seven holds,
+each lock released on its exit; no lock held and no process of the slice running at its end.
