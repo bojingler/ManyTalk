@@ -153,9 +153,22 @@ fn accept_read_and_write_time_out() {
     );
     assert!(started.elapsed() >= Duration::from_millis(60));
 
-    // The peer never reads, so a write larger than the socket buffers cannot finish in time.
+    // The peer never reads, so writes larger than the socket buffers cannot all finish in time.
+    // One such write suffices on macOS; Windows' loopback took a whole 32 MiB write into its
+    // buffers on the owner's machine (ADR-024's notes of slice N1.1), so the flood is sent until a
+    // write does not complete, at most 32 times.
     let flood = vec![0x5a; 32 << 20];
-    let first = net.write(connection, &flood, Some(Duration::from_millis(100)));
+    let mut first = None;
+    for _ in 0..32 {
+        match net.write(connection, &flood, Some(Duration::from_millis(100))) {
+            Ok(written) if written == flood.len() => {}
+            other => {
+                first = Some(other);
+                break;
+            }
+        }
+    }
+    let first = first.expect("a write of the flood ran into its deadline");
     if cfg!(windows) {
         // ADR-024 B.12: a send that times out on Windows has taken an unknown part of its bytes,
         // so the write fails and shuts the connection down instead of answering a short count;
