@@ -252,7 +252,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
             );
             assert_eq!(
                 with(flag, "StagedConformance current"),
-                "ManyTalk 0.1.0 (the reference language, stages 1 to 6, restricted Level 0 \
+                "ManyTalk 0.2.0 (the reference language, stages 1 to 6, restricted Level 0 \
                  (--level0))"
             );
             assert_eq!(

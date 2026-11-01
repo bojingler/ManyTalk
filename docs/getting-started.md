@@ -454,7 +454,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 or 0.2 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove…:** removes the selected class or package after a confirmation; a package goes once its

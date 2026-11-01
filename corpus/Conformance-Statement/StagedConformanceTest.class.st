@@ -1,6 +1,6 @@
-"The staged-conformance statement of ManyTalk 0.1 (ADR-021 A.2; spec §21.1, §21.4, §21.6,
-§34.1, §34.2) as tests, one or two per row, each proving the rejection before effect the statement
-names and reading the image's own copy, StagedConformance current:
+"The staged-conformance statement of ManyTalk 0.2 (ADR-021 A.2 as ADR-022 A.3 changes it; spec
+§21.1, §21.4, §21.6, §34.1, §34.2) as tests, one or two per row, each proving the rejection
+before effect the statement names and reading the image's own copy, StagedConformance current:
 
 - R-21.1-01, Level 0 off by default, behind manytalk --level0 (ADR-022 A.3; slice WS-D8.1): the
   record (a read-only value: version, stages 1 to 6, and levelZero the session's mode — #disabled
@@ -30,8 +30,9 @@ names and reading the image's own copy, StagedConformance current:
 - R-21.1-08, a debugger: no debug authority and no debugger asset; over a ToolSession on a
   RecordingConnection the inspector's operations read under the session task's own authority
   (WS-E8.3) — another principal's object, the retained alias of a unit an actor took, answers
-  notReadable with OwnershipError and never its contents — and inspect.elements (cut from 0.1)
-  and server.cancelConnection answer unavailable, the latter until WS-E8.4, reaching no other
+  notReadable with OwnershipError and never its contents, inspect.elements' pages too since
+  WS-E9.2 (cut from 0.1) —, and server.cancelConnection, a control of the listener since WS-E8.4,
+  answers unavailable without one and #notFound for a pid it does not hold, reaching no other
   process's context.
 
 Every test runs under both executors, with and without manytalk --level0, and in the stage-6
@@ -68,7 +69,7 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	statement := StagedConformance current.
 	self assert: statement isValue.
 	self assert: statement == StagedConformance current.
-	self assert: '0.1.0' equals: statement version.
+	self assert: '0.2.0' equals: statement version.
 	self assert: #(1 2 3 4 5 6) equals: statement stages.
 	self assert: mode equals: statement levelZero.
 	self assert: #absent equals: statement replay.
@@ -80,8 +81,8 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self assert: #absent equals: statement debugger.
 	self assert: #(#'macos-arm64') equals: statement platforms.
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
-	self assert: '0.1.0' equals: StagedConformance current version.
-	self assert: (statement printString includesSubstring: '0.1.0').
+	self assert: '0.2.0' equals: StagedConformance current version.
+	self assert: (statement printString includesSubstring: '0.2.0').
 	mode == #restricted
 		ifTrue: [
 			self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').

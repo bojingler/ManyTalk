@@ -247,7 +247,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 10)\n"
+        "manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

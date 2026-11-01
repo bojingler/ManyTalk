@@ -154,7 +154,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.1.0",
+    "manytalk": "0.2.0",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
