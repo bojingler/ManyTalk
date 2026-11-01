@@ -74,6 +74,9 @@ fi
 platform=${MT_PLATFORM:-$(uname -s)}
 case $platform in
     MINGW*|MSYS*|CYGWIN*|windows)
+        # The step runner's interpreter by its own path: python3 may be an app execution alias
+        # there, whose interpreter Windows starts outside the job of the step (ADR-024 C.2).
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3
         if command -v cygpath > /dev/null 2>&1; then out=$(cygpath -m "$out"); fi ;;
 esac
 # The Rust rows' and the exit tests' test threads: --test-threads, else the machine's bound where
@@ -189,7 +192,7 @@ run_step() {
                 status=$?
                 rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
         MINGW*|MSYS*|CYGWIN*|windows)
-                python3 -B tools/proctree.py --name stage6-gate --limit "$limit" --log "$log" -- "$@"
+                "${python:-python3}" -B tools/proctree.py --name stage6-gate --limit "$limit" --log "$log" -- "$@"
                 status=$?
                 rss=$(awk '/^proctree: peak memory [0-9]+ MB/ { print $4 " MB" }' "$log") ;;
         Linux)  if [[ -x /usr/bin/time ]]; then

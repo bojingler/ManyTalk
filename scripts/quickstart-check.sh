@@ -45,8 +45,13 @@ checkout=$PWD
 # environment variable's value only when it looks like a path; ADR-024 C.1), elsewhere unchanged.
 platform=${MT_PLATFORM:-$(uname -s)}
 windows=
+python=python3
 case $platform in
-    MINGW*|MSYS*|CYGWIN*|windows) windows=1 ;;
+    MINGW*|MSYS*|CYGWIN*|windows)
+        windows=1
+        # The interpreter by its own path: python3 may be an app execution alias there, whose
+        # interpreter Windows starts outside the job of the step that runs this script.
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3 ;;
 esac
 native_path() {
     if [[ -n $windows ]] && command -v cygpath > /dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
@@ -134,7 +139,7 @@ stamp=$scratch/cargo-home.stamp
 touch "$stamp"
 
 # 4. The block, line by line, by this checkout's tool (the clone's README is the input).
-python3 -B "$checkout/tools/quickstart_check.py" run --root "$root" "$root/README.md"
+"$python" -B "$checkout/tools/quickstart_check.py" run --root "$root" "$root/README.md"
 status=$?
 
 # The developer's CARGO_HOME was read only: nothing downloaded or unpacked into it.

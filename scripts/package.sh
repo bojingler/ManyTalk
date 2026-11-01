@@ -65,20 +65,26 @@ fail() { printf 'package: FAILED: %s\n' "$*" >&2; exit 1; }
 platform=${MT_PLATFORM:-$(uname -s)}
 windows=
 exe=
+python=python3
 case $platform in
-    MINGW*|MSYS*|CYGWIN*|windows) windows=1; exe=.exe ;;
+    MINGW*|MSYS*|CYGWIN*|windows)
+        windows=1
+        exe=.exe
+        # The interpreter by its own path: python3 may be an app execution alias there, whose
+        # interpreter Windows starts outside the job of the step that runs this script.
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3 ;;
 esac
 tools=$PWD/tools
 # limit SECONDS COMMAND...: the command under a wall-clock limit (on Windows a Job Object, so that a
 # hang ends with every process it started).
 if [[ -n $windows ]]; then
-    limit() { local seconds=$1; shift; python3 -B "$tools/proctree.py" --name package --limit "$seconds" -- "$@"; }
+    limit() { local seconds=$1; shift; "$python" -B "$tools/proctree.py" --name package --limit "$seconds" -- "$@"; }
 else
     limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 fi
 # list_archive ARCHIVE: its entries, one per line.
 list_archive() {
-    if [[ -n $windows ]]; then python3 -B "$tools/package_zip.py" list "$1"; else tar -t -z -f "$1"; fi
+    if [[ -n $windows ]]; then "$python" -B "$tools/package_zip.py" list "$1"; else tar -t -z -f "$1"; fi
 }
 # Nothing here depends on the packer's environment: the smoke test must find the image next to
 # the executable, not through the variable (ADR-021 G.1).
@@ -160,9 +166,9 @@ step "the archive"
 rm -f "$archive" "$archive.sha256"
 if [[ -n $windows ]]; then
     # ADR-024 E.1: a zip, deflated, its entries in sorted order, and its digest in shasum's format.
-    python3 -B "$tools/package_zip.py" zip --root "$stage" --name "$name" --out "$archive" \
+    "$python" -B "$tools/package_zip.py" zip --root "$stage" --name "$name" --out "$archive" \
         || fail "cannot write $archive"
-    python3 -B "$tools/package_zip.py" sha256 "$archive" > /dev/null || fail "cannot write the SHA-256"
+    "$python" -B "$tools/package_zip.py" sha256 "$archive" > /dev/null || fail "cannot write the SHA-256"
 else
     COPYFILE_DISABLE=1 tar -c -z -f "$archive" --no-xattrs --no-acls --no-mac-metadata \
         --uid 0 --gid 0 --uname root --gname root -C "$stage" "$name" || fail "cannot write $archive"
@@ -173,7 +179,7 @@ size=$(wc -c < "$archive" | tr -d ' ')
 step "the smoke test (ADR-021 J.1 step 9)"
 mkdir -p "$smoke/elsewhere" || fail "cannot create $smoke"
 if [[ -n $windows ]]; then
-    python3 -B "$tools/package_zip.py" unzip "$archive" "$smoke" > /dev/null || fail "cannot unpack $archive"
+    "$python" -B "$tools/package_zip.py" unzip "$archive" "$smoke" > /dev/null || fail "cannot unpack $archive"
 else
     tar -x -z -f "$archive" -C "$smoke" || fail "cannot unpack $archive"
 fi
@@ -196,7 +202,7 @@ verified=$(cd "$unpacked" && limit 600 ./$bin verify corpus kernel.mtimage) || f
 echo "./$bin verify corpus kernel.mtimage: $(printf '%s\n' "$verified" | tail -1)"
 if [[ -n $windows ]]; then
     # ADR-024 E.1 and A.4: no C runtime DLL imported, the main thread's 8 MiB stack.
-    python3 -B "$tools/pe_imports.py" --check "$unpacked/$bin" \
+    "$python" -B "$tools/pe_imports.py" --check "$unpacked/$bin" \
         || fail "$bin imports a C runtime DLL or has a stack reserve under 8 MiB (above; ADR-024 A.4, E.1)"
 fi
 

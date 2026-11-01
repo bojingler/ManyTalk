@@ -352,7 +352,7 @@ def run_command(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
     the program is resolved as ``tools/proctree.py`` resolves it — ``target/release/manytalk`` is
     ``manytalk.exe``, a ``#!`` stand-in runs under its interpreter (ADR-024 C.2, item 3)."""
     try:
-        return subprocess.run(proctree.command(argv), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(proctree.args(argv), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise InputError(f"{' '.join(argv)}: no answer within {timeout:g} s") from exc
     except OSError as exc:

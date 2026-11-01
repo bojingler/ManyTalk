@@ -34,6 +34,7 @@ from helpers import BASH, REPO, run_step_harness
 
 import browser_legs
 import machine
+import proctree
 import conformance_sync
 import matrixlib
 
@@ -248,8 +249,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 (root / "CHANGELOG.md").write_text(f"# Changelog\n\n## [Unreleased]\n\n{heading}\n", encoding="utf-8", newline="\n")
                 binary.write_text(f"#!/bin/sh\necho '{line}'\n", encoding="utf-8", newline="\n")
                 binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-                return subprocess.run([BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION],
-                                      capture_output=True, text=True, cwd=root)
+                argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
+                return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
             good = "manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)"
             result = attempt("0.2.0", good, "## [0.2.0] - 2026-11-15")
@@ -367,7 +368,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             log = Path(tmp) / "4-browser-checks.log"
             log.write_text("open http://127.0.0.1:5/?token=0123456789abcdef0123456789abcdef now\n"
                            "\"url\": \"/ws?token=ff00ff00\"\nno secret here\n", encoding="utf-8", newline="\n")
-            subprocess.run(["perl", "-pi", "-e", program, str(log)], check=True)
+            subprocess.run(proctree.args(["perl", "-pi", "-e", program, str(log)]), check=True)
             text = log.read_text(encoding="utf-8")
         self.assertEqual(text, "open http://127.0.0.1:5/?token=… now\n\"url\": \"/ws?token=…\"\nno secret here\n")
         self.assertIn('perl -pi -e "$redact_pl" "$log"', script_text())

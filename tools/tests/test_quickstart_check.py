@@ -35,6 +35,10 @@ import quickstart_check as qc
 SCRIPT = REPO / "scripts" / "quickstart-check.sh"
 BASH = proctree.which("bash")
 WINDOWS = os.name == "nt"
+# The interpreter a test's block line names: python3 under bash; on Windows this interpreter by its
+# own path, through PowerShell's call operator — python3 there may be an app execution alias, whose
+# interpreter Windows starts outside the line's job (ADR-024 C.2, item 3).
+PY = f"& '{sys.executable}'" if WINDOWS else "python3"
 
 
 def readme(block: str, *, before: str = "", after: str = "## Next\n\n```sh\nnot this  # no\n```\n") -> str:
@@ -247,17 +251,17 @@ class StubTests(unittest.TestCase):
 
     def test_a_block_runs_line_by_line_and_every_status_counts(self):
         # Lines both shells run: bash on POSIX, PowerShell on Windows (ADR-024 C.2, item 4).
-        (self.root / "README.md").write_text(readme("""
-            python3 -c "open('one.txt','w').write('one')"     # writes one.txt
-            python3 -c "import os; os.stat('one.txt')"        # finds it: the lines share the directory
+        (self.root / "README.md").write_text(readme(f"""
+            {PY} -c "open('one.txt','w').write('one')"     # writes one.txt
+            {PY} -c "import os; os.stat('one.txt')"        # finds it: the lines share the directory
             bin/manytalk serve                                # the stand-in server
             """), encoding="utf-8", newline="\n")
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"STUB_MODE": "ok"}), contextlib.redirect_stdout(out):
             self.assertEqual(qc.run_block(self.root / "README.md", self.root), 0, out.getvalue())
         self.assertIn("quickstart: passed: all 3 lines, every exit status 0", out.getvalue())
-        (self.root / "README.md").write_text(readme("""
-            python3 -c "raise SystemExit(1)"   # fails
+        (self.root / "README.md").write_text(readme(f"""
+            {PY} -c "raise SystemExit(1)"   # fails
             bin/manytalk serve                 # the stand-in server
             """), encoding="utf-8", newline="\n")
         out = io.StringIO()
@@ -267,7 +271,7 @@ class StubTests(unittest.TestCase):
         self.assertIn("quickstart: FAILED: 1 of 2 lines", out.getvalue())
 
     def test_a_line_over_its_limit_is_stopped_with_its_process_group(self):
-        sleepers = ('python3 -c "import subprocess, sys, time; '
+        sleepers = (f'{PY} -c "import subprocess, sys, time; '
                     "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); time.sleep(30)\"")
         line = qc.block_lines(readme(f"{sleepers}   # two sleepers\n{SERVE}"))[0]
         started = time.monotonic()

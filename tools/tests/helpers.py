@@ -49,8 +49,10 @@ def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windo
             parts.append(match.group(0))
     program = "\n".join(["set -uo pipefail", f"platform={platform}", 'out="$1"', "dry_run=", "summary=()", "failed=0",
                          "listed=0", *parts, calls, 'printf "failed=%s\\n" "$failed"'])
-    return subprocess.run([BASH, "-c", program, "harness", out.as_posix()], capture_output=True, text=True,
-                          cwd=REPO, timeout=120)
+    # On Windows the program travels in MSYS's quoting (proctree.args): it holds regular expressions
+    # that MSYS would glob in an unquoted argument.
+    return subprocess.run(proctree.args([BASH, "-c", program, "harness", out.as_posix()]), capture_output=True,
+                          text=True, cwd=REPO, timeout=120)
 
 
 def gate_steps(text: str) -> dict[str, str]:
