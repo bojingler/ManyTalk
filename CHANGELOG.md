@@ -293,6 +293,22 @@ from 0.1.0 on.
   and `steps_rewound`, the continuation's steps a rewind threw away — what a drop costs, which the
   counts alone did not show. Exact under either executor; the default build's machine code is
   still byte for byte the same (ADR-022 "Implementation notes of slice C9.1").
+- Slices WS-N1.1 and WS-N1.3, the Windows version's platform layer (ADR-024 B; D52), compiled for
+  `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, its tests passing on the owner's x86_64
+  machine; on macOS nothing changes:
+  - a crate of its own, `mt-platform`, holds Windows' foreign calls behind safe wrappers — the
+    entropy (`ProcessPrng`), a handle's file type (`GetFileType`), a socket's readability
+    (`WSAPoll`) and a reservation of address space committed as it fills (`VirtualAlloc`,
+    `VirtualFree`) —, the third crate that may hold `unsafe` (ADR-007 amended);
+  - the arms that call it: standard input's kind for `serve`'s stop, `--open` through `cmd`'s
+    `start`, Windows' device names refused as package and class names, the image's `/` paths
+    under the host's roots, a socket's read waiting with `WSAPoll` and a write with one timeout
+    of at most 30 s, the heap's semispaces committed ahead of use rather than charged whole;
+  - `.cargo/config.toml` for the two Windows targets — the C runtime linked in, an 8 MiB main
+    thread as on macOS, the ARMv8.1 atomics on ARM64 — and `.gitattributes`, LF everywhere;
+  - `scripts/check.sh` lints both targets, with and without all features, and documents x86_64;
+    a contributor installs them once with `rustup target add` (`CONTRIBUTING.md`, ADR-024 A.5)
+  (ADR-024 "Implementation notes of slices N1.1 and N1.3").
 - Slice WS-N1.2 (ADR-024 G.3, the owner's decision D52): the scripts and tools that the gates, the
   archive and the quickstart run work under Git Bash on Windows as they work on macOS, whose
   commands are unchanged. Four new standard-library tools: `tools/proctree.py` runs a command as a

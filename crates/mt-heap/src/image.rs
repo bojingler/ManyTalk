@@ -504,6 +504,9 @@ impl Heap {
         // takes no tag census (ADR-022 J row 5: the session's first collection takes one) and
         // holds every weak object strongly but the runtime's tables and every ephemeron strongly
         // (ADR-023 D.6: the save cleared what nothing reached, and no attempt or lend exists yet).
+        // The saved words keep their plain allocation; on Windows the copy commits the active
+        // space up to the saved words and its chunks' tails before anything moves, and a refusal
+        // is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`).
         let from = Space::over(saved_base, words);
         let collected = shared.copy(
             &from,

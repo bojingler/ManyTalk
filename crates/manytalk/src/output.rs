@@ -18,6 +18,12 @@
 //! short has not earned, and a `set -o pipefail` pipeline then treats `manytalk` as it treats a C
 //! tool. `clippy::print_stdout` and `clippy::print_stderr`, denied for the crate in `main.rs`, keep
 //! a `println!` from bringing the panic back.
+//!
+//! Windows has no `SIGPIPE`, and the module needs no change there (ADR-024 B.4): a write to a pipe
+//! whose reader has closed fails with `ERROR_NO_DATA` (or `ERROR_BROKEN_PIPE`), both of which the
+//! standard library answers as [`io::ErrorKind::BrokenPipe`], so the process ends with the same
+//! status 141 — no convention of Windows' own names another, and a Git Bash `set -o pipefail`
+//! pipeline reads it as on macOS.
 
 use std::fmt;
 use std::io::{self, Write};

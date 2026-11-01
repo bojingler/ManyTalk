@@ -1178,6 +1178,174 @@ C++ build tools but not the ARM64 ones. Four consequences follow:
   Windows runs them are WS-N2.1's to establish. With 127 workers, the parallel soaks would also
   run at a worker count no machine so far has run.
 
+## Implementation notes of slices N1.1 and N1.3 (2026-11-01)
+
+Slices WS-N1.1 (G.2) and WS-N1.3 (G.4) built on one branch, on main f0083a22 with D52 as their
+brief, every change an item or an arm under `cfg(windows)` (B.0). Their commits, each stream's
+files apart:
+- N1.1: the crate and the arms; the tests of C.1; `.cargo/config.toml` and `.gitattributes`; the
+  flood test's loop; `scripts/check.sh`'s step (WS-D8's file); `cli.rs`'s help (the integrator's);
+  the `netWrite` row (WS-E's file);
+- N1.3: the reservation's prefix and its words (the crate); the heap's semispaces;
+  `HeapConfig::max_words`'s documentation (both WS-A's files);
+- the documents: this section, ADR-007's amendment, ADR-011 A.2's note, `CONTRIBUTING.md`, the
+  roadmap and the CHANGELOG; the rows for `docs/development.md` and `docs/architecture.md` go to
+  the integrator.
+
+**The crate as built.** `crates/mt-platform`, a workspace member with the workspace's lints and no
+dependency, opts in to `unsafe` at crate level (`#![allow(unsafe_code)]`). Off Windows it compiles
+to its documentation alone. Its Windows module declares six functions by hand in `unsafe extern
+"system"` blocks with `kind = "raw-dylib"` — `ProcessPrng` (`bcryptprimitives`), `GetFileType`,
+`VirtualAlloc` and `VirtualFree` (`kernel32`), `WSAPoll` and `WSAGetLastError` (`ws2_32`) — and
+exports four safe wrappers:
+- `fill_random(buffer: &mut [u8]) -> io::Result<()>`: `ProcessPrng`; a FALSE, documented as
+  impossible, is an error, never a weaker source (B.1);
+- `file_type(handle: BorrowedHandle<'_>) -> FileType`, `FileType` one of `Disk`, `Char`, `Pipe`,
+  `Remote` and `Unknown` — an invalid or null handle is `Unknown` (B.2);
+- `wait_readable(socket: BorrowedSocket<'_>, timeout: Duration) -> io::Result<Readiness>`,
+  `Readiness` one of `Readable` and `TimedOut`: `WSAPoll` for `POLLRDNORM`, the timeout rounded up
+  to whole milliseconds, a failure `WSAGetLastError`'s code (B.12);
+- `Reservation` (B.6): `new(bytes) -> io::Result<Reservation>` reserves (`MEM_RESERVE`) and checks
+  the base's word alignment; `len()` and `is_empty()`; `committed() -> usize`, the bytes committed
+  from the start; `commit_to(&self, bytes) -> io::Result<()>` commits the pages past that prefix
+  (`MEM_COMMIT`) and grows it by an atomic maximum once the system has answered — more than the
+  reservation is `InvalidInput`, the system's refusal its error, the prefix unchanged —;
+  `committed_words(&self) -> &[AtomicU64]`, the prefix lent as atomic words; the drop releases
+  (`MEM_RELEASE`). `Send` and `Sync`.
+
+`mt-net` (entropy, the pool), `manytalk` (`serve`) and `mt-heap` (the semispaces) depend on it in
+`[target.'cfg(windows)'.dependencies]` and hold no Windows `unsafe` of their own; ADR-007 lists the
+crate's `unsafe` items.
+
+**The arms.**
+- B.1, `mt-net`'s `entropy.rs`: `fill` calls `fill_random`; every platform but Unix and Windows
+  is refused as before.
+- B.2, `serve.rs`: standard input watched when it is a console (`is_terminal`) or `FILE_TYPE_PIPE`
+  (a pipe or a socket), ignored when it is `NUL` or a file; the console's hint reads "type stop to
+  stop the server cleanly; Ctrl-C ends it at once".
+- B.3, `serve.rs`: `open_in_browser` runs `%SystemRoot%\System32\cmd.exe` with the raw argument
+  `/d /c start "" <url>`, standard streams null. The URL is handed over only in the corpus's shape,
+  every character in `[A-Za-z0-9:/?=._-]` (`launchable_url`, tested on every platform), so none of
+  `cmd`'s metacharacters reaches the shell.
+- B.4, `output.rs`: the rustdoc only. `ERROR_NO_DATA` and `ERROR_BROKEN_PIPE` are `BrokenPipe` to
+  the standard library, so a closed pipe exits 141 there too.
+- B.5:
+  - `sources.rs`: a package or class named after a Windows device (`AUX`, `CON`, `NUL`, `PRN`,
+    `COM0`–`COM9`, `LPT0`–`LPT9`, any case) is refused on Windows alone
+    (`is_windows_device_name`); its tests build paths with the platform's separator, and a
+    Windows test shows a junction leading nowhere out of the root;
+  - `host.rs`: `image_path` turns the image's `/` into `\` on Windows before the canonical roots'
+    rules apply (B.5's verbatim paths);
+  - `pool.rs`: `write_file`'s rename retries for up to a second (ten times 100 ms) while Windows
+    answers access denied or a sharing violation (raw errors 5 and 32).
+- B.9, `host.rs`: a Transcript write that is not UTF-8 becomes U+FFFD on a Windows console only.
+- B.12, `pool.rs`, with the module documentation's invariant: a read waits in slices with
+  `wait_readable`, no receive timeout set; a write takes one capped timeout, the remaining time,
+  at most `WINDOWS_WRITE_LIMIT` (30 s, also for `nil`), sending until done, and a send that times
+  out shuts the connection down and fails with `TimedOut`. Until WS-N2.1's test of a close during
+  a blocked send, `ServicePool::shutdown` may wait 30 s, as the module documentation says.
+- B.6, `mt-heap` (WS-N1.3): `space::Words`, on Windows `Reserved` (a `Reservation`) or `Plain`
+  (the loader's from-space; the class table keeps its allocation too), dereferences to the
+  reservation's committed prefix, so every access path indexes the same `[AtomicU64]` slice and no
+  word is reachable before its page is committed. `Space::acquire` commits up to a carve's end and
+  `COMMIT_STEP_WORDS` (16 MiB) beyond before its compare-and-swap, the carve's own words alone when
+  the system refuses the step, and answers `None` when it refuses those. `SharedHeap::copy` — a
+  collection's and the image load's — first commits the to-space up to `copy_bound`: the
+  from-space's carved words and a copy chunk per label the copier may keep open. macOS keeps the
+  zeroed `Vec` and its code; the Windows parts are `cfg(windows)`. Windows-only tests: a semispace
+  committing ahead of its carves, a refused commit carving nothing, a heap's commits and a
+  collection's committed to-space; the crate's own two, the prefix with a refused commit and
+  commits from eight threads at once.
+- The tests of C.1: `lookup.rs` (`manytalk.exe`, the separator in the build message), `serve.rs`
+  (a path's `\` escaped in JSON), `test_cmd.rs` (Windows' Store stub, exit 9009, counts as no
+  `python3`), `mt-boot`'s `plan.rs` (the orphan's path as the platform shows it) and
+  `sync_net.rs`' flood test (below).
+- A.4 and B.7: `.cargo/config.toml` and `.gitattributes` as A.4 and B.7 give them; `git add
+  --renormalize .` changes nothing.
+- A.5, B.15 and B.12's row as G.2 lists them: `check.sh`'s step fails a missing target with the
+  `rustup` line; `SERVE_USAGE` is one template with each platform's words (macOS's help byte for
+  byte as before; Windows' "a console", `NUL` and `cmd /c start`); the row says that a Windows send
+  that times out fails and that `nil` means 30 s.
+
+**What ran on the owner's machine** (data, no measurement), from a clone of a bundle of the branch
+in a work directory of the slice's own, Rust 1.99.1 set for it, every command under a time limit:
+- at N1.1 (6dea980): `cargo build --workspace --all-targets`; the tests of `mt-platform` (5),
+  `mt-net` (17, `pool` 7, `sync_net` 8) and `mt-heap` (35, 1 and 35); the CLI's tests of the arms
+  (`manytalk`'s unit tests 45, `cli` 4, `lookup` 2, `serve` 19, `test_cmd` 5, `statement` 5);
+  `mt-boot`'s unit tests (36); clippy for the workspace with the default features and with all
+  of them — all passing and clean, but for the flood test at first (below);
+- at N1.3 (97f43ec): the same, `mt-heap`'s unit tests with their three Windows tests (38), the
+  CLI's exercising the semispaces' reservations and commits in every image they build and load;
+- the release links at N1.3: x86_64 5,480,960 bytes, machine `0x8664`, neither `VCRUNTIME140` nor
+  `api-ms-win-crt` among its strings, `--version` answering as on the Mac; ARM64 4,713,472 bytes,
+  machine `0xAA64` (at N1.1 5,418,496 and 4,657,664 bytes); `--print cfg` for the ARM64 build
+  lists `crt-static`, `lse` and `neon`;
+- `[Environment]::ProcessorCount` answers 128 in PowerShell.
+
+**D.4's run without the ARMv8.1 atomics** (point 5; WS-N1.1's one run, on the Mac, 2026-11-01, in
+the integrator's window and under the measuring lock, at 1ca220c with Rust 1.99.1):
+`RUSTFLAGS="-C target-feature=-lse,-rcpc"` in a target directory of its own. Every step passed:
+- the instructions, counted in the release binary by `otool`: `ldaxr` 509, `stlxr` 2263, `casal`
+  20 and `ldaddal` 1 — the last two the precompiled standard library's (point 8) —, where the
+  default build has 0, 0, 336 and 99: the workspace's atomics ran as load-exclusive/store-exclusive
+  loops, the default Windows target's family;
+- `cargo test --workspace --release`: 1186 passed, 5 ignored, none failed — the debug run's 1195
+  holding nine tests compiled with debug assertions alone (`mt-authority` 5, `mt-heap` 3,
+  `mt-interp` 1);
+- the image byte for byte the default build's (SHA-256 `2b22bdfa…ccfa8`);
+- both suites, 1817 tests each, 1726 passed and 91 skipped;
+- `Conformance-LevelZero` under `--level0`, 47 of 47 under each executor;
+- the stage-6 soak's selection over parallel seeds 1 to 100 (15 workers, `--test-budget 100`):
+  993 tests, 902 passed, 91 skipped, none failed, in 230 s.
+
+So every `compare_exchange_weak` of the workspace survives the spurious failures the default
+sequences allow, as far as these runs reach; the integrator repeats the run on the release
+candidate (point 5).
+
+**Departures.**
+1. *The reservation's slice is the crate's* (B.6, as D52 reads). B.6 put the slice over the
+   committed words and the commits among `mt-heap`'s `unsafe`; D52 says that neither `mt-net` nor
+   `mt-heap` gains Windows `unsafe`. So the crate's `Reservation` commits a prefix and lends it as
+   atomic words, and `mt-heap`'s list is unchanged. The price, on Windows alone, is a read of the
+   prefix's length (an acquire load, a plain load on x86_64) and of the variant at each word
+   access: the release binaries grew by about 60 KB, and the cost is data for N2.1's baseline.
+2. *A refusal before a copy ends the process.* B.6 reports it "as the heap's out-of-memory": a
+   collection has no error path — the allocator's slow path, an explicit collection and the
+   image's save all rely on it having run —, so the report is the process's, `handle_alloc_error`
+   with the bytes asked ("memory allocation of N bytes failed" and an abort, as a failed
+   allocation of the Rust allocator ends), before anything moves. A refused carve outside a copy
+   keeps the graceful path: the allocator collects, then answers `OutOfMemory`.
+3. *The copy's bound counts labels.* B.6's "a copy chunk per worker" is a copy chunk per label the
+   copier may keep open (committed state's and each label of a chunk not discarded), its frames.
+   The bound counts the from-space's garbage too, so near the commit limit a collection that would
+   fit can be refused; committing on demand alone would move that refusal into the copy.
+4. *A refused step* commits the carve's own words, so a heap near the commit limit fills its last
+   16 MiB before it reports out-of-memory.
+5. *The flood test* (`sync_net.rs`, C.1) failed on the machine: Windows' loopback took the whole
+   32 MiB in one send within its 100 ms. Its Windows arm floods until a write does not complete,
+   at most 32 times, and accepts either outcome B.12 allows: a short count from a deadline passing
+   between two sends, or `TimedOut` after a send that timed out; a write after it fails.
+6. *The Windows write sends until done* within its one deadline, so it answers a short count when
+   the deadline passes between two completed sends — the count is then known — and fails only
+   when a send times out.
+
+**What WS-N1.2 and WS-N2.1 must know.**
+- In PowerShell, .NET methods resolve a relative path against the process's directory, not
+  `Set-Location`'s: `[IO.File]::ReadAllBytes((Resolve-Path …).Path)` (D.1, item 6's machine field:
+  the PE offset at 0x3C, the field 4 bytes past it).
+- `cargo test` stops at the first test binary that fails: a gate's Windows run that wants every
+  result passes `--no-fail-fast`.
+- The work clone checks out LF everywhere; `cargo` and Git Bash's tools ran as on the Mac.
+- B.6's commit charge (G.5) is not measured: a heap now reserves 2 × 2 GiB of address space and
+  commits what it carves plus up to 16 MiB per space — its class table's 40 MiB at once.
+  `MANYTALK_GC_STRESS` under the suites is G.5's too.
+- B.12's two tests (a close during a blocked send; the reads' byte-exact race) and B.8's timer
+  probe are WS-N2.1's; until the first passes, the pool's shutdown may wait 30 s.
+- The processor groups: `ProcessorCount` 128 is .NET's answer; what
+  `std::thread::available_parallelism` and the runtime answer is WS-N2.1's to establish.
+- B.2's console path (the hint) and B.9's console encoding need a console, which a command over
+  SSH without a terminal does not have: the owner's minutes at the desktop (D.1, item 7) see them.
+
 ## Implementation notes of slice N1.2 (WS-N, round 3, 2026-11-01)
 
 Slice WS-N1.2 (G.3; C.1 to C.3, B.7, E.1, F.3; the owner's decision D52), on main f0083a22 beside

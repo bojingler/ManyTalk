@@ -260,7 +260,8 @@ impl HostSettings {
     /// rules); any other path is resolved against the assets root (`--assets-dir`), which it must
     /// not leave. Without a root, or outside it, the read is refused.
     pub fn readable_file(&self, path: &str) -> Result<PathBuf, HostError> {
-        let path = Path::new(path);
+        let path = image_path(path);
+        let path = path.as_path();
         if let Some(sources) = self.sources_root.borrow().as_deref()
             && path.is_absolute()
             && path.starts_with(sources)
@@ -296,8 +297,22 @@ impl HostSettings {
                     .to_string(),
             ));
         };
-        let file = mt_net::source_file(root, Path::new(path)).map_err(io)?;
+        let file = mt_net::source_file(root, &image_path(path)).map_err(io)?;
         Ok(file.path)
+    }
+}
+
+/// The path the image names to `fileRead` or `fileWrite`, as the host reads it. The corpus joins
+/// paths with `'/'` (`HttpRequestHandler`'s assets, `SourcesWriter`), and the granted roots it is
+/// given are canonical — on Windows verbatim paths (`\\?\C:\…`), under whose prefix `/` separates
+/// nothing, neither for `std::path` nor for the file system. So on Windows every `/` becomes `\`,
+/// a character no Windows file name may hold, before the rules apply (ADR-024 B.5); elsewhere the
+/// path is taken as it is.
+fn image_path(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(path.replace('/', "\\"))
+    } else {
+        PathBuf::from(path)
     }
 }
 
@@ -562,6 +577,15 @@ impl Host for CliHost {
                     text.push(b'\n');
                 } else {
                     text.push(*byte);
+                }
+            }
+            // ADR-024 B.9: a Windows console refuses bytes that are not UTF-8 — the standard
+            // library answers an error, which would drop the text —, so on a console they become
+            // U+FFFD there; a pipe or a file keeps the bytes as they are.
+            if cfg!(windows) {
+                use std::io::IsTerminal;
+                if std::str::from_utf8(&text).is_err() && std::io::stdout().is_terminal() {
+                    text = String::from_utf8_lossy(&text).into_owned().into_bytes();
                 }
             }
             // A reader of standard output that went away ends the command quietly (slice WS-K7,
@@ -1127,6 +1151,34 @@ mod tests {
             settings
                 .readable_file(dir.join("notes.txt").to_str().unwrap())
                 .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_images_slash_joined_paths_name_files_under_the_canonical_roots() {
+        // ADR-024 B.5: the corpus joins paths with `'/'` (`HttpRequestHandler`, `SourcesWriter`)
+        // onto the canonical root it was given; under Windows' verbatim roots the host turns them
+        // into `\` before the rules apply, so the same strings name the same files everywhere.
+        let dir = std::env::temp_dir().join(format!("manytalk-host-joins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("corpus/Pkg")).unwrap();
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        std::fs::write(dir.join("corpus/Pkg/A.class.st"), b"Class { }").unwrap();
+        std::fs::write(dir.join("web/app.js"), b"// app").unwrap();
+        let sources = dir.join("corpus").canonicalize().unwrap();
+        let assets = dir.join("web").canonicalize().unwrap();
+        let settings = HostSettings::default();
+        *settings.sources_root.borrow_mut() = Some(sources.clone());
+        *settings.file_root.borrow_mut() = Some(assets.clone());
+        let class_file = sources.join("Pkg").join("A.class.st");
+        let joined = format!("{}/Pkg/A.class.st", sources.display());
+        assert_eq!(settings.writable_file(&joined).unwrap(), class_file);
+        assert_eq!(settings.readable_file(&joined).unwrap(), class_file);
+        let asset = format!("{}/app.js", assets.display());
+        assert_eq!(
+            settings.readable_file(&asset).unwrap(),
+            assets.join("app.js")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

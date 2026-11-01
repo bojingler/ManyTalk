@@ -25,6 +25,24 @@ step "cargo clippy --features level0-stats (slice WS-L1.5's measuring build, nev
 cargo clippy -p mt-interp -p manytalk --all-targets \
     --features mt-interp/level0-stats,manytalk/level0-stats --quiet -- -D warnings
 
+step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
+windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+sysroot="$(rustc --print sysroot)"
+for target in "${windows_targets[@]}"; do
+    if [[ ! -d "$sysroot/lib/rustlib/$target" ]]; then
+        echo "check.sh: the target $target is not installed; contributors install both with" >&2
+        echo "    rustup target add ${windows_targets[*]}" >&2
+        exit 1
+    fi
+done
+for target in "${windows_targets[@]}"; do
+    # Default features and all features: an arm under `cfg(not(feature = …))` compiles only
+    # without the feature.
+    cargo clippy --workspace --all-targets --target "$target" --quiet -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --target "$target" --quiet -- -D warnings
+done
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --target "${windows_targets[0]}" --quiet
+
 step "cargo doc (warnings are errors)"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 

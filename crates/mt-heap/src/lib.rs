@@ -173,6 +173,14 @@ pub struct HeapConfig {
     /// Words reserved per semispace (must stay below `SPACE_STRIDE / 8`). The reservation is
     /// virtual: pages are committed as they are touched. Bounds allocation; a collection may
     /// exceed the threshold by the tails of its copy chunks but never the reservation.
+    ///
+    /// On Windows, whose process heap commits a large allocation when it makes it, a semispace is
+    /// address space reserved for `max_words` words and committed ahead of use (ADR-024 B.6): a
+    /// carve commits up to its end and 16 MiB beyond, and a collection or an image's load commits
+    /// its to-space up to the from-space's carved words before anything moves. So a heap charges
+    /// the system's commit limit with what it has carved, not with its reservation; a commit the
+    /// system refuses is a full space to the allocator (it collects, then reports out of memory),
+    /// and to a collection's copy the process's out-of-memory report.
     pub max_words: usize,
     /// Number of worker slots to create (allocation handles; more can be added with
     /// [`SharedHeap::ensure_workers`]).
@@ -1664,6 +1672,39 @@ mod tests {
             "the object is not in the value branch"
         );
         assert!(format!("{heap:?}").contains("worker"));
+    }
+
+    /// ADR-024 B.6: on Windows a heap commits what it carves and a step, not its reservation, and
+    /// a collection commits its to-space up to the from-space's carved words and a copy chunk
+    /// before anything moves.
+    #[cfg(windows)]
+    #[test]
+    fn a_heap_commits_its_carves_and_a_collection_its_to_space() {
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for i in 0..1000 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+            roots.push(o);
+        }
+        let shared = Arc::clone(heap.shared());
+        let from = shared.active_space();
+        let carved = from.top();
+        assert!(
+            from.words.len() < 1 << 22 && from.words.len() >= carved,
+            "a fresh heap commits its carves and a step, not its 2 GiB"
+        );
+        heap.collect(&mut [&mut roots]);
+        let to = shared.active_space();
+        assert!(!std::ptr::eq(from, to));
+        assert!(
+            to.words.len() >= carved + space::copy_chunk_words_for(shared.config.max_words),
+            "the to-space was committed up to the bound before the copy"
+        );
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
+        }
     }
 
     #[test]

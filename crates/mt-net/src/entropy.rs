@@ -1,9 +1,11 @@
 //! External entropy (§30.4).
 //!
 //! "External entropy is an external-effect interface" distinct from any process-local
-//! pseudorandom generator. On Unix the source is `/dev/urandom`; on other platforms the
-//! functions fail with [`NetErrorKind::Unsupported`] rather than degrading to a weak source,
-//! because the session token that guards the web tools (ADR-008, SECURITY.md) is made of it.
+//! pseudorandom generator. On Unix the source is `/dev/urandom`, on Windows `ProcessPrng` through
+//! the platform crate's safe wrapper (`mt_platform::fill_random`; ADR-024 B.1, the owner's
+//! decision D52); on other platforms the functions fail with [`NetErrorKind::Unsupported`] rather
+//! than degrading to a weak source, because the session token that guards the web tools (ADR-008,
+//! SECURITY.md) is made of it.
 
 use crate::error::{NetError, NetErrorKind};
 
@@ -22,8 +24,16 @@ pub fn fill(buffer: &mut [u8]) -> Result<(), NetError> {
     Ok(())
 }
 
+/// Fills `buffer` with operating-system entropy: `ProcessPrng`, which Windows documents as never
+/// failing; should it fail, the error is returned, never a weaker source (ADR-024 B.1).
+#[cfg(windows)]
+pub fn fill(buffer: &mut [u8]) -> Result<(), NetError> {
+    mt_platform::fill_random(buffer)?;
+    Ok(())
+}
+
 /// Fills `buffer` with operating-system entropy.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn fill(buffer: &mut [u8]) -> Result<(), NetError> {
     let _ = buffer;
     Err(NetError::new(

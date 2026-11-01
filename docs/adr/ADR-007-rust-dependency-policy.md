@@ -16,9 +16,10 @@ would write ourselves.
   `rust-version` is the stable release current at project start (1.99) and is raised
   deliberately, never implicitly.
 - **Runtime crates** (`mt-core`, `mt-heap`, `mt-values`, `mt-ledger`, `mt-authority`,
-  `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`): **std only**
-  as normal dependencies. Work-stealing deques, atomics, hashing and the like are written in the
-  repository with tests.
+  `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`, and since
+  ADR-024 `mt-platform`, a dependency of `mt-heap`, `mt-net` and `manytalk` on Windows alone):
+  **std only** as normal dependencies. Work-stealing deques, atomics, hashing and the like are
+  written in the repository with tests.
 - **Tooling crates** (`mt-syntax`, `mt-compiler`, `mt-net`, `mt-boot`, `manytalk`): std by
   default; a third-party crate may be added by amending this ADR with the crate, version, reason
   and the alternative rejected. Candidates already anticipated: none for M0–M1 (the CLI parses
@@ -26,8 +27,10 @@ would write ourselves.
 - **Dev-dependencies** (tests, benches): allowed without amendment from this list —
   `proptest` (property tests), `loom` (concurrency model checking), `criterion` (benchmarks),
   `stateright` (model checking of protocols). Anything else requires an amendment.
-- **`unsafe`**: denied workspace-wide by lint; `mt-core` and `mt-heap` opt in at crate level,
-  and every `unsafe` block carries a `// SAFETY:` comment. Other crates may not use `unsafe`.
+- **`unsafe`**: denied workspace-wide by lint; `mt-core`, `mt-heap` and `mt-platform` opt in at
+  crate level, and every `unsafe` block carries a `// SAFETY:` comment. Other crates may not use
+  `unsafe`; they reach a platform's functions through `mt-platform`'s safe wrappers (the owner's
+  decision D52, ADR-024; the note of 2026-11-01 below).
   *Note 2026-10-17 (ADR-011 A.2):* no change in M2 — `mt-sched`'s work deque is a
   `Mutex<VecDeque<Pid>>` behind `push/pop/steal`; a Chase–Lev deque, if the 16-core soak shows
   the lock, needs an amendment of this record for the one `unsafe` module `mt-sched::deque`.*
@@ -40,6 +43,26 @@ would write ourselves.
     a parked worker publishes and keeps valid by staying inside the lending call until the round
     is released.
   No other crate uses `unsafe`; the work deque is still a mutex.*
+  *Note 2026-11-01 (ADR-024, the owner's decision D52; slices WS-N1.1 and WS-N1.3):* a third
+  crate opts in, `mt-platform`, which holds Windows' foreign calls behind safe wrappers and is
+  empty off Windows but for its documentation. It stays std only, with hand-written declarations
+  in `unsafe extern "system"` blocks linked with `kind = "raw-dylib"` (no import library, no
+  `windows-sys`), so the policy gains no normal dependency. Its `unsafe` items, each with its
+  `// SAFETY:` comment:
+  - the six foreign functions it declares — `ProcessPrng` (`bcryptprimitives`), `GetFileType`,
+    `VirtualAlloc` and `VirtualFree` (`kernel32`), `WSAPoll` and `WSAGetLastError` (`ws2_32`) —,
+    each called in one block of a safe wrapper: `fill_random` (the entropy, ADR-024 B.1),
+    `file_type` (standard input's kind, B.2), `wait_readable` (a socket's readability, B.12) and
+    `Reservation` (`new`, `commit_to` and its drop: the heap's semispaces, B.6);
+  - the slice `Reservation::committed_words` lends over the committed prefix of the reservation
+    as `&[AtomicU64]` (aligned, committed, reached only as atomics while the reservation lives);
+  - `Reservation`'s `Send` and `Sync`;
+  - in a test, a socket borrowed as a handle for `GetFileType`.
+
+  `mt-net`, `mt-heap` and `manytalk` depend on it for Windows alone and hold no Windows `unsafe`:
+  `mt-heap`'s list above is unchanged, its Windows semispaces reaching their words through the
+  reservation's slice (WS-N1.3). `timeBeginPeriod` joins the crate only if slice WS-N2.1's timer
+  probe asks for it (ADR-024 B.8).*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

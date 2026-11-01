@@ -93,6 +93,10 @@ fn filtered_suite_passes_and_writes_valid_results() {
             .current_dir(repo_root())
             .output();
         match checked {
+            // Windows' Store stub answers 9009 where no Python is installed (ADR-024 C.1).
+            Ok(checked) if cfg!(windows) && checked.status.code() == Some(9009) => {
+                println!("python3 not available, schema check skipped");
+            }
             Ok(checked) => {
                 let code = checked.status.code();
                 assert!(
@@ -229,7 +233,11 @@ fn seeds_replay_and_soak_runs_aggregate() {
             .arg("reference")
             .current_dir(repo_root())
             .output();
-        if let Ok(checked) = checked {
+        // Windows' Store stub answers 9009 where no Python is installed (ADR-024 C.1).
+        let checked = checked
+            .ok()
+            .filter(|checked| !(cfg!(windows) && checked.status.code() == Some(9009)));
+        if let Some(checked) = checked {
             assert!(
                 matches!(checked.status.code(), Some(0) | Some(1)),
                 "{}\n{}",

@@ -34,6 +34,11 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `cargo test --workspace`
 - `cargo clippy --workspace --all-targets -- -D warnings`, and again over `mt-authority` and
   `manytalk` with the measuring feature `barrier-stats`, which no release ships (ADR-021 E.4 a)
+- `cargo clippy --workspace --all-targets -- -D warnings` for `x86_64-pc-windows-msvc` and
+  `aarch64-pc-windows-msvc`, with the default features and with `--all-features`, and `cargo doc`
+  for `x86_64-pc-windows-msvc` (ADR-024 A.5): the Windows version compiles and lints on the Mac at
+  every check. A contributor installs the two targets once, `rustup target add
+  x86_64-pc-windows-msvc aarch64-pc-windows-msvc`; building ManyTalk needs neither
 - `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
 - `manytalk lint corpus` (no capture-plan findings and no boundary captures: a block literal sent
   to a boundary operation that captures a `var` cell no plan snapshots or a process-owned `self`;
@@ -112,8 +117,17 @@ ADR-022 M as the owner's decision D47 amends it):
 
 ## Conventions
 
-- Rust edition 2024; `unsafe` only in `mt-core`, `mt-heap` and header access, each block with a
-  `// SAFETY:` comment.
+- Rust edition 2024; `unsafe` only in the crates that opt in at crate level, `mt-core`, `mt-heap`
+  and `mt-platform` — Windows' foreign calls behind safe wrappers, empty off Windows (ADR-007 as
+  amended by D52; ADR-024) —, each block with a `// SAFETY:` comment. Another crate calls a
+  platform's functions through `mt-platform`'s wrappers, never `unsafe` of its own.
+- Code for one processor architecture (`cfg(target_arch = …)`) keeps every arm compiled by
+  `scripts/check.sh` — its Windows step compiles `x86_64` and `aarch64` — and its ADR names the
+  arms (ADR-024 D.4, point 2); the workspace has none today.
+- A `compare_exchange_weak` stands in a loop that retries on failure: on ARM64 without the ARMv8.1
+  atomics — Windows' default instructions, which a build that bypasses `.cargo/config.toml` gets —
+  it may fail spuriously (ADR-024 D.4, point 5). All five do today (`mt-heap`'s `space.rs`,
+  `mt-authority`'s `tables.rs` twice, `mt-ledger`'s `lib.rs`, `mt-values`' `domain.rs`).
 - Every crate has a `//!` crate-level comment naming the specification sections it implements
   and the invariants it maintains.
 - Every corpus class has a class comment; every package a package comment (`manytalk lint`

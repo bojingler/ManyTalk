@@ -254,6 +254,17 @@ with one worker):
    threshold. `Relaxed` loads and stores compile to plain `ldr`/`str`; this makes every slot
    access single-word atomic (§3.2) in safe code and removes the aliasing question entirely.
    Default `max_words` drops to `1 << 30` per semispace (8 GB virtual); flag `--heap-max`.
+   *Note 2026-11-01 (ADR-024 B.6; slice WS-N1.3):* "the OS commits lazily" holds on macOS. On
+   Windows the process heap commits a large allocation when it makes it — a heap's two zeroed
+   semispaces charged 4 GiB against the system's commit limit at once —, so there a semispace's
+   words are address space reserved with `VirtualAlloc` through `mt-platform`'s `Reservation`
+   and committed ahead of use: `Space::acquire` commits up to a carve's end and 16 MiB beyond
+   before its compare-and-swap (a refused commit answers `None`, as a carve beyond the
+   reservation does), and a copy — a collection's or the image load's — commits its to-space up
+   to the from-space's carved words and a copy chunk per label before anything moves (a refusal
+   is the process's out-of-memory report). The words are reached through the same `[AtomicU64]`
+   slice, the reservation's committed prefix, so no access path changes; macOS keeps the zeroed
+   allocation.
 2. Every reader and plain writer takes `&self`: `slot`, `set_slot` (Relaxed; process-owned
    storage has one writer by authority), `set_slot_seqcst` and `compare_exchange_slot`
    (SeqCst; shared cells, see E), `set_tag`, `complete_value`, `object_id` (over

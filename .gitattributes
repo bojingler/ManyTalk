@@ -1,0 +1,5 @@
+# ADR-024 B.7: every text file is checked out with LF on every platform, whatever Git's
+# `core.autocrlf` says (Git for Windows' installer suggests `true`). A CRLF checkout would keep its
+# CRs in method sources, comments and string literals — the image would differ from macOS's — and
+# break the bash scripts, `web/embed.py --check` and the tests that compare a file with an LF text.
+* text=auto eol=lf

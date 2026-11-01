@@ -229,8 +229,13 @@ Options:
                              by default
 ";
 
-/// Help of `manytalk serve`.
-pub const SERVE_USAGE: &str = "\
+/// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
+/// when it is interactive, the null device and how a background start names it, and the browser
+/// launcher.
+macro_rules! serve_usage {
+    ($terminal:literal, $null:literal, $background:literal, $open:literal) => {
+        concat!(
+            "\
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
                       [--open]
 
@@ -242,8 +247,14 @@ starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh sess
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
 the token is shown nowhere else — and serves the browser, workspace, transcript, processes,
 regions and inspector tools until it is stopped. A clean stop (exit status 0) comes from a line
-`stop` or the end of standard input when standard input is a terminal, a pipe or a socket (never
-/dev/null or a file, so a server started in the background with `< /dev/null` keeps running), or
+`stop` or the end of standard input when standard input is ",
+            $terminal,
+            ", a pipe or a socket (never
+",
+            $null,
+            " or a file, so a server started in the background with ",
+            $background,
+            " keeps running), or
 from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once.
 The server never binds any other address. Transcript output is shown in the browser, not on the
 terminal.
@@ -263,12 +274,28 @@ Options:
                              delete by hand; the image may write, and read back, exactly the
                              class, extension and package.st files of <dir>'s package
                              directories, nothing else
-  --open                     launch the default browser on the printed URL (/usr/bin/open),
+  --open                     launch the default browser on the printed URL (",
+            $open,
+            "),
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default
-";
+"
+        )
+    };
+}
+
+/// Help of `manytalk serve`.
+#[cfg(not(windows))]
+pub const SERVE_USAGE: &str =
+    serve_usage!("a terminal", "/dev/null", "`< /dev/null`", "/usr/bin/open");
+
+/// Help of `manytalk serve` on Windows (ADR-024 B.15): a console for the terminal, `NUL` for
+/// `/dev/null` (B.2), and `cmd`'s `start` for `/usr/bin/open` (B.3).
+#[cfg(windows)]
+pub const SERVE_USAGE: &str =
+    serve_usage!("a console", "NUL", "its input from NUL", "cmd /c start");
 
 /// The subcommands the CLI knows about, in the order they become available.
 pub const COMMANDS: &[&str] = &[
@@ -1562,6 +1589,23 @@ mod tests {
             assert!(text.contains("--level0"), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--level0"));
+    }
+
+    #[test]
+    fn the_serve_help_names_the_platforms_null_device_and_browser_launcher() {
+        // ADR-024 B.15: `/dev/null` and `/usr/bin/open` on macOS, `NUL` and `cmd`'s `start` on
+        // Windows; the lines stay within the help's width.
+        let (null, open) = if cfg!(windows) {
+            ("with its input from NUL keeps", "(cmd /c start),")
+        } else {
+            ("with `< /dev/null` keeps", "(/usr/bin/open),")
+        };
+        assert!(SERVE_USAGE.contains(null), "{SERVE_USAGE}");
+        assert!(SERVE_USAGE.contains(open), "{SERVE_USAGE}");
+        assert!(
+            SERVE_USAGE.lines().all(|line| line.chars().count() <= 100),
+            "{SERVE_USAGE}"
+        );
     }
 
     #[test]

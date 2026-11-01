@@ -28,10 +28,11 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// A copy of the built binary at `dir/manytalk`, the directory created.
+/// A copy of the built binary at `dir/manytalk` (`manytalk.exe` on Windows, ADR-024 B.14), the
+/// directory created.
 fn install_binary(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
-    let exe = dir.join("manytalk");
+    let exe = dir.join(format!("manytalk{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(env!("CARGO_BIN_EXE_manytalk"), &exe).unwrap();
     exe
 }
@@ -215,8 +216,10 @@ fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_d
         err.contains("build/kernel.mtimage does not exist; building it from"),
         "{err}"
     );
+    // The corpus's path as the platform shows it: on Windows the canonical directory of the
+    // executable ends `bundle\corpus` (ADR-024 C.1).
     assert!(
-        err.contains("bundle/corpus/"),
+        err.contains(&format!("bundle{}corpus/", std::path::MAIN_SEPARATOR)),
         "the corpus next to the executable: {err}"
     );
     assert!(

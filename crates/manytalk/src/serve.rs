@@ -49,7 +49,11 @@
 //! manytalk serve … &` keeps serving whatever happens to its input. A background job of an
 //! interactive shell still has the terminal as its input: reading it would suspend the process
 //! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
-//! (or any signal) still ends the process at once; the image on disk is never touched.
+//! (or any signal) still ends the process at once; the image on disk is never touched. On Windows
+//! (ADR-024 B.2) the same rule holds through `GetFileType` (the platform crate's `file_type`): a
+//! console or Git Bash's pseudo-terminal is a terminal, a pipe or a socket is watched, the `NUL`
+//! device — Windows' `/dev/null` — and a file are not; the hint leaves out the end-of-input key,
+//! which differs between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash).
 //!
 //! # The sources directory (ADR-021 D.6, D.8; slice WS-E8.4)
 //!
@@ -76,9 +80,10 @@
 //!
 //! # Opening the browser (ADR-021 G.4)
 //!
-//! `--open` launches the platform's default browser on the printed URL (macOS `/usr/bin/open`),
-//! after the `serving …` line so the token is on standard output first. It is off by default: the
-//! URL carries the session token and `open`'s argument is visible to local `ps` for a moment
+//! `--open` launches the platform's default browser on the printed URL (macOS `/usr/bin/open`;
+//! Windows `cmd.exe /d /c start "" <url>` from the system directory, ADR-024 B.3), after the
+//! `serving …` line so the token is on standard output first. It is off by default: the URL
+//! carries the session token and `open`'s argument is visible to local `ps` for a moment
 //! (SECURITY.md), the same trust domain as the terminal. A launch failure is a note on standard
 //! error, not a command failure — the URL is opened by hand as it is without the flag.
 //!
@@ -148,9 +153,10 @@ impl Default for ServeArgs {
     }
 }
 
-/// Launches the platform's default browser on `url` (ADR-021 G.4). macOS is 0.1's only platform
-/// (`/usr/bin/open <url>`; `open` detaches the browser and returns at once). The child's standard
-/// output and error are discarded so nothing of the browser reaches the serving terminal.
+/// Launches the platform's default browser on `url` (ADR-021 G.4): on macOS `/usr/bin/open <url>`
+/// (`open` detaches the browser and returns at once). The child's standard output and error are
+/// discarded so nothing of the browser reaches the serving terminal.
+#[cfg(not(windows))]
 fn open_in_browser(url: &str) -> std::io::Result<()> {
     let status = std::process::Command::new("/usr/bin/open")
         .arg(url)
@@ -164,6 +170,46 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
         Err(std::io::Error::other(format!(
             "/usr/bin/open exited {status}"
         )))
+    }
+}
+
+/// Whether `url` may be handed to `cmd.exe` (ADR-024 B.3): the corpus's URL,
+/// `http://127.0.0.1:<port>/?token=<32 hex digits>`, holds no character outside
+/// `[A-Za-z0-9:/?=._-]`, so none of `cmd`'s metacharacters can reach it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launchable_url(url: &str) -> bool {
+    !url.is_empty()
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":/?=._-".contains(&b))
+}
+
+/// Launches the platform's default browser on `url` (ADR-021 G.4; ADR-024 B.3): on Windows
+/// `%SystemRoot%\System32\cmd.exe /d /c start "" <url>` — the absolute path, as macOS names
+/// `/usr/bin/open`, so that no `cmd.exe` in the working directory or on `PATH` stands in; `/d`
+/// skips the AutoRun commands; `start` hands the URL to the default browser through the shell. A
+/// URL [`launchable_url`] refuses is not launched. The child's standard output and error are
+/// discarded so nothing of the browser reaches the serving terminal.
+#[cfg(windows)]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    if !launchable_url(url) {
+        return Err(std::io::Error::other(
+            "the URL holds a character the browser launch refuses",
+        ));
+    }
+    let system_root =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let status = std::process::Command::new(system_root.join(r"System32\cmd.exe"))
+        .raw_arg(format!("/d /c start \"\" {url}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("cmd.exe exited {status}")))
     }
 }
 
@@ -195,6 +241,10 @@ impl StdinKind {
     /// The hint printed under the URL.
     pub fn hint(self) -> &'static str {
         match self {
+            // ADR-024 B.2: the end-of-input key differs between Windows' consoles.
+            StdinKind::Terminal if cfg!(windows) => {
+                "type stop to stop the server cleanly; Ctrl-C ends it at once"
+            }
             StdinKind::Terminal => {
                 "type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once"
             }
@@ -206,8 +256,9 @@ impl StdinKind {
     }
 }
 
-/// Classifies this process's standard input with the standard library only (ADR-007): a
-/// terminal, a pipe or socket (unix file types), or anything else.
+/// Classifies this process's standard input: a terminal (the standard library's `IsTerminal`,
+/// which takes Git Bash's pseudo-terminal for one on Windows), a pipe or socket (Unix file types;
+/// on Windows `GetFileType` through the platform crate, ADR-024 B.2), or anything else.
 pub fn stdin_kind() -> StdinKind {
     use std::io::IsTerminal;
     let stdin = std::io::stdin();
@@ -226,6 +277,15 @@ pub fn stdin_kind() -> StdinKind {
             if kind.is_fifo() || kind.is_socket() {
                 return StdinKind::Pipe;
             }
+        }
+    }
+    // ADR-024 B.2: a pipe or a socket is FILE_TYPE_PIPE; the `NUL` device (a character device)
+    // and a file are ignored, as `/dev/null` and a file are on Unix.
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        if mt_platform::file_type(stdin.as_handle()) == mt_platform::FileType::Pipe {
+            return StdinKind::Pipe;
         }
     }
     StdinKind::Ignored
@@ -579,6 +639,25 @@ mod tests {
             "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/tmp/corpus copy'"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
+    }
+
+    #[test]
+    fn only_the_corpus_url_shape_is_handed_to_the_windows_shell() {
+        // ADR-024 B.3: none of `cmd`'s metacharacters can reach `start`.
+        assert!(launchable_url(
+            "http://127.0.0.1:8765/?token=0123456789abcdef0123456789abcdef"
+        ));
+        for refused in [
+            "",
+            "http://x/?a=1&b=2",
+            "http://x/|calc",
+            "http://x/\"q\"",
+            "http://x/%PATH%",
+            "http://x/ ^",
+            "http://x/(y)",
+        ] {
+            assert!(!launchable_url(refused), "{refused}");
+        }
     }
 
     #[test]
