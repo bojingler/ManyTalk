@@ -8462,3 +8462,32 @@ ephemeron shape — named instance variables only, the first the key and the oth
 and `ToolSession >> typeOfShape:` render it, and `ClassDefinitionReader` reads it, refusing it for
 a value class as before. `#immediate` and `#compiledMethod` stay refused, and a subclass of
 `WeakArray` or `Ephemeron` throughout M8 (A.6). The runtime layout version stays 10 (ADR-023 D.2).
+
+## Amendment (ADR-024: the archive, the quickstart and the release gate on Windows, 2026-11-01)
+
+ADR-024 (the Windows version, Proposed; its questions decided by the owner, D52) amends, with its
+slice WS-N1.2, three parts of this record; G.4's launch of the browser on Windows is slice
+WS-N1.1's (ADR-024 B.3), and the release gate's Windows run itself WS-N2.1's.
+
+- **G.1, a second archive.** `scripts/package.sh` packs, on Windows,
+  `manytalk-<version>-windows-x86_64.zip` (ADR-024 E.1): `manytalk.exe` beside G.1's other
+  contents, the zip deflated with its entries in sorted order and its `.sha256` in the macOS
+  file's format, both written by `tools/package_zip.py`. J.1 step 9's smoke test runs over the
+  unpacked zip as over the tar.gz, and on Windows checks one more thing (`tools/pe_imports.py
+  --check`): the executable imports no C runtime DLL and reserves the 8 MiB main stack (ADR-024
+  A.4). The build is refused with `RUSTFLAGS` set. The macOS archive is as it was.
+- **G.5, the quickstart's block through PowerShell on Windows.** `tools/quickstart_check.py` runs
+  a block line through `powershell.exe -NoProfile -NonInteractive` as an encoded command, its
+  status the native command's, since the README says the block runs there as written (ADR-024
+  B.9, C.2 item 4); every line and the serve line's server run as a Job Object
+  (`tools/proctree.py`); `scripts/quickstart-check.sh` hands cargo, git and Python their paths
+  written `C:/…` and clones from the bundle D52 names (`--repo`). On macOS the block runs through
+  bash as before.
+- **J.1, the release gate per platform** (ADR-024 E.3). The same script runs under Git Bash on
+  Windows: each step as a Job Object (`tools/proctree.py`), which holds every process the step
+  starts, its summary's peak the tree's committed memory; absolute paths written `C:/…`; the
+  stage gates' test threads bounded by the machine's memory (`--test-threads N`, by default
+  `tools/machine.py`'s choice: none on the release machine, 47 on the owner's), passed to steps 1
+  and 1b; step 5's machine named by `tools/machine.py` and "not the release machine (D39)"; every
+  summary naming `rustc --version`. macOS keeps J.1's perl runner and its commands unchanged
+  (ADR-024 "Implementation notes of slice N1.2").

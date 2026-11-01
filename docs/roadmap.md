@@ -2143,6 +2143,16 @@ safe wrappers in a small crate of their own, `mt-platform`, and the archive stay
 through the owner's own SSH access, and the baseline on Windows is information. Slices WS-N1.1 and
 WS-N1.2 start, WS-N1.3 follows N1.1, and WS-N2.1 visits the machine after the three.
 
+Slice WS-N1.2 (2026-11-01) made the gates, the archive's script and the quickstart check run under
+Git Bash on Windows, macOS's commands unchanged. Every step runs as a Job Object, which holds what
+it starts (`tools/proctree.py`); the stage gates bound their test threads by the machine's memory,
+47 on the owner's machine (`tools/machine.py`); the Windows archive is a zip whose executable
+imports no C runtime; the quickstart's lines run through PowerShell. On the owner's machine the
+tools' tests pass and the dry runs list what they should. The machine taught three things the
+record had not foreseen: `GetSystemTimes` counts one processor group of two, `python3` there is an
+alias whose interpreter escapes the job that starts it, and a native program's arguments reach an
+MSYS program globbed unless quoted its way (ADR-024 "Implementation notes of slice N1.2").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

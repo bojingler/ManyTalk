@@ -1177,3 +1177,215 @@ C++ build tools but not the ARM64 ones. Four consequences follow:
   `std::thread::available_parallelism` answers, how many workers the runtime starts and where
   Windows runs them are WS-N2.1's to establish. With 127 workers, the parallel soaks would also
   run at a worker count no machine so far has run.
+
+## Implementation notes of slice N1.2 (WS-N, round 3, 2026-11-01)
+
+Slice WS-N1.2 (G.3; C.1 to C.3, B.7, E.1, F.3; the owner's decision D52), on main f0083a22 beside
+WS-N1.1, made the scripts and tools that the gates, the archive and the quickstart run work under
+Git Bash on Windows as they work on macOS. No runtime code changed, and on macOS every script runs
+what it ran: the same commands, the same perl runner, the same archive. The tools' tests went from
+307 to 358; they pass on the Mac (three Windows-only tests skipped) and on the owner's machine
+under Windows' Python 3.15.2 and Git Bash (the macOS archive's test skipped).
+
+**What landed, by file.**
+
+- **`tools/proctree.py`** (new; C.2 item 1). A command run as a process tree, stopped whole, its
+  peak memory read.
+  - On POSIX a process group (`start_new_session`), as the tools always started their servers
+    and browsers; `stop` sends TERM to the group and KILL after a grace period.
+  - On Windows a Job Object with kill-on-close. The command starts suspended
+    (`CREATE_SUSPENDED`), joins the job and only then runs, resumed through a Toolhelp snapshot
+    of its threads (`subprocess.Popen` keeps no thread handle), so no child starts outside the
+    job; `stop` terminates the job and waits until it holds no process; the job's accounting
+    gives the tree's peak committed memory; a job whose holder ends kills what is left.
+  - `command(argv, cwd)` resolves a program on Windows (C.2 item 3): `python3` and `python` are
+    this interpreter (`sys.executable`), a bare name is `PATH`'s (`shutil.which`, never
+    `CreateProcess`'s search, which looks in `System32` first, where `bash.exe` is WSL's), a path
+    is taken against the command's working directory with `PATHEXT`'s extensions
+    (`target/release/manytalk` is `manytalk.exe`), a `#!` file runs under its interpreter, and a
+    leading `env NAME=VALUE …` is taken apart. `args(argv, cwd)` adds MSYS's quoting for an MSYS
+    program (departure 3). On POSIX both answer `argv` as it is.
+  - `LineReader` reads a child's pipe on a thread of its own (no selector takes a Windows pipe),
+    draining it, so the child never blocks on a full pipe.
+  - Its command line, `proctree.py --limit S [--log FILE] [--name NAME] [--grace S] --
+    COMMAND...`, is the gates' Windows step runner: the command's output into the log, at the
+    limit `NAME: the limit of S s passed; stopping the step` and exit status 124 (the perl
+    runner's words and status), and last the report `proctree: peak memory N MB (…); exit status
+    E after T s`. A status beyond 255 (a Windows exception code) exits 255, named in
+    hexadecimal; a signal 128 + its number; a missing program 127.
+- **`tools/machine.py`** (new; C.2 item 5, F.3, D52). The processor's name (the registry's
+  `ProcessorNameString` on Windows), the counts each named for what it counts — the cores, the
+  logical processors, the processor groups, and the parallelism `available_parallelism` answers
+  (on Windows the largest group's logical processors) —, the memory, the total CPU usage as
+  `top`'s second sample reads it (departure 1), and the stage gates' test threads (below).
+  `machine.py describe` on the owner's machine: "AMD Ryzen Threadripper PRO 9985WX 64-Cores
+  (Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64
+  (available_parallelism 64); 255 GiB of memory".
+- **`tools/package_zip.py`** (new; E.1, C.2 item 2): the zip of `ROOT/NAME` (one top directory,
+  entries in sorted order, deflated, each file's time and mode kept), its `.sha256` in `shasum -a
+  256`'s format (`<hex>  <name>` and LF), the smoke test's unpacking, which refuses a name that
+  leaves its directory before anything is written, and the listing.
+- **`tools/pe_imports.py`** (new; E.1, D.1 item 6): a PE file's machine, stack reserve and imported
+  DLLs, the delay-load ones included; `--check` fails on a C runtime DLL (`VCRUNTIME*`, `MSVCP*`,
+  `api-ms-win-crt-*`) or a stack reserve under 8 MiB (departure 7); `--machine arm64` checks the
+  header D.1's ARM64 link names. Read on the machine: `python.exe` imports `VCRUNTIME140.dll` and
+  the CRT's API sets with a 3 MB stack, rustup's `cargo.exe` no C runtime with 2 MiB.
+- **The four gates** (WS-D8's; C.2 items 1 and 7). A Windows branch in each step runner (`MINGW*`,
+  `MSYS*`, `CYGWIN*`; `MT_PLATFORM=windows` takes it on any machine): `proctree.py --limit …
+  --log …` through the interpreter's own path (departure 4), the summary's peak read from the
+  log's last line. On Windows an absolute output directory is written `C:/…` (`cygpath -m`), and
+  the release gate takes a `--out` given as `C:\…` or `C:/…` as absolute. Every gate's summary
+  names `rustc --version` and the test threads. macOS keeps the perl runner and `/usr/bin/time`.
+- **`scripts/package.sh`** (WS-D8's; E.1, A.4). Its Windows branch: the binary
+  `target/release/manytalk.exe`, staged as `manytalk.exe`; the build refused with `RUSTFLAGS` or
+  `CARGO_ENCODED_RUSTFLAGS` set; `manytalk-<version>-windows-<arch>.zip` (`windows-x86_64` from
+  `uname -m`) and its `.sha256` by `package_zip.py`; the smoke test over the unpacked zip with
+  `./manytalk.exe`, then `pe_imports.py --check`; every limit a Job Object.
+- **`scripts/quickstart-check.sh`** and **`tools/quickstart_check.py`** (WS-D8's; C.2 item 4,
+  B.9). On Windows a block line runs through `powershell.exe -NoProfile -NonInteractive` as an
+  encoded command (departure 2); every line and the serve line's server run as trees; the
+  server's output is read with `LineReader`; the clone, `CARGO_HOME` and `CARGO_TARGET_DIR` are
+  written `C:/…`; `--repo` takes D52's bundle, as `git clone` does.
+- **`tools/browser_legs.py`** (WS-D8's) and **`tools/browser_check.py`** (WS-E9's; C.2 items 1 and
+  3). The legs and their servers start as trees and the URL line is read with `LineReader`. The
+  browser check drives Microsoft Edge on Windows, else Google Chrome, `MT_BROWSER` naming another
+  on any platform; it starts the browser as a tree, stops what is left of it after the leg on
+  every platform, and removes the profile once the tree has ended.
+- **`tools/baseline_check.py`** (WS-D8's; C.2 item 5, F.1). On a system that is no Mac the machine
+  is named as `machine.py` describes it, never the release machine — "not the release machine
+  (D39)" naming it —, and `--with-benches` reads the CPU usage through `machine.py`, where it
+  waited for `top` until its deadline.
+- **`tools/level0_diff.py`** (WS-D8's): its `manytalk` runs through `proctree.args`.
+- **Text written with LF** (B.7): `tools/matrixlib.py` and `tools/spec_matrix.py` (the matrix and
+  the coverage), `tools/browser_legs.py`, `web/embed.py` (WS-E9's),
+  `crates/mt-compiler/tests/golden/to_smalltalk.py` (WS-B's), the measuring lock's pid and the
+  tools' tests' fixtures.
+- **The benches' `support/`** (WS-P's; F.3, B.14). `image.rs` names the binary
+  `manytalk{EXE_SUFFIX}` (`binary_name`, `beside_bench`), which `family_costs.rs` and
+  `tx_costs.rs` use too (departure 9); `mod.rs` reads the CPU usage and the machine through
+  `machine.py` on Windows, says in the header that there is no load average, and leaves the load
+  out of a section's line there. Clippy is clean over the benches for the Mac and both Windows
+  targets; on macOS every line they print is as it was.
+- **The tests.** `tools/tests/helpers.py` gives `BASH` (Git Bash's on Windows), a harness that
+  runs a gate's own `record` and `run_step`, taken from its text, through the Windows branch on any
+  machine, and one check of a stage gate's Windows branch and switch for the three stage gates.
+  New: `test_proctree.py`, `test_machine.py`, `test_package_zip.py`, `test_pe_imports.py`; the
+  package script's Windows branch over the stub repository; the PowerShell line built on every
+  platform and run on Windows; the browser's choice; a machine that is no Mac; `sys.executable`
+  where tests named `python3`.
+
+**The switch, and how the release gate chooses it** (G.3, D.2, D52). The stage gates take
+`--test-threads N` and pass it as `cargo test -- --test-threads N` to the Rust rows (`rust-rows`,
+`soak-rust`) and the exit tests (`exit-tests`; in the stage-7 gate Level 0's Rust rows among them),
+not to the model checks, which take about 17 GB whatever the threads. Its default is
+`machine.py test-threads`: cargo's own — `RUST_TEST_THREADS` where set, else the parallelism —
+wherever that many threads at about 4 GiB each fit in three quarters of the physical memory (the
+rest the system's and the desktop's, the owner's machine being a workstation), else
+`⌊0.75 × memory / 4 GiB⌋`; it prints nothing where cargo's own fits, so that no gate passes the
+switch there. The release gate takes the same switch, chooses the same way, and passes its choice
+to steps 1 and 1b; the stage-7 gate passes it to the stage-6 gate inside. On the release machine
+(128 GiB, a parallelism of 16) 24 would fit, so the Mac's commands are unchanged. On the owner's
+machine (255 GiB, a parallelism of 64) cargo's 64 would ask about 256 GiB: 47, which the dry run
+lists (`scripts/stage6-gate.sh --seeds 3 --out C:/…/build/release-gate/stage6 --no-build
+--test-threads 47 --dry-run`).
+
+**What ran on the owner's machine** (2026-11-01, Git Bash started by its full path; nothing of the
+workspace built there):
+- read-only probes: the shell (`MINGW64_NT-10.0-26300`, bash 5.3), Python 3.15.2 in UTF-8 mode
+  (`python3` is an app execution alias in `WindowsApps`), WSL's `bash.exe` in `System32`, Edge
+  (Chrome absent), Windows PowerShell 5.1 and PowerShell 7.6, two processor groups of 64,
+  `GetSystemInfo`'s 64 against Python's 128, a commit limit equal to the 255.3 GiB of memory, the
+  temporary directory on another drive than the work directory, `core.autocrlf` true for the
+  system and false for the account;
+- small probes of its own processes: a job holding a nested job (a suspended start resumed, a
+  312 MB peak read, both levels stopped in 0.2 s); eight processes busy on group 1 for four
+  seconds (the CPU reading); PowerShell's exit codes; Git Bash's handling of arguments (below);
+- the branch cloned from a bundle on the share into the slice's work directory in the account
+  (`rustup override set 1.99.1` there, `core.autocrlf=false` for the clone): the tools' tests,
+  358 passing and one skipped in 59 s (27 s on the Mac; data), on the third run, the first two
+  having found departures 3 and 4;
+- the release gate's dry runs (the switch and the `C:/…` paths as above, a `--out` given as
+  `C:\…` converted), every script's `--help` and refusal of a bad argument or of
+  `--test-threads 0`, and `proctree.py` resolving `cargo`, Git's `bash` and the stage-6 gate's
+  `#!` and running `cargo --version` as a tree with its report.
+
+Nothing of it runs any more; the work directory stays for WS-N2.1.
+
+**Departures**, each decided conservatively:
+
+1. *The CPU reading sums `GetSystemTimes` over the processor groups* (C.2 item 5, F.3 named one
+   reading). `GetSystemTimes` counts only the calling thread's group: on the owner's machine 127 s
+   of time over a 2 s interval, 64 processors' worth of 128, and with eight processes busy on group
+   1 it read 1.81 % where the groups summed read 7.36 % (PDH's `\Processor Information(_Total)`
+   7.65 %, its `\Processor(_Total)` 1.83 %: group 0 alone). `machine.py` moves the reading
+   thread into each group in turn (`SetThreadGroupAffinity`), reads, sums, and restores the
+   thread's affinity; if one call ever spans every group, the sum counts each processor twice
+   and the share stays right. PDH's English counter names, also free of the display language, are
+   not used: one of its readings answered 0.00 %.
+2. *The quickstart's line goes to PowerShell as an encoded command* (`-EncodedCommand`, UTF-16
+   base64; C.2 item 4 wrote `-Command <line>`): no quoting stands between the README and the shell.
+   The line is wrapped to answer `$LASTEXITCODE` where it ran a native command and 1 for a failed
+   PowerShell command; progress records are off.
+3. *An MSYS program gets its command line in MSYS's quoting* (new). An MSYS program — Git Bash's
+   `bash`, `perl`, `grep` — that a native program starts reads the command line back its own way:
+   an unquoted argument is globbed (the release gate's redaction pattern `[^\s&"\x27<>\\]+`
+   reached bash as `[^s&\x27<>\]+`) and a doubled backslash inside quotes collapses; `MSYS=noglob`
+   makes it worse. `proctree.args` quotes every argument of a program beside whose file
+   `msys-2.0.dll` (or `cygwin1.dll`) lies, every backslash doubled and every quote escaped: 28
+   hard arguments reached bash unchanged. The gates hand bash only plain arguments, and their own
+   redaction (bash running perl) was never affected; two tests were.
+4. *The scripts call Python by its own path on Windows* (new). `python3` on the owner's machine is
+   an app execution alias, and the interpreter it starts runs outside the job of the process that
+   started it: one started by PowerShell outlived its tree's stop and kept the test's directory in
+   use. The gates' Windows step runners, `package.sh` and `quickstart-check.sh` call the
+   interpreter `python3 -c 'import sys; print(sys.executable)'` names, so a nested step runner
+   stays inside its parent step's job; `proctree` itself runs `python3` as `sys.executable`.
+5. *The switch's default passes nothing where cargo's own fits*, rather than always a number, so
+   that the macOS gates' commands and their records stay as they were; the model checks keep
+   cargo's own.
+6. *The Windows summary's peak is the tree's committed memory* — the job's sum over its processes
+   at its peak —, where macOS reports the largest process's resident size: the two columns measure
+   different things, and before slice WS-N1.3 the Windows one carries B.6's 4 GiB a heap.
+7. *`pe_imports.py --check` holds the stack reserve too* (E.1 named the imports): a binary built
+   past `.cargo/config.toml` lacks both the static C runtime and A.4's 8 MiB stack, and the check
+   names either. `package.sh` refuses to build under `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS`;
+   with `--no-build` the check catches such a binary.
+8. *`browser_check.py` stops what is left of the browser's tree after its leg on macOS too* (TERM to
+   the group, KILL after 2 s), where it killed the main process only; a helper the browser left
+   behind no longer outlives the check.
+9. *`family_costs.rs` and `tx_costs.rs` find `manytalk.exe` too* (F.3 named `support/`): they
+   located `manytalk` on their own, and `family_costs` is what the release gate's `--with-benches`
+   runs, which D52 makes part of the Windows verification.
+
+**What WS-N2.1 must know.**
+- The gates run from Git Bash in a clone (`core.autocrlf=false` until WS-N1.1's `.gitattributes`
+  merges): `scripts/release-gate.sh --seeds 1000 --with-benches` chooses 47 test threads there;
+  `--test-threads N` overrides. A step's limit stops its whole tree, nested gates included.
+- `python3` is an app execution alias there: anything that must stay inside a job names the
+  interpreter by its path. A native program handing an MSYS program an argument with `[`, `*`, `?`
+  or a backslash quotes it MSYS's way (`proctree.args`). Perl's in-place edit wants a path with
+  forward slashes (the gates' logs are `C:/…`): with backslashes its work file lands in the
+  current directory and cannot be renamed across drives.
+- `available_parallelism` answers 64 there, one processor group: the runtime's default is 63
+  workers and cargo's 64 test threads; whether workers run in both groups is D52's open question.
+- The commit limit equals the memory (255.3 GiB, no page file to speak of): before WS-N1.3 every
+  heap charges its 4 GiB against it, which the summaries' peak column shows.
+- `quickstart-check.sh` clones and builds in `$TMPDIR`, `/tmp` by default, which lies on another
+  drive than the work directory there: set `TMPDIR` to the work directory to keep the clean
+  clone's gigabytes in it.
+- Not yet run on Windows, all WS-N2.1's: `package.sh` with a real `manytalk.exe`, the quickstart
+  check's clone and build, the browser legs against Edge, `--with-benches` and every gate's real
+  run.
+
+**Verification.** On the Mac:
+- the tools' tests, 358 passing and three Windows-only ones skipped; the gates' stub tests
+  (`test_release_gate.py`, `test_stage5_gate.py` to `test_stage7_gate.py`, `test_package.py`) as
+  before and over the Windows branch through `MT_PLATFORM=windows`;
+- `release-gate.sh --dry-run --seeds 7` listing byte for byte what main's script lists;
+- `scripts/stage7-gate.sh --seeds 10`: every step passed in 906 s, the stage-6 gate inside in
+  614 s, the suite under `--level0` 1817 tests with 1773 passing and 44 skipped, the summaries
+  ending with `toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13); test threads of the Rust rows and
+  the exit tests: cargo's default`;
+- `scripts/check.sh` green.
+
+On the owner's machine the tools' tests and the dry runs above.
