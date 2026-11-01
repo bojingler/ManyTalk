@@ -702,6 +702,12 @@ def problems_of(cdp):
     return problems
 
 def screenshot(cdp, shot_path):
+    # ADR-024 (slice WS-N2.1): on Windows headless Edge draws no frame for a tab that another tab
+    # covers, and Page.captureScreenshot waits for one until the DevTools socket's 30 s pass; the
+    # --regions, --edit and --takeover legs shoot a tab the other covers. So the tab comes to the
+    # front first there; macOS's legs shoot as they did.
+    if proctree.WINDOWS:
+        cdp.call("Page.bringToFront")
     shot = cdp.call("Page.captureScreenshot", format="png")
     with open(shot_path, "wb") as f:
         f.write(base64.b64decode(shot["data"]))

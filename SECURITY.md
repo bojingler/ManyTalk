@@ -30,7 +30,13 @@ The baseline protections, as implemented in milestones M1 to M8:
   keep such logs out of version control (`build/` and `serve*.log` are ignored) and out of anything
   you share. `manytalk serve --open` passes the URL, token included, to `/usr/bin/open`, whose
   argument is visible to local `ps` for a moment: that is the terminal's own trust domain (ADR-021
-  G.4), and `--open` is off by default.
+  G.4), and `--open` is off by default. On Windows `--open` runs `%SystemRoot%\System32\cmd.exe
+  /d /c start "" <url>` (ADR-024 B.3): the URL is visible to your own processes while `cmd.exe`
+  runs, and a browser that `start` launches keeps it in its command line for as long as it runs;
+  on a machine that audits process creation with command lines (Security event 4688 with
+  command-line logging, or Sysmon), the event log keeps `cmd.exe`'s command line, token included,
+  for as long as it keeps its events, readable by the machine's administrators. Where such auditing
+  is on, open the printed URL yourself rather than with `--open`.
 - **A session id per tab** (M8, slice WS-E9.0; the owner's decision D42). Every tab's session of
   the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits, made as
   the token is and compared in constant time (`SessionToken`) — so that a reload reattaches to the
@@ -140,14 +146,14 @@ The baseline protections, as implemented in milestones M1 to M8:
   it needs the authenticated WebSocket, and whoever holds the token can already end the process
   by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
   standard input stops the server only when standard input is a terminal, a pipe or a socket —
-  never when it is `/dev/null` or a file, so a server started in the background keeps running
-  until it is stopped deliberately. A clean stop cancels every connection task, closes the
-  listener and exits with status 0; nothing is written to the image. Since M7 (ADR-021 D.5)
-  `server.cancelConnection` — **Cancel…** on another tab's row of the Processes view — cancels
-  that tab's connection task through the cancellation capability the listener already holds for
-  `server.stop`, refuses the asking tab's own task, and reads nothing of the cancelled process
-  (§28.2); a failed evaluation's logical stack, the error-report viewer where a debugger would be,
-  names the classes and selectors of the session's own process, never values.
+  never when it is `/dev/null` (`NUL` on Windows) or a file, so a server started in the background
+  keeps running until it is stopped deliberately. A clean stop cancels every connection task,
+  closes the listener and exits with status 0; nothing is written to the image. Since M7 (ADR-021
+  D.5) `server.cancelConnection` — **Cancel…** on another tab's row of the Processes view —
+  cancels that tab's connection task through the cancellation capability the listener already
+  holds for `server.stop`, refuses the asking tab's own task, and reads nothing of the cancelled
+  process (§28.2); a failed evaluation's logical stack, the error-report viewer where a debugger
+  would be, names the classes and selectors of the session's own process, never values.
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the
@@ -179,7 +185,11 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   beside it (`<archive>.sha256`). Check the digest before you remove the quarantine attribute the
   README's Gatekeeper note describes. The archive carries the tracked files of the release commit
   and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in it was built
-  from the sources in it.
+  from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip` (ADR-024
+  E.1, E.2), is unsigned too (the owner's decision D52), with its SHA-256 beside it: check the
+  digest (`Get-FileHash`) before you `Unblock-File` the zip, as the README's SmartScreen note
+  describes. Under Smart App Control Windows refuses it outright; turning that off is the user's
+  decision about the whole machine, not one this archive should make for them.
 
 ## Supported versions
 
