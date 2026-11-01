@@ -351,7 +351,7 @@ class ClassificationViewTest(unittest.TestCase):
     def test_without_a_new_version_the_subclasses_are_named(self):
         view = bc.classification_view(classification("descriptorChanging", ["instanceVariables"], False, ["Child", "Other"]))
         self.assertEqual((view["apply"], view["offer"]), (False, False))
-        self.assertTrue(view["label"].endswith("and no new version: a new version of a class with subclasses is refused in 0.1 — "
+        self.assertTrue(view["label"].endswith("and no new version: a new version of a class with subclasses is refused — "
                                                "Child, Other would stay under the retired class."))
         view = bc.classification_view(classification(
             "descriptorChanging", ["instanceVariables"], False,
@@ -380,7 +380,7 @@ class ClassificationViewTest(unittest.TestCase):
         for fragment in ("No change: the header reads as the class is.", "): applied in place.",
                          "never applied to the existing class (§28.6.1)",
                          "Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.",
-                         "a new version of a class with subclasses is refused in 0.1 — ", " would stay under the retired class",
+                         "a new version of a class with subclasses is refused — ", " would stay under the retired class",
                          ", and no new version: ", "Refused (", "Not classified (", "'no kind'"):
             self.assertIn(fragment, BROWSER_JS)
 

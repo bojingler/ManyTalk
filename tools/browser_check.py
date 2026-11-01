@@ -702,6 +702,12 @@ def problems_of(cdp):
     return problems
 
 def screenshot(cdp, shot_path):
+    # ADR-024 (slice WS-N2.1): on Windows headless Edge draws no frame for a tab that another tab
+    # covers, and Page.captureScreenshot waits for one until the DevTools socket's 30 s pass; the
+    # --regions, --edit and --takeover legs shoot a tab the other covers. So the tab comes to the
+    # front first there; macOS's legs shoot as they did.
+    if proctree.WINDOWS:
+        cdp.call("Page.bringToFront")
     shot = cdp.call("Page.captureScreenshot", format="png")
     with open(shot_path, "wb") as f:
         f.write(base64.b64decode(shot["data"]))
@@ -2534,7 +2540,7 @@ def classification_view(classification, comment_changed=False):
                     "label": f"{head}. Create new version defines a new class under the name with this header (§28.6.2); "
                              "the old class is retired, and its instances keep it."}
         if subclasses:
-            why = (f"a new version of a class with subclasses is refused in 0.1 — {', '.join(subclasses)} "
+            why = (f"a new version of a class with subclasses is refused — {', '.join(subclasses)} "
                    "would stay under the retired class")
         else:
             why = text[text.rindex("; ") + 2:] if "; " in text else text
@@ -2579,7 +2585,7 @@ SYNTHETIC_CLASSIFICATIONS = [
                "text": "a descriptor-changing change of SyntheticPoint (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}, False),
     ("subclasses", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False,
                     "subclasses": ["SyntheticChild", "SyntheticOther"],
-                    "text": "a descriptor-changing change of SyntheticParent (instanceVariables): never applied to the existing class (§28.6.1); a new version of a class with subclasses is refused in 0.1 (SyntheticChild, SyntheticOther)"}, False),
+                    "text": "a descriptor-changing change of SyntheticParent (instanceVariables): never applied to the existing class (§28.6.1); a new version of a class with subclasses is refused (SyntheticChild, SyntheticOther)"}, False),
     ("refused", {"kind": "refused", "properties": ["name"], "newVersionPossible": False, "subclasses": [],
                  "text": "a rename is refused: define the class under its new name and remove the old one"}, False),
 ]

@@ -31,8 +31,8 @@ Level 0 (stage 7): sends of pure methods run ahead on helper workers, their resu
 references the caller resolves at first use, checked by the differential oracle and the two stage-7
 rows. It leaves out broader Level 0 (stage 8), replay, public `become:`, unrestricted native
 integration, describers, persisted non-quiescent images, parcels, a debugger, platforms other than
-macOS on Apple Silicon and remote access, each refused before effect with a test: see the
-staged-conformance statement in
+macOS on Apple Silicon and Windows on x86_64, and remote access, each refused before effect with a
+test: see the staged-conformance statement in
 [docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-02), of which
 the image carries its own copy, `StagedConformance current`. Restricted Level 0's gain is on several
 independent pure sends of 100 µs or more inside one method — 3.15–3.45× for four and 5.10–5.53× for
@@ -66,10 +66,12 @@ every milestone.
 
 ## Quickstart
 
-From a checkout, on macOS with the stable Rust toolchain `rust-toolchain.toml` names (`rustup`
-installs it) and Python 3. Every line's expected effect stands beside it; the block is what
+From a checkout, on macOS on Apple Silicon or Windows 11 on x86_64, with the stable Rust toolchain
+`rust-toolchain.toml` names (`rustup` installs it; on Windows with Visual Studio's C++ build
+tools) and Python 3. Every line's expected effect stands beside it; the block is what
 `scripts/quickstart-check.sh` runs line by line on a fresh clone (ADR-021 G.5), so it is kept
-true.
+true. On Windows it runs as written in PowerShell and in Git Bash — `target/release/manytalk` is
+`manytalk.exe` there —, not in `cmd.exe`, whose quotes are double (ADR-024 B.9).
 
 ```sh
 cargo build --release                                           # the VM, target/release/manytalk: no dependency is downloaded or built (cargo reads the crates.io index once, for a test-only dependency); seconds to minutes
@@ -125,6 +127,30 @@ verify …"). Either remove the attribute from the unpacked directory after chec
 refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the command
 again. A copy fetched with `curl` or `git`, or built from source as above, carries no quarantine
 attribute.
+
+For Windows 11 on x86_64 it comes as `manytalk-0.2.0-windows-x86_64.zip`, built by the same
+script on Windows with the same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256
+beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In PowerShell:
+
+```powershell
+(Get-FileHash .\manytalk-0.2.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.2.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.2.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.2.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.2.0-windows-x86_64\
+cd manytalk-0.2.0-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)
+.\manytalk.exe run --eval '3 + 4'                                          # 7
+.\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
+.\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
+```
+
+**SmartScreen.** The archive is unsigned too (the owner's decision D52). A browser marks a file it
+downloaded, and Windows' own extraction passes the mark on to what it unpacks: started from
+Explorer, SmartScreen may then say "Windows protected your PC" (More info, then Run anyway).
+`Unblock-File` on the zip after checking its digest, the line above, removes the mark before the
+extraction. With Smart App Control on, which a fresh installation of Windows 11 may have, Windows
+refuses an unsigned program it does not know outright: the archive may then not run at all, and
+the one way out is to turn Smart App Control off, which Windows may not let you turn back on
+without reinstalling it (ADR-024 E.2).
 
 `manytalk run`, `test` and `serve` find the image in this order: `--image`, `$MANYTALK_IMAGE`,
 `build/kernel.mtimage` in the working directory, then `kernel.mtimage` next to the executable;

@@ -325,6 +325,20 @@ from 0.1.0 on.
   names a machine that is no Mac and reads its CPU usage; the benches find `manytalk.exe` and read
   the CPU usage on Windows; the tools write LF on every platform (ADR-024 "Implementation notes of
   slice N1.2").
+- Slice WS-N2.1, the Windows version verified at rehearsal size on the owner's x86_64 machine
+  (ADR-024 G.5, D52). From a clean clone of a bundle, `scripts/check.sh` passed every gate, both
+  suites with and without `--level0` and the fault-injection build's gave macOS's counts at 63
+  workers, the image was the Mac's byte for byte, the executable imports no C runtime, and the
+  ARM64 build links. The release gate over 100 seeds with the benches ran in 1 h 14 min,
+  detached through WMI, every step passing but the version (0.2.0 comes with the cut) and the
+  baseline, which waits for slice WS-P2.3's; its three other failures were Windows findings, fixed
+  and confirmed there. Probes: a heap's commit charge 118 MB for `run --eval '3 + 4'` (4.2 GB before
+  slice WS-N1.3); a sleep of 1 ms lasting the system's 15.6 ms tick; reads byte-exact through
+  minutes of frames against 20 ms polls; Windows running the 63 workers in one processor group
+  after a few seconds. The README and `SECURITY.md` gain their Windows lines: the quickstart on
+  Windows 11 in PowerShell or Git Bash, the zip with its digest check, `Unblock-File` and
+  SmartScreen note, and `--open`'s command line, which event logs that audit process creation
+  keep (ADR-024 "Implementation notes of slice N2.1").
 
 ### Changed
 
@@ -504,6 +518,14 @@ from 0.1.0 on.
 
 ### Fixed
 
+- Two Windows findings of the release gate's rehearsal (slice WS-N2.1): the browser check's legs
+  that shoot a tab another tab covers timed out under headless Edge, which draws no frame for such
+  a tab — on Windows the tab now comes to the front before its screenshot —; and
+  `tools/proctree.py` handed a relative program missing under a command's directory to
+  `CreateProcess`, which looks it up in the parent's directory instead — it now stays a path under
+  the command's directory, as POSIX resolves it. On Windows, too, a close does not wake a write
+  blocked on a peer that stopped reading: the write ends at its own send timeout, at most 30 s,
+  which a test now pins and `mt_net::pool`'s documentation states (ADR-024 B.12).
 - The in-image compiler took time quadratic in the length of a literal holding a non-ASCII
   character (since M7): `Parser` unquoted a string's or a quoted symbol's decoded text and dropped
   a symbol's hashes by index (`copyFrom:to:`, `includesSubstring:`, `do:`), and `CodeGenerator`

@@ -250,3 +250,179 @@ fn dropping_a_pool_with_a_blocked_accept_returns_promptly() {
     drop(pool);
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+/// ADR-024 B.12 (slice WS-N2.1), "a close during a blocked send": a write to a peer that reads
+/// nothing, once the connection's buffers are full, and a close from another thread.
+/// - On macOS the write waits in slices and returns soon after the close.
+/// - On Windows it waits in one send under its timeout (at most `WINDOWS_WRITE_LIMIT`, 30 s), and
+///   the close — a shutdown of both directions — does not wake that send. The write fails at its
+///   own timeout with `TimedOut`, so `ServicePool::shutdown` may wait that long for it. Windows'
+///   loopback buffers 128 MiB and more before a send blocks, so the test writes 128 MiB at a
+///   time, under a timeout of 4 s, until one write stays blocked.
+#[test]
+fn a_close_during_a_blocked_write() {
+    let (chunk, timeout) = if cfg!(windows) {
+        (128 << 20, Some(Duration::from_secs(4)))
+    } else {
+        (16 << 20, None)
+    };
+    let pool = ServicePool::new(2);
+    let (listener, port) = listen(&pool);
+    let client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let connection = accept(&pool, listener);
+    let (writing, written_at) = (1..=16)
+        .find_map(|_| {
+            let written_at = Instant::now();
+            let id = pool
+                .submit(Operation::Write {
+                    connection,
+                    bytes: vec![0x5A; chunk],
+                    timeout,
+                })
+                .unwrap();
+            match pool
+                .completions()
+                .wait_for(id, Some(Duration::from_secs(1)))
+            {
+                None => Some((id, written_at)),
+                Some(done) => {
+                    assert_eq!(
+                        done.result,
+                        Ok(Outcome::Written(chunk)),
+                        "a write completed"
+                    );
+                    None
+                }
+            }
+        })
+        .expect("a write blocked on the peer that reads nothing within 16 writes");
+    let closed_at = Instant::now();
+    let closing = pool
+        .submit(Operation::Close { handle: connection })
+        .unwrap();
+    assert_eq!(wait(&pool, closing), Ok(Outcome::Closed));
+    let result = pool
+        .completions()
+        .wait_for(writing, Some(Duration::from_secs(40)))
+        .expect("the write's completion")
+        .result;
+    let (after_close, after_write) = (closed_at.elapsed(), written_at.elapsed());
+    if cfg!(windows) {
+        assert!(
+            matches!(&result, Err(error) if error.kind == NetErrorKind::TimedOut),
+            "unexpected {result:?}"
+        );
+        assert!(
+            after_write >= Duration::from_millis(3_900) && after_close >= Duration::from_secs(2),
+            "the send ended {after_close:?} after the close and {after_write:?} after it began: \
+             a close now wakes it, and pool.rs' documentation of the 30 s may go"
+        );
+    } else {
+        assert!(
+            after_close < Duration::from_secs(2),
+            "the blocked write returned {after_close:?} after the close: {result:?}"
+        );
+        assert!(
+            result.is_err() || matches!(&result, Ok(Outcome::Written(n)) if *n < chunk),
+            "unexpected {result:?}"
+        );
+    }
+    drop(client);
+}
+
+/// The byte a stream of [`polled_reads_lose_no_byte_of_a_stream`] carries at `position`.
+fn byte_at(position: u64) -> u8 {
+    (position.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
+}
+
+/// ADR-024 B.12 (slice WS-N2.1), the byte-exact race of the reads: a peer streams frames of every
+/// size, with pauses shorter and longer than a poll between them, while the pool reads in polls of
+/// 20 ms — as a served session's `ConnectionTask` does, about fifty timeouts a second — and every
+/// byte arrives once and in order, whatever the polls' timeouts met. On Windows a read waits for
+/// readability with `WSAPoll` and never under a receive timeout, whose expiry Windows documents
+/// as leaving the connection indeterminate. `MT_READ_RACE_SECONDS` (default 2) sets how long the
+/// peer streams; slice WS-N2.1 ran it for minutes on the owner's machine.
+#[test]
+fn polled_reads_lose_no_byte_of_a_stream() {
+    use std::io::Write;
+    let seconds: u64 = std::env::var("MT_READ_RACE_SECONDS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(2);
+    let pool = ServicePool::new(2);
+    let (listener, port) = listen(&pool);
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let connection = accept(&pool, listener);
+    let writer = thread::spawn(move || {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let end = Instant::now() + Duration::from_secs(seconds);
+        let (mut sent, mut frames) = (0u64, 0u64);
+        let mut frame = Vec::new();
+        while Instant::now() < end {
+            let r = next();
+            let len = 1 + match r % 4 {
+                0 => (r >> 8) % 16,
+                1 => (r >> 8) % 1500,
+                2 => (r >> 8) % 65_536,
+                _ => (r >> 8) % 300_000,
+            };
+            frame.clear();
+            frame.extend((0..len).map(|k| byte_at(sent + k)));
+            client.write_all(&frame).unwrap();
+            sent += len;
+            frames += 1;
+            // No pause, one inside a poll, one across several polls.
+            match (r >> 40) % 4 {
+                0 => {}
+                1 => thread::sleep(Duration::from_millis((r >> 44) % 20)),
+                2 => thread::sleep(Duration::from_millis(15 + (r >> 44) % 60)),
+                _ => thread::yield_now(),
+            }
+        }
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        (sent, frames, client)
+    });
+    let (mut received, mut polls, mut timeouts) = (0u64, 0u64, 0u64);
+    loop {
+        let max = 1 + (polls.wrapping_mul(7919) % 65_536) as usize;
+        let id = pool
+            .submit(Operation::Read {
+                connection,
+                max,
+                timeout: Some(Duration::from_millis(20)),
+            })
+            .unwrap();
+        polls += 1;
+        match wait(&pool, id) {
+            Ok(Outcome::Data(data)) if data.is_empty() => break,
+            Ok(Outcome::Data(data)) => {
+                assert!(data.len() <= max);
+                if let Some(k) = (0..data.len()).find(|&k| data[k] != byte_at(received + k as u64))
+                {
+                    panic!(
+                        "byte {} of the stream is {} where {} was sent",
+                        received + k as u64,
+                        data[k],
+                        byte_at(received + k as u64)
+                    );
+                }
+                received += data.len() as u64;
+            }
+            Ok(Outcome::ReadTimedOut) => timeouts += 1,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let (sent, frames, client) = writer.join().unwrap();
+    eprintln!(
+        "{seconds} s: {frames} frames, {sent} bytes; {polls} polls, {timeouts} of them timed out"
+    );
+    assert_eq!(received, sent, "every byte arrived once");
+    assert!(timeouts > 0, "the polls met timeouts between the frames");
+    drop(client);
+}

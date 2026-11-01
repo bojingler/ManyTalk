@@ -247,11 +247,26 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 10)\n"
+        "manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
     assert_eq!(stdout(&flag), stdout(&version));
+    // The general help's first line names the series of that version, derived from the crate's
+    // version as the version line is (slice WS-H2.3): `ManyTalk 0.2` for `0.2.0`.
+    let series = stdout(&version)
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.rsplit_once('.'))
+        .map(|(series, _)| series.to_owned())
+        .expect("a version line");
+    assert!(
+        stdout(&help).starts_with(&format!(
+            "manytalk — a parallel Smalltalk (ManyTalk {series}: build, "
+        )),
+        "{}",
+        stdout(&help)
+    );
 
     let none = manytalk(&[]);
     assert_eq!(none.status.code(), Some(2));

@@ -18,7 +18,7 @@ OwnershipError. basicResize: is the one structural mutation of an indexed object
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
 followed by postCopy; a ValueObject is its own copy.
 
-Public become: (§28.5) is an optional facility ManyTalk 0.1 does not provide: Object >> become:
+Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
 is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever
 swapped behind the ownership and synchronization rules (ADR-021 A.2, the staged-conformance
 statement's row R-21.1-03; compatibility row 6); a parcel may provide it under its own ADR."
@@ -324,7 +324,7 @@ Object >> basicResize: anInteger [
 Object >> become: anObject [
 	"Refused before effect (spec §28.5; ADR-021 A.2, row R-21.1-03): a public become: is an
 	optional facility — reference substitution whose identity, hashing, ownership, native-handle
-	and container behaviour must be defined separately — that ManyTalk 0.1 does not provide. The
+	and container behaviour must be defined separately — that ManyTalk does not provide. The
 	receiver, the argument and every reference to them are as they were; StagedConformance
 	current become answers #refused. A parcel may provide the facility under its own ADR (M10)."
 	^ self shouldNotImplement

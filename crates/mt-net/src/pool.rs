@@ -29,9 +29,11 @@
 //! the operation's remaining time capped at 30 s (the corpus's `NetSocket class >>
 //! writeTimeoutMillis`), also for a write the image gives no timeout; a send that times out fails
 //! the operation with [`NetErrorKind::TimedOut`] and shuts the connection down, and is never
-//! retried. So a Windows write's wait is bounded by that send timeout, not by a slice: until slice
-//! WS-N2.1 shows that a close wakes a send blocked in another thread, `shutdown` may wait up to
-//! 30 s for one.
+//! retried. So a Windows write's wait is bounded by that send timeout, not by a slice, and
+//! `shutdown` may wait up to 30 s for one: slice WS-N2.1 found on Windows 11 that a close — the
+//! shutdown of both directions — does not wake a send blocked in another thread, which ends at its
+//! timeout (the test `a_close_during_a_blocked_write`). Windows' loopback buffers 128 MiB and more
+//! before a send blocks, so only a peer that stops reading with that much unread meets it.
 //!
 //! Files: [`Operation::ReadFile`] (`fileRead`) reads one whole file of at most
 //! [`MAX_FILE_BYTES`]; it exists for `manytalk serve --assets-dir`, which serves the browser

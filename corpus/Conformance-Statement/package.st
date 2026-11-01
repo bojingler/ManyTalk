@@ -1,6 +1,7 @@
-"The staged-conformance statement of ManyTalk 0.1 as tests (ADR-021 A.2; spec §21.1, §21.4,
-§21.6, §34.1, §34.2; WS-D7.1). StagedConformanceTest proves, for every facility the statement
-leaves out, the rejection before effect the statement names, and reads the image's own copy of
+"The staged-conformance statement of ManyTalk 0.2 as tests (ADR-021 A.2 as ADR-022 A.3 changes
+it; spec §21.1, §21.4, §21.6, §34.1, §34.2; WS-D7.1, WS-D8.1). StagedConformanceTest proves,
+for every facility the statement leaves out, the rejection before effect the statement names,
+and reads the image's own copy of
 the statement, the value StagedConformance current (System): Level 0 is off by default behind its
 one entry point, the session flag manytalk --level0, with no class and no application primitive,
 the record stating the session's mode (R-21.1-01; ADR-022 A.3, slice WS-D8.1), replay is absent

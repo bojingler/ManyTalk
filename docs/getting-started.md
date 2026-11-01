@@ -8,6 +8,13 @@ behind `--level0` (section 11); what 0.2 leaves out is listed at the end.
 ## 1. Prerequisites
 
 - macOS on Apple Silicon (the first target); the code is portable Rust.
+- Windows 11 on x86_64 (ADR-024): Git for Windows (its Git Bash runs the scripts), Visual Studio's
+  C++ build tools ("Desktop development with C++"), rustup with the stable toolchain, and Python 3
+  answering as `python3`. In Git Bash every command of this guide runs as written; in PowerShell so
+  does every line that names `target/release/manytalk` (`manytalk.exe` there) with its arguments in
+  single quotes — a Smalltalk string inside them doubles its quotes, `'Transcript show: ''hi'''` —;
+  `cmd.exe`, whose quotes are double, is not covered. On ARM64 Windows ManyTalk builds from source
+  and is not tested; the x86_64 archive under Windows' x64 emulation is not supported (ADR-024 D.4).
 - Rust on the stable channel (`rust-toolchain.toml` names it; `rustup` installs it).
 - Python 3 for the conformance tools.
 
@@ -17,12 +24,16 @@ cargo build --release
 scripts/check.sh            # every gate: rustfmt, build, tests, clippy, rustdoc, lint, matrix, links, tool tests
 ```
 
+On Windows a running `manytalk.exe` — a `serve` left running — keeps `cargo build` from replacing it
+(`failed to remove file … (os error 5)`): stop it first (ADR-024 B.14).
+
 The release archive is the other way in: `manytalk-0.2.0-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
-specification — nothing to build. Check its digest and unpack it as the README's section
-[The release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
+specification — nothing to build. Check its digest and unpack it as the README's section [The
+release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3).
+next to itself (section 3). On Windows the archive is `manytalk-0.2.0-windows-x86_64.zip`, with its
+own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
 
@@ -116,6 +127,10 @@ the release archive's layout; when there is none, they build `build/kernel.mtima
 in the working directory, else from the `corpus/` next to the executable, and say so on standard
 error.
 
+
+On Windows, output written to a console shows any text; text that PowerShell captures or pipes is
+decoded with `[Console]::OutputEncoding`, the console's code page unless you set it to UTF-8
+(ADR-024 B.9).
 ## 4. Change the corpus
 
 Every class is one Tonel file (`corpus/<Package>/<Class>.class.st`): an optional class comment as
@@ -306,17 +321,18 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
-Open that URL in Safari or Chrome — or start the server with `--open`, which hands it to the
-default browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`).
-The main menu at the top has six items — **Browser**, **Workspace**, **Transcript**,
-**Processes**, **Regions** and **Inspector** —, and the Browser is selected when the page opens.
-It is the system browser of the live image: pick a package (say `Kernel-Numbers`), then a class
-(`Integer`) — the pane below shows the class definition as a Tonel header and the class comment —
-then a protocol (`arithmetic`) and a selector (`+`), and the pane shows the method source with its
-category, primitive and pragmas. The **Instance** / **Class** switch above the protocols shows the
-class side. Everything is read from the image, so what you see is what `manytalk build` compiled
-from `corpus/` (and `manytalk verify` proves the two agree) — until you change it: the pane is an
-editor (section 7).
+Open that URL in Safari or Chrome — or start the server with `--open`, which hands it to the default
+browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`). On
+Windows `--open` hands the URL to `cmd`'s `start`, which opens the default browser (Edge unless you
+chose another); see `SECURITY.md` on machines that log process command lines. The main menu at the
+top has six items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions** and
+**Inspector** —, and the Browser is selected when the page opens. It is the system browser of the
+live image: pick a package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows
+the class definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
+selector (`+`), and the pane shows the method source with its category, primitive and pragmas. The
+**Instance** / **Class** switch above the protocols shows the class side. Everything is read from
+the image, so what you see is what `manytalk build` compiled from `corpus/` (and `manytalk verify`
+proves the two agree) — until you change it: the pane is an editor (section 7).
 
 The **Workspace** item shows the workspace next to the transcript: the workspace evaluates the
 selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it**
@@ -370,18 +386,37 @@ connection, closes the listener and exits with status 0 (`manytalk serve: stoppe
   or close the pipe;
 - from the page: **Stop server…** in the Processes view (the `server.stop` operation).
 
-Ctrl-C still ends the process at once. Standard input is watched only when it is a terminal, a
-pipe or a socket: when it is `/dev/null` or a file — what a background job of a script or of a
-non-interactive shell gets — nothing on it stops the server, and the hint says `press Ctrl-C to
-stop`. A background job of an *interactive* shell still has the terminal as its standard input,
-and reading it would suspend the server (`suspended (tty input)`), so start such a job with
-standard input redirected:
+Ctrl-C still ends the process at once. On Windows the hint says
+`type stop to stop the server cleanly; Ctrl-C ends it at once` — the end-of-input key differs
+between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash) —, `NUL` is Windows'
+`/dev/null`, and Ctrl-C ends the process with status `0xC000013A`. Standard input is watched only
+when it is a terminal, a pipe or a socket: when it is `/dev/null` or a file — what a background job
+of a script or of a non-interactive shell gets — nothing on it stops the server, and the hint says
+`press Ctrl-C to stop`. A background job of an *interactive* shell still has the terminal as its
+standard input, and reading it would suspend the server (`suspended (tty input)`), so start such a
+job with standard input redirected:
 
 ```sh
 nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/null &
 ```
 
+In Git Bash the line above runs as it is. In PowerShell start the server through `cmd`'s
+redirection, or with its input from an empty file (PowerShell's
+`Start-Process -RedirectStandardInput NUL` takes `NUL` for a file in the working directory and
+refuses it):
+
+```powershell
+Start-Process cmd -ArgumentList '/c target\release\manytalk.exe serve --port 8790 < NUL > build\serve.log 2>&1' -NoNewWindow
+```
+
+and stop it with the page's Stop server button or `Stop-Process -Id <its pid>`.
+
 The log then holds the URL with the token: keep it out of version control (`build/` is ignored).
+
+If `serve` cannot bind its default port, 8765, on Windows, the port may lie in a range Windows
+reserves for Hyper-V or WSL — `netsh interface ipv4 show excludedportrange protocol=tcp` lists them
+—: choose another with `--port` (ADR-024 B.11). The listener binds `127.0.0.1` only, which Windows
+Defender Firewall does not ask about.
 
 ## 7. Edit in the browser
 
@@ -419,7 +454,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 or 0.2 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove…:** removes the selected class or package after a confirmation; a package goes once its
@@ -480,6 +515,10 @@ test's interleaving, sleeps included, replays from its seed and a test never wai
 $ target/release/manytalk run --eval "| t | t := SystemClock monotonicMillis. SystemClock sleepMillis: 200. (SystemClock monotonicMillis - t) >= 200"
 true
 ```
+
+On Windows a sleep ends on the system's timer tick, about 15.6 ms: 200 sleeps of 1 ms take about 3.2
+s there under either executor, against 0.4 s on macOS. A sleep never ends early; a short one lasts
+up to a tick longer (ADR-024 B.8).
 
 ## 9. Structured concurrency
 
@@ -850,8 +889,8 @@ executors, Level 0 disabled (§21.1) — in every execution without `--level0`, 
 leaves out, each refused before it has any effect and each refusal tested: broader Level 0 (stage
 8), replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
 images, parcels (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than
-macOS on Apple Silicon, and remote access. The image carries its own copy of the statement, whose
-Level 0 field is the session's:
+macOS on Apple Silicon and Windows on x86_64, and remote access. The image carries its own copy of
+the statement, whose Level 0 field is the session's:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'

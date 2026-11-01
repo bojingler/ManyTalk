@@ -103,7 +103,10 @@ class CommandTests(unittest.TestCase):
         exe = self.write("target/release/manytalk.exe", "MZ")
         self.assertEqual(self.windows(["target/release/manytalk", "serve"]), [str(exe), "serve"])
         self.assertEqual(self.windows(["./target/release/manytalk.exe", "--version"])[1:], ["--version"])
-        self.assertEqual(self.windows(["target/release/absent", "x"]), ["target/release/absent", "x"])
+        # A path that names nothing under the command's directory stays a path there, never one
+        # CreateProcess would look up in this process's directory (slice WS-N2.1).
+        self.assertEqual(self.windows(["target/release/absent", "x"]),
+                         [str(self.root / "target" / "release" / "absent"), "x"])
 
     def test_a_script_runs_under_its_interpreter(self):
         cases = {
