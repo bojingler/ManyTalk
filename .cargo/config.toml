@@ -1,0 +1,13 @@
+# ADR-024 A.4 and D.4: the Windows (MSVC) targets only; macOS reads nothing of it.
+#
+# `+crt-static` links the C runtime into `manytalk.exe`, so the archive runs on a Windows 11
+# without the Visual C++ Redistributable; `/STACK:8388608` gives the main thread — the reference
+# executor's worker 0, `build`, `verify` and `lint` — the 8 MiB macOS gives it, where the MSVC
+# linker's default is 1 MiB; `+lse` (ARM64 only) compiles the workspace's atomics to the ARMv8.1
+# instructions the macOS suites run, which every processor Windows 11 supports has. Cargo ignores
+# these tables when `RUSTFLAGS` is set.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/STACK:8388608"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static,+lse", "-C", "link-arg=/STACK:8388608"]
