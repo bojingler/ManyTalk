@@ -14,6 +14,24 @@ use std::process::Command;
 
 use super::{Args, median};
 
+/// The release binary's file name: `manytalk`, `manytalk.exe` on Windows (ADR-024 B.14, F.3).
+pub fn binary_name() -> String {
+    format!("manytalk{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The release binary next to the running bench, `target/release/manytalk` (`manytalk.exe` on
+/// Windows), or `None` where the bench's own path cannot be read; every bench that runs `manytalk`
+/// looks for it here unless `--manytalk` names it.
+pub fn beside_bench() -> Option<PathBuf> {
+    Some(
+        std::env::current_exe()
+            .ok()?
+            .parent()?
+            .parent()?
+            .join(binary_name()),
+    )
+}
+
 /// The release `manytalk` and the image it runs the doits on.
 pub struct Cli {
     /// The binary.
@@ -23,16 +41,13 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// The binary next to this bench (`target/release/manytalk`) or `--manytalk PATH`, and an
-    /// image built from `corpus/` into the binary's directory as `name`, or `--image PATH`.
+    /// The binary next to this bench (`target/release/manytalk`, [`beside_bench`]) or
+    /// `--manytalk PATH`, and an image built from `corpus/` into the binary's directory as `name`,
+    /// or `--image PATH`.
     pub fn locate(args: &Args, name: &str) -> Option<Cli> {
         let manytalk = match args.option("manytalk") {
             Some(path) => PathBuf::from(path),
-            None => std::env::current_exe()
-                .ok()?
-                .parent()?
-                .parent()?
-                .join("manytalk"),
+            None => beside_bench()?,
         };
         if !manytalk.exists() {
             println!(

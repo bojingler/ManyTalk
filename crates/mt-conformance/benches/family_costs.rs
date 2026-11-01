@@ -91,16 +91,13 @@ struct Cli {
 }
 
 impl Cli {
-    /// The binary next to this bench (`target/release/manytalk`) or `--manytalk`, and an image
-    /// built from `corpus/` beside it, or `--image`.
+    /// The binary next to this bench (`target/release/manytalk`, `manytalk.exe` on Windows:
+    /// `support::image::beside_bench`) or `--manytalk`, and an image built from `corpus/` beside
+    /// it, or `--image`.
     fn locate(args: &Args) -> Option<Cli> {
         let manytalk = match args.option("manytalk") {
             Some(path) => PathBuf::from(path),
-            None => std::env::current_exe()
-                .ok()?
-                .parent()?
-                .parent()?
-                .join("manytalk"),
+            None => support::image::beside_bench()?,
         };
         if !manytalk.exists() {
             println!(
