@@ -956,6 +956,12 @@ impl EndpointState {
         }
     }
 
+    /// Whether the endpoint can no longer change state (§4.18–4.20): `Claimed`, `Abandoned`,
+    /// `Failed` or `Cancelled`, never `Pending` or `Ready`.
+    pub const fn is_terminal(self) -> bool {
+        !matches!(self, EndpointState::Pending | EndpointState::Ready)
+    }
+
     /// The Symbol `transferState` answers.
     pub const fn symbol(self) -> &'static str {
         match self {
@@ -980,8 +986,10 @@ pub enum Recipient {
 }
 
 /// A transfer endpoint from creation until the endpoint is terminal *and* its producer has
-/// settled (§4.20.4; ADR-011 C.3). WS-F2 builds the transfer protocol on it; slice 1 provides
-/// the record, acceptance and the automatic abandonment of Companion §1.5.
+/// settled — taken its endpoint step ([`Ledger::settle_endpoint`]) or, never having taken it,
+/// left the ledger (§4.20.4; ADR-011 C.3 and its fix notes of slice WS-K11). WS-F2 builds the
+/// transfer protocol on it; slice 1 provides the record, acceptance and the automatic
+/// abandonment of Companion §1.5.
 #[derive(Debug)]
 pub struct EndpointRecord {
     /// Lifecycle ([`EndpointState`]).
@@ -990,6 +998,11 @@ pub struct EndpointRecord {
     pub recipient: Recipient,
     /// The producer child bound to this endpoint (one producer per endpoint).
     pub producer: Option<ChildIdx>,
+    /// Whether the bound producer has taken its endpoint step at its settlement and kept the
+    /// record ([`Ledger::settle_endpoint`]): its offer, if it made one, is behind it, so the
+    /// record no longer waits for it (§4.20.4) and the side that makes the endpoint terminal
+    /// frees it (slice WS-K11). `producer` stays, so the endpoint stays bound (ADR-011 C.6).
+    pub producer_settled: bool,
     /// The transfer unit in escrow (`mt_authority::UnitId` as a raw id).
     pub unit: Option<u32>,
     /// The unit's region (`mt_authority::RegionId` as a raw id).
@@ -1017,6 +1030,15 @@ impl EndpointRecord {
         visitor(&mut self.root);
         visitor(&mut self.failure);
         visitor(&mut self.handle);
+    }
+
+    /// Whether the record still waits for its producer (§4.20.4: the bookkeeping that disposes
+    /// of "any subsequently offered transfer result"): a producer is bound, has not taken its
+    /// endpoint step ([`EndpointRecord::producer_settled`]) and has not settled by
+    /// `child_settled`'s word — the producer that never takes the step, a child whose
+    /// materialisation failed, is waited for until its record leaves the ledger.
+    pub fn awaits_producer(&self, child_settled: impl Fn(ChildIdx) -> bool) -> bool {
+        !self.producer_settled && self.producer.is_some_and(|p| !child_settled(p))
     }
 }
 
@@ -2053,6 +2075,7 @@ impl Ledger {
             state: AtomicU8::new(EndpointState::Pending as u8),
             recipient: init.recipient,
             producer: None,
+            producer_settled: false,
             unit: None,
             region: None,
             root: Oop::NULL,
@@ -2208,9 +2231,12 @@ impl Ledger {
     /// runs under the slab lock with the record (its state already `Abandoned`) and whether it
     /// was `Ready` — the caller writes the handle's state and sends a `Ready` unit to managed
     /// discard through the authority tables (WS-F2). Every endpoint of `pid` that is terminal
-    /// afterwards and whose producer has settled (`producer_settled`, or no producer was ever
-    /// bound) is freed (§4.20.4: the bookkeeping for a late offer stays while the producer
-    /// lives). Allocation-free; runs inside a [`NoAllocZone`].
+    /// afterwards and whose record no longer waits for its producer is freed
+    /// ([`EndpointRecord::awaits_producer`]: no producer was ever bound, the producer has taken
+    /// its endpoint step, or `producer_settled` says its child record is gone); the others stay
+    /// for the late offer, and the producer's endpoint step frees them (§4.20.4;
+    /// [`settle_endpoint`](Self::settle_endpoint)). Allocation-free; runs inside a
+    /// [`NoAllocZone`].
     pub fn abandon_endpoints_of(
         &self,
         pid: Pid,
@@ -2242,7 +2268,7 @@ impl Ledger {
                 }
                 _ => {}
             }
-            let free = record.producer.is_none_or(&producer_settled);
+            let free = !record.awaits_producer(&producer_settled);
             if free {
                 self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
                 self.endpoint_recipients.remove(pid);
@@ -2326,6 +2352,13 @@ impl Ledger {
         let Some(record) = freed else {
             return false;
         };
+        self.forget_endpoint(record);
+        true
+    }
+
+    /// The bookkeeping of an endpoint record taken out of the slab: the committed count, and
+    /// the recipient's — an actor's hold on its record released, a process's bucket counted down.
+    fn forget_endpoint(&self, record: EndpointRecord) {
         self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
         match record.recipient {
             Recipient::Actor(aid) => {
@@ -2333,6 +2366,68 @@ impl Ledger {
             }
             Recipient::Process(pid) => self.endpoint_recipients.remove(pid),
         }
+    }
+
+    /// The producer's endpoint step at its settlement, the last time it touches the record
+    /// (§4.20.3–4.20.4; ADR-011 C.3 and its fix notes of slice WS-K11): `step` runs on the record
+    /// under the slab lock — a failed or cancelled producer's transition of a `Pending` endpoint
+    /// with its handle's writes, the caller's —, and then, under the same lock, a terminal
+    /// endpoint's record is freed and any other is kept with
+    /// [`producer_settled`](EndpointRecord::producer_settled) set, so that whichever side makes
+    /// it terminal later — the claim, an abandonment, the recipient's termination — frees it.
+    /// Either way the producer's offer is behind it, and nothing late remains for the record to
+    /// wait for. Deciding both under one lock leaves no window between this step and
+    /// [`settle_child`](Self::settle_child) in which a terminal transition finds the producer
+    /// still bound and leaves the record to a producer that has passed it: a recipient
+    /// terminating there left an `Abandoned` record nobody freed (slice WS-K11). The lock's
+    /// critical section runs inside a [`NoAllocZone`] (§27.6.8); the freed record's bookkeeping
+    /// follows outside it, as [`free_endpoint`](Self::free_endpoint)'s does. Answers `step`'s
+    /// answer and whether the record was freed, or `None` for a stale index: the record went
+    /// already — a terminal endpoint whose producer had settled, or a transfer collection's
+    /// endpoint its owner disposed of.
+    pub fn settle_endpoint<R>(
+        &self,
+        idx: EndpointIdx,
+        step: impl FnOnce(&mut EndpointRecord) -> R,
+    ) -> Option<(R, bool)> {
+        let (answer, freed) = {
+            let _zone = NoAllocZone::enter();
+            let mut endpoints = lock(&self.endpoints);
+            let record = endpoints.get_mut(idx.slot, idx.generation)?;
+            let answer = step(record);
+            if !record.state().is_terminal() {
+                record.producer_settled = true;
+                return Some((answer, false));
+            }
+            (answer, endpoints.remove(idx.slot, idx.generation))
+        };
+        if let Some(record) = freed {
+            self.forget_endpoint(record);
+        }
+        Some((answer, true))
+    }
+
+    /// The last step of a terminal transition the recipient side makes outside its
+    /// termination's sweep — a claim, an explicit abandonment (`mt-facilities`; §4.19.2,
+    /// §4.20.2, §4.20.4): frees endpoint `idx` unless its record still waits for its producer
+    /// ([`EndpointRecord::awaits_producer`]), whose endpoint step frees it then. Answers whether
+    /// the record is gone: freed here or before — by the producer's step, which found the
+    /// endpoint terminal —, or `false` while it waits for the producer. The producer's child
+    /// record is read after the slab lock is released, so that no child shard is locked inside
+    /// it (ADR-018 D.1 orders the child shards before the endpoints): a producer that takes its
+    /// endpoint step meanwhile finds the endpoint terminal and frees the record itself, and the
+    /// removal here is then a no-op on a stale index, so the record is freed exactly once.
+    pub fn free_endpoint_once_settled(&self, idx: EndpointIdx) -> bool {
+        let Some((settled, producer)) = self.with_endpoint(idx, |r| {
+            debug_assert!(r.state().is_terminal(), "only a terminal endpoint is freed");
+            (r.producer_settled, r.producer)
+        }) else {
+            return true;
+        };
+        if !settled && producer.is_some_and(|p| self.child_lives(p)) {
+            return false;
+        }
+        self.free_endpoint(idx);
         true
     }
 
@@ -3164,6 +3259,224 @@ mod tests {
             visited, 3,
             "root, failure and handle of the remaining endpoint"
         );
+    }
+
+    /// An endpoint received by `recipient` and bound to the transfer-mode child `producer`, as
+    /// `childCreate` leaves them (ADR-011 C.6).
+    fn bound_endpoint(ledger: &Ledger, recipient: Pid, producer: Pid) -> (EndpointIdx, ChildIdx) {
+        let mut r = ledger
+            .reserve(Plan {
+                children: 1,
+                endpoints: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let endpoint = ledger.accept_endpoint(
+            &mut r,
+            EndpointInit {
+                recipient: Recipient::Process(recipient),
+                handle: Oop::NULL,
+            },
+        );
+        let child = ledger.accept_child(
+            &mut r,
+            ChildInit {
+                result_mode: ResultMode::Transfer(endpoint),
+                ..init(producer.0, 1)
+            },
+        );
+        assert!(ledger.bind_producer(endpoint, child));
+        (endpoint, child)
+    }
+
+    /// The producer's offer as the ledger sees it (§4.18.3, §4.20.2): a `Pending` endpoint
+    /// becomes `Ready`; a late offer finds the record terminal and its unit goes to managed
+    /// discard.
+    fn offer(ledger: &Ledger, endpoint: EndpointIdx) {
+        let published = ledger
+            .with_endpoint_mut(endpoint, |r| {
+                let pending = r.state() == EndpointState::Pending;
+                if pending {
+                    r.state.store(EndpointState::Ready as u8, Ordering::Release);
+                }
+                pending
+            })
+            .expect("an offer finds the record (§4.20.4)");
+        if !published {
+            ledger.note_discarded_unit();
+        }
+    }
+
+    /// The recipient's termination as the executor sweeps it (§4.20.4): the producer has settled
+    /// once its child record is gone.
+    fn terminate(ledger: &Ledger, recipient: Pid) -> usize {
+        ledger.abandon_endpoints_of(recipient, |p| !ledger.child_lives(p), |_, _| {})
+    }
+
+    #[test]
+    fn a_recipient_terminating_between_the_producers_endpoint_step_and_its_settlement_frees_it() {
+        // Slice WS-K11, the release gate's finding at 63 workers: the producer published and
+        // kept its `Ready` record at its endpoint step, and its recipient terminated before the
+        // producer's child record settled. The sweep abandoned the record but found the child
+        // still live, so it kept the record for a late offer — and the producer, past its
+        // endpoint step, never came back to it: one `Abandoned` record lived for good. The step
+        // now marks the record its producer's no longer under the lock it decides in.
+        let (recipient, producer) = (Pid(2), Pid(3));
+        let ledger = Ledger::default();
+        let (endpoint, child) = bound_endpoint(&ledger, recipient, producer);
+        offer(&ledger, endpoint);
+        assert_eq!(
+            ledger.settle_endpoint(endpoint, |r| r.state()),
+            Some((EndpointState::Ready, false)),
+            "a Ready endpoint keeps its record for the claim"
+        );
+        assert_eq!(terminate(&ledger, recipient), 1);
+        assert!(ledger.settle_child(child, Settled::Succeeded(Oop::NULL), |_, _, _| {}, |_| {}));
+        let counts = ledger.counts();
+        assert_eq!(
+            (counts.endpoints, counts.abandoned_endpoints),
+            (0, 0),
+            "no endpoint record outlives both its recipient and its producer"
+        );
+        assert_eq!(ledger.committed_endpoints.load(Ordering::Acquire), 0);
+        assert!(!ledger.endpoint_recipients.may_hold(recipient));
+        // A step on a record that went already answers a stale index; a recipient's free of
+        // one finds it gone.
+        assert_eq!(ledger.settle_endpoint(endpoint, |_| ()), None);
+        assert!(ledger.free_endpoint_once_settled(endpoint));
+        assert_eq!(ledger.committed_endpoints.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn every_interleaving_of_producer_and_recipient_frees_the_endpoint_record_exactly_once() {
+        // The invariant of §4.20.4's bookkeeping (slice WS-K11): the record lives while its
+        // producer may still offer, and no endpoint record outlives both its recipient and its
+        // producer. Every interleaving of a producer's script — it offers, takes its endpoint
+        // step and settles, or fails before offering — with a recipient's — it terminates, or
+        // claims or abandons first — ends with the record freed exactly once.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Action {
+            Offer,
+            EndpointStep { failed: bool },
+            Settle,
+            Claim,
+            Abandon,
+            Terminate,
+        }
+        fn interleavings(a: &[Action], b: &[Action]) -> Vec<Vec<Action>> {
+            match (a.split_first(), b.split_first()) {
+                (None, _) => vec![b.to_vec()],
+                (_, None) => vec![a.to_vec()],
+                (Some((&x, a_rest)), Some((&y, b_rest))) => {
+                    let mut all = Vec::new();
+                    for (first, rest) in
+                        [(x, interleavings(a_rest, b)), (y, interleavings(a, b_rest))]
+                    {
+                        for tail in rest {
+                            let mut schedule = vec![first];
+                            schedule.extend(tail);
+                            all.push(schedule);
+                        }
+                    }
+                    all
+                }
+            }
+        }
+        let (recipient, producer) = (Pid(2), Pid(3));
+        let producers: [&[Action]; 2] = [
+            &[
+                Action::Offer,
+                Action::EndpointStep { failed: false },
+                Action::Settle,
+            ],
+            &[Action::EndpointStep { failed: true }, Action::Settle],
+        ];
+        let recipients: [&[Action]; 3] = [
+            &[Action::Terminate],
+            &[Action::Claim, Action::Terminate],
+            &[Action::Abandon, Action::Terminate],
+        ];
+        let mut schedules = 0;
+        for script in producers {
+            for other in recipients {
+                for schedule in interleavings(script, other) {
+                    schedules += 1;
+                    let ledger = Ledger::default();
+                    let (endpoint, child) = bound_endpoint(&ledger, recipient, producer);
+                    let mut producer_stepped = false;
+                    for &step in &schedule {
+                        match step {
+                            Action::Offer => offer(&ledger, endpoint),
+                            Action::EndpointStep { failed } => {
+                                producer_stepped = true;
+                                ledger.settle_endpoint(endpoint, |r| {
+                                    if failed && r.state() == EndpointState::Pending {
+                                        r.state
+                                            .store(EndpointState::Failed as u8, Ordering::Release);
+                                    }
+                                });
+                            }
+                            Action::Settle => {
+                                let outcome = Settled::Succeeded(Oop::NULL);
+                                assert!(ledger.settle_child(child, outcome, |_, _, _| {}, |_| {}));
+                            }
+                            // The facilities' claim and abandonment: the transition, then the
+                            // free unless the record waits for its producer.
+                            Action::Claim | Action::Abandon => {
+                                let to = if step == Action::Claim {
+                                    EndpointState::Claimed
+                                } else {
+                                    EndpointState::Abandoned
+                                };
+                                let accepted = ledger
+                                    .with_endpoint_mut(endpoint, |r| {
+                                        let accepts = match to {
+                                            EndpointState::Claimed => {
+                                                r.state() == EndpointState::Ready
+                                            }
+                                            _ => !r.state().is_terminal(),
+                                        };
+                                        if accepts {
+                                            r.state.store(to as u8, Ordering::Release);
+                                        }
+                                        accepts
+                                    })
+                                    .unwrap_or(false);
+                                if accepted {
+                                    ledger.free_endpoint_once_settled(endpoint);
+                                }
+                            }
+                            Action::Terminate => {
+                                terminate(&ledger, recipient);
+                            }
+                        }
+                        if !producer_stepped {
+                            assert!(
+                                ledger.with_endpoint(endpoint, |_| ()).is_some(),
+                                "{schedule:?}: the record waits for the producer (§4.20.4)"
+                            );
+                        }
+                    }
+                    let counts = ledger.counts();
+                    assert_eq!(
+                        (counts.endpoints, counts.children),
+                        (0, 0),
+                        "{schedule:?}: no endpoint record outlives both its recipient and its \
+                         producer"
+                    );
+                    assert_eq!(
+                        ledger.committed_endpoints.load(Ordering::Acquire),
+                        0,
+                        "{schedule:?}: freed exactly once"
+                    );
+                    assert!(
+                        !ledger.endpoint_recipients.may_hold(recipient),
+                        "{schedule:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(schedules, 4 + 10 + 10 + 3 + 6 + 6);
     }
 
     #[test]

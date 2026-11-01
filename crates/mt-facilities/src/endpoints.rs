@@ -25,7 +25,11 @@
 //! Every transition writes the handle's `STATE` (and `RESULT`), so `state` is a plain read open
 //! to any holder (§4.18.4) and a terminal handle needs no record. A record lives until the
 //! endpoint is terminal **and** its producer has settled (§4.20.4: a late offer must find
-//! `Abandoned` and go to discard); the side that makes both true frees it.
+//! `Abandoned` and go to discard); the side that makes both true frees it. The producer's side
+//! is its endpoint step at settlement, `Ledger::settle_endpoint`, which under the record's lock
+//! frees a terminal record or marks a kept one settled; claim and abandon free a record after
+//! their transition unless it still waits for its producer (`Ledger::free_endpoint_once_settled`,
+//! slice WS-K11).
 //!
 //! `claim` and `abandon` check the recipient (`RECIPIENT == pid`) before inspecting anything
 //! (§8.11.8) and fail into `OwnershipError`; both are forbidden in a transaction (§4.19.2,
@@ -190,17 +194,16 @@ pub fn state(
     ret(rt_slot(heap, receiver, tr::STATE)?)
 }
 
-/// Frees the endpoint record when its producer has settled (or none was bound) and clears the
-/// handle's index (§4.20.4).
+/// Frees the endpoint record unless it still waits for its producer — bound, before its
+/// endpoint step at settlement — and clears the handle's index once the record is gone
+/// (§4.20.4; `Ledger::free_endpoint_once_settled`, slice WS-K11).
 fn free_if_producer_settled(
     interp: &Interpreter,
     heap: &mut Heap,
     receiver: Oop,
     idx: EndpointIdx,
 ) -> Result<(), VmError> {
-    let producer = interp.ledger.with_endpoint(idx, |r| r.producer).flatten();
-    if producer.is_none_or(|p| !interp.ledger.child_lives(p)) {
-        interp.ledger.free_endpoint(idx);
+    if interp.ledger.free_endpoint_once_settled(idx) {
         let nil = interp.nil();
         rt_set_slot(heap, receiver, tr::ENDPOINT, nil)?;
     }
@@ -298,8 +301,9 @@ pub fn claim(
 
 /// Claim acceptance (§4.19.2): `#claimBeforeAcceptance`, then — indivisibly — the unit leaves
 /// escrow into the recipient's domain, the caches are flushed, the record and the handle become
-/// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed (the
-/// producer settled at publication). A `Ready` endpoint changes only through its recipient (this
+/// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed here, or
+/// by the producer's endpoint step should the producer, which published, not have taken it yet
+/// (`free_if_producer_settled`). A `Ready` endpoint changes only through its recipient (this
 /// process), so the state read before the checkpoint still holds; the handshake is a GC point,
 /// so the receiver and the root are read afresh after it (the root from the record, a ledger
 /// root).
