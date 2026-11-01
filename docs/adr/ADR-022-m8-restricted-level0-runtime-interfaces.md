@@ -6586,6 +6586,11 @@ without a superclass) and `Behavior primDefine:` never defines one at run time (
 a class, never `Object` itself). Foundation §1's two roots suggest refusing it as the third
 subclass is refused; this slice's rewrites do not depend on it.
 
+*Fixed by slice WS-K10* (2026-11-01): in a corpus that defines `Object`, the planner refuses every
+other class without a superclass with the third subclass's kind and remedy, and the run-time paths,
+`Behavior primDefine:` and `PackageManager`, are shown to refuse one before effect ("Implementation
+notes of slice K10").
+
 **Rows for the documents** (WS-H2's; the integrator applies them):
 - `docs/development.md`, the `level0-stats` row, after "the accepted attempts' own runs": "and
   since slice WS-C9.1 the interpreter steps of the attempts' runs by how each ended
@@ -6982,5 +6987,116 @@ no code):
   05:17–05:41): every step passed. Stage 7's 292 rows pass, every test of stages 1 to 7 over 100
   seeds. It was a dry run, as below 1000 seeds, so nothing was recorded;
 - **the image**: 580 classes and 6964 methods, as main's.
+
+No lock is held and no process of the slice is running at its end.
+
+## Implementation notes of slice K10 (round 3's fix before P2.3)
+
+Slice WS-K10 (2026-11-01), on main a4bc489b (round 3's merges: L1.6, N1.1, N1.2 and N1.3), builds
+the row WS-C9.1's notes left for WS-B, "A row for WS-B (B8)": the boot planner refused a third
+direct subclass of `Object`, but not a second class without a superclass.
+
+**The defect, reproduced on main.** A scratch copy of the corpus with one more class, `SecondRoot`
+(`#superclass : nil`, in `Examples-ProgrammingModel`): main's binary builds it with 0 errors and
+lints it clean, and the image answers `#(nil false false 2)` to `{ SecondRoot superclass.
+Smalltalk allClasses includes: SecondRoot. Object withAllSubclasses includes: SecondRoot. Object
+subclasses size }`. The class exists, and no walk from `Object` sees it.
+
+**The rule** (`mt-boot`'s `plan.rs`, `Planner::resolve`; Foundation §1, ADR-021 F.7 as amended).
+In a corpus that defines `Object`, a class without a superclass that is not `Object` is a
+`BootErrorKind::Branch` error, with the third subclass's remedy:
+
+```text
+`SecondRoot` has no superclass (`#superclass : nil`), a second root beside `Object`; §1 has
+`Object` as the one root, every other class under `ValueObject` or `IdentityObject` (ADR-021 F.7:
+declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or
+`#kind : #abstract`)
+```
+
+(one line in the output). As for the third subclass, the class stays planned — at depth 0, its
+subclasses and its methods with it — so its other problems are still reported, and the plan is
+not ok. On the scratch corpus the slice's `manytalk build` writes no image ("1 error; no image
+written") and `manytalk lint` exits 1 ("the corpus does not compile (1 errors); nothing
+checked"), both printing the message; `cargo test -p mt-boot --test corpus` fails the same way.
+`BootErrorKind::Branch`'s doc comment states the rule — every class but `Object` is under one of
+the two roots — and `resolve`'s names both cases.
+
+The unit test `a_second_class_without_a_superclass_is_refused`, beside
+`a_third_direct_subclass_of_object_is_refused`, asserts:
+- the message, the path and the kind;
+- the root's compile error still reported;
+- the root planned at depth 0 and its subclass at depth 1, with their layouts and methods;
+- `IdentityObject` declared `#superclass : nil` refused too: only `Object` goes without one;
+- a corpus without `Object` planning its classes without a superclass with no error.
+
+With the rule switched off the test fails (a negative control, not committed).
+
+**Departure: the rule's scope.** The brief says "refuses a class without a superclass unless it is
+`Object`"; the rule adds "in a corpus that defines `Object`". Such a corpus alone has roots to be
+under. WS-B7.1's test asserts that a corpus without `Object` has no Branch error (its `Root` and
+`Leaf`), and the small corpora of other tests have no `Object` and declare their roots
+`#superclass : nil`:
+- `plan.rs`'s `methods_compile_under_their_package_policy` (`Counter`) and
+  `var_declarations_follow_the_markers_and_the_package_policy` (`Fixture`);
+- `crates/manytalk/tests/convert.rs`'s boundary fixture, whose `IdentityObject` declares
+  `#superclass : nil` for `manytalk lint` and `manytalk build`.
+
+Every corpus that builds a working image defines `Object`, so the scope closes the hole wherever
+it mattered and changes none of those tests.
+
+**The run-time paths** (the brief's item 2). None can make a class without a superclass: each
+refuses one before effect. That was probed on main's image, and the new test
+`no_run_time_definition_makes_a_class_without_a_superclass` (`crates/manytalk/tests/run.rs`; one
+image and two doits, 2.7 s in a debug build) guards it from now on:
+- *`Behavior primDefine:`* (`classDefine`, slice WS-A11.1; `parse_definition` in
+  `mt-interp/src/primitives/system.rs`). `#superclass -> nil` is refused by `superclass_of`
+  ("superclass: not a class or the name of one"), a definition without the key by "superclass: a
+  class definition names its superclass", both `InvalidDeclaration`, nothing defined.
+  `Class >> primUpdate:` takes no `#superclass` key ("unknown key #superclass in a class update").
+- *`PackageManager`* (slice WS-C8.2). A `ClassSave` of a new class whose header declares
+  `#superclass : nil` answers `#notFound` ("no class named nil to define #K10Root under";
+  `boundClassNamed:` answers `nil`) before any compilation or `primDefine:`. A new version and a
+  `ClassUpdate` with such a header are refused by the classifier, property `#superclass` ("no class
+  named nil to be the superclass", `classifySuperclass:refused:changing:reasons:`). The test
+  defines a class first and tries both on it: its superclass stays `IdentityObject`, and `Object
+  subclasses` keeps its two.
+- *The in-image class definition.* `Kernel-Compiler` holds no two-root refusal of its own:
+  WS-B7.1's refusal is the planner's, the run-time ones are A11.1's (`classDefine`) and C8.2's
+  (the classifier). `ClassDefinitionReader` reads `#superclass : nil` — `Object`'s header declares
+  it, and `CorpusParseTest` reads every header — and defines nothing: what it reads is defined
+  through `PackageManager`.
+
+`Class new` answers an instance of `Class` that is no class: it has no class-table entry, its
+`basicNew` and `primBind` fail, and `Smalltalk allClasses` does not list it. A corpus test, a
+third leg of `ObjectBranchesTest`, would change the image, which this slice keeps; the guard lives
+in Rust.
+
+**Verification** (release binaries; every heavy job through a guard that looks for the measuring
+lock, which never existed during the slice):
+- **the image**: main's binary and the slice's build images with the same SHA-256,
+  `2b22bdfad7517ad41fbfd821f9be0c73bb066bc8e181835df1f48bda80bccfa8`, 580 classes and 6964 methods;
+- **the fixpoint** (`manytalk verify corpus <image> --fixpoint`): 6964 methods, 7861 blocks, 0
+  differences (68.6 s, the reference executor);
+- **the suite**, 1817 tests: 1726 passed and 91 skipped under each executor without the flag, 1773
+  and 44 with `--level0`; the fault-injection build 1770 and 47 under each executor, all 1817
+  with `--level0`. These are main's counts: the slice adds no SUnit test;
+- **`mt-boot`'s planner tests**: 18 of 18, the new one among them;
+- **`scripts/check.sh`**: green (06:54–07:14). The workspace's tests: 1 198 passed, 5 ignored,
+  the slice's two among them. Clippy with and without `barrier-stats` and `level0-stats`, and for
+  both Windows targets. The conformance matrix: 311 requirements. `tools/docs_check.py`: 121 links
+  in 81 files. The tools' tests: 358.
+
+**Rows for the documents** (the integrator's):
+- `docs/development.md`, the crate table's `mt-boot` row: "its refusal of a third root of
+  `Object`" becomes "its refusal of a class outside `Object`'s two roots — a third direct
+  subclass, or since slice WS-K10 a second class without a superclass".
+- `docs/development.md`, the conventions' bullet on the two roots: after "the boot planner refuses
+  a third root from WS-B7.1 on", add "and a second class without a superclass from WS-K10 on".
+- `docs/architecture.md`, "The boot planner refuses a third direct subclass of `Object`
+  (`BootErrorKind::Branch`, F.7).": add "and, since slice WS-K10, a second class without a
+  superclass".
+- `corpus/README.md`, the two roots' bullet: the development guide's addition.
+- For the next slice that changes the image: `ObjectBranchesTest`'s class comment, "the boot
+  planner refuses a third root from WS-B7.1 on", gains the second root.
 
 No lock is held and no process of the slice is running at its end.
