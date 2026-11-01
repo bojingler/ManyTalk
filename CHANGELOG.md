@@ -82,9 +82,9 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   budget and report of actor turns that outlive their test; the baseline's checks bound to the
   release machine and measured warm beside cold.
 - **The §34.4 baseline** measured again on the release candidate with the flag off (slice
-  WS-P2.3): the release gate's three checks at 9.67× (10 µs bodies on 15 workers), 8.66× (100 µs
-  bodies inside one transaction) and 5.60× (10 µs bodies inside one transaction), cold; the flag's
-  numbers in sections beside it (`crates/mt-conformance/benches/RESULTS.md`).
+  WS-P2.3): the release gate's three checks at 10.28× (10 µs bodies on 15 workers), 8.80×
+  (100 µs bodies inside one transaction) and 5.60× (10 µs bodies inside one transaction), cold;
+  the flag's numbers in sections beside it (`crates/mt-conformance/benches/RESULTS.md`).
 - 1817 SUnit tests, 1726 passing and 91 skipped under each executor, 1773 passing and 44 skipped
   with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817 passing with the
   flag; every row of stages 1 to 6 passing under both executors and the two of stage 7 behind the
