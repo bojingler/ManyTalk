@@ -252,34 +252,51 @@ fn dropping_a_pool_with_a_blocked_accept_returns_promptly() {
 }
 
 /// ADR-024 B.12 (slice WS-N2.1), "a close during a blocked send": a write to a peer that reads
-/// nothing, blocked once the connection's buffers are full, returns soon after a close from
-/// another thread. On Windows the write waits in one send of up to 30 s (`WINDOWS_WRITE_LIMIT`)
-/// rather than in slices, so this is what lets `ServicePool::shutdown` end without waiting for a
-/// blocked send's timeout.
+/// nothing, once the connection's buffers are full, and a close from another thread.
+/// - On macOS the write waits in slices and returns soon after the close.
+/// - On Windows it waits in one send under its timeout (at most `WINDOWS_WRITE_LIMIT`, 30 s), and
+///   the close — a shutdown of both directions — does not wake that send. The write fails at its
+///   own timeout with `TimedOut`, so `ServicePool::shutdown` may wait that long for it. Windows'
+///   loopback buffers 128 MiB and more before a send blocks, so the test writes 128 MiB at a
+///   time, under a timeout of 4 s, until one write stays blocked.
 #[test]
-fn closing_a_connection_interrupts_its_blocked_write() {
-    // Windows' loopback takes tens of megabytes before a send blocks (the flood test of
-    // `sync_net.rs`), macOS's a few hundred kilobytes.
-    let size = if cfg!(windows) { 512 << 20 } else { 16 << 20 };
+fn a_close_during_a_blocked_write() {
+    let (chunk, timeout) = if cfg!(windows) {
+        (128 << 20, Some(Duration::from_secs(4)))
+    } else {
+        (16 << 20, None)
+    };
     let pool = ServicePool::new(2);
     let (listener, port) = listen(&pool);
     let client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     let connection = accept(&pool, listener);
-    let writing = pool
-        .submit(Operation::Write {
-            connection,
-            bytes: vec![0x5A; size],
-            timeout: None,
+    let (writing, written_at) = (1..=16)
+        .find_map(|_| {
+            let written_at = Instant::now();
+            let id = pool
+                .submit(Operation::Write {
+                    connection,
+                    bytes: vec![0x5A; chunk],
+                    timeout,
+                })
+                .unwrap();
+            match pool
+                .completions()
+                .wait_for(id, Some(Duration::from_secs(1)))
+            {
+                None => Some((id, written_at)),
+                Some(done) => {
+                    assert_eq!(
+                        done.result,
+                        Ok(Outcome::Written(chunk)),
+                        "a write completed"
+                    );
+                    None
+                }
+            }
         })
-        .unwrap();
-    until_in_flight(&pool);
-    // Long enough for the write to fill the buffers and block, far shorter than its timeout.
-    thread::sleep(Duration::from_millis(500));
-    assert!(
-        pool.completions().take(writing).is_none(),
-        "the write is blocked on the peer that reads nothing"
-    );
-    let started = Instant::now();
+        .expect("a write blocked on the peer that reads nothing within 16 writes");
+    let closed_at = Instant::now();
     let closing = pool
         .submit(Operation::Close { handle: connection })
         .unwrap();
@@ -289,15 +306,27 @@ fn closing_a_connection_interrupts_its_blocked_write() {
         .wait_for(writing, Some(Duration::from_secs(40)))
         .expect("the write's completion")
         .result;
-    let waited = started.elapsed();
-    assert!(
-        waited < Duration::from_secs(2),
-        "the blocked write returned {waited:?} after the close: {result:?}"
-    );
-    assert!(
-        result.is_err() || matches!(&result, Ok(Outcome::Written(n)) if *n < size),
-        "unexpected {result:?}"
-    );
+    let (after_close, after_write) = (closed_at.elapsed(), written_at.elapsed());
+    if cfg!(windows) {
+        assert!(
+            matches!(&result, Err(error) if error.kind == NetErrorKind::TimedOut),
+            "unexpected {result:?}"
+        );
+        assert!(
+            after_write >= Duration::from_millis(3_900) && after_close >= Duration::from_secs(2),
+            "the send ended {after_close:?} after the close and {after_write:?} after it began: \
+             a close now wakes it, and pool.rs' documentation of the 30 s may go"
+        );
+    } else {
+        assert!(
+            after_close < Duration::from_secs(2),
+            "the blocked write returned {after_close:?} after the close: {result:?}"
+        );
+        assert!(
+            result.is_err() || matches!(&result, Ok(Outcome::Written(n)) if *n < chunk),
+            "unexpected {result:?}"
+        );
+    }
     drop(client);
 }
 
