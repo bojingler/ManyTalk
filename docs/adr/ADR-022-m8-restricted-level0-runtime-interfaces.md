@@ -6709,7 +6709,8 @@ flag off, 3 rounds: 1.003×, 0.995–1.012×). Under the reference executor (3 r
 1 752 common tests): `pre1` 0.997× (0.993–1.008×), `prb1` 0.970× (0.969–0.981×), `prc1` 0.969×
 (0.963–0.970×), `prd1` 0.961× (0.956–0.962×), `prd2` 0.961× (0.959–0.976×) — one worker, so the
 shared lessons add nothing there; the four that remove attempts also take 0.6 s off
-`CorpusParseTest` (10 871 → about 10 270 ms), the parse nodes' constructors observed at once.
+`CorpusParseTest` (10 871 → about 10 270 ms), the parse nodes' constructors observed at once
+(corrected in the notes of slice L1.6: `classGroup:`'s zero-overlap attempts).
 Per test class under the parallel executor, `mine` → the prototype, ms:
 `PackageManagerTest` 603 → 606 / 584 / 533 / 439 / 426 (`pre1` to `prd2`), `ToolSessionTest` 5 384
 → 5 450 / 5 368 / 5 247 / 5 114 / 5 087, `ClassDefinitionTest` 2 390 → 2 376 / 2 220 / 2 180 /
@@ -6739,11 +6740,11 @@ directly. So the bit now also goes for:
 - `self` passed on as an argument;
 - `self` that a block answers (`ReturnBlock`) or returns non-locally (`ReturnNonLocal`).
 
-Such a method stays `MAY_SPECULATE`, and C.1 item 2 admits it for an immediate, a tag-1 object or
-a class only. An ordinary receiver is refused at candidacy. That refusal is cheap, and L1.5's
-first lever teaches the method's predictor record from it. Before, the attempt was issued, and
-then it was dropped at its first read of the receiver, or it ran the whole body in the guarded
-`Speculative` mode while its caller waited.
+Such a method stays `MAY_SPECULATE`, and C.1 item 2 admits it only on an immediate, a value or other
+read-only object, or a class. An ordinary receiver is refused at candidacy. That refusal is cheap,
+and L1.5's first lever teaches the method's predictor record from it. Before, the attempt was
+issued, and then it was dropped at its first read of the receiver, or it ran the whole body in the
+guarded `Speculative` mode while its caller waited.
 
 The summary is computed only under the flag, at the method cache's first consideration (B.1), so
 the path without the flag never runs the rule. It is stored nowhere, so the image and the fixpoint
@@ -6801,12 +6802,15 @@ measurement). Main → lean, with every beside:
 | steps dropped | 1.10 M → 0.53 M (0.54 M) | 16.6 M → 4.6 M (4.6 M) |
 | steps rewound | 0.33 M → 0.20 M (0.20 M) | 0.71 M → 0.31 M (0.32 M) |
 
-The methods that changed most send to `self` on ordinary receivers:
-- `TestCase >> assert:equals:`, 3 704 attempts in main's reference run, now refused;
-- `replaceFrom:to:with:startingAt:`;
-- the `Parser`'s `pragmas` and `temporaries`;
-- `CodeGenerator`'s emitters;
-- `select:` and `hash`.
+The methods whose attempts fell most send to `self` on ordinary receivers. In main's reference
+run, all now refused but where a count is left:
+- `TestCase >> assert:equals:`, 3 704 attempts, 379 of them dropped;
+- `SequenceableCollection >> replaceFrom:to:with:startingAt:`, 656 attempts, 595 dropped;
+- `BytecodeVerifier >> checkOperands:enclosing:pc:decoded:deps:isBlock:`, 634 attempts;
+- `Parser >> pragmas` and `Parser >> temporaries`, 489 and 335 attempts, every one dropped;
+- `CodeGenerator >> checkSelector:kind:at:`, 400 attempts;
+- `SequenceableCollection`'s `collect:`, `hash`, `,`, `sorted:` and `select:`, 330 to 590 attempts
+  fewer each.
 
 Every outcome of the suite is main's under both executors.
 
@@ -6834,7 +6838,7 @@ through:
   2.6 M steps more;
 - `WebSocketFrame >> encode`: its 20 attempts now run 30.8 M steps, a byte loop, against 0.13 M.
 
-The test classes that lost are `CorpusParseTest` (+130 ms) and `Web-Server` (+27 ms). Net, the
+The test classes that lost most are `CorpusParseTest` (+130 ms) and `Web-Server` (+27 ms). Net, the
 reference row reads 0.993×. With 15 workers the drops are dearer — 16.6 M dropped steps in main's
 run, 4.6 M under the rule — and the parallel row reads 0.966×.
 
@@ -6884,15 +6888,15 @@ About the rows:
   `PackageManagerTest` 608 → 541. In the soak's selection, `Conformance-LevelZero` 3 704 → 3 211.
 - *The kernels*: lean's paired ranges overlap main's in every row (4-way 10 µs 1.48–1.55 against
   1.48–1.54; 8-way 1.94–1.99 against 1.98–2.00; 100 µs 3.02–3.19 against 3.07–3.22 and 5.09–5.19
-  against 5.11–5.25). The section started at a reading of 5.3 % and is marked; of its 80 runs, 14
+  against 5.11–5.25). The bench read 5.3 % before the section and marked it; of its 80 runs, 14
   were repeated and 10 kept marked.
 - *Idle*: lean's flag-off runs read within +0.1 to +0.7 % of main's (3 104 against 3 100 ms in
   `plain`, 3 581 against 3 556 in `full`). The two binaries differ only in `summary.rs`, which
   the path without the flag never calls.
 - *Thrash*: suppression as main's: 19 989 of 20 000 sends never considered with the short prefix,
   1 989 of 2 000 with the long one.
-- *The long loop*: the doit's sends go to SmallIntegers, which neither summary concerns; the
-  difference is the row's spread. Each build's first pair of runs read 7.5 to 10.8 % and is kept
+- *The long loop*: the doit's sends go to SmallIntegers, admitted under either form; the
+  difference is the row's spread. Three runs of the first pairs read 7.5 to 10.8 % and are kept
   marked; 800 attempts, all accepted, in both.
 - *The flag-off checks*: `family_costs --only scaling --warm` on lean's binary, then
   `tools/baseline_check.py --bench-output`. The three checks pass (at least 8×, 7× and 5×). The tool
@@ -6927,9 +6931,9 @@ after `CorpusParseTest` (5501db81 sampled their walks); the runtime is the same.
 On 5f167c81's image, `CorpusParseTest >> classGroup:` is a Level 0 candidate. It is attempted 16
 times, each attempt accepted with zero overlap after about 2.1 M steps in the guarded mode, 33.2 M
 in all. `CorpusParseTest` runs 0.6 s longer there: `testGroupsPartitionEveryClass` takes 1 156 ms
-against 822, and the parse-group tests after it, which call `classGroup:` once each, take 20 to 50
-ms more each. `prc1` refuses the method, which sends `self class`. `prb1`, `prd1` and `prd2`, whose
-changes do not name it, ran the test as fast (their counts were not taken).
+against 822, and the parse-group tests after it, which call `classGroup:` once each, take up to
+about 50 ms more each. `prc1` refuses the method, which sends `self class`. `prb1`, `prd1` and
+`prd2`, whose changes do not name it, ran the test as fast (their counts were not taken).
 
 On f0083a22's image the method is never a candidate. When the test runs, the predictor's two-way
 set for its class and selector is full of other methods' records with a history, so it gets no
@@ -6946,7 +6950,7 @@ C9.1's notes put those 0.6 s on the parse nodes' constructors. Outside `CorpusPa
 agree: the every form takes 1.4 % off the suite there in C9.1's hold and 1.2 % in this one
 (`ClassDefinitionTest` −293 and −257 ms, `PackageManagerTest` −44 and −48 ms). Under the parallel
 executor, whose workers keep predictors of their own, every build of both holds ran the test in
-about 0.86 s.
+0.81 to 0.90 s, apart from two single runs (0.97 and 1.17 s).
 
 **Verification.** Every heavy job was started through a guard that waits while the measuring lock
 exists. Before the hold, on 7f8c48c0 (the lean rule with the switch):
@@ -6958,6 +6962,25 @@ exists. Before the hold, on 7f8c48c0 (the lean rule with the switch):
 - `mt-interp`'s Level 0 tests under both forms;
 - the fixpoint, `scripts/check.sh` and the stage-7 gate over 100 seeds: all green.
 
-VERIFY-FINAL
+After the hold, on the final form, 10adaeed (the switch removed; the documents' later edits change
+no code):
+- **the suite**, 1817 tests: 1726 passed and 91 skipped under each executor without the flag; 1773
+  passed and 44 skipped with it. These are main's counts; the slice adds no SUnit test;
+- **the fault-injection build**: 1770 passed and 47 skipped without the flag; all 1817 with it;
+- **`mt-interp`'s Level 0 tests**: 15 of 15. **The summary's unit tests**: 8 of 8, the new one
+  among them;
+- **`Conformance-LevelZero`** under `--level0`: 47 of 47 over reference seeds 1 to 300 and
+  parallel seeds 1 to 100. Under `MANYTALK_GC_STRESS=7` in the debug build, 47 of 47 with the
+  reference executor and 47 of 47 with the parallel one;
+- **`level0_model`** at its full bound, and **`level0_rows`**: 3 and 6 tests passed;
+- **the fixpoint** (`manytalk verify corpus <image> --fixpoint`): 6964 methods, 7861 blocks, 0
+  differences;
+- **`scripts/check.sh`**: green (ended 05:17). The workspace's tests: 1 191 passed, 5 ignored.
+  Clippy with and without `barrier-stats` and `level0-stats`. The conformance matrix: 311
+  requirements. `tools/docs_check.py`: 123 links in 81 files. The tools' tests: 307;
+- **the stage-7 gate over 100 seeds**, a rehearsal (`scripts/stage7-gate.sh --seeds 100`,
+  05:17–05:41): every step passed. Stage 7's 292 rows pass, every test of stages 1 to 7 over 100
+  seeds. It was a dry run, as below 1000 seeds, so nothing was recorded;
+- **the image**: 580 classes and 6964 methods, as main's.
 
 No lock is held and no process of the slice is running at its end.
