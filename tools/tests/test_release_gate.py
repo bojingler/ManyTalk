@@ -368,7 +368,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             log = Path(tmp) / "4-browser-checks.log"
             log.write_text("open http://127.0.0.1:5/?token=0123456789abcdef0123456789abcdef now\n"
                            "\"url\": \"/ws?token=ff00ff00\"\nno secret here\n", encoding="utf-8", newline="\n")
-            subprocess.run(proctree.args(["perl", "-pi", "-e", program, str(log)]), check=True)
+            # The log by a path with forward slashes, as the gate's logs are: perl's in-place edit
+            # finds no directory in a Windows path with backslashes (its work file then lands in
+            # the current directory, on another drive; ADR-024 C.1).
+            subprocess.run(proctree.args(["perl", "-pi", "-e", program, log.as_posix()]), check=True)
             text = log.read_text(encoding="utf-8")
         self.assertEqual(text, "open http://127.0.0.1:5/?token=… now\n\"url\": \"/ws?token=…\"\nno secret here\n")
         self.assertIn('perl -pi -e "$redact_pl" "$log"', script_text())
