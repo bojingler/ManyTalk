@@ -3,8 +3,10 @@
 Status: Proposed; its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
 record proposed or recommended, the stream defaults 13 to 16 standing ("Owner decisions" at the
 end); the go/no-go taken on 2026-10-31 (D49): the flag is kept, off by default, and the record is
-accepted as built at M8's close ("Owner decisions (D49, D50, 2026-10-31)"). Written as the design
-round of milestone M8, as ADR-021 was M7's, ADR-020 M6's, ADR-019 M5's,
+accepted as built at M8's close ("Owner decisions (D49, D50, 2026-10-31)"); the corpus review's
+question decided on 2026-11-01 (D51): no hint and no compiler analysis, the runtime's levers instead
+("Owner decisions (D51, 2026-11-01)"). Written as the design round of milestone M8, as ADR-021 was
+M7's, ADR-020 M6's, ADR-019 M5's,
 ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M8 is specification stage 7, **restricted Level 0**
 (§34: "pure or otherwise readily validated computations and deferred references"), built **as a
 flagged experiment** (roadmap "After the first outcome", decision D3): a session switch, off by
@@ -1498,6 +1500,11 @@ summary admits and the guards drop or rewind again and again) —, both measured
 efficiency with the flag on and off, and answers one question from its findings: whether hints to
 speculation (a pragma, standard syntax by D6) or a compiler with data-flow analysis would gain more.
 
+*Amended on 2026-11-01 (D51):* round 3 also takes slice WS-L1.6 before P2.3 — the review's row 5,
+the summary counting a push of `self` as a read of the receiver —; rows 3 and 2 (the predictor's
+lessons kept until the method changes and shared by the workers; a constant-time `Attempt::owns`)
+are slice WS-L1.7 of a 0.2.x release after the tag `v0.2.0` ("Owner decisions (D51, 2026-11-01)").
+
 **L.7 Shared files and the order of integration.** `crates/manytalk/src/cli.rs` is the integrator's
 (M8.0 the flag, D8.1 the help texts, E9.1 `inspect`'s registry, each sent as a small change);
 `crates/mt-sched/src/scheduler.rs` is split by function: A12's for `request_drivers`,
@@ -1921,6 +1928,32 @@ departure 1. The owner answered: "Regarding my decisions 1. and 2.: approved".
    *Decided*: ADR-017 E.2's rule stays — such an actor is closed by the evaluation that spawned it
    or by its own turns; the processes tool lists it and says so. The documents describe it as
    built.
+
+## Owner decisions (D51, 2026-11-01)
+
+After slice C9.1's merge, the integrator put its D-question to the owner (the notes of slice C9.1,
+"The D-question for the owner"), recommending option 1 with the timing (ii). The owner answered: "I
+follow your recommendations (1). Please plan changes as they best fit."
+
+1. **A hint, a richer summary, or the runtime** (A.5, B.1, question 9; D51). *Decided*: option 1 —
+   no hint pragma and no compiler analysis. A.5 stands: Level 0 adds no syntax, no pragma, no
+   annotation. The summary stays the runtime's, computed at the method cache (question 9). The
+   runtime learns what a hint would say, by the review's rows 5, 3 and 2 for WS-L.
+2. **When** (the owner left it to the integrator: "as they best fit"). *Planned*:
+   - **Slice WS-L1.6, round 3**, before P2.3, while the Windows slices wait for ADR-024's answers:
+     row 5, the summary's `NO_RECEIVER_READ` cleared by a push of `self` (B.3). It is a few lines
+     of `summary.rs` that can only refuse, and the image and the fixpoint stay untouched. P2.3's
+     baseline and the release gate then measure it.
+   - **Slice WS-L1.7, after the tag `v0.2.0`**, in a 0.2.x release: row 3, the predictor's lessons
+     kept until the method changes and shared by the workers, with the diagnostics primitive that
+     starts the predictor afresh for `Conformance-LevelZero`'s tests; and row 2, a constant-time
+     `Attempt::owns`. They are measured together on top of row 5, rows 1 and 4 beside them where
+     they pay. Row 3 changes H.2's rule and adds a primitive. Row 2's range test is the
+     transactions' too (ADR-019 C.2), so it moves the flag-off checks' path. Neither belongs
+     between the Windows slices and the cut. Row 2's share is still an estimate, best measured once
+     rows 5 and 3 have removed the drops they remove.
+   - The review's row for WS-B (B8), a second class without a superclass refused at planning,
+     goes with round 3's fixes before P2.3.
 
 ## Implementation notes (M8.0, integrator, 2026-10-29)
 
@@ -6479,6 +6512,9 @@ runtime learn what a hint would say?*
    1.7–3 % on the corpus's tests, at the price of a hint to keep true.
 3. Neither now; the question returns with M9's design of broader Level 0, where cost classes might
    matter more.
+
+*Decided on 2026-11-01 (D51):* option 1. Row 5 is slice WS-L1.6 in round 3, before P2.3. Rows 3
+and 2 are slice WS-L1.7 after 0.2.0 ("Owner decisions (D51, 2026-11-01)").
 
 **Rows for WS-L** (the mechanism is WS-L's; each row with the share of the corpus's flag cost it
 would remove, measured in Hold B or estimated):

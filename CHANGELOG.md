@@ -106,6 +106,12 @@ from 0.1.0 on.
   WS-P2.2's table; ADR-022 and ADR-023 are accepted as built at M8's close. Slice WS-E9.2's
   question (D50): ADR-017 E.2's rule stays for an actor an earlier evaluation spawned.
   Documentation only.
+- The corpus review's question decided by the owner on 2026-11-01 (roadmap decision D51): no hint
+  pragma and no compiler analysis for restricted Level 0 — ADR-022 A.5 stands, Level 0 adding no
+  syntax — but the runtime levers the review measured: the summary counting a push of `self` as a
+  read of the receiver (slice WS-L1.6, before 0.2.0), the predictor keeping its lessons until a
+  method changes and sharing them among the workers, and a constant-time ownership test (slice
+  WS-L1.7, after 0.2.0). Documentation only.
 - Two more items earmarked for 0.2.0 by the owner on 2026-10-31 (roadmap decision D48): a review
   of the corpus with regard to restricted Level 0 — the corpus using Level 0 where it gains and the
   flag's penalties lowered where it does not, measured, and whether hints to speculation or a
@@ -446,8 +452,8 @@ from 0.1.0 on.
   a hint pragma on 60 methods takes 1.7 % off the suite under the flag, a summary that counts sends
   to `self` as receiver reads 3.0 %, a predictor that keeps its lessons across code modifications
   and shares them among workers 4.1 % (13 % of the soak's selection), and three primitive columns
-  nothing. The recommendation is the runtime's levers in a 0.2.x slice, not a language mechanism;
-  the owner decides.
+  nothing. The recommendation, the runtime's levers rather than a language mechanism, is the
+  owner's decision D51.
 
 ### Fixed
 
