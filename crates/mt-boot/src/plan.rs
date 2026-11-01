@@ -245,9 +245,12 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
-    /// A third direct subclass of `Object` (Foundation §1: "Its only direct subclasses are
-    /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class is a subclass of one of
-    /// the two roots, never of `Object` itself.
+    /// A class outside the two roots of `Object` (Foundation §1: "Its only direct subclasses are
+    /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class but `Object` is a subclass
+    /// of one of the two roots. So a third direct subclass of `Object` is refused, and since
+    /// slice WS-K10, in a corpus that defines `Object`, a second class without a superclass: a
+    /// root beside `Object`, which no walk from `Object` reaches (ADR-022's notes of slice C9.1,
+    /// "A row for WS-B (B8)").
     Branch,
     /// A subclass of `WeakArray` or `Ephemeron`, which take none in M8 (ADR-023 A.6; slice
     /// WS-W1.1), or since slice WS-W2.1 a `#weak` class whose layout names a slot, its own or an
@@ -673,8 +676,12 @@ impl<'a> Planner<'a> {
     }
 
     /// Validates the superclass chain of `name`, recording its depth or marking it invalid, and
-    /// refuses a third direct subclass of `Object` ([`BootErrorKind::Branch`]; Foundation §1,
-    /// ADR-021 F.7): the class stays planned — its methods compile and its other problems are
+    /// refuses a class outside the two roots of `Object` ([`BootErrorKind::Branch`]; Foundation
+    /// §1, ADR-021 F.7): a third direct subclass of `Object`, and since slice WS-K10 a second
+    /// class without a superclass — `#superclass : nil` on any class but `Object` — in a corpus
+    /// that defines `Object`. A corpus without `Object` has no roots to be under, so its roots
+    /// are not refused (the unit tests' small corpora). The class stays planned — at depth 0 for
+    /// a second root, its methods compiled and its subclasses planned, its other problems
     /// reported — but the plan has an error, so `manytalk build`, the corpus test and
     /// `manytalk lint` fail on it. The Tonel reader's default of a missing `#kind` to `Identity`
     /// is untouched: it is right for every class under `IdentityObject`.
@@ -689,6 +696,15 @@ impl<'a> Planner<'a> {
         {
             let message = format!(
                 "`{name}` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+            );
+            self.error(BootErrorKind::Branch, &def.path, message);
+        }
+        // Slice WS-K10 (ADR-022's notes of slice C9.1, "A row for WS-B (B8)"): a second root
+        // would plan at depth 0 beside `Object`, and `Smalltalk allClasses` (`Object
+        // withAllSubclasses`) would never list it.
+        if def.superclass.is_none() && name != "Object" && self.defs.contains_key("Object") {
+            let message = format!(
+                "`{name}` has no superclass (`#superclass : nil`), a second root beside `Object`; §1 has `Object` as the one root, every other class under `ValueObject` or `IdentityObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
             );
             self.error(BootErrorKind::Branch, &def.path, message);
         }
@@ -2239,6 +2255,106 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &BootOptions::default(),
         );
         assert!(other_root.is_ok(), "{:#?}", other_root.errors);
+    }
+
+    #[test]
+    fn a_second_class_without_a_superclass_is_refused() {
+        // Slice WS-K10 (Foundation §1, ADR-021 F.7; ADR-022's notes of slice C9.1, "A row for
+        // WS-B (B8)"): every class but `Object` is under one of the two roots, so a class
+        // declared `#superclass : nil` beside `Object` — a root no walk from `Object` reaches —
+        // is a Branch error with the third subclass's remedy. As for the third subclass, the
+        // class stays planned (a root at depth 0, its subclass and its methods with it), its
+        // other problems are reported too, and the plan is not ok.
+        let roots = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+        ];
+        let mut classes = roots.to_vec();
+        classes.push(
+            "Class { #name : #Root, #superclass : nil, #instVars : [ 'a' ] }\nRoot >> a [ ^ a ]\nRoot >> broken [ ^ zork ]",
+        );
+        classes.push("Class { #name : #Leaf, #superclass : #Root }\nLeaf >> b [ ^ a ]");
+        let plan = BootPlan::build(
+            &[package("Roots", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        let messages: Vec<String> = plan.errors.iter().map(ToString::to_string).collect();
+        assert_eq!(plan.errors.len(), 2, "{messages:#?}");
+        let branch: Vec<&BootError> = plan
+            .errors
+            .iter()
+            .filter(|e| e.kind == BootErrorKind::Branch)
+            .collect();
+        assert_eq!(branch.len(), 1, "{messages:#?}");
+        let error = branch[0];
+        for fragment in [
+            "`Root` has no superclass (`#superclass : nil`), a second root beside `Object`",
+            "§1 has `Object` as the one root, every other class under `ValueObject` or `IdentityObject`",
+            "(ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)",
+        ] {
+            assert!(error.message.contains(fragment), "{fragment}\n{error}");
+        }
+        assert!(error.path.ends_with("Roots/Root.class.st"), "{error}");
+        assert_eq!(error.line, 0);
+        assert!(
+            plan.errors.iter().any(|e| e.kind
+                == BootErrorKind::Compile(CompileErrorKind::UndeclaredVariable)
+                && e.message.contains("undeclared variable zork")),
+            "the root's other problems are reported: {messages:#?}"
+        );
+        assert!(!plan.is_ok());
+        let root = plan.class("Root").expect("still planned");
+        assert_eq!((root.superclass.as_deref(), root.depth), (None, 0));
+        assert_eq!(root.kind, ClassKind::Identity);
+        assert_eq!(root.layout.instance, ["a"]);
+        let leaf = plan.class("Leaf").expect("its subclass planned");
+        assert_eq!((leaf.superclass.as_deref(), leaf.depth), (Some("Root"), 1));
+        assert_eq!(leaf.layout.instance, ["a"]);
+        assert_eq!(plan.methods_of("Root", false).count(), 1);
+        assert_eq!(plan.methods_of("Leaf", false).count(), 1);
+        // Only `Object` goes without a superclass: a root of its own declared `#superclass :
+        // nil` is a second root too.
+        let detached = BootPlan::build(
+            &[package(
+                "Roots",
+                &[],
+                &[],
+                &[
+                    roots[0],
+                    "Class { #name : #IdentityObject, #superclass : nil }",
+                    roots[2],
+                ],
+                &[],
+            )],
+            &BootOptions::default(),
+        );
+        assert_eq!(detached.errors.len(), 1, "{:#?}", detached.errors);
+        assert_eq!(detached.errors[0].kind, BootErrorKind::Branch);
+        assert!(
+            detached.errors[0]
+                .message
+                .contains("`IdentityObject` has no superclass"),
+            "{}",
+            detached.errors[0]
+        );
+        // A corpus without a class named `Object` has no roots to be under: its classes without
+        // a superclass are not refused (as the third subclass's test's corpus without `Object`).
+        let without_object = BootPlan::build(
+            &[package(
+                "Other",
+                &[],
+                &[],
+                &[
+                    "Class { #name : #Root, #superclass : nil }",
+                    "Class { #name : #Another, #superclass : nil }",
+                    "Class { #name : #Leaf, #superclass : #Root }",
+                ],
+                &[],
+            )],
+            &BootOptions::default(),
+        );
+        assert!(without_object.is_ok(), "{:#?}", without_object.errors);
     }
 
     #[test]

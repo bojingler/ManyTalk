@@ -1160,6 +1160,14 @@ at run time with `BoundaryViolation`, so a finding is either a latent defect, fi
 of `ExampleWorkOverAReceiver` (bind the values first, ask the actor, lend the storage), or a
 conservative report, recorded in the slice's notes.
 
+*Amended by slice WS-K10 (2026-11-01; ADR-022's notes of slices C9.1 and K10):* (1) covers the
+second root's case too. A class declared `#superclass : nil` beside `Object` planned at depth 0,
+where no walk from `Object` reaches it; in a corpus that defines `Object`, every other class without
+a superclass is now a `BootErrorKind::Branch` error with the same remedy — "`Root` has no superclass
+(`#superclass : nil`), a second root beside `Object`; …" —, the class still planned. At run time
+neither `classDefine` (C.3) nor `PackageManager` (C.4, C.5) defines one: both refuse a `nil`
+superclass before effect.
+
 *The slice* is **WS-C8.0** (K; size M: 42 headers, two small refactors, the planner's check with its
 test, the row, the conventions, the review of the warnings), merged first in round 1 so that
 B7.1's planner refusal follows an already conforming corpus. It verifies with `scripts/check.sh`

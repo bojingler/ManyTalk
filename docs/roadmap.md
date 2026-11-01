@@ -2174,6 +2174,14 @@ On the owner's machine the slices' crates and the CLI's tests pass, and the rele
 x86_64 and ARM64 name their machines; the one surprise was the flood test, whose 32 MiB Windows'
 loopback took in one send (ADR-024 "Implementation notes of slices N1.1 and N1.3").
 
+Slice WS-K10 (2026-11-01), round 3's fix before P2.3, closed WS-C9.1's row for WS-B. The boot
+planner refused a third direct subclass of `Object` but let a class declare `#superclass : nil`, a
+second root beside `Object` that no walk from `Object` reaches. In a corpus that defines `Object`
+it now refuses that too, with the same remedy, and keeps the class planned so that its other
+problems are reported. `Behavior primDefine:` and `PackageManager` already refused such a class
+before effect; a new test of `manytalk run` guards both. The image is byte for byte main's
+(ADR-022 "Implementation notes of slice K10").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

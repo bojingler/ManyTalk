@@ -522,6 +522,15 @@ from 0.1.0 on.
   it was 30 (WS-P2.2's Holds 6 and 7): the eight-way kernel of 10 µs bodies runs 1.86× faster with
   the flag on 15 workers where it ran 1.01× (slice WS-L1.4; ADR-022 "Implementation notes of slice
   L1.4"). Without the flag nothing changes.
+- The boot planner refused a third direct subclass of `Object`, but not a second class without a
+  superclass (since M7): a class declared `#superclass : nil` planned at depth 0, a root beside
+  `Object` that `Smalltalk allClasses` and every walk from `Object` missed. In a corpus that defines
+  `Object`, every other class without a superclass is now refused as the third subclass is:
+  `manytalk build`, `manytalk lint` and the corpus test fail, naming the class and what to declare
+  instead (Foundation §1; ADR-021 F.7). At run time `Behavior primDefine:` and `PackageManager`
+  already refused one before effect, which a test of `manytalk run` now guards. Nothing in the
+  corpus declared one, and the image is byte for byte the same (slice WS-K10; ADR-022
+  "Implementation notes of slice K10").
 
 ## [0.1.0] - 2026-10-28
 
