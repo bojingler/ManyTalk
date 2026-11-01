@@ -19,9 +19,11 @@
 //!   observed at once, on one worker (helped by the continuation) and on 15 (handed off and waited
 //!   for), against the same send inline (the flag off); µs per attempt and ns per send. Since
 //!   slice WS-P2.2 the send stands in a method of its own (`oneVia:`, `^ self one: x`), as every
-//!   row's candidate send does: a frame keeps an accepted slot `Resolved` until it returns (D.5),
-//!   so a candidate sent from the doit's own loop is attempted eight times and then runs inline
-//!   with the table full.
+//!   row's candidate send does: until slice WS-L1.5's lever 2 a frame kept an accepted slot
+//!   `Resolved` until it returned (D.5 before its amendment), so a candidate sent from the doit's
+//!   own loop was attempted eight times and then ran inline with the table full; since lever 2
+//!   frees the slot at its acceptance, such a loop's sends are attempted until the predictor
+//!   suppresses their method (the `idle` section's `full` row).
 //! - `handoff`: a send of 0 µs (`zero:`, a loop of no iteration, sent from `zeroVia:`) observed at
 //!   once on 15 workers: the round trip issue → wake → run → publish → wake back; µs per round
 //!   trip and the share of attempts the continuation ran itself (`helped`).
@@ -175,9 +177,10 @@ impl Bench {
     /// C.3), every method compiled by `Compiler compile:in:classified:` and installed with
     /// `addSelector:withMethod:` — all inside `RuntimeDiagnostics withoutLevelZeroDo:` (N.1;
     /// slice WS-P2.2), whose block answers the class: under the flag a send of the definition
-    /// (the in-image compiler's, a class receiver with literal arguments) is a candidate, and its
-    /// accepted slot stayed `Resolved` in the doit's frame for the whole timed loop (D.5), so that
-    /// every kernel call had seven slots of eight.
+    /// (the in-image compiler's, a class receiver with literal arguments) is a candidate, and
+    /// before slice WS-L1.5's lever 2 its accepted slot stayed `Resolved` in the doit's frame for
+    /// the whole timed loop (D.5 before its amendment), so that every kernel call had seven slots
+    /// of eight; the block keeps such sends out of the loop's counts still.
     fn prelude(&self) -> String {
         let names = |vars: &[&str], form: &str| {
             vars.iter()
@@ -230,9 +233,9 @@ impl Bench {
 /// `Level0Case >> waitForIdleActors`: no actor's turn active, nothing queued) keeps the
 /// `SystemChangeNotifier`'s turns that the class's definition starts — which consider candidate
 /// sends of their own under the flag — out of the timed loop and its counts; it runs inside
-/// `RuntimeDiagnostics withoutLevelZeroDo:` (N.1), since its `allSatisfy:` is itself a candidate
-/// whose accepted slot would stay `Resolved` in the doit's frame for the whole loop (D.5) and leave
-/// every kernel call seven slots of eight.
+/// `RuntimeDiagnostics withoutLevelZeroDo:` (N.1), since its `allSatisfy:` is itself a candidate,
+/// whose accepted slot stayed `Resolved` in the doit's frame for the whole loop before slice
+/// WS-L1.5's lever 2 (D.5 before its amendment) and left every kernel call seven slots of eight.
 fn doit(bench: &Bench, temps: &str, setup: &str, body: &str, check: &str) -> String {
     format!(
         "| bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
@@ -297,8 +300,7 @@ fn verdict(c: Candidacy, receiver: Receiver) -> String {
         return format!("rejected by the summary ({})", why.join(", "));
     }
     if matches!(receiver, Receiver::Ordinary) && !c.has(Candidacy::NO_RECEIVER_READ) {
-        return "`MAY_SPECULATE`, not admitted: it reads its ordinary receiver's slots (C.1)"
-            .into();
+        return "`MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1)".into();
     }
     if !(c.has(Candidacy::HAS_LOOP) || c.sends() >= 4) {
         return format!(
@@ -1115,7 +1117,7 @@ fn idle(builds: &[Build], args: &Args, summaries: &mut Summaries, br: &mut Brack
     );
     print_brackets(&brackets, br);
     println!(
-        "\nG.5's rule (ii) keeps the flag when the idle cost of the candidacy test is at most 2 % of the `Plain` loop: under the flag every `Send` of every frame takes C.1's test of the cache entry's summary byte and, past it, the operands' and the process's checks and the predictor's say (D.6: and `live`'s load at a barrier). Two rows beyond G.1's (slice WS-P2.2): a candidate the predictor suppresses (`looped:`, a loop of one iteration observed at once, sent from `loopedVia:`, a frame of its own each time) is attempted four times a back-off — zero overlap under the reference executor, which reads no clock —, its candidacies counted down between them, and after its eleventh back-off has neither bit, when it costs a send what a rejected method costs; and the same candidate sent from the loop's own frame, which after eight accepted attempts finds its table full — an accepted slot stays `Resolved` until its frame returns (D.5) — and from then on runs every send inline after the whole candidacy test (C.1: the predictor's say, the process's and the operands' checks, the owner's authority, the sweep and the slot search), the predictor learning nothing from it. The environment grown by each size in turn (`MT_PAD`, E.2's trap: a stack offset moves this loop by more than the cost measured)."
+        "\nG.5's rule (ii) keeps the flag when the idle cost of the candidacy test is at most 2 % of the `Plain` loop: under the flag every `Send` of every frame takes C.1's test of the cache entry's summary byte and, past it, the operands' and the process's checks and the predictor's say (D.6: and `live`'s load at a barrier). Two rows beyond G.1's (slice WS-P2.2): a candidate the predictor suppresses (`looped:`, a loop of one iteration observed at once, sent from `loopedVia:`, a frame of its own each time) is attempted four times a back-off — zero overlap under the reference executor, which reads no clock —, its candidacies counted down between them, and after its eleventh back-off has neither bit, when it costs a send what a rejected method costs; and the same candidate sent from the loop's own frame: since slice WS-L1.5's lever 2 an accepted slot is freed at its acceptance (D.5 amended), so the frame's sends are attempted again and again — 55 attempts in L1.5's Hold 1 — until the predictor suppresses the method for good, and from then on each send costs what a suppressed callee's does (before lever 2: eight accepted attempts, then a full table and every send inline after the whole candidacy test, the predictor learning nothing from it). The environment grown by each size in turn (`MT_PAD`, E.2's trap: a stack offset moves this loop by more than the cost measured)."
     );
     method_note(args, runs, builds, br);
     s.end();
