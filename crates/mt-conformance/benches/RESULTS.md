@@ -6809,6 +6809,181 @@ than eleven, WS-C9.1's walks sort only the classes they keep, and WS-L1.6 refuse
 on an ordinary receiver at candidacy — 57 % fewer drops and rewinds, the corpus's cost under the
 flag from 10–12 % to 4.7 %.
 
+## ManyTalk 0.2: the §34.4 baseline, re-checked on the release tree (d2be1fdf)
+
+ADR-021 E.3, E.6 and J.1 step 5; ADR-022 G.6, slice WS-P2.3: the release candidate's baseline (the
+section "ManyTalk 0.2: the §34.4 baseline (release candidate 09ca93fc)" above) re-checked on the
+release tree of ManyTalk 0.2.0. Merged after the candidate: slice WS-N2.1 and part A of slice
+WS-H2.3, the version 0.2.0 among it, so `tools/baseline_check.py` answered "re-measure" for the
+section above, rightly. By the integrator's ruling this is **a targeted re-check, not a full
+re-measure**, as P1.4's was for 0.1.0: the three checks cold and warm on the release tree with the
+candidate beside it, C.1's `Plain` loop, `tools/baseline_check.py` with and without
+`--with-benches`, and the rows of `level0_costs` whose printed text this slice's second commit
+changed, which become the release's own; every other row is carried over from the candidate's
+sections with the reason. This is the section the release gate's step 5 reads. **Nothing here
+decides**: D46's check and the categories stand as the candidate's section records them.
+
+**Commit:** `d2be1fdf` (the release tree of ManyTalk 0.2.0: main 47e06a6b with this slice's
+sections and its bench's texts)
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of the sections
+above (12 performance and 4 efficiency cores, 128 GB; macOS 27.2, build 26B123), whose three checks
+bind (ADR-021 E.6; D39; ADR-022 J row 10).
+
+**The tree, and what changed since 09ca93fc.** d2be1fdf is main 47e06a6b merged into this slice's
+branch: the candidate with slice WS-N2.1 (04ab05c2 and its rows 3bcdb4ae) and part A of slice
+WS-H2.3 (47e06a6b), beside this slice's second text commit (bd900061) and the two sections above.
+Under `*.rs`, `Cargo.*`, `corpus/` and `web/`:
+
+- **WS-N2.1** changed a comment of `crates/mt-net/src/pool.rs` (what the owner's Windows machine
+  showed of a close during a blocked write) and added an integration test,
+  `crates/mt-net/tests/pool.rs`; the rest of it is documents and tools: nothing of it is in the
+  macOS binary's code;
+- **WS-H2.3's part A** set the version 0.2.0 (`Cargo.toml`, `Cargo.lock`), the staged-conformance
+  record's version and its platforms (macOS arm64, Windows x86_64), made the refusals of a new class
+  version name no release (`PackageManager`, the browser's `WebAssets` and `web/mt-browser.js`), and
+  took the CLI's general help's series from the crate version — texts, versions and their tests;
+- **bd900061** changed only `level0_costs.rs`' printed texts.
+
+Every binary is a release build of a `git archive` of d2be1fdf at the candidate's path length, over
+the image it built from its own corpus: **the release tree** (`fin`; `manytalk` SHA-256 `894b09b0…`,
+6 070 336 bytes, `manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 10)`; its image
+`469685d6…bfe8`, 12 810 920 bytes, 1 272 more than the candidate's) and a **scratch build never
+merged**, `nosupzo` (the same archive with `level0_learn`'s zero-overlap lesson off — `record.zero
++= 1` made `record.zero = 0` —, so that a send observed at once keeps being attempted; `d8d61d37…`,
+its image byte for byte the release tree's), for G.3's µs per attempt and per round trip only; the
+candidate (`cand`) beside them where a row compares, the section above's binaries; e4b4bfb as C.1's
+base. The benches are the release tree's own, `level0_costs` with bd900061's texts.
+
+**What is measured again**:
+
+1. **The three checks** (E.3, D38, D46): `family_costs --runs 3 --only scaling --warm` on the
+   release tree, and the checks' doits with the release tree and the candidate alternating run by
+   run (P2.2's form, every run bracketed).
+2. **C.1's `Plain` loop**, the release tree, the candidate and e4b4bfb alternating run by run, at
+   0 bytes and, since it moved on identical code (G.2), at 1 280 and 2 560 bytes.
+3. **`level0_costs`' rows whose printed text bd900061 changed**, on the release tree: the decisive
+   kernels at 0 bytes, `thrash`, `attempt` and `handoff` — beside `nosupzo` for G.3's µs per attempt
+   and per round trip —, and the five `idle` rows over three sizes; and the corpus's two rows the
+   candidate's holds left marked or measured whole: the reference executor's rounds and the soak's
+   selection on the tests both settings pass.
+4. **`tools/baseline_check.py`** on this section, with and without `--with-benches`.
+
+Every other row is carried over from the candidate's sections, row by row below, with the reason.
+
+**Method** (the candidate's section's, E.2): each hold in the integrator's window, the measuring
+lock taken by the scratch `hold.py`, a quiet reading within 25 minutes, every command from a quiet
+reading of its own (at most 3 minutes' wait), at most 60 minutes a hold — the second at most 30 —; a
+command whose section was marked ran again within the hold where its tries allowed; the checks'
+doits and `level0_costs` bracket every run and repeat a marked one. The first R1, 14:46–15:08, was
+stopped by this slice when `mediaanalysisd` took about three cores from 14:58 on: its checks (33 of
+their 60 runs kept marked) and its two `scaling --warm` runs (both marked) are left out of the
+tables and quoted as data; the hold ran again from 15:11, after a background wait without the lock
+for two quiet readings in a row. Each hold's quiet reading and its commands; **bold** marks 5 % or
+more:
+
+| hold | the lock | the first quiet reading | commands (their sections' or runs' CPU, %) | marked, so repeated |
+|---|---|---|---|---|
+| R1, stopped | 14:46:01–15:08:59 (23.0 min) | 14:46:17, 4.1 % | the checks (60 runs, 33 kept marked, 3.5 to 18.4 %); `scaling --warm` 5.1 / **25.2**, again 5.6 / **24.5** (`mediaanalysisd`); the kernels started at **23.8** % after the 3-minute wait, stopped | the hold, run again |
+| R1 | 15:11:46–15:53:38 (41.9 min) | 15:11:48, 2.3 % | the checks 15:11–15:16 (60 runs, 10 kept marked after two tries, 2.1 to 16.6 %); `scaling --warm` 2.1 / 1.3; `Plain` at 0 bytes 3.2 / 2.5; `level0_costs`: the decisive kernels at 0 bytes 2.6 / 2.4 (80 runs, 10 kept marked, 1.6 to 18.6 %), `thrash` 3.1 / 3.0 (60 runs, 8 kept marked), `attempt,handoff` (30 runs, none marked, 1.9 to 4.7 %), the five `idle` rows over three sizes 15:34–15:53, 3.1 / 2.2 % (150 runs, 24 kept marked, 1.3 to 22.3 %) | — |
+
+
+### The categories on the release tree
+
+One line per category of E.1 (§34.4's nine): the value re-checked on the release tree, or the
+candidate's value carried over from its section above with the reason. Every row carried over runs
+the candidate's code: WS-N2.1 changed a comment and added a test, WS-H2.3 changed the version, the
+statement's version and platforms and texts of messages and comments — no step of any program a row
+times.
+
+| §34.4 category | program | on the release tree d2be1fdf | why it is re-checked or carried over |
+|---|---|---|---|
+| explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | **re-checked**: G.5's 10 µs bodies **10.13×** on 15 workers; carried over from the candidate's section (09ca93fc): a future 3.6 µs on one worker, 10 µs futures 2.14× on 15 workers, a request 3.1 µs, a scope of one fork 5.0 µs | the release gate's check; the rest runs the candidate's code |
+| context establishment | `sched_costs --only contexts` | carried over (09ca93fc): `childCreate` 1.55 µs, a future 1.75; `futureUnder: #(a1)` 2.75 µs, its literal plan built once (WS-B8.1); a fork under a read-only borrow 43 µs, of it the plan 31 | the candidate's code |
+| ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | carried over (09ca93fc): `Plain` 10.9 to 11.8 % below e4b4bfb over three environment sizes, M8.0's within 1.3 % beside it; an owned read 270 ns a loop iteration; collisions at most 0.000 81 % of the probes, all misses at most 0.39 % | the candidate's code; of the tests the counts ran, only the statement's changed since (WS-H2.3: the version and the platforms they compare) |
+| transaction tracking | `tx_costs`, `tm_costs` | carried over (09ca93fc): an empty transaction 0.85 µs; a transactional read 13.7 ns a binding, 11.4 a stripe; an attempt's begin and read-only commit 5.1 to 5.3 ns | the candidate's code |
+| speculative bookkeeping | `family_costs` | **re-checked**: Q.2's 100 µs bodies inside one transaction **9.18×** and D38's row **5.83×** on 15 workers; carried over (09ca93fc): a layer 0.76 µs over the block, a member 0.86 µs (window 16, one worker), a park 1.0 µs a member at 10 000 members | the release gate's checks; the rest runs the candidate's code |
+| conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | carried over (09ca93fc): a retry 0.08 µs + 2.0 ns per undo entry; 0.356 aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 85.1 µs | the candidate's code |
+| fallback progress | — | not applicable: a flag-off baseline, restricted Level 0 off by default (D49) and enabled only by `--level0`; the flag's thrash factor on this tree is 0.97–0.98× (below) | the statement's Level 0 field is the session's, `#disabled` without the flag |
+| result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | carried over (09ca93fc): a failure across a transaction's boundary 14.30 µs; a future's result 1.9 µs a round trip, its typed failure 6.95 µs more, a transfer claim 12.8 µs more | the candidate's code |
+| garbage collection | `gc_costs` | carried over (09ca93fc): 0.32–0.35 ms of pause per MB live; 10 000 live obligations 0.3–2.6 ms; peak-following roots ≤ 1.4 µs; 10.8 % of the soak's tests; G.5's run 5.0 % of the 10 µs operation on 15 workers | the candidate's code; the image 1 272 bytes larger (the statement's version and platforms, two messages), well inside the pauses' spread |
+
+### The checks on the release tree (E.3; J.1 step 5; J row 2; D46)
+
+ADR-018 G.5's program on 15 workers, the window 16 the default inside a transaction, as the
+candidate's section measured it, cold and warm. Two programs: `family_costs --runs 3 --only scaling
+--warm` on the release tree (Hold R1, 15:16–15:21, 2.1 % before, 1.3 % after; its two runs in the
+stopped first hold, 14:54 and 15:00, marked at 24.6 and 25.1 % with `mediaanalysisd` at about
+three cores, are left out), whose scaling table gives the cold rows and whose table "The checks
+warm" the warm ones; and the same doits through `manytalk run --workers 15 [--speculation-window
+16]`, the release tree and the candidate alternating run by run, one warm-up each, medians of 5,
+every run bracketed and a marked run repeated once (Hold R1, 15:11–15:16; 60 runs, 10 kept marked
+after two tries, 2.1 to 16.6 %). The `measured` column is the release tree's, as the candidate's
+section took it: the ratified rows' `scaling` figure and the target row's medians of 5.
+
+| check | measured | criterion | warm: `scaling --warm`, operations 2 and 3 (its first operation) | `scaling`, medians of 3 | medians of 5: the release tree | the candidate beside it | warm, medians of 5: the release tree / the candidate | the candidate's section: measured / warm |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.13×** | at least 8× | 10.82× (9.98×) | 10.13× (1 043 / 103 ms) | 10.09× (1 019 / 101 ms) | 9.95× (965 / 97 ms) | 10.80× / 10.64× | 10.28× / 10.62× |
+| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **9.18×** | at least 7× | 9.33× (9.21×) | 9.18× (1 037 / 113 ms) | 9.15× (1 007 / 110 ms) | 8.82× (961 / 109 ms) | 9.22× / 8.82× | 8.80× / 8.76× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.83×** (window 16; 0.95× under window 0) | at least 5× | 5.88× (5.76×) | 5.84× (1 045 / 179 ms) | 5.83× (1 014 / 174 ms) | 5.59× (962 / 172 ms) | 5.90× / 5.66× | 5.60× / 5.69× |
+
+**All three checks hold on the release tree**, cold and warm: 10.13× against 8×, 9.18× against 7×
+and D38's row 5.83× against 5× (D46), the candidate beside it in the same runs at 9.95×, 8.82× and
+5.59×. The release tree's inline loops run 5.3 to 5.6 % slower than the candidate's (1 007–1 019
+against 961–965 ms) and its operations 1 to 4 % slower, so its ratios over the inline loop read
+higher: the binary's layout — WS-H2.3's version and help strings moved the code (6 070 336 bytes
+against 6 069 968), as pass 1 found M8.0's and 0.1.0's binaries 2 to 7 % apart on the same loops —,
+not a change of any row's work (C.1's `Plain` loop below). The stopped first hold's readings, every
+one marked, agree: the checks 9.94×, 9.04× and 5.82×, `scaling` 10.04–10.53×, 9.15–9.21× and
+5.81–5.95×. An invocation on one worker costs 0.47 µs over 1 µs bodies (the candidate 0.45).
+
+### C.1's `Plain` loop on the release tree (G.4)
+
+`tx_costs --runs 5 --only plain --build fin=… --build cand=… --base-manytalk <e4b4bfb's>
+--base-image <its image>` at 0 bytes (Hold R1, 15:21, 3.2 / 2.5 %), the three builds alternating
+run by run: ms per million iterations, the median of 5 and its runs' range — the release tree
+3 124 (3 113–3 164), the candidate 3 055 (3 043–3 074), e4b4bfb 3 428 (3 385–3 447): the release
+tree 8.9 % below e4b4bfb, the candidate 10.9 % (11.1 % in its own section's Hold F1). **The release
+tree runs the dispatch-bound loop 2.3 % slower than the candidate on the same runtime code** — the
+binary's layout, as its G.5 loop above —, so by G.2's rule for a row that moves on identical code
+Hold R2 measures it again at 1 280 and 2 560 bytes.
+
+### Restricted Level 0's rows on the release tree (G.1, G.3; bd900061's bench)
+
+The rows whose printed text this slice's second commit changed, measured on the commit that has it
+(the integrator's ruling): the release tree's `manytalk` over its image, its own `level0_costs`, the
+flag on against off in one binary, every run bracketed, medians of 5; the candidate's section's in
+the last column.
+
+| row | the release tree (d2be1fdf), Hold R1 | the candidate (09ca93fc) |
+|---|---|---|
+| the decisive kernels on 15 workers at 0 bytes (`--bodies 10,100 --ways 4,8 --executors 15`, 15:22–15:28, 80 runs, 10 kept marked): 100 µs bodies, 4-way and 8-way, class / ordinary receivers | **3.17× / 3.19×** (3.01–3.25) and **5.10× / 5.25×** (4.35–5.27), every send attempted and accepted | 3.14× / 3.15× and 5.10× / 5.10× at 0 bytes; 3.14–3.15× and 5.06–5.08× over three sizes |
+| … 10 µs bodies, 4-way and 8-way | 1.57× / 1.59× and 1.97× / 2.03× | 1.50× / 1.56× and 1.98× / 1.98× at 0 bytes |
+| `thrash` (15:28–15:32, 60 runs, 8 kept marked): short prefix, long prefix, no overlap; reference executor / 15 workers | 0.97×, 0.98×, 0.97× / 0.97×, 0.98×, 0.97×; 3 drops, 6 counted down, 19 989 of 20 000 sends never considered | 0.98×, 1.00×, 0.99× / 0.98×, 1.00×, 0.98×; the same counts |
+| `attempt` (15:32–15:34, 20 runs, none marked): 200 000 sends of `one:` observed at once, 1 and 15 workers | 1.00× and 0.99×: 44 and 58 attempts, the suppressed method's cost within the runs' spread | 1.02× and 1.01×: 44 and 146 attempts, 25 and 20 ns a send |
+| `handoff` (10 runs, none marked): 200 000 sends of `zero:` observed at once, 15 workers | 1.01×: 318 attempts, 5 ns a send | 1.02×: 222 attempts, 10 ns a send |
+| the five `idle` rows over three sizes (15:34–15:53, 150 runs, 24 kept marked): the verbatim loop, over a rejected method, over a pure one, a suppressed callee, the loop's own frame — medians of the sizes | **−2.33 %, −1.57 %, −1.74 %, −1.04 %, −0.94 %** (every size −3.31 to +0.03 %); the counts the candidate's to the unit (18 candidates and 12 counted down; 2 108, 44 and 2 058) | −0.26 %, −0.25 %, −1.30 %, +0.38 %, +0.03 % (Hold L2, marked) |
+
+**The release tree reads the candidate's numbers.** Its flag-off loops run 2 to 3 % slower than the
+candidate's (the 100 µs kernels' 1 002–1 007 ms against 979–989, `thrash`'s 1 012–1 223 against
+982–1 178), as its G.5 and `Plain` loops do (above), and its flag-on loops 0 to 3 %, so its
+speed-ups read up to 5 % higher and its thrash factors 1 to 2 points lower: the binary's layout. The
+release's numbers stay the candidate's medians over three sizes, 3.1× and 5.1× for the 100 µs
+kernels and 1.5× and 2.0× for the 10 µs ones; the counts are the candidate's to the unit where the
+predictor decides them (`thrash`'s 11 candidates, 3 drops and 6 suppressed), and a send observed at
+once is attempted 44 times a worker before its suppression lasts. The idle rows read below zero at
+every size because the release tree's flag-off loop runs 2 to 3 % slower than the candidate's (the
+verbatim loop 3 127 ms at 0 bytes against 3 063) while its flag-on loop does not (3 069 against
+3 062): the flag costs nothing measurable when nothing is taken, G.5's rule (ii) allowing 2 % above.
+
+### Hold R2
+
+Hold R2 follows this section's commit: `tools/baseline_check.py --with-benches` on this section,
+the soak's selection on the tests both settings pass, the reference executor's rounds of the
+corpus's tests again, G.3's µs per attempt and per round trip beside `nosupzo`, and C.1's `Plain`
+loop at 1 280 and 2 560 bytes.
+
 ## Commands
 
 ```
