@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The release archive of ManyTalk for macOS arm64 (ADR-021 G.1 and J.1 step 9; slice WS-H1.1):
+# The release archive of ManyTalk for macOS arm64 (ADR-021 G.1 and J.1 step 9; slice WS-H1.1) and,
+# since slice WS-N1.2, for Windows x86_64 (ADR-024 E.1):
 #
 #   scripts/package.sh [--out DIR] [--no-build]
 #
@@ -33,6 +34,16 @@
 # The summary names the commit (and warns when the working tree has uncommitted changes), the
 # archive, its size, its SHA-256 and its top-level listing. Every manytalk run is under a time
 # limit, so a hang ends as a failure.
+#
+# On Windows (Git Bash; ADR-024 C.2 item 2, E.1; MT_PLATFORM=windows takes the branch anywhere,
+# tools/tests/test_package.py on the Mac): the binary is target/release/manytalk.exe and travels
+# as manytalk.exe; step 1 refuses to build with RUSTFLAGS set, which would make cargo ignore
+# .cargo/config.toml's static C runtime and 8 MiB main stack (A.4); the archive is
+# manytalk-<version>-windows-x86_64.zip — deflated, its entries in sorted order — with its
+# .sha256 in the same format, both written by tools/package_zip.py; the smoke test unpacks it with
+# the same tool, runs ./manytalk.exe as above, and checks one more thing: the executable's import
+# table names no C runtime DLL and its main thread's stack reserve is 8 MiB
+# (tools/pe_imports.py --check); every limit runs as a Job Object (tools/proctree.py).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -49,23 +60,51 @@ done
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'package: FAILED: %s\n' "$*" >&2; exit 1; }
-# limit SECONDS COMMAND...: the command under a wall-clock limit.
-limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+# The platform's branch (ADR-024 C.2): uname -s, or MT_PLATFORM=windows to take the Windows
+# branch anywhere. The tools by absolute path: the smoke test changes directory.
+platform=${MT_PLATFORM:-$(uname -s)}
+windows=
+exe=
+python=python3
+case $platform in
+    MINGW*|MSYS*|CYGWIN*|windows)
+        windows=1
+        exe=.exe
+        # The interpreter by its own path: python3 may be an app execution alias there, whose
+        # interpreter Windows starts outside the job of the step that runs this script.
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3 ;;
+esac
+tools=$PWD/tools
+# limit SECONDS COMMAND...: the command under a wall-clock limit (on Windows a Job Object, so that a
+# hang ends with every process it started).
+if [[ -n $windows ]]; then
+    limit() { local seconds=$1; shift; "$python" -B "$tools/proctree.py" --name package --limit "$seconds" -- "$@"; }
+else
+    limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+fi
+# list_archive ARCHIVE: its entries, one per line.
+list_archive() {
+    if [[ -n $windows ]]; then "$python" -B "$tools/package_zip.py" list "$1"; else tar -t -z -f "$1"; fi
+}
 # Nothing here depends on the packer's environment: the smoke test must find the image next to
 # the executable, not through the variable (ADR-021 G.1).
 unset MANYTALK_IMAGE
 
 # ADR-021 G.1: what the archive holds, and nothing else; spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve in the unpacked archive.
-contents=( manytalk kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md )
+bin=manytalk$exe
+contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md )
 sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md )
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || fail "not a git checkout: the archive takes the tracked files of one"
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo "no commit")
 dirty=$(git status --porcelain --untracked-files=no 2>/dev/null)
 
-manytalk=./target/release/manytalk
+manytalk=./target/release/$bin
 if [[ -n $build ]]; then
+    if [[ -n $windows && -n ${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
+        fail "RUSTFLAGS is set: cargo would ignore .cargo/config.toml's Windows flags, the C runtime linked in and the main thread's 8 MiB stack (ADR-024 A.4); unset it"
+    fi
     step "cargo build --release -p manytalk"
     limit 1800 cargo build --release -p manytalk || fail "the release build failed"
 fi
@@ -76,10 +115,16 @@ version_line=$(limit 60 "$manytalk" --version) || fail "$manytalk --version fail
 echo "$version_line"
 version=$(printf '%s\n' "$version_line" | sed -n 's/^manytalk \([0-9][0-9.]*\) (.*$/\1/p')
 [[ -n $version ]] || fail "cannot read the version from \"$version_line\""
-case $(uname -s) in Darwin) os=macos ;; *) os=$(uname -s | tr '[:upper:]' '[:lower:]') ;; esac
+case $platform in
+    Darwin) os=macos ;;
+    MINGW*|MSYS*|CYGWIN*|windows) os=windows ;;
+    *) os=$(printf '%s\n' "$platform" | tr '[:upper:]' '[:lower:]') ;;
+esac
 case $(uname -m) in arm64|aarch64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
 name=manytalk-$version-$os-$arch
-echo "archive name: $name.tar.gz"
+suffix=tar.gz
+if [[ -n $windows ]]; then suffix=zip; fi
+echo "archive name: $name.$suffix"
 
 if [[ -f web/embed.py ]]; then
     step "the embedded browser tools are current (web/embed.py --check)"
@@ -91,13 +136,13 @@ out_abs=$(cd "$out" && pwd)
 stage=$out_abs/stage
 smoke=$out_abs/smoke
 top=$stage/$name
-archive=$out_abs/$name.tar.gz
+archive=$out_abs/$name.$suffix
 rm -rf "$stage" "$smoke"
 mkdir -p "$top" || fail "cannot create $top"
 
 step "the release binary"
-cp -p "$manytalk" "$top/manytalk" || fail "cannot copy $manytalk"
-ls -l "$top/manytalk"
+cp -p "$manytalk" "$top/$bin" || fail "cannot copy $manytalk"
+ls -l "$top/$bin"
 
 step "a fresh image with sources (manytalk build corpus -o kernel.mtimage)"
 limit 600 "$manytalk" build corpus -o "$top/kernel.mtimage" || fail "manytalk build failed"
@@ -119,31 +164,47 @@ limit 120 python3 tools/docs_check.py --root "$top" --allow tools/docs_check_all
 
 step "the archive"
 rm -f "$archive" "$archive.sha256"
-COPYFILE_DISABLE=1 tar -c -z -f "$archive" --no-xattrs --no-acls --no-mac-metadata \
-    --uid 0 --gid 0 --uname root --gname root -C "$stage" "$name" || fail "cannot write $archive"
-(cd "$out_abs" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256") || fail "cannot write the SHA-256"
+if [[ -n $windows ]]; then
+    # ADR-024 E.1: a zip, deflated, its entries in sorted order, and its digest in shasum's format.
+    "$python" -B "$tools/package_zip.py" zip --root "$stage" --name "$name" --out "$archive" \
+        || fail "cannot write $archive"
+    "$python" -B "$tools/package_zip.py" sha256 "$archive" > /dev/null || fail "cannot write the SHA-256"
+else
+    COPYFILE_DISABLE=1 tar -c -z -f "$archive" --no-xattrs --no-acls --no-mac-metadata \
+        --uid 0 --gid 0 --uname root --gname root -C "$stage" "$name" || fail "cannot write $archive"
+    (cd "$out_abs" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256") || fail "cannot write the SHA-256"
+fi
 size=$(wc -c < "$archive" | tr -d ' ')
 
 step "the smoke test (ADR-021 J.1 step 9)"
 mkdir -p "$smoke/elsewhere" || fail "cannot create $smoke"
-tar -x -z -f "$archive" -C "$smoke" || fail "cannot unpack $archive"
+if [[ -n $windows ]]; then
+    "$python" -B "$tools/package_zip.py" unzip "$archive" "$smoke" > /dev/null || fail "cannot unpack $archive"
+else
+    tar -x -z -f "$archive" -C "$smoke" || fail "cannot unpack $archive"
+fi
 unpacked=$smoke/$name
-[[ -x $unpacked/manytalk && -f $unpacked/kernel.mtimage && -d $unpacked/corpus ]] || fail "$archive did not unpack to $name/{manytalk,kernel.mtimage,corpus}"
-printed=$(cd "$unpacked" && limit 60 ./manytalk --version) || fail "./manytalk --version failed in the unpacked archive"
-[[ $printed == "$version_line" ]] || fail "./manytalk --version printed \"$printed\", not \"$version_line\""
-echo "./manytalk --version: $printed"
-result=$(cd "$unpacked" && limit 120 ./manytalk run --eval '3 + 4' 2> "$smoke/run.err")
-[[ $result == 7 ]] || fail "./manytalk run --eval '3 + 4' printed \"$result\", not 7 ($(cat "$smoke/run.err"))"
-[[ ! -s $smoke/run.err ]] || fail "./manytalk run --eval '3 + 4' wrote to standard error: $(cat "$smoke/run.err")"
+[[ -x $unpacked/$bin && -f $unpacked/kernel.mtimage && -d $unpacked/corpus ]] || fail "$archive did not unpack to $name/{$bin,kernel.mtimage,corpus}"
+printed=$(cd "$unpacked" && limit 60 ./$bin --version) || fail "./$bin --version failed in the unpacked archive"
+[[ $printed == "$version_line" ]] || fail "./$bin --version printed \"$printed\", not \"$version_line\""
+echo "./$bin --version: $printed"
+result=$(cd "$unpacked" && limit 120 ./$bin run --eval '3 + 4' 2> "$smoke/run.err")
+[[ $result == 7 ]] || fail "./$bin run --eval '3 + 4' printed \"$result\", not 7 ($(cat "$smoke/run.err"))"
+[[ ! -s $smoke/run.err ]] || fail "./$bin run --eval '3 + 4' wrote to standard error: $(cat "$smoke/run.err")"
 [[ ! -e $unpacked/build ]] || fail "run built build/ in the unpacked archive instead of finding kernel.mtimage next to the executable"
-echo "./manytalk run --eval '3 + 4': $result (the image found next to the executable, no build/)"
-result=$(cd "$smoke/elsewhere" && limit 120 "$unpacked/manytalk" run --eval '3 + 4' 2> "$smoke/run2.err")
-[[ $result == 7 ]] || fail "manytalk run --eval '3 + 4' from an unrelated directory printed \"$result\", not 7 ($(cat "$smoke/run2.err"))"
-[[ ! -s $smoke/run2.err ]] || fail "manytalk run from an unrelated directory wrote to standard error: $(cat "$smoke/run2.err")"
+echo "./$bin run --eval '3 + 4': $result (the image found next to the executable, no build/)"
+result=$(cd "$smoke/elsewhere" && limit 120 "$unpacked/$bin" run --eval '3 + 4' 2> "$smoke/run2.err")
+[[ $result == 7 ]] || fail "$bin run --eval '3 + 4' from an unrelated directory printed \"$result\", not 7 ($(cat "$smoke/run2.err"))"
+[[ ! -s $smoke/run2.err ]] || fail "$bin run from an unrelated directory wrote to standard error: $(cat "$smoke/run2.err")"
 [[ ! -e $smoke/elsewhere/build ]] || fail "run from an unrelated directory built build/ there instead of finding kernel.mtimage next to the executable"
-echo "$name/manytalk run --eval '3 + 4' from an unrelated directory: $result"
-verified=$(cd "$unpacked" && limit 600 ./manytalk verify corpus kernel.mtimage) || fail "./manytalk verify corpus kernel.mtimage failed: $verified"
-echo "./manytalk verify corpus kernel.mtimage: $(printf '%s\n' "$verified" | tail -1)"
+echo "$name/$bin run --eval '3 + 4' from an unrelated directory: $result"
+verified=$(cd "$unpacked" && limit 600 ./$bin verify corpus kernel.mtimage) || fail "./$bin verify corpus kernel.mtimage failed: $verified"
+echo "./$bin verify corpus kernel.mtimage: $(printf '%s\n' "$verified" | tail -1)"
+if [[ -n $windows ]]; then
+    # ADR-024 E.1 and A.4: no C runtime DLL imported, the main thread's 8 MiB stack.
+    "$python" -B "$tools/pe_imports.py" --check "$unpacked/$bin" \
+        || fail "$bin imports a C runtime DLL or has a stack reserve under 8 MiB (above; ADR-024 A.4, E.1)"
+fi
 
 step "summary"
 if [[ -n $dirty ]]; then
@@ -153,7 +214,7 @@ else
 fi
 echo "archive: $archive ($size bytes, $(awk -v s="$size" 'BEGIN { printf "%.1f", s / 1048576 }') MiB)"
 echo "sha256: $(cut -d' ' -f1 "$archive.sha256") ($archive.sha256)"
-echo "contents ($(tar -t -z -f "$archive" | grep -vc '/$') files):"
-tar -t -z -f "$archive" | grep -E "^$name/[^/]+/?$" | LC_ALL=C sort | sed 's/^/  /'
+echo "contents ($(list_archive "$archive" | grep -vc '/$') files):"
+list_archive "$archive" | grep -E "^$name/[^/]+/?$" | LC_ALL=C sort | sed 's/^/  /'
 rm -rf "$stage" "$smoke"
 echo "package: ok"

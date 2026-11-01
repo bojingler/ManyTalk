@@ -27,7 +27,11 @@ A flag ``browser_check.py`` does not offer yet — one missing from the flag set
 is reported **not built yet** and fails, so the gate stays honest until its slice lands (as
 ``--inspect`` did until WS-E8.3). After its leg each server gets a ``stop`` line; one that has not
 exited 10 s later is stopped by its process group (TERM, then KILL). A TERM to this tool (the
-gate's limit) stops the running leg and its server first.
+gate's limit) stops the running leg and its server first. Since slice WS-N1.2 (ADR-024 C.2, item 1)
+the servers and the legs start as trees through ``tools/proctree.py`` — a process group on POSIX,
+as before, a Job Object on Windows, which holds the browser a leg starts —, the URL line is read
+on a thread of its own (Windows offers no selector on a pipe), and a stuck server's tree is
+stopped whole; the summaries and logs are written with LF line endings on every platform (B.7).
 
 Usage:
     tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR [--leg-limit S] -- FLAG...
@@ -43,12 +47,13 @@ import argparse
 import json
 import os
 import re
-import selectors
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import proctree
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER_CHECK = ROOT / "tools" / "browser_check.py"
@@ -60,7 +65,7 @@ SERVER_OPTIONS = {"--workers": ("--parallel",), "--attempts": ("--level0",)}
 SERVING = re.compile(r"^serving (http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+))\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>\\]+")
 
-running: list[subprocess.Popen] = []  # the server and the current leg, for the TERM handler
+running: list[proctree.Tree] = []  # the server and the current leg, for the TERM handler
 
 
 def redact(text: str, token: str | None = None) -> str:
@@ -138,42 +143,25 @@ def summary_of(output: str) -> dict | None:
     return None
 
 
-def stop_group(proc: subprocess.Popen, grace: float = 5.0) -> None:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            return
-        try:
-            proc.wait(timeout=grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
 def on_term(signum, frame):  # the gate's limit: stop what runs, then end
-    for proc in reversed(running):
-        if proc.poll() is None:
-            stop_group(proc, grace=1.0)
+    for tree in reversed(running):
+        if tree.poll() is None:
+            tree.stop(grace=1.0)
     sys.exit(128 + signum)
 
 
-def read_url(proc: subprocess.Popen, seconds: float) -> tuple[str | None, str]:
-    """The server's first line, parsed: (URL, "") or (None, the reason)."""
-    selector = selectors.DefaultSelector()
-    selector.register(proc.stdout, selectors.EVENT_READ)
-    data, deadline = b"", time.monotonic() + seconds
-    try:
-        while not data.endswith(b"\n"):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not selector.select(timeout=remaining):
-                return None, f"the server printed no URL line within {seconds:g} s"
-            byte = os.read(proc.stdout.fileno(), 1)
-            if not byte:
-                return None, f"the server ended before its URL line (exit status {proc.wait()})"
-            data += byte
-    finally:
-        selector.close()
+def read_url(proc: proctree.Tree, out: proctree.LineReader, seconds: float) -> tuple[str | None, str]:
+    """The server's first line, read from ``out`` (its standard output), parsed: (URL, "") or
+    (None, the reason)."""
+    data = out.readline(time.monotonic() + seconds)
+    if not data.endswith(b"\n"):
+        if out.ended:
+            try:
+                status = proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                status = "none yet"
+            return None, f"the server ended before its URL line (exit status {status})"
+        return None, f"the server printed no URL line within {seconds:g} s"
     match = SERVING.match(data.decode(errors="replace"))
     if match is None:
         return None, f"unexpected first line {redact(data.decode(errors='replace')).strip()!r}"
@@ -188,18 +176,19 @@ def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
     argv = [sys.executable, "-B", str(browser_check)] + ([flag] if flag else []) + [url, str(shot)]
     say(f"browser leg {leg_name(flag)}: python3 tools/browser_check.py {flag + ' ' if flag else ''}<the URL, not shown> {shot}")
     started = time.monotonic()
-    proc = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            start_new_session=True)
-    running.append(proc)
+    tree = proctree.Tree.start(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = tree.proc
+    running.append(tree)
     try:
         output, _ = proc.communicate(timeout=limit)
         timed_out = False
     except subprocess.TimeoutExpired:
-        stop_group(proc)
+        tree.stop()
         output, _ = proc.communicate()
         timed_out = True
     finally:
-        running.remove(proc)
+        running.remove(tree)
+        tree.close()
     text = redact(output.decode(errors="replace"), token)
     for line in text.splitlines():
         say(f"  | {line}")
@@ -209,7 +198,8 @@ def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
     summary = summary_of(text)
     if summary is None:
         return [f"no JSON summary (exit status {proc.returncode}, {elapsed:.0f} s)"]
-    (out / f"{name}.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (out / f"{name}.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8",
+                                      newline="\n")
     problems = verdict(flag, summary)
     if proc.returncode != 0:
         problems.insert(0, f"exit status {proc.returncode}")
@@ -273,13 +263,14 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
     name = section_key(flag) if flag else "default"
     err_path = out / f"serve-{name}.err"
     with open(err_path, "wb") as err:
-        server = subprocess.Popen([args.manytalk, "serve", "--image", args.image, "--port", "0",
-                                   *SERVER_OPTIONS.get(flag, ())], cwd=ROOT,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
+        server = proctree.Tree.start([args.manytalk, "serve", "--image", args.image, "--port", "0",
+                                      *SERVER_OPTIONS.get(flag, ())], cwd=ROOT,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
     running.append(server)
+    output = proctree.LineReader(server.stdout)
     token = None
     try:
-        url, reason = read_url(server, 60.0)
+        url, reason = read_url(server, output, 60.0)
         if url is None:
             problems = [f"its throw-away server did not start: {reason}"]
         else:
@@ -297,18 +288,14 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
                 server.wait(timeout=10)
                 how = f"stopped by a stop line, exit status {server.returncode}"
             except (OSError, subprocess.TimeoutExpired):
-                stop_group(server)
+                server.stop()
                 how = f"stopped by its process group (exit status {server.returncode})"
         else:
             how = f"had already ended (exit status {server.returncode})"
         running.remove(server)
-        for stream in (server.stdin, server.stdout):
-            try:
-                stream.close()
-            except OSError:
-                pass
+        server.close()
         log = redact(err_path.read_text(encoding="utf-8", errors="replace"), token)
-        err_path.write_text(log, encoding="utf-8")
+        err_path.write_text(log, encoding="utf-8", newline="\n")
         for line in log.splitlines():
             say(f"  serve | {line}")
         say(f"browser leg {leg_name(flag)}: its throw-away server {how}")

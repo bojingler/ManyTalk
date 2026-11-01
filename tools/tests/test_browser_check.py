@@ -14,8 +14,9 @@ answers it renders, its indexed elements a page at a time (slice WS-E9.2) —, a
 legs of slice WS-E9.2 — the --workers leg's assessment of a reading (the owner's decision D43),
 its doit, the page's wording it mirrors, and the flags --cancel and --workers offered —, and the
 --attempts leg's Level 0 rendering (ADR-022 N.3; slice WS-E9.2): its assessment of the stubbed
-renderings with the flag and without, its synthetic answers and the page's wording of the line.
-The browser itself is not started here. Runs from the repository root as
+renderings with the flag and without, its synthetic answers and the page's wording of the line;
+and since slice WS-N1.2 (ADR-024 C.2, item 3) the browser it drives on Windows — Edge, else Chrome,
+MT_BROWSER naming another — and its profile removed. The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -1097,6 +1098,33 @@ class CutLegsTest(unittest.TestCase):
         reading = {"processes": [{"name": "session 3", "pid": 9}, {"name": "session 3 evaluations", "pid": 10},
                                  {"name": "session 30", "pid": 11}]}
         self.assertEqual([row["pid"] for row in bc.session_rows(reading, 3)], [9])
+
+
+class BrowserOnWindowsTest(unittest.TestCase):
+    """ADR-024 C.2, item 3 (slice WS-N1.2): the browser the check drives, and its profile removed."""
+
+    ENV = {"ProgramFiles(x86)": r"C:\Program Files (x86)", "ProgramFiles": r"C:\Program Files",
+           "LocalAppData": r"C:\Users\u\AppData\Local"}
+    EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+
+    def test_edge_first_then_chrome_and_mt_browser_names_another(self):
+        self.assertEqual(bc.browser_path(windows=True, environ=self.ENV, exists=lambda p: True), self.EDGE)
+        self.assertEqual(bc.browser_path(windows=True, environ=self.ENV, exists=lambda p: p == self.CHROME),
+                         self.CHROME)
+        # Neither found: Edge's path, so that the failure to start names it.
+        self.assertEqual(bc.browser_path(windows=True, environ=self.ENV, exists=lambda p: False), self.EDGE)
+        self.assertEqual(bc.browser_path(windows=True, environ=dict(self.ENV, MT_BROWSER=r"D:\b\b.exe")), r"D:\b\b.exe")
+        self.assertEqual(bc.browser_path(windows=False, environ={}), bc.CHROME)
+        self.assertEqual(bc.browser_path(windows=False, environ={"MT_BROWSER": "/opt/chromium"}), "/opt/chromium")
+
+    def test_the_profile_is_removed(self):
+        import tempfile
+        profile = Path(tempfile.mkdtemp(prefix="mt-chrome-test-"))
+        (profile / "Default").mkdir()
+        (profile / "Default" / "Preferences").write_text("{}", encoding="utf-8", newline="\n")
+        bc.remove_profile(str(profile), seconds=1.0)
+        self.assertFalse(profile.exists())
 
 
 if __name__ == "__main__":

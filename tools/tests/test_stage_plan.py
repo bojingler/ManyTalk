@@ -546,7 +546,7 @@ class Stage3PlanCase(ToolCase):
 
     def write_plan(self, rows: list[dict]) -> None:
         self.plan_path.parent.mkdir(parents=True, exist_ok=True)
-        self.plan_path.write_text(render_plan(rows), encoding="utf-8")
+        self.plan_path.write_text(render_plan(rows), encoding="utf-8", newline="\n")
 
     def run_plan(self, *extra: str):
         return self.run_main(stage_plan.main, ["--stage", "3", *extra, "--matrix", str(self.matrix_path),

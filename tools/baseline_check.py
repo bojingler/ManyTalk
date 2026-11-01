@@ -47,12 +47,17 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    MODEL:P:E`` stands in for them): there the checks bind as items 1 to 4 say; on another machine
    — or one whose keys cannot be read — the recorded checks still bind, being the release
    machine's numbers, while the regression rows ``--with-benches`` reruns are reported as data,
-   not verdicts, and the step passes with the note "not the release machine (D39)".
+   not verdicts, and the step passes with the note "not the release machine (D39)". A machine
+   that is no Mac (ADR-024 C.2, item 5, F.1; slice WS-N1.2) is never the release machine: the note
+   names it as ``tools/machine.py`` describes it — the owner's Windows machine "AMD Ryzen
+   Threadripper PRO 9985WX 64-Cores (Windows): 64 cores, 128 logical processors in 2 processor
+   groups of up to 64 …".
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling`` (G.5's program,
 medians of 3), on a quiet machine — total CPU usage (user + sys of the second sample of ``top -l 2
--n 0 -s 2``) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
+-n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows every processor group's)
+below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
 measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
 pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT_MEASURING_LOCK``;
 without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
@@ -81,6 +86,8 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import machine as machine_facts
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "crates" / "mt-conformance" / "benches" / "RESULTS.md"
@@ -136,6 +143,16 @@ class Machine:
         if not model:
             raise ValueError("no model")
         return Machine(model, int(performance), int(efficiency))
+
+
+@dataclass(frozen=True)
+class OtherMachine:
+    """A machine that is no Mac, as ``tools/machine.py`` describes it (ADR-024 C.2, item 5): never
+    the release machine, whose keys are ``sysctl``'s."""
+    description: str
+
+    def describe(self) -> str:
+        return self.description
 
 
 @dataclass(frozen=True)
@@ -330,9 +347,15 @@ def sysctl(key: str) -> str | None:
     return value if out.returncode == 0 and value else None
 
 
-def this_machine() -> Machine | None:
-    """The machine the tool runs on, read as the benches read it (``MACHINE_KEYS``); ``None`` when
-    a key cannot be read."""
+def this_machine() -> Machine | OtherMachine | None:
+    """The machine the tool runs on, read as the benches read it (``MACHINE_KEYS``); on a system
+    that is no Mac, as ``tools/machine.py`` describes it (ADR-024 C.2, item 5); ``None`` when a key
+    of a Mac, or the other system's facts, cannot be read."""
+    if sys.platform != "darwin":
+        try:
+            return OtherMachine(machine_facts.facts().describe())
+        except (OSError, ValueError, AttributeError):
+            return None
     values = [sysctl(key) for key in MACHINE_KEYS]
     if any(value is None for value in values):
         return None
@@ -536,7 +559,11 @@ def parse_bench_warm(text: str, report: Report) -> None:
 
 def cpu_usage() -> float | None:
     """Total CPU usage, user + sys of the second sample of ``top -l 2 -n 0 -s 2`` (the owner's
-    reading); ``None`` where top answers nothing usable."""
+    reading); on a system that is no Mac as ``tools/machine.py`` reads it (on Windows every
+    processor group's ``GetSystemTimes``, ADR-024 C.2 item 5); ``None`` where nothing usable is
+    answered."""
+    if sys.platform != "darwin":
+        return machine_facts.cpu_usage()
     try:
         out = subprocess.run(["top", "-l", "2", "-n", "0", "-s", "2"], capture_output=True,
                              text=True, timeout=30).stdout
@@ -561,7 +588,7 @@ def take_lock(lock: Path, deadline: float, report: Report) -> bool:
         except FileExistsError:
             time.sleep(2)
             continue
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", newline="\n") as f:
             f.write(f"{os.getpid()}\n")
         report.ok(f"bench: took the measuring lock {lock}")
         return True

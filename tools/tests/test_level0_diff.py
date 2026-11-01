@@ -111,7 +111,7 @@ class SeededDisagreementTests(unittest.TestCase):
             data = json.loads(ORACLE.read_text(encoding="utf-8"))
             data["results"] = [{"test": "Fixture-Seeded.SeededTest>>testOutcomeDisagrees", "status": "failed",
                                 "message": "[seed 1] Assertion failed", "seed": 1, "orders": []}]
-            fi.write_text(json.dumps(data), encoding="utf-8")
+            fi.write_text(json.dumps(data), encoding="utf-8", newline="\n")
             # The second oracle file's failure is the worst outcome: the flagged failure agrees now.
             code, out, _ = run("results", "--pair", f"{ORACLE},{fi}", str(FLAGGED))
         self.assertEqual(code, 1)
@@ -123,7 +123,7 @@ class SeededDisagreementTests(unittest.TestCase):
             data = json.loads(FLAGGED.read_text(encoding="utf-8"))
             for entry in data["results"]:
                 entry.pop("checkpoints", None)
-            stripped.write_text(json.dumps(data), encoding="utf-8")
+            stripped.write_text(json.dumps(data), encoding="utf-8", newline="\n")
             code, out, _ = run("results", "--traces", "--trace-tests", str(TRACES), "--pair", str(ORACLE),
                                str(stripped))
         self.assertEqual(code, 1)
@@ -133,14 +133,14 @@ class SeededDisagreementTests(unittest.TestCase):
     def test_invalid_input_is_exit_status_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             broken = Path(tmp) / "broken.json"
-            broken.write_text("{not json", encoding="utf-8")
+            broken.write_text("{not json", encoding="utf-8", newline="\n")
             self.assertEqual(run("results", "--pair", str(ORACLE), str(broken))[0], 2)
             self.assertEqual(run("results", "--pair", str(ORACLE), str(Path(tmp) / "absent.json"))[0], 2)
             listing = Path(tmp) / "list.toml"
-            listing.write_text('[[group]]\nreason = ""\ntests = ["A.B>>testC"]\n', encoding="utf-8")
+            listing.write_text('[[group]]\nreason = ""\ntests = ["A.B>>testC"]\n', encoding="utf-8", newline="\n")
             self.assertEqual(run("results", "--traces", "--trace-tests", str(listing), "--pair", str(ORACLE),
                                  str(FLAGGED))[0], 2)
-            listing.write_text('[[group]]\nreason = "r"\ntests = ["A.B>>testC", "A.B>>testC"]\n', encoding="utf-8")
+            listing.write_text('[[group]]\nreason = "r"\ntests = ["A.B>>testC", "A.B>>testC"]\n', encoding="utf-8", newline="\n")
             self.assertEqual(run("results", "--traces", "--trace-tests", str(listing), "--pair", str(ORACLE),
                                  str(FLAGGED))[0], 2)
         self.assertEqual(run("results")[0], 2)
@@ -207,7 +207,7 @@ TESTS_STANDIN = textwrap.dedent('''\
 class StandInTests(unittest.TestCase):
     def standin(self, root: Path, text: str) -> Path:
         path = root / "manytalk"
-        path.write_text(text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1), encoding="utf-8")
+        path.write_text(text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1), encoding="utf-8", newline="\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return path
 

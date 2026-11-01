@@ -293,6 +293,22 @@ from 0.1.0 on.
   and `steps_rewound`, the continuation's steps a rewind threw away — what a drop costs, which the
   counts alone did not show. Exact under either executor; the default build's machine code is
   still byte for byte the same (ADR-022 "Implementation notes of slice C9.1").
+- Slice WS-N1.2 (ADR-024 G.3, the owner's decision D52): the scripts and tools that the gates, the
+  archive and the quickstart run work under Git Bash on Windows as they work on macOS, whose
+  commands are unchanged. Four new standard-library tools: `tools/proctree.py` runs a command as a
+  process tree — a process group on POSIX, a Job Object on Windows that holds every descendant —
+  under a wall-clock limit, the gates' Windows step runner; `tools/machine.py` names the machine
+  with each count for what it counts, reads the CPU usage of every processor group, and sizes the
+  test threads; `tools/package_zip.py` writes the Windows archive's zip and digest; and
+  `tools/pe_imports.py` checks that `manytalk.exe` imports no C runtime and reserves an 8 MiB
+  stack. The stage gates and the release gate take `--test-threads N` for the Rust rows and the
+  exit tests, by default bounded by the machine's memory (47 on the owner's 255 GB machine, none on
+  the release machine), and every gate's summary names `rustc --version`. `scripts/package.sh`
+  packs `manytalk-<version>-windows-x86_64.zip`; the quickstart check runs the README's lines
+  through PowerShell on Windows; the browser check drives Edge there, or Chrome; the baseline check
+  names a machine that is no Mac and reads its CPU usage; the benches find `manytalk.exe` and read
+  the CPU usage on Windows; the tools write LF on every platform (ADR-024 "Implementation notes of
+  slice N1.2").
 
 ### Changed
 

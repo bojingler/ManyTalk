@@ -1,12 +1,16 @@
-"""Shared fixtures for the tools tests: temporary corpus trees and matrices.
+"""Shared fixtures for the tools tests: temporary corpus trees and matrices; since slice WS-N1.2
+the bash the scripts run under and a harness for a gate's step runner (ADR-024 C.2).
 
 Run the suite with ``python3 -B -m unittest discover -s tools/tests`` from the repository root.
+Fixture files are written with LF on every platform (ADR-024 B.7).
 """
 
 from __future__ import annotations
 
 import contextlib
 import io
+import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -19,7 +23,86 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import matrixlib  # noqa: E402
+import proctree  # noqa: E402
 from matrixlib import Requirement  # noqa: E402
+
+# The bash the scripts run under: PATH's — on Windows Git Bash's, never System32's, which is WSL's
+# (ADR-024 C.2, item 3).
+BASH = proctree.which("bash")
+
+
+def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windows") -> subprocess.CompletedProcess:
+    """Runs ``calls`` — ``run_step …`` lines — against a gate script's own step runner, taken from
+    its text (its ``limit_pl``, ``redact_pl`` and ``summary_re`` strings and its ``record`` and
+    ``run_step`` functions), with ``platform`` as the script's ``$platform`` (``windows``: the
+    Windows branch on any machine, ADR-024 C.2) and ``out`` as its ``$out``, in the repository's root
+    as the scripts run; answers the run, whose standard output ends with ``failed=<0|1>``."""
+    text = script.read_text(encoding="utf-8")
+    parts = []
+    for name in ("limit_pl", "redact_pl", "summary_re"):
+        match = re.search(rf"^{name}='.*?'$", text, re.MULTILINE | re.DOTALL)
+        if match:
+            parts.append(match.group(0))
+    for function in ("record", "run_step"):
+        match = re.search(rf"^{function}\(\) \{{\n.*?^\}}$", text, re.MULTILINE | re.DOTALL)
+        if match:
+            parts.append(match.group(0))
+    program = "\n".join(["set -uo pipefail", f"platform={platform}", 'out="$1"', "dry_run=", "summary=()", "failed=0",
+                         "listed=0", *parts, calls, 'printf "failed=%s\\n" "$failed"'])
+    # On Windows the program travels in MSYS's quoting (proctree.args): it holds regular expressions
+    # that MSYS would glob in an unquoted argument.
+    return subprocess.run(proctree.args([BASH, "-c", program, "harness", out.as_posix()]), capture_output=True,
+                          text=True, cwd=REPO, timeout=120)
+
+
+def gate_steps(text: str) -> dict[str, str]:
+    """A stage gate's ``run_step NAME LIMIT COMMAND`` calls, continuation lines joined: name →
+    command (the last call of a name)."""
+    joined = re.sub(r"\s*\\\n\s*", " ", text)
+    steps = {}
+    for line in joined.splitlines():
+        match = re.match(r'^\s*run_step\s+("?[^"\s]+"?)\s+(\S+)\s+(.*)$', line)
+        if match:
+            steps[match.group(1).strip('"')] = match.group(3)
+    return steps
+
+
+def check_stage_gate_windows_branch(case: unittest.TestCase, script: Path, gate: str,
+                                    threaded: tuple[str, ...], unthreaded: tuple[str, ...] = ()) -> None:
+    """ADR-024 G.3 and C.2 (slice WS-N1.2), for a stage gate: ``--test-threads`` refuses what is no
+    positive count and is documented; the Rust rows and the exit tests (``threaded``) carry it,
+    the model check (``unthreaded``) does not; the summary names the toolchain; and the Windows
+    branch's step runner — run here through the platform switch — runs a step under
+    tools/proctree.py, reads its peak from the log and reports the limit's status 124."""
+    for bad in ("0", "x"):
+        result = subprocess.run([BASH, str(script), "--test-threads", bad], capture_output=True, text=True)
+        case.assertEqual(result.returncode, 2, bad)
+        case.assertIn("--test-threads needs a positive count", result.stderr)
+    case.assertIn("--test-threads N", subprocess.run([BASH, str(script), "--help"], capture_output=True,
+                                                     text=True).stdout)
+    text = script.read_text(encoding="utf-8")
+    steps = gate_steps(text)
+    for name in threaded:
+        case.assertIn('${rust_threads[@]+"${rust_threads[@]}"}', steps[name], name)
+    for name in unthreaded:
+        case.assertNotIn("rust_threads", steps[name], name)
+    case.assertIn("tools/machine.py test-threads", text)
+    case.assertIn("rustc --version", text[text.rindex("gate over %s seed(s)"):])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        result = run_step_harness(script, "\n".join([
+            "run_step demo 60 python3 -c \"import sys; print('demo out'); sys.exit(3)\"",
+            "run_step slow 1 python3 -c \"import time; time.sleep(30)\"",
+        ]), out)
+        case.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        case.assertRegex(result.stdout, r"demo +FAILED \(exit 3\) +\d+ s +\d+ MB")
+        case.assertRegex(result.stdout, r"slow +FAILED \(exit 124, time limit\)")
+        case.assertTrue(result.stdout.rstrip().endswith("failed=1"), result.stdout)
+        log = (out / "demo.log").read_text(encoding="utf-8")
+        case.assertIn("demo out", log)
+        case.assertRegex(log, r"proctree: peak memory \d+ MB \(.*\); exit status 3 after")
+        case.assertIn(f"{gate}: the limit of 1 s passed; stopping the step",
+                      (out / "slow.log").read_text(encoding="utf-8"))
 
 SOURCE = "spec/foundation_specification.md:8134"
 
@@ -65,7 +148,7 @@ class ToolCase(unittest.TestCase):
     def write(self, rel: str, content: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
+        path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8", newline="\n")
         return path
 
     def write_corpus(self, files: dict[str, str]) -> Path:
@@ -76,7 +159,7 @@ class ToolCase(unittest.TestCase):
         for package_dir in {p.parent for p in self.corpus_path.rglob("*.st")}:
             manifest = package_dir / "package.st"
             if not manifest.exists() and package_dir != self.corpus_path:
-                manifest.write_text(f"Package {{ #name : #'{package_dir.name}' }}\n", encoding="utf-8")
+                manifest.write_text(f"Package {{ #name : #'{package_dir.name}' }}\n", encoding="utf-8", newline="\n")
         return self.corpus_path
 
     def write_matrix(self, reqs: list[Requirement]) -> Path:

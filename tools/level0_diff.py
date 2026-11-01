@@ -68,6 +68,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import proctree
+
 REPO = Path(__file__).resolve().parent.parent
 TRACE_TESTS = REPO / "conformance" / "level0-trace-tests.toml"
 # The skips of the oracle that do not bind (the module's docstring, "Outcomes").
@@ -346,9 +348,11 @@ def cmd_results(args: argparse.Namespace) -> int:
 
 
 def run_command(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
-    """Run one manytalk command under a wall-clock limit; a timeout is an input problem."""
+    """Run one manytalk command under a wall-clock limit; a timeout is an input problem. On Windows
+    the program is resolved as ``tools/proctree.py`` resolves it — ``target/release/manytalk`` is
+    ``manytalk.exe``, a ``#!`` stand-in runs under its interpreter (ADR-024 C.2, item 3)."""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(proctree.args(argv), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise InputError(f"{' '.join(argv)}: no answer within {timeout:g} s") from exc
     except OSError as exc:

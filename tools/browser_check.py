@@ -321,13 +321,47 @@ with a note against a server under the reference executor).
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
-it never drives or closes a browser it did not start; a throw-away profile is used.
+it never drives or closes a browser it did not start; a throw-away profile is used. On Windows
+(ADR-024 C.2, item 3; slice WS-N1.2) the browser is Microsoft Edge, Windows' own, or Google Chrome,
+both of which speak the DevTools protocol; MT_BROWSER names another on any platform. The browser
+starts as a process tree (tools/proctree.py: a process group on POSIX, a Job Object on Windows),
+which a browser left running after its leg is stopped with, and its throw-away profile is removed
+once every process of the tree has ended — a browser's child that outlives it keeps the profile
+locked on Windows.
 """
 import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from http.client import HTTPConnection
 
+import proctree
+
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# ADR-024 C.2, item 3: the browsers looked for on Windows, in this order (Edge first: Windows' own).
+WINDOWS_BROWSERS = (r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+                    r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+                    r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                    r"%LocalAppData%\Google\Chrome\Application\chrome.exe")
 PORT = int(os.environ.get("MT_DEVTOOLS_PORT", "9333"))
+
+def browser_path(windows=proctree.WINDOWS, environ=os.environ, exists=os.path.isfile):
+    """The browser the check drives: MT_BROWSER where set; on Windows the first of WINDOWS_BROWSERS
+    that exists (Edge's path where none does, so that the failure names it); CHROME elsewhere."""
+    if environ.get("MT_BROWSER"):
+        return environ["MT_BROWSER"]
+    if not windows:
+        return CHROME
+    expand = lambda path: re.sub(r"%([^%]+)%", lambda m: environ.get(m.group(1), m.group(0)), path)
+    candidates = [expand(path) for path in WINDOWS_BROWSERS]
+    return next((path for path in candidates if exists(path)), candidates[0])
+
+def remove_profile(profile, seconds=10.0):
+    """Removes the throw-away profile, retrying while Windows keeps a file of it open after the
+    browser's tree has ended (a scanner or the browser's last child closing its handles)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        shutil.rmtree(profile, ignore_errors=True)
+        if not os.path.exists(profile) or time.monotonic() >= deadline:
+            return
+        time.sleep(0.2)
 
 class WebSocketClient:
     def __init__(self, url):
@@ -4640,9 +4674,12 @@ def main():
     if devtools_port_in_use():
         sys.exit(f"browser_check: port {PORT} is in use (another browser check?); set MT_DEVTOOLS_PORT to a free port")
     profile = tempfile.mkdtemp(prefix="mt-chrome-")
-    chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
-                               "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--window-size=1200,800",
-                               "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The browser as a tree (ADR-024 C.2, item 1): its helpers end with it, and on Windows the job
+    # holds every process that could keep the profile open.
+    chrome = proctree.Tree.start([browser_path(), "--headless=new", f"--remote-debugging-port={PORT}",
+                                  f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                                  "--disable-gpu", "--window-size=1200,800", "about:blank"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     summary = {}
     try:
         wait_for_devtools()
@@ -4650,9 +4687,11 @@ def main():
     finally:
         try:
             chrome.wait(timeout=5)
-        except Exception:
-            chrome.kill()
-        shutil.rmtree(profile, ignore_errors=True)
+        except subprocess.TimeoutExpired:
+            pass
+        chrome.stop(grace=2.0)  # what is left of the tree: a helper, or a browser that did not close
+        chrome.close()
+        remove_profile(profile)
     print(json.dumps(summary, indent=2))
 
 if __name__ == "__main__":

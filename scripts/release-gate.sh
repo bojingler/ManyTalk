@@ -4,17 +4,23 @@
 # derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
+#                           [--test-threads N]
 #
-#   --seeds N       the stage gates' seeds, 1..N (default 1000, the gate and a milestone's exit; a
-#                   rehearsal runs fewer, and then the stage gates write no matrix)
-#   --out DIR       where the fresh image, the stage gates' directories, the results files, the
-#                   browser checks' screenshots and summaries, the archive and one log per step go
-#                   (default build/release-gate)
-#   --dry-run       list the eleven steps with their commands and limits; run nothing
-#   --no-build      use the binaries in target/release and target/fi/release as they are
-#   --no-browser    skip step 4, the browser checks, and report it "skipped"
-#   --with-benches  step 5 reruns the regression rows of the baseline on a quiet machine, under
-#                   the measuring lock ($MT_MEASURING_LOCK)
+#   --seeds N         the stage gates' seeds, 1..N (default 1000, the gate and a milestone's exit; a
+#                     rehearsal runs fewer, and then the stage gates write no matrix)
+#   --out DIR         where the fresh image, the stage gates' directories, the results files, the
+#                     browser checks' screenshots and summaries, the archive and one log per step go
+#                     (default build/release-gate)
+#   --dry-run         list the eleven steps with their commands and limits; run nothing
+#   --no-build        use the binaries in target/release and target/fi/release as they are
+#   --no-browser      skip step 4, the browser checks, and report it "skipped"
+#   --with-benches    step 5 reruns the regression rows of the baseline on a quiet machine, under
+#                     the measuring lock ($MT_MEASURING_LOCK)
+#   --test-threads N  the test threads the stage gates give the Rust rows and the exit tests, which
+#                     take about 4 GB each (ADR-024 G.3, the owner's decision D52); by default the
+#                     machine's choice, tools/machine.py test-threads — none on a machine where
+#                     cargo's own fit in three quarters of the memory, 47 on the owner's Windows
+#                     machine —, passed to steps 1 and 1b
 #
 # The steps in the order they run, numbered as ADR-021 J.1 numbers them, each in a process group
 # of its own under a wall-clock limit so that a hang ends as a failure, with its log, wall time
@@ -71,7 +77,9 @@
 # step 8's release version. Every step runs whatever an earlier one answered; the exit status is 1
 # when any step failed (a skipped step does not count). Every step's log has its token=… redacted
 # after the step. The gate passed on the release candidate at 1000 seeds is a milestone's exit
-# (ADR-021 J.1; ADR-022 L.6).
+# (ADR-021 J.1; ADR-022 L.6). On Windows (ADR-024 C.2) the same script runs under Git Bash: every
+# step as a Job Object through tools/proctree.py, absolute paths written C:/…, and the summary names
+# the toolchain (rustc --version) on every platform.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -81,6 +89,7 @@ dry_run=
 build=1
 browser=1
 benches=
+test_threads=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
@@ -89,6 +98,7 @@ while [[ $# -gt 0 ]]; do
         --no-build) build=; shift ;;
         --no-browser) browser=; shift ;;
         --with-benches) benches=1; shift ;;
+        --test-threads) test_threads=${2:?--test-threads needs a count}; shift 2 ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "release-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -96,6 +106,33 @@ done
 if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
     echo "release-gate: --seeds needs a positive count, not $seeds" >&2
     exit 2
+fi
+if [[ -n $test_threads ]] && ! [[ $test_threads =~ ^[1-9][0-9]*$ ]]; then
+    echo "release-gate: --test-threads needs a positive count, not $test_threads" >&2
+    exit 2
+fi
+# The platform's branches (ADR-024 C.2): uname -s, or MT_PLATFORM=windows to take the Windows
+# branch anywhere (tools/tests check its command lines on the Mac); the stage gates inherit it.
+platform=${MT_PLATFORM:-$(uname -s)}
+windows=
+case $platform in
+    MINGW*|MSYS*|CYGWIN*|windows)
+        # The step runner's interpreter by its own path: python3 may be an app execution alias
+        # there, whose interpreter Windows starts outside the job of the step (ADR-024 C.2).
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3
+        windows=1
+        if command -v cygpath > /dev/null 2>&1; then out=$(cygpath -m "$out"); fi ;;
+esac
+# The stage gates' test threads (D52): --test-threads, else the machine's choice, nothing where
+# cargo's default fits in three quarters of its memory (tools/machine.py test-threads).
+if [[ -z $test_threads ]]; then
+    test_threads=$(python3 -B tools/machine.py test-threads 2> /dev/null) || test_threads=
+fi
+stage_threads=()
+threads_shown="cargo's default"
+if [[ -n $test_threads ]]; then
+    threads_shown=$test_threads
+    stage_threads=(--test-threads "$test_threads")
 fi
 # The stage gates' count (their default): below it a gate is a rehearsal that writes no matrix.
 gate_seeds=1000
@@ -113,6 +150,15 @@ case $out in
     /*) out_abs=$out ;;
     *) out_abs=$PWD/$out ;;
 esac
+# On Windows an absolute directory is written C:/…, which MSYS hands to a native program unchanged
+# (it rewrites /c/… only at an argument's start, so the stage-7 gate's comma-joined oracle would
+# keep its second /c/… path; ADR-024 C.1); a DIR given as C:\… or C:/… is absolute too.
+if [[ -n $windows ]]; then
+    case $out in
+        [A-Za-z]:[\\/]*) out_abs=$out ;;
+    esac
+    if command -v cygpath > /dev/null 2>&1; then out_abs=$(cygpath -m "$out_abs"); fi
+fi
 image=$out_abs/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
@@ -178,7 +224,10 @@ record() {
 
 # run_step NUMBER NAME LIMIT COMMAND...: COMMAND's output into $out/NUMBER-NAME.log, stopped after
 # LIMIT seconds; its wall time and, where /usr/bin/time reports it, its peak resident size go to
-# the summary. In a dry run the step is listed and nothing runs.
+# the summary. In a dry run the step is listed and nothing runs. On Windows (Git Bash)
+# tools/proctree.py runs the step as a Job Object, which holds every descendant — Git Bash's
+# process groups do not reach a native program's children —, and its log's last line gives the
+# tree's peak committed memory (ADR-024 C.2, item 1); macOS keeps its perl runner.
 run_step() {
     local number=$1 name=$2 limit=$3
     shift 3
@@ -199,10 +248,14 @@ run_step() {
     local log=$out/$number-$name.log
     local started=$SECONDS status rss=""
     printf '==> step %s %s: %s\n' "$number" "$name" "$shown"
-    case $(uname -s) in
+    case $platform in
         Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                 status=$?
                 rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
+        MINGW*|MSYS*|CYGWIN*|windows)
+                "${python:-python3}" -B tools/proctree.py --name release-gate --limit "$limit" --log "$log" -- "$@"
+                status=$?
+                rss=$(awk '/^proctree: peak memory [0-9]+ MB/ { print $4 " MB" }' "$log") ;;
         Linux)  if [[ -x /usr/bin/time ]]; then
                     /usr/bin/time -v perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                     status=$?
@@ -273,14 +326,15 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 1. The conformance gate: the stage-6 gate as it is, with the binaries built above.
+# 1. The conformance gate: the stage-6 gate as it is, with the binaries built above (and the test
+#    threads chosen above, where the machine's memory bounds them).
 run_step 1 stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
-    --no-build $gate_dry_run
+    --no-build ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
 
 # 1b. Restricted Level 0 (ADR-022 K.4): the stage-7 gate without its own stage-6 gate, which step 1
 #     ran, its results files read from step 1's directory.
 run_step 1b stage7-gate $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
-    --no-build --skip-stage6 --stage6-out "$out_abs/stage6" $gate_dry_run
+    --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run
 
 # 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
 run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
@@ -339,6 +393,10 @@ if [[ -n $dry_run ]]; then
 fi
 printf '\nrelease gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
 printf '  %s\n' "${summary[@]}"
+# The toolchain the steps built with (ADR-024 C.2, item 7, D.2: the Windows machine pins the Mac's)
+# and the stage gates' test threads.
+printf '  toolchain: %s; test threads of the Rust rows and the exit tests: %s\n' \
+    "$(rustc --version 2> /dev/null || echo 'rustc --version failed')" "$threads_shown"
 if [[ $failed -ne 0 ]]; then
     echo "release gate FAILED"
     exit 1

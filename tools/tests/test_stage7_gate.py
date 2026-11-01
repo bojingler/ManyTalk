@@ -16,7 +16,7 @@ import shlex
 import subprocess
 import unittest
 
-from helpers import REPO
+from helpers import BASH, REPO, check_stage_gate_windows_branch
 
 import matrixlib
 import stage_plan
@@ -167,9 +167,9 @@ class Stage7GateScriptTests(unittest.TestCase):
                 self.assertTrue(re.match(r"^[0-9]+$", limit) or limit.startswith("$(("), f"{name}: {limit}")
 
     def test_the_script_parses(self):
-        result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         for part in ("--seeds N", "--out DIR", "--dry-run", "--no-build", "--skip-stage6", "--stage6-out DIR",
                      "ADR-022 K.4", "tools/level0_diff.py", "level0-trace-tests.toml"):
@@ -177,8 +177,18 @@ class Stage7GateScriptTests(unittest.TestCase):
         for number in range(7):
             self.assertRegex(result.stdout, rf"(?m)^\s*{number}\. ")
         for argv in (["--seeds", "0"], ["--seeds", "x"], ["--bogus"]):
-            result = subprocess.run(["bash", str(SCRIPT), *argv], capture_output=True, text=True)
+            result = subprocess.run([BASH, str(SCRIPT), *argv], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, argv)
+
+    def test_the_test_threads_and_the_windows_branch(self):
+        # ADR-024 G.3 and C.2 (slice WS-N1.2): the exit tests — Level 0's Rust rows among them —
+        # take the threads, the model check does not, and the stage-6 gate inside gets them too;
+        # step 4's comma-joined oracle needs C:/… paths on Windows (C.1).
+        check_stage_gate_windows_branch(self, SCRIPT, "stage7-gate", ("exit-tests",), ("model-check",))
+        self.assertIn('${stage6_threads[@]+"${stage6_threads[@]}"}', step("stage6-gate")[1])
+        text = script_text()
+        self.assertIn('stage6_out=$(cygpath -m "$stage6_out")', text)
+        self.assertIn('out=$(cygpath -m "$out")', text)
 
 
 if __name__ == "__main__":

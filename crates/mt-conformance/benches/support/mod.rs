@@ -19,10 +19,17 @@
 //! bracket **every run** the same way ([`Bracketer`], ADR-022 G.2): a reading before and after each
 //! timed run, a run read at 5 % or more repeated (`--tries N`, default 2) and, when every try was,
 //! kept and reported as marked ([`Bracket`], [`brackets_summary`]).
+//!
+//! **On Windows** (ADR-024 F.3; slice WS-N1.2) there is neither `top` nor `sysctl`: the CPU usage
+//! and the machine are read through `tools/machine.py` — the usage as `top`'s second sample is,
+//! two readings two seconds apart, of every processor group, so the quiet rule and the brackets
+//! hold in any display language —, and there is no load average, which the header says. The
+//! binary is `manytalk.exe` ([`image::binary_name`]).
 #![allow(dead_code)]
 
 pub mod image;
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::Barrier;
 use std::thread;
@@ -106,8 +113,12 @@ impl Args {
 }
 
 /// The one-, five- and fifteen-minute load averages, as `sysctl -n vm.loadavg` (macOS) or
-/// `/proc/loadavg` reports them; `None` where neither is available.
+/// `/proc/loadavg` reports them; `None` where neither is available, and on Windows, which has no
+/// load average.
 pub fn load_averages() -> Option<[f64; 3]> {
+    if cfg!(windows) {
+        return None;
+    }
     let text = Command::new("sysctl")
         .args(["-n", "vm.loadavg"])
         .output()
@@ -137,16 +148,44 @@ fn sysctl(key: &str) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// The machine, the compiler and the build, for a bench's header.
+/// `tools/machine.py`'s answer to `what` (`cpu`, `describe`), its standard output trimmed, or
+/// `None` where it cannot run or fails (ADR-024 F.3: Windows' readings).
+fn machine_py(what: &str) -> Option<String> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/machine.py");
+    Command::new("python3")
+        .arg("-B")
+        .arg(script)
+        .arg(what)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// The machine, the compiler and the build, for a bench's header. On Windows the machine as
+/// `tools/machine.py describe` names it, each count for what it counts — the cores, the logical
+/// processors in their processor groups, the parallelism a process sees (D52) —; elsewhere the
+/// processor, `available_parallelism`'s hardware threads and, on macOS, the two performance levels.
 pub fn machine() -> String {
-    let cpu = sysctl("machdep.cpu.brand_string").unwrap_or_else(|| std::env::consts::ARCH.into());
     let cores = thread::available_parallelism().map_or(0, |n| n.get());
-    let split = match (
-        sysctl("hw.perflevel0.physicalcpu"),
-        sysctl("hw.perflevel1.physicalcpu"),
-    ) {
-        (Some(p), Some(e)) => format!(" ({p} performance, {e} efficiency)"),
-        _ => String::new(),
+    let described = if cfg!(windows) {
+        machine_py("describe").unwrap_or_else(|| {
+            format!(
+                "{}, {cores} hardware threads (available_parallelism)",
+                std::env::consts::ARCH
+            )
+        })
+    } else {
+        let cpu =
+            sysctl("machdep.cpu.brand_string").unwrap_or_else(|| std::env::consts::ARCH.into());
+        let split = match (
+            sysctl("hw.perflevel0.physicalcpu"),
+            sysctl("hw.perflevel1.physicalcpu"),
+        ) {
+            (Some(p), Some(e)) => format!(" ({p} performance, {e} efficiency)"),
+            _ => String::new(),
+        };
+        format!("{cpu}, {cores} hardware threads{split}")
     };
     let rustc = Command::new("rustc")
         .arg("--version")
@@ -159,7 +198,7 @@ pub fn machine() -> String {
     } else {
         "release build"
     };
-    format!("{cpu}, {cores} hardware threads{split}; {rustc}; {build}")
+    format!("{described}; {rustc}; {build}")
 }
 
 /// Prints a bench's header: what it measures, the machine, the date's load; then lets the machine
@@ -178,6 +217,10 @@ pub fn header(title: &str, args: &Args) {
     );
     if let Some([a, b, c]) = load_averages() {
         println!("- load average at the start: {a:.2} {b:.2} {c:.2}");
+    } else if cfg!(windows) {
+        println!(
+            "- load average: none on Windows; the quiet rule reads the CPU usage of every processor group (tools/machine.py cpu, ADR-024 F.3)"
+        );
     }
     if !args.quick {
         let (cpu, waited) = settle(60);
@@ -205,9 +248,15 @@ pub fn settle(limit: u64) -> (f64, u64) {
 
 /// The machine's total CPU usage in per cent, user + sys of the second sample of
 /// `top -l 2 -n 0 -s 2` (two seconds; the first sample has no interval behind it). Where user and
-/// sys disagree with the idle share by more than a point (a formatting quirk), 100 − idle. NaN
-/// where `top` is unavailable.
+/// sys disagree with the idle share by more than a point (a formatting quirk), 100 − idle. On
+/// Windows `tools/machine.py cpu`, two readings two seconds apart of every processor group
+/// (ADR-024 F.3). NaN where neither answers.
 pub fn cpu_usage() -> f64 {
+    if cfg!(windows) {
+        return machine_py("cpu")
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(f64::NAN);
+    }
     let Some(out) = Command::new("top")
         .args(["-l", "2", "-n", "0", "-s", "2"])
         .output()
@@ -261,7 +310,8 @@ impl Section {
         }
     }
 
-    /// Ends the section: prints the CPU usage and the load before and after it and its duration.
+    /// Ends the section: prints the CPU usage and the load before and after it and its duration
+    /// (no load where none is read: Windows).
     pub fn end(self) {
         let elapsed = self.started.elapsed().as_secs_f64();
         let (cpu_after, load_after) = (cpu_usage(), load1());
@@ -271,9 +321,17 @@ impl Section {
         } else {
             " — **marked: CPU usage 5 % or more, repeat**"
         };
+        let load = if self.load_before.is_nan() && load_after.is_nan() {
+            String::new()
+        } else {
+            format!(
+                "; load {:.2} before, {:.2} after",
+                self.load_before, load_after
+            )
+        };
         println!(
-            "\n_{}: CPU usage (user + sys) {:.1} % before, {:.1} % after; load {:.2} before, {:.2} after; {elapsed:.1} s{mark}_",
-            self.name, self.cpu_before, cpu_after, self.load_before, load_after,
+            "\n_{}: CPU usage (user + sys) {:.1} % before, {:.1} % after{load}; {elapsed:.1} s{mark}_",
+            self.name, self.cpu_before, cpu_after,
         );
     }
 }

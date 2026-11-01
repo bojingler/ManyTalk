@@ -43,7 +43,7 @@ class ResultsCase(ToolCase):
         data = {"version": 1, "run": run if run is not None else {"tool": "unit test", "mode": "reference", "seed": 7},
                 "results": entries, **extra}
         path = self.root / name
-        path.write_text(json.dumps(data), encoding="utf-8")
+        path.write_text(json.dumps(data), encoding="utf-8", newline="\n")
         return path
 
     def run_results(self, *files: Path, extra: list[str] = ()):
@@ -371,16 +371,16 @@ class SchemaTests(ResultsCase):
 
     def test_top_level_shape(self):
         path = self.root / "list.json"
-        path.write_text("[]", encoding="utf-8")
+        path.write_text("[]", encoding="utf-8", newline="\n")
         self.expect_schema_error(path, "top level must be an object")
-        path.write_text('{"results": {}}', encoding="utf-8")
+        path.write_text('{"results": {}}', encoding="utf-8", newline="\n")
         self.expect_schema_error(path, "'run' must be an object", "'results' must be an array")
-        path.write_text('{"version": 2, "run": {}, "results": []}', encoding="utf-8")
+        path.write_text('{"version": 2, "run": {}, "results": []}', encoding="utf-8", newline="\n")
         self.expect_schema_error(path, "unsupported schema version 2")
 
     def test_invalid_json_and_missing_file(self):
         path = self.root / "broken.json"
-        path.write_text("{not json", encoding="utf-8")
+        path.write_text("{not json", encoding="utf-8", newline="\n")
         self.expect_schema_error(path, "broken.json")
         self.expect_schema_error(self.root / "absent.json", "absent.json")
 

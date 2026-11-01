@@ -4,6 +4,7 @@
 # and the checks beside the matrix, against the flag off as the oracle.
 #
 #   scripts/stage7-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--skip-stage6] [--stage6-out DIR]
+#                          [--test-threads N]
 #
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate; WS-D8.2's rehearsal ran 100)
 #   --out DIR         where the image, the results files and one log per step go (default
@@ -16,6 +17,12 @@
 #   --stage6-out DIR  the stage-6 gate's directory (default DIR/stage6): where step 1 writes, or,
 #                     with --skip-stage6, where the stage-6 gate that ran wrote (the release gate
 #                     passes its DIR/stage6)
+#   --test-threads N  the test threads of the exit tests (Level 0's Rust rows among them) and of the
+#                     stage-6 gate's Rust rows, which take about 4 GB each (cargo test --
+#                     --test-threads N; ADR-024 G.3, the owner's decision D52): by default cargo's
+#                     own, unless they would ask more than three quarters of the machine's memory
+#                     (tools/machine.py test-threads: 47 on the owner's Windows machine); the
+#                     release gate passes its choice
 #
 # The steps in the order they run, numbered as ADR-022 K.4 numbers them, each in a process group of
 # its own under a wall-clock limit so that a hang ends as a failure, with its wall time and peak
@@ -62,6 +69,7 @@ dry_run=
 build=1
 stage6=1
 stage6_out=
+test_threads=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
@@ -70,6 +78,7 @@ while [[ $# -gt 0 ]]; do
         --no-build) build=; shift ;;
         --skip-stage6) stage6=; shift ;;
         --stage6-out) stage6_out=${2:?--stage6-out needs a directory}; shift 2 ;;
+        --test-threads) test_threads=${2:?--test-threads needs a count}; shift 2 ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "stage7-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -77,6 +86,38 @@ done
 if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
     echo "stage7-gate: --seeds needs a positive count, not $seeds" >&2
     exit 2
+fi
+if [[ -n $test_threads ]] && ! [[ $test_threads =~ ^[1-9][0-9]*$ ]]; then
+    echo "stage7-gate: --test-threads needs a positive count, not $test_threads" >&2
+    exit 2
+fi
+# The platform's branches (ADR-024 C.2): uname -s, or MT_PLATFORM=windows to take the Windows
+# branch anywhere (tools/tests check its command lines on the Mac). On Windows an absolute DIR is
+# written C:/…, which MSYS hands to a native program unchanged: it rewrites /c/… only at an
+# argument's start, so step 4's comma-joined oracle would keep its second /c/… path (ADR-024 C.1).
+platform=${MT_PLATFORM:-$(uname -s)}
+case $platform in
+    MINGW*|MSYS*|CYGWIN*|windows)
+        # The step runner's interpreter by its own path: python3 may be an app execution alias
+        # there, whose interpreter Windows starts outside the job of the step (ADR-024 C.2).
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3
+        if command -v cygpath > /dev/null 2>&1; then
+            out=$(cygpath -m "$out")
+            if [[ -n $stage6_out ]]; then stage6_out=$(cygpath -m "$stage6_out"); fi
+        fi ;;
+esac
+# The exit tests' test threads, and the stage-6 gate's: --test-threads, else the machine's bound
+# where cargo's default would not fit in its memory (tools/machine.py prints nothing where it fits).
+if [[ -z $test_threads ]]; then
+    test_threads=$(python3 -B tools/machine.py test-threads 2> /dev/null) || test_threads=
+fi
+rust_threads=()
+stage6_threads=()
+threads_shown="cargo's default"
+if [[ -n $test_threads ]]; then
+    threads_shown=$test_threads
+    rust_threads=(-- --test-threads "$test_threads")
+    stage6_threads=(--test-threads "$test_threads")
 fi
 # The gate's count (K.4): below it the gate is a rehearsal whose ingestion writes no matrix.
 gate_seeds=1000
@@ -165,17 +206,24 @@ record() {
 }
 
 # run_step NAME LIMIT COMMAND...: COMMAND's output into $out/NAME.log, stopped after LIMIT seconds;
-# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary.
+# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary. On
+# Windows (Git Bash) tools/proctree.py runs the step as a Job Object, which holds every descendant —
+# Git Bash's process groups do not reach a native program's children —, and its log's last line
+# gives the tree's peak committed memory (ADR-024 C.2, item 1); macOS keeps its perl runner.
 run_step() {
     local name=$1 limit=$2
     shift 2
     local log=$out/$name.log
     local started=$SECONDS status rss=""
     printf '==> %s: %s\n' "$name" "$*"
-    case $(uname -s) in
+    case $platform in
         Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                 status=$?
                 rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
+        MINGW*|MSYS*|CYGWIN*|windows)
+                "${python:-python3}" -B tools/proctree.py --name stage7-gate --limit "$limit" --log "$log" -- "$@"
+                status=$?
+                rss=$(awk '/^proctree: peak memory [0-9]+ MB/ { print $4 " MB" }' "$log") ;;
         Linux)  if [[ -x /usr/bin/time ]]; then
                     /usr/bin/time -v perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                     status=$?
@@ -209,7 +257,7 @@ run_step image 600 "$release" build corpus -o "$image"
 if [[ -n $stage6 ]]; then
     stage6_dry_run=${dry_run:-$rehearsal}
     run_step stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$stage6_out" \
-        --no-build $stage6_dry_run
+        --no-build ${stage6_threads[@]+"${stage6_threads[@]}"} $stage6_dry_run
 else
     printf '==> stage6-gate: skipped (--skip-stage6); its results files are read from %s\n' "$stage6_out"
     record stage6-gate "skipped (--skip-stage6)" 0 ""
@@ -265,7 +313,7 @@ run_step workloads 1800 python3 tools/level0_diff.py workloads --manytalk "$rele
 # 5. The exit tests that are not rows, release build, under GC stress; the model check at its full
 #    bound.
 run_step exit-tests 3600 env MANYTALK_GC_STRESS=61 cargo test --release -p mt-conformance --test level0_rows \
-    --test level0_model --test tx_grants
+    --test level0_model --test tx_grants ${rust_threads[@]+"${rust_threads[@]}"}
 run_step model-check 3600 cargo test --release -p mt-conformance --test level0_model -- --include-ignored
 
 # 6. The stage plans and the matrix against the corpus, then the rows over steps 1 to 3's files: the
@@ -293,6 +341,9 @@ run_step gate-stage7 600 python3 tools/conformance_results.py "${results[@]}" --
 
 printf '\nstage-7 gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
 printf '  %s\n' "${summary[@]}"
+# The toolchain the steps built with (ADR-024 C.2, item 7) and the exit tests' test threads.
+printf '  toolchain: %s; test threads of the Rust rows and the exit tests: %s\n' \
+    "$(rustc --version 2> /dev/null || echo 'rustc --version failed')" "$threads_shown"
 if [[ $failed -ne 0 ]]; then
     echo "stage-7 gate FAILED"
     exit 1

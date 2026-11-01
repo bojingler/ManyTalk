@@ -31,9 +31,32 @@
 #      standard input, one code.source and one eval.evaluate round trip over the WebSocket, then a
 #      stop line and exit status 0. The URL and its session token are never printed.
 # Exit status 0 when every line passed, 1 otherwise, 2 for a bad argument.
+#
+# On Windows (Git Bash; ADR-024 C.2, slice WS-N1.2; MT_PLATFORM=windows takes the branch anywhere)
+# the block's lines run through PowerShell, as the README says they run there as written (C.2,
+# item 4; tools/quickstart_check.py), every line and the server as a Job Object; the paths handed
+# to cargo, git and Python — the clone, CARGO_HOME, CARGO_TARGET_DIR — are written C:/…; and the
+# clean clone may come from a bundle (--repo D:/…/manytalk.bundle; the owner's decision D52).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 checkout=$PWD
+# The platform's branch: uname -s, or MT_PLATFORM=windows. native_path PATH: on Windows the path
+# written C:/… for a native program (MSYS rewrites /c/… only at an argument's start, and an
+# environment variable's value only when it looks like a path; ADR-024 C.1), elsewhere unchanged.
+platform=${MT_PLATFORM:-$(uname -s)}
+windows=
+python=python3
+case $platform in
+    MINGW*|MSYS*|CYGWIN*|windows)
+        windows=1
+        # The interpreter by its own path: python3 may be an app execution alias there, whose
+        # interpreter Windows starts outside the job of the step that runs this script.
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3 ;;
+esac
+native_path() {
+    if [[ -n $windows ]] && command -v cygpath > /dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+checkout=$(native_path "$checkout")
 
 repo=
 commit=
@@ -65,6 +88,7 @@ for tool in git rustup cargo python3; do
 done
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/manytalk-quickstart.XXXXXX") || fail "cannot create a scratch directory"
+scratch=$(native_path "$scratch")
 cleanup() {
     if [[ -n $keep ]]; then
         say "the scratch directory is kept: $scratch"
@@ -102,7 +126,8 @@ if [[ -n $fresh_home ]]; then
     unset CARGO_NET_OFFLINE
     say "CARGO_HOME fresh ($CARGO_HOME), the network allowed for the crates.io index"
 else
-    export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+    CARGO_HOME=$(native_path "${CARGO_HOME:-$HOME/.cargo}")
+    export CARGO_HOME
     export CARGO_NET_OFFLINE=true
     export CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never
     say "CARGO_HOME the developer's ($CARGO_HOME), read-only: CARGO_NET_OFFLINE=true, no automatic cache cleaning"
@@ -114,7 +139,7 @@ stamp=$scratch/cargo-home.stamp
 touch "$stamp"
 
 # 4. The block, line by line, by this checkout's tool (the clone's README is the input).
-python3 -B "$checkout/tools/quickstart_check.py" run --root "$root" "$root/README.md"
+"$python" -B "$checkout/tools/quickstart_check.py" run --root "$root" "$root/README.md"
 status=$?
 
 # The developer's CARGO_HOME was read only: nothing downloaded or unpacked into it.

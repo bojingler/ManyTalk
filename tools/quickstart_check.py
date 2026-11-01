@@ -12,11 +12,16 @@ word after the program).
 ``run`` runs the block line by line in a directory (the clone; ``--warm``: the checkout), each line
 through ``bash -c`` in a process group of its own under its time limit — 600 s for the build, 60 s
 for every other line (G.5) —, stopped whole (TERM, then KILL) when the limit passes, and expects
-every exit status to be 0. The serve line's interaction is the only thing replaced: it starts with
-``--port 0`` and a pipe as standard input; the ``serving http://127.0.0.1:<port>/?token=…`` line is
-read; one ``code.source`` round trip (``Integer >> +``) and one ``eval.evaluate`` (``3 + 4``
-answers ``7``) go over a WebSocket to ``/ws`` with the token, as ``crates/manytalk/tests/serve.rs``
-does; then ``stop`` is written to the pipe and the exit status must be 0. The URL and its token are
+every exit status to be 0. On Windows (ADR-024 C.2, item 4; slice WS-N1.2) a line runs through
+PowerShell — ``powershell.exe -NoProfile -NonInteractive``, the line an encoded command, so no
+quoting stands between the README and the shell —, since the README says the block runs there as
+written (B.9); its status is the native command's (``$LASTEXITCODE``), or 1 when a PowerShell
+command failed; every line and the server run as a Job Object (``tools/proctree.py``), which holds
+what they start, and the server's output is read on a thread of its own. The serve line's
+interaction is the only thing replaced: it starts with ``--port 0`` and a pipe as standard input;
+the ``serving http://127.0.0.1:<port>/?token=…`` line is read; one ``code.source`` round trip
+(``Integer >> +``) and one ``eval.evaluate`` (``3 + 4`` answers ``7``) go over a WebSocket to
+``/ws`` with the token, as ``crates/manytalk/tests/serve.rs`` does; then ``stop`` is written to the pipe and the exit status must be 0. The URL and its token are
 never printed: the server's standard error is shown with every ``token=…`` redacted, and the
 token reaching it is a failure.
 
@@ -37,7 +42,6 @@ import hashlib
 import json
 import os
 import re
-import selectors
 import shlex
 import signal
 import socket
@@ -48,11 +52,22 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import proctree
+
 BUILD_LIMIT = 600.0
 LINE_LIMIT = 60.0
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SERVING = re.compile(r"^serving http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+)\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>]+")
+# A line run through PowerShell on Windows (ADR-024 C.2, item 4): no progress records, the native
+# command's status where the line ran one, else whether the line succeeded.
+POWERSHELL_LINE = """$ProgressPreference = 'SilentlyContinue'
+$global:LASTEXITCODE = $null
+{line}
+$ok = $?
+if ($null -ne $global:LASTEXITCODE) {{ exit $global:LASTEXITCODE }}
+if ($ok) {{ exit 0 }} else {{ exit 1 }}
+"""
 
 
 class BlockError(Exception):
@@ -163,45 +178,42 @@ def redact(text: str) -> str:
 
 # --- running -----------------------------------------------------------------------------------
 
-def stop_group(proc: subprocess.Popen) -> None:
-    """Stops the process group the line runs in: TERM, then KILL after 5 s."""
-    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            proc.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
-running: list[subprocess.Popen] = []  # the line's process group, for a TERM to this tool
+running: list[proctree.Tree] = []  # the line's tree, for a TERM to this tool
 
 
 def on_term(signum, frame):
-    """A TERM (the release gate's limit): stop the running line's process group, then end."""
-    for proc in list(running):
-        if proc.poll() is None:
-            stop_group(proc)
+    """A TERM (the release gate's limit): stop the running line's tree, then end."""
+    for tree in list(running):
+        if tree.poll() is None:
+            tree.stop()
     sys.exit(128 + signum)
 
 
+def line_argv(command: str, *, windows: bool = proctree.WINDOWS) -> list[str]:
+    """How a block line runs: ``bash -c`` on POSIX (G.5); on Windows PowerShell (ADR-024 C.2, item
+    4), the line an encoded command (UTF-16LE, base64) wrapped in ``POWERSHELL_LINE``."""
+    if not windows:
+        return ["bash", "-c", command]
+    encoded = base64.b64encode(POWERSHELL_LINE.format(line=command).encode("utf-16-le")).decode("ascii")
+    return [proctree.which("powershell", windows=True), "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            encoded]
+
+
 def run_line(line: Line, root: Path) -> tuple[bool, str]:
-    """Runs one line through ``bash -c`` in ``root`` under its limit; answers (passed, verdict)."""
+    """Runs one line in ``root`` under its limit (:func:`line_argv`) as a tree, stopped whole when
+    the limit passes; answers (passed, verdict)."""
     started = time.monotonic()
     sys.stdout.flush()
-    proc = subprocess.Popen(["bash", "-c", line.command], cwd=root, start_new_session=True,
-                            stdin=subprocess.DEVNULL)
-    running.append(proc)
+    tree = proctree.Tree.start(line_argv(line.command), cwd=root, stdin=subprocess.DEVNULL)
+    running.append(tree)
     try:
-        status = proc.wait(timeout=line.limit)
+        status = tree.wait(timeout=line.limit)
     except subprocess.TimeoutExpired:
-        stop_group(proc)
+        tree.stop()
         return False, f"FAILED: the limit of {line.limit:g} s passed; stopped"
     finally:
-        running.remove(proc)
+        running.remove(tree)
+        tree.close()
     elapsed = time.monotonic() - started
     if status != 0:
         return False, f"FAILED: exit status {status} after {elapsed:.1f} s"
@@ -315,9 +327,10 @@ def result_field(reply: dict, name: str):
     return result.get(name) if isinstance(result, dict) else None
 
 
-def converse(proc: subprocess.Popen, deadline: float, secret: dict, say) -> tuple[bool, str]:
+def converse(proc: proctree.Tree, out: proctree.LineReader, deadline: float, secret: dict,
+             say) -> tuple[bool, str]:
     """Reads the URL line, makes the two round trips and stops the server (G.5 (4))."""
-    first = read_line(proc.stdout, deadline)
+    first = out.readline(deadline)
     match = SERVING.match(first.decode(errors="replace")) if first else None
     if match is None:
         return False, ("FAILED: serve printed no \"serving http://127.0.0.1:<port>/?token=…\" line"
@@ -356,28 +369,25 @@ def interact(line: Line, root: Path, say) -> tuple[bool, str]:
     deadline = time.monotonic() + line.limit
     argv = serve_argv(line.argv)
     try:
-        proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True)
+        proc = proctree.Tree.start(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE)
     except OSError as error:
         return False, f"FAILED: cannot start {argv[0]}: {error.strerror}"
     say(f"serve: started as {shlex.join(argv)}, standard input a pipe")
     running.append(proc)
+    out, errors = proctree.LineReader(proc.stdout), proctree.LineReader(proc.stderr)
     secret: dict = {"token": None}
     try:
-        passed, verdict = converse(proc, deadline, secret, say)
+        passed, verdict = converse(proc, out, deadline, secret, say)
     except (OSError, RuntimeError, ValueError) as error:
         passed, verdict = False, f"FAILED: {redact(str(error))}"
     finally:
         if proc.poll() is None:
-            stop_group(proc)
+            proc.stop()
         running.remove(proc)
-    rest = proc.stdout.read().decode(errors="replace")
-    err = proc.stderr.read().decode(errors="replace")
-    for stream in (proc.stdin, proc.stdout, proc.stderr):
-        try:
-            stream.close()
-        except OSError:
-            pass
+    rest = out.rest().decode(errors="replace")
+    err = errors.rest().decode(errors="replace")
+    proc.close()
     token = secret["token"]
     for text in (rest, err):
         for out_line in text.splitlines():
@@ -385,26 +395,6 @@ def interact(line: Line, root: Path, say) -> tuple[bool, str]:
     if token and (token in rest or token in err):
         return False, "FAILED: the session token reached the server's output after its URL line"
     return passed, verdict
-
-
-def read_line(stream, deadline: float) -> bytes:
-    """One line of ``stream`` (the server's standard output) before ``deadline``; b"" at its end
-    or at the deadline."""
-    selector = selectors.DefaultSelector()
-    selector.register(stream, selectors.EVENT_READ)
-    data = b""
-    try:
-        while not data.endswith(b"\n"):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not selector.select(timeout=remaining):
-                return data
-            byte = os.read(stream.fileno(), 1)
-            if not byte:
-                return data
-            data += byte
-    finally:
-        selector.close()
-    return data
 
 
 def run_block(readme: Path, root: Path) -> int:

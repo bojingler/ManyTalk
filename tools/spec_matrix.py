@@ -487,8 +487,9 @@ def main(argv: list[str]) -> int:
         return check(generated, existing)
     merged = merge(generated, existing)
     MATRIX.parent.mkdir(parents=True, exist_ok=True)
-    MATRIX.write_text(render_matrix(merged), encoding="utf-8")
-    COVERAGE.write_text(render_coverage(merged), encoding="utf-8")
+    # LF on every platform: Python's text mode would write CRLF on Windows (ADR-024 B.7).
+    MATRIX.write_text(render_matrix(merged), encoding="utf-8", newline="\n")
+    COVERAGE.write_text(render_coverage(merged), encoding="utf-8", newline="\n")
     counts = {}
     for r in merged:
         key = r.id.split("-")[0]

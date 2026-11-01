@@ -2,13 +2,18 @@
 # The stage-6 gate of milestone M6 (ADR-020 R.6; docs/conformance.md "The stage-6 gate") as one
 # command, derived from scripts/stage5-gate.sh:
 #
-#   scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]
+#   scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--test-threads N]
 #
-#   --seeds N   the soaks' seeds, 1..N (default 1000, the gate and M6's exit; WS-D6.2 ran 100)
-#   --out DIR   where the image, the results files and one log per step go
-#               (default build/stage6-gate; an earlier run's results files there are removed)
-#   --dry-run   step 4 reports without writing conformance/matrix.toml and docs/coverage.md
-#   --no-build  use the binaries in target/release and target/fi/release as they are
+#   --seeds N         the soaks' seeds, 1..N (default 1000, the gate and M6's exit; WS-D6.2 ran 100)
+#   --out DIR         where the image, the results files and one log per step go
+#                     (default build/stage6-gate; an earlier run's results files there are removed)
+#   --dry-run         step 4 reports without writing conformance/matrix.toml and docs/coverage.md
+#   --no-build        use the binaries in target/release and target/fi/release as they are
+#   --test-threads N  the test threads of the Rust rows and the exit tests, which take about 4 GB
+#                     each (cargo test -- --test-threads N; ADR-024 G.3, the owner's decision D52):
+#                     by default cargo's own, unless they would ask more than three quarters of the
+#                     machine's memory (tools/machine.py test-threads: 47 on the owner's Windows
+#                     machine, whose 64 hardware threads a process sees would ask 256 of its 255 GB)
 #
 # The steps in the order they run, numbered as ADR-020 R.6 numbers them, each under a wall-clock
 # limit so that a hang ends as a failure, with its wall time and peak resident size in the summary:
@@ -42,12 +47,14 @@ seeds=1000
 out=build/stage6-gate
 dry_run=
 build=1
+test_threads=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
         --out) out=${2:?--out needs a directory}; shift 2 ;;
         --dry-run) dry_run=--dry-run; shift ;;
         --no-build) build=; shift ;;
+        --test-threads) test_threads=${2:?--test-threads needs a count}; shift 2 ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "stage6-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -55,6 +62,33 @@ done
 if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
     echo "stage6-gate: --seeds needs a positive count, not $seeds" >&2
     exit 2
+fi
+if [[ -n $test_threads ]] && ! [[ $test_threads =~ ^[1-9][0-9]*$ ]]; then
+    echo "stage6-gate: --test-threads needs a positive count, not $test_threads" >&2
+    exit 2
+fi
+# The platform's branches (ADR-024 C.2): uname -s, or MT_PLATFORM=windows to take the Windows
+# branch anywhere (tools/tests check its command lines on the Mac). On Windows an absolute DIR is
+# written C:/…, which MSYS hands to a native program unchanged (it rewrites /c/… only at an
+# argument's start; ADR-024 C.1).
+platform=${MT_PLATFORM:-$(uname -s)}
+case $platform in
+    MINGW*|MSYS*|CYGWIN*|windows)
+        # The step runner's interpreter by its own path: python3 may be an app execution alias
+        # there, whose interpreter Windows starts outside the job of the step (ADR-024 C.2).
+        python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) || python=python3
+        if command -v cygpath > /dev/null 2>&1; then out=$(cygpath -m "$out"); fi ;;
+esac
+# The Rust rows' and the exit tests' test threads: --test-threads, else the machine's bound where
+# cargo's default would not fit in its memory (tools/machine.py prints nothing where it fits).
+if [[ -z $test_threads ]]; then
+    test_threads=$(python3 -B tools/machine.py test-threads 2> /dev/null) || test_threads=
+fi
+rust_threads=()
+threads_shown="cargo's default"
+if [[ -n $test_threads ]]; then
+    threads_shown=$test_threads
+    rust_threads=(-- --test-threads "$test_threads")
 fi
 mkdir -p "$out"
 # The files of an earlier run: the Rust adapter merges into an existing results file.
@@ -143,17 +177,24 @@ exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 '
 
 # run_step NAME LIMIT COMMAND...: COMMAND's output into $out/NAME.log, stopped after LIMIT seconds;
-# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary.
+# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary. On
+# Windows (Git Bash) tools/proctree.py runs the step as a Job Object, which holds every descendant —
+# Git Bash's process groups do not reach a native program's children —, and its log's last line
+# gives the tree's peak committed memory (ADR-024 C.2, item 1); macOS keeps its perl runner.
 run_step() {
     local name=$1 limit=$2
     shift 2
     local log=$out/$name.log
     local started=$SECONDS status rss=""
     printf '==> %s: %s\n' "$name" "$*"
-    case $(uname -s) in
+    case $platform in
         Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                 status=$?
                 rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
+        MINGW*|MSYS*|CYGWIN*|windows)
+                "${python:-python3}" -B tools/proctree.py --name stage6-gate --limit "$limit" --log "$log" -- "$@"
+                status=$?
+                rss=$(awk '/^proctree: peak memory [0-9]+ MB/ { print $4 " MB" }' "$log") ;;
         Linux)  if [[ -x /usr/bin/time ]]; then
                     /usr/bin/time -v perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
                     status=$?
@@ -190,8 +231,9 @@ run_step reference 1800 "$release" test --image "$image" --coverage -o "$out/res
 run_step reference-fi 1800 "$fi_release" test --image "$image" "${reference_fi_filters[@]}" \
     --coverage -o "$out/results-fi.json"
 
-# 2. The Rust rows and companions.
-run_step rust-rows 3600 env MT_RESULTS="$out/rust.json" cargo test -p mt-conformance "${rust_rows[@]}"
+# 2. The Rust rows and companions (on --test-threads' threads where given or needed).
+run_step rust-rows 3600 env MT_RESULTS="$out/rust.json" cargo test -p mt-conformance "${rust_rows[@]}" \
+    ${rust_threads[@]+"${rust_threads[@]}"}
 
 # 3. The soaks (parallel executor). Each soak line names the test's wall time, and a test whose
 # seeds spend the per-test budget is stopped and fails (ADR-022 J row 8, slice WS-D8.1). The main
@@ -205,11 +247,12 @@ run_step soak $((1800 + 12 * seeds)) "$release" test --image "$image" --parallel
 run_step soak-fi $((1800 + 3 * seeds)) "$fi_release" test --image "$image" --parallel --seeds "1..$seeds" \
     "${fi_soak_filters[@]}" --coverage -o "$out/results-fi-soak.json"
 run_step soak-rust $((1800 + 6 * seeds)) env MT_RESULTS="$out/results-soak.json" MT_SOAK_SEEDS="$seeds" \
-    cargo test -p mt-conformance "${rust_rows[@]}"
+    cargo test -p mt-conformance "${rust_rows[@]}" ${rust_threads[@]+"${rust_threads[@]}"}
 
-# 5. The exit tests that are not rows, release build, and the model check at its full bound.
+# 5. The exit tests that are not rows, release build, and the model check at its full bound, which
+#    takes about 17 GB whatever the threads and so keeps cargo's own.
 run_step exit-tests 3600 cargo test --release -p mt-conformance --test tx_stress --test shared_cells \
-    --test tx_grants --test tx_families
+    --test tx_grants --test tx_families ${rust_threads[@]+"${rust_threads[@]}"}
 run_step model-check 3600 cargo test --release -p mt-conformance --test family_model -- --include-ignored
 
 # The interleaving rows over reference seeds 1..300 (F-34.3-155's in Conformance-SafeCallables,
@@ -240,6 +283,9 @@ run_step gate-stage6 600 python3 tools/conformance_results.py "${results[@]}" --
 
 printf '\nstage-6 gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
 printf '  %s\n' "${summary[@]}"
+# The toolchain the steps built with (ADR-024 C.2, item 7) and the Rust rows' test threads.
+printf '  toolchain: %s; test threads of the Rust rows and the exit tests: %s\n' \
+    "$(rustc --version 2> /dev/null || echo 'rustc --version failed')" "$threads_shown"
 if [[ $failed -ne 0 ]]; then
     echo "stage-6 gate FAILED"
     exit 1

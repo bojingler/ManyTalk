@@ -30,9 +30,11 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from helpers import REPO
+from helpers import BASH, REPO, run_step_harness
 
 import browser_legs
+import machine
+import proctree
 import conformance_sync
 import matrixlib
 
@@ -60,14 +62,22 @@ def corpus_tests() -> frozenset[str]:
                      if not m.class_side and m.selector.startswith("test"))
 
 
-def dry_run(*flags: str) -> tuple[subprocess.CompletedProcess, Path, bool]:
+def dry_run(*flags: str) -> tuple[subprocess.CompletedProcess, str, bool]:
     """The gate's dry run into a temporary output directory that must stay absent: the result, the
-    directory it named, and whether the run created it (the temporary directory is removed)."""
+    directory it named as the script shows it (``C:/…`` on Windows, ADR-024 C.1), and whether the
+    run created it (the temporary directory is removed)."""
     with tempfile.TemporaryDirectory(prefix="release-gate-test-") as tmp:
         out = Path(tmp) / "out"
-        result = subprocess.run(["bash", str(SCRIPT), "--dry-run", "--out", str(out), *flags],
+        result = subprocess.run([BASH, str(SCRIPT), "--dry-run", "--out", str(out), *flags],
                                 capture_output=True, text=True, cwd=REPO)
-        return result, out, out.exists()
+        return result, out.as_posix(), out.exists()
+
+
+def threads_passed() -> str:
+    """What steps 1 and 1b pass of the machine's choice of test threads (D52; tools/machine.py):
+    nothing where cargo's default fits, `` --test-threads N`` otherwise."""
+    count, _ = machine.test_threads(machine.facts())
+    return "" if count is None else f" --test-threads {count}"
 
 
 def listed_steps(stdout: str) -> dict[str, list[tuple[str, str]]]:
@@ -90,9 +100,9 @@ def command_of(steps: dict, number: str, name: str) -> tuple[int, str]:
 
 class ReleaseGateScriptTests(unittest.TestCase):
     def test_the_script_parses_and_answers_help(self):
-        result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         for flag in ("--seeds N", "--out DIR", "--dry-run", "--no-build", "--no-browser", "--with-benches"):
             self.assertIn(flag, result.stdout)
@@ -102,9 +112,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn(part, result.stdout)
         for number in STEPS:
             self.assertRegex(result.stdout, rf"(?m)^\s*{number}\. ")
-        result = subprocess.run(["bash", str(SCRIPT), "--seeds", "0"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--seeds", "0"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
-        result = subprocess.run(["bash", str(SCRIPT), "--bogus"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--bogus"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown argument", result.stderr)
 
@@ -117,13 +127,15 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(list(steps), STEPS, result.stdout)
         self.assertEqual(sum(len(v) for v in steps.values()), 17)
         image = f"{out}/kernel.mtimage"
+        threads = threads_passed()
         expected = {
             ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
             ("0", "build-fi"): (3600, "cargo build --release --features fault-injection -p manytalk --target-dir target/fi"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
-            ("1", "stage6-gate"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build --dry-run"),
+            ("1", "stage6-gate"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
+                                                  f"{threads} --dry-run"),
             ("1b", "stage7-gate"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
-                                                   f"--skip-stage6 --stage6-out {out}/stage6 --dry-run"),
+                                                   f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run"),
             ("2", "fixpoint"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel"),
             ("3", "statement-reference"): (600, f"./target/release/manytalk test --image {image} --filter Conformance-Statement "
                                                 f"--coverage -o {out}/statement.json"),
@@ -149,10 +161,55 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 self.assertEqual(command_of(steps, number, name), (limit, command))
         self.assertIn("nothing run", result.stdout)
         # A leg tools/browser_check.py does not offer yet is listed as not built yet (--inspect was, until WS-E8.3).
-        offered = set(subprocess.run(["python3", "-B", str(REPO / "tools" / "browser_legs.py"), "--offered"],
+        offered = set(subprocess.run([sys.executable, "-B", str(REPO / "tools" / "browser_legs.py"), "--offered"],
                                      capture_output=True, text=True, check=True).stdout.split())
         for flag in FLAGS[1:]:
             self.assertEqual(f"({flag}: not built yet" in result.stdout, flag not in offered, flag)
+
+    def test_the_test_threads_reach_both_stage_gates(self):
+        # ADR-024 G.3 (D52): --test-threads N, or the machine's choice, passed to steps 1 and 1b.
+        steps = listed_steps(dry_run("--seeds", "3", "--test-threads", "5")[0].stdout)
+        for number, name in (("1", "stage6-gate"), ("1b", "stage7-gate")):
+            with self.subTest(step=number):
+                self.assertIn(" --test-threads 5 ", command_of(steps, number, name)[1] + " ")
+        for bad in ("0", "x", "-3"):
+            result, _, created = dry_run("--test-threads", bad)
+            self.assertEqual(result.returncode, 2, bad)
+            self.assertIn("--test-threads needs a positive count", result.stderr)
+        self.assertIn("--test-threads N", subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True,
+                                                         text=True).stdout)
+
+    def test_the_windows_branch_runs_each_step_as_a_tree(self):
+        # ADR-024 C.2, item 1: on Windows (here through the platform switch) a step runs under
+        # tools/proctree.py, its log ends with the tree's peak, and the summary line reads it; the
+        # limit's status 124 is reported as the perl runner's is.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            result = run_step_harness(SCRIPT, "\n".join([
+                "run_step 9 demo 60 python3 -c \"import sys; print('demo out'); sys.exit(3)\"",
+                "run_step 9 slow 1 python3 -c \"import time; time.sleep(30)\"",
+                "run_step 9 fine 60 python3 -c \"print('token=0123abcd')\"",
+            ]), out)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("==> step 9 demo: python3 -c", result.stdout)
+            self.assertRegex(result.stdout, r"9 +demo +FAILED \(exit 3\) +\d+ s +\d+ MB")
+            self.assertRegex(result.stdout, r"9 +slow +FAILED \(exit 124, time limit\) +\d+ s")
+            self.assertRegex(result.stdout, r"9 +fine +passed +\d+ s +\d+ MB")
+            self.assertTrue(result.stdout.rstrip().endswith("failed=1"), result.stdout)
+            log = (out / "9-demo.log").read_text(encoding="utf-8")
+            self.assertIn("demo out", log)
+            self.assertRegex(log, r"proctree: peak memory \d+ MB \(.*\); exit status 3 after")
+            self.assertIn("release-gate: the limit of 1 s passed; stopping the step",
+                          (out / "9-slow.log").read_text(encoding="utf-8"))
+            self.assertIn("token=…", (out / "9-fine.log").read_text(encoding="utf-8"), "the log is redacted")
+
+    def test_the_summary_names_the_toolchain_and_windows_paths_are_mixed(self):
+        # ADR-024 C.2, item 7: the summary names rustc --version; C.1: on Windows an absolute DIR
+        # is written C:/…, so a comma-joined list of paths reaches a native program whole.
+        text = script_text()
+        self.assertIn("rustc --version", text[text.index('printf \'\\nrelease gate over'):])
+        self.assertIn('out_abs=$(cygpath -m "$out_abs")', text)
+        self.assertIn("[A-Za-z]:[\\\\/]*) out_abs=$out ;;", text)
 
     def test_with_benches_reruns_the_regression_rows(self):
         result, _, _ = dry_run("--with-benches")
@@ -188,12 +245,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
             binary = root / "manytalk"
 
             def attempt(workspace: str, line: str, heading: str) -> subprocess.CompletedProcess:
-                (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{workspace}"\n', encoding="utf-8")
-                (root / "CHANGELOG.md").write_text(f"# Changelog\n\n## [Unreleased]\n\n{heading}\n", encoding="utf-8")
-                binary.write_text(f"#!/bin/sh\necho '{line}'\n", encoding="utf-8")
+                (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{workspace}"\n', encoding="utf-8", newline="\n")
+                (root / "CHANGELOG.md").write_text(f"# Changelog\n\n## [Unreleased]\n\n{heading}\n", encoding="utf-8", newline="\n")
+                binary.write_text(f"#!/bin/sh\necho '{line}'\n", encoding="utf-8", newline="\n")
                 binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-                return subprocess.run(["bash", "-c", program, "release-gate-version", str(binary), RELEASE_VERSION],
-                                      capture_output=True, text=True, cwd=root)
+                argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
+                return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
             good = "manytalk 0.2.0 (image format 1, bytecode 2, runtime layout 9)"
             result = attempt("0.2.0", good, "## [0.2.0] - 2026-11-15")
@@ -310,8 +367,11 @@ class ReleaseGateScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "4-browser-checks.log"
             log.write_text("open http://127.0.0.1:5/?token=0123456789abcdef0123456789abcdef now\n"
-                           "\"url\": \"/ws?token=ff00ff00\"\nno secret here\n", encoding="utf-8")
-            subprocess.run(["perl", "-pi", "-e", program, str(log)], check=True)
+                           "\"url\": \"/ws?token=ff00ff00\"\nno secret here\n", encoding="utf-8", newline="\n")
+            # The log by a path with forward slashes, as the gate's logs are: perl's in-place edit
+            # finds no directory in a Windows path with backslashes (its work file then lands in
+            # the current directory, on another drive; ADR-024 C.1).
+            subprocess.run(proctree.args(["perl", "-pi", "-e", program, log.as_posix()]), check=True)
             text = log.read_text(encoding="utf-8")
         self.assertEqual(text, "open http://127.0.0.1:5/?token=… now\n\"url\": \"/ws?token=…\"\nno secret here\n")
         self.assertIn('perl -pi -e "$redact_pl" "$log"', script_text())
@@ -365,7 +425,7 @@ class BrowserStepTests(unittest.TestCase):
             root = Path(tmp)
             server, check = root / "manytalk", root / "browser_check.py"
             for path, text in ((server, SERVER), (check, CHECK)):
-                path.write_text(text, encoding="utf-8")
+                path.write_text(text, encoding="utf-8", newline="\n")
                 path.chmod(path.stat().st_mode | stat.S_IXUSR)
             out = root / "browser"
             result = subprocess.run([sys.executable, "-B", str(REPO / "tools" / "browser_legs.py"), "--manytalk", str(server),
