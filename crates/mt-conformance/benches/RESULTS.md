@@ -6887,7 +6887,7 @@ more:
 |---|---|---|---|---|
 | R1, stopped | 14:46:01–15:08:59 (23.0 min) | 14:46:17, 4.1 % | the checks (60 runs, 33 kept marked, 3.5 to 18.4 %); `scaling --warm` 5.1 / **25.2**, again 5.6 / **24.5** (`mediaanalysisd`); the kernels started at **23.8** % after the 3-minute wait, stopped | the hold, run again |
 | R1 | 15:11:46–15:53:38 (41.9 min) | 15:11:48, 2.3 % | the checks 15:11–15:16 (60 runs, 10 kept marked after two tries, 2.1 to 16.6 %); `scaling --warm` 2.1 / 1.3; `Plain` at 0 bytes 3.2 / 2.5; `level0_costs`: the decisive kernels at 0 bytes 2.6 / 2.4 (80 runs, 10 kept marked, 1.6 to 18.6 %), `thrash` 3.1 / 3.0 (60 runs, 8 kept marked), `attempt,handoff` (30 runs, none marked, 1.9 to 4.7 %), the five `idle` rows over three sizes 15:34–15:53, 3.1 / 2.2 % (150 runs, 24 kept marked, 1.3 to 22.3 %) | — |
-
+| R2 | 15:55:28–16:14:31 (19.0 min) | 15:55:31, 4.3 % | `baseline_check.py --with-benches`, its bench 3.0 / **5.2**; `suite_hold.py`, the soak's selection, 4 runs (1 repeated, quiet the second time), 3.2 to 5.9 %; `suite_hold.py`, the reference executor, 6 runs (1 repeated and kept marked at 6.6 %); `attempt,handoff` beside `nosupzo` **10.5** / 3.7 and 3.6 / 2.1 (60 runs, 9 kept marked, 1.8 to 23.1 %); `Plain` at 1 280 bytes 4.3 / **12.1**, at 2 560 2.5 / 1.6 | — |
 
 ### The categories on the release tree
 
@@ -6940,14 +6940,28 @@ one marked, agree: the checks 9.94×, 9.04× and 5.82×, `scaling` 10.04–10.53
 
 ### C.1's `Plain` loop on the release tree (G.4)
 
-`tx_costs --runs 5 --only plain --build fin=… --build cand=… --base-manytalk <e4b4bfb's>
---base-image <its image>` at 0 bytes (Hold R1, 15:21, 3.2 / 2.5 %), the three builds alternating
-run by run: ms per million iterations, the median of 5 and its runs' range — the release tree
-3 124 (3 113–3 164), the candidate 3 055 (3 043–3 074), e4b4bfb 3 428 (3 385–3 447): the release
-tree 8.9 % below e4b4bfb, the candidate 10.9 % (11.1 % in its own section's Hold F1). **The release
-tree runs the dispatch-bound loop 2.3 % slower than the candidate on the same runtime code** — the
-binary's layout, as its G.5 loop above —, so by G.2's rule for a row that moves on identical code
-Hold R2 measures it again at 1 280 and 2 560 bytes.
+`P23_PAD=<size> tx_costs --runs 5 --only plain --build fin=… --build cand=… --base-manytalk
+<e4b4bfb's> --base-image <its image>`, the three builds alternating run by run: ms per million
+iterations, the median of 5 and its runs' range.
+
+| build | 0 bytes (Hold R1, 15:21, 3.2 / 2.5 %) | 1 280 bytes (Hold R2, 16:11, 4.3 / **12.1** %) | 2 560 bytes (Hold R2, 16:13, 2.5 / 1.6 %) | against e4b4bfb, by size |
+|---|---:|---:|---:|---:|
+| the release tree | 3 124 (3 113–3 164) | 3 104 (3 044–3 142) | 3 090 (3 064–3 091) | −8.9 / −8.9 / −9.3 % |
+| the candidate | 3 055 (3 043–3 074) | 3 011 (2 999–3 017) | 3 037 (3 002–3 058) | −10.9 / −11.6 / −10.9 % |
+| e4b4bfb over its image | 3 428 (3 385–3 447) | 3 407 (3 379–3 468) | 3 408 (3 394–3 415) | — |
+
+**The release tree runs the dispatch-bound loop 1.7 to 3.1 % slower than the candidate at every
+size** (+2.3, +3.1 and +1.7 %; the 1 280-byte section marked at its closing reading, its runs as the
+others), 8.9 to 9.3 % below e4b4bfb where the candidate reads 10.9 to 11.6 % below it (11.1 to
+11.8 % in its own section's Hold F1) and pass 1's M8.0 11.0 to 11.6 %. Its runtime code is the
+candidate's — since 09ca93fc the release tree changed a comment, an integration test, the version,
+the statement's texts and two messages, and the CLI's help (above) —, so the 2 % is not work the
+loop does: it is where the code and the image sit, the binary 368 bytes and the image 1 272 bytes
+larger, which moves every check's inline loop by 5 % in the same direction (above), as pass 1 found
+M8.0's and 0.1.0's binaries 2 to 7 % apart on G.5's loop with the same operations. Not located
+further — a crossed image, as pass 1 ran it, would tell the binary from the image. G.4 asks a row
+beyond its recorded spread to be fixed or explained before the gate: this is the explanation — the
+same code, a layout's 2 %, every check holding with its margin —, for the integrator to accept.
 
 ### Restricted Level 0's rows on the release tree (G.1, G.3; bd900061's bench)
 
@@ -6977,12 +6991,36 @@ every size because the release tree's flag-off loop runs 2 to 3 % slower than th
 verbatim loop 3 127 ms at 0 bytes against 3 063) while its flag-on loop does not (3 069 against
 3 062): the flag costs nothing measurable when nothing is taken, G.5's rule (ii) allowing 2 % above.
 
-### Hold R2
+### Hold R2: `baseline_check.py`, the corpus's two rows, G.3's µs per attempt
 
-Hold R2 follows this section's commit: `tools/baseline_check.py --with-benches` on this section,
-the soak's selection on the tests both settings pass, the reference executor's rounds of the
-corpus's tests again, G.3's µs per attempt and per round trip beside `nosupzo`, and C.1's `Plain`
-loop at 1 280 and 2 560 bytes.
+1. **`tools/baseline_check.py --with-benches`** (15:55–15:59, the tool inside the hold without a
+   lock of its own, its builds made before it; its bench's run marked at its closing reading,
+   5.2 %): "the §34.4 baseline is present, measured on this tree, every check holds" — this section
+   (d2be1fdf an ancestor of `HEAD`, nothing measured changed since), the release machine, the nine
+   categories, the recorded checks 10.13×, 9.18× and 5.83× with the warm 10.82×, 9.33× and 5.88×
+   beside them, and the rerun of `family_costs --runs 3 --only scaling` reading 10.32×, 9.41× and
+   5.78×, each passing. Without `--with-benches` the same verdict.
+2. **The soak's selection on the tests both settings pass** (`suite_hold.py --runs 2 --executor
+   parallel` with `--seeds 1..20` and the gate's 40 filters, 16:00–16:04, four runs, one repeated
+   and quiet at its second try): 993 tests, 902 passing and 91 skipped without the flag, 949 and 44
+   with it, 902 in common; their summed durations 41 664 ms off and 45 542 on, **1.093×**
+   (1.092–1.094), where P2.2 read 1.143× on c28a66e. The wall time reads 42.4 and 52.8 s, 1.244×,
+   the 47 flag-only tests on each seed about 6.5 s of it. Two thirds of the flag's 3.9 s on the
+   common tests lie in `PackageManagerTest` (4 468 → 7 056 ms), 0.5 s in the rest of `Kernel-Tests`
+   (18 632 → 19 160), the remaining 0.8 s over the conformance packages.
+3. **The corpus's tests under the reference executor again** (`suite_hold.py --runs 3 --executor
+   reference`, 16:04–16:08, six runs, one repeated and kept marked at 6.6 %): the 1 726 common
+   tests **1.026×** (1.019–1.030), where the candidate's marked rounds of Hold L3 read 1.043×; the
+   parallel executor's 1.047× stands as the candidate's.
+4. **G.3's µs per attempt and per round trip** (`level0_costs --runs 5 --only attempt,handoff
+   --build fin=… --build nosupzo=…`, 16:08–16:11, 60 runs, 9 kept marked, 1.8 to 23.1 %; `attempt`
+   marked at its opening reading, 10.5 %): with the zero-overlap lesson off every one of the 200 000
+   sends is attempted and accepted — **an attempt costs 0.89 µs on one worker and 1.36 µs on 15**
+   (P2.2's `nosupzo` on c28a66e 0.86 and 1.37), and **a round trip of a 0 µs send 2.48 µs on 15
+   workers** (2.35), the continuation helping 99.9 % of what it observes at once; the release tree
+   beside it with the stream defaults reads 1.00× and 1.01× (44, 57 and 305 attempts). WS-L1.5's
+   lever 2, which frees the slot at its acceptance, moved neither cost beyond its spread.
+5. **C.1's `Plain` loop at 1 280 and 2 560 bytes**: above.
 
 ## Commands
 
@@ -7256,6 +7294,18 @@ MANYTALK_BARRIER_STATS=<file> <dir>/stats-09ca93f/release/manytalk test --image 
 <level0_costs> --runs 5 --only idle --pads 0,1280,2560     # all five rows
 <level0_costs> --runs 5 --only thrash | attempt,handoff | collect | corpus
 manytalk test --image <image> [--parallel] --coverage -o <results.json> [--level0]
+# the release tree's re-check (d2be1fdf, slice WS-P2.3): its binaries and benches built as above,
+# the scratch `nosupzo` from the same archive with `record.zero += 1` made `record.zero = 0`
+<family_costs> --runs 3 --only scaling --warm --manytalk <fin> --image <fin image>
+manytalk run --image <image> --workers 15 [--speculation-window 16] --eval <the doit>   # fin, cand
+P23_PAD=<0, 1 280 or 2 560 bytes> <tx_costs> --runs 5 --only plain --build fin=… --build cand=… \
+    --base-manytalk <e4b4bfb's> --base-image <its image>
+<level0_costs> --runs 5 --only kernels --bodies 10,100 --ways 4,8 --executors 15
+<level0_costs> --runs 5 --only thrash | attempt,handoff | idle --pads 0,1280,2560
+<level0_costs> --runs 5 --only attempt,handoff --build fin=… --build nosupzo=…
+manytalk test --image <image> --parallel --coverage -o <results.json> [--level0] \
+    --seeds 1..20 <the soak's filters>
+python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md [--with-benches]
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
