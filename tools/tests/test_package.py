@@ -8,10 +8,15 @@ unreadable version, a stale ``WebAssets``. Since slice WS-K7 the archive carries
 ``CONTRIBUTING.md``, which the README links, and every relative link of the staged Markdown must
 resolve inside the staged directory (``tools/docs_check.py --root``, with the repository's
 allow-list): a link to a document the archive lacks fails the packaging before the archive is
-written."""
+written. Since slice WS-N1.2 (ADR-024 E.1) the Windows branch too — natively on Windows, through
+``MT_PLATFORM=windows`` elsewhere —: ``manytalk.exe``, the zip with its digest in ``shasum``'s
+format written by ``tools/package_zip.py``, the smoke test over the unpacked zip with the import
+check (``tools/pe_imports.py --check``, a stand-in here, its own tests in test_pe_imports.py), and
+the build refused with ``RUSTFLAGS`` set (A.4)."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import shutil
@@ -21,16 +26,22 @@ import tarfile
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 
 from helpers import REPO
 
+import proctree
+
 SCRIPT = REPO / "scripts" / "package.sh"
+BASH = proctree.which("bash")
+WINDOWS = os.name == "nt"
 
 # ADR-021 G.1: what the archive holds, and nothing else (spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve).
 CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md", "SECURITY.md",
             "LICENSE", "docs", "spec", "CONTRIBUTING.md"}
+WINDOWS_CONTENTS = CONTENTS - {"manytalk"} | {"manytalk.exe"}
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
 # The stub's README links as the real one does: the specification, CONTRIBUTING.md and the owner's
@@ -61,25 +72,46 @@ STUB = textwrap.dedent('''
       *) exit 2 ;;
     esac
 ''').lstrip("\n")
+# A stand-in for tools/pe_imports.py in the stub repository (the binary is a shell script, no PE
+# file): it answers as the real check answers a statically linked executable, or fails.
+PE_IMPORTS = textwrap.dedent('''
+    import sys
+    print("pe_imports: stub: " + " ".join(sys.argv[1:]))
+    if EXIT:
+        print("pe_imports: FAILED: stub imports the C runtime's VCRUNTIME140.dll", file=sys.stderr)
+    sys.exit(EXIT)
+''').lstrip("\n")
 
 
-def platform_suffix() -> str:
-    system = {"Darwin": "macos"}.get(platform.system(), platform.system().lower())
-    machine = {"arm64": "arm64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
-    return f"{system}-{machine}"
+def architecture() -> str:
+    """The archive name's architecture as the script reads it from ``uname -m``."""
+    machine = subprocess.run([BASH, "-c", "uname -m"], capture_output=True, text=True).stdout.strip()
+    return "arm64" if machine in ("arm64", "aarch64") else machine
+
+
+def native_suffix() -> str:
+    system = platform.system()
+    return f"{ {'Darwin': 'macos'}.get(system, system.lower()) }-{architecture()}"
 
 
 class StubRepository:
-    """A temporary checkout with the script, a stub binary and the files the archive takes."""
+    """A temporary checkout with the script, a stub binary and the files the archive takes; with
+    ``windows`` the Windows branch's (``manytalk.exe`` and the tools it runs)."""
 
     def __init__(self, root: Path, version_line: str = VERSION_LINE, answer: str = "7",
-                 embed_check_exit: int = 0, readme: str = README) -> None:
+                 embed_check_exit: int = 0, readme: str = README, windows: bool = WINDOWS,
+                 imports_exit: int = 0) -> None:
         self.root = root
+        self.windows = windows
         self.write("scripts/package.sh", SCRIPT.read_text(encoding="utf-8"), executable=True)
         stub = STUB.replace("VERSION_LINE", version_line).replace("ANSWER", answer)
-        self.write("target/release/manytalk", stub, executable=True)
+        self.binary = self.write("target/release/manytalk" + (".exe" if windows else ""), stub, executable=True)
         self.write("tools/docs_check.py", DOCS_CHECK.read_text(encoding="utf-8"))
         self.write("tools/docs_check_allow.txt", DOCS_CHECK_ALLOW.read_text(encoding="utf-8"))
+        if windows:
+            for tool in ("proctree.py", "package_zip.py"):
+                self.write(f"tools/{tool}", (REPO / "tools" / tool).read_text(encoding="utf-8"))
+            self.write("tools/pe_imports.py", PE_IMPORTS.replace("EXIT", str(imports_exit)))
         self.write("tools/README.md", "# Tools (not packaged)\n")
         self.write("corpus/Kernel-Objects/package.st", "Package { #name : #'Kernel-Objects' }\n")
         self.write("corpus/Kernel-Objects/Object.class.st", "Class { #name : #Object }\n")
@@ -105,16 +137,19 @@ class StubRepository:
     def write(self, rel: str, content: str, executable: bool = False) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
         if executable:
             path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return path
 
-    def package(self, *args: str) -> subprocess.CompletedProcess:
-        env = dict(os.environ, MANYTALK_IMAGE="/nonexistent/k.mtimage")
-        return subprocess.run(["bash", str(self.root / "scripts" / "package.sh"), "--no-build",
-                               "--out", str(self.root / "out"), *args],
-                              capture_output=True, text=True, env=env, cwd=self.root, timeout=120)
+    def package(self, *args: str, build: bool = False, **env: str) -> subprocess.CompletedProcess:
+        environ = dict(os.environ, MANYTALK_IMAGE="/nonexistent/k.mtimage", **env)
+        environ.pop("MT_PLATFORM", None)
+        if self.windows and not WINDOWS:
+            environ["MT_PLATFORM"] = "windows"  # the Windows branch on another platform (ADR-024 C.2)
+        return subprocess.run([BASH, str(self.root / "scripts" / "package.sh"),
+                               *([] if build else ["--no-build"]), "--out", str(self.root / "out"), *args],
+                              capture_output=True, text=True, env=environ, cwd=self.root, timeout=120)
 
 
 class PackageScriptTests(unittest.TestCase):
@@ -124,32 +159,41 @@ class PackageScriptTests(unittest.TestCase):
         self.tmp = Path(tmp.name)
 
     def test_the_script_parses_and_its_steps_run_in_order(self):
-        result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--out DIR", result.stdout)
         self.assertIn("--no-build", result.stdout)
         self.assertIn("ADR-021 G.1", result.stdout)
-        result = subprocess.run(["bash", str(SCRIPT), "--frobnicate"], capture_output=True, text=True)
+        self.assertIn("ADR-024 E.1", result.stdout)
+        result = subprocess.run([BASH, str(SCRIPT), "--frobnicate"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         text = SCRIPT.read_text(encoding="utf-8")
         body = text[text.index("set -uo pipefail"):]  # after the header comment
         steps = ["unset MANYTALK_IMAGE", "cargo build --release -p manytalk", '"$manytalk" --version',
                  "web/embed.py --check", "build corpus -o", "git ls-files -z",
                  'tools/docs_check.py --root "$top" --allow tools/docs_check_allow.txt', "tar -c -z -f",
-                 "shasum -a 256", "./manytalk --version", "./manytalk run --eval '3 + 4'",
-                 "./manytalk verify corpus kernel.mtimage"]
+                 "shasum -a 256", "./$bin --version", "./$bin run --eval '3 + 4'",
+                 "./$bin verify corpus kernel.mtimage"]
         positions = [body.index(step) for step in steps]
         self.assertEqual(positions, sorted(positions), "the steps are out of order")
+        # The Windows branch's own steps (ADR-024 E.1): the build refused under RUSTFLAGS, the zip
+        # and its digest, the unpacking, the smoke test, then the import check.
+        windows_steps = ["RUSTFLAGS is set", 'package_zip.py" zip', 'package_zip.py" sha256', 'package_zip.py" unzip',
+                         "./$bin verify corpus kernel.mtimage", 'pe_imports.py" --check']
+        positions = [body.index(step) for step in windows_steps]
+        self.assertEqual(positions, sorted(positions), "the Windows branch's steps are out of order")
         for word in CONTENTS:
             self.assertIn(word, body)
 
     def test_the_archive_holds_g1s_contents_and_the_smoke_test_passes(self):
-        repo = StubRepository(self.tmp)
+        if WINDOWS:
+            self.skipTest("Windows' own branch: test_the_windows_archive_is_a_zip_with_its_digest")
+        repo = StubRepository(self.tmp, windows=False)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.1.0-{platform_suffix()}"
+        name = f"manytalk-0.1.0-{native_suffix()}"
         archive = self.tmp / "out" / f"{name}.tar.gz"
         self.assertTrue(archive.is_file(), result.stdout)
         digest = (self.tmp / "out" / f"{name}.tar.gz.sha256").read_text(encoding="utf-8")
@@ -189,6 +233,57 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn("package: ok", out)
         self.assertIn("WARNING: the working tree has uncommitted changes", out,
                       "the stub repository has no commit")
+        self.assertNotIn("pe_imports", out)
+
+    def test_the_windows_archive_is_a_zip_with_its_digest_and_the_import_check(self):
+        # ADR-024 E.1: manytalk-<version>-windows-<arch>.zip, deflated, its entries sorted, under one
+        # top directory; <archive>.sha256 in shasum's format; the smoke test over the unpacked zip
+        # with manytalk.exe; the import check last.
+        repo = StubRepository(self.tmp, windows=True)
+        result = repo.package()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        name = f"manytalk-0.1.0-windows-{architecture()}"
+        archive = self.tmp / "out" / f"{name}.zip"
+        self.assertTrue(archive.is_file(), result.stdout)
+        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), sorted([f"{name}.zip", f"{name}.zip.sha256"]),
+                         "only the archive and its digest remain")
+        self.assertEqual((self.tmp / "out" / f"{name}.zip.sha256").read_bytes(),
+                         f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}.zip\n".encode())
+        with zipfile.ZipFile(archive) as zipped:
+            infos = zipped.infolist()
+        names = [info.filename for info in infos]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(names[0], f"{name}/")
+        self.assertEqual({n.split("/")[1] for n in names if n.count("/") >= 1 and n.split("/")[1]}, WINDOWS_CONTENTS)
+        self.assertTrue(all(info.compress_type == zipfile.ZIP_DEFLATED for info in infos if not info.is_dir()))
+        for forbidden in ("web/", "target/", "tools/", "draft.md", ".DS_Store"):
+            self.assertEqual([n for n in names if forbidden in n], [], forbidden)
+        out = result.stdout
+        self.assertIn(f"archive name: {name}.zip", out)
+        self.assertIn(f"./manytalk.exe --version: {VERSION_LINE}", out)
+        self.assertIn("./manytalk.exe run --eval '3 + 4': 7", out)
+        self.assertIn(f"{name}/manytalk.exe run --eval '3 + 4' from an unrelated directory: 7", out)
+        self.assertIn("./manytalk.exe verify corpus kernel.mtimage: ok:", out)
+        self.assertRegex(out, r"pe_imports: stub: --check \S*manytalk\.exe")
+        self.assertIn(f"sha256: {hashlib.sha256(archive.read_bytes()).hexdigest()}", out)
+        self.assertIn(f"  {name}/manytalk.exe", out)
+        self.assertIn("package: ok", out)
+
+    def test_the_import_check_fails_the_windows_archive(self):
+        repo = StubRepository(self.tmp, windows=True, imports_exit=1)
+        result = repo.package()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("manytalk.exe imports a C runtime DLL or has a stack reserve under 8 MiB", result.stderr)
+        self.assertNotIn("package: ok", result.stdout)
+
+    def test_rustflags_refuses_the_windows_build(self):
+        # A.4: cargo ignores .cargo/config.toml's target rustflags when RUSTFLAGS is set; the script
+        # refuses before it builds (cargo never runs here).
+        repo = StubRepository(self.tmp, windows=True)
+        result = repo.package(build=True, RUSTFLAGS="-C opt-level=1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("RUSTFLAGS is set", result.stderr)
+        self.assertNotIn("==> cargo build", result.stdout)
 
     def test_a_wrong_answer_to_3_plus_4_fails_the_smoke_test(self):
         repo = StubRepository(self.tmp, answer="8")
@@ -220,7 +315,8 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn("a relative link of the staged Markdown does not resolve inside the archive",
                       result.stderr)
         self.assertNotIn("package: ok", result.stdout)
-        self.assertEqual(list((self.tmp / "out").glob("*.tar.gz")), [], "no archive is written")
+        self.assertEqual([p for p in (self.tmp / "out").iterdir() if p.suffix in (".gz", ".zip")], [],
+                         "no archive is written")
 
     def test_without_the_link_check_the_script_says_so(self):
         repo = StubRepository(self.tmp)
@@ -231,13 +327,14 @@ class PackageScriptTests(unittest.TestCase):
 
     def test_without_the_release_binary_the_script_says_so(self):
         repo = StubRepository(self.tmp)
-        (self.tmp / "target" / "release" / "manytalk").unlink()
+        repo.binary.unlink()
         result = repo.package()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("is not built", result.stderr)
 
     def test_shutil_which_finds_the_tools_the_script_needs(self):
-        for tool in ("bash", "git", "tar", "shasum", "perl", "python3"):
+        # macOS's branch packs with tar and shasum, Windows' with Python (tools/package_zip.py).
+        for tool in ("bash", "git", "tar", "perl", "python3") + (() if WINDOWS else ("shasum",)):
             self.assertIsNotNone(shutil.which(tool), tool)
 
 

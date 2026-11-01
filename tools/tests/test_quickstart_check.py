@@ -7,15 +7,19 @@ line's detection (the serve line the last and the only ``manytalk serve``), the 
 serve line's interaction against a stand-in server speaking the WebSocket protocol as
 ``manytalk serve`` does: the two round trips, the stop line and exit status 0, a wrong answer, a
 token leaked to standard error and a server that does not stop. The script itself is checked to
-parse and to answer ``--help``; its full run is the release gate's step 6."""
+parse and to answer ``--help``; its full run is the release gate's step 6. Since slice WS-N1.2
+(ADR-024 C.2, item 4) a line runs through PowerShell on Windows: its command line is checked on
+every platform and run on Windows, and the block's lines here are ones both shells run."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import textwrap
 import time
@@ -25,9 +29,12 @@ from unittest import mock
 
 from helpers import REPO
 
+import proctree
 import quickstart_check as qc
 
 SCRIPT = REPO / "scripts" / "quickstart-check.sh"
+BASH = proctree.which("bash")
+WINDOWS = os.name == "nt"
 
 
 def readme(block: str, *, before: str = "", after: str = "## Next\n\n```sh\nnot this  # no\n```\n") -> str:
@@ -113,7 +120,7 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(qc.redact('{"url": "/ws?token=ff00"}'), '{"url": "/ws?token=…"}')
 
     def test_the_lines_command(self):
-        result = subprocess.run(["python3", "-B", str(REPO / "tools" / "quickstart_check.py"), "lines",
+        result = subprocess.run([sys.executable, "-B", str(REPO / "tools" / "quickstart_check.py"), "lines",
                                  str(REPO / "README.md")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         kinds = [line.split("\t")[0] for line in result.stdout.splitlines()]
@@ -188,7 +195,7 @@ class StubTests(unittest.TestCase):
         self.root = Path(tmp.name)
         stub = self.root / "bin" / "manytalk"
         stub.parent.mkdir()
-        stub.write_text(STUB, encoding="utf-8")
+        stub.write_text(STUB, encoding="utf-8", newline="\n")
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
 
     def serve_line(self) -> qc.Line:
@@ -239,19 +246,20 @@ class StubTests(unittest.TestCase):
         self.assertIn("cannot start target/release/manytalk", verdict)
 
     def test_a_block_runs_line_by_line_and_every_status_counts(self):
+        # Lines both shells run: bash on POSIX, PowerShell on Windows (ADR-024 C.2, item 4).
         (self.root / "README.md").write_text(readme("""
-            echo one > one.txt          # writes one.txt
-            test -f one.txt             # finds it: the lines share the directory
-            bin/manytalk serve          # the stand-in server
-            """), encoding="utf-8")
+            python3 -c "open('one.txt','w').write('one')"     # writes one.txt
+            python3 -c "import os; os.stat('one.txt')"        # finds it: the lines share the directory
+            bin/manytalk serve                                # the stand-in server
+            """), encoding="utf-8", newline="\n")
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"STUB_MODE": "ok"}), contextlib.redirect_stdout(out):
             self.assertEqual(qc.run_block(self.root / "README.md", self.root), 0, out.getvalue())
         self.assertIn("quickstart: passed: all 3 lines, every exit status 0", out.getvalue())
         (self.root / "README.md").write_text(readme("""
-            false                       # fails
-            bin/manytalk serve          # the stand-in server
-            """), encoding="utf-8")
+            python3 -c "raise SystemExit(1)"   # fails
+            bin/manytalk serve                 # the stand-in server
+            """), encoding="utf-8", newline="\n")
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"STUB_MODE": "ok"}), contextlib.redirect_stdout(out):
             self.assertEqual(qc.run_block(self.root / "README.md", self.root), 1)
@@ -259,7 +267,9 @@ class StubTests(unittest.TestCase):
         self.assertIn("quickstart: FAILED: 1 of 2 lines", out.getvalue())
 
     def test_a_line_over_its_limit_is_stopped_with_its_process_group(self):
-        line = qc.block_lines(readme(f"sleep 30 & sleep 30; wait   # two sleepers\n{SERVE}"))[0]
+        sleepers = ('python3 -c "import subprocess, sys, time; '
+                    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); time.sleep(30)\"")
+        line = qc.block_lines(readme(f"{sleepers}   # two sleepers\n{SERVE}"))[0]
         started = time.monotonic()
         with mock.patch.object(qc, "LINE_LIMIT", 1.0):
             passed, verdict = qc.run_line(line, self.root)
@@ -272,19 +282,48 @@ class StubTests(unittest.TestCase):
         self.assertIn("exit status 3", verdict)
 
 
+class PowerShellTests(unittest.TestCase):
+    """ADR-024 C.2, item 4: on Windows a block line runs through PowerShell as an encoded command."""
+
+    def test_the_line_is_an_encoded_command_that_answers_its_status(self):
+        command = "target/release/manytalk run --eval '3 + 4'"
+        argv = qc.line_argv(command, windows=True)
+        self.assertEqual(argv[1:4], ["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        self.assertEqual(Path(argv[0]).stem.lower(), "powershell")
+        script = base64.b64decode(argv[4]).decode("utf-16-le")
+        self.assertEqual(script.splitlines()[2], command)
+        self.assertIn("$ProgressPreference = 'SilentlyContinue'", script)
+        self.assertIn("if ($null -ne $global:LASTEXITCODE) { exit $global:LASTEXITCODE }", script)
+        self.assertIn("if ($ok) { exit 0 } else { exit 1 }", script)
+        self.assertEqual(qc.line_argv(command, windows=False), ["bash", "-c", command])
+
+    @unittest.skipUnless(WINDOWS, "Windows: PowerShell runs the line")
+    def test_powershell_answers_the_native_status_and_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for text, passed, said in (("cmd /c exit 3   # fails", False, "exit status 3"),
+                                       ("Write-Output hi   # a cmdlet", True, "exit status 0"),
+                                       ("Get-Item C:\\no-such-file-n12   # fails", False, "exit status 1")):
+                with self.subTest(line=text):
+                    line = qc.block_lines(readme(f"{text}\n{SERVE}"))[0]
+                    result = qc.run_line(line, Path(tmp))
+                    self.assertEqual(result[0], passed, result)
+                    self.assertIn(said, result[1])
+
+
 class ScriptTests(unittest.TestCase):
     def test_the_script_parses_and_answers_help(self):
-        result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         for flag in ("--warm", "--repo PATH|URL", "--commit REV", "--fresh-cargo-home", "--keep"):
             self.assertIn(flag, result.stdout)
         self.assertIn("ADR-021 G.5", result.stdout)
         self.assertIn("CARGO_NET_OFFLINE=true", result.stdout)
-        result = subprocess.run(["bash", str(SCRIPT), "--bogus"], capture_output=True, text=True)
+        self.assertIn("ADR-024 C.2", result.stdout)
+        result = subprocess.run([BASH, str(SCRIPT), "--bogus"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
-        result = subprocess.run(["bash", str(SCRIPT), "--warm", "--commit", "HEAD"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--warm", "--commit", "HEAD"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
 
     def test_the_script_holds_g5s_conditions(self):
