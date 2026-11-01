@@ -19,7 +19,14 @@ Windows :func:`command` resolves the name first: ``python3`` and ``python`` are 
 to the command's working directory with ``PATHEXT``'s extensions (``target/release/manytalk`` is
 ``manytalk.exe``), a file that begins with ``#!`` runs under its interpreter (``python3`` this
 one; ``bash``, ``sh`` and ``perl`` ``PATH``'s; an interpreter named by a whole path), and a leading
-``env NAME=VALUE …`` sets the variables itself. On POSIX nothing is changed.
+``env NAME=VALUE …`` sets the variables itself. Two facts of the owner's machine make that
+resolution load-bearing: ``python3`` there is an *app execution alias*, and the interpreter it
+starts runs **outside the job** of the process that started it (measured: a ``python3`` started
+by PowerShell outlived its tree's stop), so a tree names the interpreter by its own path; and an
+MSYS program started by a native one reads its command line back its own way — an unquoted
+argument is globbed (``[^\\s"]+`` arrives as ``[^s]+``), a doubled backslash inside quotes
+collapses —, so an MSYS program (known by its import of ``msys-2.0.dll``) gets its command line
+in MSYS's quoting (:func:`args`, :func:`msys_quote`). On POSIX nothing is changed.
 
 **A pipe read with a thread** (C.2, item 1): :class:`LineReader` reads a child's output on a thread
 of its own, line by line, where the tools used a selector, which Windows offers for sockets only.
@@ -49,6 +56,7 @@ tree first (POSIX; on Windows the job's kill-on-close does).
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import queue
 import re
@@ -149,6 +157,38 @@ def command(argv: list[str] | tuple[str, ...], cwd: str | os.PathLike | None = N
     if path.is_file():
         return [str(path), *rest]
     return [name, *rest]
+
+
+@functools.lru_cache(maxsize=64)
+def is_msys(program: str) -> bool:
+    """Whether ``program`` is an MSYS program — Git Bash's ``bash``, ``sh``, ``perl``, ``grep`` —,
+    known by its import of ``msys-2.0.dll`` (tools/pe_imports.py); ``False`` for anything else or
+    unreadable."""
+    try:
+        import pe_imports
+        with open(program, "rb") as f:
+            image = pe_imports.read(f.read())
+    except (OSError, ValueError, ImportError):
+        return False
+    return any(dll.lower() == "msys-2.0.dll" for dll in image.imports + image.delay_imports)
+
+
+def msys_quote(arg: str) -> str:
+    """An argument as an MSYS program reads its command line back: in double quotes, every
+    backslash doubled and every double quote escaped. MSYS globs an argument a native program
+    passes unquoted — ``[^\\s"]+`` arrives as ``[^s]+`` — and collapses a doubled backslash inside
+    quotes, unlike Windows' own rule (measured on the owner's machine over 28 arguments)."""
+    return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def args(argv, cwd=None, *, windows: bool = WINDOWS):
+    """What to hand ``subprocess`` for ``argv``: :func:`command`'s list; on Windows, for an MSYS
+    program, the command line as one string in MSYS's quoting (:func:`msys_quote`), so that every
+    argument arrives as given."""
+    resolved = command(argv, cwd, windows=windows)
+    if windows and resolved and is_msys(resolved[0]):
+        return " ".join(msys_quote(arg) for arg in resolved)
+    return resolved
 
 
 def split_env(argv: list[str], env: dict | None, *, windows: bool = WINDOWS) -> tuple[list[str], dict | None]:
@@ -343,14 +383,13 @@ class Tree:
         """Starts ``argv`` (resolved by :func:`command`) as a tree; raises ``OSError`` (a missing
         program among them) as ``subprocess.Popen`` does."""
         argv, env = split_env([str(a) for a in argv], env)
-        argv = command(argv, cwd)
         if not WINDOWS:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
-                                    start_new_session=True)
+            proc = subprocess.Popen(command(argv, cwd), cwd=cwd, env=env, stdin=stdin, stdout=stdout,
+                                    stderr=stderr, start_new_session=True)
             return cls(proc)
         job = Job()
         try:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
+            proc = subprocess.Popen(args(argv, cwd), cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
                                     creationflags=_Win32.CREATE_SUSPENDED)
         except BaseException:
             job.close()

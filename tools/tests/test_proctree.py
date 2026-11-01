@@ -122,6 +122,26 @@ class CommandTests(unittest.TestCase):
         self.write("bin/plain", "echo no shebang\n")
         self.assertEqual(self.windows(["bin/plain"]), [str(self.root / "bin" / "plain")])
 
+    def test_an_msys_programs_command_line_is_quoted_its_way(self):
+        # MSYS globs an argument a native program passes unquoted and collapses a doubled backslash
+        # inside quotes: every argument in quotes, every backslash doubled, every quote escaped.
+        self.assertEqual(proctree.msys_quote('a\\b"c'), '"a\\\\b\\"c"')
+        self.assertEqual(proctree.msys_quote(""), '""')
+        self.assertEqual(proctree.args(["bash", "-c", "x"], windows=False), ["bash", "-c", "x"])
+        # A program that is no MSYS program keeps its argument list.
+        self.assertFalse(proctree.is_msys(sys.executable) and not WINDOWS)
+
+    @unittest.skipUnless(WINDOWS, "Windows: Git Bash's bash is an MSYS program")
+    def test_every_argument_reaches_git_bash_as_given(self):
+        bash = proctree.which("bash")
+        self.assertTrue(proctree.is_msys(bash), bash)
+        self.assertFalse(proctree.is_msys(sys.executable))
+        cases = ['s/token=[^\\s&"\\x27<>\\\\]+/token=\\xe2\\x80\\xa6/g', "a*b?c", "C:\\Users\\x\\y z\\", "",
+                 '"quoted"', "{a,b}", "line\nbreak", "C:/a/x.json,C:/a/y.json", "\\\\server\\share"]
+        program = 'for a in "$@"; do printf "%s\\0" "$a"; done'
+        result = subprocess.run(proctree.args([bash, "-c", program, "x", *cases]), capture_output=True)
+        self.assertEqual(result.stdout.decode().split("\0")[:-1], cases)
+
     def test_env_is_taken_apart_on_windows_only(self):
         argv = ["env", "MT_RESULTS=C:/x/rust.json", "MT_SOAK_SEEDS=7", "cargo", "test"]
         rest, env = proctree.split_env(argv, {"PATH": "p"}, windows=True)
