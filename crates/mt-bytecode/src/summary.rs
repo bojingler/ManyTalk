@@ -18,15 +18,18 @@
 //! `storeGlobal` 0x13 or `popStoreGlobal` 0x1B in the method or any of its blocks; the temporary
 //! stores 0x11, 0x19 and 0x1C are the attempt's own frames'), `NO_THIS_CONTEXT` (no
 //! `pushThisContext` 0x09), `NO_RECEIVER_READ` (no `pushReceiverVariable` 0x00,
-//! `storeReceiverVariable` or `popStoreReceiverVariable`: the method's own code never touches the
-//! receiver's slots, which admits an ordinary receiver, C.1), `PRIMITIVE_OK` (the method's own
-//! `<primitive:>` is `Pure`, `ImmutableRead`, `ManagedReadWrite` or absent, and not `objectId`,
-//! §2.5), `HAS_LOOP` (a `jumpBackward` 0x33 anywhere: the cost hint) and `sends` (the `send` and
-//! `superSend` count, saturating at 15: the other hint; `sendSpecial` is arithmetic and
-//! comparison, never a candidate). [`Candidacy::may_speculate`] is `NO_MANAGED_STORE &&
-//! NO_THIS_CONTEXT && PRIMITIVE_OK`; the predictor (H.2) refines it with the hints and the site's
-//! history. Code that does not decode — which verified code never is — answers the conservative
-//! summary: nothing may speculate.
+//! `storeReceiverVariable` or `popStoreReceiverVariable`, and since slice WS-L1.6 no `pushSelf`
+//! 0x05 but one that a `returnMethod` 0x40 follows directly: the method's own code neither touches
+//! the receiver's slots nor hands the receiver on — a send to `self`, `self` passed on, `self` a
+//! block answers or returns non-locally —, which admits an ordinary receiver, C.1; the method's own
+//! `^ self` reads nothing of it), `PRIMITIVE_OK` (the method's own `<primitive:>` is `Pure`,
+//! `ImmutableRead`, `ManagedReadWrite` or absent, and not `objectId`, §2.5), `HAS_LOOP` (a
+//! `jumpBackward` 0x33 anywhere: the cost hint) and `sends` (the `send` and `superSend` count,
+//! saturating at 15: the other hint; `sendSpecial` is arithmetic and comparison, never a
+//! candidate). [`Candidacy::may_speculate`] is `NO_MANAGED_STORE && NO_THIS_CONTEXT &&
+//! PRIMITIVE_OK`; the predictor (H.2) refines it with the hints and the site's history. Code that
+//! does not decode — which verified code never is — answers the conservative summary: nothing may
+//! speculate.
 
 use crate::model::{CompiledMethod, EffectCategory};
 use crate::opcode::Instruction;
@@ -43,8 +46,10 @@ impl Candidacy {
     pub const NO_MANAGED_STORE: u16 = 1 << 0;
     /// No `pushThisContext` (E.1's row 8; ADR-009 P8).
     pub const NO_THIS_CONTEXT: u16 = 1 << 1;
-    /// No read or store of a receiver variable: the method's own code never touches `self`'s
-    /// slots, so an ordinary receiver is admitted (C.1; open question 16).
+    /// No read or store of a receiver variable and, since slice WS-L1.6, no push of `self` but
+    /// one a `returnMethod` follows directly (the method's own `^ self`): the method's own code
+    /// neither touches `self`'s slots nor hands `self` on, so an ordinary receiver is admitted
+    /// (C.1; open question 16; D51).
     pub const NO_RECEIVER_READ: u16 = 1 << 2;
     /// The method's own primitive, if any, is `Pure`, `ImmutableRead` or `ManagedReadWrite` and
     /// not `objectId` (§2.5: observing an ID reserves it).
@@ -125,7 +130,7 @@ pub fn candidacy_of<'a>(
         let Ok(decoded) = Instruction::decode_all(code) else {
             return Candidacy::NONE;
         };
-        for (_, instruction) in decoded {
+        for (k, &(_, instruction)) in decoded.iter().enumerate() {
             match instruction {
                 Instruction::StoreReceiverVariable(_)
                 | Instruction::PopStoreReceiverVariable(_) => {
@@ -137,6 +142,20 @@ pub fn candidacy_of<'a>(
                 | Instruction::StoreGlobal(_)
                 | Instruction::PopStoreGlobal(_) => no_managed_store = false,
                 Instruction::PushReceiverVariable(_) => no_receiver_read = false,
+                // Slice WS-L1.6 (D51; C9.1's row 5): a push of `self` hands the receiver on —
+                // its own sends to `self`, `self` passed on as an argument, `self` a block answers
+                // or returns non-locally (`returnNonLocal`) —, which reads it as surely as a slot
+                // read. The method's own return of the receiver, `pushSelf` followed directly by
+                // `returnMethod` (`^ self`, the implicit return of every method that ends without
+                // one, an inlined branch's), reads nothing of it: the slice measured counting it
+                // too and kept this leaner rule (ADR-022's notes of slice L1.6).
+                Instruction::PushSelf => {
+                    let returned =
+                        matches!(decoded.get(k + 1), Some((_, Instruction::ReturnMethod)));
+                    if !returned {
+                        no_receiver_read = false;
+                    }
+                }
                 Instruction::PushThisContext => no_this_context = false,
                 Instruction::JumpBackward(_) => has_loop = true,
                 Instruction::Send { .. } | Instruction::SuperSend { .. } => {
@@ -236,7 +255,9 @@ mod tests {
 
     #[test]
     fn a_pure_straight_line_method_may_speculate_with_its_send_count() {
-        // `^ (self f: 1) + (self g: 2)`: two sends, no loop, nothing of the receiver's.
+        // `^ (self f: 1) + (self g: 2)`: two sends, no loop; since slice WS-L1.6 the sends to
+        // `self` read the receiver, so only a receiver of tag 1, a class or an immediate is
+        // admitted.
         let m = method(
             &[
                 I::PushSelf,
@@ -257,7 +278,10 @@ mod tests {
             vec![],
         );
         let c = candidacy(&m);
-        assert_eq!(c.bits(), ALL_CLEAN | (2 << 8));
+        assert_eq!(
+            c.bits(),
+            (ALL_CLEAN & !Candidacy::NO_RECEIVER_READ) | (2 << 8)
+        );
         assert!(c.may_speculate());
         assert_eq!(c.sends(), 2, "sendSpecial is not counted");
         assert!(!c.has(Candidacy::HAS_LOOP));
@@ -375,6 +399,133 @@ mod tests {
             )],
         );
         assert!(!candidacy(&nested).has(Candidacy::NO_THIS_CONTEXT));
+    }
+
+    #[test]
+    fn a_push_of_self_reads_the_receiver_but_its_return_does_not() {
+        // Slice WS-L1.6 (D51; C9.1's row 5): a push of `self` clears NO_RECEIVER_READ — a send to
+        // `self`, `self` passed on as an argument, `self` a block answers or returns non-locally,
+        // in the method or any of its blocks — and the method stays a candidate for tag-1, class
+        // and immediate receivers.
+        let read = Candidacy::NO_RECEIVER_READ;
+        let send_to_self = method(
+            &[
+                I::PushSelf,
+                I::Send {
+                    selector: 0,
+                    arity: 0,
+                },
+                I::ReturnMethod,
+            ],
+            vec![Literal::Symbol("next".into())],
+        );
+        let passed_on = method(
+            &[
+                I::PushLiteral(0),
+                I::PushSelf,
+                I::Send {
+                    selector: 1,
+                    arity: 1,
+                },
+                I::ReturnMethod,
+            ],
+            vec![Literal::Nil, Literal::Symbol("add:".into())],
+        );
+        let in_a_block = method(
+            &[
+                I::CreateBlock {
+                    block: 0,
+                    copied: 0,
+                },
+                I::ReturnMethod,
+            ],
+            vec![block(
+                &[
+                    I::PushSelf,
+                    I::Send {
+                        selector: 0,
+                        arity: 0,
+                    },
+                    I::ReturnBlock,
+                ],
+                vec![Literal::Symbol("peek".into())],
+            )],
+        );
+        let block_answers_self = method(
+            &[
+                I::CreateBlock {
+                    block: 0,
+                    copied: 0,
+                },
+                I::ReturnMethod,
+            ],
+            vec![block(&[I::PushSelf, I::ReturnBlock], vec![])],
+        );
+        let sent_then_returned = method(
+            &[
+                I::PushSelf,
+                I::Send {
+                    selector: 0,
+                    arity: 0,
+                },
+                I::Pop,
+                I::PushSelf,
+                I::ReturnMethod,
+            ],
+            vec![Literal::Symbol("next".into())],
+        );
+        // `[ ^ self ]`, a real block's non-local return (`returnNonLocal`; `returnMethod` is
+        // method code only): the rule as measured leaves out the method's own return alone.
+        let returned_from_a_block = method(
+            &[
+                I::CreateBlock {
+                    block: 0,
+                    copied: 0,
+                },
+                I::ReturnMethod,
+            ],
+            vec![block(&[I::PushSelf, I::ReturnNonLocal], vec![])],
+        );
+        for (what, m) in [
+            ("a send to self", &send_to_self),
+            ("self passed on", &passed_on),
+            ("a send to self in a block", &in_a_block),
+            ("a block answering self", &block_answers_self),
+            ("a send to self, then ^ self", &sent_then_returned),
+            ("^ self from a real block", &returned_from_a_block),
+        ] {
+            let c = candidacy(m);
+            assert!(!c.has(read), "{what}");
+            assert!(
+                c.may_speculate(),
+                "{what}: still a candidate for other receivers"
+            );
+        }
+        // The method's own `^ self` — `pushSelf` followed directly by `returnMethod`: an explicit
+        // one, the implicit one of a method that ends without a return, one in a branch the
+        // compiler inlines (`flag ifTrue: [ ^ self ]`) — returns the receiver and reads nothing
+        // of it. It keeps the bit, and it is the only push of `self` the rule leaves out.
+        let returns_self = method(&[I::PushSelf, I::ReturnMethod], vec![]);
+        // `flag ifTrue: [ ^ self ]. ^ nil`: the branch skips `pushSelf` and `returnMethod`.
+        let returns_self_in_a_branch = method(
+            &[
+                I::PushTemporary(0),
+                I::JumpIfFalse(2),
+                I::PushSelf,
+                I::ReturnMethod,
+                I::PushNil,
+                I::ReturnMethod,
+            ],
+            vec![],
+        );
+        for (what, m) in [
+            ("^ self", &returns_self),
+            ("^ self in an inlined branch", &returns_self_in_a_branch),
+        ] {
+            let c = candidacy(m);
+            assert!(c.has(read), "{what}");
+            assert_eq!(c.bits(), ALL_CLEAN, "{what}: nothing else either");
+        }
     }
 
     #[test]

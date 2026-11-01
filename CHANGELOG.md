@@ -459,6 +459,16 @@ from 0.1.0 on.
   and shares them among workers 4.1 % (13 % of the soak's selection), and three primitive columns
   nothing. The recommendation, the runtime's levers rather than a language mechanism, is the
   owner's decision D51.
+- Under `--level0`, a method that sends to `self`, passes `self` on or answers it from a block
+  speculates only on an immediate, a value or other read-only object, or a class (slice WS-L1.6, the
+  owner's decision D51; ADR-022 B.3, C.1). A push of `self` clears the candidacy summary's
+  `NO_RECEIVER_READ`, except the method's own `^ self`. An ordinary receiver is refused at
+  candidacy, which the predictor learns from, where an attempt was dropped at its first read or ran
+  its whole body guarded while the caller waited. The corpus's tests under the flag run 3.4 % faster
+  with the parallel executor and 0.7 % with the reference one, the soak's selection 7.0 %; the
+  reference run's attempts fall from 89 227 to 69 845 and its drops from 18 777 to 6 942. The
+  kernels, the idle rows, thrash, the long loop and the flag-off checks (10.03×, 9.13×, 5.67×) hold
+  (ADR-022 "Implementation notes of slice L1.6"). Without the flag nothing changes.
 
 ### Fixed
 

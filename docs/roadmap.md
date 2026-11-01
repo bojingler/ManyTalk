@@ -2143,6 +2143,17 @@ safe wrappers in a small crate of their own, `mt-platform`, and the archive stay
 through the owner's own SSH access, and the baseline on Windows is information. Slices WS-N1.1 and
 WS-N1.2 start, WS-N1.3 follows N1.1, and WS-N2.1 visits the machine after the three.
 
+Slice WS-L1.6 (2026-11-01) built the summary's rule for sends to `self` (D51, C9.1's row 5). A push
+of `self` clears `NO_RECEIVER_READ`, except the method's own `^ self`, which the slice measured both
+ways and left out. So a method that sends to `self`, passes `self` on or answers it from a block
+speculates only on an immediate, a value or other read-only object, or a class. An ordinary receiver
+is refused at candidacy, cheaply, where an attempt was dropped or ran its body guarded while the
+caller waited. Under the flag the corpus's tests run 3.4 % faster with the parallel executor and
+0.7 % with the reference one, and the soak's selection 7.0 %. The kernels, the idle rows, thrash,
+the long loop and the flag-off checks hold. C9.1's prototype had read 3.1 % under the reference
+executor; 2 points of it were one test method that main's image never tries (ADR-022 "Implementation
+notes of slice L1.6").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
