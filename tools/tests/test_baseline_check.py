@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 import time
@@ -122,7 +123,7 @@ class Repository:
     def write(self, rel: str, text: str) -> None:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     def commit(self, message: str) -> None:
         self.git("add", "-A")
@@ -302,7 +303,7 @@ class BaselineCheckTests(unittest.TestCase):
 
     def test_the_command_line(self):
         self.repo.write("RESULTS.md", results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
-        tool = ["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+        tool = [sys.executable, "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
                 "--repo", str(self.repo.root)]
         code, out = run(tool + ["--this-machine", "Mac16,6:12:4"])
         self.assertEqual(code, 0, out)
@@ -312,7 +313,7 @@ class BaselineCheckTests(unittest.TestCase):
         code, out = run(tool + ["--this-machine", "Mac16,6:12:4"])
         self.assertEqual(code, 1, out)
         self.assertIn("re-measure the baseline on this tree", out)
-        code, out = run(["python3", "-B", str(REPO / "tools" / "baseline_check.py"), "--help"])
+        code, out = run([sys.executable, "-B", str(REPO / "tools" / "baseline_check.py"), "--help"])
         self.assertEqual(code, 0, out)
         self.assertIn("--with-benches", out)
         self.assertIn("--this-machine", out)
@@ -376,8 +377,8 @@ class BaselineCheckTests(unittest.TestCase):
     def test_the_command_line_on_another_machine_passes_with_the_note(self):
         self.repo.write("RESULTS.md", results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
         saved = self.repo.root / "scaling.out"
-        saved.write_text(BENCH_OUTPUT, encoding="utf-8")
-        tool = ["python3", "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
+        saved.write_text(BENCH_OUTPUT, encoding="utf-8", newline="\n")
+        tool = [sys.executable, "-B", str(REPO / "tools" / "baseline_check.py"), str(self.repo.root / "RESULTS.md"),
                 "--repo", str(self.repo.root), "--bench-output", str(saved)]
         code, out = run(tool + ["--this-machine", "Mac15,14:24:8"])
         self.assertEqual(code, 0, out)
@@ -444,7 +445,7 @@ class BenchOutputTests(unittest.TestCase):
             baseline_check.release_lock(lock)
             self.assertFalse(lock.exists())
             # Another measurer's lock is never removed.
-            lock.write_text("1\n")
+            lock.write_text("1\n", newline="\n")
             baseline_check.release_lock(lock)
             self.assertTrue(lock.exists())
 
@@ -499,14 +500,33 @@ class ContractTests(unittest.TestCase):
                          ("hw.model", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu"))
 
     def test_this_machine_is_read_from_sysctl_or_answers_none(self):
+        # A Mac is read from sysctl; another system is described by tools/machine.py (ADR-024 C.2,
+        # item 5) and is never the release machine.
         machine = baseline_check.this_machine()
-        if machine is not None:
-            self.assertTrue(machine.model)
-            self.assertGreater(machine.performance, 0)
+        if sys.platform == "darwin":
+            if machine is not None:
+                self.assertTrue(machine.model)
+                self.assertGreater(machine.performance, 0)
+        else:
+            self.assertIsInstance(machine, baseline_check.OtherMachine)
+            self.assertIn("logical processors", machine.describe())
         self.assertEqual(baseline_check.Machine.parse("Mac16,6:12:4"), RELEASE)
         for bad in ("Mac16,6:12", ":12:4", "Mac16,6:x:4"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 baseline_check.Machine.parse(bad)
+
+    def test_a_machine_that_is_no_mac_is_never_the_release_machine(self):
+        # The owner's Windows machine (D52): the step passes with the note, naming the machine.
+        text = (REPO / "crates" / "mt-conformance" / "benches" / "RESULTS.md").read_text(encoding="utf-8")
+        section = baseline_check.find_section(text)
+        other = baseline_check.OtherMachine("AMD Ryzen Threadripper PRO 9985WX 64-Cores (Windows): 64 cores, "
+                                            "128 logical processors in 2 processor groups of up to 64")
+        self.assertNotEqual(other, RELEASE)
+        report = baseline_check.Report()
+        self.assertFalse(baseline_check.check_machine(section, other, report))
+        self.assertIn("machine: not the release machine (D39): the release machine is Mac16,6, 12 performance and 4 "
+                      "efficiency cores (from its **Machine:** paragraph), this machine is AMD Ryzen Threadripper PRO "
+                      "9985WX 64-Cores (Windows)", report.lines[0])
 
 
 def run(argv: list[str]) -> tuple[int, str]:

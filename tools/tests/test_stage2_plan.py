@@ -71,7 +71,7 @@ class PlanCase(ToolCase):
 
     def write_plan(self, rows: list[dict]) -> None:
         self.plan_path.parent.mkdir(parents=True, exist_ok=True)
-        self.plan_path.write_text(render_plan(rows), encoding="utf-8")
+        self.plan_path.write_text(render_plan(rows), encoding="utf-8", newline="\n")
 
     def run_plan(self, *extra: str):
         return self.run_main(stage2_plan.main, [*extra, "--matrix", str(self.matrix_path), "--plan", str(self.plan_path)])
@@ -184,11 +184,11 @@ class CheckTests(PlanCase):
                                                        "--plan", str(self.plan_path)])
         self.assertEqual(code, 2)
         self.assertIn("cannot read matrix", err)
-        self.plan_path.write_text("row = 3\n", encoding="utf-8")
+        self.plan_path.write_text("row = 3\n", encoding="utf-8", newline="\n")
         code, _, err = self.run_plan("--check")
         self.assertEqual(code, 2)
         self.assertIn("'row' must be an array of tables", err)
-        self.plan_path.write_text("[[row]\n", encoding="utf-8")
+        self.plan_path.write_text("[[row]\n", encoding="utf-8", newline="\n")
         code, _, err = self.run_plan("--check")
         self.assertEqual(code, 2)
         self.assertIn("cannot read plan", err)
