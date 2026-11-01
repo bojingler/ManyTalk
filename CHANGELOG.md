@@ -86,7 +86,7 @@ from 0.1.0 on.
   (`server.cancelEvaluation`), its session going on ([docs/web-tools.md](docs/web-tools.md),
   [ADR-008](docs/adr/ADR-008-web-protocol-and-security.md)); `web/embed.py` cuts an asset into
   literals of at most 8 KB, which the image's parser reads in a fifth of the time
-  ([web/EMBED.md](web/EMBED.md)).
+  (`web/EMBED.md`).
 - ADR-023 (Proposed, 2026-10-29, revised after its independent review), the design of weak
   references for M8 by the owner's decision D44 ([ADR-023](docs/adr/ADR-023-weak-references.md)):
   W1, the corpus concept — `WeakArray`, `WeakIdentitySet`, `Ephemeron`,
@@ -272,7 +272,7 @@ from 0.1.0 on.
   2, tried for the corpus's cost, was not confirmed beside it and takes part of its gain — both
   measured in scratch builds with slice WS-L1.4's change, which ships them as the integrator
   decides. The go/no-go table is in
-  [crates/mt-conformance/benches/RESULTS.md](crates/mt-conformance/benches/RESULTS.md) and
+  `crates/mt-conformance/benches/RESULTS.md` and
   [ADR-022](docs/adr/ADR-022-m8-restricted-level0-runtime-interfaces.md)'s notes of slice P2.2.
   `level0_costs` brackets every run, gives every candidate send a method of its own — a send from
   a doit's own loop filled its frame's eight slots and measured the full-table path instead —,
