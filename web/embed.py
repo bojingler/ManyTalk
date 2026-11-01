@@ -149,7 +149,8 @@ def main(argv: list[str]) -> int:
         print(f"{TARGET} is up to date")
         return 0
     TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(generated, encoding="utf-8")
+    # LF on every platform: Python's text mode would write CRLF on Windows (ADR-024 B.7).
+    TARGET.write_text(generated, encoding="utf-8", newline="\n")
     print(f"wrote {TARGET} ({len(generated)} characters)")
     return 0
 
