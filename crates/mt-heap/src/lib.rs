@@ -173,6 +173,14 @@ pub struct HeapConfig {
     /// Words reserved per semispace (must stay below `SPACE_STRIDE / 8`). The reservation is
     /// virtual: pages are committed as they are touched. Bounds allocation; a collection may
     /// exceed the threshold by the tails of its copy chunks but never the reservation.
+    ///
+    /// On Windows, whose process heap commits a large allocation when it makes it, a semispace is
+    /// address space reserved for `max_words` words and committed ahead of use (ADR-024 B.6): a
+    /// carve commits up to its end and 16 MiB beyond, and a collection or an image's load commits
+    /// its to-space up to the from-space's carved words before anything moves. So a heap charges
+    /// the system's commit limit with what it has carved, not with its reservation; a commit the
+    /// system refuses is a full space to the allocator (it collects, then reports out of memory),
+    /// and to a collection's copy the process's out-of-memory report.
     pub max_words: usize,
     /// Number of worker slots to create (allocation handles; more can be added with
     /// [`SharedHeap::ensure_workers`]).
