@@ -477,6 +477,7 @@ pub struct EndpointRecord {
     pub state: AtomicU8,                 // Pending | Ready | Claimed | Abandoned | Failed | Cancelled
     pub recipient: Domain,               // Process(pid) in M2; Actor(aid) in M3
     pub producer: Option<ChildIdx>,
+    pub producer_settled: bool,          // WS-K11 (M8): its endpoint step taken, the record kept
     pub unit: Option<UnitId>, pub region: Option<RegionId>,
     pub root: Oop,                       // ledger root while Ready
     pub failure: Oop,                    // FailureDescription or SmallInteger MinimalFailure
@@ -2962,7 +2963,8 @@ ingested (F-34.3-213 and F-34.3-214 `passing`). The changed suites pass under
 two problems outside this slice: F-34.3-211's test (slice A10) raced its own fork at 2 of 4000
 parallel seeds and was fixed; and an abandoned endpoint record leaked once, as after the
 specification's editorial revision. Two soaks since, the second with `MANYTALK_LEDGER_WATCH`
-naming any test that leaves a record live, met no leak; its cause remains open.
+naming any test that leaves a record live, met no leak; its cause remains open. *Most likely
+found in M8: "Fix notes (WS-K11, M8)" below.*
 
 ## Note (2026-10-19): collection cost under parallel execution (roadmap D31)
 
@@ -3512,6 +3514,79 @@ hooks that answer the policy (`mt_authority::TagReissue`, `SessionWeakPolicy`) a
 session as it is wired, beside the tag census, and a collection's leader asks them once the roots —
 among them every process, which reports itself when it is inside a transaction attempt — are
 traced (ADR-023's notes of slice W2.1).
+
+## Fix notes (WS-K11, M8): an endpoint record its producer kept outlived its recipient (2026-11-01)
+
+The release gate of 0.2.0 found it on the owner's x86_64 machine at 63 workers; ADR-024's
+"Implementation notes of slice K11" have the finding and every run. C.1's rule for endpoint
+records — the record lives until the endpoint is terminal *and* its producer has settled, and the
+side that makes both true frees it (§4.20.4) — was kept by every side but the producer, in one
+order.
+
+### The window
+
+At its settlement a transfer-mode producer — a child, or an actor's request turn — takes its
+endpoint step: the executor's `settle_endpoint` turns the still-`Pending` endpoint of a failed or
+cancelled producer `Failed` or `Cancelled`, frees a terminal record, and keeps a `Ready` one for
+the claim. Only afterwards does `Ledger::settle_child` remove the producer's child record, which
+is what the recipient side reads, through `child_lives`, as "the producer has settled". A recipient
+whose termination swept in between (`abandon_endpoints_of`) turned the `Ready` record `Abandoned`
+and its unit to managed discard, found the child still live and kept the record for a late offer;
+the producer, past its endpoint step, never touched the record again. Each side read the other's
+flag, but the producer before it set its own. A claim or an explicit abandonment in the window
+kept the record as well, until the recipient's own termination swept it; a termination in the
+window kept it for good, with the committed count and its recipient's bucket. Most likely this
+was also the record that slice A11's first gate run met once in M4 ("Amendment (2026-10-19):
+observing a cancelled producer", *Verification*), whose cause stayed open.
+
+### Fix
+
+- **`EndpointRecord::producer_settled`** (C.3's record gains the field; endpoint records are not
+  saved, so neither the runtime layout nor the image changes): the bound producer has taken its
+  endpoint step and kept the record — its offer, if it made one, is behind it.
+- **`Ledger::settle_endpoint(idx, step)`** is the producer's endpoint step, under the slab lock
+  inside a `NoAllocZone` (§27.6.8): the caller's transition with its handle's writes, then the
+  record freed when the endpoint is terminal and marked otherwise; a freed record's bookkeeping
+  follows outside the zone, as `free_endpoint`'s does. The executor's `settle_endpoint` and the
+  actors' `end_endpoint` call it.
+- **`EndpointRecord::awaits_producer(child_settled)`**: a producer is bound, has not taken its step
+  and its child record lives. The termination's sweep frees a terminal record that awaits no
+  producer; `Ledger::free_endpoint_once_settled`, the last step of a claim and of an explicit
+  abandonment (`mt-facilities`' `free_if_producer_settled`), does the same, reading the child's
+  record after the slab lock is released.
+- Every order frees the record exactly once: of the producer's step and the recipient side's
+  terminal transition, the one that takes the slab lock second sees the other's mark or state and
+  frees; a second removal meets a stale index.
+- Unchanged: `producer` stays bound, so an endpoint keeps one producer (C.6); the child's record
+  still counts for a producer that never takes the step (a child whose materialisation fault
+  injection refuses settles without it); a transfer collection's endpoints, which no producer is
+  bound to, stay their owner's to dispose of (ADR-018 F.5).
+
+### The other producers and dispositions
+
+- *A transfer collection's callback* (the executor's invocation branch) takes the same step on
+  its operation's private endpoint, received by the invoker, no producer bound: a `Ready` record
+  is kept and marked, and the owner claims every endpoint at the hand-off or abandons them at
+  `dispose_endpoints`, freeing each unconditionally — after every member has settled, so no
+  member's step can follow; the invoker's own termination cannot sweep them sooner, since a
+  structured owner waits for its members (ADR-018 D.6). No window.
+- *A request that never ran* (`actors.rs`' `settle_record`, through `end_endpoint`) settles
+  `Failed` or `Cancelled` — drained by the actor's close, withdrawn, refused at its start —, so
+  its endpoint is terminal at the step and freed there; it takes the ledger's step all the same.
+- *A turn that ran* settles through the executor's child branch, the window's own path, and is
+  fixed with it.
+
+### Tests
+
+In `mt-ledger`: the window's order — the offer, the producer's step, the recipient's termination,
+the child's settlement — leaves no record
+(`a_recipient_terminating_between_the_producers_endpoint_step_and_its_settlement_frees_it`), and
+over every interleaving of a producer's script with a recipient's, 39 schedules, the record lives
+until the producer's step and is freed exactly once by the end: no endpoint record outlives both
+its recipient and its producer
+(`every_interleaving_of_producer_and_recipient_frees_the_endpoint_record_exactly_once`). Without
+the mark, the code before the fix moved into the ledger, the first fails and four schedules of the
+second, each with the recipient's termination between the producer's step and its settlement.
 
 ## Open questions
 
