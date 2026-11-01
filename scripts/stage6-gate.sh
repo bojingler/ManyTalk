@@ -249,8 +249,8 @@ run_step soak-fi $((1800 + 3 * seeds)) "$fi_release" test --image "$image" --par
 run_step soak-rust $((1800 + 6 * seeds)) env MT_RESULTS="$out/results-soak.json" MT_SOAK_SEEDS="$seeds" \
     cargo test -p mt-conformance "${rust_rows[@]}" ${rust_threads[@]+"${rust_threads[@]}"}
 
-# 5. The exit tests that are not rows, release build, and the model check at its full bound (its
-#    about 17 GB whatever the threads).
+# 5. The exit tests that are not rows, release build, and the model check at its full bound, which
+#    takes about 17 GB whatever the threads and so keeps cargo's own.
 run_step exit-tests 3600 cargo test --release -p mt-conformance --test tx_stress --test shared_cells \
     --test tx_grants --test tx_families ${rust_threads[@]+"${rust_threads[@]}"}
 run_step model-check 3600 cargo test --release -p mt-conformance --test family_model -- --include-ignored

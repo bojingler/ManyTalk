@@ -18,11 +18,10 @@ quoting stands between the README and the shell —, since the README says the b
 written (B.9); its status is the native command's (``$LASTEXITCODE``), or 1 when a PowerShell
 command failed; every line and the server run as a Job Object (``tools/proctree.py``), which holds
 what they start, and the server's output is read on a thread of its own. The serve line's
-interaction is the only thing replaced: it starts with
-``--port 0`` and a pipe as standard input; the ``serving http://127.0.0.1:<port>/?token=…`` line is
-read; one ``code.source`` round trip (``Integer >> +``) and one ``eval.evaluate`` (``3 + 4``
-answers ``7``) go over a WebSocket to ``/ws`` with the token, as ``crates/manytalk/tests/serve.rs``
-does; then ``stop`` is written to the pipe and the exit status must be 0. The URL and its token are
+interaction is the only thing replaced: it starts with ``--port 0`` and a pipe as standard input;
+the ``serving http://127.0.0.1:<port>/?token=…`` line is read; one ``code.source`` round trip
+(``Integer >> +``) and one ``eval.evaluate`` (``3 + 4`` answers ``7``) go over a WebSocket to
+``/ws`` with the token, as ``crates/manytalk/tests/serve.rs`` does; then ``stop`` is written to the pipe and the exit status must be 0. The URL and its token are
 never printed: the server's standard error is shown with every ``token=…`` redacted, and the
 token reaching it is a failure.
 
