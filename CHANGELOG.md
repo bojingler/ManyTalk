@@ -37,16 +37,16 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   eight, of 10 µs bodies 1.5× and 2.0×; with the flag on and nothing to speculate, a
   dispatch-bound loop runs within about ±1.6 % of its time without the flag (slice WS-P2.3;
   `crates/mt-conformance/benches/RESULTS.md`).
-- **Restricted Level 0's own costs lowered** in M8's last round (slices WS-L1.4 to WS-L1.6 and
-  WS-C9.1; the owner's decisions D48 and D51): a send refused for its receiver or an argument
-  teaches the predictor as a dropped attempt does; an accepted attempt frees its slot at once, so a
-  long loop in a doit or a server keeps speculating; a method dropped or refused three times is not
-  tried again until the code changes; the predictor's floor counts an attempt's own run, 5 µs; a
-  method that sends to `self` or passes it on speculates only on a receiver that is an immediate,
-  a value, a read-only object or a class; and three walks of the corpus sort only the classes they
-  keep. The corpus's own tests now run 4.7 % longer under the flag, where they ran 10–12 %
-  longer when it was first measured. Neither a hint pragma nor a compiler analysis was added
-  (D51): ADR-022's rule that Level 0 adds no syntax stands.
+- **Restricted Level 0's own costs lowered** after the measurement the go/no-go was taken on
+  (slices WS-L1.4 to WS-L1.6 and WS-C9.1; the owner's decisions D48 and D51): a send refused for
+  its receiver or an argument teaches the predictor as a dropped attempt does; an accepted attempt
+  frees its slot at once, so a long loop in a doit or a server keeps speculating; a method dropped
+  or refused three times is not tried again until the code changes; the predictor's floor counts
+  an attempt's own run, 5 µs; a method that sends to `self` or passes it on speculates only on a
+  receiver that is an immediate, a value, a read-only object or a class; and three walks of the
+  corpus sort only the classes they keep. The corpus's own tests now run 4.7 % longer under the
+  flag, where they ran 10–12 % longer when it was first measured. Neither a hint pragma nor a
+  compiler analysis was added (D51): ADR-022's rule that Level 0 adds no syntax stands.
 - **Weak references** (ADR-023; the owner's decisions D44 and D47): `WeakArray`,
   `WeakIdentitySet`, `WeakIdentityKeyDictionary` and `Ephemeron` hold identity objects without
   keeping them alive. An entry nothing else reaches vanishes at a collection without a message,
