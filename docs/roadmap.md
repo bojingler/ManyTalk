@@ -2143,6 +2143,16 @@ safe wrappers in a small crate of their own, `mt-platform`, and the archive stay
 through the owner's own SSH access, and the baseline on Windows is information. Slices WS-N1.1 and
 WS-N1.2 start, WS-N1.3 follows N1.1, and WS-N2.1 visits the machine after the three.
 
+Slices WS-N1.1 and WS-N1.3 (2026-11-01) built the Windows version's platform layer on the Mac. A
+new crate, `mt-platform`, holds Windows' six foreign calls behind four safe wrappers and is empty
+off Windows. The arms that call it — the entropy, standard input's kind, a socket's waits and
+writes, the heap's semispaces reserved and committed ahead of use — and the browser launch, the
+host's separator, `.cargo/config.toml` and `.gitattributes` change nothing on macOS, whose suites'
+counts and image stay as they were. `scripts/check.sh` lints both Windows targets at every run.
+On the owner's machine the slices' crates and the CLI's tests pass, and the release links for
+x86_64 and ARM64 name their machines; the one surprise was the flood test, whose 32 MiB Windows'
+loopback took in one send (ADR-024 "Implementation notes of slices N1.1 and N1.3").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
