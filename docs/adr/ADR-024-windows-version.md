@@ -1323,5 +1323,7 @@ in a work directory of the slice's own, Rust 1.99.1 set for it, every command un
   probe are WS-N2.1's; until the first passes, the pool's shutdown may wait 30 s.
 - The processor groups: `ProcessorCount` 128 is .NET's answer; what
   `std::thread::available_parallelism` and the runtime answer is WS-N2.1's to establish.
+- B.2's console path (the hint) and B.9's console encoding need a console, which a command over
+  SSH without a terminal does not have: the owner's minutes at the desktop (D.1, item 7) see them.
 - D.4's run without the ARMv8.1 atomics, on the Mac under the measuring lock, waits for the
   integrator's window.
