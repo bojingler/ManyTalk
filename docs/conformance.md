@@ -154,7 +154,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.1.0",
+    "manytalk": "0.2.0",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -3039,7 +3039,7 @@ tests in their notes.
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
 | A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.2 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the owner's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
-| Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only; `StagedConformance current platforms` answers `#(#'macos-arm64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
+| Linux and every platform but macOS on Apple Silicon and Windows on x86_64 (ARM64 Windows builds from source and is not tested); remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008, ADR-024 | `mt-net` refuses every address but loopback unconditionally; the release archives are arm64 macOS's and, since 0.2 (ADR-024; the owner's decision D52), x86_64 Windows's, one image format on both; `StagedConformance current platforms` answers `#(#'macos-arm64' #'windows-x86_64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
 ordinary Level 0 effect is published", `X-27.6.10-06`) is Level 0's; rows 1 to 5, 7 and 8 pass at
@@ -3076,8 +3076,9 @@ The image carries its own copy as data, the read-only value `StagedConformance c
 levelZero. replay. become. nativeIntegration. describers. persistedImages. parcels. debugger.
 platforms }` — the release's version as `manytalk --version` prints it, `#(1 2 3 4 5 6)`, the
 session's Level 0 mode (`#disabled` in the boot-time record), `#absent`, `#refused`,
-`#primitiveTable`, `#notRun`, `#quiescentOnly`, `#absent`, `#absent`, `#(#'macos-arm64')` —, bound
-in the class-side `initialize` at boot and sealed with it), so that a program — and
+`#primitiveTable`, `#notRun`, `#quiescentOnly`, `#absent`, `#absent`,
+`#(#'macos-arm64' #'windows-x86_64')` —, bound in the class-side `initialize` at boot and sealed
+with it), so that a program — and
 `StagedConformanceTest` — can ask the image what it is. Its facts are stated, not
 computed: no primitive answers the binary's version in the image, so `statement.rs` checks the
 record against `manytalk --version`; its one fact of the session, the Level 0 mode, is read at

@@ -1,7 +1,8 @@
 "Fixture of StagedConformanceTest (row R-21.1-05; ADR-016 §3, §4): a failure delivered
-descriptively whose report field is declared #described. Describers are not part of ManyTalk 0.1,
-so #described encodes exactly as #projection: the report crosses as the ProjectedDescription its
-class's projection produces, and the report's describeForExport is never sent."
+descriptively whose report field is declared #described. Describers are not part of ManyTalk 0.2
+(nor were they of 0.1), so #described encodes exactly as #projection: the report crosses as the
+ProjectedDescription its class's projection produces, and the report's describeForExport is never
+sent."
 Class {
 	#name : #StatementDescribedFailure,
 	#superclass : #Error,

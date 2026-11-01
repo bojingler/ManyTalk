@@ -31,8 +31,8 @@ Level 0 (stage 7): sends of pure methods run ahead on helper workers, their resu
 references the caller resolves at first use, checked by the differential oracle and the two stage-7
 rows. It leaves out broader Level 0 (stage 8), replay, public `become:`, unrestricted native
 integration, describers, persisted non-quiescent images, parcels, a debugger, platforms other than
-macOS on Apple Silicon and remote access, each refused before effect with a test: see the
-staged-conformance statement in
+macOS on Apple Silicon and Windows on x86_64, and remote access, each refused before effect with a
+test: see the staged-conformance statement in
 [docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-02), of which
 the image carries its own copy, `StagedConformance current`. Restricted Level 0's gain is on several
 independent pure sends of 100 µs or more inside one method — 3.15–3.45× for four and 5.10–5.53× for

@@ -2540,7 +2540,7 @@ def classification_view(classification, comment_changed=False):
                     "label": f"{head}. Create new version defines a new class under the name with this header (§28.6.2); "
                              "the old class is retired, and its instances keep it."}
         if subclasses:
-            why = (f"a new version of a class with subclasses is refused in 0.1 — {', '.join(subclasses)} "
+            why = (f"a new version of a class with subclasses is refused — {', '.join(subclasses)} "
                    "would stay under the retired class")
         else:
             why = text[text.rindex("; ") + 2:] if "; " in text else text
@@ -2585,7 +2585,7 @@ SYNTHETIC_CLASSIFICATIONS = [
                "text": "a descriptor-changing change of SyntheticPoint (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}, False),
     ("subclasses", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False,
                     "subclasses": ["SyntheticChild", "SyntheticOther"],
-                    "text": "a descriptor-changing change of SyntheticParent (instanceVariables): never applied to the existing class (§28.6.1); a new version of a class with subclasses is refused in 0.1 (SyntheticChild, SyntheticOther)"}, False),
+                    "text": "a descriptor-changing change of SyntheticParent (instanceVariables): never applied to the existing class (§28.6.1); a new version of a class with subclasses is refused (SyntheticChild, SyntheticOther)"}, False),
     ("refused", {"kind": "refused", "properties": ["name"], "newVersionPossible": False, "subclasses": [],
                  "text": "a rename is refused: define the class under its new name and remove the old one"}, False),
 ]

@@ -1243,7 +1243,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 115539 bytes, in 15 literals of at most 8192 bytes."
+	"web/mt-browser.js, 115532 bytes, in 15 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1480,7 +1480,7 @@ export function classificationView(classification, commentChanged = false) {
         label: `${head}. Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.` };
     }
     const why = subclasses.length > 0
-      ? `a new version of a class with subclasses is refused in 0.1 — ${subclasses.join('', '')} would stay under the retired class`
+      ? `a new version of a class with subclasses is refused — ${subclasses.join('', '')} would stay under the retired class`
       : (text.includes(''; '') ? text.slice(text.lastIndexOf(''; '') + 2) : text);
     return { kind, apply: false, offer: false, properties, label: `${head}, and no new version: ${why}.` };
   }
@@ -1527,9 +1527,9 @@ export function classDetail(entry) {
   } else if (version > 1) {
     parts.push(`v${version}`);
   }
+  return parts.join('' · '');
 '.
-		'  return parts.join('' · '');
-}
+		'}
 
 /** The value a classes list item carries: the name for the class bound to it, name@hash for a retired version. */
 export function classKey(name, classHash = null) {
@@ -1748,9 +1748,9 @@ class MtBrowser extends HTMLElement {
   }
 
   /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
+  async selectPackage(name, restore = null) {
 '.
-		'  async selectPackage(name, restore = null) {
-    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+		'    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
     this.#classInfo = null;
     this.#markSelected(''packages'', name);
     this.#fillList(''classes'', [], null);

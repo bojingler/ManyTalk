@@ -1259,8 +1259,12 @@ PackageManager >> textOf: aKind properties: properties reasons: reasons possible
 
 { #category : #classifying }
 PackageManager >> whyNoNewVersionOf: aClass subclasses: names kernel: kernel [
-	kernel ifTrue: [ ^ 'no new version of a class of Kernel-*, System or SUnit is made in 0.1' ].
-	names isEmpty ifFalse: [ ^ 'a new version of a class with subclasses is refused in 0.1 (', (self listOf: names), ')' ].
+	"Why a descriptor-changing header gets no new version (ADR-021 C.5, C.6): a class of the
+	kernel packages keeps its definition, a class with subclasses gets none (the owner's decision
+	D37, question 12), and a new version recompiles the methods from sources that an image built
+	with --no-sources does not keep."
+	kernel ifTrue: [ ^ 'no new version of a class of Kernel-*, System or SUnit is made' ].
+	names isEmpty ifFalse: [ ^ 'a new version of a class with subclasses is refused (', (self listOf: names), ')' ].
 	^ 'a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)'
 ]
 

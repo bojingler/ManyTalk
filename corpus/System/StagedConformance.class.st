@@ -2,23 +2,26 @@
 §21.6, §34.1, §34.2): the read-only record StagedConformance current, a value built at boot and
 sealed with the class side (ADR-014), so that a program — and StagedConformanceTest, the tests of
 Conformance-Statement — can ask the image what it is. The normative text is the section 'The
-staged-conformance statement of ManyTalk 0.1' of docs/conformance.md; README.md carries a pointer.
+staged-conformance statement of ManyTalk 0.2' of docs/conformance.md; README.md carries a pointer.
 
-ManyTalk 0.1 is a conforming implementation of the reference language: ManyTalk with Level 0
+ManyTalk 0.2 is a conforming implementation of the reference language: ManyTalk with Level 0
 disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation,
-logical reflection and external-effect semantics; every execution is a reference execution, so
-§21.4's refinement obligation holds by construction. My fields, each a Symbol, an Array of
-Symbols or Integers, or a String, name what 0.1 provides and what it leaves out, each refusal
-tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
+logical reflection and external-effect semantics. Every execution without manytalk --level0 is a
+reference execution, so §21.4's refinement obligation holds by construction; with the flag the
+session runs restricted Level 0 (stage 7), whose committed projection refines the reference
+language (ADR-022 A.3). My fields, each a Symbol, an Array of Symbols or Integers, or a String,
+name what 0.2 provides and what it leaves out, each refusal tested by the row named (rows
+R-21.1-01 to R-21.1-08 of the conformance matrix):
 
-- version: the release version, '0.1.0' (ADR-021 G.2) — the version manytalk --version prints;
-  no primitive answers the binary's version in the image, so the record states it and
-  crates/manytalk/tests/statement.rs checks the two agree;
+- version: the release version, '0.2.0' (ADR-021 G.2; ADR-022 M as the owner's decision D47
+  amends it) — the version manytalk --version prints; no primitive answers the binary's version
+  in the image, so the record states it and crates/manytalk/tests/statement.rs checks the two
+  agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
 - levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — off by default; one entry
   point, the session flag manytalk --level0, under which the session runs restricted Level 0
-  (built by WS-L1.1; nothing speculates before it) and this field answers #restricted, #disabled
-  without it; no class, no application primitive. The boot-time record says #disabled, and
+  (ADR-022; slices WS-L1.1 to WS-L1.6) and this field answers #restricted, #disabled without it;
+  no class, no application primitive. The boot-time record says #disabled, and
   current answers it with this field replaced by RuntimeDiagnostics levelZeroMode's answer, the
   one fact of the statement that is the session's rather than the image's. The stage-7 rows of
   the matrix are restricted Level 0's (M8), passing behind the flag once the stage-7 gate runs
@@ -44,17 +47,21 @@ tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
 - parcels: #absent (R-21.1-07; §4.17–4.20 as a load mechanism, decision D9) — manytalk pack is
   refused with exit status 2, and nothing loads a parcel (M10);
 - debugger: #absent (R-21.1-08; §31) — no debug authority, no context inspection or mutation of
-  another process (§28.2); the tools' inspect.* and server.cancelConnection reach no other
-  process's context (M10);
-- platforms: #(#'macos-arm64') — macOS on Apple Silicon; mt-net refuses every address but loopback
-  (M10: Linux; remote access when requested, ADR-008).
+  another process (§28.2); the tools' inspect.*, server.cancelConnection and
+  server.cancelEvaluation reach no other process's context (M10);
+- platforms: #(#'macos-arm64' #'windows-x86_64') — macOS on Apple Silicon and, since 0.2, Windows
+  11 on x86_64 (ADR-024; the owner's decision D52), each with its archive and one image format, the
+  same bytes on both; ARM64 Windows builds from source and is not tested; mt-net refuses every
+  address but loopback (M10: Linux; remote access when requested, ADR-008).
 
-Three things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
+Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
 Level 0's, so F-34.3-142 stays at stage 8; the withdrawn rows are listed in docs/conformance.md by
-identifier with the revision that withdrew them; and a class defined in the image gets its local,
+identifier with the revision that withdrew them; a class defined in the image gets its local,
 dynamic and once bindings from facilities the declaration path allocates, while a class-side
 initialize that stores a fresh identity object at run time is refused with BoundaryViolation
-(ADR-021 C.3, C.8; ADR-011 E.3)."
+(ADR-021 C.3, C.8; ADR-011 E.3); and weak references (§28.4) are part of the reference language
+(ADR-023), their structures holding strongly in region 0, shared storage, lent regions and while
+their owner is inside a transaction attempt, nothing finalized (rows R-28.4-01 to R-28.4-04)."
 Class {
 	#name : #StagedConformance,
 	#superclass : #ValueObject,
@@ -71,7 +78,7 @@ StagedConformance class >> initialize [
 	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
 	against manytalk --version."
 	Current := self basicNew
-		setVersion: '0.1.0'
+		setVersion: '0.2.0'
 		stages: #(1 2 3 4 5 6)
 		levelZero: #disabled
 		replay: #absent
@@ -81,7 +88,7 @@ StagedConformance class >> initialize [
 		persistedImages: #quiescentOnly
 		parcels: #absent
 		debugger: #absent
-		platforms: #(#'macos-arm64');
+		platforms: #(#'macos-arm64' #'windows-x86_64');
 		complete
 ]
 
@@ -195,13 +202,13 @@ StagedConformance >> debugger [
 
 { #category : #accessing }
 StagedConformance >> platforms [
-	"The platforms the release is built for, #(#'macos-arm64')."
+	"The platforms the release is built for, #(#'macos-arm64' #'windows-x86_64') since 0.2 (ADR-024)."
 	^ platforms
 ]
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
-	"'ManyTalk 0.1.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	"'ManyTalk 0.2.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
 	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3)."
 	aStream
 		nextPutAll: 'ManyTalk ';

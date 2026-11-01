@@ -59,7 +59,7 @@
 //!   `#escapeSchema` (exception classes), `#exportProjection` (any class: `{ #fields : { … },
 //!   #limits : { … } }`, ADR-016 §3, read into [`ExportProjectionDecl`]), `#exportDescriber`
 //!   (a selector Symbol, ADR-016 §4: read and kept as data in [`ClassDef::export_describer`],
-//!   never run — describers are an extension ManyTalk 0.1 leaves out, ADR-021 A.2) and
+//!   never run — describers are an extension ManyTalk leaves out, ADR-021 A.2) and
 //!   `#comment`. Every name list
 //!   accepts symbols and strings alike. Unknown keys are kept in [`ClassDef::extra`].
 //! - `Extension` keys: `#name` (required).
@@ -972,7 +972,7 @@ pub struct ClassDef {
     pub export_projection: Option<ExportProjectionDecl>,
     /// `#exportDescriber` (ADR-016 §4): the selector of the describer method the class would
     /// name, kept as data and never run — an export uses the projection (ADR-021 A.2's
-    /// staged-conformance statement lists describers among what 0.1 leaves out).
+    /// staged-conformance statement lists describers among what the release leaves out).
     pub export_describer: Option<String>,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,

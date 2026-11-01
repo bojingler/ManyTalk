@@ -232,7 +232,7 @@ export function classificationView(classification, commentChanged = false) {
         label: `${head}. Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.` };
     }
     const why = subclasses.length > 0
-      ? `a new version of a class with subclasses is refused in 0.1 — ${subclasses.join(', ')} would stay under the retired class`
+      ? `a new version of a class with subclasses is refused — ${subclasses.join(', ')} would stay under the retired class`
       : (text.includes('; ') ? text.slice(text.lastIndexOf('; ') + 2) : text);
     return { kind, apply: false, offer: false, properties, label: `${head}, and no new version: ${why}.` };
   }
