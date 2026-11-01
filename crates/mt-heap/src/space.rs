@@ -7,7 +7,10 @@
 //! measured them), and the acquire/release edges of the handshake (`crate::handshake`) are the
 //! only fences the protocol needs. The reservation is zeroed through the allocator, so the
 //! operating system commits pages lazily; the GC threshold (`SharedHeap::capacity_words`) is a
-//! separate word that grows after collections.
+//! separate word that grows after collections. On Windows, whose process heap commits a large
+//! allocation when it makes it, the words are reserved address space committed ahead of use
+//! instead (ADR-024 B.6; `Words`): `Space::acquire` commits before it carves, and a copy commits
+//! its to-space before anything moves (`Space::commit_for_copy`).
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -292,11 +295,166 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
     }
 }
 
+pub(crate) use words::Words;
+
+/// A space's words off Windows (ADR-024 B.6): a zeroed allocation, the contract of
+/// `zeroed_words`.
+#[cfg(not(windows))]
+mod words {
+    use std::sync::atomic::AtomicU64;
+
+    /// A zeroed allocation, which the operating system maps lazily: pages are committed as they
+    /// are touched.
+    pub(crate) type Words = Box<[AtomicU64]>;
+
+    /// `n` words reserved.
+    pub(super) fn reserve(n: usize) -> Words {
+        super::zeroed_words(n)
+    }
+
+    /// Words allocated already (the loader's from-space).
+    pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
+        words
+    }
+
+    /// Words reserved.
+    #[inline]
+    pub(super) fn reserved(words: &Words) -> usize {
+        words.len()
+    }
+
+    /// Nothing to commit ahead of a carve: pages are committed as they are touched.
+    #[inline]
+    pub(super) fn commit_below(_words: &Words, _end: usize) -> bool {
+        true
+    }
+}
+
+/// A space's words on Windows (ADR-024 B.6), where the process heap commits a large allocation
+/// when it makes it, so a zeroed allocation would charge a heap's whole reservation against the
+/// system's commit limit at once.
+#[cfg(windows)]
+mod words {
+    use std::alloc::{Layout, handle_alloc_error};
+    use std::sync::atomic::AtomicU64;
+
+    use mt_platform::Reservation;
+
+    /// Words committed beyond a carve's end when the carve passes the committed part: 16 MiB, so
+    /// that a system call commits 16 MiB of carves at a time.
+    pub(crate) const COMMIT_STEP_WORDS: usize = (16 << 20) / 8;
+
+    /// A semispace's reservation, committed ahead of its carves (`Space::acquire`), or the words
+    /// the loader allocated already (`Space::over`). Either dereferences to the `[AtomicU64]`
+    /// slice every access path indexes: a reservation's committed prefix, so that no word is
+    /// reachable before its page is committed.
+    pub(crate) enum Words {
+        Reserved {
+            reservation: Reservation,
+            /// Words past which a commit is refused as the system refuses one at its commit
+            /// limit: the reservation's words, fewer in the tests of a refused commit.
+            commit_limit: usize,
+        },
+        Plain(Box<[AtomicU64]>),
+    }
+
+    impl std::ops::Deref for Words {
+        type Target = [AtomicU64];
+
+        #[inline]
+        fn deref(&self) -> &[AtomicU64] {
+            match self {
+                Words::Reserved { reservation, .. } => reservation.committed_words(),
+                Words::Plain(words) => words,
+            }
+        }
+    }
+
+    /// The layout of `n` words, for the process's out-of-memory report.
+    pub(crate) fn layout(n: usize) -> Layout {
+        Layout::array::<u64>(n).unwrap_or_else(|_| Layout::new::<u64>())
+    }
+
+    /// `n` words reserved, none committed. No address space left for them is the process's
+    /// out-of-memory report, as a zeroed allocation's failure is.
+    pub(super) fn reserve(n: usize) -> Words {
+        reserve_with_commit_limit(n, n)
+    }
+
+    /// `n` words reserved whose commits past `commit_limit` words are refused.
+    pub(super) fn reserve_with_commit_limit(n: usize, commit_limit: usize) -> Words {
+        if n == 0 {
+            return Words::Plain(Box::new([]));
+        }
+        match n.checked_mul(8).map(Reservation::new) {
+            Some(Ok(reservation)) => Words::Reserved {
+                reservation,
+                commit_limit,
+            },
+            _ => handle_alloc_error(layout(n)),
+        }
+    }
+
+    /// Words allocated already (the loader's from-space).
+    pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
+        Words::Plain(words)
+    }
+
+    /// Words reserved.
+    #[inline]
+    pub(super) fn reserved(words: &Words) -> usize {
+        match words {
+            Words::Reserved { reservation, .. } => reservation.len() / 8,
+            Words::Plain(words) => words.len(),
+        }
+    }
+
+    /// Commits the words below `end` ahead of a carve, and [`COMMIT_STEP_WORDS`] beyond within
+    /// the reservation; false when the system refuses even the words below `end`.
+    #[inline]
+    pub(super) fn commit_below(words: &Words, end: usize) -> bool {
+        end <= words.len() || commit(words, end, COMMIT_STEP_WORDS).is_ok()
+    }
+
+    /// Commits the words below `end` and up to `step` words beyond, within the reservation, unless
+    /// they are committed; when the system refuses the step, the words below `end` alone. Answers
+    /// the words asked of the system when it refuses those too.
+    #[cold]
+    pub(super) fn commit(words: &Words, end: usize, step: usize) -> Result<(), usize> {
+        let Words::Reserved {
+            reservation,
+            commit_limit,
+        } = words
+        else {
+            return Ok(());
+        };
+        let committed = reservation.committed() / 8;
+        if end <= committed {
+            return Ok(());
+        }
+        let commit_to = |to: usize| {
+            if to > *commit_limit {
+                return Err(to - committed);
+            }
+            reservation.commit_to(to * 8).map_err(|_| to - committed)
+        };
+        let stepped = end.saturating_add(step).min(reserved(words));
+        commit_to(stepped).or_else(|refused| {
+            if stepped > end {
+                commit_to(end)
+            } else {
+                Err(refused)
+            }
+        })
+    }
+}
+
 /// One semispace: `max_words` atomic words at a virtual base. A reference is
 /// `base + 8 * word_index`; the vector never moves, and chunks are carved off `bump` by one
-/// `fetch_add` per TLAB refill (never per object).
+/// `fetch_add` per TLAB refill (never per object). On Windows the words are a reservation
+/// committed ahead of the carves ([`Words`]; ADR-024 B.6).
 pub struct Space {
-    pub(crate) words: Box<[AtomicU64]>,
+    pub(crate) words: Words,
     pub(crate) base: u64,
     /// Bump pointer for chunk acquisition; everything above it is free.
     pub(crate) bump: AtomicUsize,
@@ -309,7 +467,7 @@ impl Space {
             "a space base is a non-zero multiple of 8"
         );
         Space {
-            words: zeroed_words(max_words),
+            words: words::reserve(max_words),
             base,
             bump: AtomicUsize::new(0),
         }
@@ -330,7 +488,7 @@ impl Space {
             ))
         };
         Space {
-            words,
+            words: words::plain(words),
             base,
             bump: AtomicUsize::new(used),
         }
@@ -338,7 +496,19 @@ impl Space {
 
     /// Words reserved (the bound of allocation).
     pub(crate) fn max_words(&self) -> usize {
-        self.words.len()
+        words::reserved(&self.words)
+    }
+
+    /// Commits the words below `end` (at most the reservation) before a copy carves its chunks off
+    /// this space, its to-space (ADR-024 B.6): a refusal is the process's out-of-memory report,
+    /// `std::alloc::handle_alloc_error` with the bytes asked of the system, before anything moves;
+    /// a carve past `end` still commits on demand ([`Space::acquire`]).
+    #[cfg(windows)]
+    pub(crate) fn commit_for_copy(&self, end: usize) {
+        let end = end.min(self.max_words());
+        if let Err(asked) = words::commit(&self.words, end, 0) {
+            std::alloc::handle_alloc_error(words::layout(asked));
+        }
     }
 
     /// Words handed out to chunks so far.
@@ -386,13 +556,15 @@ impl Space {
     }
 
     /// Carves `words` fresh words off the top below `limit` (the GC threshold, or the reservation
-    /// after a collection); `None` when they do not fit.
+    /// after a collection); `None` when they do not fit. On Windows the words are committed before
+    /// they are carved (ADR-024 B.6), and a commit the system refuses answers `None` before
+    /// anything is carved, as a carve beyond the reservation does.
     pub(crate) fn acquire(&self, words: usize, limit: usize) -> Option<usize> {
         let limit = limit.min(self.max_words());
         let mut start = self.bump.load(Ordering::Relaxed);
         loop {
             let end = start.checked_add(words)?;
-            if end > limit {
+            if end > limit || !words::commit_below(&self.words, end) {
                 return None;
             }
             match self
@@ -645,5 +817,85 @@ mod tests {
         s.reset();
         assert_eq!(s.top(), 0);
         assert_eq!(zeroed_words(5).len(), 5);
+    }
+
+    /// ADR-024 B.6: on Windows a semispace reserves its words and commits them ahead of its
+    /// carves, a step at a time; the words are reached through the committed prefix.
+    #[cfg(windows)]
+    #[test]
+    fn a_semispace_commits_ahead_of_its_carves() {
+        use words::COMMIT_STEP_WORDS as STEP;
+        let max = crate::HeapConfig::default().max_words;
+        let s = Space::new(0x1000, max);
+        assert_eq!(s.max_words(), max, "the reservation bounds allocation");
+        assert!(
+            s.words.is_empty(),
+            "nothing committed before the first carve"
+        );
+        assert_eq!(s.acquire(100, max), Some(0));
+        assert_eq!(s.words.len(), 100 + STEP, "the carve and a step beyond");
+        assert_eq!(s.load(99), 0, "committed words start zeroed");
+        s.store(99, 7);
+        assert_eq!(s.load(99), 7);
+        assert_eq!(s.acquire(1000, max), Some(100));
+        assert_eq!(
+            s.words.len(),
+            100 + STEP,
+            "a carve inside the prefix commits nothing"
+        );
+        assert_eq!(s.acquire(STEP, max), Some(1100));
+        assert_eq!(
+            s.words.len(),
+            1100 + 2 * STEP,
+            "a carve past it commits a step beyond"
+        );
+        assert_eq!(s.load(99), 7, "a commit keeps the words");
+        s.reset();
+        assert_eq!(
+            s.words.len(),
+            1100 + 2 * STEP,
+            "an emptied space stays committed"
+        );
+        let small = Space::new(0x1000, 1000);
+        assert_eq!(small.acquire(10, usize::MAX), Some(0));
+        assert_eq!(small.words.len(), 1000, "the step stops at the reservation");
+        assert_eq!(small.acquire(991, usize::MAX), None, "past the reservation");
+        // A copy's to-space is committed up to its bound before anything moves.
+        let to = Space::new(0x1000 + SPACE_STRIDE, 1 << 20);
+        to.commit_for_copy(5000);
+        assert_eq!(to.words.len(), 5000);
+        to.commit_for_copy(usize::MAX);
+        assert_eq!(to.words.len(), 1 << 20, "at most the reservation");
+        let plain = Space::over(0x1000, vec![0; 16]);
+        assert_eq!((plain.max_words(), plain.words.len()), (16, 16));
+        assert!(Space::new(0x1000, 0).words.is_empty());
+    }
+
+    /// ADR-024 B.6: a commit the system refuses answers `None` before anything is carved, as a
+    /// carve beyond the reservation does, and a refused step leaves the carve its own words.
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_commit_carves_nothing() {
+        let s = Space {
+            words: words::reserve_with_commit_limit(1 << 20, 5000),
+            base: 0x1000,
+            bump: AtomicUsize::new(0),
+        };
+        assert_eq!(s.max_words(), 1 << 20);
+        assert_eq!(s.acquire(1000, usize::MAX), Some(0));
+        assert_eq!(
+            s.words.len(),
+            1000,
+            "the step refused, the carve's words committed"
+        );
+        assert_eq!(s.acquire(4000, usize::MAX), Some(1000));
+        assert_eq!(s.words.len(), 5000);
+        assert_eq!(s.acquire(1, usize::MAX), None, "the commit refused");
+        assert_eq!((s.top(), s.words.len()), (5000, 5000), "nothing carved");
+        assert_eq!(
+            words::commit(&s.words, 6000, 0),
+            Err(1000),
+            "the words asked of the system, for the out-of-memory report"
+        );
     }
 }

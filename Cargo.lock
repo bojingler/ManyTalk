@@ -233,6 +233,7 @@ name = "mt-heap"
 version = "0.1.0"
 dependencies = [
  "mt-core",
+ "mt-platform",
 ]
 
 [[package]]

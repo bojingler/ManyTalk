@@ -1666,6 +1666,39 @@ mod tests {
         assert!(format!("{heap:?}").contains("worker"));
     }
 
+    /// ADR-024 B.6: on Windows a heap commits what it carves and a step, not its reservation, and
+    /// a collection commits its to-space up to the from-space's carved words and a copy chunk
+    /// before anything moves.
+    #[cfg(windows)]
+    #[test]
+    fn a_heap_commits_its_carves_and_a_collection_its_to_space() {
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for i in 0..1000 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+            roots.push(o);
+        }
+        let shared = Arc::clone(heap.shared());
+        let from = shared.active_space();
+        let carved = from.top();
+        assert!(
+            from.words.len() < 1 << 22 && from.words.len() >= carved,
+            "a fresh heap commits its carves and a step, not its 2 GiB"
+        );
+        heap.collect(&mut [&mut roots]);
+        let to = shared.active_space();
+        assert!(!std::ptr::eq(from, to));
+        assert!(
+            to.words.len() >= carved + space::copy_chunk_words_for(shared.config.max_words),
+            "the to-space was committed up to the bound before the copy"
+        );
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
+        }
+    }
+
     #[test]
     fn quiescence_runs_with_the_world_stopped_and_slots_can_be_added() {
         let mut heap = Heap::with_defaults();

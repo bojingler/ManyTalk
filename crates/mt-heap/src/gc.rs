@@ -289,6 +289,21 @@ pub(crate) enum WeakPolicySource<'h> {
     Load,
 }
 
+/// The to-space words a copy from `from` carves by `Copier::open`'s expectation (ADR-024 B.6):
+/// the from-space's carved words, which hold the live data, and a copy chunk for every label the
+/// copier may keep open — committed state's and each label of a chunk not discarded.
+#[cfg(windows)]
+fn copy_bound(from: &Space, from_chunks: &[Chunk], chunk_words: usize) -> usize {
+    let labels: std::collections::HashSet<Option<AttemptId>> = from_chunks
+        .iter()
+        .filter(|c| !c.discarded)
+        .map(|c| c.attempt)
+        .chain([None])
+        .collect();
+    from.top()
+        .saturating_add(labels.len().saturating_mul(chunk_words))
+}
+
 impl Copier<'_> {
     fn open(&mut self, attempt: Option<AttemptId>, words: usize) -> usize {
         let start = self
@@ -786,6 +801,15 @@ impl SharedHeap {
         weak_policy: WeakPolicySource<'_>,
     ) -> Collected {
         to.reset();
+        // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
+        // expectation states before anything moves, a refusal being the process's out-of-memory
+        // report; a copy past the bound still commits on demand.
+        #[cfg(windows)]
+        to.commit_for_copy(copy_bound(
+            from,
+            from_chunks,
+            copy_chunk_words_for(self.config.max_words),
+        ));
         for c in from_chunks.iter().filter(|c| c.discarded) {
             let mut i = c.start;
             while i < c.top {
