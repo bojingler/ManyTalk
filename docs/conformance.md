@@ -3186,6 +3186,18 @@ cargo's default fits in three quarters of the memory — the release machine, 16
 5 names a machine that is no Mac as `tools/machine.py` describes it, "not the release machine
 (D39)". Every gate's summary names `rustc --version`.
 
+On the owner's x86_64 Windows machine (ADR-024; slice WS-N2.1) the release gate's rehearsal over 100
+seeds with `--with-benches` ran in 4414.6 s (1 h 14 min), detached through WMI, with 47 test threads
+for the Rust rows and the exit tests (`tools/machine.py`'s choice there) and 63 workers: steps 0 to
+3, 6 and 9 passed — the stage-6 gate in 1220 s with all 290 rows of stages 1 to 6, the stage-7 gate
+in 1067 s with all 292 rows and the differential check, the fixpoint in 24 s, the quickstart in 107
+s, the archive `manytalk-0.1.0-windows-x86_64.zip` in 9 s —; step 8 failed as intended before the
+version's bump, step 5 on the baseline's stale commit (as on every machine until WS-P2.3's baseline)
+reading "not the release machine (D39)", and steps 4 and 7 on two Windows findings of the tools,
+fixed and confirmed there (all 13 browser legs, the tools' 358 tests). The stage-6 soak costs 4.25 s
+a seed there, at 63 workers, against 0.86 s on the release machine at 15. The candidate's 1000-seed
+run should take about 4 to 4.5 hours (ADR-024 "Implementation notes of slice N2.1").
+
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
 | 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
