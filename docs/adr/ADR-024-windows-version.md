@@ -1557,3 +1557,199 @@ Nothing of it runs any more; the work directory stays for WS-N2.1.
 - `scripts/check.sh` green.
 
 On the owner's machine the tools' tests and the dry runs above.
+
+## Implementation notes of slice N2.1 (WS-N, round 3, 2026-11-01)
+
+Slice WS-N2.1 (G.5, as D52 amends it) made the first visit to the owner's machine, on main
+59d89fe3 (slices WS-N1.1 to WS-N1.3, WS-L1.6 and WS-K10's fix), the owner having said "Please go
+on." Its builds, suites and probes ran on its own; the processor-group probe and the release
+gate's rehearsal ran in the integrator's windows, one at a time. Every timing below was taken on
+the owner's workstation and is data, not a measurement. Commits: B.12's two tests and the finding
+in `pool.rs`; `SECURITY.md`'s and the README's Windows lines (WS-H2's files, separate commits); the
+rehearsal's two fixes, `tools/proctree.py`'s and `tools/browser_check.py`'s (WS-E9's file, a
+separate commit); these notes, the roadmap and the CHANGELOG. Rows for `docs/*` go to the
+integrator.
+
+**The machine** (read-only probes and the runs below):
+- Windows 11 Pro, build 26300, German display language (Windows' own messages in the logs are
+  German; `tools/machine.py` reads `GetSystemTimes`, free of the language);
+- an AMD Ryzen Threadripper PRO 9985WX: 64 cores, 128 logical processors in two processor groups
+  of 64; `available_parallelism` answers 64, so the runtime's default is 63 workers, cargo's 64
+  test threads and the gates' switch 47 (N1.2);
+- 255 GiB of memory and a commit limit equal to it;
+- the account's `TEMP` on another drive than the work directory;
+- `core.autocrlf` `true` for the system and `false` for the account;
+- Git for Windows 2.55 (bash 5.3), Python 3.15.2 (`python3` an app execution alias), PowerShell 7.6
+  and Windows PowerShell 5.1, Microsoft Edge and no Chrome, Visual Studio Community 2026 with the
+  x64 and ARM64 C++ tools (MSVC 14.51), rustup with Rust 1.99.1 and the ARM64 target, set for the
+  work directory with `rustup override set 1.99.1`.
+
+**The clean clone.** A `git bundle` of the branch on the share, `git clone` into the work
+directory with `core.autocrlf` as the machine has it (`false` in effect): all 1072 tracked files
+LF in the index and the work tree, and so in a throw-away clone made with `core.autocrlf=true` —
+`.gitattributes` holds either way (B.7).
+
+**The runs** (each step under a limit as a tree, `tools/proctree.py`; its peak the tree's
+committed memory):
+
+| Run | Wall time | Result |
+|---|---|---|
+| `scripts/check.sh` (D.1 item 2) | 25 min 4 s | every gate passed: `cargo test` 1206 passed, 5 ignored; `Conformance-LevelZero` 47 of 47 under both executors (63 workers); the tools' tests 358 passed, 1 skipped |
+| release build, fault-injection build | 13 s, 12 s | after `check.sh`'s debug build |
+| the image | 0.6 s | SHA-256 `2b22bdfa…ccfa8`, byte for byte the Mac's at the same commit (D.1 item 4) |
+| the suite, reference / parallel (63 workers) | 42.4 s / 44.5 s | 1817 tests, 1726 passed, 91 skipped, as on macOS (29.6 s / 30.3 s there) |
+| `--level0`, reference / parallel | 45.6 s / 49.9 s | 1817 tests, 1773 passed, 44 skipped |
+| fault-injection build, without / with `--level0` | 43.6 s / 45.5 s | 1770 passed, 47 skipped / all 1817 passed |
+| the x86_64 release binary (D.1 item 5) | — | `pe_imports.py --check`: no C runtime DLL, an 8 MiB stack; 5,481,984 bytes |
+| the ARM64 release link (D.1 item 6) | 30 s | arm64 (`0xaa64`), PE32+, an 8 MiB stack, no C runtime DLL; 4,715,520 bytes |
+
+The suites' peaks were 173 to 204 MB.
+
+**The probes.**
+- **Processor groups** (D52). A CPU-bound `parallelCollect:` under `run --parallel`, each group's
+  CPU read once a second:
+  - at the default 63 workers, both groups for the first three seconds — about 34 and 30 logical
+    processors busy —, then from the fourth second on nearly all of them in group 0, 95 to 97 %
+    of it against 3 to 7 % of group 1, the 63 workers sharing group 0's 32 cores with their
+    siblings; the same in a second run; the process's groups read [0, 1] throughout;
+  - at `--workers 127`, both groups at about 100 % throughout;
+  - one fixed workload (504 items) took 6.48 s on 31 workers, 3.36 s and 3.42 s on 63 (1.93×) and
+    3.16 s on 127 (1.07× more). No hang, no failure, no wrong answer; the suites and the stage
+    gates' soaks run at 63 workers.
+- **B.6, the commit charge.** `run --eval '3 + 4'` peaks at 118 MB of committed memory, where the
+  same command built from f0083a22 — before slice WS-N1.3 — peaks at 4209 MB; allocating 200
+  arrays of 100,000 slots, 338 MB.
+- **B.8, the timer.** 200 sleeps of 1 ms (`SystemClock sleepMillis: 1`) take 3154 ms under either
+  executor, about 15.8 ms each — the system's tick —, against 400 ms and 479 ms on macOS. No test
+  fails by the tick; the suites take about 1.4× their macOS time. Decided with the integrator: no
+  `timeBeginPeriod`; getting-started says how long a short sleep lasts on Windows.
+- **B.12, a close during a blocked send.** Windows' loopback takes a great deal before a send
+  blocks: a write of 512 MiB to a peer that reads nothing completed in 75 ms, and the first write to
+  block was the second of 128 MiB. Once a send blocks, a close from another thread — the pool's
+  shutdown of both directions — does not wake it: the write ended 28 s after the close, at its
+  30 s send timeout, with `TimedOut`. So B.12's stated worst case stands: `ServicePool::shutdown`
+  may wait up to 30 s for a peer that stopped reading with that much unread. The test
+  `a_close_during_a_blocked_write` pins both platforms' behaviour (macOS's write back within 2 s of
+  the close; Windows' at its own timeout, here 4 s), and `pool.rs` states the finding.
+- **B.12, the race of the reads.** Byte for byte at both levels:
+  `polled_reads_lose_no_byte_of_a_stream` for 300 s (`MT_READ_RACE_SECONDS`) — 21,702 frames of
+  1 byte to 300 KB, 0.98 GB, 59,089 polls of 20 ms, 5,693 of them timed out —; and through a
+  served session, 2,331 `eval.evaluate` frames of string literals of 1 byte to 70 KB with pauses
+  shorter and longer than the session's 20 ms polls, 6.4 MB in 305 s, every reply's `printString`
+  its source exactly, the server stopped by a stop line with status 0.
+- **B.10, a server in the background from PowerShell.** `Start-Process -RedirectStandardInput
+  NUL` is refused (PowerShell takes `NUL` for a file in the working directory); the server keeps
+  serving with its input at `NUL` through `cmd`'s redirection (`Start-Process cmd -ArgumentList
+  '/c …manytalk.exe serve … < NUL' -NoNewWindow`) and with its input from an empty file.
+- **B.11.** Port 8765 lies outside the machine's excluded TCP ranges (3113, 5357, 49678–49977 and
+  50000–50059).
+- **B.14.** A running executable keeps `cargo build` from replacing it ("failed to remove file …
+  (os error 5)"), tried with a throw-away crate; the rebuild passes once it is stopped.
+- **Long runs.** A process `Start-Process` starts in the SSH session ends with the session; one
+  that WMI creates (`Invoke-CimMethod -ClassName Win32_Process -MethodName Create`) outlives it,
+  with the account's environment (cargo with the override, `python3`, the toolchain), and leaves
+  nothing persistent behind. The rehearsal ran so: `gate.sh`, started through WMI, runs the gate
+  as one `proctree.py` tree under a 12 h limit — stopping that one process ends every step —,
+  with `TMPDIR` inside the work directory so that step 6's clean clone and its build stay on the
+  work directory's drive, and copies the logs, every `token=` redacted, to the share when the gate
+  ends. No scheduled task is needed.
+
+**The release gate's rehearsal** (D.1 item 3; `scripts/release-gate.sh --seeds 100
+--with-benches`): 1 h 13 min 35 s (4414.6 s) at
+df07748, started through WMI at 09:39 and followed from the Mac, its tree peaking at 9.7 GB of
+committed memory, test threads 47 (the switch's default there):
+
+| Step | Outcome | Wall time | Peak |
+|---|---|---|---|
+| 0 the release binaries and the image | passed | 3 s, 3 s, 1 s | 353 MB |
+| 1 the stage-6 gate | passed: stages 5 and 6, all 240 and all 290 rows, every test over 100 seeds | 1220 s | 9666 MB |
+| 1b the stage-7 gate | passed: all 292 rows of stage 7; the differential check over 3259 outcomes, 65 traces and 400 workload runs, none disagreeing | 1067 s | 2200 MB |
+| 2 the fixpoint | passed | 24 s | 958 MB |
+| 3 the statement, both executors with and without `--level0`, and the matrix | passed | 0 to 1 s each | 118 MB |
+| 4 the browser checks (Edge) | FAILED: 10 of 13 legs; `--regions`, `--edit` and `--takeover` timed out (finding 4, fixed: 13 of 13) | 213 s | 545 MB |
+| 5 the baseline, `--with-benches` | FAILED: the baseline section's commit (9e0b819) has 203 changed files since, "re-measure" — on every machine until slice WS-P2.3's baseline lands —; the machine read "not the release machine (D39)"; bench data on 15 workers 10.20×, 10.63× and 4.52× (the release machine's recorded 9.99×, 8.41× and 5.76×) | 333 s | 306 MB |
+| 6 the quickstart (D.1 item 1) | passed: all 9 lines, nothing downloaded | 107 s | 841 MB |
+| 7 `check.sh` | FAILED: one test of the tools (finding 5, fixed: 358 passing) | 1430 s | 4134 MB |
+| 8 the version | FAILED, as intended until the bump to 0.2.0 | 1 s | 17 MB |
+| 9 the archive | passed: `manytalk-0.1.0-windows-x86_64.zip`, 9,662,958 bytes, 714 files, its `.sha256` and smoke test, `pe_imports.py --check` | 9 s | 183 MB |
+
+Inside step 1: the reference runs 43 s, the Rust rows 88 s, the soak 425 s, the fault-injection
+soak 56 s, the Rust rows' soak 135 s, the exit tests 50 s, the model check at its full bound 359 s
+(9.6 GB), the interleavings 60 s. Inside step 1b: the reference runs under the flag 45 s, the
+interleavings 138 s, `MANYTALK_GC_STRESS` 71 s and 122 s, the soak 514 s, the fault-injection soak
+57 s, one worker 45 s, the workloads 16 s, the exit tests 52 s. The stage-6 soak costs 4.25 s a
+seed there at 63 workers, against 0.86 s on the release machine at 15 (data). The slowest tests'
+totals double from 50 to 100 seeds — `ObjectBranchesTest>>testObjectHasExactlyTheTwoRoots` 16.4 s
+and 33.1 s, `BorrowTest>>testTenThousandRangeRegistrationsAreQuick` 11.4 s and 22.9 s,
+`PackageManagerTest>>testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager` 4.0 s and 7.9 s —:
+a cost per seed that does not grow, so at 1000 seeds the slowest takes about 330 s of its 1000 s
+budget (`--test-budget 100`).
+
+The fixes ran again on the machine: all 13 browser legs passed, and the tools' tests, 358 passing
+and one skipped, with the gate's `target/release/manytalk.exe` in the checkout. The quickstart ran
+once more as D.1 item 1 names it, `scripts/quickstart-check.sh --repo` over the bundle on the
+share: all 9 lines passed, nothing downloaded, `test --parallel` 44.6 s of its line's 60 s. The
+README's Windows archive block passed line by line against the gate's zip (the digest compared,
+`Unblock-File`, `Expand-Archive`, `--version`, `run`, `verify`, `serve` stopped by a stop line), and
+getting-started's PowerShell form of a server in the background (`Start-Process cmd -ArgumentList
+'/c … serve … < NUL > …log 2>&1' -NoNewWindow`) kept serving until it was stopped.
+
+**Findings.**
+1. *A close does not wake a blocked send* (B.12, above): the 30 s stays the worst case,
+   documented and tested; no fix — a wake would need `CancelIoEx`, a foreign function D52 did not
+   list.
+2. *A covered tab's screenshot* (step 4; `tools/browser_check.py`, WS-E9's file, commit
+   bee12b2): the legs `--regions`, `--edit` and `--takeover` failed every time, "timed out" 30 s
+   after a step that passed. A hook on the socket's receive showed the wait —
+   `Page.captureScreenshot` of a tab that the leg's second tab covers —: headless Edge on Windows
+   draws no frame for such a tab, and the capture waits until the DevTools socket's 30 s pass. On
+   Windows `screenshot` now sends `Page.bringToFront` first; macOS's legs shoot as they did.
+3. *A missing relative program found in the wrong directory* (step 7; `tools/proctree.py`, WS-N's
+   own, commit 300ab28): `test_a_serve_line_whose_program_is_missing_fails`, which passed in a
+   `check.sh` of its own, failed in the gate's, after step 0 had built `target/release/manytalk.exe`
+   in the checkout. `proctree.command` handed `Popen` the bare relative name of a program missing
+   under the command's directory, and `CreateProcess` looks such a name up in the parent's
+   directory: the test started the real server. On Windows such a path now stays one under the
+   command's directory, which `CreateProcess` reports missing, as POSIX resolves it.
+4. *The quickstart check's PowerShell lines report a failing cmdlet's error as CLIXML* (a note,
+   no fix, as the integrator decided): `tools/quickstart_check.py` hands each line to Windows
+   PowerShell as `-EncodedCommand`, and with its error stream redirected PowerShell then writes
+   errors as serialised objects (`#< CLIXML …`) — PowerShell 7 too, `-OutputFormat Text` changes
+   nothing, `-Command` and `-Command -` write text. Only a failing line's message is harder to
+   read; the verdicts are right. It shows in `check.sh` as the tools' tests' noise.
+5. *The quickstart's `test` lines take 42 to 45 s there* against the check's 60 s a line: data for
+   a slower Windows machine, no change.
+6. No defect of the runtime. Three rows for after 0.2.0:
+   - Windows packs the 63 workers into one processor group after a few seconds (above): spreading
+     them over the groups needs `SetThreadGroupAffinity`, a foreign function D52 did not list;
+   - the default worker count comes from one group's parallelism, 63 of the 127 the machine could
+     run;
+   - `run --eval`'s step budget (`STEP_BUDGET`, 200 million) counts the steps of the doit's own
+     process, the child work it runs while helping included, so a long parallel doit ends with
+     "step budget exhausted" after 10 to 16 s on the machine — on any platform.
+
+**Departures.**
+1. *The rehearsal ran through WMI, not a scheduled task* (G.5 named D.3's task): D52 left the means
+   to the first visit, and WMI's process needs nothing persistent.
+2. *The close test pins Windows' behaviour* rather than a wake it does not have.
+
+**What the candidate's 1000-seed run needs.** The run is `scripts/release-gate.sh --seeds 1000
+--with-benches` from a `git clone` of the candidate's bundle, every step (D52), on the same machine:
+- **Its length**: about 4 to 4.5 hours. The steps that grow with the seeds — the two soaks of each
+  stage gate and the Rust rows' soak, 1187 s of the rehearsal's 4415 s — grow about tenfold, to
+  about 3.3 hours; the rest stays at about 54 minutes. Every limit holds it: step 1's 15,600 s and
+  step 1b's 21,600 s against about 6800 s and 6200 s, the soaks' 13,800 s and 15,800 s against
+  about 4250 s and 5140 s, the per-test budgets as above.
+- **The switch**: 47 test threads, `tools/machine.py`'s choice there, which the gate prints; no
+  `--test-threads` needed.
+- **Detached**: through WMI, as the rehearsal ran — `gate.sh` in the share's slice directory is the
+  pattern: one `proctree.py` tree under a limit above the run (12 h), the state and every step's log
+  copied to the share with each `token=` redacted when it ends, and a waiter on the Mac that polls
+  the share every 2 s. Nothing persistent is created, and no scheduled task is needed.
+- **`TMPDIR`** set inside the work directory, so that step 6's clean clone and its build stay on
+  the work directory's drive.
+- **The baseline**: step 5 passes once WS-P2.3's baseline on the candidate is in `RESULTS.md`,
+  reading "not the release machine (D39)" there; and step 8 once the version is 0.2.0.
+- **The machine**: Edge for step 4 (no window is needed; it runs headless), the account's
+  `CARGO_HOME` warm for the offline build, and nothing else of the owner's running heavily for
+  the run's hours.

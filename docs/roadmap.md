@@ -2182,6 +2182,19 @@ problems are reported. `Behavior primDefine:` and `PackageManager` already refus
 before effect; a new test of `manytalk run` guards both. The image is byte for byte main's
 (ADR-022 "Implementation notes of slice K10").
 
+Slice WS-N2.1 (2026-11-01) made the first visit to the owner's x86_64 machine. From a clean clone,
+`check.sh`, both suites with and without the flag and the fault-injection build passed with macOS's
+counts at 63 workers, the image was the Mac's byte for byte, and the ARM64 build linked. The release
+gate's rehearsal over 100 seeds with the benches ran detached through WMI in 1 h 14 min: every step
+passed but the version, which comes with the cut, and the baseline, which waits for WS-P2.3's; its
+three other failures were Windows findings in the tools — a covered tab's screenshot under headless
+Edge, a missing program looked up in the wrong directory — and are fixed and confirmed there. A
+heap's commit charge fell from 4.2 GB to 118 MB, a short sleep lasts the system's 15.6 ms tick, a
+close does not wake a blocked Windows send — so the pool's shutdown keeps its 30 s worst case —, and
+Windows runs the 63 workers in one processor group after a few seconds, a row for after 0.2.0. The
+candidate's 1000-seed run should take about 4 to 4.5 hours, run the same way (ADR-024
+"Implementation notes of slice N2.1").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
