@@ -112,6 +112,11 @@ from 0.1.0 on.
   read of the receiver (slice WS-L1.6, before 0.2.0), the predictor keeping its lessons until a
   method changes and sharing them among the workers, and a constant-time ownership test (slice
   WS-L1.7, after 0.2.0). Documentation only.
+- ADR-024's five questions decided by the owner on 2026-11-01 (roadmap decision D52): Windows'
+  foreign calls behind safe wrappers in a small crate of their own, `mt-platform`; the Windows
+  archive unsigned; a `git clone` and the full release gate over 1000 seeds on the owner's x86_64
+  machine as what "verified" means; the owner's own access to that machine; the baseline on
+  Windows published as information. Documentation only.
 - Two more items earmarked for 0.2.0 by the owner on 2026-10-31 (roadmap decision D48): a review
   of the corpus with regard to restricted Level 0 — the corpus using Level 0 where it gains and the
   flag's penalties lowered where it does not, measured, and whether hints to speculation or a

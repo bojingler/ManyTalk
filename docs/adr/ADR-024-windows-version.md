@@ -1,7 +1,10 @@
 # ADR-024: The Windows version — x86_64 shipped and verified, ARM64 kept compiling
 
 Status: Proposed (2026-10-31; revised the same day after the independent review, its four major
-findings and every minor one accepted — "Review and revision" at the end). Written in a design
+findings and every minor one accepted — "Review and revision" at the end); its five questions
+decided by the owner on 2026-11-01 (D52): a platform crate for the foreign calls, the archive
+unsigned, a clone and the full release gate on the owner's machine, the owner's own access, the
+baseline as information ("Owner decisions (D52, 2026-11-01)" at the end). Written in a design
 round of milestone M8's round 3 by the owner's decision D48, beside slices WS-C9.1 (the corpus
 review) and WS-L1.5, neither of which touches the platform code; nothing of it is built before the
 owner decides its five questions ("Open questions"). It decides the targets and the toolchain, the
@@ -970,6 +973,8 @@ Pointers, each written by the slice that builds it:
 
 ## Open questions (defaults apply until decided)
 
+*Decided on 2026-11-01 (D52)*: "Owner decisions (D52, 2026-11-01)" at the end.
+
 The owner's:
 
 1. **`unsafe` for the platform's foreign calls** (B.0, B.1, B.2, B.6, B.8; ADR-007;
@@ -1094,3 +1099,81 @@ after a sequentially consistent read-modify-write (Context, item 14, too); A.4 s
 workspace's atomics, the standard library's staying the default; and B.6 says that a copy past the
 pre-committed bound still commits on demand and meets the `.expect` on a refusal.
 
+## Owner decisions (D52, 2026-11-01)
+
+The integrator put the five questions to the owner after the record's merge as Proposed. The owner
+answered on 2026-11-01: "ADR-024: you have a high-speed mount under […]. You may SSH into a
+PowerShell via "ssh […]". Do the small separate platform crate for Windows support. "verified"
+shall mean: git clone and full release gate. Otherwise, I follow your recommendations." The
+elisions are a path and a host name of the owner's network, kept out of the record.
+
+1. **`unsafe` for the platform's foreign calls** (B.0, B.1, B.2, B.6, B.8, B.12; ADR-007).
+   *Decided*: the alternative, a small platform crate. A new workspace crate, `mt-platform`, holds
+   Windows' foreign declarations behind safe wrappers and opts in to `unsafe` at crate level, each
+   block with its `// SAFETY:` comment:
+   - `ProcessPrng`, the entropy (B.1);
+   - `GetFileType`, standard input's kind (B.2);
+   - `WSAPoll`, a socket's readability (B.12);
+   - `VirtualAlloc` and `VirtualFree`, the heap's reservation (B.6);
+   - `timeBeginPeriod`, only if WS-N2.1's timer probe asks for it (B.8).
+
+   Off Windows the crate is empty but for its documentation. `mt-net` and `mt-heap` depend on it
+   for Windows alone and call its wrappers, so neither gains Windows `unsafe` of its own.
+   ADR-007's rule names the crate beside `mt-core` and `mt-heap`, and `CONTRIBUTING.md`'s line
+   says the same. Where B and G name the module `mt_net::windows`, read the crate's wrappers:
+   - WS-N1.1 builds the crate with every wrapper (G.2);
+   - WS-N1.3 uses its virtual-memory wrappers, after N1.1 (G.4).
+2. **Signing** (E.2). *Decided*: as recommended — unsigned, as the macOS archive is, with the
+   digest and `Unblock-File` in the README.
+3. **What "verified" means** (D.1, D.2, E.3). *Decided*: on the owner's machine, a `git clone` of
+   the candidate and the full release gate over it, `scripts/release-gate.sh --seeds 1000
+   --with-benches`. Every step runs. Step 5's checks read as on every machine but the release
+   machine (D39). D.1's other items stay as recommended:
+   - the image compared with the Mac's (item 4);
+   - the archive's imports (item 5);
+   - the ARM64 link (item 6);
+   - the owner's minutes at the desktop (item 7).
+4. **Access to the machine** (D.3). *Decided otherwise*: the owner's own access, the alternative
+   "a key the owner provides". D.3 changes as follows:
+   - **Login.** The integrator's Mac reaches the machine through an SSH host the owner
+     configured, into the owner's account. Its shell is PowerShell 7, not `cmd.exe`. In
+     PowerShell a bare `bash` is WSL's too, so the agent starts Git Bash by its full path:
+     `& 'C:\Program Files\Git\bin\bash.exe' -lc '…'`.
+   - **Transfer.** A share of one of the machine's disks is mounted on the Mac over a fast
+     network. The repository travels through it as a bundle, or a bare mirror, of the candidate,
+     and the clean clone clones from it. No GitHub credential is on the machine. Logs and the
+     archive come back the same way.
+   - **Unchanged.** No dedicated key pair is made. D.3's conduct stands:
+     - a work directory of the agent's own in the account;
+     - only its own processes, stopped by exact process id;
+     - nothing left running;
+     - no elevation and no setting changed;
+     - every `token=` redacted before a log leaves the machine.
+   - **Long runs.** A run longer than a session is started as D.3 says, or by the means the
+     first visit finds the session allows. The integrator asks the owner before anything
+     persistent is created on the machine, a scheduled task included.
+5. **The baseline on Windows as information** (F.2). *Decided*: as recommended — once on the
+   candidate after the gate, one hold of at most 60 minutes, published as data and binding
+   nothing.
+
+The choices left to the owner's taste stand as proposed:
+- the archive's name, `windows-x86_64`;
+- the stream letter, `WS-N`;
+- Edge as the browser legs' default on Windows.
+
+**The machine** (the integrator's read-only look the same night). Windows 11 Pro, build 26300, on
+x86_64. An AMD Ryzen Threadripper PRO 9985WX: 64 cores, 128 hardware threads, 255 GB of memory and
+terabytes free. Already installed: Git for Windows 2.55 with Git Bash, Python 3.15.2 answering as
+`python3`, rustup with the stable x86_64 toolchain, and Visual Studio Community 2026 with the x64
+C++ build tools but not the ARM64 ones. Four consequences follow:
+- **The ARM64 link** (D.1, item 6) needs Visual Studio's MSVC ARM64 build tools, which the owner
+  installs (administrator rights).
+- **The toolchain**: Rust 1.99.1 with the `aarch64-pc-windows-msvc` target, installed in the
+  account with rustup (D.2) and set for each work directory.
+- **Memory.** The Rust rows and the exit tests at about 4 GB per test thread would ask about
+  500 GB at 128 test threads. The gates' switch (G.3) is needed here too, for the opposite reason
+  from D.2's: too many threads for the memory rather than too little memory.
+- **Processor groups.** More than 64 hardware threads means more than one processor group. What
+  `std::thread::available_parallelism` answers, how many workers the runtime starts and where
+  Windows runs them are WS-N2.1's to establish. With 127 workers, the parallel soaks would also
+  run at a worker count no machine so far has run.
