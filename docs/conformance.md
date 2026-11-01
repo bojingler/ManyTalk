@@ -1932,6 +1932,9 @@ scripts/stage5-gate.sh --seeds 1000                 # the gate (the default seed
 scripts/stage5-gate.sh --seeds 100 --dry-run --out DIR   # a rehearsal that writes no matrix
 ```
 
+`--test-threads N` runs the Rust rows and the exit tests on N test threads, by default bounded by
+the machine's memory (`tools/machine.py test-threads`; ADR-024 G.3, slice WS-N1.2).
+
 It builds the release binaries — plain, and with the cargo feature `fault-injection` in
 `target/fi` (`--no-build` skips the builds) — and a fresh image from `corpus/` into its output
 directory (default `build/stage5-gate`; `--image` names it on every run, so a stale
@@ -2478,6 +2481,10 @@ scripts/stage6-gate.sh --seeds 1000                 # the gate and M6's exit (th
 scripts/stage6-gate.sh --seeds 100 --dry-run --out DIR   # a rehearsal that writes no matrix
 ```
 
+`--test-threads N` runs the Rust rows and the exit tests on N test threads, by default bounded by
+the machine's memory (`tools/machine.py test-threads`; ADR-024 G.3, slice WS-N1.2); the model check
+keeps cargo's own.
+
 It builds the release binaries — plain, and with the cargo feature `fault-injection` in `target/fi`
 (`--no-build` skips the builds) — and a fresh image from `corpus/` into its output directory
 (default `build/stage6-gate`), then runs R.6's commands with every file in that directory, in this
@@ -2905,13 +2912,16 @@ scripts/stage7-gate.sh --seeds 100 --out DIR        # a rehearsal: below 1000 se
 scripts/stage7-gate.sh --skip-stage6 --stage6-out DIR/stage6 ...  # the release gate's step 1b
 ```
 
-`[--seeds N] [--out DIR] [--dry-run] [--no-build] [--skip-stage6] [--stage6-out DIR]`: the output
-directory defaults to `build/stage7-gate`; `--dry-run` makes step 6 write no matrix, as it writes
-none below 1000 seeds or after a failed step anyway; `--skip-stage6` runs no step 1 and reads the
-stage-6 gate's results files from `--stage6-out` (default `DIR/stage6`). Each step runs in a
-process group of its own under a wall-clock limit, its log, wall time and peak resident size in the
-summary; the exit status is 1 when any step failed. The steps (the results files in `$OUT`, the
-stage-6 gate's in `$OUT/stage6`):
+`[--seeds N] [--out DIR] [--dry-run] [--no-build]`
+`[--skip-stage6] [--stage6-out DIR] [--test-threads N]`: the output directory defaults to
+`build/stage7-gate`; `--dry-run` makes step 6 write no matrix, as it writes none below 1000 seeds or
+after a failed step anyway; `--skip-stage6` runs no step 1 and reads the stage-6 gate's results
+files from `--stage6-out` (default `DIR/stage6`). Each step runs in a process group of its own under
+a wall-clock limit, its log, wall time and peak resident size in the summary; the exit status is 1
+when any step failed. The steps (the results files in `$OUT`, the stage-6 gate's in `$OUT/stage6`):
+`--test-threads N` runs the Rust rows and the exit tests on N test threads, by default bounded by
+the machine's memory (`tools/machine.py test-threads`; ADR-024 G.3, slice WS-N1.2), and the gate
+passes it to the stage-6 gate inside; the model check keeps cargo's own.
 
 ```sh
 # 0. The release binaries (plain, and fault-injection in target/fi) and a fresh image
@@ -3148,19 +3158,33 @@ scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every 
 scripts/release-gate.sh --dry-run                          # list the eleven steps with their commands and limits; run nothing
 ```
 
-`[--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]`: the seeds are
-the stage-6 gate's (default 1000), the output directory (default `build/release-gate`) holds the
-fresh image, the stage-6 gate's directory, the results files, the browser checks' screenshots and
-summaries, the archive and one log per step, `--dry-run` lists the steps with their commands and
-limits and runs nothing, `--no-build` uses the binaries in `target/release` and `target/fi/release`
-as they are, `--no-browser` skips step 4 and reports it "skipped", `--with-benches` makes step 5
-rerun the regression rows on a quiet machine under the measuring lock (`$MT_MEASURING_LOCK`). Each
-step runs in a process group of its own under a wall-clock limit, stopped whole when the limit
-passes; the summary lists every step with its outcome, wall time and peak resident size and the
-lines of its log that say why (the test counts, the gates, the browser legs, the baseline's checks,
-the quickstart's lines, the archive's size and digest); the exit status is 1 when any step failed,
-a skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage gates then run
-with `--dry-run` and write no matrix (D7.1's departure 6); everything else runs as at the gate.
+`[--seeds N] [--out DIR] [--dry-run] [--no-build]`
+`[--no-browser] [--with-benches] [--test-threads N]`: the seeds are the stage-6 gate's (default
+1000), the output directory (default `build/release-gate`) holds the fresh image, the stage-6 gate's
+directory, the results files, the browser checks' screenshots and summaries, the archive and one log
+per step, `--dry-run` lists the steps with their commands and limits and runs nothing, `--no-build`
+uses the binaries in `target/release` and `target/fi/release` as they are, `--no-browser` skips step
+4 and reports it "skipped", `--with-benches` makes step 5 rerun the regression rows on a quiet
+machine under the measuring lock (`$MT_MEASURING_LOCK`). Each step runs in a process group of its
+own under a wall-clock limit, stopped whole when the limit passes; the summary lists every step with
+its outcome, wall time and peak resident size and the lines of its log that say why (the test
+counts, the gates, the browser legs, the baseline's checks, the quickstart's lines, the archive's
+size and digest); the exit status is 1 when any step failed, a skipped step not counting. **A
+rehearsal** is any run below 1000 seeds: the stage gates then run with `--dry-run` and write no
+matrix (D7.1's departure 6); everything else runs as at the gate.
+
+On Windows (ADR-024 C.2 and E.3; slice WS-N1.2) the same script runs under Git Bash. Each step runs
+as a Job Object through `tools/proctree.py` — Git Bash's process groups do not reach a native
+program's children, a job holds every descendant —, stopped whole at its limit with exit status 124,
+the summary's peak column the tree's committed memory (on macOS the largest process's resident
+size). Absolute paths are written `C:/…` (`cygpath -m`): MSYS rewrites `/c/…` only at an argument's
+start, so step 1b's comma-joined oracle would otherwise reach `tools/level0_diff.py` with its second
+path unconverted. `--test-threads N` sets the test threads the stage gates give the Rust rows and
+the exit tests (about 4 GB each); by default `tools/machine.py test-threads` chooses: none where
+cargo's default fits in three quarters of the memory — the release machine, 16 threads in 128 GiB —,
+47 on the owner's machine, whose 64 threads a process sees would ask about 256 of its 255 GiB. Step
+5 names a machine that is no Mac as `tools/machine.py` describes it, "not the release machine
+(D39)". Every gate's summary names `rustc --version`.
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
@@ -3291,31 +3315,31 @@ quickstart on a clean machine, the README being the test's input:
 1. In a fresh scratch directory (`mktemp`, under `$TMPDIR`), `git clone` the repository — a path or
    URL, by default this checkout's own — and `git checkout --detach` the commit, by default this
    checkout's `HEAD` (a commit the clone cannot see fails with that reason); a clone that already
-   has a `target/` is refused.
-2. The documented prerequisites: `rustup`, `cargo`, `python3` and `git` exist; `rustc --version`
-   (in the clone, where `rust-toolchain.toml` chooses the toolchain) and `cargo --version` are
-   recorded.
-3. The recommended form of the amended G.5: `CARGO_HOME` the developer's (`$CARGO_HOME` or
-   `~/.cargo`), read-only — `CARGO_NET_OFFLINE=true`, `CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never`, and
-   afterwards nothing new under its `registry/cache`, `registry/src` or `git/`: no crate downloaded
-   or unpacked, and credentials never read —, `CARGO_TARGET_DIR` the clone's own fresh `target/`,
-   `MANYTALK_IMAGE` and `RUSTFLAGS` unset. `--fresh-cargo-home` is G.5's alternative: a fresh
-   `CARGO_HOME` in the scratch directory with the network allowed, where cargo reads the crates.io
-   index once for the test-only `stateright`.
-4. `tools/quickstart_check.py run` takes **the block**: the one fenced `sh` block between
+   has a `target/` is refused. 2. The documented prerequisites: `rustup`, `cargo`, `python3` and
+   `git` exist; `rustc --version` (in the clone, where `rust-toolchain.toml` chooses the toolchain)
+   and `cargo --version` are recorded. 3. The recommended form of the amended G.5: `CARGO_HOME` the
+   developer's (`$CARGO_HOME` or `~/.cargo`), read-only — `CARGO_NET_OFFLINE=true`,
+   `CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never`, and afterwards nothing new under its `registry/cache`,
+   `registry/src` or `git/`: no crate downloaded or unpacked, and credentials never read —,
+   `CARGO_TARGET_DIR` the clone's own fresh `target/`, `MANYTALK_IMAGE` and `RUSTFLAGS` unset.
+   `--fresh-cargo-home` is G.5's alternative: a fresh `CARGO_HOME` in the scratch directory with the
+   network allowed, where cargo reads the crates.io index once for the test-only `stateright`. 4.
+   `tools/quickstart_check.py run` takes **the block**: the one fenced `sh` block between
    `README.md`'s `## Quickstart` and the next `## ` heading, every line not blank one command with
    its expected effect in a trailing `#` comment (a comment-only line runs nothing, a continued line
    is refused), the build a line whose program is `cargo`, the **serve line** the last line and the
    only one whose program is `manytalk` with the command word `serve`. Every line runs through
-   `bash -c` in the clone, in a process group of its own under its limit — 600 s for the build, 60 s
-   for every other line —, stopped whole when the limit passes, and its exit status must be 0.
-5. Only the serve line's interaction is replaced: it starts with `--port 0` (replacing a port the
-   line names) and a pipe as standard input; its `serving` line gives the port and the token; one
-   `code.source` round trip (`Integer >> +` answers its source) and one `eval.evaluate` (`3 + 4`
-   answers `7`) go over a WebSocket on `/ws` with the token — a client of the standard library, as
-   `serve.rs`'s are of Rust's —; then `stop` is written to the pipe and the exit status must be 0.
-   The URL and the token are never printed: the server's other output is shown with them redacted,
-   and the token in it is a failure.
+   `bash -c` in the clone — on Windows through PowerShell,
+   `powershell.exe -NoProfile -NonInteractive` with the line as an encoded command, its status the
+   native command's (ADR-024 C.2 item 4; slice WS-N1.2) —, in a process group of its own under its
+   limit — 600 s for the build, 60 s for every other line —, stopped whole when the limit passes,
+   and its exit status must be 0. 5. Only the serve line's interaction is replaced: it starts with
+   `--port 0` (replacing a port the line names) and a pipe as standard input; its `serving` line
+   gives the port and the token; one `code.source` round trip (`Integer >> +` answers its source)
+   and one `eval.evaluate` (`3 + 4` answers `7`) go over a WebSocket on `/ws` with the token — a
+   client of the standard library, as `serve.rs`'s are of Rust's —; then `stop` is written to the
+   pipe and the exit status must be 0. The URL and the token are never printed: the server's other
+   output is shown with them redacted, and the token in it is a failure.
 
 `--warm` clones nothing: the block runs in this checkout, reusing its `target/` (and writing its
 `build/kernel.mtimage`), for round 3's rehearsals and for a README edit not yet committed. Exit
@@ -3327,6 +3351,9 @@ two or a misplaced serve line, quotes and `#` inside words), the serve line's de
 interaction against a stand-in server speaking the WebSocket protocol — the round trips and the
 stop, a wrong answer, a token leaked to standard error, a server that does not stop.
 
+On Windows the clone, `CARGO_HOME` and `CARGO_TARGET_DIR` are handed on written `C:/…`, and `--repo`
+takes the bundle the owner's machine clones from (D52); the scratch directory is under `$TMPDIR`.
+
 ### What `test_release_gate.py` checks
 
 `tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the gate
@@ -3334,14 +3361,17 @@ parses and answers `--help`; that a dry run lists the eleven steps, every one wi
 and its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change
 what J.1 says; that step 1b follows step 1 and reads its directory, and step 3 runs the statement
 without the flag and with it; that step 8's shell, run against a stand-in binary, `Cargo.toml` and
-`CHANGELOG.md` in a scratch tree, passes on `0.2.0` everywhere and fails on each of the three
-wrong; that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does
-not offer is listed as not built yet; that no stub or guard is left; that the statement's filter
-selects the statement's tests; and that the session token never reaches a log — step 4's driver,
-run against a stand-in server and a stand-in browser check that both print the URL, shows neither
-the URL nor the token in its output, its saved summaries or the server's log, and the gate's own
-redaction of a step's log turns every `token=` value into `…` —; and the driver's verdicts over the
-summaries' shapes.
+`CHANGELOG.md` in a scratch tree, passes on `0.2.0` everywhere and fails on each of the three wrong;
+that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
+offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
+the statement's tests; and that the session token never reaches a log — step 4's driver, run against
+a stand-in server and a stand-in browser check that both print the URL, shows neither the URL nor
+the token in its output, its saved summaries or the server's log, and the gate's own redaction of a
+step's log turns every `token=` value into `…` —; that `--test-threads` reaches steps 1 and 1b, as
+the machine's choice does, and a count that is not positive is refused; that the Windows step runner
+— the script's own `record` and `run_step`, run through the branch `MT_PLATFORM=windows` takes —
+reports a step's status, the limit's 124 and the tree's peak and redacts the step's log (slice
+WS-N1.2); and the driver's verdicts over the summaries' shapes.
 
 **Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice, on a quiet machine):
 `scripts/release-gate.sh --seeds 1 --no-browser --no-build --out <scratch>` took 551 s and exited 1,

@@ -32,6 +32,7 @@ mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, s
 mt-core                Oop tagging, header layout, IDs, error categories
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net                 external effects: sockets, files, clock, entropy
+mt-platform            Windows' foreign calls behind safe wrappers (empty off Windows; ADR-024)
 ```
 
 Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
@@ -41,6 +42,21 @@ asks every holder of references to enumerate them for GC). Above the crates, the
 the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
+
+The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
+difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS
+compiles and runs what it did. Windows' foreign calls live in one crate, `mt-platform`, behind four
+safe wrappers — the entropy (`ProcessPrng`), a handle's file type (`GetFileType`), a socket's
+readability (`WSAPoll`) and a reservation of address space (`VirtualAlloc`, `VirtualFree`) —, so
+`mt-net`, `mt-heap` and the CLI hold no Windows `unsafe` (ADR-007, D52). The arms: `serve` watches
+standard input when it is a console, a pipe or a socket, and `--open` runs `cmd`'s `start` on the
+corpus's URL alone; the host turns the image's `/` paths into `\` under its canonical roots, and the
+sources writer refuses Windows' device names; the blocking-service pool waits for a read with
+`WSAPoll` and never lets a receive time out, and a write takes one timeout of at most 30 s, failing
+the connection when a send times out (Windows does not say how many of its bytes left); the heap's
+semispaces are reserved and committed ahead of use, since Windows' process heap would charge a
+heap's whole reservation at once (ADR-011 A.2's note). ARM64 is kept compiling by `scripts/check.sh`
+and pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4).
 
 ## 2. Object header (ADR-001)
 
