@@ -814,21 +814,25 @@ written as standard Smalltalk with nothing to change: Level 0 adds no syntax, pr
 (ADR-022 A.5). A send is a *candidate send* when its method's bytecode stores into no object and
 uses no `thisContext` — a static summary decides, which `manytalk inspect` counts over the image —
 and has a loop or several sends of its own, when its receiver and arguments are values, read-only
-objects, classes or blocks that capture only immutable bindings (an object of the process's own
-only as the receiver of a method that never reads its slots), and when the process is outside
-every transaction; the guards drop an attempt at its first access to anything but immutable data
-and its own allocations, before it has any effect, and the send then runs again in its place.
+objects, classes or blocks that capture only immutable bindings (an object of the process's own only
+as the receiver of a method that never reads it: neither its slots nor through a send to `self` or
+`self` passed on; a method's own `^ self` reads nothing), and when the process is outside every
+transaction; the guards drop an attempt at its first access to anything but immutable data and its
+own allocations, before it has any effect, and the send then runs again in its place.
 **What does not gain:** loops and collections — `collect:`, `inject:into:`, a `do:` loop — whose
 block returns each result at once; work inside `Transaction atomic:`, where nothing speculates; a
 method that stores into mutable state, never tried, or reads it, dropped once and then left alone
-for a while by the predictor; and sends whose own run is under the predictor's floor of 5 µs (just
-above it, four 10 µs bodies side by side gain about 1.5× and eight about 1.9×; slice WS-L1.5). Code
-that only looks pure costs time: the corpus's own tests run about 8 % longer under the flag (10–12 %
-before slice WS-C9.1), from attempts dropped and their sends run again in compiler-like code. So
-*put the effect first*: a method that does long pure work and then reads mutable state, signals, or
-calls a primitive no attempt may run throws that work away at each drop, and a `select:` before a
-sort keeps the pure prefix short (the corpus's costliest pattern sorted every class of the image
-before reading a method dictionary; ADR-022's notes of slices P2.2, L1.5 and C9.1).
+for a while by the predictor; a method that sends to `self` or passes `self` on, which speculates
+only on a value, a read-only object, a class or an immediate and is refused at the send, cheaply, on
+an object of the process's own (slice WS-L1.6); and sends whose own run is under the predictor's
+floor of 5 µs (just above it, four 10 µs bodies side by side gain about 1.5× and eight about 1.9×;
+slice WS-L1.5). Code that only looks pure costs time: the corpus's own tests run about 4 % longer
+under the flag (10–12 % before slice WS-C9.1, 8 % before slice WS-L1.6), from attempts dropped and
+their sends run again in compiler-like code. So *put the effect first*: a method that does long pure
+work and then reads mutable state, signals, or calls a primitive no attempt may run throws that work
+away at each drop, and a `select:` before a sort keeps the pure prefix short (the corpus's costliest
+pattern sorted every class of the image before reading a method dictionary; ADR-022's notes of
+slices P2.2, L1.5 and C9.1).
 
 `RuntimeDiagnostics levelZero` answers `{ mode. candidates. attempts. accepted. dropped. … }` —
 the session's mode and its counts, every one 0 without the flag —, `levelZeroMode` the mode alone,

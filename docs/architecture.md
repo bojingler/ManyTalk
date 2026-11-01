@@ -1621,23 +1621,24 @@ holds since WS-L1.2: a hold on a helper's checkpoint parks the attempt's entry).
 modes were skeletons with `Plain`'s access; WS-L1.1
 filled them: `Level0` the continuation's, `Speculative` the shell's, its access guarded.
 
-**The candidate send** (B, C.1; slice WS-L1.1). Soundness rests on guards, never on an analysis:
-the static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored nowhere, so no
-compiler, bytecode or image changes) only says whether a send is worth trying — no managed store,
-no `thisContext`, an admissible primitive of the method's own, whether its code reads the
-receiver's slots, a loop and its send count as cost hints. In the `Level0` mode a `Send` or
+**The candidate send** (B, C.1; slice WS-L1.1). Soundness rests on guards, never on an analysis: the
+static candidacy summary (`mt_bytecode::summary::candidacy`, since M8.0, stored nowhere, so no
+compiler, bytecode or image changes) only says whether a send is worth trying — no managed store, no
+`thisContext`, an admissible primitive of the method's own, whether its code reads the receiver (its
+slots, a send to `self`, `self` passed on or answered by a block; since slice WS-L1.6, the method's
+own `^ self` excepted), a loop and its send count as cost hints. In the `Level0` mode a `Send` or
 `SuperSend` to a compiled method is a candidate send when that summary — computed once per worker
-and method, its decision packed into a byte beside the method-cache entry, so that a method that
-may never speculate costs one bit test — may speculate, its operands are resolved and admissible
-(immediates, values, read-only objects, classes, an object of the process's own home under a
-method that never reads its receiver's slots, blocks capturing only immutable bindings), the
-process is outside a transaction and unmasked, the predictor agrees and a slot of the process's
-attempt table is free; otherwise the send runs inline, as without the flag — since slice WS-L1.4 a
-send that finds its table full at once, before the operands' checks, the authority's verdict and
-the scheduler's slot lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk
-inspect` counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their
-bytecode, ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5952
-of 6959 on 0.2's kernel image.
+and method, its decision packed into a byte beside the method-cache entry, so that a method that may
+never speculate costs one bit test — may speculate, its operands are resolved and admissible
+(immediates, values, read-only objects, classes, an object of the process's own home under a method
+that never reads its receiver, blocks capturing only immutable bindings), the process is outside a
+transaction and unmasked, the predictor agrees and a slot of the process's attempt table is free;
+otherwise the send runs inline, as without the flag — since slice WS-L1.4 a send that finds its
+table full at once, before the operands' checks, the authority's verdict and the scheduler's slot
+lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk inspect` counts the
+speculable methods (B.4; slice WS-B8.1):
+`speculable methods: N of M (by their bytecode, ADR-022 B.3)`, the summary over every method of the
+image read back from the heap — 5952 of 6959 on 0.2's kernel image.
 
 **The speculative attempt** (C.2–C.4; slice WS-L1.1; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's
