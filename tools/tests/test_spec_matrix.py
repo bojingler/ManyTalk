@@ -92,7 +92,7 @@ class StatementCheckTests(unittest.TestCase):
         # A later row that turns passing must leave the statement (and the stage it is listed at).
         turned = matrix(**{"F-34.3-127": entry("F-34.3-127", 8, "passing")})
         problems = spec_matrix.check_statement(turned, section())
-        self.assertEqual(problems, ["the statement lists F-34.3-127 as left out of 0.1 but the row is passing"])
+        self.assertEqual(problems, ["the statement lists F-34.3-127 as left out but the row is passing"])
         # A row re-staged to 8 must enter it.
         restaged = matrix(**{"F-34.3-001": entry("F-34.3-001", 8, "missing")})
         problems = spec_matrix.check_statement(restaged, section())
