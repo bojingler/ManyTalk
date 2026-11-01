@@ -2195,6 +2195,23 @@ Windows runs the 63 workers in one processor group after a few seconds, a row fo
 candidate's 1000-seed run should take about 4 to 4.5 hours, run the same way (ADR-024
 "Implementation notes of slice N2.1").
 
+Slice WS-P2.3 (2026-11-01), the last slice before round 3's release gate, re-established the §34.4
+baseline on 0.2.0's release candidate (09ca93fc), measured restricted Level 0 beside it, and
+re-checked both on the release tree (d2be1fdf, with WS-N2.1 and the version 0.2.0). With the flag
+off the three checks hold — on the release tree 10.13×, 9.18× and 5.83× cold against 8×, 7× and 5×,
+10.82×, 9.33× and 5.88× warm — and every category reads M8.0's within its noise but where a slice
+moved it: a future under a literal plan costs 2.50 µs (WS-B8.1), a park no longer grows with the
+family (WS-A12.2), the tag budget bounds the tags held at once (WS-A12.3), the collector's base
+pause is 0.5 ms longer with the grown image, and an attempt's begin and commit 0.8 ns dearer at the
+TM's level, not located; the release tree's `Plain` loop runs 2 % slower than the candidate's on the
+same code, a layout's, for the integrator to accept (G.4). With the flag on, on 15 workers, four
+independent sends of 100 µs bodies run 3.1× and eight 5.1× faster, four of 10 µs 1.5× and eight 2.0×
+(WS-L1.5); P2.2's 3.45× and 5.53× were a flag-off loop in a slower layout group. An attempt costs
+0.89 µs on one worker and 1.36 µs on 15; with nothing taken the flag costs nothing measurable, a
+thrashing workload runs at 0.97–1.00× its flag-off time, and the corpus's own tests run 4.7 % longer
+under the flag, the soak's selection 9.3 %, measured where the documents had derived about 4 %
+(ADR-022 "Implementation notes of slice P2.3"; `RESULTS.md`, the sections of P2.3).
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
