@@ -24,9 +24,15 @@ use crate::session::{
 };
 use crate::test::TestArgs;
 
-/// The general help text.
-pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (ManyTalk 0.1: build, inspect, verify, run, test and serve images;
+/// The general help text. Its first line names the release series from the crate's version
+/// (`ManyTalk 0.2` for `0.2.0`, ADR-021 G.2), so that it never goes stale.
+pub const USAGE: &str = concat!(
+    "\
+manytalk — a parallel Smalltalk (ManyTalk ",
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    ": build, inspect, verify, run, test and serve images;
 run and test also under the parallel executor)
 
 Usage: manytalk [runtime options] <command> [args]
@@ -100,7 +106,8 @@ Runtime options (before or after the command; ADR-011 A):
                             worker (`run`, `test`, `serve`, `verify --fixpoint`; not `build`);
                             also `--level0=restricted`, no other form; the answers are the
                             flag-off answers, `RuntimeDiagnostics levelZero` counts the attempts
-";
+"
+);
 
 /// Help of `manytalk build`.
 pub const BUILD_USAGE: &str = "\
