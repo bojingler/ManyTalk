@@ -25,7 +25,7 @@ starts runs **outside the job** of the process that started it (measured: a ``py
 by PowerShell outlived its tree's stop), so a tree names the interpreter by its own path; and an
 MSYS program started by a native one reads its command line back its own way — an unquoted
 argument is globbed (``[^\\s"]+`` arrives as ``[^s]+``), a doubled backslash inside quotes
-collapses —, so an MSYS program (known by its import of ``msys-2.0.dll``) gets its command line
+collapses —, so an MSYS program (known by the ``msys-2.0.dll`` beside it) gets its command line
 in MSYS's quoting (:func:`args`, :func:`msys_quote`). On POSIX nothing is changed.
 
 **A pipe read with a thread** (C.2, item 1): :class:`LineReader` reads a child's output on a thread
@@ -162,15 +162,10 @@ def command(argv: list[str] | tuple[str, ...], cwd: str | os.PathLike | None = N
 @functools.lru_cache(maxsize=64)
 def is_msys(program: str) -> bool:
     """Whether ``program`` is an MSYS program — Git Bash's ``bash``, ``sh``, ``perl``, ``grep`` —,
-    known by its import of ``msys-2.0.dll`` (tools/pe_imports.py); ``False`` for anything else or
-    unreadable."""
-    try:
-        import pe_imports
-        with open(program, "rb") as f:
-            image = pe_imports.read(f.read())
-    except (OSError, ValueError, ImportError):
-        return False
-    return any(dll.lower() == "msys-2.0.dll" for dll in image.imports + image.delay_imports)
+    known by the runtime that lies beside it: ``msys-2.0.dll`` in Git's ``usr\\bin`` (Cygwin's
+    ``cygwin1.dll``, whose programs read their command line the same way); ``False`` otherwise."""
+    directory = Path(program).parent
+    return any((directory / runtime).is_file() for runtime in ("msys-2.0.dll", "cygwin1.dll"))
 
 
 def msys_quote(arg: str) -> str:

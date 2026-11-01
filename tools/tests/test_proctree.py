@@ -129,7 +129,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(proctree.msys_quote(""), '""')
         self.assertEqual(proctree.args(["bash", "-c", "x"], windows=False), ["bash", "-c", "x"])
         # A program that is no MSYS program keeps its argument list.
-        self.assertFalse(proctree.is_msys(sys.executable) and not WINDOWS)
+        self.assertFalse(proctree.is_msys(sys.executable))
 
     @unittest.skipUnless(WINDOWS, "Windows: Git Bash's bash is an MSYS program")
     def test_every_argument_reaches_git_bash_as_given(self):
