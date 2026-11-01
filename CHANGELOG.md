@@ -32,11 +32,14 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   (§21.6). A stage-7 gate, `scripts/stage7-gate.sh`, checks it with a differential oracle — every
   test's outcome under the flag against the reference executor's without it, the pass traces of 65
   scripted tests and the digests of seeded workloads — and the two stage-7 rows (F-34.3-191,
-  F-34.3-192) pass behind the flag. Measured on the release candidate, on 15 workers: several
-  independent pure sends of 100 µs bodies inside one method run 3.1× faster for four and 5.1× for
-  eight, of 10 µs bodies 1.5× and 2.0×; with the flag on and nothing to speculate, a
-  dispatch-bound loop runs within about ±1.6 % of its time without the flag (slice WS-P2.3;
-  `crates/mt-conformance/benches/RESULTS.md`).
+  F-34.3-192) pass behind the flag. Measured on 15 workers (slice WS-P2.3;
+  `crates/mt-conformance/benches/RESULTS.md`): several independent pure sends of 100 µs bodies
+  inside one method run 3.1× faster for four and 5.1× for eight, of 10 µs bodies 1.5× and 2.0×,
+  and a send whose own run is under 5 µs stays inline; an attempt costs 0.89 µs on one worker and
+  1.36 µs on 15, the round trip of a send with an empty body 2.48 µs; with the flag on and nothing
+  to speculate, a dispatch-bound loop runs within 2.3 % of its time without the flag, either way
+  (−2.3 to +0.4 %); and a workload whose every attempt is dropped runs at 0.97–1.00× its time
+  without the flag.
 - **Restricted Level 0's own costs lowered** after the measurement the go/no-go was taken on
   (slices WS-L1.4 to WS-L1.6 and WS-C9.1; the owner's decisions D48 and D51): a send refused for
   its receiver or an argument teaches the predictor as a dropped attempt does; an accepted attempt
@@ -44,9 +47,10 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   or refused three times is not tried again until the code changes; the predictor's floor counts
   an attempt's own run, 5 µs; a method that sends to `self` or passes it on speculates only on a
   receiver that is an immediate, a value, a read-only object or a class; and three walks of the
-  corpus sort only the classes they keep. The corpus's own tests now run 4.7 % longer under the
-  flag, where they ran 10–12 % longer when it was first measured. Neither a hint pragma nor a
-  compiler analysis was added (D51): ADR-022's rule that Level 0 adds no syntax stands.
+  corpus sort only the classes they keep. On the tests both settings pass, the corpus's own tests
+  now run 4.7 % longer under the flag, where they ran 10–12 % longer when it was first measured,
+  and the soak's selection 9.3 %. Neither a hint pragma nor a compiler analysis was added (D51):
+  ADR-022's rule that Level 0 adds no syntax stands.
 - **Weak references** (ADR-023; the owner's decisions D44 and D47): `WeakArray`,
   `WeakIdentitySet`, `WeakIdentityKeyDictionary` and `Ephemeron` hold identity objects without
   keeping them alive. An entry nothing else reaches vanishes at a collection without a message,
@@ -81,10 +85,15 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   inspect`'s census of the methods Level 0 may speculate; the test runner's soak line, per-test
   budget and report of actor turns that outlive their test; the baseline's checks bound to the
   release machine and measured warm beside cold.
-- **The §34.4 baseline** measured again on the release candidate with the flag off (slice
-  WS-P2.3): the release gate's three checks at 10.28× (10 µs bodies on 15 workers), 8.80×
-  (100 µs bodies inside one transaction) and 5.60× (10 µs bodies inside one transaction), cold;
-  the flag's numbers in sections beside it (`crates/mt-conformance/benches/RESULTS.md`).
+- **The §34.4 baseline of 0.2** (slice WS-P2.3; `crates/mt-conformance/benches/RESULTS.md`,
+  ADR-022's notes of slice P2.3): every category measured with the flag off on the release
+  candidate, pass 1's and 0.1.0's numbers beside each and restricted Level 0's with the flag on
+  beside them, every run bracketed by CPU readings, then re-checked on the release tree, the
+  section `tools/baseline_check.py` reads. The release gate's three checks hold on the release
+  tree: 10.13× for 10 µs bodies on 15 workers, 9.18× for 100 µs bodies inside one transaction and
+  5.83× for 10 µs bodies inside one transaction, cold, against 8×, 7× and 5×; 10.82×, 9.33× and
+  5.88× warm. The bench of restricted Level 0's costs, `level0_costs`, describes round 3's
+  predictor in its printed notes.
 - 1817 SUnit tests, 1726 passing and 91 skipped under each executor, 1773 passing and 44 skipped
   with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817 passing with the
   flag; every row of stages 1 to 6 passing under both executors and the two of stage 7 behind the
@@ -153,8 +162,8 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   result at once; work inside a transaction, where nothing speculates; a send touching borrowed
   storage; a result stored into an object, since a speculative result lives only on the stack of
   the method that sent it — each a lever for M9's broader Level 0. Code that looks pure but reads
-  mutable state pays: the corpus's own tests run 4.7 % longer under the flag. Level 0 needs
-  workers: under the reference executor it gains nothing.
+  mutable state pays: the corpus's own tests run 4.7 % longer under the flag and the soak's
+  selection 9.3 %. Level 0 needs workers: under the reference executor it gains nothing.
 - The tag budget: about 1.3 hours of allocating parallel callbacks on 15 workers without a full
   collection exhausts it, where such a workload collects about every half second.
 - Weak structures hold every entry strongly in class-side state and globals, shared regions, lent
@@ -172,7 +181,7 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   authenticated user can spawn tasks and actors until the ledger and the actor table are full; an
   actor something still reaches, a busy actor and two actors in a request cycle stay; no TLS.
 - The regression check of 10 µs bodies inside one transaction holds at at least 5× on the release
-  machine, 5.60× cold on the candidate; the owner's 8× target is closed for 0.2 (D46).
+  machine, 5.83× cold on the release tree; the owner's 8× target is closed for 0.2 (D46).
 
 ## [0.1.0] - 2026-10-28
 

@@ -19,9 +19,11 @@
 //!   observed at once, on one worker (helped by the continuation) and on 15 (handed off and waited
 //!   for), against the same send inline (the flag off); µs per attempt and ns per send. Since
 //!   slice WS-P2.2 the send stands in a method of its own (`oneVia:`, `^ self one: x`), as every
-//!   row's candidate send does: a frame keeps an accepted slot `Resolved` until it returns (D.5),
-//!   so a candidate sent from the doit's own loop is attempted eight times and then runs inline
-//!   with the table full.
+//!   row's candidate send does: until slice WS-L1.5's lever 2 a frame kept an accepted slot
+//!   `Resolved` until it returned (D.5 before its amendment), so a candidate sent from the doit's
+//!   own loop was attempted eight times and then ran inline with the table full; since lever 2
+//!   frees the slot at its acceptance, such a loop's sends are attempted until the predictor
+//!   suppresses their method (the `idle` section's `full` row).
 //! - `handoff`: a send of 0 µs (`zero:`, a loop of no iteration, sent from `zeroVia:`) observed at
 //!   once on 15 workers: the round trip issue → wake → run → publish → wake back; µs per round
 //!   trip and the share of attempts the continuation ran itself (`helped`).
@@ -31,11 +33,12 @@
 //!   send) and, since slice WS-P2.2, over a candidate the predictor suppresses (`looped:`, a loop
 //!   of one iteration observed at once, sent from `loopedVia:`: zero overlap, suppressed after
 //!   four observations and for ever after its eleventh back-off) and over the same candidate sent
-//!   from the loop's own frame (its table full after eight acceptances, every later send paying
-//!   the whole candidacy test and running inline), under the reference executor as `tx_costs` runs
-//!   the loop, over three environment sizes (`--pads`, default 0, 1 280 and 2 560 bytes: E.2's
-//!   trap); the cost in per cent of the flag-off loop (G.5's rule ii: at most 2 %), per size and
-//!   their median.
+//!   from the loop's own frame (since slice WS-L1.5's lever 2 frees an accepted slot at its
+//!   acceptance, attempted and suppressed as from a frame of its own; before it, its table full
+//!   after eight acceptances and every later send inline after the whole candidacy test), under
+//!   the reference executor as `tx_costs` runs the loop, over three environment sizes (`--pads`,
+//!   default 0, 1 280 and 2 560 bytes: E.2's trap); the cost in per cent of the flag-off loop
+//!   (G.5's rule ii: at most 2 %), per size and their median.
 //! - `thrash`: fallback progress — a send whose every attempt a guard drops (`guarded:`, 50 µs of
 //!   pure work, then a read of a class-side `var` instance variable, a shared cell) with a short
 //!   prefix and with a long one (500 µs of pure work between the send and the barrier, all of it
@@ -175,9 +178,10 @@ impl Bench {
     /// C.3), every method compiled by `Compiler compile:in:classified:` and installed with
     /// `addSelector:withMethod:` — all inside `RuntimeDiagnostics withoutLevelZeroDo:` (N.1;
     /// slice WS-P2.2), whose block answers the class: under the flag a send of the definition
-    /// (the in-image compiler's, a class receiver with literal arguments) is a candidate, and its
-    /// accepted slot stayed `Resolved` in the doit's frame for the whole timed loop (D.5), so that
-    /// every kernel call had seven slots of eight.
+    /// (the in-image compiler's, a class receiver with literal arguments) is a candidate, and
+    /// before slice WS-L1.5's lever 2 its accepted slot stayed `Resolved` in the doit's frame for
+    /// the whole timed loop (D.5 before its amendment), so that every kernel call had seven slots
+    /// of eight; the block keeps such sends out of the loop's counts still.
     fn prelude(&self) -> String {
         let names = |vars: &[&str], form: &str| {
             vars.iter()
@@ -230,9 +234,9 @@ impl Bench {
 /// `Level0Case >> waitForIdleActors`: no actor's turn active, nothing queued) keeps the
 /// `SystemChangeNotifier`'s turns that the class's definition starts — which consider candidate
 /// sends of their own under the flag — out of the timed loop and its counts; it runs inside
-/// `RuntimeDiagnostics withoutLevelZeroDo:` (N.1), since its `allSatisfy:` is itself a candidate
-/// whose accepted slot would stay `Resolved` in the doit's frame for the whole loop (D.5) and leave
-/// every kernel call seven slots of eight.
+/// `RuntimeDiagnostics withoutLevelZeroDo:` (N.1), since its `allSatisfy:` is itself a candidate,
+/// whose accepted slot stayed `Resolved` in the doit's frame for the whole loop before slice
+/// WS-L1.5's lever 2 (D.5 before its amendment) and left every kernel call seven slots of eight.
 fn doit(bench: &Bench, temps: &str, setup: &str, body: &str, check: &str) -> String {
     format!(
         "| bench z0 z1 t0 ms var idleWaits {temps} | {} {setup} \
@@ -297,8 +301,7 @@ fn verdict(c: Candidacy, receiver: Receiver) -> String {
         return format!("rejected by the summary ({})", why.join(", "));
     }
     if matches!(receiver, Receiver::Ordinary) && !c.has(Candidacy::NO_RECEIVER_READ) {
-        return "`MAY_SPECULATE`, not admitted: it reads its ordinary receiver's slots (C.1)"
-            .into();
+        return "`MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1)".into();
     }
     if !(c.has(Candidacy::HAS_LOOP) || c.sends() >= 4) {
         return format!(
@@ -901,7 +904,7 @@ fn handoff(builds: &[Build], args: &Args, br: &mut Bracketer) {
     speculated(&m);
     print_brackets(&bracket_rows(builds, &rows, &m), br);
     println!(
-        "\nA 0 µs attempt is under the predictor's floor (H.2: 30 µs) by construction and is suppressed after four: the round trip needs the zero-overlap lesson off (a scratch build beside this one, `--build`), and the counts say how many attempts ran and how many the continuation helped — an entry still `Issued` when the continuation observes is run by the continuation itself (H.1), so a round trip is the share neither helped nor run inline."
+        "\nA 0 µs attempt is under the predictor's floor (H.2: 5 µs of an attempt's own run since slice WS-L1.5) by construction and is suppressed after four: the round trip needs the zero-overlap lesson off (a scratch build beside this one, `--build`), and the counts say how many attempts ran and how many the continuation helped — an entry still `Issued` when the continuation observes is run by the continuation itself (H.1), so a round trip is the share neither helped nor run inline."
     );
     method_note(args, args.runs, builds, br);
     s.end();
@@ -1023,7 +1026,7 @@ fn idle(builds: &[Build], args: &Args, summaries: &mut Summaries, br: &mut Brack
         ),
         (
             "full",
-            "the same loop over a candidate sent from the loop's own frame, whose table is full after eight acceptances: `put: (probe looped: i)`",
+            "the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)`",
             "(probe looped: i)",
         ),
     ]
@@ -1115,7 +1118,7 @@ fn idle(builds: &[Build], args: &Args, summaries: &mut Summaries, br: &mut Brack
     );
     print_brackets(&brackets, br);
     println!(
-        "\nG.5's rule (ii) keeps the flag when the idle cost of the candidacy test is at most 2 % of the `Plain` loop: under the flag every `Send` of every frame takes C.1's test of the cache entry's summary byte and, past it, the operands' and the process's checks and the predictor's say (D.6: and `live`'s load at a barrier). Two rows beyond G.1's (slice WS-P2.2): a candidate the predictor suppresses (`looped:`, a loop of one iteration observed at once, sent from `loopedVia:`, a frame of its own each time) is attempted four times a back-off — zero overlap under the reference executor, which reads no clock —, its candidacies counted down between them, and after its eleventh back-off has neither bit, when it costs a send what a rejected method costs; and the same candidate sent from the loop's own frame, which after eight accepted attempts finds its table full — an accepted slot stays `Resolved` until its frame returns (D.5) — and from then on runs every send inline after the whole candidacy test (C.1: the predictor's say, the process's and the operands' checks, the owner's authority, the sweep and the slot search), the predictor learning nothing from it. The environment grown by each size in turn (`MT_PAD`, E.2's trap: a stack offset moves this loop by more than the cost measured)."
+        "\nG.5's rule (ii) keeps the flag when the idle cost of the candidacy test is at most 2 % of the `Plain` loop: under the flag every `Send` of every frame takes C.1's test of the cache entry's summary byte and, past it, the operands' and the process's checks and the predictor's say (D.6: and `live`'s load at a barrier). Two rows beyond G.1's (slice WS-P2.2): a candidate the predictor suppresses (`looped:`, a loop of one iteration observed at once, sent from `loopedVia:`, a frame of its own each time) is attempted four times a back-off — zero overlap under the reference executor, which reads no clock —, its candidacies counted down between them, and after its eleventh back-off has neither bit, when it costs a send what a rejected method costs; and the same candidate sent from the loop's own frame: since slice WS-L1.5's lever 2 an accepted slot is freed at its acceptance (D.5 amended), so the frame's sends are attempted four times a back-off, as the row before's are (the table's counts), until the predictor suppresses the method for good, and from then on each send costs what a suppressed callee's does (before lever 2: eight accepted attempts, then a full table and every send inline after the whole candidacy test, the predictor learning nothing from it). The environment grown by each size in turn (`MT_PAD`, E.2's trap: a stack offset moves this loop by more than the cost measured)."
     );
     method_note(args, runs, builds, br);
     s.end();
@@ -1241,7 +1244,7 @@ fn thrash(builds: &[Build], args: &Args, br: &mut Bracketer) {
     speculated(&m);
     print_brackets(&bracket_rows(builds, &rows, &m), br);
     println!(
-        "\nG.5's rule (iii) keeps the flag when the thrash workload, its long-prefix row included, runs within 1.5× of the flag-off time with the suppression visible. H.2 suppresses a method after its first drop of any cause — one try, then the next 2^k candidacies inline, k from 1 to 10 — and after its eleventh drop until the epoch moves, when its send costs one test of the byte and counts as no candidate (slice WS-L1.2); a method observed at once, alone (`pure50:`), is suppressed after four zero-overlap observations a back-off. Each worker's predictor learns on its own, so a continuation that moves between workers is tried again on each."
+        "\nG.5's rule (iii) keeps the flag when the thrash workload, its long-prefix row included, runs within 1.5× of the flag-off time with the suppression visible. H.2 suppresses a method after its first drop of any cause or refusal of its operands — the next 2^k candidacies inline, k from 1 to 2 (slice WS-L1.5's lever 3; to 10 before it) — and after its third such lesson until the epoch moves, when its send costs one test of the byte and counts as no candidate (slice WS-L1.2); a method observed at once, alone (`pure50:`), is suppressed after four zero-overlap observations a back-off. Each worker's predictor learns on its own, so a continuation that moves between workers is tried again on each."
     );
     method_note(args, args.runs, builds, br);
     s.end();
@@ -1459,7 +1462,7 @@ fn kernels(builds: &[Build], args: &Args, br: &mut Bracketer) {
     }
     print_brackets(&brackets, br);
     println!(
-        "\nThe kernel: `kernelN | v1 … vN | v1 := self f1: 1. … vN := self fN: N. ^ last := v1 + … + vN` (the store into `last` — an instance variable, or a class-side `var` slot — makes the summary reject the kernel's own send, so only its N sends are candidates); odd `f`s loop over Integers (L = 50, 500, 5 000), even ones over Floats (L = 5, 53, 535), each about the body's time on the release machine. G.5's rule (i) keeps the flag when the 4-way kernel of 100 µs bodies reaches 2× and the 8-way 3× on 15 workers; 10 µs bodies cannot repay a 7–13 µs wake (H.5), 1 000 µs bodies are expected near the ideal; the reference executor is 1.0× by construction (one worker). `paired runs`: the range of the speed-up over the five pairs of runs (round k's flag-off run against its flag-on run)."
+        "\nThe kernel: `kernelN | v1 … vN | v1 := self f1: 1. … vN := self fN: N. ^ last := v1 + … + vN` (the store into `last` — an instance variable, or a class-side `var` slot — makes the summary reject the kernel's own send, so only its N sends are candidates); odd `f`s loop over Integers (L = 50, 500, 5 000), even ones over Floats (L = 5, 53, 535), each about the body's time on the release machine. G.5's rule (i) keeps the flag when the 4-way kernel of 100 µs bodies reaches 2× and the 8-way 3× on 15 workers; 10 µs bodies speculate since slice WS-L1.5's lever 4 (the floor of 5 µs on an attempt's own run) and gain what a 7–13 µs wake leaves them (H.5), 1 000 µs bodies are expected near the ideal; the reference executor is 1.0× by construction (one worker). `paired runs`: the range of the speed-up over the five pairs of runs (round k's flag-off run against its flag-on run)."
     );
     method_note(args, args.runs, builds, br);
     s.end();
