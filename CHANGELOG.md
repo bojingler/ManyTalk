@@ -339,6 +339,20 @@ from 0.1.0 on.
   Windows 11 in PowerShell or Git Bash, the zip with its digest check, `Unblock-File` and
   SmartScreen note, and `--open`'s command line, which event logs that audit process creation
   keep (ADR-024 "Implementation notes of slice N2.1").
+- Slice WS-P2.3, the §34.4 baseline of 0.2.0 (ADR-022 G.6): every category measured with the flag
+  off on the release candidate, pass 1's and 0.1.0's numbers beside each, restricted Level 0's
+  rows with the flag on beside them, every run bracketed by CPU readings, and a re-check on the
+  release tree, which `tools/baseline_check.py` reads. The three checks hold on the release tree —
+  10.13×, 9.18× and 5.83× cold against 8×, 7× and 5×, 10.82×, 9.33× and 5.88× warm (the candidate
+  10.28×, 8.80× and 5.60×). On 15 workers four independent pure sends of 100 µs bodies run 3.1×
+  and eight 5.1× faster with the flag, four of 10 µs bodies 1.5× and eight 2.0×; an attempt costs
+  0.89 µs on one worker and 1.36 µs on 15; with nothing taken the flag costs nothing measurable
+  (−2.3 to +0.4 % of C.1's loop), a workload whose every attempt a guard drops runs at 0.97–1.00×
+  its flag-off time, and the corpus's own tests run 4.7 % longer under the flag, the soak's
+  selection 9.3 % (the tests both settings pass). `level0_costs`' printed notes and labels follow
+  round 3's predictor: the `full` idle row is no longer a full table, the floor is 5 µs of an
+  attempt's own run, a drop backs off at most twice (`crates/mt-conformance/benches/RESULTS.md`;
+  ADR-022's notes of slice P2.3).
 
 ### Changed
 

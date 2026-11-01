@@ -7100,3 +7100,186 @@ lock, which never existed during the slice):
   planner refuses a third root from WS-B7.1 on", gains the second root.
 
 No lock is held and no process of the slice is running at its end.
+
+## Implementation notes of slice P2.3 (WS-P2, round 3)
+
+Slice WS-P2.3 (G.6, L.6; L.9's row P2.3), on main 59d89fe3 — every slice of M8's three rounds,
+WS-K10 the last — with two text-only commits of its own, the last slice before round 3's release
+gate: the §34.4 baseline re-established on 0.2.0's release candidate with the flag off, restricted
+Level 0's numbers beside it with the flag on, and the re-check on the release tree. It changes no
+runtime code and no corpus; its measured binaries are 09ca93fc's, the release tree's re-check
+d2be1fdf's. What landed:
+
+- **`crates/mt-conformance/benches/RESULTS.md`**, three sections: - "ManyTalk 0.2: the §34.4
+  baseline (release candidate 09ca93fc)": every category of ADR-021 E.1 as P1.3 and pass 1 measured
+  them, pass 1's and P1.3's numbers beside each, M8.0 beside the candidate in the same runs where a
+  row compares, and what moved since with the slice that explains it; - "ManyTalk 0.2: restricted
+  Level 0 behind `--level0` (pass 3, the release candidate 09ca93fc)": G.1's seven rows, the flag on
+  against the flag off in one binary, every run bracketed — the release's flag-on numbers (G.3); -
+  "ManyTalk 0.2: the §34.4 baseline, re-checked on the release tree (d2be1fdf)": the three checks
+  cold and warm, C.1's `Plain` loop at three sizes, `tools/baseline_check.py` with and without
+  `--with-benches`, the rows of `level0_costs` whose printed text changed, the corpus's tests under
+  the reference executor and the soak's selection on its common tests, and G.3's µs per attempt and
+  per round trip beside a scratch `nosupzo`, on the final tree; every other row carried over with
+  the reason; the section the release gate's step 5 reads.
+- **`crates/mt-conformance/benches/level0_costs.rs`**, text only: - 09ca93fc, the brief's rows,
+  measured on: the `full` idle row described as it measures since WS-L1.5's lever 2, and a send to
+  `self` a read of the receiver since WS-L1.6 (C.1); - bd900061, the printed texts round 3 left
+  stale, measured on the release tree in its re-check (the integrator's ruling): the `full` row's
+  label and module documentation (its table no longer fills), `handoff`'s floor (5 µs of an
+  attempt's own run, not 30 µs), `thrash`'s back-off (a cap of 2 after a drop, three drops before
+  the suppression lasts, not eleven), `kernels`' 10 µs bodies (they speculate since lever 4).
+
+**The method as run.** Holds of the measuring lock in the integrator's windows, each held by the
+scratch `hold.py` (the lock taken with `O_EXCL`; a quiet reading — total CPU, user + sys of the
+second sample of `top -l 2 -n 0 -s 2`, below 5 % — within 25 minutes, every command from a quiet
+reading of its own, at most 60 minutes a hold — R2 at most 30 —, the lock released on every exit; a
+command whose section was marked repeated within the hold). Twice the machine was not quiet when a
+window opened, and this slice stopped its own hold rather than measure beside the load: L3 beside
+another slice's `scripts/check.sh`, R1 beside `mediaanalysisd` at three cores, the second time after
+a background wait without the lock for two quiet readings in a row. Every binary is a release build
+of a `git archive` of its commit in a target directory of its own, at paths of the same length, over
+the image it built: the candidate (09ca93fc; `manytalk` `cea117fe…`, its image `2b22bdfa…`), its
+fault-injection and measuring builds, and pass 1's M8.0 (9e0b819) and e4b4bfb beside it; the release
+tree d2be1fdf in the re-check. `level0_costs` brackets every run itself (P2.2's `Bracketer`); the
+old benches' checks ran through P2.2's doits, every run bracketed; the corpus's tests through
+WS-C9.1's scratch `suite_hold.py` (the flag off and on alternating run by run, every run bracketed,
+the per-test durations summed over the tests both settings pass).
+
+**The holds** (each one's commands, runs, repeats and readings in `RESULTS.md`'s holds tables):
+
+| hold | the lock | what it measured |
+|---|---|---|
+| F1 | 2026-11-01 08:55:42–09:46:34 | the checks cold and warm and at three environment sizes, the candidate and M8.0 alternating; C.1's `Plain` loop at three sizes; `tx_costs`, `tm_costs` on both trees, `commit_clock`; the families' conflict, recovery, establishment, layers, members, reads and parks; a member beside M8.0 |
+| F2 | 09:47:09–10:35:04 | `scaling --warm` again (quiet); `sched_costs`' programs, the strings and the subdivisions beside M8.0; `gc_costs`; the horizon; the soak's wall time; E.4 (a)'s counts |
+| L1 | 10:35:44–10:59:14 | the decisive kernel rows over three sizes; `thrash`; `attempt`, `handoff`; `collect` |
+| L2 | 11:00:15–11:44:57 | the five `idle` rows over three sizes; every 100 µs kernel row at 0 bytes |
+| L3 | 11:50:54–12:02:54, stopped with nothing run (another slice's `scripts/check.sh`, begun in the gap after L2, kept the machine above 5 %); 12:05:17–12:57:45 | the corpus's tests both settings pass, under each executor (`suite_hold.py`); `level0_costs`' `corpus` |
+| R1, stopped | 14:46:01–15:08:59 | the checks and `scaling --warm` under `mediaanalysisd`'s three cores, every run of `scaling` marked: stopped by this slice, quoted as data |
+| R1 | 15:11:46–15:53:38 | the release tree: the three checks cold and warm against the candidate, `scaling --warm`, C.1's `Plain` loop at 0 bytes; `level0_costs`' decisive kernels at 0 bytes, `thrash`, `attempt`, `handoff` and the five `idle` rows over three sizes (bd900061's bench) |
+| R2 | 15:55:28–16:14:31 | `tools/baseline_check.py --with-benches`; the soak's selection on the tests both settings pass; the reference executor's rounds; `attempt` and `handoff` beside `nosupzo`; the `Plain` loop at 1 280 and 2 560 bytes |
+
+**The numbers at a glance** (15 workers unless named):
+
+- *The flag-off checks* (D46; D38's row at least 5× cold): **10.28×, 8.80× and 5.60×** on the
+  candidate (warm 10.62×, 8.76×, 5.69×), M8.0 beside it 9.79×, 8.27×, 5.59×, every check holding at
+  three environment sizes; on the release tree d2be1fdf **10.13×, 9.18× and 5.83×** cold (warm
+  10.82×, 9.33×, 5.88×), the candidate beside it 9.95×, 8.82× and 5.59×, `tools/baseline_check.py
+  --with-benches` green, its rerun 10.32×, 9.41× and 5.78×. The release tree's inline loops run 5 %
+  slower than the candidate's and its `Plain` loop 1.7 to 3.1 % at three sizes (8.9 to 9.3 % below
+  e4b4bfb against 10.9 to 11.6 %) on the same runtime code — the binary's and the image's layout,
+  the version's strings and two messages moving them, not located further —: G.4's explanation for
+  the integrator to accept.
+- *The flag-off categories* (`RESULTS.md`, "What moved since M8.0's base and 0.1.0"): a future under
+  a literal plan 2.50 µs, one snapshot entry 2.75 µs (WS-B8.1); a park 1.0 to 1.5 µs a member at
+  2 000 and 10 000 members (WS-A12.2); the tag budget's horizon a bound on the tags held at once,
+  1.3 hours of allocating callbacks without a collection (WS-A12.3); the base pause 3.6 to 3.7 ms,
+  the image grown to 580 classes and 6 964 methods, the pause per MB live unchanged at 0.32 to
+  0.35 ms; an attempt's begin and read-only commit 0.8 ns dearer at the TM's level, not located;
+  everything else within its noise of pass 1's and of M8.0's in the same runs.
+- *The kernels*: 100 µs bodies, the 4-way **3.10–3.16×** and the 8-way **4.96–5.15×**, both
+  receivers, three environment sizes, two holds; 10 µs bodies the 4-way **1.51–1.52×** and the
+  8-way **1.98×** (WS-L1.5's lever 4); nothing overlaps under the reference executor or on one
+  worker (0.92–1.01×, layouts).
+- *The idle cost*: the five rows' medians of three sizes −1.30 to +0.38 % (the `full` row +0.03 %,
+  no longer a full table since lever 2); every row within ±1.6 % at every size but one flag-off
+  layout (the verbatim loop at 1 280 bytes, −3.39 %).
+- *Fallback progress* (`thrash`): **0.98–1.00×**, three drops before the suppression lasts (lever
+  3).
+- *Speculative bookkeeping* (`attempt`, `handoff`): with the stream defaults a suppressed method's
+  cost, 10 to 25 ns a send; with the zero-overlap lesson off (the release tree's `nosupzo`) **an
+  attempt 0.89 µs on one worker and 1.36 µs on 15, a round trip 2.48 µs** (P2.2's on c28a66e 0.86,
+  1.37 and 2.35).
+- *`collect:`*: 0.99× and 1.00× (D.5).
+- *The corpus*: on the 1 726 tests both settings pass the flag costs **4.7 %** (1.047×, 1.039–1.049,
+  the parallel executor; under the reference executor 1.026× on the release tree, the candidate's
+  1.043× marked) — the documents had derived about 4 %, P2.2 measured 10 to 12 % —; the fixpoint
+  0.99×; the soak's selection 1.25× its wall time with its 47 flag-only tests on each seed, 1.093×
+  on its common tests; the composed soak pass drops and rewinds 57 % less than P2.2's (5 658 drops,
+  5 162 rewinds).
+
+**The honest expectation G.3 asks the README and the CHANGELOG to state** (round 3's numbers, the
+release candidate and its re-check): restricted Level 0 wins on several independent pure sends
+inside one method — on 15 workers four sends of 100 µs bodies run 3.1× and eight 5.1× faster, four
+of 10 µs bodies 1.5× and eight 2.0×, eight of 1 000 µs 6.4× (P2.2's) —, a send whose own run is
+under 5 µs stays inline, and an attempt costs 0.89 µs on one worker and 1.36 µs on 15, a round trip
+of a 0 µs send 2.48 µs; loops, collections and transaction-heavy code gain nothing (`collect:`
+0.99–1.00×; nothing speculates inside `Transaction atomic:`); with nothing taken the flag costs
+nothing measurable (the idle loop's rows −1.30 to +0.38 % of C.1's `Plain` loop; −2.33 to −0.94 % on
+the release tree), and a workload whose every attempt a guard drops runs at 0.98–1.00× its flag-off
+time, its method suppressed after three drops; and code the summary takes for pure but that reads
+mutable state pays: the corpus's own tests run 4.7 % longer under the flag and the soak's selection
+9.3 % on the tests both settings pass, from attempts dropped and their sends run again in
+compiler-like code.
+
+**What the release's documents should say** (rows sent to the integrator for WS-H2's files): the
+README's paragraph after the milestone table and its M8 row (3.1× and 5.1×, 1.5× and 2.0×, the
+corpus's 4.7 %, where they now carry P2.2's 3.15–3.45× and 5.10–5.53× and 10–12 %);
+getting-started's section 11 (the same numbers, the 8-way kernel of 10 µs bodies about 2.0× where it
+says 1.9×, the corpus's 4.7 % measured where it says about 4 % derived) and section 12 (unchanged:
+the horizon's 1.3 hours and the predictor's defaults are this pass's); the architecture's section 7
+(the same numbers, and its predictor sentence, which still gives the floor of 15 µs and an accepted
+slot kept until its frame returns, as WS-L1.5 left them). Each row with its text now and the text
+proposed is in the slice's report.
+
+**What P2.2 left** (its notes, "For P2.3 and WS-H2.2"):
+1. *The decisive kernels' layout groups.* Read from the paired runs over three sizes: on the
+   candidate every flag-off run of the 100 µs rows falls in one band (968–993 ms, 60 runs), the two
+   receivers agreeing within 1.6 % at every size; P2.2's class rows had run their flag-off loop in
+   a group 8 % slower (1 046–1 057 against 965–967 ms), while the flag-on loops agreed, so its
+   3.45× and 5.53× were that layout's — the release states 3.1× and 5.1×.
+2. *The 4-way kernel's slower group.* It did not recur: 29 of 30 flag-on runs on 15 workers in
+   Hold L1 within 307–320 ms, two slow outliers in 40 (533 and 405 ms), on 15 workers only, where
+   the workers outnumber the performance cores, none on 8. That fits P2.2's reading, a helper on
+   an efficiency core, but does not prove it: no CPU number was recorded (WS-A11.6's
+   instrumentation was a scratch build).
+3. *The member's 0.05 µs.* It does not survive on the candidate: 0.82 to 0.88 µs on one worker
+   against M8.0's 0.87 to 0.91 beside it (window 0 and 16). Recorded; no profile, which a
+   difference that small a member would not show cheaply.
+
+**Departures**, each decided conservatively:
+1. *A second text-only commit* (bd900061): the printed texts the brief's rows did not name but
+   round 3 had made stale; measured on the release tree in the re-check (the integrator's ruling).
+2. *The corpus row measured as WS-C9.1 and WS-L1.6 measured it* (`suite_hold.py`, the common tests'
+   summed durations), beside `level0_costs`' own `corpus` section, whose commands' wall times
+   compare different work (under the flag 47 more tests run).
+3. *A scratch build of the release tree with the zero-overlap lesson off* (`nosupzo`, never
+   committed; the integrator's approval): with the stream defaults a send observed at once is
+   suppressed, so `attempt` and `handoff` give a suppressed method's cost, and G.3's µs per attempt
+   and per round trip need every send attempted, as P2.2 measured them.
+4. *Hold L3's first attempt stopped* (11:50:54–12:02:54, no command run): another slice's
+   `scripts/check.sh`, begun at 11:44:58 in the gap after Hold L2, kept the machine above 5 %; the
+   hold ran again from 12:05:17, when it had ended, in the same window. Hold R1's first attempt
+   (14:46:01–15:08:59) stopped likewise, `mediaanalysisd` at three cores from 14:58 on: its checks
+   and two marked `scaling` runs are quoted as data, the hold ran again from 15:11:46.
+6. *Rows added to the re-check*: C.1's `Plain` loop at 0 bytes (the integrator's addition, the
+   release tree's G.5 loop having moved) and, by G.2's rule for a row that moves on identical code,
+   at 1 280 and 2 560 bytes; the soak's selection on its common tests and the reference executor's
+   rounds again (the integrator's approval).
+5. *The horizon's composition loses `ActorDiagnosticsTest`*: its
+   `testKnownAndUnknownEdgesAreDistinguished` fails when run again in one image, on M8.0 too, and
+   the candidate's `manytalk run` ends at that unhandled `TestFailure` where M8.0's answered; the
+   soak and the suites pass it. Recorded, unfixed: a row for after 0.2.0 (the integrator's ruling).
+
+**For the integrator and the slices after 0.2.0.** (1) `ActorDiagnosticsTest` above. (2) The
+release's flag-on numbers are this section's: 3.1× and 5.1×, not P2.2's upper ends. (3)
+`tools/baseline_check.py` reads the release tree's re-check, the last §34.4 section; any change to
+`*.rs`, `Cargo.*`, `corpus/` or `web/` after d2be1fdf answers "re-measure", as its contract
+means it to. (4) The release tree's `Plain` loop reads 1.7 to 3.1 % slower than the candidate's at
+three sizes on the same runtime code (8.9 to 9.3 % below e4b4bfb against 10.9 to 11.6 %), its
+checks' inline loops 5 %: the binary's and the image's layout, not located further — G.4 asks such a
+row explained before the gate, and this is the explanation for the integrator to accept; a crossed
+image, as pass 1 ran one, would tell the binary from the image.
+
+**Verification.** `scripts/check.sh` green on the branch at its documents (2026-11-01 16:16–16:38):
+the format, the build, the workspace's tests (1 200 passed, 5 ignored), clippy with and without
+`barrier-stats` and `level0-stats` and for both Windows targets, rustdoc, the corpus lint (6 964
+methods), `Conformance-LevelZero` under the flag 47 of 47 under each executor, the conformance
+matrix (311 requirements), `tools/docs_check.py` (121 links in 81 files), the embedded assets and
+the tools' 358 tests. The counts are main's, which this slice does not change: 1 817 tests, 1 726
+passing and 91 skipped under each executor without the flag, 1 773 and 44 with it, in every run of
+the holds' suites; 580 classes, 6 964 methods, runtime layout 10, version 0.2.0.
+`tools/baseline_check.py` is green on the release tree's section with and without `--with-benches`
+(Hold R2), and was green on the candidate's section at 09ca93fc (a temporary branch carrying the
+section, removed). Every table's rows come from bracketed runs, every hold's readings are in
+`RESULTS.md`, and no lock is held and no process of the slice runs at its end.
