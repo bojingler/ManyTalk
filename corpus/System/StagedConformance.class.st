@@ -49,8 +49,10 @@ R-21.1-01 to R-21.1-08 of the conformance matrix):
 - debugger: #absent (R-21.1-08; §31) — no debug authority, no context inspection or mutation of
   another process (§28.2); the tools' inspect.*, server.cancelConnection and
   server.cancelEvaluation reach no other process's context (M10);
-- platforms: #(#'macos-arm64') — macOS on Apple Silicon; mt-net refuses every address but loopback
-  (M10: Linux; remote access when requested, ADR-008).
+- platforms: #(#'macos-arm64' #'windows-x86_64') — macOS on Apple Silicon and, since 0.2, Windows
+  11 on x86_64 (ADR-024; the owner's decision D52), each with its archive and one image format, the
+  same bytes on both; ARM64 Windows builds from source and is not tested; mt-net refuses every
+  address but loopback (M10: Linux; remote access when requested, ADR-008).
 
 Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
 Level 0's, so F-34.3-142 stays at stage 8; the withdrawn rows are listed in docs/conformance.md by
@@ -86,7 +88,7 @@ StagedConformance class >> initialize [
 		persistedImages: #quiescentOnly
 		parcels: #absent
 		debugger: #absent
-		platforms: #(#'macos-arm64');
+		platforms: #(#'macos-arm64' #'windows-x86_64');
 		complete
 ]
 
@@ -200,7 +202,7 @@ StagedConformance >> debugger [
 
 { #category : #accessing }
 StagedConformance >> platforms [
-	"The platforms the release is built for, #(#'macos-arm64')."
+	"The platforms the release is built for, #(#'macos-arm64' #'windows-x86_64') since 0.2 (ADR-024)."
 	^ platforms
 ]
 

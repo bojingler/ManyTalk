@@ -889,8 +889,8 @@ executors, Level 0 disabled (§21.1) — in every execution without `--level0`, 
 leaves out, each refused before it has any effect and each refusal tested: broader Level 0 (stage
 8), replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent
 images, parcels (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than
-macOS on Apple Silicon, and remote access. The image carries its own copy of the statement, whose
-Level 0 field is the session's:
+macOS on Apple Silicon and Windows on x86_64, and remote access. The image carries its own copy of
+the statement, whose Level 0 field is the session's:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'

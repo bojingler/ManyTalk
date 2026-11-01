@@ -79,7 +79,7 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self assert: #quiescentOnly equals: statement persistedImages.
 	self assert: #absent equals: statement parcels.
 	self assert: #absent equals: statement debugger.
-	self assert: #(#'macos-arm64') equals: statement platforms.
+	self assert: #(#'macos-arm64' #'windows-x86_64') equals: statement platforms.
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
 	self assert: '0.2.0' equals: StagedConformance current version.
 	self assert: (statement printString includesSubstring: '0.2.0').
