@@ -1510,27 +1510,28 @@ transaction (K.2).
 
 **The class-side forms are shortcuts over facilities (ADR-021 F.1, §4.9.1; slice WS-B7.1,
 2026-10-24).** `local`, `dynamic` and `once` are markers before the name in `#classVars`,
-`#classInstVars` and the classic definition string, with an optional `:= rule` — a block, a
-literal or a parenthesised expression (`'local Cache := [ Dictionary new ]'`, `'dynamic Current
-:= nil'`, `'once Default := [ self new ]'`; `mt_syntax::tonel`'s grammar). Each is a constant
-binding holding a facility — a `ProcessLocal`, a `DynamicBinding`, WS-C8.1's `WriteOnce` — and
-the Rust compiler desugars the plain name to the facility's protocol (D6, standard Smalltalk
-first): a read is the binding followed by `value`, a store the binding, the value and `value:`, a
-store into a `dynamic` a compile error (`Current value: x during: [ ... ]` binds an extent and
-reaches the facility itself); the shortcut and the standard form compile to the same bytecode
+`#classInstVars` and the classic definition string, with an optional `:= rule` — a block, a literal
+or a parenthesised expression (`'local Cache := [ Dictionary new ]'`, `'dynamic Current := nil'`,
+`'once Default := [ self new ]'`; `mt_syntax::tonel`'s grammar). Each is a constant binding holding
+a facility — a `ProcessLocal`, a `DynamicBinding`, WS-C8.1's `WriteOnce` — and the Rust compiler
+desugars the plain name to the facility's protocol (D6, standard Smalltalk first): a read is the
+binding followed by `value`, a store the binding, the value and `value:`, a store into a `dynamic` a
+compile error (`Current value: x during: [ ... ]` binds an extent and reaches the facility itself);
+the shortcut and the standard form compile to the same bytecode
 (`crates/mt-compiler/tests/forms.rs`, the golden cases). The facilities are bound by a class-side
 method the boot planner generates with its source text from the header, `initializeDeclaredBindings`
 (category `class initialization`; `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`,
-the block a safe callable because the rule runs in the accessing process), which `Smalltalk
-bootstrapClasses` runs before the class-side `initialize`; a subclass gets one for its own slot of
-an inherited class-side instance variable. It is the one method compiled without the desugaring, so
-the fixpoint recompiles it from its source to the same bytecode. Reflection respects the forms:
-`classVarNamed:` and `classVarNamed:put:` compile in the class's scope, whose forms the image's
-record supplies (`mt_boot::live::class_context`). The image also carries the package records
-(ADR-021 C.1): `Smalltalk packages`, a read-only Array of `Package` values — name, requirements,
-the two policies, the comment — lowered from the manifests and sealed with `SystemDictionary`'s
-class side; `compilerCompile` compiles under the class's package's temporaries policy from them.
-The boot planner refuses a third direct subclass of `Object` (`BootErrorKind::Branch`, F.7).
+the block a safe callable because the rule runs in the accessing process), which
+`Smalltalk bootstrapClasses` runs before the class-side `initialize`; a subclass gets one for its
+own slot of an inherited class-side instance variable. It is the one method compiled without the
+desugaring, so the fixpoint recompiles it from its source to the same bytecode. Reflection respects
+the forms: `classVarNamed:` and `classVarNamed:put:` compile in the class's scope, whose forms the
+image's record supplies (`mt_boot::live::class_context`). The image also carries the package records
+(ADR-021 C.1): `Smalltalk packages`, a read-only Array of `Package` values — name, requirements, the
+two policies, the comment — lowered from the manifests and sealed with `SystemDictionary`'s class
+side; `compilerCompile` compiles under the class's package's temporaries policy from them. The boot
+planner refuses a third direct subclass of `Object` (`BootErrorKind::Branch`, F.7) and, since slice
+WS-K10, a second class without a superclass.
 
 ADR-012, ADR-013 and ADR-014 are implemented: the corpus passes every plan with `under:`
 (`manytalk lint` rewrites a keyword-per-facet selector), and the boot phase seals class-side

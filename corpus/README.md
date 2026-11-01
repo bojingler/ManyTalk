@@ -94,11 +94,12 @@ into an image and `manytalk verify` proves the image matches them.
   `IdentityObject` or `ValueObject`, never of `Object` — `#superclass : #Object` is
   `IdentityObject`'s and `ValueObject`'s alone. Mutable state, or a class-side-only protocol of
   external effects or of mutation of its arguments (`SystemClock`, `ExampleImporter`), makes an
-  identity class; an immutable object compared by content (`SessionToken`, `WebSocketFrame`) a
-  value class; a class-side-only helper with a pure protocol (`Hex`, `Base64`, `WebText`,
-  `WebAssets`, `ExampleCardGateway`, `ExampleFault`) an abstract value class, `#superclass :
-  #ValueObject, #kind : #abstract`. `ObjectBranchesTest` (row `R-1-01`) asserts that `Object
-  subclasses` is exactly the two roots, and the boot planner refuses a third root from WS-B7.1 on.
+  identity class; an immutable object compared by content (`SessionToken`, `WebSocketFrame`) a value
+  class; a class-side-only helper with a pure protocol (`Hex`, `Base64`, `WebText`, `WebAssets`,
+  `ExampleCardGateway`, `ExampleFault`) an abstract value class,
+  `#superclass : #ValueObject, #kind : #abstract`. `ObjectBranchesTest` (row `R-1-01`) asserts that
+  `Object subclasses` is exactly the two roots, and the boot planner refuses a third root from
+  WS-B7.1 on and a second class without a superclass from WS-K10 on.
 - Every method is preceded by `{ #category : #accessing }`; the pattern follows Tonel:
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.
 - Standard Smalltalk-80 syntax only (ADR-004): immutable locals are binding blocks

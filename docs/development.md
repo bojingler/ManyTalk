@@ -153,7 +153,7 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen with the desugaring of the class-side forms `local`, `dynamic` and `once` to their facilities' `value` and `value:` (ADR-021 F.1) and of a literal `under:` plan to a capture-plan literal built once (ADR-022 J row 3, slice WS-B8.1), the boundary-capture warnings (`boundaries`), the converter (`convert`, and `class_side` for class-side declarations) and the capture-plan checks of `manytalk lint` (`plans`: redundant and unknown snapshot names, keyword-per-facet selectors and their rewrite) | §6.8–6.9, ADR-004, ADR-012, ADR-014 |
 | `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool; `fileRead` under `--assets-dir` and, since M7, `fileWrite` under `--sources-dir`, whose paths `mt_net::sources` confines to the Tonel files of one directory's packages (ADR-021 D.6); on Windows the entropy and a socket's waits through `mt-platform`, a read waiting with `WSAPoll` and a write with one timeout of at most 30 s (ADR-024 B.1, B.12) | §27.1, §30 |
 | `mt-platform` | Windows' foreign calls behind safe wrappers (ADR-024 B; the owner's decision D52), empty off Windows: `fill_random` (`ProcessPrng`, the entropy), `file_type` (`GetFileType`, standard input's kind), `wait_readable` (`WSAPoll`, a socket's readability) and `Reservation` (`VirtualAlloc` and `VirtualFree`: address space committed from its start as it fills and lent as atomic words, the heap's semispaces); the third crate that may hold `unsafe` (ADR-007), on which `mt-net`, `mt-heap` and `manytalk` depend for Windows alone (slices WS-N1.1, WS-N1.3) | §27.1, §30.4 |
-| `mt-boot` | corpus → image builder (`plan`: the boot planner, its refusal of a third root of `Object`, the generated `initializeDeclaredBindings`; `lower`: the declarations record's pairs and the package records), verify, inspect; the live lowering into a running image (`live`): `compile_doit_into_image`, `compile_method_into_image` (`compilerCompile`), `assemble_method_into_image` (`compiledMethodAssemble`: a `MethodModel` re-verified by `mt_bytecode::verify_method`, ADR-021 B.2) and `define_class` with `declared` (`classDefine`: a class of any kind, its forms' facilities built into region 0, C.3, C.8) | ADR-005, ADR-009, ADR-021 B, C |
+| `mt-boot` | corpus → image builder (`plan`: the boot planner, its refusal of a class outside `Object`'s two roots — a third direct subclass, or since slice WS-K10 a second class without a superclass, the generated `initializeDeclaredBindings`; `lower`: the declarations record's pairs and the package records), verify, inspect; the live lowering into a running image (`live`): `compile_doit_into_image`, `compile_method_into_image` (`compilerCompile`), `assemble_method_into_image` (`compiledMethodAssemble`: a `MethodModel` re-verified by `mt_bytecode::verify_method`, ADR-021 B.2) and `define_class` with `declared` (`classDefine`: a class of any kind, its forms' facilities built into region 0, C.3, C.8) | ADR-005, ADR-009, ADR-021 B, C |
 | `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks; the benches (`tx_costs`, `tm_costs`, `commit_clock`, `family_costs`, `sched_costs`, `gc_costs` and, since M8, `level0_costs`) with their numbers in `benches/RESULTS.md` | §34.3, §34.4 |
 | `manytalk` | the CLI binary: `build`, `inspect`, `verify` (with `--fixpoint`), `run`, `test`, `serve` (with `--open` and `--sources-dir`), `convert`, `lint`, `version`, `help`; the image lookup (`session::ensure_image`, ADR-021 G.1) | — |
 
@@ -222,16 +222,17 @@ in ADR-021 K, "Shared files and the order of integration").
   code-modification epoch and is refused inside a transaction); mutable system state belongs to
   a service, an actor from M3, reached through a sealed reference. Unconverted classic code
   declares `#classVariables : #classic` in `package.st` or is converted with `manytalk convert`.
-- The two roots of `Object` (Foundation §1; ADR-021 F.7): a class is a subclass of
-  `IdentityObject` or `ValueObject`, never of `Object`; a class-side-only helper with a pure
-  protocol is an abstract value class (`#superclass : #ValueObject, #kind : #abstract`), one whose
-  protocol is external effects or mutation of its arguments an identity class, and an immutable
-  object compared by content a value class (`#kind : #value`, `#fields`, factories over `basicNew`
-  and `complete`, no `=`, `hash` or `new` of its own). `Conformance-Execution.ObjectBranchesTest`
-  (row `R-1-01`) asserts in the image that `Object subclasses` is exactly the two roots and that a
-  class defined at run time under `Object` is refused before effect (`Behavior primDefine:`, slice
-  WS-A11.1); the boot planner refuses a third root from WS-B7.1 on, and the D27 boundary-capture
-  warning of `manytalk lint` applies to every identity class, which is what the rule buys.
+- The two roots of `Object` (Foundation §1; ADR-021 F.7): a class is a subclass of `IdentityObject`
+  or `ValueObject`, never of `Object`; a class-side-only helper with a pure protocol is an abstract
+  value class (`#superclass : #ValueObject, #kind : #abstract`), one whose protocol is external
+  effects or mutation of its arguments an identity class, and an immutable object compared by
+  content a value class (`#kind : #value`, `#fields`, factories over `basicNew` and `complete`, no
+  `=`, `hash` or `new` of its own). `Conformance-Execution.ObjectBranchesTest` (row `R-1-01`)
+  asserts in the image that `Object subclasses` is exactly the two roots and that a class defined at
+  run time under `Object` is refused before effect (`Behavior primDefine:`, slice WS-A11.1); the
+  boot planner refuses a third root from WS-B7.1 on and a second class without a superclass from
+  WS-K10 on, and the D27 boundary-capture warning of `manytalk lint` applies to every identity
+  class, which is what the rule buys.
 - The compiler enforces the temporaries rule (ADR-012), the corpus passes plans with `under:`
   only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), the boot phase seals
   class-side state and global bindings (ADR-014), and `manytalk lint` requires a comment on every
