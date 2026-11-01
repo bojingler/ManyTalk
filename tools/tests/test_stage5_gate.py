@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import unittest
 
-from helpers import REPO
+from helpers import BASH, REPO, check_stage_gate_windows_branch
 
 import matrixlib
 
@@ -68,13 +68,18 @@ class Stage5GateSelectionTests(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_the_script_parses(self):
-        result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--seeds N", result.stdout)
-        result = subprocess.run(["bash", str(SCRIPT), "--seeds", "0"], capture_output=True, text=True)
+        result = subprocess.run([BASH, str(SCRIPT), "--seeds", "0"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
+
+    def test_the_test_threads_and_the_windows_branch(self):
+        # ADR-024 G.3 and C.2 (slice WS-N1.2): the Rust rows' and the exit tests' threads, the
+        # Windows step runner, the toolchain in the summary.
+        check_stage_gate_windows_branch(self, SCRIPT, "stage5-gate", ("rust-rows", "soak-rust", "exit-tests"))
 
 
 if __name__ == "__main__":
