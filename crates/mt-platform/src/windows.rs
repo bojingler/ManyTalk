@@ -1,10 +1,12 @@
-//! The Windows half of the crate: four foreign functions of the system's DLLs, each called in one
-//! `unsafe` block of a safe wrapper (see the crate documentation).
+//! The Windows half of the crate: six foreign functions of the system's DLLs behind four safe
+//! wrappers, each call in one `unsafe` block, and a reservation's committed words lent as a slice
+//! (see the crate documentation).
 
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, AsRawSocket, BorrowedHandle, BorrowedSocket};
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[link(name = "bcryptprimitives", kind = "raw-dylib")]
@@ -152,47 +154,58 @@ pub fn wait_readable(socket: BorrowedSocket<'_>, timeout: Duration) -> io::Resul
     }
 }
 
-/// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)`, committed piece by piece
-/// with [`Reservation::commit`] and released with `VirtualFree` when dropped (ADR-024 B.6).
+/// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)` whose pages are committed
+/// from its start as it fills ([`Reservation::commit_to`]) and released with `VirtualFree` when
+/// dropped (ADR-024 B.6): a semispace of the heap.
 ///
 /// Reserving charges nothing against the system's commit limit; committing charges the committed
-/// pages, which Windows hands out zeroed and backs only once touched. A committed page stays
-/// readable and writable until the reservation is dropped. The reservation never touches its
-/// memory itself: whoever reads or writes through [`Reservation::as_ptr`] must keep to committed
-/// pages, which is that caller's `unsafe` (in `mt-heap`, ADR-007's list).
+/// pages, which Windows hands out zeroed and backs with memory only once they are touched. The
+/// committed part is a prefix that only grows, and [`Reservation::committed_words`] lends it as
+/// atomic words: no word beyond it is reachable, and every access is atomic, so a user of the type
+/// needs no `unsafe` of its own (D52). A committed page stays committed until the drop.
 #[derive(Debug)]
 pub struct Reservation {
     base: NonNull<u8>,
     bytes: usize,
+    /// Bytes committed from the base. Every value it ever holds names a prefix a commit has made
+    /// readable and writable — the committing thread stores it after its `VirtualAlloc` returned,
+    /// on top of the prefix it loaded —, and nothing is decommitted before the drop.
+    committed: AtomicUsize,
 }
 
 // SAFETY: a reservation is a range of the process's address space, owned by this value; nothing
 // in it belongs to a thread, and `VirtualAlloc` and `VirtualFree` may be called from any thread,
-// concurrently on disjoint or overlapping ranges, so the value may move between threads and be
-// shared by them.
+// so the value may move between threads.
 unsafe impl Send for Reservation {}
-// SAFETY: as for `Send`: `commit` takes `&self`, and committing pages that are committed already
-// is allowed and changes nothing.
+// SAFETY: every method takes `&self` and is safe to run on several threads at once: commits of
+// overlapping ranges are allowed (committing a committed page changes nothing), the prefix only
+// grows through an atomic maximum, and the lent words are atomics.
 unsafe impl Sync for Reservation {}
 
 impl Reservation {
-    /// Reserves `bytes` (rounded up by Windows to its allocation granularity) of address space,
-    /// committing none of it. Zero bytes, or more than the address space has free, is the
-    /// system's error.
+    /// Reserves `bytes` of address space (Windows rounds the range out to whole pages), committing
+    /// none of it. Zero bytes, or more than the address space has free, is the system's error.
     pub fn new(bytes: usize) -> io::Result<Reservation> {
         // SAFETY: a null address asks the system to choose the range; reserving touches no memory
         // and the result is either null (handled below) or the base of a fresh reservation of at
         // least `bytes` bytes, which this value owns from here on.
         let base = unsafe { VirtualAlloc(ptr::null_mut(), bytes, MEM_RESERVE, PAGE_NOACCESS) };
-        match NonNull::new(base.cast::<u8>()) {
-            Some(base) => Ok(Reservation { base, bytes }),
-            None => Err(io::Error::last_os_error()),
+        let Some(base) = NonNull::new(base.cast::<u8>()) else {
+            return Err(io::Error::last_os_error());
+        };
+        let reservation = Reservation {
+            base,
+            bytes,
+            committed: AtomicUsize::new(0),
+        };
+        // A reservation starts at a multiple of the allocation granularity (64 KiB); the lent
+        // words rely on the alignment, so it is checked rather than assumed (the drop releases).
+        if base.as_ptr().align_offset(align_of::<AtomicU64>()) != 0 {
+            return Err(io::Error::other(
+                "a reservation's base is not aligned for a word",
+            ));
         }
-    }
-
-    /// The reservation's first byte, aligned to the allocation granularity (64 KiB).
-    pub fn as_ptr(&self) -> *mut u8 {
-        self.base.as_ptr()
+        Ok(reservation)
     }
 
     /// The number of bytes reserved, as asked.
@@ -205,37 +218,61 @@ impl Reservation {
         self.bytes == 0
     }
 
-    /// Commits the pages that hold `offset..offset + len`: zeroed on their first commit, unchanged
-    /// if committed already. A range outside the reservation is refused
-    /// ([`io::ErrorKind::InvalidInput`]); a commit the system refuses — the commit limit reached —
-    /// is its error, and leaves the range as it was.
-    pub fn commit(&self, offset: usize, len: usize) -> io::Result<()> {
-        if offset > self.bytes || len > self.bytes - offset {
+    /// The number of bytes committed from the start.
+    pub fn committed(&self) -> usize {
+        self.committed.load(Ordering::Acquire)
+    }
+
+    /// Commits the reservation's first `bytes`: the pages past the committed prefix are committed
+    /// zeroed, and the prefix grows to `bytes`; a prefix that holds them already is left as it is.
+    /// More bytes than the reservation holds are refused ([`io::ErrorKind::InvalidInput`]); a
+    /// commit the system refuses — its commit limit reached — is the system's error and leaves the
+    /// prefix as it was. Two threads may commit at once.
+    pub fn commit_to(&self, bytes: usize) -> io::Result<()> {
+        if bytes > self.bytes {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "the range to commit lies outside the reservation",
+                "more bytes to commit than the reservation holds",
             ));
         }
-        if len == 0 {
+        let from = self.committed.load(Ordering::Acquire);
+        if bytes <= from {
             return Ok(());
         }
-        // SAFETY: `offset + len` lies within the reservation (checked above), so the address is
-        // inside the range this value reserved and keeps reserved until it is dropped; committing
-        // makes those pages readable and writable and alters no memory any Rust value refers to,
-        // since nothing reads uncommitted pages.
-        let committed = unsafe {
+        // SAFETY: `from < bytes <= self.bytes`, so the range lies inside the reservation this value
+        // keeps until it is dropped; committing makes its pages readable and writable — zeroed
+        // where they were not committed — and alters no memory any Rust value refers to: the words
+        // lent so far end at `from`, and the pages of a committed prefix keep their contents.
+        let done = unsafe {
             VirtualAlloc(
-                self.base.as_ptr().add(offset).cast::<c_void>(),
-                len,
+                self.base.as_ptr().add(from).cast::<c_void>(),
+                bytes - from,
                 MEM_COMMIT,
                 PAGE_READWRITE,
             )
         };
-        if committed.is_null() {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
+        if done.is_null() {
+            return Err(io::Error::last_os_error());
         }
+        // The prefix `from` named was committed before; this call committed the rest.
+        self.committed.fetch_max(bytes, Ordering::Release);
+        Ok(())
+    }
+
+    /// The committed prefix as atomic words: every whole word below [`Reservation::committed`],
+    /// zero until something is stored. The slice is the prefix at the call; a later commit lends
+    /// more words to a later call.
+    pub fn committed_words(&self) -> &[AtomicU64] {
+        let words = self.committed.load(Ordering::Acquire) / size_of::<AtomicU64>();
+        // SAFETY: the base is aligned for `AtomicU64` (checked in `new`); the first `words` words
+        // lie inside the committed prefix the counter names — its every value does (see the
+        // field), and the acquire load sees the commit that stored it —, and committed pages stay
+        // readable and writable until the drop, which the returned borrow of `self` cannot
+        // outlive. The pages hold zeroes or what was stored through these atomics, and every bit
+        // pattern is a valid `AtomicU64`; the memory is reached through this method alone, as
+        // atomics (an `UnsafeCell`), so no access races and no `&mut` aliases it. The length
+        // fits `isize`, since the address space holds the reservation.
+        unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast::<AtomicU64>(), words) }
     }
 }
 
@@ -243,7 +280,7 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         // SAFETY: `base` is the address `VirtualAlloc(MEM_RESERVE)` answered, released here once
         // and with size 0, as `MEM_RELEASE` requires; after the drop nothing can reach the range,
-        // since every pointer into it was derived from this value, which no longer exists.
+        // since every borrow of its words was a borrow of this value, which no longer exists.
         unsafe {
             VirtualFree(self.base.as_ptr().cast::<c_void>(), 0, MEM_RELEASE);
         }
@@ -329,30 +366,53 @@ mod tests {
     }
 
     #[test]
-    fn a_reservation_commits_page_by_page() {
+    fn a_reservation_commits_its_prefix_and_lends_it_as_words() {
         const GIB: usize = 1 << 30;
+        const MIB: usize = 1 << 20;
         let reservation = Reservation::new(4 * GIB).unwrap();
         assert_eq!(reservation.len(), 4 * GIB);
         assert!(!reservation.is_empty());
-        assert_eq!(reservation.as_ptr() as usize % 65_536, 0);
-        reservation.commit(0, 4096).unwrap();
-        reservation.commit(3 * GIB, 100).unwrap();
-        reservation.commit(3 * GIB, 100).unwrap();
-        // SAFETY: both pages were committed above and stay committed while `reservation` lives;
-        // the offsets lie inside them.
-        unsafe {
-            let first = reservation.as_ptr();
-            assert_eq!(*first, 0, "a committed page starts zeroed");
-            *first = 7;
-            assert_eq!(*first, 7);
-            let far = reservation.as_ptr().add(3 * GIB + 99);
-            *far = 9;
-            assert_eq!(*far, 9);
-        }
-        let outside = reservation.commit(4 * GIB, 1).unwrap_err();
-        assert_eq!(outside.kind(), io::ErrorKind::InvalidInput);
-        assert!(reservation.commit(GIB, 4 * GIB).is_err());
-        reservation.commit(4 * GIB, 0).unwrap();
+        assert_eq!(reservation.committed(), 0);
+        assert!(reservation.committed_words().is_empty());
+        reservation.commit_to(4096).unwrap();
+        let words = reservation.committed_words();
+        assert_eq!(words.len(), 512);
+        assert_eq!(
+            words.as_ptr() as usize % 65_536,
+            0,
+            "the allocation granularity"
+        );
+        assert_eq!(
+            words[0].load(Ordering::Relaxed),
+            0,
+            "a committed page starts zeroed"
+        );
+        words[0].store(7, Ordering::Relaxed);
+        reservation.commit_to(64 * MIB + 100).unwrap();
+        let words = reservation.committed_words();
+        assert_eq!(words.len(), (64 * MIB + 100) / 8, "whole words only");
+        assert_eq!(
+            words[0].load(Ordering::Relaxed),
+            7,
+            "a commit keeps what was stored"
+        );
+        words[words.len() - 1].store(9, Ordering::Relaxed);
+        assert_eq!(words[words.len() - 1].load(Ordering::Relaxed), 9);
+        reservation.commit_to(100).unwrap();
+        assert_eq!(
+            reservation.committed(),
+            64 * MIB + 100,
+            "the prefix never shrinks"
+        );
+        let beyond = reservation.commit_to(4 * GIB + 1).unwrap_err();
+        assert_eq!(beyond.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            reservation.committed(),
+            64 * MIB + 100,
+            "a refused commit changes nothing"
+        );
+        reservation.commit_to(4 * GIB).unwrap();
+        assert_eq!(reservation.committed_words().len(), 4 * GIB / 8);
         assert!(
             Reservation::new(0).is_err(),
             "a reservation of nothing is refused"
@@ -360,16 +420,27 @@ mod tests {
     }
 
     #[test]
-    fn a_reservation_moves_between_threads() {
-        let reservation = std::sync::Arc::new(Reservation::new(1 << 24).unwrap());
-        let workers: Vec<_> = (0..4)
+    fn a_reservation_is_committed_by_several_threads_at_once() {
+        const MIB: usize = 1 << 20;
+        let reservation = std::sync::Arc::new(Reservation::new(16 * MIB).unwrap());
+        let workers: Vec<_> = (1..=8)
             .map(|i| {
                 let reservation = std::sync::Arc::clone(&reservation);
-                std::thread::spawn(move || reservation.commit(i * (1 << 20), 1 << 20).unwrap())
+                std::thread::spawn(move || {
+                    reservation.commit_to(i * MIB).unwrap();
+                    let words = reservation.committed_words();
+                    assert!(words.len() >= i * MIB / 8);
+                    words[i * MIB / 8 - 1].store(i as u64, Ordering::Relaxed);
+                })
             })
             .collect();
         for worker in workers {
             worker.join().unwrap();
+        }
+        assert_eq!(reservation.committed(), 8 * MIB);
+        let words = reservation.committed_words();
+        for i in 1..=8 {
+            assert_eq!(words[i * MIB / 8 - 1].load(Ordering::Relaxed), i as u64);
         }
     }
 }

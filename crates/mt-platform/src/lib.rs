@@ -11,9 +11,9 @@
 //! - `wait_readable`: a socket's readability from `WSAPoll`, so that the blocking-service pool
 //!   waits for a read in bounded slices without a receive timeout, which Windows documents as
 //!   leaving the connection indeterminate when it fires (§27.1; B.12).
-//! - `Reservation`: address space reserved with `VirtualAlloc(MEM_RESERVE)` and committed page by
-//!   page, released with `VirtualFree` when dropped: the heap's semispaces, which on macOS a lazily
-//!   mapped zeroed allocation gives (B.6).
+//! - `Reservation`: address space reserved with `VirtualAlloc(MEM_RESERVE)`, committed from its
+//!   start as it fills and lent as atomic words, released with `VirtualFree` when dropped: the
+//!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6).
 //!
 //! `timeBeginPeriod` joins them only if slice WS-N2.1's timer probe asks for it (B.8).
 //!
@@ -23,10 +23,10 @@
 //! every foreign function is declared by hand in an `unsafe extern "system"` block and linked with
 //! `kind = "raw-dylib"`, so no import library is needed on either Windows architecture; each call
 //! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
-//! its documentation states. `mt-net`, `mt-heap` and `manytalk` depend on this crate for Windows
-//! alone (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their
-//! own — but for `mt-heap`'s slice over a reservation's committed words, an `unsafe` of `mt-heap`'s
-//! list. The crate stays `std` only: no `windows-sys`, no normal dependency.
+//! its documentation states, and so does the slice a reservation lends over its committed words.
+//! `mt-net`, `mt-heap` and `manytalk` depend on this crate for Windows alone
+//! (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their own.
+//! The crate stays `std` only: no `windows-sys`, no normal dependency.
 //!
 //! Off Windows the crate is empty but for this documentation: nothing of it compiles for macOS,
 //! whose code paths stay as they are (ADR-024 B.0). `scripts/check.sh` compiles and lints it for
