@@ -2074,11 +2074,12 @@ fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_veri
     let outside = dir.join("Outside.class.st");
     let notes = copy.join("Web-Tools/notes.txt");
     for path in [&outside, &notes] {
+        // The path inside a JSON string: a Windows path's `\` escaped (ADR-024 C.1).
+        let json_path = path.display().to_string().replace('\\', "\\\\");
         send_text(
             &mut socket,
             &format!(
-                r#"{{"id": 4, "op": "eval.evaluate", "args": {{"source": "SystemFile write: '{}' contents: 'x'"}}}}"#,
-                path.display()
+                r#"{{"id": 4, "op": "eval.evaluate", "args": {{"source": "SystemFile write: '{json_path}' contents: 'x'"}}}}"#
             ),
         );
         let reply = read_text(&mut socket);

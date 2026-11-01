@@ -1986,9 +1986,15 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(plan.summary.errors, 11);
         // Errors without a position print only the path.
         let orphan = expect("Orphan", BootErrorKind::Hierarchy);
+        // The path as the platform joins and shows it: `corpus/Broken\Orphan.class.st` on
+        // Windows (ADR-024 C.1).
+        let path = PathBuf::from("corpus/Broken").join("Orphan.class.st");
         assert_eq!(
             orphan.to_string(),
-            "corpus/Broken/Orphan.class.st: superclass Missing of Orphan is not defined in the corpus"
+            format!(
+                "{}: superclass Missing of Orphan is not defined in the corpus",
+                path.display()
+            )
         );
         assert!(plan.class("Orphan").is_none());
     }

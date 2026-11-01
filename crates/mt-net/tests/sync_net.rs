@@ -155,14 +155,27 @@ fn accept_read_and_write_time_out() {
 
     // The peer never reads, so a write larger than the socket buffers cannot finish in time.
     let flood = vec![0x5a; 32 << 20];
-    let written = net
-        .write(connection, &flood, Some(Duration::from_millis(100)))
-        .unwrap();
-    assert!(written < flood.len(), "{written} bytes written");
-    let error = net
-        .write_all(connection, &flood, Some(Duration::from_millis(50)))
-        .unwrap_err();
-    assert_eq!(error.kind, NetErrorKind::TimedOut);
+    let first = net.write(connection, &flood, Some(Duration::from_millis(100)));
+    if cfg!(windows) {
+        // ADR-024 B.12: a send that times out on Windows has taken an unknown part of its bytes,
+        // so the write fails and shuts the connection down instead of answering a short count;
+        // a send that returned part of them before the deadline answers the count as on Unix.
+        match first {
+            Ok(written) => assert!(written < flood.len(), "{written} bytes written"),
+            Err(error) => assert_eq!(error.kind, NetErrorKind::TimedOut),
+        }
+        assert!(
+            net.write_all(connection, &flood, Some(Duration::from_millis(50)))
+                .is_err()
+        );
+    } else {
+        let written = first.unwrap();
+        assert!(written < flood.len(), "{written} bytes written");
+        let error = net
+            .write_all(connection, &flood, Some(Duration::from_millis(50)))
+            .unwrap_err();
+        assert_eq!(error.kind, NetErrorKind::TimedOut);
+    }
     drop(silent_client);
 }
 
