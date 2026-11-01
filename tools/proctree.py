@@ -156,7 +156,11 @@ def command(argv: list[str] | tuple[str, ...], cwd: str | os.PathLike | None = N
             return [str(candidate), *rest]
     if path.is_file():
         return [str(path), *rest]
-    return [name, *rest]
+    # Nothing under ``cwd``: the path stays one there, which CreateProcess reports missing as
+    # POSIX does. The bare relative name would be looked up in this process's directory instead,
+    # where a program of that name may exist (slice WS-N2.1: the release gate's check.sh found the
+    # gate's own target/release/manytalk.exe for a test's missing program).
+    return [str(path), *rest]
 
 
 @functools.lru_cache(maxsize=64)
