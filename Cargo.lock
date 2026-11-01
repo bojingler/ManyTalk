@@ -136,6 +136,7 @@ dependencies = [
  "mt-interp",
  "mt-ledger",
  "mt-net",
+ "mt-platform",
  "mt-process",
  "mt-sched",
  "mt-syntax",
@@ -263,7 +264,12 @@ name = "mt-net"
 version = "0.1.0"
 dependencies = [
  "mt-core",
+ "mt-platform",
 ]
+
+[[package]]
+name = "mt-platform"
+version = "0.1.0"
 
 [[package]]
 name = "mt-process"

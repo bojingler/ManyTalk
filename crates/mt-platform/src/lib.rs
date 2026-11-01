@@ -1,0 +1,42 @@
+//! Windows' foreign calls behind safe wrappers (ADR-024 B; the owner's decision D52).
+//!
+//! ManyTalk's crates are `std` only (ADR-007), and `std` leaves four things of Windows out of
+//! reach, which this crate wraps:
+//!
+//! - `fill_random`: operating-system entropy from `ProcessPrng` (§30.4: external entropy is an
+//!   external-effect interface; ADR-024 B.1). The Unix arm of `mt_net::entropy` reads
+//!   `/dev/urandom`; `std::random` is still nightly-only in Rust 1.99.
+//! - `file_type`: a handle's file type from `GetFileType`, which tells a pipe or a socket from the
+//!   `NUL` device, a file and a console: what `manytalk serve`'s standard input is (B.2).
+//! - `wait_readable`: a socket's readability from `WSAPoll`, so that the blocking-service pool
+//!   waits for a read in bounded slices without a receive timeout, which Windows documents as
+//!   leaving the connection indeterminate when it fires (§27.1; B.12).
+//! - `Reservation`: address space reserved with `VirtualAlloc(MEM_RESERVE)` and committed page by
+//!   page, released with `VirtualFree` when dropped: the heap's semispaces, which on macOS a lazily
+//!   mapped zeroed allocation gives (B.6).
+//!
+//! `timeBeginPeriod` joins them only if slice WS-N2.1's timer probe asks for it (B.8).
+//!
+//! # The rule (ADR-007, as amended by D52)
+//!
+//! The workspace denies `unsafe`; `mt-core`, `mt-heap` and this crate opt in at crate level. Here
+//! every foreign function is declared by hand in an `unsafe extern "system"` block and linked with
+//! `kind = "raw-dylib"`, so no import library is needed on either Windows architecture; each call
+//! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
+//! its documentation states. `mt-net`, `mt-heap` and `manytalk` depend on this crate for Windows
+//! alone (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their
+//! own — but for `mt-heap`'s slice over a reservation's committed words, an `unsafe` of `mt-heap`'s
+//! list. The crate stays `std` only: no `windows-sys`, no normal dependency.
+//!
+//! Off Windows the crate is empty but for this documentation: nothing of it compiles for macOS,
+//! whose code paths stay as they are (ADR-024 B.0). `scripts/check.sh` compiles and lints it for
+//! `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` on every run (A.5).
+// ADR-007 as amended by D52: the third crate that opts in to `unsafe`, for Windows' foreign calls
+// alone; every block carries its `// SAFETY:` comment.
+#![allow(unsafe_code)]
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{FileType, Readiness, Reservation, file_type, fill_random, wait_readable};

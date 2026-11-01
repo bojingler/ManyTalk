@@ -19,7 +19,10 @@
 //! a directory that canonicalises to `root/<Package>` — a symbolic link leading elsewhere is
 //! refused —, and the file, when it exists, must be a regular file (a symbolic link or a
 //! directory there is refused). A package directory that does not exist yet (a package the image
-//! defined) may be created, one level under the root, by the write itself.
+//! defined) may be created, one level under the root, by the write itself. On Windows, where the
+//! granted root is a verbatim path (`\\?\C:\…`), a package or class named after a device (`CON`,
+//! `NUL`, …; [`is_windows_device_name`]) is refused as well, and a junction inside the root is
+//! refused as a symbolic link is, since it canonicalises elsewhere (ADR-024 B.5).
 //!
 //! Which packages are the image's — loaded or defined — is the image's knowledge, not the
 //! host's: the image's writer (`SourcesWriter`, `corpus/Web-Tools`) names only the packages
@@ -87,6 +90,24 @@ pub fn is_class_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Whether `name` — a package directory's name or a class file's stem — is one of the device names
+/// Windows reserves in any case and before any extension: `AUX`, `CON`, `NUL`, `PRN`, `COM0` to
+/// `COM9`, `LPT0` to `LPT9` (ADR-024 B.5). Such a name is a valid package or class name, and under
+/// the verbatim root a write would make the file, which Git and the Win32 tools then cannot handle,
+/// so on Windows [`source_file`] refuses it; elsewhere it is an ordinary name.
+pub fn is_windows_device_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    match upper.as_str() {
+        "AUX" | "CON" | "NUL" | "PRN" => true,
+        _ => {
+            let bytes = upper.as_bytes();
+            bytes.len() == 4
+                && (upper.starts_with("COM") || upper.starts_with("LPT"))
+                && bytes[3].is_ascii_digit()
+        }
+    }
+}
+
 /// The kind and the class of a file name inside a package directory, or `None` for any other
 /// name.
 pub fn source_file_name(name: &str) -> Option<(SourceFileKind, Option<String>)> {
@@ -151,6 +172,11 @@ pub fn source_file(root: &Path, path: &Path) -> Result<SourceFile, NetError> {
             "only <Class>.class.st, <Class>.extension.st and package.st files are written",
         ));
     };
+    if cfg!(windows)
+        && (is_windows_device_name(package) || class.as_deref().is_some_and(is_windows_device_name))
+    {
+        return Err(refused("the name is one of Windows' device names"));
+    }
     let directory = root.join(package);
     let directory_exists = match fs::symlink_metadata(&directory) {
         Ok(_) => {
@@ -292,11 +318,18 @@ mod tests {
         let root = &scratch.0;
         fs::create_dir(root.join("Pkg")).unwrap();
         let outside = root.parent().unwrap().join("Outside.class.st");
+        // The `..` spelled out with the platform's separator: under Windows' verbatim root `join`
+        // would resolve it before the rules see it (ADR-024 C.1).
+        let up_and_back = PathBuf::from(format!(
+            "{}{sep}Pkg{sep}..{sep}Pkg{sep}Object.class.st",
+            root.display(),
+            sep = std::path::MAIN_SEPARATOR
+        ));
         for path in [
             outside.clone(),
             root.join("Object.class.st"),
             root.join("Pkg/Sub/Object.class.st"),
-            root.join("Pkg/../Pkg/Object.class.st"),
+            up_and_back,
             root.join("Pkg/notes.txt"),
             root.join("Pkg/Object.st"),
             root.join("Pkg/1Bad.class.st"),
@@ -343,5 +376,65 @@ mod tests {
         // A directory where a file is expected.
         fs::create_dir(root.join("Pkg/Dir.class.st")).unwrap();
         assert!(source_file(root, Path::new("Pkg/Dir.class.st")).is_err());
+    }
+
+    /// ADR-024 B.5: Windows' way out of a directory that needs no privilege is a junction, which
+    /// canonicalises elsewhere and is refused as a symbolic link is on Unix.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_do_not_lead_out_of_the_root() {
+        let scratch = Scratch::new("junctions");
+        let root = &scratch.0.join("root");
+        let elsewhere = &scratch.0.join("elsewhere");
+        fs::create_dir_all(root.join("Pkg")).unwrap();
+        fs::create_dir_all(elsewhere).unwrap();
+        fs::write(elsewhere.join("Secret.class.st"), b"secret").unwrap();
+        // `mklink` takes the paths without the verbatim prefix that `canonicalize` gave them.
+        let plain = |path: &Path| {
+            let text = path.to_str().unwrap();
+            PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
+        };
+        let made = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(plain(&root.join("Linked")))
+            .arg(plain(elsewhere))
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        assert!(source_file(root, Path::new("Linked/Secret.class.st")).is_err());
+        fs::create_dir(root.join("Pkg/Dir.class.st")).unwrap();
+        assert!(source_file(root, Path::new("Pkg/Dir.class.st")).is_err());
+    }
+
+    #[test]
+    fn windows_device_names_are_named() {
+        for device in ["CON", "con", "Nul", "AUX", "prn", "Com1", "LPT9", "com0"] {
+            assert!(is_windows_device_name(device), "{device}");
+        }
+        for name in [
+            "Console", "Null", "COM", "COM10", "LPT", "Aux1", "Prn_", "Object",
+        ] {
+            assert!(!is_windows_device_name(name), "{name}");
+        }
+    }
+
+    /// ADR-024 B.5: a device name is a valid package or class name, refused on Windows only.
+    #[test]
+    fn device_names_are_refused_on_windows_alone() {
+        let scratch = Scratch::new("devices");
+        let root = &scratch.0;
+        fs::create_dir(root.join("Pkg")).unwrap();
+        for path in [
+            "Pkg/Con.class.st",
+            "Nul/package.st",
+            "Pkg/LPT1.extension.st",
+        ] {
+            let answer = source_file(root, Path::new(path));
+            assert_eq!(answer.is_err(), cfg!(windows), "{path}: {answer:?}");
+        }
     }
 }

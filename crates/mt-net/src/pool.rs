@@ -21,6 +21,18 @@
 //! what makes [`ServicePool::shutdown`] terminate; replacing the polling with `poll(2)`/kqueue
 //! would need a dependency and an ADR-007 amendment.
 //!
+//! On Windows (ADR-024 B.12) a socket's read and write timeouts are not used as on Unix: Windows
+//! documents that a blocking receive or send that times out leaves the connection "in an
+//! indeterminate state". A read there waits for readability with `WSAPoll` (the platform crate's
+//! `wait_readable`) for at most a slice and reads only once the socket is reported, which then
+//! completes without blocking, so the slices and the bound stay. A write takes one send timeout,
+//! the operation's remaining time capped at 30 s (the corpus's `NetSocket class >>
+//! writeTimeoutMillis`), also for a write the image gives no timeout; a send that times out fails
+//! the operation with [`NetErrorKind::TimedOut`] and shuts the connection down, and is never
+//! retried. So a Windows write's wait is bounded by that send timeout, not by a slice: until slice
+//! WS-N2.1 shows that a close wakes a send blocked in another thread, `shutdown` may wait up to
+//! 30 s for one.
+//!
 //! Files: [`Operation::ReadFile`] (`fileRead`) reads one whole file of at most
 //! [`MAX_FILE_BYTES`]; it exists for `manytalk serve --assets-dir`, which serves the browser
 //! tool assets from disk during development (ADR-008). [`Operation::WriteFile`] (`fileWrite`,
@@ -52,6 +64,12 @@ pub const WAIT_SLICE: Duration = Duration::from_millis(25);
 
 /// Period at which a worker re-tries a non-blocking accept.
 pub const ACCEPT_POLL: Duration = Duration::from_millis(5);
+
+/// The longest a write waits on Windows, where it takes one send timeout instead of slices
+/// (ADR-024 B.12): the corpus's own write timeout, `NetSocket class >> writeTimeoutMillis`, which
+/// also bounds a write the image gives no timeout.
+#[cfg(windows)]
+pub const WINDOWS_WRITE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Largest single read (bounds the buffer the image must hold).
 pub const MAX_READ_BYTES: usize = 1 << 20;
@@ -722,12 +740,38 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<Outcome, NetError> {
             file.write_all(bytes)?;
             file.sync_all()
         })
-        .and_then(|()| fs::rename(&temporary, path));
+        .and_then(|()| rename_over(&temporary, path));
     match written {
         Ok(()) => Ok(Outcome::FileWritten(bytes.len())),
         Err(error) => {
             let _ = fs::remove_file(&temporary);
             Err(error.into())
+        }
+    }
+}
+
+/// Renames the written temporary file over the target.
+#[cfg(not(windows))]
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Renames the written temporary file over the target, retrying for up to a second while Windows
+/// refuses because another process holds the target or the fresh file open — the operating
+/// system's code 5 (`ERROR_ACCESS_DENIED`, the standard library's `PermissionDenied`) or 32
+/// (`ERROR_SHARING_VIOLATION`, which it leaves unmapped): a scanner or a sync client holds a
+/// freshly written file for a moment (ADR-024 B.5).
+#[cfg(windows)]
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    const TRIES: u32 = 10;
+    let mut tries = 1;
+    loop {
+        match fs::rename(from, to) {
+            Err(error) if tries < TRIES && matches!(error.raw_os_error(), Some(5 | 32)) => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
         }
     }
 }
@@ -866,6 +910,20 @@ impl Shared {
             let Some(left) = remaining(deadline) else {
                 return Ok(Outcome::ReadTimedOut);
             };
+            // ADR-024 B.12: on Windows the read waits for readability under the slice and reads
+            // only once the socket is reported — never under a receive timeout, whose expiry
+            // Windows documents as leaving the connection indeterminate.
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::AsSocket;
+                let wait = slice(left, WAIT_SLICE);
+                if mt_platform::wait_readable(stream.as_socket(), wait)?
+                    == mt_platform::Readiness::TimedOut
+                {
+                    continue;
+                }
+            }
+            #[cfg(not(windows))]
             stream.set_read_timeout(Some(slice(left, WAIT_SLICE)))?;
             match (&*stream).read(&mut buffer) {
                 Ok(count) => {
@@ -878,6 +936,59 @@ impl Shared {
         }
     }
 
+    /// On Windows (ADR-024 B.12) a blocking send that times out has taken an unknown part of its
+    /// bytes, so the write takes one send timeout — the operation's remaining time, at most
+    /// [`WINDOWS_WRITE_LIMIT`], also when the image gives none — and a send that times out fails
+    /// the operation and shuts the connection down instead of being retried. A deadline that
+    /// passes between two sends answers the count written, which is known, as on Unix.
+    #[cfg(windows)]
+    fn write(
+        &self,
+        handle: Handle,
+        bytes: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<Outcome, NetError> {
+        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let limit = timeout.map_or(WINDOWS_WRITE_LIMIT, |timeout| {
+            timeout.min(WINDOWS_WRITE_LIMIT)
+        });
+        let deadline = Instant::now() + limit;
+        let mut written = 0;
+        while written < bytes.len() {
+            if closed.load(Ordering::Acquire) {
+                return Err(NetError::invalid_handle(handle.0));
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            let Some(Some(left)) = remaining(Some(deadline)) else {
+                return Ok(Outcome::Written(written));
+            };
+            stream.set_write_timeout(Some(left.max(Duration::from_millis(1))))?;
+            match (&*stream).write(&bytes[written..]) {
+                Ok(0) => {
+                    return Err(NetError::new(
+                        NetErrorKind::ConnectionClosed,
+                        "the connection accepted no more bytes",
+                    ));
+                }
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if is_retry(&error) => {
+                    let _ = stream.shutdown(net::Shutdown::Both);
+                    return Err(NetError::new(
+                        NetErrorKind::TimedOut,
+                        "a send timed out with its bytes unaccounted for; the connection is shut \
+                         down (ADR-024 B.12)",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(Outcome::Written(written))
+    }
+
+    #[cfg(not(windows))]
     fn write(
         &self,
         handle: Handle,
