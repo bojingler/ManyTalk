@@ -10,11 +10,5 @@ description = "Opcode definitions and the bytecode verifier shared by compiler, 
 [lints]
 workspace = true
 
-[features]
-# Slice WS-L1.6's measurement switch (ADR-022's notes of slice L1.6): every push of `self` clears
-# the summary's `NO_RECEIVER_READ`, a `^ self` included (`summary::EVERY_SELF`); the slice removes
-# it with the form it does not keep.
-l16-every-self = []
-
 [dependencies]
 mt-core = { path = "../mt-core" }
