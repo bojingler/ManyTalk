@@ -1753,3 +1753,119 @@ getting-started's PowerShell form of a server in the background (`Start-Process 
 - **The machine**: Edge for step 4 (no window is needed; it runs headless), the account's
   `CARGO_HOME` warm for the offline build, and nothing else of the owner's running heavily for
   the run's hours.
+
+## Implementation notes of slice K11 (WS-K11, round 3, 2026-11-01)
+
+Slice WS-K11, a fix before the tag of 0.2.0, took up the finding of the release gate's 1000-seed
+run on the owner's machine. Its base was main 36c8d8e2, the release tree 4fe50c8b with the gate's
+record. Commits: the fix with its tests (31ce1933: `mt-ledger`, `mt-interp`'s executor and actors,
+`mt-facilities`' endpoints), then these notes, ADR-011's fix notes, the CHANGELOG and the roadmap.
+Rows for `docs/*` went to the integrator. The runs on the owner's machine ran in the slice's
+window, one at a time, each under two minutes in an SSH session, from a clone of the slice's
+bundle in its own work directory; every timing taken there is data, not a measurement.
+
+**The finding.** `scripts/release-gate.sh --seeds 1000 --with-benches` on 4fe50c8b passed every
+soak on the release machine (15 workers). On the owner's machine (63 workers, the default there)
+steps 1 and 1b failed on the same two tests in both soaks:
+`ParallelCollectionTest>>testAFailedTransferCollectionDiscardsEverySuccessfulUnit` and
+`ParallelCollectionTest>>testCollectTransferHandsEveryUnitToTheInvoker`. Their
+`assertNoEndpointRecordIsLeft` counts the live endpoint records of the ledger the run shares, and
+read "endpoint records live: 5 (pending 0, ready 0, abandoned 5)" in the stage-6 soak and "1 (…
+abandoned 1)" in the stage-7 soak under the flag, from seed 1 on: records an earlier test had left,
+still there 25 s later. The reference oracle and the 100-seed rehearsal had passed both tests.
+
+**The cause** (ADR-011's "Fix notes (WS-K11, M8)" have the protocol). An endpoint record lives
+until the endpoint is terminal and its producer has settled (§4.20.4), and the side that makes
+both true frees it. At its settlement a transfer-mode producer took its endpoint step —
+`Executor::settle_endpoint`, which keeps a `Ready` record for the claim — and only afterwards did
+`Ledger::settle_child` remove its child record. A recipient whose termination swept in between
+abandoned the record, sent its unit to managed discard, found the producer's child still live and
+kept the record for a late offer; the producer, past its endpoint step, never came back to it. The
+record stayed `Abandoned` with its recipient and its producer gone, so the lifetime was a runtime
+defect, not a test's assumption.
+
+*A widened window* showed which tests leave the records: a diagnostic build, never committed,
+sleeping 300 µs between the two steps, on the Mac at 15 workers with `MANYTALK_LEDGER_WATCH=1`,
+which names each test that leaves a record. Four tests leave one `Abandoned` record at every seed,
+each a recipient that ends as its producer publishes: `ConformanceTransferTest`'s
+`testPublicationBeforeRecipientTermination`, `testProducerPublishesBeforeRecipientTerminates` and
+`testCancellationBeforeClaimAcceptance`, and
+`ConcurrencyFacilitiesTest>>testRecipientTerminationDiscardsAReadyUnit`. Over the stage-6 soak's
+selection at 20 seeds (52 s) the two tests above fail as on the owner's machine, "endpoint records
+live: 80 (pending 0, ready 0, abandoned 80)": 993 tests, 900 passed, 2 failed, 91 skipped. With the
+fix the same diagnostic build leaves no record and nothing fails (902 passed).
+
+*The unmodified base* (36c8d8e2), the four tests and the two that detect, at each machine's
+default workers, with the ledger watch:
+
+| Machine | Seeds | Without the flag | With `--level0` |
+|---|---|---|---|
+| the owner's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (10 s) |
+| the owner's, 63 workers | 10,000 | 4 records; 2 failed (109 s) | 6 records; 2 failed (108 s) |
+| the Mac, 15 workers | 1000 | no record; 6 passed (5 s) | no record; 6 passed (5 s) |
+| the Mac, 15 workers | 10,000 | 1 record; 2 failed (51 s) | 1 record; 2 failed (51 s) |
+
+The records came from `testRecipientTerminationDiscardsAReadyUnit` (seeds 3624 and 5917; under
+the flag 818, 1372, 5441, 7076 and 9580; on the Mac 9354, and 2645 under the flag),
+`testPublicationBeforeRecipientTermination` (5998; under the flag 6814) and
+`testProducerPublishesBeforeRecipientTerminates` (9609), and both detectors failed with their
+number, "endpoint records live: 4 (pending 0, ready 0, abandoned 4)" and so on. The whole soak met
+the window more often per seed — five records in its thousand seeds without the flag —, so the
+selection alone needs more seeds than the gate's thousand; the release machine's soaks met none.
+
+**The fix** (31ce1933). The producer's endpoint step is the ledger's, `Ledger::settle_endpoint`:
+under the record's lock it runs the caller's transition of a failed or cancelled producer, then
+frees a terminal record or keeps any other with `EndpointRecord::producer_settled` set, the
+producer's offer being behind it. The termination's sweep frees a record that no longer waits for
+its producer (`EndpointRecord::awaits_producer`: none bound, the step taken, or the child's record
+gone), and so does the last step of a claim or an explicit abandonment
+(`Ledger::free_endpoint_once_settled`). Whichever side comes last frees the record, exactly once.
+The executor's endpoint step and the actors' `end_endpoint` call it, its critical section inside a
+`NoAllocZone` (§27.6.8). Neither a layout nor the corpus changed: the image is byte for byte the
+base's on both machines, SHA-256
+`469685d6b76299dddf92782a8a2581e7fcd7a2eb71a65ada75b2348d72b9bfe8`.
+
+**The tests** (`mt-ledger`; ADR-011's fix notes describe them):
+`a_recipient_terminating_between_the_producers_endpoint_step_and_its_settlement_frees_it` forces
+the window's order and fails without the fix's one line with one record live and abandoned;
+`every_interleaving_of_producer_and_recipient_frees_the_endpoint_record_exactly_once` holds
+§4.20.4's invariant — no endpoint record outlives both its recipient and its producer — over 39
+schedules, of which four fail without that line, each with the recipient's termination between
+the producer's step and its child's settlement. They are deterministic: no checkpoint can hold a
+settlement between its endpoint step and its child's settlement, where nothing parks, so the
+tests drive the ledger's calls in the executor's order instead.
+
+**After the fix** (31ce1933; built in 12 s on the owner's machine), the same selection:
+
+| Machine | Seeds | Without the flag | With `--level0` |
+|---|---|---|---|
+| the owner's, 63 workers | 1000 | no record; 6 passed (11 s) | no record; 6 passed (11 s) |
+| the owner's, 63 workers | 10,000 | no record; 6 passed (110 s) | no record; 6 passed (106 s) |
+| the Mac, 15 workers | 1000 | no record; 6 passed (5 s) | no record; 6 passed (5 s) |
+| the Mac, 15 workers | 10,000 | no record; 6 passed (49 s) | no record; 6 passed (48 s) |
+
+**The release gate's steps it touches.** Step 0 builds the fixed binaries. Steps 1 and 1b carry
+the finding: their soaks, the Rust rows and the exit tests run the fixed ledger. Steps 2, 3, 6 and
+9 run the same image, byte for byte, with the fixed binary; step 7 runs the new tests. Step 5
+fails with "re-measure" on a tree with the fix, since `.rs` files changed after the baseline's
+commit (`tools/baseline_check.py`), although the fix moves none of its categories: a producer's
+endpoint step takes the record's lock once where a terminal record took it twice, and sets a flag
+where it kept one; a claim's free reads under one lock what it read before. That is for the
+integrator to re-check on the new tree, as slice WS-P1.4 did after M7's fixes. Step 8 is
+untouched.
+
+**Departures.**
+1. *The selection's 1000 seeds did not reproduce the records* on either machine; 10,000 seeds did,
+   in under two minutes, so the whole soak's selection was not needed.
+2. *The deterministic test is the ledger's*, the protocol's home, not the executor's (above).
+
+**Rows for the integrator**, none of them fixed here:
+1. A transfer-mode child whose materialisation fault injection refuses (`AfterChildAcceptance`,
+   `ChildCreate`; `mt-interp`'s `primitives/concurrency.rs`) settles without an endpoint step, so
+   its endpoint stays `Pending`: a claimer waits until its recipient terminates, whose sweep frees
+   the record. Fault-injection builds only; no test drives it.
+2. The termination's sweep reads the producer's child record inside the endpoint slab's lock,
+   against ADR-018 D.1's order of the child shards before the endpoints; no path takes the two the
+   other way round today. The new recipient-side free reads it after the lock is released.
+3. `docs/conformance.md`'s slice A11 paragraph and `docs/development.md`'s "Ledger watch" could
+   name this window.

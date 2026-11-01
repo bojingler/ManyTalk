@@ -2212,6 +2212,18 @@ thrashing workload runs at 0.97–1.00× its flag-off time, and the corpus's own
 under the flag, the soak's selection 9.3 %, measured where the documents had derived about 4 %
 (ADR-022 "Implementation notes of slice P2.3"; `RESULTS.md`, the sections of P2.3).
 
+Slice WS-K11 (2026-11-01), a fix before the tag, took up the release gate's finding on the owner's
+machine: at 63 workers both soaks failed two `ParallelCollectionTest` tests on endpoint records
+that an earlier test had left `Abandoned` for good. A transfer endpoint's producer kept its `Ready`
+record at its endpoint step and only then settled its own record; a recipient terminating in
+between abandoned the endpoint and kept the record for a late offer that could no longer come. The
+producer's step is now the ledger's and marks a record it keeps, so whichever side comes last frees
+it. Before the fix, 10,000 seeds of the four tests whose recipient ends as its producer publishes
+left records on both machines, and a build that widens the window made every seed leak; after it
+none did. Two ledger tests force the window and hold the invariant over every interleaving of a
+producer with its recipient; the image is byte for byte the base's (ADR-024 "Implementation notes
+of slice K11"; ADR-011 "Fix notes (WS-K11, M8)").
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.

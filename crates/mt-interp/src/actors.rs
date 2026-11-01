@@ -439,9 +439,10 @@ impl Interpreter {
     /// allocation-free): a failed or cancelled producer flips a still-pending endpoint to
     /// `Failed`/`Cancelled` with the description as its `RESULT` — and the origin of a packed
     /// record as `ORIGIN`, `producer` being that of a packed cancellation (ADR-018 A.1) — and
-    /// wakes the claimers (§4.19.3, §4.20.3); a terminal endpoint's record is freed now that its
-    /// producer settled (§4.20.4). The executor's `settle_endpoint` does the same for a turn that
-    /// ran.
+    /// wakes the claimers (§4.19.3, §4.20.3). It is the producer's endpoint step,
+    /// `Ledger::settle_endpoint` (§4.20.4; slice WS-K11): a terminal endpoint's record is freed,
+    /// any other kept with its producer marked settled, so that the side that makes it terminal
+    /// frees it. The executor's `settle_endpoint` does the same for a turn that ran.
     pub fn end_endpoint(
         &mut self,
         heap: &mut Heap,
@@ -459,9 +460,9 @@ impl Interpreter {
             Settled::Failed(..) => Some((mt_ledger::EndpointState::Failed, payload)),
             Settled::Cancelled(_) => Some((mt_ledger::EndpointState::Cancelled, payload)),
         };
-        let mut waiters = None;
-        let terminal = ledger
-            .with_endpoint_mut(ep, |r| {
+        let waiters = ledger
+            .settle_endpoint(ep, |r| {
+                let mut waiters = None;
                 if let Some((state, payload)) = transition
                     && r.state() == mt_ledger::EndpointState::Pending
                 {
@@ -480,21 +481,14 @@ impl Interpreter {
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
-                let terminal = !matches!(
-                    r.state(),
-                    mt_ledger::EndpointState::Pending | mt_ledger::EndpointState::Ready
-                );
-                if terminal && r.handle.is_reference() {
+                if r.state().is_terminal() && r.handle.is_reference() {
                     let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
                 }
-                terminal
+                waiters
             })
-            .unwrap_or(false);
+            .and_then(|(waiters, _)| waiters);
         if let Some(mut waiters) = waiters {
             self.sched.wake_all(&mut waiters);
-        }
-        if terminal {
-            ledger.free_endpoint(ep);
         }
     }
 

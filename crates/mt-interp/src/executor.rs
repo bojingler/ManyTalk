@@ -1995,8 +1995,11 @@ impl<'vm> Executor<'vm> {
     /// cancelled producer flips a still-pending endpoint to `Failed`/`Cancelled` with the
     /// description as its `RESULT` — and, for a packed minimal record, its origin as `ORIGIN`
     /// (ADR-018 A.1; `producer` is the origin of a packed cancellation) — and wakes the claimers
-    /// (§4.19.3, §4.20.3); a terminal endpoint's record is freed now that its producer has
-    /// settled (§4.20.4). A `Ready` endpoint keeps its record for the claim.
+    /// (§4.19.3, §4.20.3). It is the producer's endpoint step, `Ledger::settle_endpoint` (§4.20.4;
+    /// slice WS-K11): a terminal endpoint's record is freed, and a `Ready` one is kept for the
+    /// claim with its producer marked settled under the same lock, so that the claim, an
+    /// abandonment or the recipient's termination frees it — also one that comes before this
+    /// child's record is settled below, which left the record live for good before the fix.
     fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled, producer: Pid) {
         let ledger = Arc::clone(&self.interp.ledger);
         let symbols = self.interp.outcome_symbols;
@@ -2008,9 +2011,9 @@ impl<'vm> Executor<'vm> {
             Settled::Failed(..) => Some((EndpointState::Failed, payload)),
             Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
         };
-        let mut waiters = None;
-        let terminal = ledger
-            .with_endpoint_mut(ep, |r| {
+        let waiters = ledger
+            .settle_endpoint(ep, |r| {
+                let mut waiters = None;
                 if let Some((state, payload)) = transition
                     && r.state() == EndpointState::Pending
                 {
@@ -2025,18 +2028,14 @@ impl<'vm> Executor<'vm> {
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
-                let terminal = !matches!(r.state(), EndpointState::Pending | EndpointState::Ready);
-                if terminal && r.handle.is_reference() {
+                if r.state().is_terminal() && r.handle.is_reference() {
                     let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
                 }
-                terminal
+                waiters
             })
-            .unwrap_or(false);
+            .and_then(|(waiters, _)| waiters);
         if let Some(mut waiters) = waiters {
             self.wake_after_publication(&mut waiters);
-        }
-        if terminal {
-            ledger.free_endpoint(ep);
         }
     }
 
@@ -2064,8 +2063,9 @@ impl<'vm> Executor<'vm> {
 
     /// Recipient termination (§4.20.4, Companion §1.5; allocation-free): every unclaimed
     /// endpoint bound to `pid` is abandoned; a `Ready` unit goes to managed discard (§4.20.1:
-    /// authority revoked forever, counted in `ledgerCounts`); records whose producer has settled
-    /// are freed, the others stay for the late offer.
+    /// authority revoked forever, counted in `ledgerCounts`); records whose producer has taken
+    /// its endpoint step or settled are freed, the others stay for the late offer and the
+    /// producer's endpoint step frees them (`settle_endpoint`; slice WS-K11).
     fn abandon_endpoints_of(&mut self, pid: Pid, process: &mut Process) {
         let ledger = Arc::clone(&self.interp.ledger);
         let symbols = self.interp.outcome_symbols;

@@ -139,6 +139,12 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   third root is (Foundation §1).
 - A re-armed process — `manytalk test`'s `runCase` — kept the cancellation mask of its last
   settlement.
+- A transfer endpoint's record could outlive its recipient and its producer (since M2): a
+  recipient that terminated just after its producer had published, between the producer's endpoint
+  step and its own settlement, left the record `Abandoned` for good, which the release gate's soaks
+  met at 63 workers on Windows and 10,000 seeds of four tests meet on the Mac. The producer now
+  marks a record it keeps under the lock it decides in, and whichever side comes last frees it
+  (§4.20.4).
 - On Windows, found by the release gate's rehearsal there: the browser check timed out on a
   screenshot of a tab another tab covered, and a relative program missing under a command's
   directory was looked for beside the parent instead.
