@@ -1282,6 +1282,26 @@ in a work directory of the slice's own, Rust 1.99.1 set for it, every command un
   lists `crt-static`, `lse` and `neon`;
 - `[Environment]::ProcessorCount` answers 128 in PowerShell.
 
+**D.4's run without the ARMv8.1 atomics** (point 5; WS-N1.1's one run, on the Mac, 2026-11-01, in
+the integrator's window and under the measuring lock, at 1ca220c with Rust 1.99.1):
+`RUSTFLAGS="-C target-feature=-lse,-rcpc"` in a target directory of its own. Every step passed:
+- the instructions, counted in the release binary by `otool`: `ldaxr` 509, `stlxr` 2263, `casal`
+  20 and `ldaddal` 1 — the last two the precompiled standard library's (point 8) —, where the
+  default build has 0, 0, 336 and 99: the workspace's atomics ran as load-exclusive/store-exclusive
+  loops, the default Windows target's family;
+- `cargo test --workspace --release`: 1186 passed, 5 ignored, none failed — the debug run's 1195
+  holding nine tests compiled with debug assertions alone (`mt-authority` 5, `mt-heap` 3,
+  `mt-interp` 1);
+- the image byte for byte the default build's (SHA-256 `2b22bdfa…ccfa8`);
+- both suites, 1817 tests each, 1726 passed and 91 skipped;
+- `Conformance-LevelZero` under `--level0`, 47 of 47 under each executor;
+- the stage-6 soak's selection over parallel seeds 1 to 100 (15 workers, `--test-budget 100`):
+  993 tests, 902 passed, 91 skipped, none failed, in 230 s.
+
+So every `compare_exchange_weak` of the workspace survives the spurious failures the default
+sequences allow, as far as these runs reach; the integrator repeats the run on the release
+candidate (point 5).
+
 **Departures.**
 1. *The reservation's slice is the crate's* (B.6, as D52 reads). B.6 put the slice over the
    committed words and the commits among `mt-heap`'s `unsafe`; D52 says that neither `mt-net` nor
@@ -1325,5 +1345,3 @@ in a work directory of the slice's own, Rust 1.99.1 set for it, every command un
   `std::thread::available_parallelism` and the runtime answer is WS-N2.1's to establish.
 - B.2's console path (the hint) and B.9's console encoding need a console, which a command over
   SSH without a terminal does not have: the owner's minutes at the desktop (D.1, item 7) see them.
-- D.4's run without the ARMv8.1 atomics, on the Mac under the measuring lock, waits for the
-  integrator's window.
