@@ -179,7 +179,8 @@ def main():
             return 1
         print(f'{TEST.relative_to(ROOT)} is current')
         return 0
-    TEST.write_text(result)
+    # LF on every platform: Python's text mode would write CRLF on Windows (ADR-024 B.7).
+    TEST.write_text(result, encoding='utf-8', newline='\n')
     print(f'wrote {TEST.relative_to(ROOT)}')
     return 0
 
