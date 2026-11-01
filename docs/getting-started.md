@@ -824,8 +824,8 @@ of failures an aggregate reports depends on the schedule while their order does 
 send of a pure method may run ahead on another worker while the method that sent it goes on, its
 result waited for where it is first used. The answers are the reference language's, with the flag
 or without (§21.4); what changes is the time — on 15 workers four independent pure sends of 100 µs
-bodies inside one method run 3.15–3.45× and eight 5.10–5.53× faster, eight of 1 000 µs 6.4×
-(ADR-022's notes of slice P2.2; `crates/mt-conformance/benches/RESULTS.md`, pass 2) —, and loops,
+bodies inside one method run 3.1× and eight 5.1× faster, eight of 1 000 µs 6.4× (ADR-022's notes
+of slices P2.2 and P2.3; `crates/mt-conformance/benches/RESULTS.md`, passes 2 and 3) —, and loops,
 collections and work inside `Transaction atomic:` gain nothing. `RuntimeDiagnostics levelZero`
 counts what speculated: an implementation observation that no application decision may depend on
 (§21.6).
@@ -864,14 +864,14 @@ method that stores into mutable state, never tried, or reads it, dropped once an
 for a while by the predictor; a method that sends to `self` or passes `self` on, which speculates
 only on a value, a read-only object, a class or an immediate and is refused at the send, cheaply, on
 an object of the process's own (slice WS-L1.6); and sends whose own run is under the predictor's
-floor of 5 µs (just above it, four 10 µs bodies side by side gain about 1.5× and eight about 1.9×;
-slice WS-L1.5). Code that only looks pure costs time: the corpus's own tests run about 4 % longer
-under the flag (10–12 % before slice WS-C9.1, 8 % before slice WS-L1.6), from attempts dropped and
-their sends run again in compiler-like code. So *put the effect first*: a method that does long pure
-work and then reads mutable state, signals, or calls a primitive no attempt may run throws that work
-away at each drop, and a `select:` before a sort keeps the pure prefix short (the corpus's costliest
-pattern sorted every class of the image before reading a method dictionary; ADR-022's notes of
-slices P2.2, L1.5 and C9.1).
+floor of 5 µs (just above it, four 10 µs bodies side by side gain about 1.5× and eight about 2.0×;
+slices WS-L1.5 and WS-P2.3). Code that only looks pure costs time: the corpus's own tests run 4.7 %
+longer under the flag (measured on the tests both settings pass, slice WS-P2.3; 10–12 % before slice
+WS-C9.1, 8 % before slice WS-L1.6), from attempts dropped and their sends run again in compiler-like
+code. So *put the effect first*: a method that does long pure work and then reads mutable state,
+signals, or calls a primitive no attempt may run throws that work away at each drop, and a `select:`
+before a sort keeps the pure prefix short (the corpus's costliest pattern sorted every class of the
+image before reading a method dictionary; ADR-022's notes of slices P2.2, L1.5 and C9.1).
 
 `RuntimeDiagnostics levelZero` answers `{ mode. candidates. attempts. accepted. dropped. … }` —
 the session's mode and its counts, every one 0 without the flag —, `levelZeroMode` the mode alone,

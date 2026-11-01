@@ -2676,7 +2676,7 @@ notes = "ADR-021 A.2 (slice D7.1): the staged-conformance statement's row. Slice
 [[requirement]]
 id = "R-21.1-02"
 group = "staged-conformance"
-text = "Replay is an optional capability 0.1 does not provide: no manifest, no recording; manytalk run --replay and --record are usage errors; StagedConformance current replay answers #absent"
+text = "Replay is an optional capability the statement leaves out: no manifest, no recording; manytalk run --replay and --record are usage errors; StagedConformance current replay answers #absent"
 source = "spec/foundation_specification.md:8022"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testReplayIsAbsent"]
@@ -2686,7 +2686,7 @@ notes = "ADR-021 A.2 (slice D7.1): the statement's row. The command line's leg �
 [[requirement]]
 id = "R-21.1-03"
 group = "staged-conformance"
-text = "A public become: is optional and 0.1 does not provide it: Object >> become: is defined and refuses before effect with shouldNotImplement"
+text = "A public become: is optional and the statement leaves it out: Object >> become: is defined and refuses before effect with shouldNotImplement"
 source = "spec/foundation_specification.md:7744"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testBecomeRefusesBeforeEffect"]
@@ -2706,7 +2706,7 @@ notes = "ADR-021 A.2 (slice D7.1): the statement's row. That every primitive the
 [[requirement]]
 id = "R-21.1-05"
 group = "staged-conformance"
-text = "Describers (ADR-016 §4) are an extension outside the baseline that 0.1 leaves out: a field declared #described is exported through its class's projection and the describer method is never sent"
+text = "Describers (ADR-016 §4) are an extension outside the baseline that the statement leaves out: a field declared #described is exported through its class's projection and the describer method is never sent"
 source = "spec/foundation_specification.md:6068"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testADescribedFieldIsExportedThroughTheProjectionAndTheDescriberIsNeverSent"]
@@ -2726,7 +2726,7 @@ notes = "ADR-021 A.2 (slice D7.1): the statement's row. manytalk build's refusal
 [[requirement]]
 id = "R-21.1-07"
 group = "staged-conformance"
-text = "Parcels as a load mechanism are not in 0.1: manytalk pack is refused with exit status 2 and nothing loads a parcel"
+text = "Parcels as a load mechanism are a facility the statement leaves out: manytalk pack is refused with exit status 2 and nothing loads a parcel"
 source = "spec/foundation_specification.md:1746"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testParcelsAreAbsent"]

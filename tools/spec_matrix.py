@@ -106,12 +106,14 @@ SEEDED = [
      "locally under its allocation domain, seals a transfer unit, is forbidden in transactions",
      r"^## 33\.5 "),
     # R-1-01, the two roots of Object (ADR-021 F.7), is seeded above by slice C8.0.
-    # ADR-021 A.2 (slice D7.1): the staged-conformance statement of ManyTalk 0.1 — hand-selected
-    # normative statements of §21.1 ("Level 0 disabled") and of the sections the statement cites,
-    # each a facility 0.1 leaves out with its rejection before effect; stage 1, the reference
-    # language being §34.2's reference core, so that every --stage N gate requires them. ADR-022
-    # A.3 (slice WS-D8.1): R-21.1-01's "Level 0 disabled" became "Level 0 off by default, behind
-    # --level0" — the same meaning, every execution without the flag the reference language's.
+    # ADR-021 A.2 (slice D7.1): the staged-conformance statement (ManyTalk 0.1's then, 0.2's since
+    # slice WS-H2.2) — hand-selected normative statements of §21.1 ("Level 0 disabled") and of the
+    # sections the statement cites, each a facility the statement leaves out with its rejection
+    # before effect; stage 1, the reference language being §34.2's reference core, so that every
+    # --stage N gate requires them. ADR-022 A.3 (slice WS-D8.1): R-21.1-01's "Level 0 disabled"
+    # became "Level 0 off by default, behind --level0" — the same meaning, every execution without
+    # the flag the reference language's. Slice WS-H2.3: the texts of R-21.1-02, -03, -05 and -07
+    # name no release, as the statement's other rows.
     ("R-21.1-01", "staged-conformance",
      "Level 0 off by default, behind --level0: every execution without the session flag manytalk "
      "--level0 is one of the reference language — explicit concurrency, transactions, ownership, "
@@ -120,12 +122,13 @@ SEEDED = [
      "levelZero answers #disabled without the flag and #restricted with it",
      r"^### 21\.1 "),
     ("R-21.1-02", "staged-conformance",
-     "Replay is an optional capability 0.1 does not provide: no manifest, no recording; manytalk run "
-     "--replay and --record are usage errors; StagedConformance current replay answers #absent",
+     "Replay is an optional capability the statement leaves out: no manifest, no recording; "
+     "manytalk run --replay and --record are usage errors; StagedConformance current replay "
+     "answers #absent",
      r"^## 32\. "),
     ("R-21.1-03", "staged-conformance",
-     "A public become: is optional and 0.1 does not provide it: Object >> become: is defined and "
-     "refuses before effect with shouldNotImplement",
+     "A public become: is optional and the statement leaves it out: Object >> become: is defined "
+     "and refuses before effect with shouldNotImplement",
      r"^### 28\.5 "),
     ("R-21.1-04", "staged-conformance",
      "Native integration is the primitive table alone: every primitive the image uses is implemented "
@@ -133,17 +136,17 @@ SEEDED = [
      "<primitive:> runs its fallback body",
      r"^### 30\.3 "),
     ("R-21.1-05", "staged-conformance",
-     "Describers (ADR-016 §4) are an extension outside the baseline that 0.1 leaves out: a field "
-     "declared #described is exported through its class's projection and the describer method is "
-     "never sent",
+     "Describers (ADR-016 §4) are an extension outside the baseline that the statement leaves "
+     "out: a field declared #described is exported through its class's projection and the "
+     "describer method is never sent",
      r"^## 19\.11 "),
     ("R-21.1-06", "staged-conformance",
      "Images are saved only at quiescence: manytalk build saves at the end of the boot phase and "
      "refuses while an actor is not idle or a shared region is live; no run-time save protocol exists",
      r"^## 29\. "),
     ("R-21.1-07", "staged-conformance",
-     "Parcels as a load mechanism are not in 0.1: manytalk pack is refused with exit status 2 and "
-     "nothing loads a parcel",
+     "Parcels as a load mechanism are a facility the statement leaves out: manytalk pack is refused "
+     "with exit status 2 and nothing loads a parcel",
      r"^## 4\.17 "),
     ("R-21.1-08", "staged-conformance",
      "No debugger: no debug authority, no context inspection or mutation of another process; the "
@@ -424,7 +427,7 @@ def check_statement(existing: dict[str, dict], text: str) -> list[str]:
         if heading == LATER_ROWS_HEADING:
             for id_ in listed:
                 if existing.get(id_, {}).get("status") == "passing":
-                    problems.append(f"the statement lists {id_} as left out of 0.1 but the row is passing")
+                    problems.append(f"the statement lists {id_} as left out but the row is passing")
         if heading == FLAG_ROWS_HEADING:
             for id_ in listed:
                 status = existing.get(id_, {}).get("status")

@@ -1708,27 +1708,28 @@ them before anything incorporated their values (§23.7.4).
 **Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1). A helper entry is ordinary
 runnable work on the idle workers the closed children's drivers draw on too (whose supply WS-A12.1
 measured three levers on and kept none, *in progress*). The **predictor** suppresses a method after
-its first drop or four observations without overlap (§26.3; slice WS-L1.1), an attempt's overlap
-credited since slice WS-L1.2 for what it ran while its owner was busy — a wait shared with a later
-attempt is no zero overlap — and a suppressed method's send one test of its method cache byte (its
-defaults set on P2.2's numbers: the floor of 15 µs from the issue to the completion since slice
-WS-L1.4, where it was 30, the back-off cap kept at 10, *in progress*): fallback is inline
-execution, never displaced. No attempt exists inside a transaction — `Transaction atomic:` resolves
-the live ones first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and
-collections whose block frame returns the deferred reference at once (D.5); an accepted slot stays
-`Resolved` until its issuing frame returns, so a long-lived frame that sends from its own loop
-fills its eight slots and then runs every candidate send inline. The gain is on several
-independent pure sends of 100 µs or more inside one method (G.3): on 15 workers the 4-way kernel
-3.15–3.45× and the 8-way 5.10–5.53×, while 10 µs bodies gain nothing but in the 8-way kernel,
-about 1.9× with the 15 µs floor, and the corpus's own tests run 10–12 % longer under the flag, from
-guard drops and their rewinds in compiler-like code (ADR-022's notes of slices P2.2 and L1.4). The
-table's snapshots, results and shells are its process's roots, a running shell its helper's; no
-deferred reference reaches a heap slot or an image, and image format 1 and bytecode 2 stay (M.2;
-runtime layout 10 since the weak policy, ADR-023 D.2); an attempt across a code modification is
-dropped, the epoch validated again at acceptance.
+its first drop, its first send refused for an operand (since slice WS-L1.5) or four observations
+without overlap (§26.3; slice WS-L1.1), an attempt's overlap credited since slice WS-L1.2 for what
+it ran while its owner was busy — a wait shared with a later attempt is no zero overlap — and a
+suppressed method's send one test of its method cache byte (its defaults set on the measured
+numbers: a floor of 5 µs on an attempt's own run since slice WS-L1.5, 15 µs from the issue for an
+attempt without a recorded start (30 µs before slice WS-L1.4); a back-off cap of 2 after a drop or
+a refused operand and of 10 after zero-overlap observations): fallback is inline execution, never
+displaced. No attempt exists inside a transaction — `Transaction atomic:` resolves the live ones
+first (§22.5) —, so transaction-heavy code gains nothing in M8, nor do loops and collections whose
+block frame returns the deferred reference at once (D.5); an accepted slot is freed at its
+acceptance since slice WS-L1.5 (D.5 amended), so a long-lived frame that sends from its own loop
+keeps speculating. The gain is on several independent pure sends inside one method (G.3): on 15
+workers the 4-way kernel of 100 µs bodies 3.1× and the 8-way 5.1×, of 10 µs bodies 1.5× and 2.0×
+since slice WS-L1.5's floor on an attempt's own run, and the corpus's own tests run 4.7 % longer
+under the flag, from guard drops and their rewinds in compiler-like code (ADR-022's notes of slices
+P2.2, L1.5 and P2.3). The table's snapshots, results and shells are its process's roots, a running
+shell its helper's; no deferred reference reaches a heap slot or an image, and image format 1 and
+bytecode 2 stay (M.2; runtime layout 10 since the weak policy, ADR-023 D.2); an attempt across a
+code modification is dropped, the epoch validated again at acceptance.
 
-**The oracle and the measurement** (F, G, K; slices WS-D8.1, WS-D8.2, WS-L1.2, WS-P2.1 and WS-P2.2,
-*in progress*). Correctness is the differential oracle: workloads of pure sends compared as
+**The oracle and the measurement** (F, G, K; slices WS-D8.1, WS-D8.2, WS-L1.2 and WS-P2.1 to
+WS-P2.3, *in progress*). Correctness is the differential oracle: workloads of pure sends compared as
 program-level digests with and without Level 0 in one process (`Level0WorkloadTest`), and the
 suite's outcomes under the flag, both executors, against `--reference` without it
 (`tools/level0_diff.py`), in a stage-7 gate beside the rows `F-34.3-191` and `F-34.3-192`. The
@@ -1740,7 +1741,11 @@ within 1.5×, the flag-off rows and the three checks holding (D40). Slice WS-P2.
 release machine, meets every criterion: 3.15–3.45× and 5.10–5.53×, an idle cost of −0.22 % and
 −0.65 %, the thrash workload within 1.02×, the flag-off checks 10.19×, 9.10× and 5.81×, the suite's
 flag-off outcomes main's and the stage-7 gate's 3 193 outcomes and 65 traces the oracle's ("ManyTalk
-0.2: restricted Level 0 behind `--level0` (pass 2 …)").
+0.2: restricted Level 0 behind `--level0` (pass 2 …)"). Slice WS-P2.3's numbers, on the release
+candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the idle cost
+−2.3 to +0.4 %, the thrash workload at 0.97–1.00×, the flag-off checks 10.13×, 9.18× and 5.83× on
+the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
+the §34.4 baseline, re-checked on the release tree (d2be1fdf)").
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
