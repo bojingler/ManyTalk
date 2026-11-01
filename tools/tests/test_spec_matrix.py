@@ -173,7 +173,9 @@ class SeededRowsTests(unittest.TestCase):
         # ADR-022 A.3 (slice WS-D8.1): the identifier keeps its meaning — every execution without
         # the flag is the reference language's —, its text "Level 0 disabled" becoming "Level 0 off
         # by default, behind --level0" in the seeded row and the matrix, its notes saying what
-        # changed and when; the stage-7 rows are planned behind the flag, their tests linked.
+        # changed and when; the stage-7 rows behind the flag, their tests linked, were `planned`
+        # until the release gate's first run over 1000 seeds (4fe50c8b) recorded them `passing`
+        # (A.3, A.4, K.4).
         seeded = next(text for id_, _, text, _ in spec_matrix.SEEDED if id_ == "R-21.1-01")
         self.assertTrue(seeded.startswith("Level 0 off by default, behind --level0:"), seeded)
         self.assertNotIn("Level 0 disabled", seeded)
@@ -186,7 +188,7 @@ class SeededRowsTests(unittest.TestCase):
         self.assertIn("Conformance-Statement.StagedConformanceTest>>testLevelZeroIsOffByDefaultAndHasOneEntryPoint",
                       row["tests"])
         for rid in ("F-34.3-191", "F-34.3-192"):
-            self.assertEqual(existing[rid]["status"], "planned", rid)
+            self.assertEqual(existing[rid]["status"], "passing", rid)
             self.assertTrue(existing[rid]["tests"], rid)
 
 

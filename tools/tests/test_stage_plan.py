@@ -208,7 +208,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
     WS-D8.1 planned both rows in M8's round 1 — F-34.3-191 (four legs, LevelZeroHashTest) and
     F-34.3-192 (three, LevelZeroRevocationTest), each an interleaving row that runs only under the
     flag (level0) with legs in the deterministic form (deterministic), its tests the skeletons of
-    Conformance-LevelZero linked by conformance_sync.py, so both rows are planned."""
+    Conformance-LevelZero linked by conformance_sync.py, so both rows were planned until the
+    release gate's first run over 1000 seeds (4fe50c8b) recorded them passing (A.4, K.4)."""
 
     ORDERS = {
         "F-34.3-191": ["hashSurvivesAcceptance", "droppedHashIsGone", "codeChangeDropsAtAcceptance"],
@@ -241,7 +242,7 @@ class CommittedStage7PlanTests(unittest.TestCase):
         self.assertEqual(plan["F-34.3-191"]["facility"], "level0-hashes")
         self.assertEqual(plan["F-34.3-192"]["facility"], "level0-barriers")
         self.assertEqual({r.id: r.status for r in reqs if r.stage == 7},
-                         {"F-34.3-191": "planned", "F-34.3-192": "planned"})
+                         {"F-34.3-191": "passing", "F-34.3-192": "passing"})
         self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroHashTest>>") for t in tests["F-34.3-191"]))
         self.assertTrue(all(t.startswith("Conformance-LevelZero.LevelZeroRevocationTest>>") for t in tests["F-34.3-192"]))
         report = stage_plan.render_report(rows, stage7)

@@ -688,7 +688,7 @@ text = "identity hash observed inside a speculative attempt, then validated at a
 source = "spec/foundation_specification.md:8376"
 stage = 7
 tests = ["Conformance-LevelZero.LevelZeroHashTest>>testACodeChangeDropsTheResultAtAcceptance", "Conformance-LevelZero.LevelZeroHashTest>>testADroppedAttemptsKeysAreGoneAndTheReexecutionsStand", "Conformance-LevelZero.LevelZeroHashTest>>testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance", "Conformance-LevelZero.LevelZeroHashTest>>testTheHashSurvivesACollectionWhileTheAttemptIsHeld"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -698,7 +698,7 @@ text = "borrow revocation racing an in-flight speculative access"
 source = "spec/foundation_specification.md:8377"
 stage = 7
 tests = ["Conformance-LevelZero.LevelZeroRevocationTest>>testAGrantResolvesTheOwnersInFlightAttemptFirst", "Conformance-LevelZero.LevelZeroRevocationTest>>testARevocationDropsTheInFlightAttemptBeforeTheLeaseReturns", "Conformance-LevelZero.LevelZeroRevocationTest>>testASendWithALentOperandIsNeverAccepted"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
