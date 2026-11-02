@@ -2249,6 +2249,11 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   levers; on Windows the workers spread over the processor groups and the default worker count from
   one group; `run --eval`'s step budget, which counts a helper's steps; WS-K11's rows; the browser
   check naming a failed resource's path.
+- **The platform study** (between M8 and M9; measuring only, the owner's decision D54): one
+  measurement set on the release machine, the owner's Linux machine and the owner's Windows machine,
+  the same processor under Linux splitting each difference into the processor's share and the
+  system's, the memories apart; the kit (WS-P3.1), the three machines' runs and the analysis
+  (WS-P3.2 to WS-P3.5); ADR-025 (Proposed, 2026-11-02).
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
