@@ -81,3 +81,11 @@ harness = false
 [[bench]]
 name = "level0_costs"
 harness = false
+
+# ADR-025 B.2's bench (slice WS-P3.1; the platform study, measuring only): one core's interpreter
+# throughput, the wake, the timer, thread spawn, process start, commit and first touch, and the
+# memory's latency and bandwidth, each timed run bracketed by CPU readings; run through
+# `tools/platform_study.py` on the three machines, never by `scripts/check.sh`.
+[[bench]]
+name = "platform_costs"
+harness = false
