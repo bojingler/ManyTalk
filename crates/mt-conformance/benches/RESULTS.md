@@ -8291,29 +8291,29 @@ its range over those four. The draft has session 1 only.
 **one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`, under the
 reference executor and on one worker**
 
-| row | what | executor | environment | iterations | ms | ns per iteration | ns per operation, over `loop` |
-|---|---|---|---:|---:|---:|---:|---:|
-| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | reference | 0 bytes (inherited) | 4 000 000 | 856.0 | 214.0 | - |
-| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 0 bytes (inherited) | 4 000 000 | 1 414.0 | 353.5 | 139.5 |
-| SmallInteger | `x := x + i`: SmallInteger addition | reference | 0 bytes (inherited) | 4 000 000 | 1 030.0 | 257.5 | 43.5 |
-| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 0 bytes (inherited) | 2 000 000 | 995.0 | 497.5 | 283.5 |
-| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 0 bytes (inherited) | 2 000 000 | 686.0 | 343.0 | 129.0 |
-| Array | `x := Array new: 16`: an Array's allocation | reference | 0 bytes (inherited) | 2 000 000 | 1 185.0 | 592.5 | 378.5 |
-| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 0 bytes (inherited) | 100 000 | 380.0 | 3 800.0 | 3 586.0 |
-| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 0 bytes (inherited) | 1 000 000 | 4 270.0 | 4 270.0 | - |
-| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | 1 worker | 0 bytes (inherited) | 4 000 000 | 859.0 | 214.8 | - |
-| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | 1 worker | 0 bytes (inherited) | 4 000 000 | 1 403.0 | 350.8 | 136.0 |
-| SmallInteger | `x := x + i`: SmallInteger addition | 1 worker | 0 bytes (inherited) | 4 000 000 | 1 004.0 | 251.0 | 36.2 |
-| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | 1 worker | 0 bytes (inherited) | 2 000 000 | 957.0 | 478.5 | 263.8 |
-| object | `x := Message basicNew`: a small object's allocation (two slots) | 1 worker | 0 bytes (inherited) | 2 000 000 | 722.0 | 361.0 | 146.2 |
-| Array | `x := Array new: 16`: an Array's allocation | 1 worker | 0 bytes (inherited) | 2 000 000 | 1 186.0 | 593.0 | 378.2 |
-| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | 1 worker | 0 bytes (inherited) | 100 000 | 384.0 | 3 840.0 | 3 625.2 |
-| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | 1 worker | 0 bytes (inherited) | 1 000 000 | 4 349.0 | 4 349.0 | - |
+| row | what | executor | iterations | ms | ns per iteration | ns per operation, over `loop` |
+|---|---|---|---:|---:|---:|---:|
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | reference | 4 000 000 | 856.0 | 214.0 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 4 000 000 | 1 414.0 | 353.5 | 139.5 |
+| SmallInteger | `x := x + i`: SmallInteger addition | reference | 4 000 000 | 1 030.0 | 257.5 | 43.5 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 2 000 000 | 995.0 | 497.5 | 283.5 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 2 000 000 | 686.0 | 343.0 | 129.0 |
+| Array | `x := Array new: 16`: an Array's allocation | reference | 2 000 000 | 1 185.0 | 592.5 | 378.5 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 100 000 | 380.0 | 3 800.0 | 3 586.0 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 1 000 000 | 4 270.0 | 4 270.0 | - |
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | 1 worker | 4 000 000 | 859.0 | 214.8 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | 1 worker | 4 000 000 | 1 403.0 | 350.8 | 136.0 |
+| SmallInteger | `x := x + i`: SmallInteger addition | 1 worker | 4 000 000 | 1 004.0 | 251.0 | 36.2 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | 1 worker | 2 000 000 | 957.0 | 478.5 | 263.8 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | 1 worker | 2 000 000 | 722.0 | 361.0 | 146.2 |
+| Array | `x := Array new: 16`: an Array's allocation | 1 worker | 2 000 000 | 1 186.0 | 593.0 | 378.2 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | 1 worker | 100 000 | 384.0 | 3 840.0 | 3 625.2 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | 1 worker | 1 000 000 | 4 349.0 | 4 349.0 | - |
 
-| executor | environment | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |
-|---|---:|---:|---:|---:|
-| reference | 0 bytes (inherited) | 295.0 | 3 800.0 | 6 229.5 |
-| 1 worker | 0 bytes (inherited) | 297.0 | 3 840.0 | 6 295.1 |
+| executor | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |
+|---|---:|---:|---:|
+| reference | 295.0 | 3 800.0 | 6 229.5 |
+| 1 worker | 297.0 | 3 840.0 | 6 295.1 |
 
 _Every row: collections in the garbage loop 61.0._
 
@@ -8493,6 +8493,50 @@ over 16, 1 024 and 16 384 characters, ASCII and not, through `manytalk run` (one
 | ASCII but the last (`ä`) | `size` | 16 384 | 16 384 | no | 86.0 | 5 249.0 |
 
 _Every row: build this build._
+
+#### The interpreter's rows over the sessions and the sizes (D.6)
+
+`ns per iteration` of `interp`'s rows in each of the four readings — sessions 1 and 2 at the default
+size (0 bytes), and the sizes 1 280 and 2 560 bytes —, and their range as a share of their median:
+what moves on identical code with the environment's size and between sessions (ADR-021 E.2).
+
+| row | what | executor | iterations | ms, median (range) | ns per iteration: S1 | range / median |
+|---|---|---|---|---|---:|---:|
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | reference | 4 000 000 | 856.0 (831–861) | 214.0 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 4 000 000 | 1 414.0 (1 357–2 049) | 353.5 | - |
+| SmallInteger | `x := x + i`: SmallInteger addition | reference | 4 000 000 | 1 030.0 (995–1 625) | 257.5 | - |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 2 000 000 | 995.0 (962–999) | 497.5 | - |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 2 000 000 | 686.0 (679–744) | 343.0 | - |
+| Array | `x := Array new: 16`: an Array's allocation | reference | 2 000 000 | 1 185.0 (1 129–1 547) | 592.5 | - |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 100 000 | 380.0 (378–384) | 3 800.0 | - |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 1 000 000 | 4 270.0 (4 202–4 473) | 4 270.0 | - |
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | 1 worker | 4 000 000 | 859.0 (827–867) | 214.8 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | 1 worker | 4 000 000 | 1 403.0 (1 350–2 022) | 350.8 | - |
+| SmallInteger | `x := x + i`: SmallInteger addition | 1 worker | 4 000 000 | 1 004.0 (984–1 021) | 251.0 | - |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | 1 worker | 2 000 000 | 957.0 (952–982) | 478.5 | - |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | 1 worker | 2 000 000 | 722.0 (670–733) | 361.0 | - |
+| Array | `x := Array new: 16`: an Array's allocation | 1 worker | 2 000 000 | 1 186.0 (1 119–1 210) | 593.0 | - |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | 1 worker | 100 000 | 384.0 (381–389) | 3 840.0 | - |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | 1 worker | 1 000 000 | 4 349.0 (4 236–4 373) | 4 349.0 | - |
+
+The String rows (`ns per call`) the same way:
+
+| string | send | characters | calls | build | the ASCII kind | ms | ns per call: S1 | range / median |
+|---|---|---|---|---|---|---|---:|---:|
+| ASCII (`a`) | `at:` | 16 | 1 048 576 | this build | yes | 361.0 | 344.3 | - |
+| ASCII (`a`) | `at:` | 1 024 | 1 048 576 | this build | yes | 341.0 | 325.2 | - |
+| ASCII (`a`) | `at:` | 16 384 | 1 048 576 | this build | yes | 334.0 | 318.5 | - |
+| non-ASCII (`ä`, two bytes) | `at:` | 16 | 1 048 576 | this build | no | 379.0 | 361.4 | - |
+| non-ASCII (`ä`, two bytes) | `at:` | 1 024 | 262 144 | this build | no | 261.0 | 995.6 | - |
+| non-ASCII (`ä`, two bytes) | `at:` | 16 384 | 16 384 | this build | no | 165.0 | 10 070.8 | - |
+| ASCII (`a`) | `size` | 16 | 1 048 576 | this build | yes | 338.0 | 322.3 | - |
+| ASCII (`a`) | `size` | 1 024 | 1 048 576 | this build | yes | 314.0 | 299.5 | - |
+| ASCII (`a`) | `size` | 16 384 | 131 072 | this build | yes | 39.0 | 297.5 | - |
+| non-ASCII (`ä`, two bytes) | `size` | 16 | 1 048 576 | this build | no | 361.0 | 344.3 | - |
+| non-ASCII (`ä`, two bytes) | `size` | 1 024 | 65 536 | this build | no | 62.0 | 946.0 | - |
+| non-ASCII (`ä`, two bytes) | `size` | 16 384 | 16 384 | this build | no | 167.0 | 10 192.9 | - |
+| ASCII but the last (`ä`) | `at:` | 16 384 | 1 048 576 | this build | no | 422.0 | 402.5 | - |
+| ASCII but the last (`ä`) | `size` | 16 384 | 16 384 | this build | no | 86.0 | 5 249.0 | - |
 
 ### V1, placements (ADR-025 C.1 V1; D56)
 
