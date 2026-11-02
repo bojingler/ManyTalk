@@ -7203,6 +7203,7 @@ time limits and their readings:
 | H4 | A, `--only A.level0_costs` | 5 | 0 | 19:12–19:51 (39 min) | 3600 s / 3500 s | 0.00 (0.00–0.00) | 0.00–0.32 | none |
 | H5 | B, `--only B.family_costs,B.sched_costs,B.gc_costs` | 3 | 0 | 19:52–20:11 (19 min) | 3600 s / 3500 s | 0.00 (0.00–0.05) | 0.00–0.00 | none |
 | H6 | B, `--only B.level0_costs` | 3 | 0 | 20:12–21:25 (73 min) | 5600 s / 5400 s | 0.00 (0.00–0.08) | 0.00–0.00 | none |
+| H7 | V1, `--only V1.family_costs-15,V1.sched_costs-15,V1.gc_costs-15` | 3 | 0 | 21:26–22:04 (39 min) | 3600 s / 3500 s | 0.00 (0.00–0.05) | 0.00–0.13 | none |
 
 ### Set A, the categories (ADR-025 B.1)
 
@@ -8490,6 +8491,95 @@ over 16, 1 024 and 16 384 characters, ASCII and not, through `manytalk run` (one
 | ASCII but the last (`ä`) | `size` | 16 384 | 16 384 | no | 86.0 | 5 249.0 |
 
 _Every row: build this build._
+
+### V1, placements (ADR-025 C.1 V1; D56)
+
+The scaling rows under `taskset -c` with `tools/machine.py topology`'s lists, each placement's run
+alternating with the others run by run (`--runs 1` a round, three rounds, the order reversed every
+other round; one session, the integrator's decision): at 15 workers `free` (where the system puts
+them), `w15-cores` (one thread per core, two L3 slices filled in turn: `0-15`), `w15-smt` (both
+threads of 8 cores of one slice: `0-7,64-71`) and `w15-spread` (one thread per core over all eight
+slices); at 63 workers `free`, `w63-cores` (one thread per core: `0-63`) and `w63-smt` (both
+threads of 32 cores: `0-31,64-95`); and D56's equal worker counts, k workers on k cores, one thread
+each, against k on k/2 cores, both threads, spread evenly over the slices (`kK-cores`, `kK-smt`),
+at k = 8, 16, 32 and 64, for `family_costs --only scaling` and `sched_costs --only futures`. Each
+placement's processors are one more than its workers (the process's other threads) where the list
+says so. A cell is the median over the three rounds with their range; `level0_costs`' rows are
+left out (the integrator's decision: the placements' effect is priced by these rows and by
+`platform_costs`' `wake` pairs, and Level 0 is off by default).
+
+#### 15 workers: `free`, `w15-cores`, `w15-smt`, `w15-spread` (H7)
+
+**scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`**
+
+| body | workers | operation | µs per invocation, (elapsed − inline) / K | elapsed, ms — free | elapsed, ms — w15-cores | elapsed, ms — w15-smt | elapsed, ms — w15-spread | speed-up over the inline loop — free | speed-up over the inline loop — w15-cores | speed-up over the inline loop — w15-smt | speed-up over the inline loop — w15-spread |
+|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 µs | 15 | outside a transaction (M4) | - | 72.0 (72.0–72.0) | 68.0 (68.0–69.0) | 80.0 (80.0–80.0) | 71.0 (68.0–77.0) | 5.67× (5.43–5.69) | 5.84× (5.82–6.16) | 4.96× (4.95–5.30) | 5.49× (5.12–5.63) |
+| 1 µs | 15 | inside, window 0 | - | 774.0 (773.0–777.0) | 771.0 (765.0–773.0) | 780.0 (779.0–780.0) | 758.0 (732.0–772.0) | 0.52× (0.50–0.52) | 0.52× (0.52–0.53) | 0.53× (0.51–0.53) | 0.52× (0.43–0.54) |
+| 1 µs | 15 | inside, window 16 | - | 542.0 (474.0–576.0) | 456.0 (455.0–460.0) | 257.0 (254.0–258.0) | 644.0 (630.0–659.0) | 0.75× (0.69–0.85) | 0.89× (0.85–0.90) | 1.54× (1.51–1.59) | 0.59× (0.54–0.64) |
+| 10 µs | 15 | outside a transaction (M4) | - | 126.0 (126.0–126.0) | 126.0 (108.0–136.0) | 142.0 (140.0–184.0) | 111.0 (110.0–112.0) | 11.98× (11.91–12.17) | 12.19× (11.21–13.57) | 8.83× (8.29–8.86) | 10.64× (10.50–12.83) |
+| 10 µs | 15 | inside, window 0 | - | 1 738.0 (1 721.0–1 744.0) | 1 737.0 (1 719.0–1 738.0) | 1 512.0 (1 471.0–1 728.0) | 1 332.0 (1 317.0–1 415.0) | 0.86× (0.86–0.88) | 0.88× (0.87–0.89) | 0.83× (0.80–0.90) | 0.89× (0.88–0.93) |
+| 10 µs | 15 | inside, window 16 | - | 347.0 (346.0–353.0) | 271.0 (243.0–276.0) | 241.0 (239.0–314.0) | 379.0 (363.0–449.0) | 4.32× (4.30–4.43) | 5.52× (5.41–5.63) | 5.07× (4.81–6.10) | 3.18× (2.66–4.00) |
+| 100 µs | 15 | outside a transaction (M4) | - | 104.0 (104.0–104.0) | 116.0 (91.0–132.0) | 120.0 (120.0–158.0) | 103.0 (98.0–112.0) | 14.17× (13.99–14.37) | 12.28× (11.30–15.88) | 9.59× (9.42–9.64) | 12.86× (12.63–14.59) |
+| 100 µs | 15 | inside, window 0 | - | 1 559.0 (1 547.0–1 562.0) | 1 534.0 (1 528.0–1 538.0) | 1 525.0 (1 506.0–1 538.0) | 1 522.0 (1 515.0–1 548.0) | 0.96× (0.95–0.96) | 0.95× (0.81–0.96) | 0.83× (0.81–0.95) | 0.90× (0.75–0.92) |
+| 100 µs | 15 | inside, window 16 | - | 120.0 (119.0–121.0) | 142.0 (115.0–224.0) | 166.0 (134.0–166.0) | 249.0 (207.0–252.0) | 12.34× (12.26–12.50) | 10.82× (6.83–12.87) | 9.23× (8.89–11.40) | 5.71× (5.65–7.02) |
+
+_Rounds: `free` 3, `w15-cores` 3, `w15-smt` 3, `w15-spread` 3._
+
+**explicit scheduling overhead (§34.4): ADR-011's futures demo, K futures from one producer, through
+`manytalk run`**
+
+| body | futures (batch) | executor | futures, ms — free | futures, ms — w15-cores | futures, ms — w15-smt | futures, ms — w15-spread |
+|---:|---:|---|---:|---:|---:|---:|
+| 10 µs | 100 000 (10 000) | reference | 1 717.0 (1 702.0–1 754.0) | 1 706.0 (1 687.0–1 749.0) | 1 779.0 (1 680.0–1 791.0) | 1 705.0 (1 699.0–1 707.0) |
+| 10 µs | 100 000 (10 000) | 15 workers | 802.0 (760.0–824.0) | 719.0 (690.0–727.0) | 536.0 (529.0–657.0) | 811.0 (793.0–827.0) |
+| 100 µs | 10 000 (10 000) | reference | 1 358.0 (1 255.0–1 445.0) | 1 253.0 (1 199.0–1 272.0) | 1 262.0 (1 257.0–1 403.0) | 1 199.0 (1 196.0–1 271.0) |
+| 100 µs | 10 000 (10 000) | 15 workers | 134.0 (134.0–135.0) | 129.0 (111.0–145.0) | 134.0 (133.0–175.0) | 135.0 (134.0–155.0) |
+| 1 ms | 1 000 (1 000) | reference | 1 339.0 (1 211.0–1 392.0) | 1 288.0 (1 153.0–1 321.0) | 1 207.0 (1 155.0–1 282.0) | 1 207.0 (1 154.0–1 239.0) |
+| 1 ms | 1 000 (1 000) | 15 workers | 93.0 (92.0–106.0) | 106.0 (105.0–115.0) | 121.0 (120.0–121.0) | 108.0 (100.0–117.0) |
+
+**explicit scheduling overhead (§34.4): request, task, future and fork round trips one at a time,
+through `manytalk run`**
+
+| round trip | executor | iterations | µs per iteration — free | µs per iteration — w15-cores | µs per iteration — w15-smt | µs per iteration — w15-spread |
+|---|---|---:|---:|---:|---:|---:|
+| the bare block, `[ i ] value` | reference | 50 000 | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) |
+| an actor request round trip, `(ref request: #yourself) value` | reference | 50 000 | 6.44 (6.34–6.50) | 6.40 (6.36–7.14) | 6.34 (6.32–6.46) | 6.36 (6.36–6.40) |
+| `(Task execute: [ i ]) value` | reference | 50 000 | 4.32 (4.32–4.38) | 4.28 (4.26–4.28) | 4.32 (4.28–4.34) | 4.38 (4.36–4.40) |
+| `([ i ] future) value` | reference | 50 000 | 3.74 (3.70–3.92) | 3.66 (3.64–3.68) | 3.66 (3.62–3.68) | 3.68 (3.64–3.70) |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | reference | 50 000 | 9.26 (9.22–9.32) | 9.16 (9.08–9.20) | 8.40 (7.18–9.18) | 9.14 (9.10–9.18) |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | reference | 20 000 | 5.55 (5.50–5.55) | 5.50 (5.45–5.65) | 4.60 (4.20–5.55) | 5.50 (5.45–5.60) |
+| the bare block, `[ i ] value` | 1 worker | 50 000 | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) | 0.16 (0.14–0.16) | 0.20 (0.20–0.20) |
+| an actor request round trip, `(ref request: #yourself) value` | 1 worker | 50 000 | 5.66 (5.64–5.74) | 5.60 (5.56–5.80) | 4.34 (4.30–4.40) | 5.74 (5.52–5.78) |
+| `(Task execute: [ i ]) value` | 1 worker | 50 000 | 4.22 (4.18–4.30) | 4.26 (4.22–4.30) | 3.24 (3.24–3.26) | 4.18 (4.18–4.30) |
+| `([ i ] future) value` | 1 worker | 50 000 | 3.58 (3.50–3.58) | 3.58 (3.54–3.62) | 2.74 (2.74–2.76) | 3.60 (3.56–3.60) |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 1 worker | 50 000 | 8.94 (8.90–9.02) | 8.98 (8.90–9.00) | 6.84 (6.76–8.72) | 8.94 (8.90–9.02) |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 1 worker | 20 000 | 5.15 (5.15–5.45) | 5.15 (5.00–5.20) | 3.95 (3.85–5.15) | 5.10 (5.10–5.20) |
+| the bare block, `[ i ] value` | 15 workers | 50 000 | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) | 0.20 (0.20–0.20) |
+| an actor request round trip, `(ref request: #yourself) value` | 15 workers | 50 000 | 9.90 (9.48–12.24) | 9.90 (9.80–10.10) | 6.82 (6.80–6.82) | 11.04 (9.16–11.78) |
+| `(Task execute: [ i ]) value` | 15 workers | 50 000 | 7.90 (7.08–8.26) | 6.64 (6.52–6.82) | 4.96 (4.94–4.98) | 9.50 (7.02–9.96) |
+| `([ i ] future) value` | 15 workers | 50 000 | 8.18 (6.92–8.30) | 6.88 (6.70–6.90) | 4.38 (4.38–4.40) | 8.62 (6.20–8.78) |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 15 workers | 50 000 | 13.66 (13.62–14.92) | 13.34 (11.94–13.68) | 11.10 (11.08–11.14) | 14.84 (12.28–16.20) |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 15 workers | 20 000 | 6.10 (6.10–6.30) | 5.20 (5.20–5.25) | 5.05 (5.05–5.25) | 6.60 (6.60–6.80) |
+
+**fresh subdivisions and the tables' write lock (E.4 f): G.5's program with compute-only and with
+allocating callbacks, through `manytalk run`**
+
+| workers | build | compute-only: elapsed, ms — free | compute-only: elapsed, ms — w15-cores | compute-only: elapsed, ms — w15-smt | compute-only: elapsed, ms — w15-spread | allocating: elapsed, ms — free | allocating: elapsed, ms — w15-cores | allocating: elapsed, ms — w15-smt | allocating: elapsed, ms — w15-spread |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 15 | this build | 125.0 (125.0–126.0) | 134.0 (133.0–137.0) | 184.0 (183.0–184.0) | 111.0 (111.0–116.0) | 145.0 (144.0–145.0) | 154.0 (140.0–156.0) | 200.0 (154.0–202.0) | 139.0 (136.0–158.0) |
+
+_Rounds: `free` 3, `w15-cores` 3, `w15-smt` 3, `w15-spread` 3._
+
+**garbage collection (§29.1): collections against the aggregate allocation rate, allocating
+callbacks and futures, through `manytalk run`**
+
+| bodies (10 µs, 16 Arrays of 16 slots each) | workers | collections | collections per second per MB/s | elapsed, ms — free | elapsed, ms — w15-cores | elapsed, ms — w15-smt | elapsed, ms — w15-spread | collections per second — free | collections per second — w15-cores | collections per second — w15-smt | collections per second — w15-spread |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| allocating callbacks (`parallelCollect:`) | 15 workers | 4 | 0.018 | 191.0 (190.0–193.0) | 192.0 (188.0–193.0) | 272.0 (272.0–273.0) | 192.0 (192.0–192.0) | 20.94 (20.73–21.05) | 20.83 (20.73–21.28) | 14.71 (14.65–14.71) | 20.83 (20.83–20.83) |
+| allocating futures (batches of 10 000) | 15 workers | 8 | 0.036 | 883.0 (861.0–896.0) | 812.0 (684.0–822.0) | 749.0 (748.0–758.0) | 917.0 (910.0–921.0) | 9.06 (8.93–9.29) | 9.85 (9.73–11.70) | 10.68 (10.55–10.70) | 8.72 (8.69–8.79) |
+
+_Rounds: `free` 3, `w15-cores` 3, `w15-smt` 3, `w15-spread` 3._
 
 ## The platform study (ADR-025): the owner's Windows machine
 
