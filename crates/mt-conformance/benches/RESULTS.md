@@ -7137,8 +7137,81 @@ after) reading 10.31×, 8.95× and 5.72×, each passing.
 
 ## The platform study (ADR-025): the owner's Linux machine
 
-*Slice WS-P3.2 writes this section: ADR-025's sets and the variants V1, V5 and V6 on the owner's
-Linux machine (ADR-025 E, F.2).*
+ADR-025's measurement set on the owner's Linux machine, slice WS-P3.2 (ADR-025 B, C.1, D, E): the
+sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs` with the
+owner's addition D56's `smt`, and `sched_costs --only strings`), each in two sessions, and the
+variants V1 (placements, with D56's equal worker counts), V5 (`target-cpu` builds) and V6 (glibc's
+huge pages), each alternating with the default run by run. **Data, not checks**: D39 binds the
+release machine alone and nothing here is a check; no number here is set against another
+machine's, which is slice P3.5's comparison. This heading does not name the §34.4 baseline, so
+`tools/baseline_check.py` keeps reading the release tree's section. Measured on 2026-11-02 and
+2026-11-03 in 21 holds (the table below), every one under the driver `tools/platform_study.py`.
+
+**Commit:** `1d72e355` — S, slice WS-P3.1's merge on main (ADR-025 D.1) — carried to the machine as
+a `git bundle` and cloned there, the clone's `HEAD` checked against S.
+
+**The machine**, as `tools/machine.py describe` names it: AMD Ryzen Threadripper PRO 9985WX
+64-Cores (Linux): 64 cores, 128 logical processors (available_parallelism 128); 877 GiB of memory —
+seven registered DDR5 modules of 128 GB at 6 400 MT/s on seven of the eight channels (the owner).
+`tools/machine.py topology`: two hardware threads a core (cpu N and N + 64), eight L3 slices of
+32 MiB (`0-7,64-71` to `56-63,120-127`), one NUMA node, one processor group. The system as
+`tools/platform_study.py state` read it at the start of every hold, the same each time: Ubuntu
+26.04.1 LTS, kernel 7.0.0-42-generic, `amd-pstate-epp` active, governor `powersave`, EPP
+`balance_performance`, boost on, transparent huge pages `madvise` (defrag `madvise`), clocksource
+`tsc`, `perf_event_paranoid` 4, the default mitigations (Spectre v2: Enhanced / Automatic IBRS,
+IBPB conditional, STIBP always on; SRSO: reduced speculation); idle CPUs read at 1 220 MHz.
+
+**The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13) and cargo 1.99.1 (5f94df478 2026-08-27), the
+owner's `stable` through rustup 1.29.2, which the repository's `rust-toolchain.toml` selects; the
+driver checked it at the start of every hold (D.1).
+
+**The binaries** (D.1): S's `manytalk`, a release build (`cargo build --release -p manytalk`, 9 s
+from a fresh `CARGO_HOME`), 6 900 808 bytes, SHA-256
+`d74747c7a9474951202a5066828693dca377ee3214af5f6a1353d7cb3c448966`; the image every hold builds
+from S's corpus, 12 810 920 bytes, SHA-256
+`469685d6b76299dddf92782a8a2581e7fcd7a2eb71a65ada75b2348d72b9bfe8` — main's, byte for byte; the
+benches in the bench profile (`cargo bench --no-run -p mt-conformance`, 4 s), each SHA-256's first
+eight digits: `commit_clock` 504771a6, `family_costs` 3bb32d12, `gc_costs` a3bfe279,
+`level0_costs` d1f69bf9, `platform_costs` bb5f063c, `sched_costs` 1ac5c015, `tm_costs` d8c1b62f,
+`tx_costs` 033e396f. The driver records each run's binaries in full.
+
+**Method** (ADR-025 D, by the driver slice P3.1 built). A hold is one `python3
+tools/platform_study.py run SET --runs N --out DIR --lock ~/manytalk-p3.2/MEASURING --limit S
+[--only IDS] [--pad N] [--builds DIR]`, started detached (`setsid nohup timeout T`, its pid in a
+file) and followed by its pid; the holds ran back to back, one at a time, in the integrator's
+window. The driver takes the lock, checks the toolchain and the binaries, builds the image, reads
+the hold's idle floor — ten readings of the total CPU usage, user + sys over two `/proc/stat`
+samples two seconds apart — and begins only when it lies below the quiet limit, 1 % (the owner's
+decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below it (at most
+60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own brackets — a
+reading before and after every timed run — repeat a run read at 1 % or more once and keep it
+marked when both tries read so; a suite run read so is repeated once by the driver. The benches'
+medians are their own: `--runs 5` (set B `--runs 3`), and some sections at medians of 3 whatever
+`--runs` says (`family_costs`' `scaling`, `sched_costs`' `futures-demo` and `subdivisions`,
+`gc_costs`' `rate` and `serial`); the suites run five rounds. A variant runs each command with
+`--runs 1` once per round under each of its configurations in turn, the order reversed every
+other round (D.2). **In the tables** a row's value is t, the median of its medians over the
+sessions (the additions: also over the environment sizes), followed by the range of those medians
+(A.2): `t (lo–hi)`; a column that does not vary between them is printed plainly. The holds, their
+time limits and their readings:
+
+| hold | set, commands | `--runs` | `--pad` | the hold, start–end | `timeout` / `--limit` | floor, % (ten readings) | the commands' readings, % | marked |
+|---|---|---:|---:|---|---|---|---|---|
+| H1 | C | 5 | 0 | 18:10–18:22 (12 min) | 3600 s / 3500 s | 0.00 (0.00–0.04) | 0.00–0.02 | none |
+
+### Set C, the suites (ADR-025 B.1)
+
+`manytalk test --coverage` over the image, under the reference executor, at `--workers 15` and at
+the machine's default, 127 workers (`available_parallelism` − 1), five rounds in each session
+(H1, H14); each round's results file is kept beside the records, every test's `duration_ms` in it
+for slice P3.5's sum over the tests that pass on all three machines. Every round passed 1 726
+tests and skipped 91 (those need the `fault-injection` build). The draft has session 1 only.
+
+| suite run | tests passed / skipped | wall time, s (start to exit) | the run's own `duration_ms`, s | the passed tests' `duration_ms` summed, s | the rounds' range per session, wall s |
+|---|---:|---:|---:|---:|---|
+| the reference executor | 1 726 / 91 | 36.9 | 36.8 | 36.2 | S1 35.9–37.9 (5 rounds) |
+| 15 workers | 1 726 / 91 | 44.7 | 44.6 | 43.9 | S1 42.1–45.7 (5 rounds) |
+| 127 workers (the default) | 1 726 / 91 | 46.6 | 46.6 | 45.6 | S1 46.4–47.0 (5 rounds) |
 
 ## The platform study (ADR-025): the owner's Windows machine
 
