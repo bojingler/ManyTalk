@@ -473,13 +473,14 @@ builds it into the kit:
 ## Implementation notes of slice P3.1 (WS-P3, 2026-11-02)
 
 Slice WS-P3.1 built the kit of F.2's row on main fd0bcabd, this record's defaults applying until
-the owner's decision D55 (15:30) settled question 2, in eight commits: the benches' readings on
-Linux (Found 4); `tools/machine.py topology`; the bench `platform_costs`; the measuring feature
-`timer-period` with ADR-007's note (Amendments); the measuring feature `zeroed-semispaces`; the
-driver `tools/platform_study.py`; D55's quiet limit; these notes and the CHANGELOG. Nothing ships:
-the default build compiles neither feature, the image built from the slice's tree is main's byte
-for byte, and the suites' counts are main's (Verification). Every timing below is data, never a
-measurement: the slice's runs on the three machines were smoke runs, without holds.
+the owner's decisions D55 (15:30) and D56 (15:48), each part in commits of its own: the benches'
+readings on Linux (Found 4); `tools/machine.py topology`; the bench `platform_costs`; the measuring
+feature `timer-period` with ADR-007's note (Amendments); the measuring feature
+`zeroed-semispaces`; the driver `tools/platform_study.py`; D55's quiet limit; D56's placements and
+the section `smt`; these notes and the CHANGELOG, main's D55 record merged between them. Nothing
+ships: the default build compiles neither feature, the image built from the slice's tree is main's
+byte for byte, and the suites' counts are main's (Verification). Every timing below is data, never
+a measurement: the slice's runs on the three machines were smoke runs, without holds.
 
 **What landed, by file.**
 - `benches/support/mod.rs` (Found 4). Every system but macOS reads the CPU usage and describes the
@@ -597,3 +598,114 @@ measurement: the slice's runs on the three machines were smoke runs, without hol
    inside the process's affinity, which the driver's `start /affinity` may set (V2).
 6. *No configuration experiment in the kit*: D55 measures standard installations, dropped O3 and
    left O1 and O2 to a later A/B test; the kit has a step for none of them.
+
+**Verification.**
+- `scripts/check.sh` passed on 81118178 in 19 min 38 s — every gate, `cargo test` 1 202 passed
+  and 5 ignored, `Conformance-LevelZero` 47 of 47 under both executors, the tools' tests 390 (3
+  skipped), its Windows clippy steps building both measuring features (`--all-features`) — and
+  again on the slice's final tree.
+- The default build ships nothing new: the image the slice's binary builds is main's byte for
+  byte on all three machines (SHA-256 `469685d6…bfe8`, 12 810 920 bytes, the release tree's), and
+  the suites' counts are main's on all three: 1 817 tests, 1 726 passed and 91 skipped under the
+  reference executor and at 15 workers, and at the x86 machines' defaults, 127 and 63.
+  `cargo test --workspace --release`: 1 193 passed, 5 ignored, none failed, on the owner's Linux
+  machine (117 s) and on the release machine (143 s).
+
+**The smoke runs** (data, never measurements; `--no-hold`, `--runs 1`; each x86 machine from a
+clone of a bundle of the branch, its toolchain rustc 1.99.1, the owner's `stable` on Linux and the
+work directory's override on Windows). On the owner's Linux machine D.8's first run came first —
+the build (9 s), `cargo test --workspace --release`, the image's hash, both suites at 15 workers —
+and passed whole, so the Linux arm went on; then each set once:
+
+| set, at 568f67cc | the owner's Linux machine | the owner's Windows machine | the release machine |
+|---|---:|---:|---:|
+| the additions (`platform_costs`, the String rows) | 424 s | 450 s | 610 s |
+| C, the suites (reference / 15 / the default) | 162 s (38.2 / 44.7 / 46.7 s) | 165 s (42.6 / 43.4 / 44.8 s) | 89 s |
+| A, the categories | 1 531 s | 1 546 s | 1 259 s |
+| B, scaling to the machine's size | 3 028 s | 2 986 s | 1 950 s |
+| the hold's floor (ten readings) | 0.00 % (0.00–0.01) | 1.58 to 2.06 % (1.24–3.22) | 3.8 to 34.9 % |
+
+Every command of every set exited 0 on every machine. The Mac was busy with other work through
+the slice (its readings up to 91 %), so its run is data with most readings marked; its sets ran
+on the commits of the moment (6ee3cff3 to 81118178, each hold line names its own), the benches
+it ran unchanged between them. On the x86 machines the records of these runs used the quiet rule
+the slice had before D55, the floor plus one busy thread (0.78 % on Linux, 2.36 to 2.84 % on
+Windows): data either way. Then 81118178, with D55 and D56, ran on both x86 machines: the
+additions with `smt` (535 s on Linux; 742 s on Windows, where every bench waited its 60 s settling
+twice, finding 1), set C under D55's 1 % (161 s and 164 s, the hold lines naming
+`QUIET_LIMITS['Linux']` and `['Windows']`) and V1's and V2's equal-count row of `sched_costs
+--only futures` at 8 workers on `k8-cores` and `k8-smt` (180 s under `taskset -c`; 437 s under
+`cmd /c start /b /wait /affinity 5000500050005` and `3000300030003`), every command exiting 0; the
+display fix of efc92872 ran on Linux in a quick `smt` run. The `smt` section's first numbers
+(data, one run, Linux and Windows): the SMT yield, throughput (B) / (A), of the interpreter 1.43×
+and 1.12×, of the integer loop 1.45× and 1.44×, of the chase 1.91× and 1.75×, of the streaming read
+1.05× and 1.06×; two cores of one slice (C) 1.92× to 2.10× but the streaming read's 1.23× and
+1.11×; the interpreter's loop beside a sibling's chase 1.19× and 1.60× slower, beside a streaming
+read 1.50× and 2.43×. On the Mac the section says not applicable.
+
+Probes on the owner's Windows machine (data): the `timer-period` test passed there; 200 sleeps of
+1 ms (N2.1's probe) took 3 102 ms under the reference executor and 3 141 ms on one worker with
+the default build, 502 and 498 ms with `timer-period`, so Windows grants our own process's
+request though `manytalk` runs without a window, over SSH and through WMI; `run --eval '3 + 4'`
+peaked at 118 MB of committed memory with the default build and 4 209 MB with
+`zeroed-semispaces`, its two semispaces committed at once; `cmd /c start /b /wait /affinity
+55555555` and `ffff` started processes whose affinity read back as those masks, in group 1.
+
+**Findings**, none fixed here unless named, each for the integrator:
+1. *The Windows machine's idle floor lies above D55's 1 %.* With nothing of the study running
+   but the driver, its ten-reading floors read 1.58 to 2.06 % (single readings 1.24 to 3.22 %,
+   about 2 to 4 busy threads of 128, `GetSystemTimes` over both groups) in each of the four
+   holds' starts, and with nothing else of the slice running, before and after its last run, 0.8
+   to 3.0 % (median 2.15 %) and 1.3 to 2.9 % (median 1.85 %); in that run every bench waited its
+   60 s settling for a reading under 1 % that never came, and every run was marked. The Linux
+   machine reads 0.00 to 0.01 %. Under D55 every hold on Windows would be refused as it stands
+   (`not quiet`): the owner's or the integrator's call — what the background is, which the conduct
+   rules leave unread, or a limit for Windows (`--quiet-limit` takes one per run; `QUIET_LIMITS`
+   is the setting).
+2. *`start /affinity` does not choose the processor group* (V2, D56 on Windows): the probe's
+   processes ran in group 1, not group 0. The two groups have the same shape (32 cores, four L3
+   slices), so a placement keeps its shape; the driver's records give the mask and say the group
+   is the one Windows gave the process, and `topology` names group 0's numbers.
+3. *Windows grants `timeBeginPeriod(1)` to a process without a window* (above): V3 can price the
+   tick, and O3 was not needed for it (D55 dropped it).
+4. *`zeroed-semispaces` commits 4 GiB per process* (above), as designed: a `manytalk` run bears
+   it, a `cargo test` with the feature would not; P3.3 builds it for `manytalk` and the bench only.
+5. *The driver's environment size does not reach every doit.* `support::image`'s runner and
+   `tx_costs`' hand on the bench's `MT_PAD` (D.6), but `family_costs`' own runner sets each doit's
+   (0 bytes, `layers` its own sizes) and `level0_costs` names its sizes per section (`--pads` for
+   `idle` and `kernels`); a run's record states the size given to the bench. Making those two
+   inherit it is a change to WS-P's runners outside this slice.
+6. *`level0_costs`' table of brackets names `top -l 2 -n 0 -s 2` on every system*: since Found 4
+   the readings on Linux and Windows come from `tools/machine.py`; text only.
+7. *Windows' parker answers a round trip in 0.70 µs where Linux's takes 2.9 to 4.8 µs* (`wake`,
+   spinning 0.10 and 0.07 to 0.40 µs): P3.3 should read "the system's wake" there knowing that
+   the standard library's Windows parker (`WaitOnAddress`) may spin before it sleeps.
+8. *The interpreter's SMT pair on Windows yields 1.12× where Linux's yields 1.43×*, while the
+   in-process integer pair agrees (1.44× and 1.45×): on Windows the two `manytalk` processes are
+   placed only by the mask they inherit from `start /affinity`, never read back, so P3.3 checks
+   their placement — the processes' masks, the two logical processors' load while a pair runs —
+   before reading the yield.
+9. *Two of the slice's own errors, both fixed before any study run used them*: the first V1 ran
+   every command under every placement (a35a40a3 gives each command its own), and the driver
+   wrote CRLF records on Windows (6ee3cff3).
+
+**What P3.2 to P3.4 need.**
+- The study's commit S is the kit's merge on main (D.1); each machine clones a bundle of it and
+  runs `python3 tools/platform_study.py run SET --runs 5 --out DIR --lock FILE` per hold, `--only`
+  splitting a set: at `--runs 1` set A took about 25 minutes and set B about 50 on both x86
+  machines, so at five runs each needs several holds of at most 60 minutes (D.5). `--pad 1280`
+  and `--pad 2560` give D.6's sizes (finding 5). `sets` lists every set with its commands and
+  placements on the machine at hand; `--dry-run` lists a run's commands.
+- V3, V4 and V5 build from `git archive` under `--builds DIR` (`b0` the default's); V5's
+  `RUSTFLAGS` stay on Linux (A.4); V1, V2 and V6 use the checkout's build.
+- On the owner's Linux machine a detached run is `setsid nohup timeout … &` on its own (after `cd
+  …;`, not `&&`, or the job is the whole list) with its pid in a file, followed by `tail --pid`.
+- On the owner's Windows machine a run is Git Bash by its full path, started through WMI
+  (`Invoke-CimMethod Win32_Process Create`), followed by `Wait-Process` (its `-Timeout` takes at
+  most 32 767 s), scripts calling the interpreter by its own path (`python3 -c 'import sys;
+  print(sys.executable)'`); the records leave the machine through the share with every `token=`
+  redacted (the driver redacts its own); finding 1 decides whether a hold can begin there.
+- On the release machine the lock is `MT_MEASURING_LOCK`, the limit 5 %, and `smt` says not
+  applicable.
+- P3.5 sums each test's `duration_ms` from set C's results files, kept beside the records
+  (`C.*.json`), over the tests that pass on all three machines.
