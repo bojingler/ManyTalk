@@ -1426,6 +1426,10 @@ fn memory(args: &Args, br: &mut Bracketer) {
 // ------------------------------------------------------------------------------------------
 
 fn main() {
+    // The measuring feature `timer-period` (ADR-025 V3): a 1 ms system timer for this bench's life
+    // on Windows, so that `timer`'s in-process waits run under it; nothing elsewhere.
+    #[cfg(all(windows, feature = "timer-period"))]
+    let timer_period = mt_platform::TimerPeriod::begin(1);
     let args = Args::parse();
     support::header(
         "ADR-025 B.2: one core's interpreter, the system's primitives and the memory (mt-conformance bench `platform_costs`)",
@@ -1450,6 +1454,25 @@ fn main() {
             println!("- settled after the image: CPU usage {cpu:.1} % after {waited} s");
         }
     }
+    #[cfg(all(windows, feature = "timer-period"))]
+    println!(
+        "- the measuring feature `timer-period`: {}",
+        match &timer_period {
+            Ok(period) => format!(
+                "a {} ms system timer asked of Windows for this bench's life (`timeBeginPeriod`, ADR-025 V3)",
+                period.period()
+            ),
+            Err(error) => format!("refused: {error}"),
+        }
+    );
+    println!(
+        "- features: {}",
+        if cfg!(feature = "timer-period") {
+            "timer-period"
+        } else {
+            "none"
+        }
+    );
     println!();
     if let Some(cli) = &cli
         && args.wants("interp")

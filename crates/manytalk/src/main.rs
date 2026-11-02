@@ -61,6 +61,17 @@ mod test;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // The measuring build's timer resolution (ADR-025 V3; the feature `timer-period`, never
+    // shipped): a 1 ms system timer asked of Windows for the process's life, ended as `main`
+    // returns (and by Windows with the process).
+    #[cfg(all(windows, feature = "timer-period"))]
+    let _timer_period = match mt_platform::TimerPeriod::begin(1) {
+        Ok(period) => Some(period),
+        Err(error) => {
+            errln!("manytalk: the measuring build's timer period was refused: {error}");
+            None
+        }
+    };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match cli::parse(&args) {
         Ok(command) => cli::run(command),

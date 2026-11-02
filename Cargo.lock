@@ -200,6 +200,7 @@ dependencies = [
  "mt-heap",
  "mt-interp",
  "mt-ledger",
+ "mt-platform",
  "mt-process",
  "mt-sched",
  "mt-syntax",

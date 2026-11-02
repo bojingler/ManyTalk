@@ -66,6 +66,15 @@ would write ourselves.
   `mt-heap`'s list above is unchanged, its Windows semispaces reaching their words through the
   reservation's slice (WS-N1.3). `timeBeginPeriod` joins the crate only if slice WS-N2.1's timer
   probe asks for it (ADR-024 B.8).*
+  *Note 2026-11-02 (ADR-025 "Amendments", the platform study by the owner's decision D54; slice
+  WS-P3.1):* two foreign functions join `mt-platform` behind the measuring feature `timer-period`
+  alone, compiled into no shipped build: `timeBeginPeriod` and `timeEndPeriod` (`winmm`, linked
+  with `kind = "raw-dylib"` as the others are), each called in one block of the safe wrapper
+  `TimerPeriod` — `begin` and its drop —, which asks Windows for a 1 ms system timer for the
+  process that holds it, the study's variant V3. `manytalk` and, for its bench `platform_costs`,
+  `mt-conformance` forward the feature and depend on the crate for Windows alone; no default build
+  compiles it, and `scripts/check.sh` lints it with `--all-features` for both Windows targets.
+  D52's condition for a shipped call — WS-N2.1's probe, which asked for none — stands.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

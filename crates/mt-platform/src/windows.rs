@@ -1,6 +1,7 @@
 //! The Windows half of the crate: six foreign functions of the system's DLLs behind four safe
 //! wrappers, each call in one `unsafe` block, and a reservation's committed words lent as a slice
-//! (see the crate documentation).
+//! (see the crate documentation); in a measuring build with the feature `timer-period` two more,
+//! `timeBeginPeriod` and `timeEndPeriod`, behind [`TimerPeriod`] (ADR-025 V3).
 
 use std::ffi::c_void;
 use std::io;
@@ -38,6 +39,16 @@ unsafe extern "system" {
     fn WSAPoll(fd_array: *mut PollFd, fds: u32, timeout: i32) -> i32;
     /// `int WSAGetLastError(void)`.
     fn WSAGetLastError() -> i32;
+}
+
+#[cfg(feature = "timer-period")]
+#[link(name = "winmm", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// `MMRESULT timeBeginPeriod(UINT uPeriod)`: `TIMERR_NOERROR` (0), or `TIMERR_NOCANDO` for a
+    /// period out of range.
+    fn timeBeginPeriod(u_period: u32) -> u32;
+    /// `MMRESULT timeEndPeriod(UINT uPeriod)`: ends the request of the same period.
+    fn timeEndPeriod(u_period: u32) -> u32;
 }
 
 /// `WSAPOLLFD`: `SOCKET fd; SHORT events; SHORT revents;` (`SOCKET` is pointer-sized).
@@ -287,6 +298,53 @@ impl Drop for Reservation {
     }
 }
 
+/// A system timer resolution asked of Windows for this process (`timeBeginPeriod`) until the
+/// value is dropped (`timeEndPeriod` of the same period): the measuring feature `timer-period`
+/// (ADR-025 V3; never shipped). Windows 10 2004 and later apply such a request to the process
+/// that makes it — its timed waits and its sleeps end on the finer tick — rather than to the whole
+/// system, and end it with the process; Windows 11 may withhold it from a process the user cannot
+/// see (ADR-024 B.8), and whether it holds for `manytalk` started over SSH is what V3 measures.
+#[cfg(feature = "timer-period")]
+#[derive(Debug)]
+pub struct TimerPeriod {
+    period: u32,
+}
+
+#[cfg(feature = "timer-period")]
+impl TimerPeriod {
+    /// Asks for a timer resolution of `period` milliseconds; Windows' refusal (`TIMERR_NOCANDO`,
+    /// a period out of the range `timeGetDevCaps` reports) is the error.
+    pub fn begin(period: u32) -> io::Result<TimerPeriod> {
+        // SAFETY: `timeBeginPeriod` takes a number and reads no memory of this process; every
+        // request that succeeds is matched by one `timeEndPeriod` of the same period, in the drop
+        // of the value this call returns.
+        let result = unsafe { timeBeginPeriod(period) };
+        if result == 0 {
+            Ok(TimerPeriod { period })
+        } else {
+            Err(io::Error::other(format!(
+                "timeBeginPeriod({period}) answered {result}"
+            )))
+        }
+    }
+
+    /// The period asked for, in milliseconds.
+    pub fn period(&self) -> u32 {
+        self.period
+    }
+}
+
+#[cfg(feature = "timer-period")]
+impl Drop for TimerPeriod {
+    fn drop(&mut self) {
+        // SAFETY: `timeEndPeriod` takes a number and reads no memory of this process; `period` is
+        // the one `timeBeginPeriod` granted this value, ended here once.
+        unsafe {
+            timeEndPeriod(self.period);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,5 +500,25 @@ mod tests {
         for i in 1..=8 {
             assert_eq!(words[i * MIB / 8 - 1].load(Ordering::Relaxed), i as u64);
         }
+    }
+
+    /// ADR-025 V3: a 1 ms period is granted and ended with its value; a period of 0 is out of
+    /// range; with the period held, a 1 ms `park_timeout` no longer waits for the 15.6 ms tick.
+    #[cfg(feature = "timer-period")]
+    #[test]
+    fn a_timer_period_is_asked_and_ended() {
+        let period = TimerPeriod::begin(1).expect("a 1 ms period");
+        assert_eq!(period.period(), 1);
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            std::thread::park_timeout(Duration::from_millis(1));
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "20 waits of 1 ms took {elapsed:?} with the period held"
+        );
+        drop(period);
+        assert!(TimerPeriod::begin(0).is_err(), "a period of 0 is refused");
     }
 }

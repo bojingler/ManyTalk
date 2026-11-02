@@ -13,3 +13,9 @@ workspace = true
 # ADR-007 (as amended by the owner's decision D52): std only, the foreign functions declared by
 # hand with `extern "system"`; no `windows-sys`, no normal dependency.
 [dependencies]
+
+[features]
+# A measuring build's timer resolution (ADR-025 V3; slice WS-P3.1; never shipped): `TimerPeriod`,
+# `timeBeginPeriod` and `timeEndPeriod` (`winmm`) for the process that holds it — the one foreign
+# pair ADR-007's note adds behind this feature alone. No default build compiles it.
+timer-period = []
