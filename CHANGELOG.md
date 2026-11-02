@@ -90,9 +90,9 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   candidate, pass 1's and 0.1.0's numbers beside each and restricted Level 0's with the flag on
   beside them, every run bracketed by CPU readings, then re-checked on the release tree, the
   section `tools/baseline_check.py` reads. The release gate's three checks hold on the release
-  tree: 10.13× for 10 µs bodies on 15 workers, 9.18× for 100 µs bodies inside one transaction and
-  5.83× for 10 µs bodies inside one transaction, cold, against 8×, 7× and 5×; 10.82×, 9.33× and
-  5.88× warm. The bench of restricted Level 0's costs, `level0_costs`, describes round 3's
+  tree: 10.07× for 10 µs bodies on 15 workers, 9.20× for 100 µs bodies inside one transaction and
+  5.73× for 10 µs bodies inside one transaction, cold, against 8×, 7× and 5×; 10.83×, 8.88× and
+  5.62× warm. The bench of restricted Level 0's costs, `level0_costs`, describes round 3's
   predictor in its printed notes.
 - 1817 SUnit tests, 1726 passing and 91 skipped under each executor, 1773 passing and 44 skipped
   with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817 passing with the
@@ -187,7 +187,7 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   authenticated user can spawn tasks and actors until the ledger and the actor table are full; an
   actor something still reaches, a busy actor and two actors in a request cycle stay; no TLS.
 - The regression check of 10 µs bodies inside one transaction holds at at least 5× on the release
-  machine, 5.83× cold on the release tree; the owner's 8× target is closed for 0.2 (D46).
+  machine, 5.73× cold on the release tree; the owner's 8× target is closed for 0.2 (D46).
 
 ## [0.1.0] - 2026-10-28
 

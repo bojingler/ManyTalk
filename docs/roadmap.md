@@ -2197,9 +2197,10 @@ candidate's 1000-seed run should take about 4 to 4.5 hours, run the same way (AD
 
 Slice WS-P2.3 (2026-11-01), the last slice before round 3's release gate, re-established the §34.4
 baseline on 0.2.0's release candidate (09ca93fc), measured restricted Level 0 beside it, and
-re-checked both on the release tree (d2be1fdf, with WS-N2.1 and the version 0.2.0). With the flag
-off the three checks hold — on the release tree 10.13×, 9.18× and 5.83× cold against 8×, 7× and 5×,
-10.82×, 9.33× and 5.88× warm — and every category reads M8.0's within its noise but where a slice
+re-checked both on the release tree (d2be1fdf, with WS-N2.1 and the version 0.2.0, and 8336b21f
+after WS-K11). With the flag off the three checks hold — on the release tree 10.07×, 9.20× and 5.73×
+cold against 8×, 7× and 5×, 10.83×, 8.88× and 5.62× warm — and every category reads M8.0's within
+its noise but where a slice
 moved it: a future under a literal plan costs 2.50 µs (WS-B8.1), a park no longer grows with the
 family (WS-A12.2), the tag budget bounds the tags held at once (WS-A12.3), the collector's base
 pause is 0.5 ms longer with the grown image, and an attempt's begin and commit 0.8 ns dearer at the

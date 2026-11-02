@@ -1743,9 +1743,9 @@ release machine, meets every criterion: 3.15–3.45× and 5.10–5.53×, an idle
 flag-off outcomes main's and the stage-7 gate's 3 193 outcomes and 65 traces the oracle's ("ManyTalk
 0.2: restricted Level 0 behind `--level0` (pass 2 …)"). Slice WS-P2.3's numbers, on the release
 candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the idle cost
-−2.3 to +0.4 %, the thrash workload at 0.97–1.00×, the flag-off checks 10.13×, 9.18× and 5.83× on
+−2.3 to +0.4 %, the thrash workload at 0.97–1.00×, the flag-off checks 10.07×, 9.20× and 5.73× on
 the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
-the §34.4 baseline, re-checked on the release tree (d2be1fdf)").
+the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
