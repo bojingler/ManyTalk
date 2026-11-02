@@ -33,9 +33,12 @@ F.3; the owner's decision D52; slice WS-N1.2). Standard library only; macOS, Win
   lists for 15 and 63 workers, one processor more than the workers (``w15-cores``, one thread per
   core with the slices filled in turn; ``w15-smt``, both threads of 8 cores; ``w15-spread``, one
   thread per core over every slice; ``w63-cores``; ``w63-smt``, both threads of 32 cores, as
-  Windows packs its group 0) — each as ``taskset -c``'s list and, on Windows, as the group and the
-  mask ``cmd /c start /affinity`` takes when it lies in one group. macOS pins no thread of a user
-  process: no placement there.
+  Windows packs its group 0), and for the owner's addition D56 the equal worker counts on cores
+  against hyper-threads, ``k8-cores`` and ``k8-smt`` to ``k64-cores`` and ``k64-smt``: k workers
+  on k cores, one thread each, against k workers on k / 2 cores, both threads, each spread evenly
+  over the L3 slices, within group 0 where there are several groups — each as ``taskset -c``'s
+  list and, on Windows, as the group and the mask ``cmd /c start /affinity`` takes when it lies in
+  one group. macOS pins no thread of a user process: no placement there.
 - **The test threads** the stage gates give the Rust rows and the exit tests (``--test-threads``,
   G.3 and D.2; D52): those take about 4 GB per test thread — 64.4 GB on the release machine's 16 —,
   and ``cargo test`` starts one per unit of parallelism, so the gates pass ``--test-threads N`` when
@@ -445,25 +448,37 @@ class Topology:
                 add(f"w{workers}-smt", [cpu for c in smt[:threads // 2] for cpu in c.cpus[:2]],
                     f"{workers} workers: both threads of {threads // 2} cores, the L3 slices filled in turn")
             if len(by_slice) > 1 and len(ordered) >= threads:
-                spread, depth = [], 0
-                while len(spread) < threads:
-                    row = [s[depth].cpus[0] for s in by_slice if depth < len(s)]
-                    if not row:
-                        break
-                    spread.extend(row[:threads - len(spread)])
-                    depth += 1
+                spread = [c.cpus[0] for c in round_robin(by_slice, threads)]
                 packed = [c.cpus[0] for c in ordered[:threads]]
                 if len(spread) == threads and len(set(spread)) == threads and sorted(spread) != sorted(packed):
                     add(f"w{workers}-spread", spread,
                         f"{workers} workers: one thread per core, spread over every L3 slice")
+        # The owner's addition D56: k workers on k cores, one thread each, against k workers on k / 2
+        # cores, both threads, each spread evenly over the L3 slices — within one processor group
+        # where there are several (Windows: start /affinity pins within one group).
+        pool = self.cores_by_slice(group=0 if len(self.groups) > 1 else None)
+        where = " of group 0" if len(self.groups) > 1 else ""
+        for k in (8, 16, 32, 64):
+            cores_k = round_robin(pool, k)
+            if len(cores_k) == k:
+                add(f"k{k}-cores", [c.cpus[0] for c in cores_k],
+                    f"{k} workers on {k} cores{where}, one thread each, spread evenly over the L3 slices")
+            smt_pool = [[c for c in slice_cores if len(c.cpus) >= 2] for slice_cores in pool]
+            smt_k = round_robin(smt_pool, k // 2)
+            if len(smt_k) == k // 2:
+                add(f"k{k}-smt", [cpu for c in smt_k for cpu in c.cpus[:2]],
+                    f"{k} workers on {k // 2} cores{where}, both threads, spread evenly over the L3 slices")
         return out
 
-    def cores_by_slice(self) -> list[list[Core]]:
-        """The cores of each L3 slice in turn, the slices in their order; one list of every core
-        when no slice is known."""
-        if not self.slices or any(core.slice is None for core in self.cores):
-            return [list(self.cores)]
-        return [[core for core in self.cores if core.slice == s] for s in range(len(self.slices))]
+    def cores_by_slice(self, group: int | None = None) -> list[list[Core]]:
+        """The cores of each L3 slice in turn, the slices in their order — of processor group
+        ``group`` alone when given —; one list of every core when no slice is known. A slice none
+        of whose cores is in the group is left out."""
+        cores = [core for core in self.cores if group is None or core.group == group]
+        if not self.slices or any(core.slice is None for core in cores):
+            return [cores]
+        lists = [[core for core in cores if core.slice == s] for s in range(len(self.slices))]
+        return [cores_ for cores_ in lists if cores_]
 
     def to_json(self) -> dict:
         placements = {}
@@ -514,6 +529,20 @@ class Topology:
         else:
             lines.append("  no placements: the system pins no thread for a user process")
         return lines
+
+
+def round_robin(lists: list[list[Core]], count: int) -> list[Core]:
+    """``count`` cores taken from ``lists`` in turn — the first of each list, then the second of
+    each, … —; fewer when the lists hold fewer."""
+    out: list[Core] = []
+    depth = 0
+    while len(out) < count:
+        row = [cores[depth] for cores in lists if depth < len(cores)]
+        if not row:
+            break
+        out.extend(row[:count - len(out)])
+        depth += 1
+    return out
 
 
 def parse_cpu_list(text: str | None) -> list[int]:

@@ -191,6 +191,18 @@ class TopologyTests(unittest.TestCase):
             "w15-spread": "0-1,8-9,16-17,24-25,32-33,40-41,48-49,56-57",
             "w63-cores": "0-63",
             "w63-smt": "0-31,64-95",
+            # D56: k workers on k cores, one thread each, against k on k / 2 cores, both threads,
+            # each spread evenly over the eight slices.
+            "k8-cores": "0,8,16,24,32,40,48,56",
+            "k8-smt": "0,8,16,24,64,72,80,88",
+            "k16-cores": "0-1,8-9,16-17,24-25,32-33,40-41,48-49,56-57",
+            "k16-smt": "0,8,16,24,32,40,48,56,64,72,80,88,96,104,112,120",
+            "k32-cores": "0-3,8-11,16-19,24-27,32-35,40-43,48-51,56-59",
+            "k32-smt": "0-1,8-9,16-17,24-25,32-33,40-41,48-49,56-57,64-65,72-73,80-81,88-89,96-97,104-105,"
+                       "112-113,120-121",
+            "k64-cores": "0-63",
+            "k64-smt": "0-3,8-11,16-19,24-27,32-35,40-43,48-51,56-59,64-67,72-75,80-83,88-91,96-99,104-107,"
+                       "112-115,120-123",
         })
         # Linux takes taskset's lists: no mask (Windows' start /affinity) is named there.
         self.assertIsNone(topo.mask(topo.placements()["w15-smt"].cpus))
@@ -220,6 +232,17 @@ class TopologyTests(unittest.TestCase):
         # Spread over all eight slices, or one thread on each of 64 cores, spans both groups.
         self.assertIsNone(topo.mask(placements["w15-spread"].cpus))
         self.assertIsNone(topo.mask(placements["w63-cores"].cpus))
+        # D56's equal counts lie within group 0, spread evenly over its four slices; 64 workers on
+        # 64 cores do not fit one group, on its 32 cores' both threads they are the group whole.
+        masks = {name: f"{topo.mask(p.cpus)[1]:x}" for name, p in placements.items() if name.startswith("k")}
+        self.assertEqual(masks, {
+            "k8-cores": "5000500050005", "k8-smt": "3000300030003",
+            "k16-cores": "55005500550055", "k16-smt": "f000f000f000f",
+            "k32-cores": "5555555555555555", "k32-smt": "ff00ff00ff00ff",
+            "k64-smt": "ffffffffffffffff",
+        })
+        self.assertTrue(all(topo.mask(p.cpus)[0] == 0 for name, p in placements.items() if name.startswith("k")))
+        self.assertNotIn("k64-cores", placements)
         as_json = topo.to_json()["placements"]
         self.assertEqual((as_json["w15-cores"]["group"], as_json["w15-cores"]["mask"]), (0, "55555555"))
         self.assertIsNone(as_json["w63-cores"]["mask"])

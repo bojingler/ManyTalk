@@ -16,10 +16,14 @@ Windows (Git Bash's ``python3`` or the interpreter by its own path).
   15), each results file kept beside the records for each test's ``duration_ms``;
 - ``additions``: ``platform_costs`` (B.2's seven sections) and ``sched_costs --only strings``;
 - the variants ``V1`` to ``V6`` (C.1), each on the rows it can move, alternating with the default
-  run by run: ``V1`` placements on Linux (``taskset -c`` with ``tools/machine.py topology``'s lists
-  ``w15-cores``, ``w15-smt``, ``w15-spread``, ``w63-cores``, ``w63-smt``), ``V2`` the groups on
-  Windows (15, 63 and 127 workers where Windows places them; at 15 ``w15-cores`` and ``w15-smt``
-  inside ``cmd /c start /affinity``, the readings taken outside the pinned process), ``V3`` the
+  run by run, each command under the configurations it names: ``V1`` placements on Linux
+  (``taskset -c`` with ``tools/machine.py topology``'s lists ``w15-cores``, ``w15-smt``,
+  ``w15-spread``, ``w63-cores``, ``w63-smt``), ``V2`` the groups on Windows (15, 63 and 127 workers
+  where Windows places them; at 15 ``w15-cores`` and ``w15-smt`` inside ``cmd /c start /affinity``,
+  the readings taken outside the pinned process), both with the owner's addition D56 — at 8, 16, 32
+  and 64 workers ``family_costs --only scaling`` and ``sched_costs --only futures`` on ``kK-cores``
+  (K cores, one thread each) against ``kK-smt`` (K / 2 cores, both threads), on Windows within
+  group 0, where 64 cores do not fit and ``k64-smt`` runs beside the free placement —, ``V3`` the
   build ``timer-period`` and ``V4`` the build ``zeroed-semispaces`` on Windows, ``V5`` builds with
   ``-C target-cpu=znver5`` and ``x86-64-v3`` on Linux (``native`` on a Mac), ``V6``
   ``GLIBC_TUNABLES=glibc.malloc.hugetlb=1`` on Linux. A variant's builds come from a ``git
@@ -119,14 +123,16 @@ EXE = ".exe" if WINDOWS else ""
 @dataclass(frozen=True)
 class Command:
     """One command of a set: a bench with its arguments (``kind`` ``bench``) or a suite run of
-    ``manytalk test`` (``kind`` ``suite``), the workers it names for the record, and whether it is
-    one run, which a marked reading repeats (D.4)."""
+    ``manytalk test`` (``kind`` ``suite``), the workers it names for the record, whether it is one
+    run, which a marked reading repeats (D.4), and in a variant the names of the configurations it
+    runs under (none: every one of the variant's)."""
     id: str
     kind: str
     name: str
     args: tuple[str, ...]
     workers: str
     one_run: bool = False
+    configs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -162,9 +168,14 @@ class Study:
     def variant(self) -> bool:
         return len(self.configs) > 1
 
+    def configs_of(self, command: Command) -> list[Config]:
+        """The configurations ``command`` runs under: those it names, in the variant's order, or
+        every one."""
+        return [c for c in self.configs if not command.configs or c.name in command.configs]
 
-def bench(id_: str, name: str, *args: str, workers: str = "") -> Command:
-    return Command(id_, "bench", name, tuple(args), workers)
+
+def bench(id_: str, name: str, *args: str, workers: str = "", configs: tuple[str, ...] = ()) -> Command:
+    return Command(id_, "bench", name, tuple(args), workers, configs=configs)
 
 
 def suite(id_: str, workers: int | None) -> Command:
@@ -235,29 +246,53 @@ def studies(facts: machine.Facts) -> dict[str, Study]:
         )),
     }
 
-    def at(workers: int, prefix: str) -> list[Command]:
+    def at(workers: int, prefix: str, configs: tuple[str, ...]) -> list[Command]:
         w = str(workers)
         return [
-            bench(f"{prefix}.family_costs-{w}", "family_costs", "--only", "scaling", "--workers", w, workers=w),
+            bench(f"{prefix}.family_costs-{w}", "family_costs", "--only", "scaling", "--workers", w, workers=w,
+                  configs=configs),
             bench(f"{prefix}.sched_costs-{w}", "sched_costs", "--only", "futures,subdivisions", "--workers", w,
-                  workers=w),
-            bench(f"{prefix}.gc_costs-{w}", "gc_costs", "--only", "rate", "--workers", w, workers=w),
-            bench(f"{prefix}.level0_costs-{w}", "level0_costs", "--only", "kernels", "--workers", w, workers=w),
+                  workers=w, configs=configs),
+            bench(f"{prefix}.gc_costs-{w}", "gc_costs", "--only", "rate", "--workers", w, workers=w,
+                  configs=configs),
+            bench(f"{prefix}.level0_costs-{w}", "level0_costs", "--only", "kernels", "--workers", w, workers=w,
+                  configs=configs),
         ]
 
+    def equal_counts(prefix: str, counts, extra: dict) -> list[Command]:
+        """The owner's addition D56: k workers on k cores against k on k / 2 cores, for set A's
+        and set B's parallel rows `family_costs --only scaling` and `sched_costs --only futures`."""
+        out = []
+        for k in counts:
+            configs = extra.get(k, ()) + (f"k{k}-cores", f"k{k}-smt")
+            if k == 64 and prefix == "V2":
+                configs = extra.get(k, ()) + ("k64-smt",)  # 64 cores do not fit one group
+            w = str(k)
+            out += [bench(f"{prefix}.family_costs-k{w}", "family_costs", "--only", "scaling", "--workers", w,
+                          workers=w, configs=configs),
+                    bench(f"{prefix}.sched_costs-k{w}", "sched_costs", "--only", "futures", "--workers", w,
+                          workers=w, configs=configs)]
+        return out
+
+    def placed(*names: str) -> tuple[Config, ...]:
+        return tuple(Config(name, placement=name) for name in names)
+
+    equal = ("k8-cores", "k8-smt", "k16-cores", "k16-smt", "k32-cores", "k32-smt")
     sets["V1"] = Study(
-        "V1", "placements (ADR-025 C.1 V1, Linux): SMT and the L3 slices' crossings; what group 0's packing costs",
-        tuple(at(15, "V1") + at(63, "V1")),
-        configs=(Config("free"), Config("w15-cores", placement="w15-cores"),
-                 Config("w15-smt", placement="w15-smt"), Config("w15-spread", placement="w15-spread"),
-                 Config("w63-cores", placement="w63-cores"), Config("w63-smt", placement="w63-smt")),
+        "V1", "placements (ADR-025 C.1 V1, Linux): SMT and the L3 slices' crossings; what group 0's packing costs; "
+              "equal worker counts on cores against hyper-threads (D56)",
+        tuple(at(15, "V1", ("free", "w15-cores", "w15-smt", "w15-spread"))
+              + at(63, "V1", ("free", "w63-cores", "w63-smt"))
+              + equal_counts("V1", (8, 16, 32, 64), {})),
+        configs=(Config("free"),) + placed("w15-cores", "w15-smt", "w15-spread", "w63-cores", "w63-smt",
+                                           *equal, "k64-cores", "k64-smt"),
         systems=("Linux",))
     sets["V2"] = Study(
-        "V2", "the groups (ADR-025 C.1 V2, Windows): 15, 63 and 127 workers where Windows places them, and "
-              "15 inside one group",
-        tuple(at(15, "V2") + at(63, "V2") + at(127, "V2")),
-        configs=(Config("free"), Config("w15-cores", placement="w15-cores"),
-                 Config("w15-smt", placement="w15-smt")),
+        "V2", "the groups (ADR-025 C.1 V2, Windows): 15, 63 and 127 workers where Windows places them, 15 "
+              "inside one group, and equal worker counts on cores against hyper-threads within group 0 (D56)",
+        tuple(at(15, "V2", ("free", "w15-cores", "w15-smt")) + at(63, "V2", ("free",))
+              + at(127, "V2", ("free",)) + equal_counts("V2", (8, 16, 32, 64), {64: ("free",)})),
+        configs=(Config("free"),) + placed("w15-cores", "w15-smt", *equal, "k64-smt"),
         systems=("Windows",))
     sets["V3"] = Study(
         "V3", "the tick (ADR-025 C.1 V3, Windows): the build timer-period against the default",
@@ -913,7 +948,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             for command in commands:
                 if command.kind == "bench" and not study.variant and round_ > 0:
                     continue
-                for config in config_order(study.configs, round_):
+                for config in config_order(study.configs_of(command), round_):
                     status = run_command(command, config, builds[config.build], hold, topo, study, round_, records,
                                          study.builds[config.build])
                     failures += status != 0
@@ -990,7 +1025,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({name: {"what": s.what, "systems": list(s.systems),
                                      "configs": [c.name for c in s.configs],
                                      "commands": [{"id": c.id, "kind": c.kind, "name": c.name, "args": list(c.args),
-                                                   "workers": c.workers} for c in s.commands]}
+                                                   "workers": c.workers,
+                                                   "configs": [x.name for x in s.configs_of(c)]}
+                                                  for c in s.commands]}
                               for name, s in all_sets.items()}, indent=2))
         else:
             for name, s in all_sets.items():
@@ -998,7 +1035,8 @@ def main(argv: list[str] | None = None) -> int:
                 if s.variant:
                     print(f"  configurations: {', '.join(c.name for c in s.configs)}")
                 for c in s.commands:
-                    print(f"  {c.id}: {c.name} {' '.join(c.args)}".rstrip())
+                    under = f" [{', '.join(x.name for x in s.configs_of(c))}]" if s.variant else ""
+                    print(f"  {c.id}: {c.name} {' '.join(c.args)}{under}".rstrip())
         return 0
     study = all_sets.get(args.set)
     if study is None:
@@ -1009,7 +1047,7 @@ def main(argv: list[str] | None = None) -> int:
         for c in study.commands:
             if args.only and not any(o in c.id for o in args.only.split(",")):
                 continue
-            for config in study.configs:
+            for config in study.configs_of(c):
                 print(f"{c.id} [{config.name}]: {c.name} {' '.join(c.args)}".rstrip())
         return 0
     return run_study(args, study, facts)

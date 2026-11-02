@@ -94,9 +94,27 @@ class SetTests(unittest.TestCase):
             ("additions.platform_costs", "platform_costs", ()),
             ("additions.strings", "sched_costs", ("--only", "strings")),
         ])
-        self.assertEqual([c.placement for c in sets["V1"].configs],
-                         [None, "w15-cores", "w15-smt", "w15-spread", "w63-cores", "w63-smt"])
-        self.assertEqual([c.placement for c in sets["V2"].configs], [None, "w15-cores", "w15-smt"])
+        # Each command of V1 and V2 runs under the placements of its worker count: the 15- and
+        # 63-worker lists, and D56's equal counts on cores against hyper-threads.
+        v1 = sets["V1"]
+        under = {c.id: [x.name for x in v1.configs_of(c)] for c in v1.commands}
+        self.assertEqual(under["V1.family_costs-15"], ["free", "w15-cores", "w15-smt", "w15-spread"])
+        self.assertEqual(under["V1.gc_costs-63"], ["free", "w63-cores", "w63-smt"])
+        self.assertEqual(under["V1.family_costs-k8"], ["k8-cores", "k8-smt"])
+        self.assertEqual(under["V1.sched_costs-k64"], ["k64-cores", "k64-smt"])
+        self.assertEqual([c.args for c in v1.commands if c.id.endswith("-k32")],
+                         [("--only", "scaling", "--workers", "32"), ("--only", "futures", "--workers", "32")])
+        v2 = ps.studies(WINDOWS)["V2"]
+        under = {c.id: [x.name for x in v2.configs_of(c)] for c in v2.commands}
+        self.assertEqual(under["V2.family_costs-15"], ["free", "w15-cores", "w15-smt"])
+        self.assertEqual(under["V2.sched_costs-127"], ["free"])
+        self.assertEqual(under["V2.sched_costs-k16"], ["k16-cores", "k16-smt"])
+        self.assertEqual(under["V2.family_costs-k64"], ["free", "k64-smt"], "64 cores do not fit one group")
+        # Every placement a variant names is one the stand-in topologies have.
+        for study, topo in ((v1, linux_topology()), (v2, windows_topology())):
+            for config in study.configs:
+                if config.placement:
+                    self.assertIn(config.placement, topo.placements(), (study.name, config.name))
         self.assertEqual(sets["V3"].builds[1].features, ("manytalk/timer-period", "mt-conformance/timer-period"))
         self.assertEqual(sets["V4"].builds[1].features,
                          ("manytalk/zeroed-semispaces", "mt-conformance/zeroed-semispaces"))
@@ -341,6 +359,19 @@ class HoldTests(unittest.TestCase):
             results = json.loads((args_out / lines[3]["results_file"]).read_text())
             self.assertEqual(results["tests"][0]["duration_ms"], 3)
             self.assertFalse((tmp / "MEASURING").exists(), "the lock released")
+
+    def test_a_command_runs_under_the_configurations_it_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = self.stand_ins(tmp)
+            study = ps.Study("TV", "a stand-in variant",
+                             (ps.bench("TV.one", "stub", configs=("a", "c")), ps.bench("TV.two", "stub", configs=("b",))),
+                             configs=(ps.Config("a"), ps.Config("b"), ps.Config("c")))
+            code, lines, _ = self.run_hold(study, self.args(tmp, runs=2, floor_readings=0), binaries, [0.1] * 12)
+            self.assertEqual(code, 0)
+            runs = [(r["round"], r["command"], r["config"]) for r in lines if r["kind"] == "run"]
+            self.assertEqual(runs, [(0, "TV.one", "a"), (0, "TV.one", "c"), (0, "TV.two", "b"),
+                                    (1, "TV.one", "c"), (1, "TV.one", "a"), (1, "TV.two", "b")])
 
     def test_a_variant_alternates_and_runs_each_bench_once(self):
         with tempfile.TemporaryDirectory() as tmp:
