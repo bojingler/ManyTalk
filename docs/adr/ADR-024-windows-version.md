@@ -1,24 +1,28 @@
 # ADR-024: The Windows version — x86_64 shipped and verified, ARM64 kept compiling
 
-Status: Proposed (2026-10-31; revised the same day after the independent review, its four major
-findings and every minor one accepted — "Review and revision" at the end); its five questions
-decided by the owner on 2026-11-01 (D52): a platform crate for the foreign calls, the archive
-unsigned, a clone and the full release gate on the owner's machine, the owner's own access, the
-baseline as information ("Owner decisions (D52, 2026-11-01)" at the end). Written in a design
-round of milestone M8's round 3 by the owner's decision D48, beside slices WS-C9.1 (the corpus
-review) and WS-L1.5, neither of which touches the platform code; nothing of it is built before the
-owner decides its five questions ("Open questions"). It decides the targets and the toolchain, the
-platform layer — every difference between macOS and Windows that the code meets, each answered by
-the smallest change that keeps macOS as it is —, how the scripts and gates run on Windows, what
-the owner's machine must provide and when, what "verified" means for 0.2.0 and what "ensure as
-much as possible (without having tested)" means for ARM64, the release's second archive, and the
-slices. Date: 2026-10-31. Spec: §30.4 (external entropy is an external-effect interface), §30.1
-(effect categories), §27.1 (blocking native service on a separately bounded facility), §29 (one
-heap, one tracing domain), §34 and §34.4 (the stages; performance validation); ADR-007
-(dependencies and `unsafe`), ADR-008 (loopback, the session token), ADR-011 A.2 (the shared heap's
-reservation, the workers), ADR-021 G and J.1 (the archive, `--open`, the quickstart, the release
-gate), ADR-022 L.6, L.7 and M (round 3, the shared files, the release); roadmap decisions D37
-(question 15, the unsigned archive), D39 (the checks bind the release machine), D45, D48 and D49.
+Status: Accepted (2026-11-02) as built, with the departures in its implementation notes (D53),
+verified on the owner's x86_64 machine by a `git clone` and the release gate over 1000 seeds, its
+browser step rerun alone after one console error ("Verification on the owner's machine" at the end),
+and closed with M8 on 2026-11-02 (ADR-022, "Verification at M8's close"); Proposed on 2026-10-31
+(revised the same day after the independent review, its four major findings and every minor one
+accepted — "Review and revision" at the end); its five questions decided by the owner on 2026-11-01
+(D52): a platform crate for the foreign calls, the archive unsigned, a clone and the full release
+gate on the owner's machine, the owner's own access, the baseline as information ("Owner decisions
+(D52, 2026-11-01)" at the end). Written in a design round of milestone M8's round 3 by the owner's
+decision D48, beside slices WS-C9.1 (the corpus review) and WS-L1.5, neither of which touches the
+platform code; nothing of it is built before the owner decides its five questions ("Open
+questions"). It decides the targets and the toolchain, the platform layer — every difference between
+macOS and Windows that the code meets, each answered by the smallest change that keeps macOS as it
+is —, how the scripts and gates run on Windows, what the owner's machine must provide and when, what
+"verified" means for 0.2.0 and what "ensure as much as possible (without having tested)" means for
+ARM64, the release's second archive, and the slices. Date: 2026-10-31. Spec: §30.4 (external entropy
+is an external-effect interface), §30.1 (effect categories), §27.1 (blocking native service on a
+separately bounded facility), §29 (one heap, one tracing domain), §34 and §34.4 (the stages;
+performance validation); ADR-007 (dependencies and `unsafe`), ADR-008 (loopback, the session token),
+ADR-011 A.2 (the shared heap's reservation, the workers), ADR-021 G and J.1 (the archive, `--open`,
+the quickstart, the release gate), ADR-022 L.6, L.7 and M (round 3, the shared files, the release);
+roadmap decisions D37 (question 15, the unsigned archive), D39 (the checks bind the release
+machine), D45, D48 and D49.
 
 ## Context
 
@@ -1869,3 +1873,50 @@ untouched.
    other way round today. The new recipient-side free reads it after the lock is released.
 3. `docs/conformance.md`'s slice A11 paragraph and `docs/development.md`'s "Ledger watch" could
    name this window.
+
+## Verification on the owner's machine (integrator, 2026-11-02)
+
+D52 defines "verified" for 0.2.0: a `git clone` of the candidate and the full release gate over 1000
+seeds on the owner's x86_64 machine. On the release tree 32857e12 every step passed but step 4,
+which passed when rerun alone, and the owner counts "verified" as met (D53, 2026-11-02):
+- **The clone.** A bundle of main at 32857e12, carried over the share, cloned into a fresh work
+  directory in the owner's profile, `rustup override set 1.99.1` there, the clone's `HEAD` checked
+  against the commit before the run.
+- **The run.** `scripts/release-gate.sh --seeds 1000 --with-benches` under Git Bash, detached
+  through WMI as one `tools/proctree.py` tree under an 8-hour limit (slice N2.1's notes, "Long
+  runs"), `TMPDIR` in the work directory, 63 workers (the runtime's default there) and 47 test
+  threads (`tools/machine.py`'s choice), from 01:41 to 07:29 (5 h 47 min, 17.1 GB at its peak):
+  every step passed but step 4 (below).
+
+| Step | Result | Wall time | The release machine's |
+|---|---|---:|---:|
+| 0 the binaries, the fault-injection build, a fresh image | passed | 29 s | 8 s |
+| 1 the stage-6 gate: all 290 rows of stages 1 to 6 | passed | 9 556 s | 5 324 s |
+| 1b the stage-7 gate: the differential check, all 292 rows of stages 1 to 7 | passed | 9 127 s | 4 725 s |
+| 2 the fixpoint, 0 differences | passed | 26 s | 18 s |
+| 3 the statement, both executors, with and without `--level0` | passed | 2 s | 1 s |
+| 4 the thirteen browser legs | failed on one leg's console error; rerun alone, passed | 145 s; the rerun 131 s | 97 s |
+| 5 the baseline, as information (D52): "not the release machine (D39)" | passed: the three recorded checks; the bench data 10.43×, 11.09× and 4.81× | 334 s | 250 s |
+| 6 the quickstart on a fresh clone | passed | 108 s | 67 s |
+| 7 `scripts/check.sh` | passed | 1 500 s | 1 626 s |
+| 8 the version | passed | 0 s | 0 s |
+| 9 the archive `manytalk-0.2.0-windows-x86_64.zip` | passed | 11 s | 2 s |
+
+- **The first run**, on the candidate 4fe50c8b (5 h 51 min): steps 1 and 1b failed, both soaks on
+  two `ParallelCollectionTest` tests, whose check found endpoint records an earlier test had left
+  `Abandoned` for good at 63 workers; the release machine's 15 workers had not met the window.
+  Slice WS-K11 fixed it (its notes above), and this run's soaks pass every test over 1000 seeds.
+- **Step 4.** The `--cancel` leg passed all six of its checks, but the page logged one console
+  error, `Failed to load resource: net::ERR_NO_BUFFER_SPACE` — Windows' WSAENOBUFS, a passing
+  shortage of socket resources —, and any console error fails a leg (`tools/browser_check.py`); the
+  leg took 22 s against 7 s in the first run. Nothing the gate runs just before step 4 opens sockets
+  (the socket tests run in step 7), the page backs off between reconnects (0.5 s doubling to 10 s),
+  and the server created no extra session; the machine's socket table and event log were not read
+  (the owner's conduct rules). Step 4, rerun alone on the same clone, binary and image
+  (`tools/browser_legs.py`), passed all thirteen legs in 131 s without a console error, `--cancel`
+  in 8 s.
+- **The image** is the release machine's byte for byte (SHA-256
+  469685d6b76299dddf92782a8a2581e7fcd7a2eb71a65ada75b2348d72b9bfe8, 12 810 920 bytes), as on every
+  run since slice N2.1.
+- **The archive** of this run, 9 674 868 bytes, is not the release's: the tag's is built again on
+  the tagged commit, which carries the documents of M8's close.

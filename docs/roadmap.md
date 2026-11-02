@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D53 | The records of M8 bind: ADR-022 and ADR-023 are accepted as built, as D49 decided for M8's close, with the departures in their implementation notes and the amendments made at the merges, and ADR-024 as built, its "verified" (D52) met by a `git clone` and the release gate over 1000 seeds on the owner's x86_64 machine, its browser step passing when rerun alone after one console error, ADR-007's amendment (`mt-platform`) and ADR-021's (the archive, the quickstart and the gate on Windows) with it (the owner, 2026-11-02: "I consider D52 as 'verified' and accept ADR-022 to ADR-024 'as built'. You may clean up as you suggest."); M8's slice worktrees and their branches removed, and on the owner's machine the work directories and the share's transfer folders, once the tag's archives are built. Consequence: ManyTalk 0.2 tagged `v0.2.0`, its two archives and their `.sha256` attached to the release in the private repository; the rows for after 0.2.0 — WS-L1.7 (D51), the Windows workers over the processor groups, `run --eval`'s step budget, WS-K11's three rows, the test runner's re-run of `ActorDiagnosticsTest`, the browser check naming a failed resource's path — in ADR-022 "Verification at M8's close" |
 | D52 | The Windows version's five questions (ADR-024, Proposed; the owner, 2026-11-01: "Do the small separate platform crate for Windows support. "verified" shall mean: git clone and full release gate. Otherwise, I follow your recommendations.", with access to their machine): Windows' foreign calls behind safe wrappers in a small crate of their own, `mt-platform`, which ADR-007's rule names beside `mt-core` and `mt-heap`; the archive unsigned; "verified" a `git clone` of the candidate and the full release gate over 1000 seeds on the owner's x86_64 machine, D.1's other items as recommended; the owner's own SSH access and a share of the machine mounted on the Mac in place of a dedicated key and `scp`; the baseline on Windows as information. Consequence: slices WS-N1.1 (the crate and the platform layer) and WS-N1.2 (the scripts and tools) start in round 3, WS-N1.3 (the heap's reservation) after N1.1, WS-N2.1 on the machine after the three; the owner installs Visual Studio's ARM64 build tools (ADR-024 "Owner decisions (D52, 2026-11-01)") |
 | D51 | A hint to speculation, a better compiler, or the runtime (slice WS-C9.1's question for the owner, D48's question; the owner, 2026-11-01: "I follow your recommendations (1). Please plan changes as they best fit."): no hint pragma and no compiler analysis — ADR-022 A.5 stands, restricted Level 0 adding no syntax — and the runtime learns what a hint would say, by the review's rows for WS-L: the summary counting a push of `self` as a read of the receiver (3.0 % of the corpus's tests under the flag in the review's prototype), the predictor keeping its lessons until a method changes and sharing them among the workers (4.1 %), a constant-time ownership test. Consequence: the first is slice WS-L1.6 in round 3, before P2.3; the other two are slice WS-L1.7 of a 0.2.x release after the tag `v0.2.0` (ADR-022 "Owner decisions (D51, 2026-11-01)") |
 | D50 | An actor an earlier workspace evaluation spawned (slice WS-E9.2's departure 1; the owner, 2026-10-31: "Regarding my decisions 1. and 2.: approved", the integrator's recommendation): ADR-017 E.2's rule stays — such an actor is closed by the evaluation that spawned it or by its own turns, and the processes tool lists it and says so. Consequence: no change; the documents describe it as built (ADR-022 "Owner decisions (D49, D50, 2026-10-31)") |
@@ -73,7 +74,7 @@ and the production VM must agree on every row.
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | done (2026-10-28) |
-| [M8 Restricted Level 0](#m8-restricted-level-0-as-a-flagged-experiment) | 7 | L (ADR-022) | in progress: design round (2026-10-28) |
+| [M8 Restricted Level 0](#m8-restricted-level-0-as-a-flagged-experiment) | 7 | L (ADR-022) | done (2026-11-02) |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
 
@@ -2225,9 +2226,29 @@ none did. Two ledger tests force the window and hold the invariant over every in
 producer with its recipient; the image is byte for byte the base's (ADR-024 "Implementation notes
 of slice K11"; ADR-011 "Fix notes (WS-K11, M8)").
 
+Round 3 (the integrator, 2026-11-02) closed M8. The CHANGELOG's 0.2.0 section is cut (WS-H2.3). The
+release gate's first runs over 1000 seeds, on the candidate 4fe50c8b, failed on both machines, each
+a finding fixed since: on the release machine step 7 alone, on two tool tests that pinned the
+stage-7 rows the gate had just recorded (36c8d8e2), and on the owner's machine the two soaks at 63
+workers, on endpoint records a terminating recipient left for good (WS-K11); WS-P2.3 re-checked the
+baseline after the fix. On main 32857e12, pushed, the gate passed every step on the release machine
+in 3 h 22 min (`scripts/release-gate.sh --seeds 1000 --with-benches`; docs/conformance.md "At M8's
+close"): the stage-6 gate over 1000 seeds with all 290 rows of stages 1 to 6 under both executors,
+the stage-7 gate with the differential check and all 292 rows of stages 1 to 7, the fixpoint at 0
+differences, the statement with and without `--level0`, the thirteen browser legs, the baseline with
+its three checks rerun, the quickstart on a fresh clone, `scripts/check.sh`, the version and the
+archive; and on the owner's x86_64 Windows machine a `git clone` and the same command passed every
+step but step 4 in 5 h 47 min, step 4 passing when rerun alone after one console error (ADR-024
+"Verification on the owner's machine"), which the owner counts as D52's "verified". ADR-022, ADR-023
+and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tagged `v0.2.0`.
+
 ### After the first outcome
 
-- **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022.
+- **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022. Done
+  (2026-11-02). For after 0.2.0 (ADR-022 "Verification at M8's close"): WS-L1.7, D51's runtime
+  levers; on Windows the workers spread over the processor groups and the default worker count from
+  one group; `run --eval`'s step budget, which counts a helper's steps; WS-K11's rows; the browser
+  check naming a failed resource's path.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

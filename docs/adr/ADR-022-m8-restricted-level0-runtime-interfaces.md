@@ -1,6 +1,8 @@
 # ADR-022: M8 — restricted Level 0 (stage 7) as a flagged experiment: speculative pure prefetch on helper workers, deferred references, the barriers, the differential oracle, the §34.4 go/no-go, and M7's hand-overs
 
-Status: Proposed; its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
+Status: Accepted (2026-11-02) as built, with the departures in its implementation notes and the
+amendments made at the merges (D49, D53), and closed with M8 on 2026-11-02 ("Verification at M8's
+close" at the end); its twelve questions decided by the owner on 2026-10-29 (D40), every one as the
 record proposed or recommended, the stream defaults 13 to 16 standing ("Owner decisions" at the
 end); the go/no-go taken on 2026-10-31 (D49): the flag is kept, off by default, and the record is
 accepted as built at M8's close ("Owner decisions (D49, D50, 2026-10-31)"); the corpus review's
@@ -7289,3 +7291,113 @@ the holds' suites; 580 classes, 6 964 methods, runtime layout 10, version 0.2.0.
 (Hold R2), and was green on the candidate's section at 09ca93fc (a temporary branch carrying the
 section, removed). Every table's rows come from bracketed runs, every hold's readings are in
 `RESULTS.md`, and no lock is held and no process of the slice runs at its end.
+
+## Verification at M8's close (integrator, 2026-11-02)
+
+Main 32857e12, pushed, on the release machine (Mac16,6: 12 performance and 4 efficiency cores, the
+machine of ADR-021 E.6, whose checks bind by D39) and on the owner's x86_64 Windows machine
+(ADR-024, D52). It holds the merges of:
+- this record (f5e4d390), its questions decided (D40, 48131c41) and slice M8.0 (9e0b819d);
+- round 1: WS-H2.1, WS-D8.1, WS-E9.0 (the owner's decision D42), WS-B8.1, WS-L1.1, WS-A12.2,
+  WS-A12.1 and WS-P2.1, with D41 to D45 and ADR-023 merged Proposed (b6ca9734);
+- round 2: WS-B8.2, WS-W1.1, WS-E9.1, WS-L1.2, WS-A12.3, WS-E9.2, WS-D8.2, WS-L1.3, WS-W2.1,
+  WS-W2.2, WS-P2.2, WS-L1.4, WS-W2.3 and WS-H2.2, with D46 and D47 (cfc388f9);
+- round 3: D48 to D50, ADR-024 merged Proposed (1a28e49c), WS-L1.5, WS-C9.1, D51 and D52,
+  WS-L1.6, WS-N1.1 to WS-N1.3, WS-K10, WS-N2.1, WS-H2.3's version 0.2.0 (47e06a6b), WS-P2.3
+  (70a0181d), WS-H2.3's CHANGELOG section of 0.2.0 — the release candidate, 4fe50c8b —, the gate's
+  record of the two stage-7 rows (36c8d8e2), WS-K11 (8336b21f), WS-P2.3's re-check after it
+  (b34b22df) and the release documents' numbers (32857e12, the release tree).
+
+M8's exit is met:
+- **The release gate on the release machine.** `scripts/release-gate.sh --seeds 1000
+  --with-benches` (`MT_MEASURING_LOCK` the session's lock) passed every step on 32857e12 in 3 h
+  22 min: step 0 the binaries and a fresh image; step 1 the stage-6 gate in 5 324 s — the soak's
+  993 tests, 902 passing and 91 skipped, over parallel seeds 1..1000 on 15 workers in 3 541 s, the
+  fault-injection soak's 234 tests in 260 s, the Rust rows, the exit tests, the model check, the
+  interleavings and the plans: stage gate 5 with all 240 rows, stage gate 6 with all 290, every test
+  over 1000 seeds —; step 1b the stage-7 gate in 4 725 s — the differential check of 3 259 test
+  outcomes, 65 pass traces and 400 workload runs, none disagreeing with the reference executor
+  without the flag, the soak under `--level0` (993 tests, 949 passing and 44 skipped, in 4 196 s),
+  its fault-injection soak (234 tests in 262 s), the collector's stress and one worker under the
+  flag, and stage gate 7 with all 292 rows of stages 1 to 7, the two stage-7 rows recorded by the
+  first run already, so this run changed no row —; step 2 the fixpoint (6 964 methods, 7 861
+  blocks, 0 differences, 18 s); step 3 the statement under both executors, with and without
+  `--level0`; step 4 the thirteen browser legs (97 s, thirteen throw-away servers, each stopped by
+  its `stop` line with status 0); step 5 the baseline, WS-P2.3's section of the re-check on
+  8336b21f with its three checks (10.07×, 9.20× and 5.73× cold, 10.83×, 8.88× and 5.62× warm
+  beside them), the bench's rerun reading 9.79×, 8.86× and 5.63×; step 6 the clean-machine
+  quickstart (67 s); step 7 `scripts/check.sh` (1 626 s); step 8 the version; step 9 the archive
+  (9 375 818 bytes, its smoke test passing). No log held a session token.
+- **The release gate on the owner's machine** (ADR-024's "verified", D52): a `git clone` of a bundle
+  of 32857e12 into a fresh work directory, then the same command at 63 workers and 47 test threads,
+  in 5 h 47 min (ADR-024 "Verification on the owner's machine"). Every step passed but step 4: step
+  1 the stage-6 gate in 9 556 s, where the first run had failed; step 1b the stage-7 gate in 9 127
+  s, its differential check of 3 259 test outcomes, 65 traces and 400 workload runs disagreeing
+  nowhere; the fixpoint at 0 differences, the statement, the baseline as information (the bench data
+  10.43×, 11.09× and 4.81×, not the release machine's, D39), the quickstart, `scripts/check.sh` (1
+  500 s), the version and the archive `manytalk-0.2.0-windows-x86_64.zip` (9 674 868 bytes). Step 4
+  failed on one of its thirteen legs: `--cancel` passed all six of its checks, but the page logged
+  one console error, `Failed to load resource: net::ERR_NO_BUFFER_SPACE` (Windows' report of a
+  passing shortage of socket resources), and any console error fails a leg. Step 4, rerun alone on
+  the same clone, binary and image, passed all thirteen legs without a console error. The owner
+  counts D52's "verified" as met by the run and the rerun (D53).
+- **The first runs.** The release gate's first runs over 1000 seeds, on the candidate 4fe50c8b,
+  failed on both machines, each a finding fixed since. On the release machine step 7 failed alone:
+  two tool tests pinned the stage-7 rows at `planned`, which the gate's own step 1b had just
+  recorded `passing` (36c8d8e2 records the rows and updates the pins; the second run, on 36c8d8e2,
+  passed every step in 3 h 17 min). On the owner's machine steps 1 and 1b failed: at 63 workers two
+  `ParallelCollectionTest` tests found endpoint records an earlier test had left `Abandoned` for
+  good, a window between a producer's endpoint step and its settlement that a terminating recipient
+  could fall into (slice WS-K11; ADR-024 "Implementation notes of slice K11"; ADR-011 "Fix notes
+  (WS-K11, M8)"). WS-P2.3 re-checked the baseline's three checks after the fix (b34b22df), every
+  one holding.
+- **The suite.** 1817 SUnit tests, 1726 passing and 91 skipped, under each executor; 1773 passing
+  and 44 skipped with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817
+  passing with the flag; a fresh image of 580 classes and 6 964 methods (runtime layout version
+  10), its SHA-256 469685d6b76299dddf92782a8a2581e7fcd7a2eb71a65ada75b2348d72b9bfe8 on both
+  machines.
+- **The go/no-go** (G.5, D49): the flag kept, off by default, on WS-P2.2's table — on 15 workers
+  the 4-way kernel of 100 µs bodies 3.15–3.45× and the 8-way 5.10–5.53× against 2× and 3×, the
+  idle cost below zero against 2 %, the thrash workload within 1.02× against 1.5×, the flag-off
+  rows and the three checks holding —, and WS-P2.3's numbers on the release candidate: 3.1× and
+  5.1×, 1.5× and 2.0× for 10 µs bodies, an attempt 0.89 µs on one worker and 1.36 µs on 15, the
+  idle cost −2.3 to +0.4 %, the thrash workload 0.97–1.00×, the corpus's own tests 4.7 % longer
+  under the flag.
+- **The archives** (M.1; ADR-024): `manytalk-0.2.0-macos-arm64.tar.gz` and
+  `manytalk-0.2.0-windows-x86_64.zip`, each with its `.sha256`; the tag's archives are built again
+  on the tagged commit, since they carry the documents this close changes.
+
+The owner's decisions at the close (D53; the owner, 2026-11-02: "I consider D52 as 'verified' and
+accept ADR-022 to ADR-024 'as built'. You may clean up as you suggest."):
+
+1. **This record and ADR-023** accepted as built, with the departures in their implementation notes
+   and the amendments made at the merges, as D49 decided for M8's close; 0.2.0 released — the
+   integrator tags the release commit `v0.2.0` and attaches both archives and their `.sha256` to it
+   in the repository (`CONTRIBUTING.md`, "The release").
+2. **ADR-024** accepted as built, with the departures in its implementation notes, ADR-007's
+   amendment (`mt-platform`) and ADR-021's (the archive, the quickstart and the release gate on
+   Windows) accepted with it; D52's "verified" met by the run on the owner's machine and its step 4
+   rerun alone.
+3. **M8's worktrees**: the slice worktrees of M8's three rounds and their branches removed once the
+   tag and the archives are out.
+4. **The owner's machine**: the work directories of the gate's runs and slices there and the share's
+   transfer folders removed by the integrator once the Windows archive of the tag is built.
+
+Follow-ups recorded in the notes, none needed for 0.2:
+- WS-L1.7: D51's rows 2 and 3, the runtime's next levers for restricted Level 0 (D51).
+- On Windows: the workers spread over the processor groups (`SetThreadGroupAffinity`) and the
+  default worker count taken from one group; a long parallel doit of `run --eval` exhausting its
+  step budget, which counts the steps a helper ran (any platform); the quickstart's PowerShell
+  progress records (CLIXML) on its error stream, cosmetic; the Windows quickstart test lines at
+  42–45 s of their 60 s budget (ADR-024's notes of slice N2.1).
+- WS-K11's rows: a transfer-mode child whose materialisation fault injection refuses leaves its
+  endpoint `Pending` until its recipient terminates (fault-injection builds only); the
+  termination's sweep reads the producer's child record inside the endpoint slab's lock, against
+  ADR-018 D.1's order; `docs/conformance.md`'s slice A11 paragraph and `docs/development.md`'s
+  "Ledger watch" could name the window.
+- `ActorDiagnosticsTest` fails when it runs a second time in one image, as on M8.0 (WS-P2.3's
+  notes); `ObjectBranchesTest`'s class comment could name the second root (WS-K10);
+  `PackageManagerTest` grows slowly with the soak's seeds, 443 s of 1000 seeds on the owner's
+  machine.
+- The browser check: a console error about a resource that failed to load could name the resource's
+  path, without its token; step 4's on the owner's machine named none.

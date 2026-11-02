@@ -3441,6 +3441,28 @@ machine's Chrome against servers on studio1 through an SSH tunnel — SECURITY.m
 configuration —, all seven passing. The steps' table is in ADR-021's "Implementation notes of slice
 P1.5".
 
+**At M8's close** (integrator, 2026-11-02; main 32857e12, pushed).
+`scripts/release-gate.sh --seeds 1000 --with-benches` passed every step on the release machine in 3
+h 22 min: the stage-6 gate in 5 324 s (the soak's 993 tests over 1000 parallel seeds on 15 workers
+in 3 541 s; all 240 rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate in 4 725 s
+(the differential check of 3 259 test outcomes, 65 traces and 400 workload runs, none disagreeing
+with the oracle; the soak under `--level0` in 4 196 s; all 292 rows of stages 1 to 7), the fixpoint
+(6 964 methods, 7 861 blocks, 0 differences), the statement with and without `--level0`, the
+thirteen browser legs, the baseline with its three checks rerun (9.79×, 8.86× and 5.63×), the
+quickstart on a fresh clone (67 s), `scripts/check.sh` (1 626 s), the version and the archive (9 375
+818 bytes). On the owner's x86_64 Windows machine a `git clone` of the same commit and the same
+command, at 63 workers and 47 test threads, passed every step but step 4 in 5 h 47 min — the stage-6
+gate in 9 556 s and the stage-7 gate in 9 127 s, every soak test passing over 1000 seeds —; step 4's
+`--cancel` leg passed its checks while the page logged one console error
+(`net::ERR_NO_BUFFER_SPACE`, a passing shortage of socket resources), and step 4, rerun alone on the
+same clone, passed all thirteen legs; the owner counts D52's "verified" as met (D53). The first runs
+over 1000 seeds, on 4fe50c8b, had failed on both machines, each a finding fixed since: on the
+release machine step 7 alone, on two tool tests that pinned the stage-7 rows at `planned`, which
+step 1b had just recorded `passing` (36c8d8e2); on the owner's machine steps 1 and 1b, on endpoint
+records left `Abandoned` for good at 63 workers (slice WS-K11). No log held a session token. The
+tables are in ADR-022's "Verification at M8's close" and ADR-024's "Verification on the owner's
+machine".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

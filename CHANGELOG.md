@@ -6,7 +6,7 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
-## [0.2.0] - ⟨date⟩
+## [0.2.0] - 2026-11-02
 
 ManyTalk 0.2 (milestone M8): the reference language as in 0.1, and restricted Level 0
 (specification stage 7) behind `--level0`, off by default; for macOS on Apple Silicon and, new,
@@ -62,12 +62,13 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
   `#type : #weak` and `#type : #ephemeron` in class definitions, `RuntimeDiagnostics
   weakReferences`, the rows R-28.4-01 to R-28.4-04 of §28.4, and the corpus idiom
   `ExampleForgettingRegistry`.
-- **The Windows version** (ADR-024; the owner's decisions D48 and D52): `manytalk.exe` for
-  Windows 11 on x86_64, its archive a zip with its SHA-256, its image the same bytes as macOS's;
-  the README's quickstart runs as written in PowerShell and in Git Bash, and the scripts and tools
-  of the gates under Git Bash; Windows' system calls sit behind safe wrappers in a crate of their
-  own, `mt-platform`. ARM64 Windows keeps compiling, from source and untested. ⟨The release gate
-  over 1000 seeds passes on the owner's x86_64 machine.⟩
+- **The Windows version** (ADR-024; the owner's decisions D48 and D52): `manytalk.exe` for Windows
+  11 on x86_64, its archive a zip with its SHA-256, its image the same bytes as macOS's; the
+  README's quickstart runs as written in PowerShell and in Git Bash, and the scripts and tools of
+  the gates under Git Bash; Windows' system calls sit behind safe wrappers in a crate of their own,
+  `mt-platform`. ARM64 Windows keeps compiling, from source and untested. The release gate over 1000
+  seeds passes on the owner's x86_64 machine, its browser step when rerun alone after one console
+  error (D53).
 - **Durable browser sessions** (the owner's decision D42): a tab's session outlives a reload — an
   evaluation running across it answers afterwards, and the workspace's text, the browser's
   selection and the inspector's objects come back —; the other tools keep answering while an
@@ -97,7 +98,8 @@ over; runtime layout version 10, so an image of 0.1 is rebuilt. Built with rustc
 - 1817 SUnit tests, 1726 passing and 91 skipped under each executor, 1773 passing and 44 skipped
   with `--level0`; the fault-injection build 1770 passing and 47 skipped, all 1817 passing with the
   flag; every row of stages 1 to 6 passing under both executors and the two of stage 7 behind the
-  flag; ⟨the release gate passing every step over 1000 seeds on both platforms⟩.
+  flag; the release gate over 1000 seeds passing on both platforms, on Windows its browser step when
+  rerun alone after one console error.
 
 ### Changed
 

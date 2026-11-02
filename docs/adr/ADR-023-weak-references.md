@@ -1,26 +1,28 @@
 # ADR-023: Weak references — the corpus concept first (W1), the runtime that makes it weak (W2)
 
-Status: Proposed (2026-10-29; revised the same day after the independent review, its blocking and
-four major findings and every minor one accepted — "Review and revision" at the end); its eleven
-questions decided by the owner on 2026-10-30 (D47), nine as proposed and two otherwise: values are
-refused at the store, and the test runner's close of idle actors ends with W2.3 ("Owner decisions"
-at the end). Written in a design round during milestone M8's round 1, beside its eight slices, none
-of which touches weak references, after the owner's decision D44 scheduled them for M8 (roadmap D44;
-ADR-022 L.5 as amended). It designs the corpus concept — weak arrays, weak identity sets, ephemerons
-and ephemeron-keyed identity dictionaries — with a contract final from the first step, the
-collector's weak policy, ephemerons as a heap format, the weak symbol table and the reclamation of
-unreachable idle actors, and it proposes the slices and their rounds. Date: 2026-10-29 Spec: §28.4
-(instance enumeration, weak references and finalization expose no provisional or discarded
-allocation; a legal reference explanation), §29 and §29.1 (one tracing domain; the roots; pauses),
-§32.6 (replay excludes weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is
-representation identity; a value has no observable allocation identity; embedded references),
-§2.1–2.2 (IDs and hashes survive relocation), §3.3–3.4.1 (shared locations; instrumentation follows
-authority), §4.1 (a reference grants no access), §4.14–4.15 (shared storage; borrows), §15.7–15.8
-(actor lifecycle; ownership after termination), §16.2–16.3 (covered state; opacity), §20.13 (lent
-storage keeps its class), §21.6 and §22–25 (diagnostics; Level 0's guards and barriers), §30.1
-(effect categories), §31, §34 (the stages); Companion §1.1, §1.2 and §1.4 (termination's cleanup;
-reclamation; no finalizer with revived authority); ADR-001, -002, -005, -009, -010, -011, -015,
--017, -018, -019, -020, -021 and -022 with their amendments; roadmap decisions D1–D45.
+Status: Accepted (2026-11-02) as built, with the departures in its implementation notes (D49, D53),
+and closed with M8 on 2026-11-02 (ADR-022, "Verification at M8's close"); Proposed on 2026-10-29
+(revised the same day after the independent review, its blocking and four major findings and every
+minor one accepted — "Review and revision" at the end); its eleven questions decided by the owner on
+2026-10-30 (D47), nine as proposed and two otherwise: values are refused at the store, and the test
+runner's close of idle actors ends with W2.3 ("Owner decisions" at the end). Written in a design
+round during milestone M8's round 1, beside its eight slices, none of which touches weak references,
+after the owner's decision D44 scheduled them for M8 (roadmap D44; ADR-022 L.5 as amended). It
+designs the corpus concept — weak arrays, weak identity sets, ephemerons and ephemeron-keyed
+identity dictionaries — with a contract final from the first step, the collector's weak policy,
+ephemerons as a heap format, the weak symbol table and the reclamation of unreachable idle actors,
+and it proposes the slices and their rounds. Date: 2026-10-29 Spec: §28.4 (instance enumeration,
+weak references and finalization expose no provisional or discarded allocation; a legal reference
+explanation), §29 and §29.1 (one tracing domain; the roots; pauses), §32.6 (replay excludes
+weak-reference observations), §1.1–1.2 and §1.4 (`==` on values is representation identity; a value
+has no observable allocation identity; embedded references), §2.1–2.2 (IDs and hashes survive
+relocation), §3.3–3.4.1 (shared locations; instrumentation follows authority), §4.1 (a reference
+grants no access), §4.14–4.15 (shared storage; borrows), §15.7–15.8 (actor lifecycle; ownership
+after termination), §16.2–16.3 (covered state; opacity), §20.13 (lent storage keeps its class),
+§21.6 and §22–25 (diagnostics; Level 0's guards and barriers), §30.1 (effect categories), §31, §34
+(the stages); Companion §1.1, §1.2 and §1.4 (termination's cleanup; reclamation; no finalizer with
+revived authority); ADR-001, -002, -005, -009, -010, -011, -015, -017, -018, -019, -020, -021 and
+-022 with their amendments; roadmap decisions D1–D45.
 
 ## Context
 

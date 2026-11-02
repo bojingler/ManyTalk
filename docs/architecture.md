@@ -1609,21 +1609,20 @@ the two, and doits stay on the Rust path (D37, question 13).
 ## 7. Level 0 (ADR-006, ADR-022)
 
 Level 0 is implicit ordered speculation (Part VI), under which an execution's committed projection
-must stay a permitted reference trace (§21.4). Milestone M8 builds its restricted form, stage 7 —
-"pure or otherwise readily validated computations and deferred references" (§34) —, as a
-**flagged experiment** (decision D3;
-[ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md), its questions decided by the
-owner on 2026-10-29, D40): under `--level0`, a session switch off by default, a send whose method
-is pure or reads only immutable data may run ahead on a helper worker while its caller goes on
-with a deferred reference to the result. **The flag off is the product**: every execution without
-it is a reference execution, as in 0.1, and the flag adds restricted Level 0 beside it, off by
-default, on a measured §34.4 win (G.5; slice WS-P2.2's go/no-go table, below).
-Broader Level 0 (stage 8) — segments, conditional views, the irrevocable prefix, fallback beyond
-suppression — is M9's; ADR-022 spends ADR-006's hooks. Level 0 has words of its own and never the
-closed children's *candidate*, *window* or *promotion* (section 4, "Ahead of their turn"; A.5;
-`docs/glossary.md`). Slice M8.0 (2026-10-29) built the vocabulary, nothing of which speculates,
-and slice WS-L1.1 the mechanism (ADR-022 "Implementation notes of slice L1.1"); each paragraph
-below names the slice that builds its part, *in progress* until it merges.
+must stay a permitted reference trace (§21.4). Milestone M8 built its restricted form, stage 7 —
+"pure or otherwise readily validated computations and deferred references" (§34) —, as a **flagged
+experiment** (decision D3; [ADR-022](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md), its
+questions decided by the owner on 2026-10-29, D40, and accepted as built at M8's close on
+2026-11-02, D53): under `--level0`, a session switch off by default, a send whose method is pure or
+reads only immutable data may run ahead on a helper worker while its caller goes on with a deferred
+reference to the result. **The flag off is the product**: every execution without it is a reference
+execution, as in 0.1, and the flag adds restricted Level 0 beside it, off by default, on a measured
+§34.4 win (G.5; slice WS-P2.2's go/no-go table, below). Broader Level 0 (stage 8) — segments,
+conditional views, the irrevocable prefix, fallback beyond suppression — is M9's; ADR-022 spends
+ADR-006's hooks. Level 0 has words of its own and never the closed children's *candidate*, *window*
+or *promotion* (section 4, "Ahead of their turn"; A.5; `docs/glossary.md`). Slice M8.0 (2026-10-29)
+built the vocabulary, nothing of which speculates, and slice WS-L1.1 the mechanism (ADR-022
+"Implementation notes of slice L1.1"); each paragraph below names the slice that built its part.
 
 **The flag and the modes** (A.1–A.2, C.4; slice M8.0). `--level0` (`--level0=restricted`, no other
 form) is accepted by `run`, `test`, `serve` (every connection's doit) and `verify --fixpoint` and
@@ -1707,7 +1706,7 @@ them before anything incorporated their values (§23.7.4).
 
 **Scheduling, progress, collection** (H, C.9, D.7, I; slice WS-L1.1). A helper entry is ordinary
 runnable work on the idle workers the closed children's drivers draw on too (whose supply WS-A12.1
-measured three levers on and kept none, *in progress*). The **predictor** suppresses a method after
+measured three levers on and kept none). The **predictor** suppresses a method after
 its first drop, its first send refused for an operand (since slice WS-L1.5) or four observations
 without overlap (§26.3; slice WS-L1.1), an attempt's overlap credited since slice WS-L1.2 for what
 it ran while its owner was busy — a wait shared with a later attempt is no zero overlap — and a
@@ -1729,7 +1728,7 @@ bytecode 2 stay (M.2; runtime layout 10 since the weak policy, ADR-023 D.2); an 
 code modification is dropped, the epoch validated again at acceptance.
 
 **The oracle and the measurement** (F, G, K; slices WS-D8.1, WS-D8.2, WS-L1.2 and WS-P2.1 to
-WS-P2.3, *in progress*). Correctness is the differential oracle: workloads of pure sends compared as
+WS-P2.3). Correctness is the differential oracle: workloads of pure sends compared as
 program-level digests with and without Level 0 in one process (`Level0WorkloadTest`), and the
 suite's outcomes under the flag, both executors, against `--reference` without it
 (`tools/level0_diff.py`), in a stage-7 gate beside the rows `F-34.3-191` and `F-34.3-192`. The
