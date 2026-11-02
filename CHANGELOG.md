@@ -17,6 +17,20 @@ from 0.1.0 on.
   system's primitives and the memory, six variants never shipped and three optional configuration
   experiments for the owner, the slices of stream `WS-P3` and two questions for the owner.
   Measuring only; documentation only.
+- The platform study's measuring kit (ADR-025 B.2, C.1, D; slice WS-P3.1), measuring only: the
+  bench `platform_costs` — one core's interpreter throughput through `manytalk run`, the wake by
+  park/unpark and by spinning on one cache line on named placements, the timed waits' overshoot,
+  thread spawn, process start, commit and first touch, and the memory's latency and bandwidth —;
+  `tools/platform_study.py`, which runs a named set (A, B, C, the additions, the variants V1 to
+  V6) identically on each machine — the lock, the hold's idle floor, the quiet limit of the
+  owner's decision D55 (1 % on the two x86 machines, 5 % on the Mac) for a hold and every run,
+  every reading also in busy threads, a fixed order and alternation, one JSON line per run —;
+  `tools/machine.py topology` (the cores, the L3 slices, the processor groups and the study's
+  placements, read on each system); the benches' CPU readings on Linux through `tools/machine.py`
+  (ADR-025 Found 4: every reading there was NaN); and two measuring features compiled into no
+  default build, `timer-period` (`timeBeginPeriod(1)` for our own process on Windows; ADR-007's
+  note) and `zeroed-semispaces` (the Mac's and Linux's semispaces on Windows). Nothing ships: the
+  image and the suites' counts are main's.
 
 ## [0.2.0] - 2026-11-02
 
