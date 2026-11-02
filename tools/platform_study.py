@@ -713,8 +713,8 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
         marked = any(r is not None and r >= level for r in (before[-1], after))
         stdout = redact(stdout_path.read_text(encoding="utf-8", errors="replace"))
         stderr = redact(stderr_path.read_text(encoding="utf-8", errors="replace"))
-        stdout_path.write_text(stdout, encoding="utf-8")
-        stderr_path.write_text(stderr, encoding="utf-8")
+        stdout_path.write_text(stdout, encoding="utf-8", newline="\n")
+        stderr_path.write_text(stderr, encoding="utf-8", newline="\n")
         record = {
             "kind": "run",
             "set": study.name,
@@ -827,8 +827,9 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
         value = reader()
         return None if value is None else round(value, 2)
 
-    log = open(out / "driver.log", "a", encoding="utf-8")
-    records = open(out / "runs.jsonl", "a", encoding="utf-8")
+    # LF on every platform (ADR-024 B.7): Windows' text mode would write CRLF.
+    log = open(out / "driver.log", "a", encoding="utf-8", newline="\n")
+    records = open(out / "runs.jsonl", "a", encoding="utf-8", newline="\n")
     hold_run = not getattr(args, "no_hold", False)
     lock = Path(args.lock) if (args.lock and hold_run) else None
     have_lock = False
