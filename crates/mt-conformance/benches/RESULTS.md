@@ -7022,6 +7022,115 @@ verbatim loop 3 127 ms at 0 bytes against 3 063) while its flag-on loop does not
    lever 2, which frees the slot at its acceptance, moved neither cost beyond its spread.
 5. **C.1's `Plain` loop at 1 280 and 2 560 bytes**: above.
 
+## ManyTalk 0.2: the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)
+
+ADR-021 E.3 and J.1 step 5; ADR-022 G.6, slice WS-P2.3: the release tree's re-check (the section
+above, d2be1fdf) repeated on main 8336b21f, where slice WS-K11 merged a runtime fix after it — a
+transfer endpoint's producer takes its endpoint step through `Ledger::settle_endpoint`, so that a
+recipient terminating between that step and the producer's settlement no longer leaves an
+`Abandoned` record for good (`mt-ledger`, `mt-interp`'s executor and actors, `mt-facilities`'
+endpoints; the image unchanged) —, so `tools/baseline_check.py` answered "re-measure" for the
+section above, rightly. As the integrator ruled, a short re-check: the three checks cold and warm,
+8336b21f and d2be1fdf alternating run by run, and the two rows the fix can move (P1.4's rule) — a
+transfer result and its claim (`sched_costs --only publication`) and pending endpoints among the
+collector's roots (`gc_costs --only roots`) —; every other row is carried over from the section
+above. This is the section the release gate's step 5 reads.
+
+**Commit:** `8336b21f` (main: the release tree with slice WS-K11's fix)
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of the sections
+above (12 performance and 4 efficiency cores, 128 GB; macOS 27.2, build 26B123), whose three checks
+bind (ADR-021 E.6; D39; ADR-022 J row 10).
+
+**The tree and the hold.** 8336b21f is d2be1fdf's tree with WS-H2.3's part B (4fe50c8b, documents),
+the release gate's record (36c8d8e2, two tools tests) and slice WS-K11 (31ce1933, its notes
+891eadbc); under `*.rs`, `Cargo.*`, `corpus/` and `web/` only WS-K11's four files changed. Its
+`manytalk`, a release build of a `git archive` of 8336b21f at the candidate's path length (SHA-256
+`580d0f21…`, 6 070 560 bytes, 224 more than d2be1fdf's), builds the image byte for byte d2be1fdf's
+(`469685d6…bfe8`); d2be1fdf's binaries are the section above's. One hold, the scratch `hold.py`'s
+protocol (a quiet reading before every command, every run of the checks' doits bracketed and a
+marked run repeated once, medians of 5):
+
+| hold | the lock | the first quiet reading | commands (their sections' or runs' CPU, %) |
+|---|---|---|---|
+| K, stopped | 2026-11-02 00:05:40–00:22:04 (16.4 min) | 00:05:49, 4.4 % | the checks (60 runs, 47 kept marked, 3.9 to 33.8 %); `scaling --warm` **8.9** / **12.4**, again from **14.6** % — the owner's DEVONthink at 100–150 % of a core —, stopped |
+| K, stopped | 00:50:46–00:58:38 (7.9 min) | 00:50:49, 4.4 % | the checks, the cold ones mostly quiet, the warm ones every run at about **23** % (`mediaanalysisd` at about three cores from about 00:55), stopped |
+| K | 01:14:56–01:35:27 (20.5 min) | 01:15:08, 5.0 % | the checks 01:15–01:20 (60 runs, 10 kept marked after two tries, 1.6 to 16.7 %); `scaling --warm` 4.6 / 1.5; `publication`, the builds' invocations in turn, 2.1 / 1.6, 2.4 / 1.9 (its first try marked), 2.7 / 1.8, 2.1 / 2.7; `roots` 2.5 / 2.5 and 3.5 / 2.2; then, the lock held, this section written and `tools/baseline_check.py --with-benches` (green) |
+
+Each stopped attempt was followed by a background wait without the lock for quiet readings in a
+row (two, then five), the third attempt by the owner's DEVONthink quit and `mediaanalysisd` done.
+
+### The categories after WS-K11
+
+One line per category of E.1 (§34.4's nine): re-checked on 8336b21f where the fix can move it or a
+check binds, otherwise carried over from the release tree's re-check above (d2be1fdf), whose code it
+is but for WS-K11's endpoint step — a path no program a carried row times takes.
+
+| §34.4 category | program | on 8336b21f | why it is re-checked or carried over |
+|---|---|---|---|
+| explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | **re-checked**: G.5's 10 µs bodies **10.07×** on 15 workers; carried over (d2be1fdf, 09ca93fc): a future 3.6 µs on one worker, a request 3.1 µs, a scope of one fork 5.0 µs | the release gate's check; the rest takes no endpoint step |
+| context establishment | `sched_costs --only contexts` | carried over (09ca93fc): `childCreate` 1.55 µs, a future 1.75; `futureUnder: #(a1)` 2.75 µs; a fork under a read-only borrow 43 µs | no endpoint step |
+| ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | carried over (d2be1fdf, 09ca93fc): `Plain` 8.9 to 9.3 % below e4b4bfb on the release tree; an owned read 270 ns a loop iteration; collisions at most 0.000 81 % of the probes | no endpoint step |
+| transaction tracking | `tx_costs`, `tm_costs` | carried over (09ca93fc): an empty transaction 0.85 µs; a transactional read 13.7 ns a binding, 11.4 a stripe | no endpoint step |
+| speculative bookkeeping | `family_costs` | **re-checked**: Q.2's 100 µs bodies inside one transaction **9.20×** and D38's row **5.73×** on 15 workers; carried over (09ca93fc): a layer 0.76 µs, a member 0.86 µs, a park 1.0 µs a member at 10 000 members | the release gate's checks |
+| conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | carried over (09ca93fc): a retry 0.08 µs + 2.0 ns per undo entry; 0.356 aborts and extensions per commit on 1 024 locations at 15 workers; a re-execution 85.1 µs | no endpoint step |
+| fallback progress | — | not applicable: a flag-off baseline, restricted Level 0 off by default (D49) and enabled only by `--level0` | the statement's Level 0 field is the session's, `#disabled` without the flag |
+| result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | **re-checked**: a future's result 1.90 µs a round trip, a transfer's claim 12.85–12.90 µs more (d2be1fdf beside it 1.95 and 13.10–13.15); carried over (09ca93fc): a failure across a transaction's boundary 14.30 µs | WS-K11 changed the endpoint step a transfer result takes |
+| garbage collection | `gc_costs` | **re-checked**: 10 000 pending endpoints among the roots pause a collection 3.93 ms at the peak and 3.59 after the release (d2be1fdf 3.84 and 3.58); carried over (09ca93fc): 0.32–0.35 ms of pause per MB live; 10.8 % of the soak's tests; G.5's run 5.0 % of the 10 µs operation on 15 workers | WS-K11 changed what an endpoint record holds until its settlement; the image unchanged |
+
+### The checks after WS-K11 (E.3; J.1 step 5; J row 2; D46)
+
+ADR-018 G.5's program on 15 workers, the window 16 the default inside a transaction, as the
+sections above measured it: `family_costs --runs 3 --only scaling --warm` on 8336b21f (Hold K,
+01:20–01:24, 4.6 % before, 1.5 % after), and the checks' doits through `manytalk run`, 8336b21f and
+d2be1fdf alternating run by run, one warm-up each, medians of 5, every run bracketed (01:15–01:20;
+60 runs, 10 kept marked). The `measured` column is 8336b21f's: the ratified rows' `scaling` figure
+and the target row's medians of 5.
+
+| check | measured | criterion | warm: `scaling --warm`, operations 2 and 3 (its first operation) | `scaling`, medians of 3 | medians of 5: 8336b21f | d2be1fdf beside it | warm, medians of 5: 8336b21f / d2be1fdf | the release tree's re-check (d2be1fdf): measured / warm |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.07×** | at least 8× | 10.83× (9.81×) | 10.07× (987 / 98 ms) | 9.86× (966 / 98 ms) | 10.18× (1 018 / 100 ms) | 11.03× / 10.72× | 10.13× / 10.82× |
+| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **9.20×** | at least 7× | 8.88× (8.68×) | 9.20× (994 / 108 ms) | 8.94× (974 / 109 ms) | 9.30× (1 023 / 110 ms) | 9.04× / 9.29× | 9.18× / 9.33× |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the owner's target, at least 5× cold by D46) | **5.73×** (window 16; 0.95× under window 0) | at least 5× | 5.62× (5.71×) | 5.67× (998 / 176 ms) | 5.73× (986 / 172 ms) | 5.87× (1 022 / 174 ms) | 5.66× / 5.84× | 5.83× / 5.88× |
+
+**All three checks hold after WS-K11**: 10.07× against 8×, 9.20× against 7× and D38's row 5.73×
+against 5× (D46); warm 10.83×, 8.88× and 5.62×. **What moved is the inline loop, not the work**:
+8336b21f's inline loops run 3.5 to 5.1 % faster than d2be1fdf's in the same runs (965–986 against
+1 017–1 034 ms), back at the candidate's (961–965 ms in Hold R1), while its cold operations read the
+same within 2 % (98–172 against 100–174 ms). So the cold ratios over the inline loop read 2.4 to
+3.9 % lower beside d2be1fdf in the same runs (9.86×, 8.94× and 5.73× against 10.18×, 9.30× and
+5.87×), and the recorded numbers move against d2be1fdf's section by −1.7 to +0.2 % cold and +0.1 to
+−4.8 % warm (8.88× against 9.33× for Q.2's warm row: its operations 108.5 against 109.5 ms, its
+inline loop 964 against 1 022). WS-K11's code, 224 bytes of it, moved the binary's layout again —
+the inline loop back to the candidate's speed —, as the version bump had moved it the other way (the
+release tree's re-check above). The stopped attempts' readings agree within their marks: the checks'
+cold rows 9.94×, 8.76× and 5.74× and 9.58×, 8.81× and 5.54×, `scaling` 10.04×, 8.78× and 5.53×. An
+invocation on one worker costs 0.44 µs over 1 µs bodies.
+
+### The rows the fix can move
+
+**A transfer result and its claim** (`sched_costs --runs 5 --only publication`, 8336b21f's bench
+with each build's binary and image, the invocations in turn — 8336b21f, d2be1fdf, 8336b21f,
+d2be1fdf —, 01:24–01:26, every section quiet, d2be1fdf's first run marked once and run again): µs
+per round trip beyond the plain future's — the transfer claim **12.90 and 12.85 on 8336b21f, 13.15
+and 13.10 on d2be1fdf**; a future's result 1.90 against 1.95 µs a round trip; a typed failure 6.95
+against 7.00 and 6.90. WS-K11's endpoint step through `Ledger::settle_endpoint` costs a transfer
+nothing measurable (0.25 µs less, within the rows' spread).
+
+**Pending endpoints among the collector's roots** (`gc_costs --runs 5 --only roots`, each build's
+own bench, in-process on the booted image, 01:26–01:27): 10 000 pending `TransferReceiver`s pause a
+collection **3.66 / 3.93 / 3.59 ms** at the base, the peak and after the release on 8336b21f and
+3.53 / 3.84 / 3.58 on d2be1fdf; after the release both hold the base's 20 ledger roots. **Nothing
+the fix touches moved.**
+
+**`tools/baseline_check.py` on this section**: without `--with-benches` "the §34.4 baseline is
+present, measured on this tree, every check holds" (8336b21f an ancestor of `HEAD`, nothing measured
+changed since, the release machine, the nine categories, the recorded checks 10.07×, 9.20× and 5.73×
+with the warm 10.83×, 8.88× and 5.62× beside them); with `--with-benches` green: the same verdict,
+the gate's rerun of `family_costs --runs 3 --only scaling` from a quiet machine (3.4 % before, 1.9 %
+after) reading 10.31×, 8.95× and 5.72×, each passing.
+
 ## Commands
 
 ```
