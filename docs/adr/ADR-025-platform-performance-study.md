@@ -1,0 +1,415 @@
+# ADR-025: The platform performance study — one measurement set on three machines, measuring only
+
+Status: Proposed (2026-11-02). Written in a design round between M8 and M9 by the owner's decision
+D54, a round that measures and ships nothing. The owner settled the Linux machine's toolchain, the
+status of a timing on either machine and the reading of both before it was written ("Decided
+before this record"); two questions remain ("Open questions" at the end). It decides the questions
+the study answers and what counts as explained, the measurement set, its variants, the protocol on
+each machine, where the results live and the slices. Date: 2026-11-02. Spec: §34.4 (each cost
+measured separately), §27 (the scheduler; blocking services on their own facility), §29.1
+(collection against live heap, roots and workers); ADR-021 E (the §34.4 baseline and its method),
+ADR-022 G.2 and J rows 2 and 10 (the measurement rules, the warm checks, the machine line),
+ADR-024 B.6, B.8, F and its notes of slices N1.1 to N2.1 and K11, CONTRIBUTING.md "The release"
+item 1; roadmap decisions D39 (the checks bind the release machine), D52 (the platform crate), D53
+and D54.
+
+## Context
+
+**The owner's question** (2026-11-02 13:17): "Next, I would like to look into the performance
+differences between the Windows and the Mac build. For this purpose, I suggest to do a Linux build
+on similar hardware first to evaluate processor specific aspects and then turn back to Windows to
+evaluate OS specific aspects. What do you think?" The integrator's answer: the same processor
+under Linux is the pivot — it shares the Windows build's hardware and x86-64 code generation and
+the Mac build's code paths, the runtime's platform code being split `cfg(unix)`/`cfg(windows)` with
+no macOS-only arm —, so Mac against Linux shows mostly the processor's share and Linux against
+Windows the operating system's; one fixed measurement set run identically on all three; two cheap
+Windows-only experiments (the timer resolution raised for the process; `--workers` 15, 63 and 127
+for the processor groups); a measuring round only. 13:27: "There is a separate Linux machine
+available for you [...] (sorry, no mount this time). The hardware on this machine differs only in
+the amount and type of RAM installed. The Windows machine stays available at the same time (still
+accessible via mount and ssh, but the link is currently slower). I agree to a measuring only round
+and we'll decide on builds and what learnings to carry over to the next relase later on." That is
+D54.
+
+**Decided before this record** (the owner, 2026-11-02):
+
+1. *The Linux machine's toolchain* (13:33: "Rust has been intalled on [the Linux machine] now. Both
+   machines are otherwise idel and at your disposition."). rustup 1.29.2 in the owner's default
+   places; its `stable` is rustc 1.99.1 (58cf8f9c3 2026-10-13), the Mac's, with clippy and
+   rustfmt, which `rust-toolchain.toml` selects; crates.io is reachable. Agents never change the
+   owner's rustup (no update, toolchain, component, override or default); every command puts
+   `~/.cargo/bin` first on `PATH` and sets `RUSTUP_AUTO_INSTALL=0`, `CARGO_HOME` inside the work
+   directory.
+2. *A timing's status* (13:33). Both machines are idle but for this round's work, and inside the
+   integrator's announced holds a timing on either is a measurement. On the Windows machine this
+   replaces, for the round, "a timing taken there is data, never a measurement". The release
+   machine's checks alone bind (D39).
+3. *Reading and changing* (13:36): "Both machines are bare metal and you may read anything your
+   need, but please ask before changing any configurations." The integrator read both at 13:37
+   (the table below); every configuration change is the owner's to approve (C.2, question 1).
+4. *The Linux machine's memory* (13:40): "Memory configuration on Linux is actually 7 x 128GB at
+   6400 MT/s".
+
+**The three machines** (the repository's records and the integrator's readings of 13:37):
+
+| | the release machine | the owner's Linux machine | the owner's Windows machine |
+|---|---|---|---|
+| processor | Apple M4 Max (`Mac16,6`): 12 performance and 4 efficiency cores | AMD Ryzen Threadripper PRO 9985WX: 64 cores, 128 logical CPUs (cpu N and N+64 one core's two threads), 8 L3 slices of 32 MB (cpus 8k–8k+7 with 64+8k–64+8k+7), one NUMA node | the same processor; 128 logical processors in two processor groups of 64 |
+| memory | 128 GB | 7 × 128 GB registered DDR5 at 6400 MT/s, one module on 7 of the 8 channels: about 0.78 of the Windows machine's peak bandwidth | 8 × 32 GB DDR5 at 7200 MT/s (rated 4800), one module on each of the 8 channels |
+| system | macOS 27.2 (26B123); 16 KiB pages | Ubuntu 26.04.1 LTS, kernel 7.0 (`HZ` 1000, `NO_HZ_FULL`, `PREEMPT_DYNAMIC` lazy), bare metal, clocksource tsc; amd-pstate-epp, governor powersave, EPP balance_performance, boost on; transparent huge pages `madvise`; the default mitigations (Enhanced/Automatic IBRS, STIBP always on, SRSO reduced speculation); `perf_event_paranoid` 4; 4 KiB pages | Windows 11 Pro 10.0.26300, German display language; a hypervisor present — virtualization-based security with HVCI running, so the kernel runs as Hyper-V's root partition; Defender's real-time protection on; power plan High performance, core parking off; 4 KiB pages |
+| default workers (`available_parallelism` − 1) | 15 | 127 | 63 (one group's 64) |
+| toolchain | rustc 1.99.1 | rustc 1.99.1, the owner's `stable` | rustc 1.99.1, the work directory's override |
+
+**What is known** (ADR-024's notes; every figure there data, not a measurement):
+- *The suites* took 42.4 s and 44.5 s on the Windows machine (the reference executor; the parallel
+  one at its default 63 workers) against 29.6 s and 30.3 s on the release machine (N2.1): 1.43×
+  and 1.47×. The reference runs use the virtual clock and never wait, so the timer cannot be all
+  of it.
+- *The timer*: `park_timeout` and `Condvar::wait_timeout` take whole milliseconds on Windows and
+  wake on its 15.6 ms tick, `thread::sleep` a high-resolution timer; 200 sleeps of 1 ms took
+  3154 ms there against 400 and 479 ms on the Mac; decided then: no `timeBeginPeriod` (ADR-024 B.8).
+- *The groups*: at 63 workers nearly all work runs in group 0 after about 3 s, the workers sharing
+  its 32 cores with their siblings; at 127 both groups run; a fixed workload took 6.48 s on 31
+  workers, 3.36 and 3.42 s on 63, 3.16 s on 127 (N2.1).
+- *The gate's step 5* on 15 workers read 10.43×, 11.09× and 4.81× there against the release
+  machine's recorded 10.07×, 9.20× and 5.73× — each a speed-up over its own machine's inline loop:
+  absolute costs were never compared. The gates' wall times compare nothing (63 workers and 47
+  test threads against 15 workers); where compilation dominates the Windows machine is the faster,
+  `scripts/check.sh` 1 500 s against 1 626 s.
+- *Many short processes* cost more there: the tools' tests, which start one process after another,
+  took 59 s against 27 s (N1.2). The stage-6 soak cost 4.25 s a seed at 63 workers against 0.86 s
+  at 15 (N2.1), at worker counts that do not compare.
+- *A second Mac*, an M3 Ultra (ADR-021's notes of slices P1.5 and A11.6): single-threaded loops 10
+  to 21 % slower than the release machine's; D38's row bound by the family's serial establishment,
+  whose hand-offs a cache line bounced between two threads priced at 65 to 77 ns a round trip
+  within a cluster and 240 to 366 ns across clusters.
+
+**Found while reading** (each checked on main 7f80d796):
+1. *Windows has a heap path of its own.* On Windows every word access of a semispace goes through
+   the reservation's committed prefix (`mt-heap`'s `space.rs`, `Words`: the variant and the prefix's
+   length read at each access) — "the cost is data for N2.1's baseline" (ADR-024's notes of N1.1,
+   departure 1), never measured. Linux runs the Mac's zeroed allocation, so Linux against Windows
+   holds a code difference in the hottest path beside the system's.
+2. *One instruction set, not one instruction stream.* Linux and Windows differ in the calling
+   convention (System V, Windows x64), the C runtime (glibc, the statically linked MSVC one), the
+   allocator under Rust's own allocations, and the standard library's waits (futexes,
+   `WaitOnAddress`).
+3. *The tick may reach the parallel executor.* An idle parallel worker parks for 2 ms
+   (`PARALLEL_IDLE_SLICE`, `Scheduler::idle_parallel`'s `park_timeout`), and a requeue wakes nobody
+   unless there is surplus work, so idle workers find work by looking again; on Windows the tick
+   stretches each look to about 16 ms. A hypothesis for the parallel suites and the soaks.
+4. *The benches read nothing on Linux.* `support/mod.rs` runs `top -l 2` and `sysctl` on every
+   system but Windows: on Linux each CPU reading is NaN, so no run is ever marked, `settle`
+   returns at once and the header names the machine `x86_64`. `tools/machine.py` already reads
+   `/proc/stat` and `/proc/cpuinfo`.
+5. *Pages*: 16 KiB on the Mac and 4 KiB on both x86 systems, so first touch and the TLB's reach
+   differ fourfold per page.
+6. *The Mac's 15 workers* include its 4 efficiency cores; 12 is its count of performance cores.
+7. *No record names a run of ManyTalk on Linux*; the Linux version is M10's (ADR-024 G.1). The
+   study's Linux build is a measuring build and claims nothing for Linux.
+8. *Restricted Level 0's floors were set on the Mac*: 15 µs from an attempt's issue to its
+   completion, 5 µs of its own run (`mt-interp`'s `level0.rs`); ADR-024 F.2 named the platform's
+   wake costs they assume.
+
+## Decision
+
+### A. The questions, and what counts as explained
+
+**A.1 Six questions**, each asked of a row — a §34.4 category's program, a suite, a primitive — at
+a worker count:
+- **S1** *Absolute costs*: how long the same work takes on each machine, in µs (the suites in
+  seconds), on one worker and on 15.
+- **S2** *The split*: how much of each ratio of the Windows machine to the release machine is the
+  processor's and how much the system's, with the memory's apart.
+- **S3** *The memory*: how the two Threadrippers' memories differ in latency and bandwidth, and
+  which rows are memory-bound enough to show it.
+- **S4** *The system's parts*: the tick (timed waits, the idle workers' park), the wake (park and
+  unpark), thread spawn, process start and image load, commit and first touch, the groups'
+  placement, the allocator, the hypervisor's root partition, ManyTalk's Windows arms (Found 1).
+- **S5** *The processor's parts*: one core's interpreter throughput, code generation, page size,
+  the hand-off within a core, within an L3 slice and across slices, SMT.
+- **S6** *Scaling*: where each row stops scaling on each machine, and what bounds it there.
+
+**A.2 The decomposition.** For a row and a machine, t is the median of the row's medians over its
+sessions and environment sizes, and its spread the range of those medians. With M, L and W the
+release, Linux and Windows machines:
+
+```
+t_W / t_M  =  t_L / t_M  ×  t_W / t_L
+  total        P              O
+```
+
+exactly, so the logarithms of the two factors add to the total's. **P** holds the core with its
+caches, its code generation and its page size, the Linux machine's memory against the Mac's, and
+Linux against macOS;
+**O** holds Windows against Linux — the kernel under the hypervisor, the scheduler and the groups,
+the timer, the allocator and the C runtime, the calling convention, the power plan against the
+governor, ManyTalk's Windows arms — and the third factor, the two Threadrippers' memories. A
+factor's spread is the range its two machines' ranges allow; a factor whose range holds 1 is no
+difference.
+
+**A.3 Explained.** A factor is split into named parts, each measured as a ratio of its own: a
+variant on one machine that removes the part (C.1), or a primitive's measured cost times the row's
+count of it where the count is known (collections from `RuntimeDiagnostics collections`, attempts
+from its `levelZero`, the round trips a bench issues). **Memory first**, its probes required on
+both x86 machines: a row is memory-bound when its cost per unit grows with its working set past an
+L3 slice's 32 MB on the machine itself (the collector's live heaps of 10 MB to 1 GB, the chase's
+knee); for such a row O's memory part is the probes' ratio at that working set, and only what O
+holds beyond it is called the system's. The remainder — the factor over the product of its parts —
+is reported with its spread: a factor is explained when its remainder's range holds 1, and a
+remainder beyond its spread is an open finding, never forced into a part.
+
+*Options*: (a) the ratios alone (S1) — cheap, and they explain nothing; (b) the decomposition with
+named parts and a remainder; (c) a cost model of every row from counted primitives, which needs
+counts the runtime does not keep, and profiles there are none (no `perf` for the account, no
+Windows profiler without elevation). *Recommended: (b)*, with (c)'s arithmetic where counts exist:
+it answers the owner's two aspects with a stated remainder rather than a story.
+
+### B. The measurement set
+
+**B.1 Reuse first.** The seven §34.4 benches (`crates/mt-conformance/benches`, `docs/development.md`
+has each command) take `--runs N` and `--only` sections and bracket themselves with CPU readings;
+the five that drive the kernel image run most sections as doits through `manytalk run`, each doit
+timing itself in milliseconds, so process start and image load stay outside; all of them already
+print absolute costs beside their ratios:
+
+| bench | measures (ADR-021 E.1's category) | knobs |
+|---|---|---|
+| `commit_clock` | the TM's commits with and without the tick (conflict recovery), in-process | `--kinds`, `--ids`; 1, 4, 8, 15 workers fixed |
+| `tm_costs` | ordinary and transactional accesses, commits, extensions, false sharing (transaction tracking), in-process | 1, 4 and 16 threads fixed |
+| `tx_costs` | rollback, conflict detection, failure publication, an internal retry, C.1's dispatch-bound `Plain` loop, G.5's program (ownership checks, transaction tracking, publication) | `--build`, `--base-manytalk`, `--fi-manytalk` |
+| `family_costs` | closed children's bookkeeping, G.5's program inside a transaction, the gate's checks cold and warm (speculative bookkeeping, conflict recovery, scheduling) | `--workers`, `--warm`, `--parks-members` |
+| `sched_costs` | the futures demo, round trips, context establishment, publication, the tag horizon, strings, subdivisions (scheduling, establishment, publication) | `--workers`, `--build` |
+| `gc_costs` | pauses against live heaps of 10 MB to 1 GB, roots and workers; collections against the allocation rate (garbage collection) | `--sizes`, `--workers` |
+| `level0_costs` | restricted Level 0 against the flag off: an attempt, a hand-off, the kernels, thrash (speculative bookkeeping, fallback progress) | `--workers`, `--executors`, `--pads`, `--build` |
+
+`tools/baseline_check.py --with-benches` reruns `family_costs --only scaling`, which set A holds.
+The sets, the same commands on every machine:
+
+| set | commands | gives |
+|---|---|---|
+| A, the categories | `sched_costs --only futures,contexts,publication --workers 1,15`; `family_costs --only scaling,members,layers,reads,recovery,parks --workers 1,15 --warm`; `tx_costs --only rollback,detection,failures,retry,plain,g5`; `tm_costs` and `commit_clock` as they are; `gc_costs --only heap,roots,rate,serial --workers 1,15`; `level0_costs --only attempt,handoff,kernels --workers 1,15` | the nine categories and the flag's wake-bound rows in µs, ns and ms; the three checks' operations in ms beside their ratios |
+| B, scaling | `family_costs --only scaling`, `sched_costs --only futures,subdivisions`, `gc_costs --only rate` and `level0_costs --only kernels` at `--workers 1,2,4,8,12,15,31,63,127`, each machine up to its own size | S6's curves |
+| C, the suites | `manytalk test --coverage` under the reference executor, at `--workers 15` and at the machine's default | wall times, and each test's `duration_ms` summed over the tests that pass on all three |
+
+**B.2 What is missing, as measuring-only additions** (the kit, F.2). One bench, `platform_costs`:
+`harness = false`, std only, never run by `scripts/check.sh`, every run bracketed by the support's
+`Bracketer`.
+
+| section | measures | reports |
+|---|---|---|
+| `interp` | through `manytalk run`, under the reference executor and on one worker: a monomorphic send, SmallInteger and Float arithmetic, a small object's and an Array's allocation, a loop allocating garbage until it collects; `tx_costs`' `Plain` loop and `sched_costs --only strings` beside them | ns per operation: one core's interpreter throughput (S1, S5) |
+| `wake` | a token handed between two threads by `thread::park`/`unpark`, the parker the workers wait in, and by spinning on one cache line, the hardware's floor (A11.6's probe); the pair on one core's two threads, on two cores of one L3 slice, on two slices, or where the system puts it | µs per round trip, median and 90th percentile; the system's wake as the difference (S4, S5) |
+| `timer` | `thread::sleep`, `park_timeout` and `Condvar::wait_timeout` of 1, 2 and 10 ms; N2.1's 200 sleeps of `SystemClock sleepMillis: 1` under each executor | the overshoot's distribution (S4) |
+| `spawn` | one thread spawned and joined; a pool of 15, 63 and 127 | µs (S4) |
+| `process` | `manytalk --version`, and `manytalk run --eval '0'` with its image's load, from start to exit | ms per start (S4) |
+| `commit` | first touch per MB through the heap's own semispace (the zeroed allocation; on Windows the reservation committed 16 MiB at a time) and through the system allocator; a small allocation and its free through the system allocator on one thread and on 15 | µs per MB; ns per allocation (S4) |
+| `memory` | required on both x86 machines (the third factor): a dependent-load chase over 16 KiB to 4 GiB (one random cycle); a streaming read and a copy on one thread, on 8 and on one per core | ns per load; GB/s (S3) |
+
+Beside it: the benches' readings through `tools/machine.py` on every system but macOS, which
+mends Found 4 for every bench; `tools/machine.py topology` — the cores, each core's logical
+processors, the L3 slices and the groups, read from `/sys` on Linux and from
+`GetLogicalProcessorInformationEx` on Windows, with the CPU list or mask of each named placement,
+never assumed from the other system's numbering (on Linux the `wake` pair's CPUs are read back from
+`/proc/thread-self/stat`, so a placement is checked); and a driver, `tools/platform_study.py`,
+which runs a named set identically on each machine — the lock, a quiet reading before each
+command, a fixed order and alternation, every run recorded (D.7).
+
+*Options*: (a) the reused benches alone — no absolute single-core numbers, no primitives, no
+memory, so P and O cannot be split; (b) reuse, `platform_costs`, the tools' changes and the
+driver; (c) (b) and scratch profiles. *Recommended: (b)*: what is missing is what the decomposition
+needs, and a committed driver is what makes three runs one set; (c) has no profiler on either x86
+machine.
+
+### C. Variants
+
+**C.1 Each a measuring build or a run option, never shipped**, alternating with the default build
+run by run on the machine named, on the rows it can move:
+
+| variant | machine | form | isolates |
+|---|---|---|---|
+| V1 placements | Linux | `taskset -c` with `topology`'s lists — at 15 workers one thread per core on two L3 slices, both threads of 8 cores on one slice, and spread over all eight slices; at 63 one thread per core, and both threads of 32 cores, as Windows packs its group 0 | SMT and the slices' crossings; what group 0's packing costs (S5, S6) |
+| V2 groups | Windows | `--workers 15`, 63 and 127 where Windows places them; at 15 one thread per core and both threads of 8 cores within one group (`cmd /c start /affinity`), the readings taken outside the pinned process | the groups against V1's placements (S4) |
+| V3 the tick | Windows | the measuring feature `timer-period`: `timeBeginPeriod(1)` for our own process's life (`mt-platform`; Amendments) | the tick in the timed waits, the idle workers' park, the parallel suite (Found 3) |
+| V4 the heap's arm | Windows | the measuring feature `zeroed-semispaces`: the Mac's and Linux's semispaces on Windows, for `manytalk` runs only (one process bears their 4 GiB of commit, ADR-024 Context item 7) | the committed prefix at each word access (Found 1) |
+| V5 code generation | Linux; the Mac optional | `-C target-cpu=znver5` and `x86-64-v3` against the default `x86-64`; on the Mac `native` against the default `apple-m1` | P's code-generation part (S5) |
+| V6 huge pages | Linux | `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`: our process asks for transparent huge pages on its own allocations, which `madvise` grants; no setting changes | the page size's part (Found 5) |
+
+On Windows `RUSTFLAGS` replaces `.cargo/config.toml`'s flags (ADR-024 A.4), so a `target-cpu`
+build there would repeat them; V5 stays on Linux, where the processor's share is measured.
+
+**C.2 Optional configuration experiments**, each only with the owner's approval (question 1), the
+owner changing the setting and restoring it, each a session of its own between default sessions,
+last in P3.3:
+- **O1** *VBS with HVCI off* (a restart). Expected to move the wake, the timers, process start and
+  the rows whose loads miss the TLB (the chase past its reach, the collector's large heaps): the
+  hypervisor's share is the one part of O that neither a variant nor a primitive separates from
+  Windows' own. The in-cache interpreter loops should not move.
+- **O2** *A Defender exclusion of the work directory*. Expected to move process start and file
+  reads — the `process` rows, the image's load, the tools' tests —, not the in-process loops.
+- **O3** *A session-wide 1 ms timer*, beyond our own process, only if V3 shows Windows ignoring our
+  own request (Windows 11 honours it for a process the user can see, ADR-024 B.8). Expected to
+  move what V3 targets.
+
+A setting that needs a restart cannot alternate run by run: it compares sessions, so only a
+difference beyond the session spread counts. The Linux governor, EPP, boost and mitigations stay
+as they are.
+
+*Options*: (a) V1 to V6; (b) the integrator's two only (V2, V3); (c) (a) with the optional
+experiments by default. *Recommended: (a)*, the optional ones as the owner decides: each variant is
+a run option or a feature of a few lines, runs only the rows it can move and prices a part A.3
+needs — without V1 and V4, O could not tell the groups and ManyTalk's own arm from the system.
+
+### D. The protocol per machine
+
+- **D.1 The same commit and toolchain.** The study's commit S is the kit's merge on main, carried
+  to each machine as a `git bundle` (to the Linux machine by `scp`, to the Windows machine through
+  its share), the clone's `HEAD` checked against S. rustc 1.99.1 (58cf8f9c3 2026-10-13) is checked
+  before each build and recorded; on Linux it is the owner's `stable`, and should it move, the arm
+  stops and asks. The release profile as shipped; the benches in the bench profile. Each machine
+  builds its image from S's corpus, and the three images are compared by SHA-256 (the Windows
+  machine's was the Mac's byte for byte).
+- **D.2 Builds compared on one machine** (the variants): each from a `git archive` of S in a
+  directory of its own, sources and targets at paths of the same length (CONTRIBUTING.md), the
+  builds alternating run by run.
+- **D.3 Workers named**: every run names `--workers` or the reference executor; each machine's
+  default (15, 127, 63) is a row of its own.
+- **D.4 Quiet**: the owner's rule, total CPU below 5 % over two seconds, each system's reading
+  through `tools/machine.py cpu` (`top`'s second sample on the Mac, two `/proc/stat` samples on
+  Linux, `GetSystemTimes` summed over the groups on Windows). Every run is bracketed; a run read at
+  5 % or more is repeated once and kept marked when both tries read so. On 128 hardware threads
+  5 % lets about six busy threads pass, so every reading is also recorded in busy threads, each
+  hold opens with ten readings of the machine's idle floor, and question 2 asks whether a run read
+  above that floor repeats.
+- **D.5 Holds**: the measuring lock of each machine — the Mac's `MT_MEASURING_LOCK`, the Linux
+  work directory's `MEASURING` (its rules), the Windows work directory's `MEASURING` (new for the
+  round) —, at most 60 minutes, in a window the integrator grants, one hold at a time per machine.
+  The two x86 machines may hold at once; the Mac holds only when no agent builds there. A long
+  command starts detached as each machine's rules say (Linux `setsid nohup timeout` with a pid
+  file; Windows through WMI, as N2.1 found), is followed by its pid, and leaves nothing running.
+- **D.6 Repeats and spread**: medians of 5, the scaling rows medians of 3 as ADR-018 G.5 has them;
+  every row in two sessions, in different holds; the rows A.3 attributes also at three environment
+  sizes (`MT_PAD` 0, 1 280 and 2 560 bytes), which have moved image loops by points before
+  (ADR-021 E.2), and a row that moves on identical code is believed only over the sizes.
+- **D.7 What a run records**: one line of JSON — the commit, the binary's SHA-256 and size,
+  `rustc --version`, the command with its workers, placement, environment size and features, the
+  start, the readings and tries, the numbers. Each hold records `machine.py describe --json`, the
+  topology and the system's state as read: on Linux the governor, EPP, boost, THP, clocksource,
+  kernel and the CPUs' frequencies; on Windows the power plan, VBS and HVCI, Defender's real-time
+  state; on the Mac the system's build. Logs leave a machine with every `token=` redacted.
+- **D.8 The first Linux run**: the build, `cargo test --workspace --release`, both suites at 15
+  workers and the image's hash come first, as data. A failure there is recorded and reported, not
+  fixed — the round measures only —; the Linux arm goes on where the failure touches nothing it
+  measures, and otherwise stops for the integrator.
+
+*Options* for D.6: (a) one session — no session spread, the one a cross-machine factor needs; (b)
+two sessions, the sizes where a part is attributed; (c) two sessions and three sizes for every row,
+about three times the holds. *Recommended: (b)*: it gives each factor its spread and spends the
+sizes where a part is named.
+
+### E. Where the results live
+
+- **`crates/mt-conformance/benches/RESULTS.md`**, four sections in this order: "The platform study
+  (ADR-025): the release machine", "…: the owner's Linux machine", "…: the owner's Windows machine"
+  and "…: the three machines compared". No heading names the §34.4 baseline, so
+  `tools/baseline_check.py` keeps reading the release tree's section. Each section names its
+  commit, binaries, toolchain, machine (as `machine.py` describes it, never by a host's name),
+  holds and commands, as RESULTS.md's sections do, the run medians and their ranges in tables.
+  Data, not checks: D39 binds the release machine alone, and no check changes.
+- **ADR-025's implementation notes**, one section per slice; the analysis's section answers S1 to
+  S6.
+- **The run records** stay outside the repository, in the round's scratch directory on the release
+  machine: their paths name the account.
+
+*Options*: (a) RESULTS.md's sections and the notes, as slices P1.5 and A11.6 kept a second
+machine's and an experiment's numbers; (b) a results file of the study's own; (c) (a) with the run
+records committed. *Recommended: (a)*: the readers of the §34.4 numbers find the platforms' beside
+them, the gate's heading rule keeps them apart, and (c) would publish paths that name the account.
+
+### F. The slices
+
+**F.1 The stream is WS-P3**, the performance stream's third series after WS-P1 (M7) and WS-P2
+(M8). WS-N builds what ships for a platform; nothing here ships.
+
+**F.2 The slices.**
+
+| slice | where | size | files | after |
+|---|---|---|---|---|
+| WS-P3.1, the kit | the release machine; a smoke run of each set on both x86 machines, data | M | `benches/platform_costs.rs` (new) and its `[[bench]]` entry; `benches/support/mod.rs` (Found 4); `tools/platform_study.py` (new) and its tests; `tools/machine.py`'s `topology` and its tests (WS-N's file); the feature `timer-period` (`mt-platform`, `manytalk`, the bench) and the feature `zeroed-semispaces` (`mt-heap`'s `space.rs`, WS-A's file), each a separate commit; ADR-007's note (Amendments); the CHANGELOG; rows for `docs/development.md` to the integrator | this record merged, defaults applying |
+| WS-P3.2, Linux | the owner's Linux machine | M | RESULTS.md's Linux section; its notes | P3.1 merged |
+| WS-P3.3, Windows | the owner's Windows machine | M | RESULTS.md's Windows section; its notes; O1 to O3 last, if approved | P3.1 merged |
+| WS-P3.4, the Mac | the release machine | S | RESULTS.md's Mac section; its notes | P3.1 merged |
+| WS-P3.5, the analysis | the release machine, documents only | S | RESULTS.md's comparison; the answers in ADR-025; `docs/architecture.md`'s sentence on the sections; the roadmap and the CHANGELOG | P3.2 to P3.4 merged |
+
+`scripts/check.sh` already lints both features: its clippy steps for the Windows targets run
+`--all-features`, and macOS compiles neither arm. The default build compiles neither feature, so
+the kit changes no runtime code that ships (P3.1 checks the image's hash and the suites' counts).
+
+**F.3 The order.** P3.1 first; then P3.2 and P3.3 side by side, each machine's holds one at a time
+in the integrator's windows; P3.4 beside them whenever the Mac is quiet; P3.5 last. About eight
+holds on each x86 machine (sets A to C in two sessions, the additions, the variants) and four on
+the Mac. P3.2 to P3.4 change no code and only their own sections, which the integrator merges in
+any order; a finding that needs code goes to the integrator, not into the slice.
+
+**F.4 What P3.5 hands the owner**: the decomposition table (A.2, A.3), the answers to S1–S6, and
+the levers the numbers name with their measured effect — the timer request, the workers over both
+groups and the default worker count, the x86 builds' code-generation level, the heap's Windows
+arm, huge pages — for the owner's decision on builds after the round (D54). It decides none.
+
+### G. What the round does not do
+
+Nothing ships: no default, archive or check changes, and no feature is on by default. No finding
+is fixed in the round: it is recorded, reported and left to the integrator. No Linux version is
+built (M10's). No configuration changes but those the owner approves and restores (C.2). No host
+name, alias or account appears in anything committed.
+
+## Consequences
+
+- The owner gets each category's cost on three machines in absolute terms, its ratio split into
+  the processor's and the system's share with the memory's apart, each part with its remainder and
+  spread, and the levers' measured effects for the decision on builds.
+- From the kit's merge on, `tools/baseline_check.py` answers "re-measure" on main, as every change
+  to `*.rs` does (ADR-022 G.6); the next release re-measures its baseline anyway, and nothing the
+  study measures is a check (D39).
+- The benches' brackets hold on Linux from the kit on, and `machine.py` describes any machine's
+  topology.
+- Two measuring features stay in the tree, compiled into no archive.
+- The Windows machine's measuring status is the round's; afterwards its rules stand as they were.
+
+## Alternatives
+
+- *Windows against the Mac alone*: the processor and the system stay unseparated; the owner's
+  proposal is the pivot.
+- *WSL 2, or a Linux guest on the Windows machine*: Linux under the hypervisor, not on the bare
+  machine; it would measure a guest.
+- *Profiles instead of variants*: no `perf` for the account (`perf_event_paranoid` 4), no Windows
+  profiler without elevation; a lower setting is a configuration change for a later round.
+- *Spreading the workers over the groups* (`SetThreadGroupAffinity`): a foreign function outside
+  D52's list; V1's packed placement on the same processor tells what group 0's packing costs.
+- *A11.6's idle-wait stats* (`MT_SCHED_STATS`, branch `a11.6-idle-switches`): their CPU numbers are
+  macOS calls and the branch is M7's; `wake` measures the primitive instead.
+- *The M3 Ultra of slice P1.5 as a fourth machine*: not asked; its section stands.
+
+## Amendments to earlier ADRs (with slice WS-P3.1)
+
+- **ADR-007**, the note on `mt-platform`: `timeBeginPeriod` and `timeEndPeriod` (`winmm`) join the
+  crate behind the measuring feature `timer-period` alone, compiled into no shipped build. D52's
+  condition for a shipped call — WS-N2.1's probe, which asked for none — stands.
+
+## Open questions (defaults apply until decided)
+
+1. **The optional configuration experiments** (C.2): O1, VBS with HVCI off for one session; O2, a
+   Defender exclusion of the work directory for one session; O3, a session-wide 1 ms timer, only on
+   V3's outcome — each changed and restored by the owner, last in P3.3. *Default and
+   recommendation*: none for the round's answers. If the owner wants one, O1 after P3.3's default
+   sessions: the hypervisor's share is the one part of the Windows share nothing else separates.
+   O2 only if the `process` rows leave a gap the rest does not explain; O3 only on V3's outcome.
+2. **The quiet rule on 128 hardware threads** (D.4): (a) 5 % as it stands, which about six busy
+   threads pass; (b) 5 % for a hold to begin, and a run read more than 0.8 % — one busy thread of
+   128 — above the hold's idle floor repeated as a marked run is; (c) a flat 0.625 %, the Mac's 5 %
+   of 16 hardware threads scaled to 128. *Default and recommendation: (b)*: it keeps the owner's
+   definition and holds the two big machines to about the background the Mac's rule allows (0.8 of
+   a thread), without failing on Windows' own idle floor.
+
+The choices left to the owner's taste stand as proposed: the stream letter `WS-P3` and the
+sections' headings.
