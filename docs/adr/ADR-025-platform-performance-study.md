@@ -127,7 +127,9 @@ a worker count:
   unpark), thread spawn, process start and image load, commit and first touch, the groups'
   placement, the allocator, the hypervisor's root partition, ManyTalk's Windows arms (Found 1).
 - **S5** *The processor's parts*: one core's interpreter throughput, code generation, page size,
-  the hand-off within a core, within an L3 slice and across slices, SMT.
+  the hand-off within a core, within an L3 slice and across slices, SMT — since the owner's
+  addition D56 a named part: its yield per workload class, and how much of a parallel row's cost
+  at a worker count comes from sharing cores.
 - **S6** *Scaling*: where each row stops scaling on each machine, and what bounds it there.
 
 **A.2 The decomposition.** For a row and a machine, t is the median of the row's medians over its
@@ -205,6 +207,7 @@ The sets, the same commands on every machine:
 | `process` | `manytalk --version`, and `manytalk run --eval '0'` with its image's load, from start to exit | ms per start (S4) |
 | `commit` | first touch per MB through the heap's own semispace (the zeroed allocation; on Windows the reservation committed 16 MiB at a time) and through the system allocator; a small allocation and its free through the system allocator on one thread and on 15 | µs per MB; ns per allocation (S4) |
 | `memory` | required on both x86 machines (the third factor): a dependent-load chase over 16 KiB to 4 GiB (one random cycle); a streaming read and a copy on one thread, on 8 and on one per core | ns per load; GB/s (S3) |
+| `smt` | the owner's addition D56, on both x86 machines (on macOS not applicable: no SMT, no core affinity): (i) `interp`'s monomorphic send loop through `manytalk run` under the reference executor, (ii) a pure integer loop in Rust, (iii) the chase over a working set past an L3 slice, (iv) a streaming read, each (A) alone on a core, its sibling idle, (B) twice on one core's two hardware threads, (C) twice on two cores of one L3 slice, placements from `topology`; the interpreter's loop beside a sibling running (iii), and one running (iv) | per-copy time and total throughput; the SMT yield, throughput (B) / (A), and the per-thread slowdown, time (B) / (A), per workload class; (C) the core-against-core reference (S5) |
 
 Beside it: the benches' readings through `tools/machine.py` on every system but macOS, which
 mends Found 4 for every bench; `tools/machine.py topology` — the cores, each core's logical
@@ -228,8 +231,8 @@ run by run on the machine named, on the rows it can move:
 
 | variant | machine | form | isolates |
 |---|---|---|---|
-| V1 placements | Linux | `taskset -c` with `topology`'s lists — at 15 workers one thread per core on two L3 slices, both threads of 8 cores on one slice, and spread over all eight slices; at 63 one thread per core, and both threads of 32 cores, as Windows packs its group 0 | SMT and the slices' crossings; what group 0's packing costs (S5, S6) |
-| V2 groups | Windows | `--workers 15`, 63 and 127 where Windows places them; at 15 one thread per core and both threads of 8 cores within one group (`cmd /c start /affinity`), the readings taken outside the pinned process | the groups against V1's placements (S4) |
+| V1 placements | Linux | `taskset -c` with `topology`'s lists — at 15 workers one thread per core on two L3 slices, both threads of 8 cores on one slice, and spread over all eight slices; at 63 one thread per core, and both threads of 32 cores, as Windows packs its group 0; and (D56) at 8, 16, 32 and 64 workers k workers on k cores, one thread each, against k workers on k/2 cores, both threads, each spread evenly over the L3 slices, for `family_costs --only scaling` and `sched_costs --only futures` | SMT and the slices' crossings; what group 0's packing costs; what sharing cores costs a parallel row at equal worker counts (S5, S6) |
+| V2 groups | Windows | `--workers 15`, 63 and 127 where Windows places them; at 15 one thread per core and both threads of 8 cores within one group (`cmd /c start /affinity`), the readings taken outside the pinned process; and (D56) at 8, 16 and 32 workers k workers on k cores against k workers on k/2 cores within group 0, at 64 group 0's 32 cores with both threads, the siblings read from `topology` | the groups against V1's placements; the cores' sharing, which the default 63 workers packed onto group 0 pay (S4, S5) |
 | V3 the tick | Windows | the measuring feature `timer-period`: `timeBeginPeriod(1)` for our own process's life (`mt-platform`; Amendments) | the tick in the timed waits, the idle workers' park, the parallel suite (Found 3) |
 | V4 the heap's arm | Windows | the measuring feature `zeroed-semispaces`: the Mac's and Linux's semispaces on Windows, for `manytalk` runs only (one process bears their 4 GiB of commit, ADR-024 Context item 7) | the committed prefix at each word access (Found 1) |
 | V5 code generation | Linux; the Mac optional | `-C target-cpu=znver5` and `x86-64-v3` against the default `x86-64`; on the Mac `native` against the default `apple-m1` | P's code-generation part (S5) |
@@ -439,6 +442,34 @@ out of this test."
    and kept marked when both tries read so. The hold's idle floor (ten readings) and every reading
    in busy threads are still recorded. The release machine keeps its 5 %.
 
+## The owner's addition (D56, 2026-11-02)
+
+The owner added a test to the round (15:48): "We should also consider some test to distinguish
+timings on hyper-threading vs. real cores." The integrator recorded it as D56; slice WS-P3.1
+builds it into the kit:
+
+1. **A section `smt` of `platform_costs`** (B.2's table), on both x86 machines — on macOS it says
+   "not applicable": the Mac has no SMT, and macOS pins no thread to a core. Four workloads: (i)
+   `interp`'s monomorphic send loop through `manytalk run` under the reference executor, (ii) a
+   pure integer loop in Rust, the hardware's reference, (iii) the memory chase over a working set
+   past an L3 slice, latency-bound, and (iv) a streaming read, bandwidth-bound; each on three
+   placements read from `tools/machine.py topology`, never assumed: (A) one copy alone on a core,
+   its sibling idle, (B) two copies on one core's two hardware threads, (C) two copies on two cores
+   of one L3 slice, the core-against-core reference. It reports each copy's time and the total
+   throughput, the **SMT yield** — throughput (B) / throughput (A) — and the **per-thread
+   slowdown** — time (B) / time (A) —, and two mixed pairs on one core: the interpreter's loop
+   beside a sibling running (iii), and beside one running (iv). Medians of 5, every run bracketed.
+2. **Equal worker counts on real cores against hyper-threads** (C.1's V1 and V2): at k = 8, 16,
+   32 and 64 workers, k workers on k cores — one thread each, spread evenly over the L3 slices —
+   against k workers on k/2 cores, both threads, for set A's parallel rows and set B's scaling
+   rows, `family_costs --only scaling` and `sched_costs --only futures`: on Linux V1's `taskset`
+   placements extended, on Windows V2's affinity masks within one group, the siblings read from
+   the topology. The 15- and 63-worker placements stay.
+3. **S5 gets SMT as a named part**: the yield per workload class, and how much of a parallel row's
+   cost at a given worker count comes from sharing cores. On Windows the default 63 workers end up
+   packed onto group 0's 32 cores with their siblings (ADR-024's notes of slice N2.1), so the test
+   also prices that packing.
+
 ## Implementation notes of slice P3.1 (WS-P3, 2026-11-02)
 
 Slice WS-P3.1 built the kit of F.2's row on main fd0bcabd, this record's defaults applying until
@@ -468,9 +499,12 @@ measurement: the slice's runs on the three machines were smoke runs, without hol
   and V1's and V2's lists `w15-cores`, `w15-smt`, `w15-spread`, `w63-cores` and `w63-smt`, each
   worker count's processors one more than its workers (the process's other threads), built from
   the cores and slices as read — one thread per core with the slices filled in turn, both threads
-  of half as many cores, one thread per core round-robin over the slices —, as `taskset -c`'s
-  list and on Windows as the group and mask `start /affinity` takes. macOS pins no thread of a
-  user process: no placement there. Read on the two x86 machines (read only), each system's own
+  of half as many cores, one thread per core round-robin over the slices —, and D56's `k8-cores`,
+  `k8-smt` to `k64-cores`, `k64-smt`, k processors for k workers, k cores or k/2 cores' both
+  threads, round-robin over the slices, within group 0 where there are several groups, as
+  `taskset -c`'s list and on Windows as the group and mask `start /affinity` takes. macOS pins no
+  thread of a user process: no placement there. Read on the two x86 machines (read only), each
+  system's own
   numbering: on the owner's Linux machine 64 cores of two threads (cpu N and N + 64), eight L3
   slices of 32 MiB (`0-7,64-71` to `56-63,120-127`), one group — `pair-smt` `0,64`,
   `pair-slice` `0-1`, `pair-cross` `0,8`, `w15-smt` `0-7,64-71`, `w63-smt` `0-31,64-95` —; on the
@@ -512,7 +546,18 @@ measurement: the slice's runs on the three machines were smoke runs, without hol
     algorithm; `--max-mib`), 2²⁴ dependent loads a run; a sum of every word of 2 GiB and a
     `copy_from_slice` of 1 GiB into 1 GiB (`--stream-mib`) on 1, 8 and one thread per core
     (`machine.py describe --json`'s cores: 64 on both x86 machines, 16 on the Mac; `--threads`),
-    GB/s, the copy counting what it reads and writes.
+    GB/s, the copy counting what it reads and writes;
+  - `smt` (D56): a copy's work — 4 million sends (the interpreter's), 2³⁰ steps of four
+    multiply–xorshift chains, 2²³ loads of the chase over its own 256 MiB, 64 sums of its own
+    512 MiB — run alone on `pair-smt`'s first CPU (A), twice on `pair-smt` (B) and twice on
+    `pair-slice` (C), and the interpreter's copy beside a background copy of (iii) or (iv) on
+    `pair-smt`. Each run is a child of the bench (`--smt-child`) started inside the placement —
+    `taskset -c` on Linux, where every copy is pinned to its own CPU as `wake`'s threads are (the
+    interpreter's process by `taskset -c`) and reads it back; `cmd /c start /b /wait /affinity`
+    on Windows, (A)'s mask the lowest bit of `pair-smt`'s, the copies where the system puts them
+    inside the mask —, so the parent's readings stay outside the pinned process (V2's rule); the
+    copies start together, threads at a barrier and the interpreter's two processes at one
+    instant of the wall clock after their image loads.
 - The measuring feature `timer-period` (V3): `mt_platform::TimerPeriod` (`timeBeginPeriod` at
   `begin`, `timeEndPeriod` at its drop; ADR-007's note), held by `manytalk`'s `main` and by
   `platform_costs`' `main` for their lives on Windows when built with the feature, with a test on
@@ -526,8 +571,10 @@ measurement: the slice's runs on the three machines were smoke runs, without hol
   toolchain checked, the binaries built and an image from the checkout's corpus (a variant's
   builds from `git archive` of `HEAD` in `--builds DIR/b0`, `b1`, …, one length), the idle floor
   of ten readings, then every command in the set's order, a variant's configurations alternating
-  run by run, each command a process tree under `--limit`, its environment grown by `--pad`
-  bytes, one JSON line a run in `DIR/runs.jsonl`, every `token=` redacted. **The quiet limit**
+  run by run — each command under the configurations it names (`Command.configs`), V1's and
+  V2's rows under the placements of their worker counts, D56's at 8, 16, 32 and 64 workers —,
+  each command a process tree under `--limit`, its environment grown by `--pad` bytes, one JSON
+  line a run in `DIR/runs.jsonl`, every `token=` redacted. **The quiet limit**
   is the named setting `QUIET_LIMITS` — 1 % on Linux and Windows, 5 % on macOS, the owner's
   decision D55 — (`--quiet-limit P` for one run): a hold begins only when its floor lies under
   it, a command waits up to `--settle` seconds for a reading under it, every bench gets it as
