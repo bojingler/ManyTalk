@@ -2,16 +2,16 @@
 
 Status: Proposed (2026-11-02). Written in a design round between M8 and M9 by the owner's decision
 D54, a round that measures and ships nothing. The owner settled the Linux machine's toolchain, the
-status of a timing on either machine and the reading of both before it was written ("Decided
-before this record"); two questions remain ("Open questions" at the end). It decides the questions
-the study answers and what counts as explained, the measurement set, its variants, the protocol on
-each machine, where the results live and the slices. Date: 2026-11-02. Spec: §34.4 (each cost
-measured separately), §27 (the scheduler; blocking services on their own facility), §29.1
-(collection against live heap, roots and workers); ADR-021 E (the §34.4 baseline and its method),
-ADR-022 G.2 and J rows 2 and 10 (the measurement rules, the warm checks, the machine line),
-ADR-024 B.6, B.8, F and its notes of slices N1.1 to N2.1 and K11, CONTRIBUTING.md "The release"
-item 1; roadmap decisions D39 (the checks bind the release machine), D52 (the platform crate), D53
-and D54.
+status of a timing on either machine and the reading of both before it was written ("Decided before
+this record"); its two open questions decided by the owner the same day (D55, "Owner decisions" at
+the end). It decides the questions the study answers and what counts as explained, the measurement
+set, its variants, the protocol on each machine, where the results live and the slices. Date:
+2026-11-02. Spec: §34.4 (each cost measured separately), §27 (the scheduler; blocking services on
+their own facility), §29.1 (collection against live heap, roots and workers); ADR-021 E (the §34.4
+baseline and its method), ADR-022 G.2 and J rows 2 and 10 (the measurement rules, the warm checks,
+the machine line), ADR-024 B.6, B.8, F and its notes of slices N1.1 to N2.1 and K11, CONTRIBUTING.md
+"The release" item 1; roadmap decisions D39 (the checks bind the release machine), D52 (the platform
+crate), D53 and D54.
 
 ## Context
 
@@ -398,6 +398,8 @@ name, alias or account appears in anything committed.
 
 ## Open questions (defaults apply until decided)
 
+*Both decided by the owner on 2026-11-02 (D55, "Owner decisions" below).*
+
 1. **The optional configuration experiments** (C.2): O1, VBS with HVCI off for one session; O2, a
    Defender exclusion of the work directory for one session; O3, a session-wide 1 ms timer, only on
    V3's outcome — each changed and restored by the owner, last in P3.3. *Default and
@@ -413,3 +415,26 @@ name, alias or account appears in anything committed.
 
 The choices left to the owner's taste stand as proposed: the stream letter `WS-P3` and the
 sections' headings.
+
+## Owner decisions (D55, 2026-11-02)
+
+The owner answered both questions (15:30): "Please consider either machine (Windows / Linux) as
+quite below 1% CPU. I am not sure about the system wide 1 ms timer on windows. We should consider
+standard installations. However, we may later still do A/B tests for Hyper-Visor influence and add
+specific notes on what can still be optimized on specific platforms. Maybe we'll have first hints
+out of this test."
+
+1. **The configuration experiments** (question 1; C.2): none in this round. Both machines are
+   measured as standard installations — the Windows machine with its hypervisor,
+   virtualization-based security and HVCI, Defender's real-time protection and the system's timer as
+   they are. O3, a session-wide timer, is dropped; O1 (VBS and HVCI off) and O2 (a Defender
+   exclusion) are left to a later A/B test of the hypervisor's influence, which the owner may still
+   ask for. V3, our own process's timer request, stays: it changes no configuration, and a shipped
+   build could make the same request on a standard installation. P3.5 reports what the round hints
+   about the hypervisor's share — the wake, the timers, process start — and notes per platform what
+   could still be optimized.
+2. **The quiet rule on the two x86 machines** (question 2; D.4): quiet means total CPU below 1 %
+   (the integrator reads the owner's "quite" as "quiet"), about 1.3 of 128 hardware threads, in
+   place of 5 %, for a hold to begin and for every run; a run read at 1 % or more is repeated once
+   and kept marked when both tries read so. The hold's idle floor (ten readings) and every reading
+   in busy threads are still recorded. The release machine keeps its 5 %.
