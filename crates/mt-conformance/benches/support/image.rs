@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{Args, median};
+use super::{Args, inherited_pad, median};
 
 /// The release binary's file name: `manytalk`, `manytalk.exe` on Windows (ADR-024 B.14, F.3).
 pub fn binary_name() -> String {
@@ -82,9 +82,11 @@ impl Cli {
     }
 
     /// Runs `doit` with the `run` options `flags` and answers the integers of the Array it
-    /// printed; a failed run fails the bench with the doit and what it printed.
+    /// printed; a failed run fails the bench with the doit and what it printed. The doit's
+    /// environment is grown as this bench's own was (`MT_PAD`, [`inherited_pad`]: none unless the
+    /// platform study's driver grew it; ADR-025 D.6).
     pub fn run(&self, flags: &[String], doit: &str) -> Vec<f64> {
-        self.try_run_padded(flags, doit, 0)
+        self.try_run_padded(flags, doit, inherited_pad())
             .unwrap_or_else(|report| panic!("{flags:?} {doit}\n{report}"))
     }
 
@@ -98,7 +100,7 @@ impl Cli {
 
     /// [`run`](Self::run), answering what the run printed instead of failing the bench.
     pub fn try_run(&self, flags: &[String], doit: &str) -> Result<Vec<f64>, String> {
-        self.try_run_padded(flags, doit, 0)
+        self.try_run_padded(flags, doit, inherited_pad())
     }
 
     fn try_run_padded(&self, flags: &[String], doit: &str, pad: usize) -> Result<Vec<f64>, String> {
