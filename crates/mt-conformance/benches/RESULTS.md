@@ -7142,8 +7142,91 @@ Linux machine (ADR-025 E, F.2).*
 
 ## The platform study (ADR-025): the owner's Windows machine
 
-*Slice WS-P3.3 writes this section: ADR-025's sets and the variants V2, V3 and V4 on the owner's
-Windows machine (ADR-025 E, F.2).*
+ADR-025's measurement set on the owner's Windows machine, slice WS-P3.3 (ADR-025 B, C.1, D, E): the
+sets A (the categories), B (scaling), C (the suites) and the additions (`platform_costs` with the
+owner's addition D56's `smt`, and `sched_costs --only strings`), each in two sessions, and the
+variants V2 (the processor groups, with D56's equal worker counts), V3 (the measuring feature
+`timer-period`) and V4 (the measuring feature `zeroed-semispaces`), each alternating with the
+default run by run. **Data, not checks**: D39 binds the release machine alone and nothing here is
+a check; no number here is set against another machine's, which is slice P3.5's comparison. This
+heading does not name the §34.4 baseline, so `tools/baseline_check.py` keeps reading the release
+tree's section.
+
+*Draft of 2026-11-02, the preparation only: D.1, the variants' builds, the dry runs and the
+placement of `smt`'s interpreter pair below are data taken without a hold. The holds wait for the
+owner's decision on the machine's idle floor and on Process Lasso's ProBalance.*
+
+**Commit:** `1d72e355` — S, slice WS-P3.1's merge on main (ADR-025 D.1) — carried to the machine as
+a `git bundle` through its share and cloned there, the clone's `HEAD` checked against S.
+
+**The machine**, as `tools/machine.py describe` names it: AMD Ryzen Threadripper PRO 9985WX
+64-Cores (Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64
+(available_parallelism 64); 255 GiB of memory — eight DDR5 modules of 32 GB at 7 200 MT/s (rated
+4 800), one on each of the eight channels. `tools/machine.py topology`: a core's two hardware
+threads numbered next to each other, eight L3 slices of 16 logical processors, two processor
+groups of 64 logical processors (32 cores and four slices each). The system as
+`tools/platform_study.py state` read it: Windows 11 Pro, build 10.0.26300 (German display
+language), the power plan High performance (`8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`; core parking
+off), virtualization-based security running with HVCI (the kernel as Hyper-V's root partition),
+Defender's real-time protection on; 4 KiB pages. Process Lasso, installed by the owner, as the
+preparation found it (its configuration read, never changed): ProBalance on — a process's priority
+class lowered to below normal for at least 4.2 s when it uses more than 2 % of the machine for
+900 ms while the total is above 7 % (normal-priority processes only; services and the foreground
+excluded; no affinity restraint) —; its log records each restraint.
+
+**The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13) and cargo 1.99.1 (5f94df478 2026-08-27)
+through rustup 1.29.2. The work directory carries the override `1.99.1`, but inside the checkout
+the repository's `rust-toolchain.toml` (`stable`) is the nearer and wins: the builds use the
+account's `stable`, the same compiler (commit 58cf8f9c35b3…, as the `1.99.1` toolchain). The driver
+checks `rustc 1.99.1` at the start of every hold (D.1).
+
+**The binaries**, release builds of S (the benches in the bench profile), each over the image its
+own tree built from its corpus — every image 469685d6…bfe8, 12 810 920 bytes, main's byte for byte:
+
+| build | tree | `manytalk.exe` SHA-256 | bytes | for |
+|---|---|---|---:|---|
+| the checkout | `repo` | `6a5fdf6a…96a9` | 5 486 592 | sets A, B, C, the additions; V2 |
+| V3's default | `v3\b0`, a `git archive` of S | `4a804823…df9c` | 5 486 592 | V3 |
+| `timer-period` | `v3\b1`, the same | `323d2f1d…c179` | 5 487 104 | V3 |
+| V4's default | `v4\b0`, a `git archive` of S | `a99ec6eb…49de` | 5 486 592 | V4 |
+| `zeroed-semispaces` | `v4\b1`, the same | `70f69deb…2f07` | 5 422 592 | V4 |
+
+The default builds differ by their paths alone; a variant's two trees lie at paths of one length
+(D.2).
+
+### Where `smt`'s interpreter pair runs (P3.1's finding 8; data, no hold)
+
+P3.1's smoke run read the interpreter's SMT yield here at 1.12× where the in-process integer pair
+read 1.44×, and its finding 8 asked where the two `manytalk` processes of the pair run: on Windows
+they are placed only by the mask they inherit from `cmd /c start /b /wait /affinity`, never read
+back. The bench's own child (`--smt-child interp,interp`) was started as the bench starts it and
+watched from outside, on a machine reading 1.7 to 1.8 % (2026-11-02, 18:10 to 18:20): each
+process's groups and mask, each thread's group affinity and ideal processor, and every logical
+processor's load from the pair's start to its first exit (the raw processor counters).
+
+- Both processes of (B) inherit the child's mask `3` in the child's one group — group 0 in 4 of the
+  12 runs, group 1 in 8, as Windows chose (P3.1's finding 2) —, every thread's affinity the same,
+  the ideal processors the core's two threads in turn; both logical processors of that core read
+  98.4 to 100 % busy to the first exit. (C), mask `5`: the first threads of two cores busy, their
+  siblings idle (at most 3 %); (A), mask `1`: one logical processor busy.
+- The yield stays where P3.1 read it, and moves neither when each process is pinned to its own
+  thread of the core (its mask set to `1` and `2` as soon as it appeared, one copy a logical
+  processor) nor much with the zeroed semispaces of V4:
+
+| the interpreter's loop, 4 million sends, per copy, s | (A) alone | (B) one core's two threads | (C) two cores of a slice | yield (B)/(A) |
+|---|---:|---:|---:|---:|
+| the checkout's build | 1.161, 1.200, 1.172 | 2.028 to 2.090 (5 runs) | 1.128 to 1.194 | 1.13× |
+| the same, each process pinned to its own thread | — | 2.020 to 2.143 (3 runs) | 1.137, 1.170 | 1.12× |
+| V4's default (`v4\b0`) | 1.164 | 2.078 to 2.104 (2 runs) | 1.173, 1.186 | 1.11× |
+| `zeroed-semispaces` (`v4\b1`) | 1.030 | 1.718 to 1.735 (2 runs) | 1.024, 1.062 | 1.19× |
+
+The yield is twice (A)'s median over the median of (B)'s runs, a run's time the mean of its two
+copies, as the bench computes it.
+
+Each `manytalk run` holds seven threads under the reference executor, its main thread 690 to
+920 ms of each 0.9 s and the six others 0 to 125 ms (Windows' tick-quantized accounting). Once in
+about 25 such processes ProBalance lowered a single-threaded `manytalk.exe` alone on one logical
+processor to below normal for its last second (an (A) run, 1.200 s).
 
 ## The platform study (ADR-025): the three machines compared
 
