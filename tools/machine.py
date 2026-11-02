@@ -23,6 +23,22 @@ F.3; the owner's decision D52; slice WS-N1.2). Standard library only; macOS, Win
   calling thread's group — on the owner's machine 64 of the 128 logical processors: with eight
   processes busy on group 1 the calling group read 1.81 % while the groups summed read 7.36 % (PDH's
   ``Processor Information`` 7.65 %); on Linux ``/proc/stat``.
+- **The topology** (ADR-025 B.2, C.1; slice WS-P3.1): the cores with their logical processors, the
+  L3 slices and the processor groups, read from ``/sys`` on Linux (``topology/core_cpus_list``,
+  the ``cache/index*`` of level 3) and from ``GetLogicalProcessorInformationEx`` on Windows — never
+  assumed from the other system's numbering: on the owner's Linux machine cpu N and N + 64 are one
+  core's two threads, on Windows a core's two threads are numbered next to each other —, and the
+  platform study's **named placements**: the ``wake`` section's pairs (``pair-smt``, one core's two
+  threads; ``pair-slice``, two cores of one L3 slice; ``pair-cross``, two slices) and V1's and V2's
+  lists for 15 and 63 workers, one processor more than the workers (``w15-cores``, one thread per
+  core with the slices filled in turn; ``w15-smt``, both threads of 8 cores; ``w15-spread``, one
+  thread per core over every slice; ``w63-cores``; ``w63-smt``, both threads of 32 cores, as
+  Windows packs its group 0), and for the owner's addition D56 the equal worker counts on cores
+  against hyper-threads, ``k8-cores`` and ``k8-smt`` to ``k64-cores`` and ``k64-smt``: k workers
+  on k cores, one thread each, against k workers on k / 2 cores, both threads, each spread evenly
+  over the L3 slices, within group 0 where there are several groups — each as ``taskset -c``'s
+  list and, on Windows, as the group and the mask ``cmd /c start /affinity`` takes when it lies in
+  one group. macOS pins no thread of a user process: no placement there.
 - **The test threads** the stage gates give the Rust rows and the exit tests (``--test-threads``,
   G.3 and D.2; D52): those take about 4 GB per test thread — 64.4 GB on the release machine's 16 —,
   and ``cargo test`` starts one per unit of parallelism, so the gates pass ``--test-threads N`` when
@@ -35,12 +51,16 @@ Usage:
     tools/machine.py [describe] [--json]     the machine in one line (or its facts as JSON)
     tools/machine.py name                      the processor's name
     tools/machine.py cpu [--interval S]        the total CPU usage in per cent (user + sys)
+    tools/machine.py topology [--json] [--placement NAME [--mask]]
+                                               the cores, L3 slices, groups and named placements, or
+                                               one placement's list (GROUP:MASK with --mask)
     tools/machine.py test-threads [--per-thread-gib G] [--memory-share F] [--explain]
                                                the gates' test threads, or nothing where cargo's
                                                default fits (--explain: why, on standard error)
 
-Exit codes: 0; 1 when a fact cannot be read (``cpu`` where no reading is possible); 2 a bad
-argument.
+Exit codes: 0; 1 when a fact cannot be read (``cpu`` where no reading is possible, ``topology
+--placement`` a placement the machine has not, or with ``--mask`` one that spans the groups); 2 a
+bad argument.
 """
 
 from __future__ import annotations
@@ -335,6 +355,373 @@ def usage_of(first: list[tuple[float, float, float]], second: list[tuple[float, 
     return max(0.0, min(100.0, 100.0 * busy / total))
 
 
+# --- the topology (ADR-025 B.2, C.1 V1 and V2; slice WS-P3.1) ------------------------------------
+
+@dataclass(frozen=True)
+class Core:
+    """One core: its logical processors in the machine's numbering, ascending (Linux's CPU numbers;
+    on Windows each group's processors after the groups before it), its processor group and its L3
+    slice — an index into :attr:`Topology.slices`, ``None`` where no L3 is known."""
+    cpus: tuple[int, ...]
+    group: int = 0
+    slice: int | None = None
+
+
+@dataclass(frozen=True)
+class Placement:
+    """A named placement: its logical processors and what the study runs on them."""
+    name: str
+    cpus: tuple[int, ...]
+    what: str
+
+
+@dataclass(frozen=True)
+class Topology:
+    """The cores with their logical processors, the L3 slices and the processor groups, as read
+    (``/sys`` on Linux, ``GetLogicalProcessorInformationEx`` on Windows), never assumed from
+    another system's numbering: on the owner's Linux machine cpu N and N + 64 are one core's two
+    threads, while Windows numbers a core's two threads next to each other."""
+    system: str
+    cores: tuple[Core, ...]
+    slices: tuple[tuple[int, ...], ...] = ()
+    groups: tuple[tuple[int, ...], ...] = ()
+    group_bases: tuple[int, ...] = (0,)
+    l3_bytes: int | None = None
+    source: str = ""
+    pins: bool = True
+
+    @property
+    def logical(self) -> int:
+        return sum(len(core.cpus) for core in self.cores)
+
+    def group_of(self, cpu: int) -> int | None:
+        for group, cpus in enumerate(self.groups):
+            if cpu in cpus:
+                return group
+        return None
+
+    def mask(self, cpus) -> tuple[int, int] | None:
+        """On Windows ``(group, mask)`` of ``cpus`` when they lie in one processor group — the mask
+        that ``cmd /c start /affinity`` takes (hexadecimal) —, else ``None``; ``None`` on every
+        other system, where ``taskset -c`` takes the list."""
+        if self.system != "Windows":
+            return None
+        groups = {self.group_of(cpu) for cpu in cpus}
+        if len(groups) != 1 or None in groups:
+            return None
+        group = groups.pop()
+        base = self.group_bases[group] if group < len(self.group_bases) else 0
+        return group, sum(1 << (cpu - base) for cpu in cpus)
+
+    def placements(self) -> dict[str, Placement]:
+        """The named placements of ADR-025: the ``wake`` section's pairs, and V1's and V2's lists for
+        15 and 63 workers — each worker count's processors one more than its workers, for the
+        process's other threads (module documentation)."""
+        out: dict[str, Placement] = {}
+        cores = list(self.cores)
+        if not cores or not self.pins:
+            return out
+
+        def add(name: str, cpus, what: str) -> None:
+            if cpus:
+                out[name] = Placement(name, tuple(sorted(cpus)), what)
+
+        first = cores[0]
+        if len(first.cpus) >= 2:
+            add("pair-smt", first.cpus[:2], "the wake pair on one core's two threads")
+        if first.slice is not None:
+            same = [c for c in cores[1:] if c.slice == first.slice]
+            other = [c for c in cores[1:] if c.slice is not None and c.slice != first.slice]
+            if same:
+                add("pair-slice", (first.cpus[0], same[0].cpus[0]), "the wake pair on two cores of one L3 slice")
+            if other:
+                add("pair-cross", (first.cpus[0], other[0].cpus[0]), "the wake pair on two L3 slices")
+        by_slice = self.cores_by_slice()
+        ordered = [core for slice_cores in by_slice for core in slice_cores]
+        for workers in (15, 63):
+            threads = workers + 1
+            if len(ordered) >= threads:
+                add(f"w{workers}-cores", [c.cpus[0] for c in ordered[:threads]],
+                    f"{workers} workers: one thread per core, the L3 slices filled in turn")
+            smt = [c for c in ordered if len(c.cpus) >= 2]
+            if len(smt) >= threads // 2:
+                add(f"w{workers}-smt", [cpu for c in smt[:threads // 2] for cpu in c.cpus[:2]],
+                    f"{workers} workers: both threads of {threads // 2} cores, the L3 slices filled in turn")
+            if len(by_slice) > 1 and len(ordered) >= threads:
+                spread = [c.cpus[0] for c in round_robin(by_slice, threads)]
+                packed = [c.cpus[0] for c in ordered[:threads]]
+                if len(spread) == threads and len(set(spread)) == threads and sorted(spread) != sorted(packed):
+                    add(f"w{workers}-spread", spread,
+                        f"{workers} workers: one thread per core, spread over every L3 slice")
+        # The owner's addition D56: k workers on k cores, one thread each, against k workers on k / 2
+        # cores, both threads, each spread evenly over the L3 slices — within one processor group
+        # where there are several (Windows: start /affinity pins within one group).
+        pool = self.cores_by_slice(group=0 if len(self.groups) > 1 else None)
+        where = " of group 0" if len(self.groups) > 1 else ""
+        for k in (8, 16, 32, 64):
+            cores_k = round_robin(pool, k)
+            if len(cores_k) == k:
+                add(f"k{k}-cores", [c.cpus[0] for c in cores_k],
+                    f"{k} workers on {k} cores{where}, one thread each, spread evenly over the L3 slices")
+            smt_pool = [[c for c in slice_cores if len(c.cpus) >= 2] for slice_cores in pool]
+            smt_k = round_robin(smt_pool, k // 2)
+            if len(smt_k) == k // 2:
+                add(f"k{k}-smt", [cpu for c in smt_k for cpu in c.cpus[:2]],
+                    f"{k} workers on {k // 2} cores{where}, both threads, spread evenly over the L3 slices")
+        return out
+
+    def cores_by_slice(self, group: int | None = None) -> list[list[Core]]:
+        """The cores of each L3 slice in turn, the slices in their order — of processor group
+        ``group`` alone when given —; one list of every core when no slice is known. A slice none
+        of whose cores is in the group is left out."""
+        cores = [core for core in self.cores if group is None or core.group == group]
+        if not self.slices or any(core.slice is None for core in cores):
+            return [cores]
+        lists = [[core for core in cores if core.slice == s] for s in range(len(self.slices))]
+        return [cores_ for cores_ in lists if cores_]
+
+    def to_json(self) -> dict:
+        placements = {}
+        for name, placement in self.placements().items():
+            masked = self.mask(placement.cpus)
+            placements[name] = {
+                "cpus": list(placement.cpus),
+                "list": cpu_list(placement.cpus),
+                "group": masked[0] if masked else None,
+                "mask": f"{masked[1]:x}" if masked else None,
+                "what": placement.what,
+            }
+        return {
+            "system": self.system,
+            "source": self.source,
+            "cores": [{"cpus": list(c.cpus), "group": c.group, "slice": c.slice} for c in self.cores],
+            "logical": self.logical,
+            "slices": [list(s) for s in self.slices],
+            "l3_bytes": self.l3_bytes,
+            "groups": [list(g) for g in self.groups],
+            "group_bases": list(self.group_bases),
+            "placements": placements,
+        }
+
+    def describe(self) -> list[str]:
+        threads = sorted({len(c.cpus) for c in self.cores})
+        per_core = "/".join(str(n) for n in threads)
+        lines = [f"{self.system}: {len(self.cores)} cores, {self.logical} logical processors, {per_core} per core; "
+                 f"{len(self.slices) or 'no'} L3 slices"
+                 + (f" of {self.l3_bytes // 2 ** 20} MiB" if self.l3_bytes else "")
+                 + f"; {max(1, len(self.groups))} processor group{'s' if len(self.groups) > 1 else ''} ({self.source})"]
+        for k, cpus in enumerate(self.slices):
+            members = [c for c in self.cores if c.slice == k]
+            lines.append(f"  L3 slice {k}: cpus {cpu_list(cpus)} ({len(members)} cores)")
+        for g, cpus in enumerate(self.groups):
+            lines.append(f"  group {g}: cpus {cpu_list(cpus)}")
+        placements = self.placements()
+        if placements:
+            windows = self.system == "Windows"
+            lines.append("  placements (" + ("cmd /c start /affinity MASK, within the group named"
+                                             if windows else "taskset -c LIST") + "):")
+            for name, placement in placements.items():
+                where = cpu_list(placement.cpus)
+                if windows:
+                    masked = self.mask(placement.cpus)
+                    where += f" (group {masked[0]} mask {masked[1]:x})" if masked else " (spans the groups)"
+                lines.append(f"    {name}: {where}: {placement.what}")
+        else:
+            lines.append("  no placements: the system pins no thread for a user process")
+        return lines
+
+
+def round_robin(lists: list[list[Core]], count: int) -> list[Core]:
+    """``count`` cores taken from ``lists`` in turn — the first of each list, then the second of
+    each, … —; fewer when the lists hold fewer."""
+    out: list[Core] = []
+    depth = 0
+    while len(out) < count:
+        row = [cores[depth] for cores in lists if depth < len(cores)]
+        if not row:
+            break
+        out.extend(row[:count - len(out)])
+        depth += 1
+    return out
+
+
+def parse_cpu_list(text: str | None) -> list[int]:
+    """The CPUs of a list in ``/sys``'s syntax, ``0-7,64-71``; none for an empty or missing one."""
+    cpus: list[int] = []
+    for part in (text or "").strip().split(","):
+        part = part.strip()
+        if not part:
+            continue
+        low, _, high = part.partition("-")
+        cpus.extend(range(int(low), int(high or low) + 1))
+    return cpus
+
+
+def cpu_list(cpus) -> str:
+    """``cpus`` in ``/sys``'s and ``taskset -c``'s list syntax, runs collapsed: ``0-7,64-71``."""
+    out, run = [], []
+    for cpu in sorted(set(cpus)):
+        if run and cpu == run[-1] + 1:
+            run.append(cpu)
+            continue
+        if run:
+            out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+        run = [cpu]
+    if run:
+        out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+    return ",".join(out)
+
+
+def _read_file(path: str) -> str | None:
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def linux_topology(read=_read_file, root: str = "/sys/devices/system/cpu") -> Topology:
+    """The topology from ``/sys``: each online CPU's ``topology/core_cpus_list`` (its core's
+    threads) and the ``cache/index*`` whose ``level`` is 3 (its L3's ``shared_cpu_list``); one
+    processor group. ``read`` stands in for the file system in the tests."""
+    online = parse_cpu_list(read(f"{root}/online")) or list(range(os.cpu_count() or 1))
+    core_sets: dict[tuple[int, ...], None] = {}
+    slice_sets: dict[tuple[int, ...], None] = {}
+    l3_of: dict[int, tuple[int, ...]] = {}
+    l3_bytes = None
+    for cpu in online:
+        base = f"{root}/cpu{cpu}"
+        siblings = parse_cpu_list(read(f"{base}/topology/core_cpus_list")
+                                  or read(f"{base}/topology/thread_siblings_list")) or [cpu]
+        core_sets.setdefault(tuple(c for c in siblings if c in online) or (cpu,), None)
+        for index in range(8):
+            level = (read(f"{base}/cache/index{index}/level") or "").strip()
+            if not level:
+                continue
+            if level == "3":
+                shared = tuple(c for c in parse_cpu_list(read(f"{base}/cache/index{index}/shared_cpu_list"))
+                               if c in online)
+                if shared:
+                    slice_sets.setdefault(shared, None)
+                    l3_of[cpu] = shared
+                size = (read(f"{base}/cache/index{index}/size") or "").strip().upper()
+                if l3_bytes is None and size:
+                    l3_bytes = _cache_size(size)
+                break
+    slices = tuple(sorted(slice_sets, key=min))
+    cores = []
+    for cpus in sorted(core_sets, key=min):
+        shared = l3_of.get(cpus[0])
+        cores.append(Core(tuple(sorted(cpus)), 0, slices.index(shared) if shared in slices else None))
+    return Topology("Linux", tuple(cores), slices, (tuple(sorted(online)),), (0,), l3_bytes, "/sys")
+
+
+def _cache_size(text: str) -> int | None:
+    """``32768K`` (``/sys``'s form) in bytes."""
+    found = re.fullmatch(r"(\d+)\s*([KMG]?)B?", text)
+    if not found:
+        return None
+    return int(found.group(1)) * {"": 1, "K": 2 ** 10, "M": 2 ** 20, "G": 2 ** 30}[found.group(2)]
+
+
+# GetLogicalProcessorInformationEx's relationships and the cache type it reports for a unified cache.
+RELATION_PROCESSOR_CORE, RELATION_CACHE, RELATION_GROUP, RELATION_ALL = 0, 2, 4, 0xFFFF
+CACHE_UNIFIED = 0
+
+
+def parse_logical_processor_information(buffer: bytes) -> tuple[list, list, list]:
+    """``(cores, caches, groups)`` from ``GetLogicalProcessorInformationEx``'s records (x64 layout):
+    each core ``(flags, [(mask, group)…])``, each cache ``(level, type, size, [(mask, group)…])``,
+    each active group ``(active processors, active mask)``. A record of another relationship is
+    skipped; a cache's ``GroupCount`` 0 (an older system's) counts as one mask."""
+    import struct
+
+    cores, caches, groups = [], [], []
+    offset = 0
+    while offset + 8 <= len(buffer):
+        relationship, size = struct.unpack_from("<II", buffer, offset)
+        if size < 8 or offset + size > len(buffer):
+            break
+        body = offset + 8
+        if relationship == RELATION_PROCESSOR_CORE:
+            (flags,) = struct.unpack_from("<B", buffer, body)
+            (count,) = struct.unpack_from("<H", buffer, body + 22)
+            masks = [struct.unpack_from("<QH", buffer, body + 24 + 16 * k) for k in range(count)]
+            cores.append((flags, masks))
+        elif relationship == RELATION_CACHE:
+            level, _, _, cache_size, kind = struct.unpack_from("<BBHII", buffer, body)
+            (count,) = struct.unpack_from("<H", buffer, body + 30)
+            masks = [struct.unpack_from("<QH", buffer, body + 32 + 16 * k) for k in range(max(1, count))]
+            caches.append((level, kind, cache_size, masks))
+        elif relationship == RELATION_GROUP:
+            _, active = struct.unpack_from("<HH", buffer, body)
+            for g in range(active):
+                at = body + 24 + 48 * g
+                _, active_count = struct.unpack_from("<BB", buffer, at)
+                (mask,) = struct.unpack_from("<Q", buffer, at + 40)
+                groups.append((active_count, mask))
+        offset += size
+    return cores, caches, groups
+
+
+def windows_topology_from(cores_raw, caches_raw, groups_raw) -> Topology:
+    """The topology from parsed records: a group's processors numbered after the groups before it
+    (64 · group + bit on the owner's machine, whose groups hold 64 each)."""
+    bases, base = [], 0
+    for _, mask in groups_raw:
+        bases.append(base)
+        base += mask.bit_length()
+    bases = bases or [0]
+
+    def cpus_of(masks) -> tuple[int, ...]:
+        out = []
+        for mask, group in masks:
+            offset = bases[group] if group < len(bases) else 64 * group
+            out.extend(offset + bit for bit in range(mask.bit_length()) if mask >> bit & 1)
+        return tuple(sorted(out))
+
+    groups = tuple(cpus_of([(mask, g)]) for g, (_, mask) in enumerate(groups_raw))
+    slice_sets = sorted({cpus_of(masks) for level, kind, _, masks in caches_raw
+                         if level == 3 and kind == CACHE_UNIFIED and cpus_of(masks)}, key=min)
+    l3_bytes = next((size for level, kind, size, _ in caches_raw if level == 3 and kind == CACHE_UNIFIED), None)
+    cores = []
+    for _, masks in cores_raw:
+        cpus = cpus_of(masks)
+        if not cpus:
+            continue
+        slice_index = next((k for k, members in enumerate(slice_sets) if cpus[0] in members), None)
+        cores.append(Core(cpus, masks[0][1], slice_index))
+    cores.sort(key=lambda c: c.cpus[0])
+    return Topology("Windows", tuple(cores), tuple(slice_sets), groups, tuple(bases), l3_bytes,
+                    "GetLogicalProcessorInformationEx")
+
+
+def windows_topology() -> Topology:
+    ctypes, wt, k32, _, _ = _kernel32()
+    size = wt.DWORD(0)
+    k32.GetLogicalProcessorInformationEx(RELATION_ALL, None, ctypes.byref(size))
+    buffer = ctypes.create_string_buffer(size.value)
+    if not size.value or not k32.GetLogicalProcessorInformationEx(RELATION_ALL, buffer, ctypes.byref(size)):
+        raise OSError(ctypes.get_last_error(), "GetLogicalProcessorInformationEx failed")
+    return windows_topology_from(*parse_logical_processor_information(buffer.raw[:size.value]))
+
+
+def darwin_topology() -> Topology:
+    """macOS: one thread a core, no L3 slices it names and no affinity for a user process, so no
+    placement; the cores counted from ``hw.physicalcpu``."""
+    cores = _int(sysctl("hw.physicalcpu")) or (os.cpu_count() or 1)
+    return Topology("macOS", tuple(Core((k,)) for k in range(cores)), (), (tuple(range(cores)),), (0,), None,
+                    "sysctl", pins=False)
+
+
+def topology() -> Topology:
+    if WINDOWS:
+        return windows_topology()
+    if DARWIN:
+        return darwin_topology()
+    return linux_topology()
+
+
 # --- what the tools ask --------------------------------------------------------------------------
 
 def facts() -> Facts:
@@ -375,6 +762,36 @@ def test_threads(machine: Facts, *, per_thread_gib: float = PER_TEST_THREAD_GIB,
                   f"({budget / GIB:.0f} GiB)")
 
 
+def topology_command(args) -> int:
+    """``topology``: the description, its JSON, or one placement (exit 1 when the machine has no
+    such placement, or with ``--mask`` when it spans processor groups)."""
+    try:
+        topo = topology()
+    except OSError as error:
+        print(f"machine: the topology cannot be read here: {error}", file=sys.stderr)
+        return 1
+    if args.placement:
+        placement = topo.placements().get(args.placement)
+        if placement is None:
+            print(f"machine: no placement {args.placement!r} on this machine "
+                  f"(it has: {', '.join(topo.placements()) or 'none'})", file=sys.stderr)
+            return 1
+        if args.mask:
+            masked = topo.mask(placement.cpus)
+            if masked is None:
+                print(f"machine: the placement {args.placement!r} spans processor groups", file=sys.stderr)
+                return 1
+            print(f"{masked[0]}:{masked[1]:x}")
+        else:
+            print(cpu_list(placement.cpus))
+        return 0
+    if args.json:
+        print(json.dumps(topo.to_json(), indent=2))
+    else:
+        print("\n".join(topo.describe()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The machine's facts for the gates, the baseline check and the "
                                                  "benches (ADR-024 C.2, item 5; F.3; D52).")
@@ -382,6 +799,12 @@ def main(argv: list[str] | None = None) -> int:
     describe = sub.add_parser("describe", help="the machine in one line")
     describe.add_argument("--json", action="store_true", help="the facts as JSON")
     sub.add_parser("name", help="the processor's name")
+    topo = sub.add_parser("topology", help="the cores, their logical processors, the L3 slices, the groups and the "
+                                           "named placements (ADR-025 B.2)")
+    topo.add_argument("--json", action="store_true", help="the topology as JSON")
+    topo.add_argument("--placement", metavar="NAME", help="one placement's processors in taskset's list syntax")
+    topo.add_argument("--mask", action="store_true",
+                      help="with --placement: GROUP:MASK, the group and hexadecimal mask start /affinity takes")
     cpu = sub.add_parser("cpu", help="the total CPU usage in per cent, user + sys")
     cpu.add_argument("--interval", type=float, default=SAMPLE_SECONDS, metavar="S",
                      help="the seconds between the two readings (default 2, top's)")
@@ -390,6 +813,8 @@ def main(argv: list[str] | None = None) -> int:
     threads.add_argument("--memory-share", type=float, default=MEMORY_SHARE, metavar="F")
     threads.add_argument("--explain", action="store_true", help="say why on standard error")
     args = parser.parse_args(argv)
+    if args.what == "topology":
+        return topology_command(args)
     if args.what == "cpu":
         value = cpu_usage(args.interval)
         if value is None:

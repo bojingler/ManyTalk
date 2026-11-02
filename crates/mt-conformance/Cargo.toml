@@ -18,6 +18,14 @@ fault-injection = ["mt-ledger/fault-injection"]
 # (`mt_authority::tm::NoTick`), so that `tx_stress`, `shared_cells`, `tx_rows` and `tx_grants`
 # run under the alternative (`cargo test --release -p mt-conformance --features commit-no-tick`).
 commit-no-tick = ["mt-authority/commit-no-tick"]
+# ADR-025 V3 (slice WS-P3.1; never shipped): `platform_costs` asks for a 1 ms system timer for its
+# own life on Windows (`mt_platform::TimerPeriod`), so that its `timer` section's in-process waits
+# run under the finer tick, as the `timer-period` build of `manytalk` runs the doits.
+timer-period = ["mt-platform/timer-period"]
+# ADR-025 V4 (slice WS-P3.1; never shipped): `platform_costs`' `commit` rows over the zeroed
+# semispaces on Windows, as the `zeroed-semispaces` build of `manytalk` runs; for the bench alone,
+# never for this crate's tests, whose heaps on every thread would each commit 4 GiB at once.
+zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }
@@ -34,6 +42,11 @@ mt-tx = { path = "../mt-tx" }
 mt-syntax = { path = "../mt-syntax" }
 mt-compiler = { path = "../mt-compiler" }
 mt-boot = { path = "../mt-boot" }
+
+# The measuring feature `timer-period` of `platform_costs` (ADR-025 V3): the platform crate on
+# Windows alone, as `manytalk` has it.
+[target.'cfg(windows)'.dependencies]
+mt-platform = { path = "../mt-platform" }
 
 [dev-dependencies]
 # The model check of ADR-020's family protocol (C.8; D35, question 4: `stateright`, on ADR-007's list
@@ -80,4 +93,12 @@ harness = false
 # candidate taken, a thrashing workload, the n-way kernels, a `collect:` and the corpus's own work.
 [[bench]]
 name = "level0_costs"
+harness = false
+
+# ADR-025 B.2's bench (slice WS-P3.1; the platform study, measuring only): one core's interpreter
+# throughput, the wake, the timer, thread spawn, process start, commit and first touch, and the
+# memory's latency and bandwidth, each timed run bracketed by CPU readings; run through
+# `tools/platform_study.py` on the three machines, never by `scripts/check.sh`.
+[[bench]]
+name = "platform_costs"
 harness = false

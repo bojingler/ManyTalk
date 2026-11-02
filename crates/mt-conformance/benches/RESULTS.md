@@ -7131,6 +7131,24 @@ with the warm 10.83×, 8.88× and 5.62× beside them); with `--with-benches` gre
 the gate's rerun of `family_costs --runs 3 --only scaling` from a quiet machine (3.4 % before, 1.9 %
 after) reading 10.31×, 8.95× and 5.72×, each passing.
 
+## The platform study (ADR-025): the release machine
+
+*Slice WS-P3.4 writes this section: ADR-025's sets on the release machine (ADR-025 E, F.2).*
+
+## The platform study (ADR-025): the owner's Linux machine
+
+*Slice WS-P3.2 writes this section: ADR-025's sets and the variants V1, V5 and V6 on the owner's
+Linux machine (ADR-025 E, F.2).*
+
+## The platform study (ADR-025): the owner's Windows machine
+
+*Slice WS-P3.3 writes this section: ADR-025's sets and the variants V2, V3 and V4 on the owner's
+Windows machine (ADR-025 E, F.2).*
+
+## The platform study (ADR-025): the three machines compared
+
+*Slice WS-P3.5 writes this section once the three above are in (ADR-025 A.2, A.3, F.4).*
+
 ## Commands
 
 ```

@@ -20,23 +20,60 @@
 //! timed run, a run read at 5 % or more repeated (`--tries N`, default 2) and, when every try was,
 //! kept and reported as marked ([`Bracket`], [`brackets_summary`]).
 //!
-//! **On Windows** (ADR-024 F.3; slice WS-N1.2) there is neither `top` nor `sysctl`: the CPU usage
+//! **On every system but macOS** the Mac's `top -l` and `sysctl` keys are not there: the CPU usage
 //! and the machine are read through `tools/machine.py` — the usage as `top`'s second sample is,
-//! two readings two seconds apart, of every processor group, so the quiet rule and the brackets
-//! hold in any display language —, and there is no load average, which the header says. The
-//! binary is `manytalk.exe` ([`image::binary_name`]).
+//! two readings two seconds apart: on Windows of every processor group (ADR-024 F.3; slice
+//! WS-N1.2), so the quiet rule and the brackets hold in any display language, on Linux two
+//! `/proc/stat` samples (ADR-025 Found 4; slice WS-P3.1: before it every reading on Linux was NaN,
+//! no run was ever marked, [`settle`] returned at once and the header named the machine `x86_64`).
+//! Linux's load average is `/proc/loadavg`'s; Windows has none, which the header says. The binary
+//! is `manytalk.exe` on Windows ([`image::binary_name`]).
+//!
+//! **The marking level** (ADR-025 D.4; slice WS-P3.1): a reading at [`QUIET_CPU`] or more marks a
+//! run, unless `--mark-at P` names a lower level, which every bench's [`Args::parse`] reads for the
+//! whole process ([`mark_at`]): the platform study's driver (`tools/platform_study.py`) passes its
+//! machine's quiet limit, 1 % on the owner's Linux and Windows machines (the owner's decision D55,
+//! in place of 5 % there), so that a run read at 1 % or more is repeated and marked as one read at
+//! 5 % is on the Mac. A level above [`QUIET_CPU`] is ignored: the owner's rule stays the bound.
 #![allow(dead_code)]
 
 pub mod image;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Barrier;
+use std::sync::{Barrier, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The total CPU usage, in per cent, at or above which a measurement is marked (and repeated).
+/// The total CPU usage, in per cent, at or above which a measurement is marked (and repeated):
+/// the owner's quiet rule, and the bound of [`mark_at`].
 pub const QUIET_CPU: f64 = 5.0;
+
+/// The level `--mark-at` set for this process ([`Args::parse`]).
+static MARK_AT: OnceLock<f64> = OnceLock::new();
+
+/// The total CPU usage, in per cent, at or above which a reading marks a run: `--mark-at P` when a
+/// bench was given one below [`QUIET_CPU`] (the platform study's 1 % on the two x86 machines, the
+/// owner's decision D55), else [`QUIET_CPU`].
+pub fn mark_at() -> f64 {
+    MARK_AT.get().copied().unwrap_or(QUIET_CPU)
+}
+
+/// A marking level for a text: `5` for the owner's rule, else two decimals.
+fn level_shown(level: f64) -> String {
+    if level == QUIET_CPU {
+        format!("{QUIET_CPU}")
+    } else {
+        format!("{level:.2}")
+    }
+}
+
+/// The size of the environment variable `MT_PAD` this process was started with, in bytes (0 when
+/// unset): the environment size the platform study's driver grows a command's environment by
+/// (ADR-025 D.6, D.7), which [`image::Cli::run`] hands on to its doits.
+pub fn inherited_pad() -> usize {
+    std::env::var_os("MT_PAD").map_or(0, |pad| pad.len())
+}
 
 /// A bench's command line. `cargo bench` passes `--bench` to a `harness = false` target, which is
 /// ignored, as is anything unknown.
@@ -84,6 +121,14 @@ impl Args {
                 _ => {}
             }
         }
+        if let Some(level) = options
+            .iter()
+            .find(|(k, _)| k == "mark-at")
+            .and_then(|(_, v)| v.parse::<f64>().ok())
+            .filter(|level| level.is_finite() && *level > 0.0)
+        {
+            let _ = MARK_AT.set(level.min(QUIET_CPU));
+        }
         Args {
             quick,
             warm,
@@ -119,13 +164,11 @@ pub fn load_averages() -> Option<[f64; 3]> {
     if cfg!(windows) {
         return None;
     }
-    let text = Command::new("sysctl")
-        .args(["-n", "vm.loadavg"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .or_else(|| std::fs::read_to_string("/proc/loadavg").ok())?;
+    let text = if cfg!(target_os = "macos") {
+        sysctl("vm.loadavg")?
+    } else {
+        std::fs::read_to_string("/proc/loadavg").ok()?
+    };
     let numbers: Vec<f64> = text
         .split(|c: char| c.is_whitespace() || c == '{' || c == '}')
         .filter_map(|w| w.parse().ok())
@@ -148,28 +191,30 @@ fn sysctl(key: &str) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// `tools/machine.py`'s answer to `what` (`cpu`, `describe`), its standard output trimmed, or
-/// `None` where it cannot run or fails (ADR-024 F.3: Windows' readings).
-fn machine_py(what: &str) -> Option<String> {
+/// `tools/machine.py`'s answer to `args` (`cpu`, `describe`, `describe --json`, `topology
+/// --json`), its standard output trimmed, or `None` where it cannot run or fails (ADR-024 F.3:
+/// Windows' readings; ADR-025 Found 4: Linux's).
+pub fn machine_py(args: &[&str]) -> Option<String> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/machine.py");
     Command::new("python3")
         .arg("-B")
         .arg(script)
-        .arg(what)
+        .args(args)
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// The machine, the compiler and the build, for a bench's header. On Windows the machine as
-/// `tools/machine.py describe` names it, each count for what it counts — the cores, the logical
-/// processors in their processor groups, the parallelism a process sees (D52) —; elsewhere the
-/// processor, `available_parallelism`'s hardware threads and, on macOS, the two performance levels.
+/// The machine, the compiler and the build, for a bench's header. On every system but macOS the
+/// machine as `tools/machine.py describe` names it, each count for what it counts — the cores, the
+/// logical processors (on Windows in their processor groups), the parallelism a process sees
+/// (D52) —; on macOS the processor, `available_parallelism`'s hardware threads and the two
+/// performance levels.
 pub fn machine() -> String {
     let cores = thread::available_parallelism().map_or(0, |n| n.get());
-    let described = if cfg!(windows) {
-        machine_py("describe").unwrap_or_else(|| {
+    let described = if !cfg!(target_os = "macos") {
+        machine_py(&["describe"]).unwrap_or_else(|| {
             format!(
                 "{}, {cores} hardware threads (available_parallelism)",
                 std::env::consts::ARCH
@@ -222,6 +267,12 @@ pub fn header(title: &str, args: &Args) {
             "- load average: none on Windows; the quiet rule reads the CPU usage of every processor group (tools/machine.py cpu, ADR-024 F.3)"
         );
     }
+    if MARK_AT.get().is_some() {
+        println!(
+            "- marking level: a CPU reading at {:.2} % or more marks a run (`--mark-at`; ADR-025 D.4, the owner's decision D55)",
+            mark_at()
+        );
+    }
     if !args.quick {
         let (cpu, waited) = settle(60);
         println!("- the start's settling: CPU usage {cpu:.1} % after {waited} s");
@@ -229,8 +280,9 @@ pub fn header(title: &str, args: &Args) {
     println!();
 }
 
-/// Waits until the CPU usage is below [`QUIET_CPU`], reading it again and again (each reading is
-/// `top`'s two-second sample, so the wait polls every two seconds), for at most `limit` seconds;
+/// Waits until the CPU usage is below the marking level ([`mark_at`]), reading it again and again
+/// (each reading is a two-second sample, so the wait polls every two seconds), for at most `limit`
+/// seconds;
 /// answers the last reading and the seconds waited. A bench's first section otherwise often
 /// reads the bustle its own start leaves — `cargo bench`'s checks of the target directory and what
 /// the system makes of them, an image the bench has just written — and is marked for a repeat
@@ -240,20 +292,21 @@ pub fn settle(limit: u64) -> (f64, u64) {
     loop {
         let cpu = cpu_usage();
         let waited = started.elapsed().as_secs();
-        if cpu < QUIET_CPU || cpu.is_nan() || waited >= limit {
+        if cpu < mark_at() || cpu.is_nan() || waited >= limit {
             return (cpu, waited);
         }
     }
 }
 
 /// The machine's total CPU usage in per cent, user + sys of the second sample of
-/// `top -l 2 -n 0 -s 2` (two seconds; the first sample has no interval behind it). Where user and
-/// sys disagree with the idle share by more than a point (a formatting quirk), 100 − idle. On
-/// Windows `tools/machine.py cpu`, two readings two seconds apart of every processor group
-/// (ADR-024 F.3). NaN where neither answers.
+/// `top -l 2 -n 0 -s 2` on macOS (two seconds; the first sample has no interval behind it). Where
+/// user and sys disagree with the idle share by more than a point (a formatting quirk), 100 −
+/// idle. On every other system `tools/machine.py cpu`, two readings two seconds apart — on Windows
+/// of every processor group (ADR-024 F.3), on Linux of `/proc/stat` (ADR-025 Found 4). NaN where
+/// nothing answers.
 pub fn cpu_usage() -> f64 {
-    if cfg!(windows) {
-        return machine_py("cpu")
+    if !cfg!(target_os = "macos") {
+        return machine_py(&["cpu"])
             .and_then(|text| text.parse().ok())
             .unwrap_or(f64::NAN);
     }
@@ -289,7 +342,8 @@ pub fn cpu_usage() -> f64 {
 
 /// A section's quiet bracket: [`Section::start`] reads the CPU usage and the load before the
 /// section and prints its title, [`Section::end`] reads them after it and prints both pairs,
-/// marked when the CPU usage before or after was [`QUIET_CPU`] or more.
+/// marked when the CPU usage before or after was at the marking level or more ([`mark_at`]:
+/// [`QUIET_CPU`] unless `--mark-at` lowered it).
 pub struct Section {
     name: String,
     cpu_before: f64,
@@ -315,11 +369,15 @@ impl Section {
     pub fn end(self) {
         let elapsed = self.started.elapsed().as_secs_f64();
         let (cpu_after, load_after) = (cpu_usage(), load1());
-        let quiet = self.cpu_before < QUIET_CPU && cpu_after < QUIET_CPU;
+        let level = mark_at();
+        let quiet = self.cpu_before < level && cpu_after < level;
         let mark = if quiet {
-            ""
+            String::new()
         } else {
-            " — **marked: CPU usage 5 % or more, repeat**"
+            format!(
+                " — **marked: CPU usage {} % or more, repeat**",
+                level_shown(level)
+            )
         };
         let load = if self.load_before.is_nan() && load_after.is_nan() {
             String::new()
@@ -338,8 +396,8 @@ impl Section {
 
 /// One timed run's CPU bracket (ADR-021 E.2, ADR-022 G.2; slice WS-P2.2): the machine's total CPU
 /// usage read just before the run and just after it, and the tries the run took — a try read at
-/// [`QUIET_CPU`] or more before or after is repeated, up to the [`Bracketer`]'s limit, and the last
-/// try is kept, marked, when every try was.
+/// the marking level or more ([`mark_at`]) before or after is repeated, up to the [`Bracketer`]'s
+/// limit, and the last try is kept, marked, when every try was.
 #[derive(Clone, Copy, Debug)]
 pub struct Bracket {
     /// The reading before the kept try, in per cent (NaN: not read).
@@ -351,9 +409,10 @@ pub struct Bracket {
 }
 
 impl Bracket {
-    /// Whether a reading of the kept try was [`QUIET_CPU`] or more.
+    /// Whether a reading of the kept try was at the marking level or more ([`mark_at`]).
     pub fn marked(&self) -> bool {
-        self.before >= QUIET_CPU || self.after >= QUIET_CPU
+        let level = mark_at();
+        self.before >= level || self.after >= level
     }
 
     /// `before/after` with one decimal, `×n` after a repeated run, in bold when marked; `-` when
@@ -379,8 +438,8 @@ impl Bracket {
 /// Brackets every timed run with CPU readings (ADR-021 E.2, ADR-022 G.2: "every run bracketed by
 /// CPU readings, a run read at 5 % or more marked and repeated"; slice WS-P2.2): a reading before
 /// the run — the reading after the run before it, when that one ran at once before — and a reading
-/// after it, each `top`'s two-second sample ([`cpu_usage`]); a try read at [`QUIET_CPU`] or more
-/// is repeated, up to `tries` tries a run. Disabled, it runs once and reads nothing.
+/// after it, each a two-second sample ([`cpu_usage`]); a try read at the marking level or more
+/// ([`mark_at`]) is repeated, up to `tries` tries a run. Disabled, it runs once and reads nothing.
 pub struct Bracketer {
     /// Whether runs are bracketed at all (`--brackets off` and `--quick` turn it off).
     pub enabled: bool,

@@ -15,7 +15,12 @@
 //!   start as it fills and lent as atomic words, released with `VirtualFree` when dropped: the
 //!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6).
 //!
-//! `timeBeginPeriod` joins them only if slice WS-N2.1's timer probe asks for it (B.8).
+//! `timeBeginPeriod` joins them in a measuring build alone (ADR-025 V3; ADR-007's note of slice
+//! WS-P3.1): behind the feature `timer-period`, `TimerPeriod` asks Windows for a 1 ms system timer
+//! for the process's life and ends the request when dropped — for the platform study's variant
+//! that prices the 15.6 ms tick in the timed waits, the idle workers' park and the parallel suite.
+//! No shipped build compiles it: D52's condition for a shipped call, slice WS-N2.1's probe, asked
+//! for none (ADR-024 B.8).
 //!
 //! # The rule (ADR-007, as amended by D52)
 //!
@@ -40,3 +45,6 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{FileType, Readiness, Reservation, file_type, fill_random, wait_readable};
+
+#[cfg(all(windows, feature = "timer-period"))]
+pub use windows::TimerPeriod;
