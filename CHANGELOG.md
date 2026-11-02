@@ -9,14 +9,14 @@ from 0.1.0 on.
 ### Added
 
 - ADR-025 (Proposed, 2026-11-02), the design of the platform performance study by the owner's
-  decision D54 ([ADR-025](docs/adr/ADR-025-platform-performance-study.md)): one measurement set
-  run identically on the release machine, the owner's Linux machine and the owner's Windows
-  machine, the same processor under Linux splitting each difference between the Windows and the
-  Mac build into the processor's share and the operating system's, the two Threadrippers'
-  memories apart; the §34.4 benches reused, a measuring-only bench of the interpreter, the
-  system's primitives and the memory, six variants never shipped and three optional configuration
-  experiments for the owner, the slices of stream `WS-P3` and two questions for the owner.
-  Measuring only; documentation only.
+  decision D54 ([ADR-025](docs/adr/ADR-025-platform-performance-study.md)): one measurement set run
+  identically on the release machine, the owner's Linux machine and the owner's Windows machine, the
+  same processor under Linux splitting each difference between the Windows and the Mac build into
+  the processor's share and the operating system's, the two Threadrippers' memories apart; the §34.4
+  benches reused, a measuring-only bench of the interpreter, the system's primitives and the memory,
+  six variants never shipped and three optional configuration experiments for the owner, the slices
+  of stream `WS-P3` and two questions for the owner, decided the same day (D55): standard
+  installations, quiet below 1 % on the two x86 machines. Measuring only; documentation only.
 - The platform study's measuring kit (ADR-025 B.2, C.1, D; slice WS-P3.1), measuring only: the
   bench `platform_costs` — one core's interpreter throughput through `manytalk run`, the wake by
   park/unpark and by spinning on one cache line on named placements, the timed waits' overshoot,
