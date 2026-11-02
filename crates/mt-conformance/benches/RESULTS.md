@@ -7200,6 +7200,7 @@ time limits and their readings:
 | H1 | C | 5 | 0 | 18:10–18:22 (12 min) | 3600 s / 3500 s | 0.00 (0.00–0.04) | 0.00–0.02 | none |
 | H2 | additions | 5 | 0 | 18:22–18:47 (25 min) | 3600 s / 3500 s | 0.00 (0.00–0.05) | 0.00–0.00 | none |
 | H3 | A, `--only A.sched_costs,A.family_costs,A.tx_costs,A.tm_costs,A.commit_clock,A.gc_costs` | 5 | 0 | 18:48–19:12 (24 min) | 3600 s / 3500 s | 0.00 (0.00–0.11) | 0.00–0.00 | none |
+| H4 | A, `--only A.level0_costs` | 5 | 0 | 19:12–19:51 (39 min) | 3600 s / 3500 s | 0.00 (0.00–0.00) | 0.00–0.32 | none |
 
 ### Set A, the categories (ADR-025 B.1)
 
@@ -7742,7 +7743,116 @@ callbacks and futures, through `manytalk run`**
 
 `level0_costs --runs 5 --only attempt,handoff,kernels --workers 1,15`:
 
-_Not measured yet._
+**speculative bookkeeping (ADR-022 G.1 `attempt`): a pure send of about 1 µs issued and observed at
+once, the flag on against the flag off, through `manytalk run`**
+
+| method | `NO_RECEIVER_READ` | `HAS_LOOP` | sends | the send, at first |
+|---|---|---|---:|---|
+| `Level0Bench class >> one:` (five iterations of G.5's body) | yes | yes | 0 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench class >> oneVia:` (`^ self one: x`: the send in a frame of its own) | no | no | 1 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 1 send) |
+
+_Every row: `MAY_SPECULATE` yes._
+
+| executor | flag off, ms | flag on, ms | candidates | attempts | accepted | dropped (by a guard) | helped | suppressed |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 worker | 504.0 | 484.0 | 2 090 | 44 | 44 | 0 (0) | 44 | 2 046 |
+| 15 workers | 499.0 | 477.0 | 2 317 | 121 | 121 | 0 (0) | 121 | 2 216 |
+
+_Every row: row 200 000 sends of `one:`, each in a frame of its own and observed at once; build this
+build; flag on / flag off 0.96×; waited 0; rewinds 0._
+
+| executor | ns per send, (on − off) / K | µs per attempt, (on − off) / attempts | attempts, of K |
+|---:|---:|---:|---:|
+| 1 worker | -100.0 | -454.55 | 0.0 % |
+| 15 workers | -110.0 | -181.82 | 0.1 % |
+
+_Every row: build this build._
+
+**speculative bookkeeping (ADR-022 G.1 `handoff`): a send of 0 µs observed at once on 15 workers —
+the round trip issue → wake → run → publish → wake back — through `manytalk run`**
+
+| method | `NO_RECEIVER_READ` | `HAS_LOOP` | sends | the send, at first |
+|---|---|---|---:|---|
+| `Level0Bench class >> zero:` (a loop of no iteration) | yes | yes | 0 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench class >> zeroVia:` (`^ self zero: x`: the send in a frame of its own) | no | no | 1 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 1 send) |
+
+_Every row: `MAY_SPECULATE` yes._
+
+| row | executor | build | flag off, ms | flag on, ms | flag on / flag off | candidates | attempts | accepted | dropped (by a guard) | helped | waited | rewinds | suppressed |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 200 000 sends of `zero:`, each in a frame of its own and observed at once | 15 workers | this build | 168.0 | 169.0 | 1.01× | 4 392 | 290 | 290 | 0 (0) | 287 | 3 | 0 | 4 076 |
+
+| executor | build | µs per round trip, (on − off) / attempts | helped, of the attempts | waited, of the attempts | ns per send, (on − off) / K |
+|---:|---|---:|---:|---:|---:|
+| 15 workers | this build | 3.45 | 99.0 % | 1.0 % | 5.0 |
+
+**the win (ADR-022 G.1 `kernels`, G.5 rule i): the n-way kernel of independent pure sends, the flag
+on against the flag off, through `manytalk run`**
+
+| method | `MAY_SPECULATE` | `NO_RECEIVER_READ` | `HAS_LOOP` | sends | the send, at first |
+|---|---|---|---|---:|---|
+| `Level0Bench class >> f1:` (an Integer body) | yes | yes | yes | 0 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench >> f2:` (a Float body), on an ordinary receiver | yes | yes | yes | 1 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench >> kernel4` (four sends; `^ last := …`) | no | no | no | 4 | rejected by the summary (a managed store) |
+
+| body | n | receiver | repetitions | executor | flag off, ms | flag on, ms | **speed-up**, off / on | attempts | accepted | helped | waited | suppressed |
+|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10 µs | 2 | class | 50 000 | reference | 1 704.0 | 1 800.0 | **0.95×** | 318 | 318 | 179 | 0 | 4 092 |
+| 10 µs | 2 | class | 50 000 | 1 worker | 1 761.0 | 1 724.0 | **1.02×** | 103 | 103 | 89 | 0 | 4 092 |
+| 10 µs | 2 | class | 50 000 | 15 workers | 1 650.0 | 1 449.0 | **1.14×** | 100 000 | 100 000 | 134 | 83 253 | 0 |
+| 10 µs | 2 | instance | 50 000 | reference | 1 660.0 | 1 725.0 | **0.96×** | 318 | 318 | 179 | 0 | 4 092 |
+| 10 µs | 2 | instance | 50 000 | 1 worker | 1 754.0 | 1 722.0 | **1.02×** | 103 | 103 | 89 | 0 | 4 092 |
+| 10 µs | 2 | instance | 50 000 | 15 workers | 1 638.0 | 1 422.0 | **1.15×** | 100 000 | 100 000 | 121 | 85 480 | 0 |
+| 10 µs | 4 | class | 25 000 | reference | 1 709.0 | 1 710.0 | **1.00×** | 2 481 | 2 481 | 756 | 0 | 8 184 |
+| 10 µs | 4 | class | 25 000 | 1 worker | 1 707.0 | 1 784.0 | **0.96×** | 298 | 298 | 179 | 0 | 8 184 |
+| 10 µs | 4 | class | 25 000 | 15 workers | 1 687.0 | 939.0 | **1.80×** | 100 000 | 100 000 | 2 | 59 651 | 0 |
+| 10 µs | 4 | instance | 25 000 | reference | 1 671.0 | 1 716.0 | **0.97×** | 2 481 | 2 481 | 756 | 0 | 8 184 |
+| 10 µs | 4 | instance | 25 000 | 1 worker | 1 758.0 | 1 767.0 | **0.99×** | 298 | 298 | 179 | 0 | 8 184 |
+| 10 µs | 4 | instance | 25 000 | 15 workers | 1 631.0 | 914.0 | **1.78×** | 99 998 | 99 998 | 2 | 58 789 | 2 |
+| 10 µs | 8 | class | 12 500 | reference | 1 742.0 | 1 881.0 | **0.93×** | 68 177 | 68 177 | 5 445 | 0 | 6 158 |
+| 10 µs | 8 | class | 12 500 | 1 worker | 1 722.0 | 1 722.0 | **1.00×** | 1 034 | 1 034 | 363 | 0 | 16 368 |
+| 10 µs | 8 | class | 12 500 | 15 workers | 1 720.0 | 614.0 | **2.80×** | 100 000 | 100 000 | 7 | 42 277 | 0 |
+| 10 µs | 8 | instance | 12 500 | reference | 1 674.0 | 1 903.0 | **0.88×** | 68 177 | 68 177 | 5 445 | 0 | 6 158 |
+| 10 µs | 8 | instance | 12 500 | 1 worker | 1 650.0 | 1 757.0 | **0.94×** | 1 034 | 1 034 | 363 | 0 | 16 368 |
+| 10 µs | 8 | instance | 12 500 | 15 workers | 1 670.0 | 636.0 | **2.63×** | 100 000 | 100 000 | 12 | 42 374 | 0 |
+| 100 µs | 2 | class | 5 000 | reference | 1 636.0 | 1 664.0 | **0.98×** | 102 | 102 | 92 | 0 | 4 092 |
+| 100 µs | 2 | class | 5 000 | 1 worker | 1 629.0 | 1 639.0 | **0.99×** | 102 | 102 | 89 | 0 | 4 092 |
+| 100 µs | 2 | class | 5 000 | 15 workers | 1 534.0 | 907.0 | **1.69×** | 10 000 | 10 000 | 144 | 6 387 | 0 |
+| 100 µs | 2 | instance | 5 000 | reference | 1 639.0 | 1 591.0 | **1.03×** | 102 | 102 | 92 | 0 | 4 092 |
+| 100 µs | 2 | instance | 5 000 | 1 worker | 1 614.0 | 1 636.0 | **0.99×** | 102 | 102 | 89 | 0 | 4 092 |
+| 100 µs | 2 | instance | 5 000 | 15 workers | 1 528.0 | 906.0 | **1.69×** | 10 000 | 10 000 | 178 | 6 332 | 0 |
+| 100 µs | 4 | class | 2 500 | reference | 1 629.0 | 1 675.0 | **0.97×** | 2 645 | 2 645 | 138 | 0 | 6 138 |
+| 100 µs | 4 | class | 2 500 | 1 worker | 1 614.0 | 1 641.0 | **0.98×** | 363 | 363 | 244 | 0 | 8 184 |
+| 100 µs | 4 | class | 2 500 | 15 workers | 1 598.0 | 495.0 | **3.23×** | 10 000 | 10 000 | 1 | 5 294 | 0 |
+| 100 µs | 4 | instance | 2 500 | reference | 1 623.0 | 1 656.0 | **0.98×** | 2 645 | 2 645 | 138 | 0 | 6 138 |
+| 100 µs | 4 | instance | 2 500 | 1 worker | 1 629.0 | 1 651.0 | **0.99×** | 363 | 363 | 244 | 0 | 8 184 |
+| 100 µs | 4 | instance | 2 500 | 15 workers | 1 546.0 | 502.0 | **3.08×** | 10 000 | 10 000 | 1 | 5 078 | 0 |
+| 100 µs | 8 | class | 1 250 | reference | 1 623.0 | 1 668.0 | **0.97×** | 5 541 | 5 541 | 230 | 0 | 4 459 |
+| 100 µs | 8 | class | 1 250 | 1 worker | 1 550.0 | 1 588.0 | **0.98×** | 1 048 | 1 048 | 628 | 0 | 8 952 |
+| 100 µs | 8 | class | 1 250 | 15 workers | 1 561.0 | 296.0 | **5.27×** | 10 000 | 10 000 | 0 | 3 782 | 0 |
+| 100 µs | 8 | instance | 1 250 | reference | 1 590.0 | 1 665.0 | **0.95×** | 5 541 | 5 541 | 230 | 0 | 4 459 |
+| 100 µs | 8 | instance | 1 250 | 1 worker | 1 611.0 | 1 606.0 | **1.00×** | 1 048 | 1 048 | 628 | 0 | 8 952 |
+| 100 µs | 8 | instance | 1 250 | 15 workers | 1 546.0 | 282.0 | **5.48×** | 10 000 | 10 000 | 0 | 4 036 | 0 |
+| 1 000 µs | 2 | class | 500 | reference | 1 626.0 | 1 653.0 | **0.98×** | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | class | 500 | 1 worker | 1 536.0 | 1 634.0 | **0.94×** | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | class | 500 | 15 workers | 1 511.0 | 920.0 | **1.64×** | 1 000 | 1 000 | 263 | 480 | 0 |
+| 1 000 µs | 2 | instance | 500 | reference | 1 612.0 | 1 591.0 | **1.01×** | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | instance | 500 | 1 worker | 1 598.0 | 1 577.0 | **1.01×** | 78 | 78 | 65 | 0 | 922 |
+| 1 000 µs | 2 | instance | 500 | 15 workers | 1 572.0 | 956.0 | **1.64×** | 1 000 | 1 000 | 272 | 489 | 0 |
+| 1 000 µs | 4 | class | 250 | reference | 1 538.0 | 1 645.0 | **0.93×** | 347 | 347 | 84 | 0 | 653 |
+| 1 000 µs | 4 | class | 250 | 1 worker | 1 530.0 | 1 584.0 | **0.97×** | 248 | 248 | 162 | 0 | 752 |
+| 1 000 µs | 4 | class | 250 | 15 workers | 1 535.0 | 515.0 | **2.98×** | 1 000 | 1 000 | 7 | 449 | 0 |
+| 1 000 µs | 4 | instance | 250 | reference | 1 544.0 | 1 644.0 | **0.94×** | 347 | 347 | 84 | 0 | 653 |
+| 1 000 µs | 4 | instance | 250 | 1 worker | 1 541.0 | 1 604.0 | **0.96×** | 248 | 248 | 162 | 0 | 752 |
+| 1 000 µs | 4 | instance | 250 | 15 workers | 1 524.0 | 516.0 | **2.95×** | 1 000 | 1 000 | 8 | 444 | 0 |
+| 1 000 µs | 8 | class | 125 | reference | 1 524.0 | 1 640.0 | **0.93×** | 506 | 506 | 118 | 0 | 494 |
+| 1 000 µs | 8 | class | 125 | 1 worker | 1 595.0 | 1 623.0 | **0.98×** | 678 | 678 | 370 | 0 | 322 |
+| 1 000 µs | 8 | class | 125 | 15 workers | 1 519.0 | 267.0 | **5.69×** | 1 000 | 1 000 | 0 | 278 | 0 |
+| 1 000 µs | 8 | instance | 125 | reference | 1 624.0 | 1 855.0 | **0.88×** | 506 | 506 | 118 | 0 | 494 |
+| 1 000 µs | 8 | instance | 125 | 1 worker | 1 605.0 | 1 623.0 | **0.99×** | 678 | 678 | 370 | 0 | 322 |
+| 1 000 µs | 8 | instance | 125 | 15 workers | 1 513.0 | 267.0 | **5.67×** | 1 000 | 1 000 | 0 | 292 | 0 |
+
+_Every row: environment, bytes 0; build this build._
 
 ### Set C, the suites (ADR-025 B.1)
 
