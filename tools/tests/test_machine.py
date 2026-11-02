@@ -3,13 +3,19 @@
 the owner's quiet rule reads it; ``/proc/stat``'s busy and total time; the Windows reading summed
 over the processor groups; the gates' test threads — cargo's default where it fits in three
 quarters of the memory at 4 GiB a thread, the bound otherwise: on the release machine nothing, on
-the owner's machine 47 —; the description naming each count for what it counts; and the command
-line on the machine the tests run on."""
+the owner's machine 47 —; the description naming each count for what it counts; the command line
+on the machine the tests run on; and since slice WS-P3.1 (ADR-025 B.2, C.1) the topology — read
+from a stand-in ``/sys`` of the owner's Linux machine (cpu N and N + 64 one core's threads, eight L3
+slices) and from ``GetLogicalProcessorInformationEx`` records of the owner's Windows machine (a
+core's threads next to each other, two groups of 64) —, the placements named on each, never one
+system's numbering assumed on the other, and ``topology``'s command line."""
 
 from __future__ import annotations
 
 import contextlib
 import io
+import json
+import struct
 import unittest
 
 from helpers import TOOLS  # noqa: F401  (puts tools/ on sys.path)
@@ -114,6 +120,156 @@ class CommandLineTests(unittest.TestCase):
             return
         self.assertEqual(code, 0, err)
         self.assertTrue(0.0 <= float(out) <= 100.0, out)
+
+
+def linux_sys(cores: int = 64, per_slice: int = 8) -> dict[str, str]:
+    """A stand-in ``/sys/devices/system/cpu`` of the owner's Linux machine: cpu N and N + cores one
+    core's threads, L3 slices of ``per_slice`` cores (cpus 8k–8k+7 with 64+8k–64+8k+7)."""
+    root = "/sys/devices/system/cpu"
+    files = {f"{root}/online": f"0-{2 * cores - 1}\n"}
+    for cpu in range(2 * cores):
+        core = cpu % cores
+        k = core // per_slice
+        base = f"{root}/cpu{cpu}"
+        files[f"{base}/topology/core_cpus_list"] = f"{core},{core + cores}\n"
+        for index, level in enumerate(("1", "1", "2")):
+            files[f"{base}/cache/index{index}/level"] = level + "\n"
+        files[f"{base}/cache/index3/level"] = "3\n"
+        files[f"{base}/cache/index3/size"] = "32768K\n"
+        first, last = per_slice * k, per_slice * k + per_slice - 1
+        files[f"{base}/cache/index3/shared_cpu_list"] = f"{first}-{last},{first + cores}-{last + cores}\n"
+    return files
+
+
+def windows_records(groups: int = 2, per_group: int = 64, per_slice: int = 8) -> bytes:
+    """``GetLogicalProcessorInformationEx``'s records (x64) of the owner's Windows machine: a core's
+    two threads next to each other in its group, L3 slices of ``per_slice`` cores, ``groups``
+    groups of ``per_group`` logical processors."""
+    out = b""
+    cores_per_group = per_group // 2
+    for core in range(groups * cores_per_group):
+        group, k = divmod(core, cores_per_group)
+        out += struct.pack("<II", 0, 48) + struct.pack("<BB20xH", 1, 0, 1)
+        out += struct.pack("<QH6x", 0b11 << (2 * k), group)
+    for slice_ in range(groups * cores_per_group // per_slice):
+        group, k = divmod(slice_, cores_per_group // per_slice)
+        width = 2 * per_slice
+        out += struct.pack("<II", 2, 56) + struct.pack("<BBHII18xH", 3, 16, 64, 32 << 20, 0, 1)
+        out += struct.pack("<QH6x", ((1 << width) - 1) << (width * k), group)
+        out += struct.pack("<II", 2, 56) + struct.pack("<BBHII18xH", 2, 16, 64, 1 << 20, 0, 1)
+        out += struct.pack("<QH6x", 0b11 << (width * k), group)
+    out += struct.pack("<II", 4, 8 + 24 + 48 * groups) + struct.pack("<HH20x", groups, groups)
+    for _ in range(groups):
+        out += struct.pack("<BB38xQ", per_group, per_group, (1 << per_group) - 1)
+    return out
+
+
+class TopologyTests(unittest.TestCase):
+    def test_cpu_lists(self):
+        self.assertEqual(machine.parse_cpu_list("0-7,64-71\n"), list(range(8)) + list(range(64, 72)))
+        self.assertEqual(machine.parse_cpu_list(""), [])
+        self.assertEqual(machine.parse_cpu_list(None), [])
+        self.assertEqual(machine.cpu_list([71, 0, 1, 2, 64, 3, 9]), "0-3,9,64,71")
+        self.assertEqual(machine.cpu_list(range(0, 32, 2)), ",".join(str(c) for c in range(0, 32, 2)))
+
+    def test_the_owners_linux_machine(self):
+        files = linux_sys()
+        topo = machine.linux_topology(read=files.get)
+        self.assertEqual((len(topo.cores), topo.logical, len(topo.slices)), (64, 128, 8))
+        self.assertEqual(topo.cores[0].cpus, (0, 64))
+        self.assertEqual(topo.cores[9], machine.Core((9, 73), 0, 1))
+        self.assertEqual(topo.slices[1], tuple(range(8, 16)) + tuple(range(72, 80)))
+        self.assertEqual(topo.l3_bytes, 32 << 20)
+        self.assertEqual(topo.groups, (tuple(range(128)),))
+        lists = {name: machine.cpu_list(p.cpus) for name, p in topo.placements().items()}
+        self.assertEqual(lists, {
+            "pair-smt": "0,64",
+            "pair-slice": "0-1",
+            "pair-cross": "0,8",
+            "w15-cores": "0-15",
+            "w15-smt": "0-7,64-71",
+            "w15-spread": "0-1,8-9,16-17,24-25,32-33,40-41,48-49,56-57",
+            "w63-cores": "0-63",
+            "w63-smt": "0-31,64-95",
+        })
+        # Linux takes taskset's lists: no mask (Windows' start /affinity) is named there.
+        self.assertIsNone(topo.mask(topo.placements()["w15-smt"].cpus))
+        self.assertIsNone(topo.to_json()["placements"]["w15-smt"]["mask"])
+        self.assertIn("    w15-smt: 0-7,64-71: 15 workers: both threads of 8 cores", "\n".join(topo.describe()))
+
+    def test_the_owners_windows_machine(self):
+        cores, caches, groups = machine.parse_logical_processor_information(windows_records())
+        self.assertEqual((len(cores), len(caches), len(groups)), (64, 16, 2))
+        topo = machine.windows_topology_from(cores, caches, groups)
+        self.assertEqual((len(topo.cores), topo.logical, len(topo.slices), len(topo.groups)), (64, 128, 8, 2))
+        self.assertEqual(topo.cores[0].cpus, (0, 1))
+        self.assertEqual(topo.cores[32], machine.Core((64, 65), 1, 4))
+        self.assertEqual(topo.group_bases, (0, 64))
+        self.assertEqual(topo.l3_bytes, 32 << 20)
+        placements = topo.placements()
+        lists = {name: machine.cpu_list(p.cpus) for name, p in placements.items()}
+        self.assertEqual(lists["pair-smt"], "0-1")
+        self.assertEqual(lists["pair-slice"], "0,2")
+        self.assertEqual(lists["pair-cross"], "0,16")
+        self.assertEqual(lists["w15-smt"], "0-15")
+        self.assertEqual(lists["w63-smt"], "0-63")
+        # V2's two placements at 15 workers lie in group 0 and are start /affinity masks there.
+        self.assertEqual(topo.mask(placements["w15-cores"].cpus), (0, 0x55555555))
+        self.assertEqual(topo.mask(placements["w15-smt"].cpus), (0, 0xFFFF))
+        self.assertEqual(topo.mask(placements["w63-smt"].cpus), (0, (1 << 64) - 1))
+        # Spread over all eight slices, or one thread on each of 64 cores, spans both groups.
+        self.assertIsNone(topo.mask(placements["w15-spread"].cpus))
+        self.assertIsNone(topo.mask(placements["w63-cores"].cpus))
+        as_json = topo.to_json()["placements"]
+        self.assertEqual((as_json["w15-cores"]["group"], as_json["w15-cores"]["mask"]), (0, "55555555"))
+        self.assertIsNone(as_json["w63-cores"]["mask"])
+
+    def test_the_numbering_is_read_never_assumed(self):
+        # The same named placement is a different list on each system: one core's two threads are
+        # 0 and 64 on Linux and 0 and 1 on Windows.
+        linux = machine.linux_topology(read=linux_sys().get).placements()
+        windows = machine.windows_topology_from(*machine.parse_logical_processor_information(windows_records()))
+        self.assertNotEqual(linux["pair-smt"].cpus, windows.placements()["pair-smt"].cpus)
+        self.assertNotEqual(linux["w15-cores"].cpus, windows.placements()["w15-cores"].cpus)
+
+    def test_a_small_machine_names_what_it_has(self):
+        # Four cores, one slice, no SMT: no pair on one core, none across slices, no worker lists.
+        root = "/sys/devices/system/cpu"
+        files = {f"{root}/online": "0-3"}
+        for cpu in range(4):
+            files[f"{root}/cpu{cpu}/topology/core_cpus_list"] = str(cpu)
+            files[f"{root}/cpu{cpu}/cache/index0/level"] = "3"
+            files[f"{root}/cpu{cpu}/cache/index0/shared_cpu_list"] = "0-3"
+        topo = machine.linux_topology(read=files.get)
+        self.assertEqual(sorted(topo.placements()), ["pair-slice"])
+        self.assertIsNone(topo.l3_bytes)
+        # A record of another relationship and a cache record of an older system (GroupCount 0) parse.
+        numa = struct.pack("<II", 1, 8 + 24) + bytes(24)
+        old_cache = struct.pack("<II", 2, 56) + struct.pack("<BBHII18xH", 3, 16, 64, 1 << 25, 0, 0)
+        old_cache += struct.pack("<QH6x", 0xF, 0)
+        _, caches, _ = machine.parse_logical_processor_information(numa + old_cache)
+        self.assertEqual(caches, [(3, 0, 1 << 25, [(0xF, 0)])])
+
+    def test_macos_offers_no_placement(self):
+        topo = machine.Topology("macOS", tuple(machine.Core((k,)) for k in range(16)), pins=False)
+        self.assertEqual(topo.placements(), {})
+        self.assertIn("no placements", topo.describe()[-1])
+
+    def test_the_command_line(self):
+        code, out, err = CommandLineTests.run_main("topology")
+        self.assertEqual(code, 0, err)
+        self.assertIn("logical processors", out)
+        code, out, err = CommandLineTests.run_main("topology", "--json")
+        self.assertEqual(code, 0, err)
+        facts = json.loads(out)
+        self.assertGreaterEqual(facts["logical"], 1)
+        self.assertIn("placements", facts)
+        code, out, err = CommandLineTests.run_main("topology", "--placement", "no-such-placement")
+        self.assertEqual(code, 1)
+        self.assertIn("no placement", err)
+        for name, placement in facts["placements"].items():
+            code, out, _ = CommandLineTests.run_main("topology", "--placement", name)
+            self.assertEqual((code, out.strip()), (0, placement["list"]))
 
 
 if __name__ == "__main__":
