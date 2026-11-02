@@ -1567,7 +1567,8 @@ type CopyOutcome = Result<(f64, f64, i64, i64), String>;
 /// The child of one `smt` run (`--smt-child interp,bg:chase`, …): its copies, each a thread — the
 /// interpreter's thread running `manytalk run` —, inside the affinity the parent started it in; on
 /// Linux each copy pinned to its CPU of `--smt-cpus` (an interpreter copy's process by `taskset
-/// -c`). Prints a line a copy: `copy I LOAD seconds S units U cpus B A`. A copy marked `bg:` runs
+/// -c`). Prints a line a copy: `copy I LOAD seconds S units U cpus B A` — an interpreter's copy
+/// `cpus CPU -2`, its process placed by `taskset -c` and not read back. A copy marked `bg:` runs
 /// until every other copy has finished, its sibling's background.
 fn smt_child(args: &Args) {
     let spec = args.option("smt-child").unwrap_or_default();
@@ -1654,7 +1655,10 @@ fn smt_child(args: &Args) {
                             let ms = support::image::integers(text.lines().last().unwrap_or(""));
                             match ms.first() {
                                 Some(&ms) if out.status.success() => {
-                                    return Ok((ms / 1e3, work.sends as f64, before, -1));
+                                    // The process was started by `taskset -c CPU` (Linux), not
+                                    // read back: its CPU and the mark -2.
+                                    let pinned = cpu.map_or(-1, |c| c as i64);
+                                    return Ok((ms / 1e3, work.sends as f64, pinned, -2));
                                 }
                                 _ => {
                                     return Err(format!(
@@ -1936,7 +1940,12 @@ fn smt_measure(
                 m.cpus.push(
                     copies
                         .iter()
-                        .map(|c| format!("{}→{}", c.cpus.0, c.cpus.1))
+                        .map(|c| match c.cpus {
+                            (-1, -1) => "-".to_string(),
+                            (cpu, -2) if cpu >= 0 => format!("{cpu} (`taskset -c`)"),
+                            (_, -2) => "-".to_string(),
+                            (before, after) => format!("{before}→{after}"),
+                        })
                         .collect::<Vec<_>>()
                         .join(" "),
                 );
