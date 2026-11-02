@@ -29,12 +29,12 @@
 //! Linux's load average is `/proc/loadavg`'s; Windows has none, which the header says. The binary
 //! is `manytalk.exe` on Windows ([`image::binary_name`]).
 //!
-//! **The marking level** (ADR-025 D.4 and its question 2, default (b); slice WS-P3.1): a reading
-//! at [`QUIET_CPU`] or more marks a run, unless `--mark-at P` names a lower level, which every
-//! bench's [`Args::parse`] reads for the whole process ([`mark_at`]): the platform study's driver
-//! (`tools/platform_study.py`) passes the hold's idle floor plus one busy thread, so that on 128
-//! hardware threads a run read more than about 0.8 % above the floor is repeated and marked as one
-//! read at 5 % is. A level above [`QUIET_CPU`] is ignored: the owner's rule stays the bound.
+//! **The marking level** (ADR-025 D.4; slice WS-P3.1): a reading at [`QUIET_CPU`] or more marks a
+//! run, unless `--mark-at P` names a lower level, which every bench's [`Args::parse`] reads for the
+//! whole process ([`mark_at`]): the platform study's driver (`tools/platform_study.py`) passes its
+//! machine's quiet limit, 1 % on the owner's Linux and Windows machines (the owner's decision D55,
+//! in place of 5 % there), so that a run read at 1 % or more is repeated and marked as one read at
+//! 5 % is on the Mac. A level above [`QUIET_CPU`] is ignored: the owner's rule stays the bound.
 #![allow(dead_code)]
 
 pub mod image;
@@ -53,8 +53,8 @@ pub const QUIET_CPU: f64 = 5.0;
 static MARK_AT: OnceLock<f64> = OnceLock::new();
 
 /// The total CPU usage, in per cent, at or above which a reading marks a run: `--mark-at P` when a
-/// bench was given one below [`QUIET_CPU`] (ADR-025 question 2 (b): the hold's floor plus one busy
-/// thread), else [`QUIET_CPU`].
+/// bench was given one below [`QUIET_CPU`] (the platform study's 1 % on the two x86 machines, the
+/// owner's decision D55), else [`QUIET_CPU`].
 pub fn mark_at() -> f64 {
     MARK_AT.get().copied().unwrap_or(QUIET_CPU)
 }
@@ -269,7 +269,7 @@ pub fn header(title: &str, args: &Args) {
     }
     if MARK_AT.get().is_some() {
         println!(
-            "- marking level: a CPU reading at {:.2} % or more marks a run (`--mark-at`; ADR-025 D.4, question 2 (b))",
+            "- marking level: a CPU reading at {:.2} % or more marks a run (`--mark-at`; ADR-025 D.4, the owner's decision D55)",
             mark_at()
         );
     }

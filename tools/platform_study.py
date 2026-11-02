@@ -26,21 +26,25 @@ Windows (Git Bash's ``python3`` or the interpreter by its own path).
   archive`` of ``HEAD`` in directories of one length under ``--builds DIR`` (D.2: ``b0``, ``b1``,
   …), each with its own target directory, image and bench binaries.
 
-**What a hold does** (D.4, D.5; question 2's default (b)): the lock (``--lock FILE`` or
-``$MT_MEASURING_LOCK``; created with this process's id inside, waited for while another holds it,
-removed at the end; none without either), the toolchain checked (``--rustc``, 1.99.1: should it
-move, the run stops, as D.1 says), the binaries built (``cargo build --release -p manytalk``,
-``cargo bench --no-run -p mt-conformance``) and an image built from the checkout's corpus, then the
-hold's **idle floor**: ten readings at its start (``--floor-readings``), their median the floor,
-the hold beginning only below 5 %. Every reading is ``tools/machine.py``'s total CPU usage (user +
-sys over two seconds; on Windows every processor group's) and is recorded in per cent and **in busy
-threads** (per cent × logical processors / 100). The **marking level** is the floor plus one busy
-thread (100 / logical processors per cent, 0.78 % on 128), never above the owner's 5 %: a quiet
-reading is taken before each command — waited for up to ``--settle`` seconds while it is at the
-level or above — and one after it, and each bench is passed ``--mark-at LEVEL`` so that its own
-brackets mark and repeat a run read at that level (the benches' ``support::mark_at``). A command that
-is one run (the suites) and read at the level is repeated once and kept marked when both tries read
-so (``--tries``). The commands run in the set's fixed order; a variant's configurations alternate
+**The quiet limit** (D.4 as the owner's decision D55 settles its question 2, 2026-11-02): a
+machine is quiet while its total CPU usage reads below its limit, :data:`QUIET_LIMITS` — 1 % on
+the owner's Linux and Windows machines, 5 % on the release machine (the owner's rule, ADR-021
+E.2) —, both for a hold to begin and for every run; ``--quiet-limit P`` overrides it for one run.
+
+**What a hold does** (D.4, D.5): the lock (``--lock FILE`` or ``$MT_MEASURING_LOCK``; created with
+this process's id inside, waited for while another holds it, removed at the end; none without
+either), the toolchain checked (``--rustc``, 1.99.1: should it move, the run stops, as D.1 says),
+the binaries built (``cargo build --release -p manytalk``, ``cargo bench --no-run -p
+mt-conformance``) and an image built from the checkout's corpus, then the hold's **idle floor**: a
+reading under the limit waited for (``--quiet-wait``), then ten readings (``--floor-readings``),
+their median the floor, the hold beginning only when it lies under the limit. Every reading is
+``tools/machine.py``'s total CPU usage (user + sys over two seconds; on Windows every processor
+group's) and is recorded in per cent and **in busy threads** (per cent × logical processors /
+100). A quiet reading is taken before each command — waited for up to ``--settle`` seconds while it
+is at the limit or above — and one after it, and each bench is passed ``--mark-at LIMIT`` so that
+its own brackets mark and repeat a run read at the limit or above (the benches'
+``support::mark_at``). A command that is one run (the suites) and read at the limit is repeated
+once and kept marked when both tries read so (``--tries``). The commands run in the set's fixed order; a variant's configurations alternate
 run by run, their order reversed every other round, every bench getting ``--runs 1`` there (each
 command is one run, ``--runs N`` the rounds); elsewhere a bench gets ``--runs N`` (its own medians)
 and the suites run N rounds. Every command runs as a process tree (``tools/proctree.py``) under
@@ -49,21 +53,21 @@ and the suites run N rounds. Every command runs as a process tree (``tools/proct
 
 **What a run records** (D.7): one line of JSON in ``runs.jsonl`` under ``--out`` — the commit, the
 binaries' SHA-256 and sizes, ``rustc --version``, the command with its workers, placement,
-environment size and features, the start, the readings with the marking level, the tries, the exit
+environment size and features, the start, the readings with the quiet limit, the tries, the exit
 status and the command's output (its numbers) —; the hold's first line records ``tools/machine.py
 describe --json``, the topology and the system's state as read (``state``: on Linux the governor,
 EPP, boost, transparent huge pages, the clocksource, the kernel and the CPUs' frequencies; on
 Windows the power plan, VBS and HVCI, Defender's real-time state; on the Mac the system's build),
-the floor and the level; the last line the hold's end. Every ``token=`` is redacted from what is
+the floor and the limit; the last line the hold's end. Every ``token=`` is redacted from what is
 written. The records stay outside the repository (E): ``--out`` names their directory.
 
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
     tools/platform_study.py state [--json]              the system's state as read
     tools/platform_study.py run SET --out DIR [--runs N] [--lock FILE] [--builds DIR] [--only IDS]
-                            [--pad N] [--limit S] [--settle S] [--floor-readings N] [--tries N]
-                            [--quiet-wait S] [--rustc VERSION] [--no-hold] [--quick] [--dry-run]
-                            [--no-build]
+                            [--pad N] [--limit S] [--settle S] [--quiet-limit P] [--floor-readings N]
+                            [--tries N] [--quiet-wait S] [--rustc VERSION] [--no-hold] [--quick]
+                            [--dry-run] [--no-build]
 
 ``--no-hold`` is a smoke run's (ADR-025's slice P3.1 ran each set so on each machine, as data): no
 lock, the floor read and recorded but not required below 5 %, no settling before a command and no
@@ -98,6 +102,12 @@ import proctree
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
 DARWIN = sys.platform == "darwin"
+# The quiet limit per system, total CPU usage in per cent (module documentation): the owner's 5 % on
+# the release machine (ADR-021 E.2), and on the owner's Linux and Windows machines 1 %, in place of
+# 5 % there, for a hold to begin and for every run (the owner's decision D55, 2026-11-02: "Please
+# consider either machine (Windows / Linux) as quite below 1% CPU"). A system the table does not
+# name keeps the owner's 5 %; --quiet-limit overrides it for one run.
+QUIET_LIMITS = {"macOS": 5.0, "Linux": 1.0, "Windows": 1.0}
 QUIET_CPU = 5.0
 TOKEN = re.compile(r"token=[^\s&\"'<>]+")
 SCALING_WORKERS = (1, 2, 4, 8, 12, 15, 31, 63, 127)
@@ -297,20 +307,19 @@ def config_order(configs, round_: int) -> list:
     return list(configs) if round_ % 2 == 0 else list(reversed(configs))
 
 
-# --- readings (D.4, question 2's default (b)) -----------------------------------------------------
+# --- readings (D.4; the owner's decision D55) ------------------------------------------------------
 
 def busy_threads(percent: float | None, logical: int) -> float | None:
     """A reading in busy threads: ``percent`` of ``logical`` logical processors."""
     return None if percent is None else round(percent * logical / 100.0, 2)
 
 
-def marking_level(floor: float | None, logical: int, margin_threads: float = 1.0) -> float:
-    """The hold's floor plus ``margin_threads`` busy threads, never above the owner's 5 % (question
-    2's default (b): on 128 logical processors a run read more than about 0.8 % above the floor is
-    repeated and marked as one read at 5 % is); 5 % without a floor."""
-    if floor is None:
-        return QUIET_CPU
-    return min(QUIET_CPU, floor + margin_threads * 100.0 / max(1, logical))
+def quiet_limit(system: str, given: float | None = None) -> float:
+    """The quiet limit of ``system`` (:data:`QUIET_LIMITS`; the owner's 5 % for a system it does not
+    name), or ``given`` when a run names one (``--quiet-limit``)."""
+    if given is not None:
+        return given
+    return QUIET_LIMITS.get(system, QUIET_CPU)
 
 
 def redact(text: str) -> str:
@@ -568,8 +577,9 @@ def say(log, text: str) -> None:
 
 def placement_prefix(name: str | None, topo: machine.Topology | None, *, windows: bool = WINDOWS) -> list[str]:
     """The prefix that starts a command in placement ``name``: ``taskset -c LIST`` on Linux, ``cmd /c
-    start "" /b /wait /affinity MASK`` on Windows (the group's mask; a placement over both groups is
-    refused); none for no placement."""
+    start /b /wait /affinity MASK`` on Windows (the mask within one group, applied in the group
+    Windows gives the new process; a placement over both groups is refused); none for no
+    placement."""
     if name is None:
         return []
     if topo is None:
@@ -589,9 +599,26 @@ def placement_prefix(name: str | None, topo: machine.Topology | None, *, windows
     return ["taskset", "-c", machine.cpu_list(placement.cpus)]
 
 
+def placement_record(name: str | None, topo: machine.Topology | None, *, windows: bool = WINDOWS) -> dict | None:
+    """A placement as a run records it: its name and processors and, on Windows, the mask ``start
+    /affinity`` set — in the group Windows gave the process, which the command cannot choose (slice
+    WS-P3.1's probe: three processes started so ran in group 1), so the processors are the shape
+    in group 0's numbering."""
+    if not name or topo is None or name not in topo.placements():
+        return None
+    cpus = topo.placements()[name].cpus
+    record = {"name": name, "cpus": list(cpus), "list": machine.cpu_list(cpus)}
+    if windows:
+        masked = topo.mask(cpus)
+        record["mask"] = f"{masked[1]:x}" if masked else None
+        record["group"] = "the process's own, as Windows assigned it (start /affinity cannot choose it)"
+    return record
+
+
 @dataclass
 class Hold:
-    """What a hold knows: the machine, its floor and level, the reading function, the options."""
+    """What a hold knows: the machine, its floor and quiet limit (``level``), the reading function,
+    the options."""
     facts: machine.Facts
     level: float
     floor: float | None
@@ -616,8 +643,8 @@ class Hold:
 
 
 def quiet_reading(hold: Hold) -> list[float | None]:
-    """The readings before a command: one, and more while it is at the marking level or above, for
-    at most ``hold.settle`` seconds (D.4)."""
+    """The readings before a command: one, and more while it is at the quiet limit or above, for at
+    most ``hold.settle`` seconds (D.4)."""
     started = time.monotonic()
     readings = [hold.reading()]
     while (readings[-1] is not None and readings[-1] >= hold.level
@@ -697,8 +724,7 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
             "try": tries,
             "argv": [redact(a) for a in argv],
             "workers": command.workers,
-            "placement": ({"name": config.placement, "cpus": list(topo.placements()[config.placement].cpus)}
-                          if config.placement and topo else None),
+            "placement": placement_record(config.placement, topo),
             "pad": hold.pad,
             "env": dict(config.env),
             "features": list(build.features),
@@ -717,7 +743,7 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
                 "after": after,
                 "busy_before": [hold.busy(r) for r in before],
                 "busy_after": hold.busy(after),
-                "level": round(level, 3),
+                "limit": level,
                 "floor": hold.floor,
                 "marked": marked,
             },
@@ -733,17 +759,18 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
             return status
 
 
-def floor_readings(read_cpu, count: int, quiet_wait: float, log) -> tuple[list, float | None]:
-    """The hold's idle floor (D.4): waits up to ``quiet_wait`` seconds for a reading below 5 %, then
-    ``count`` readings; answers them and their median (``None`` when nothing was read)."""
+def floor_readings(read_cpu, count: int, quiet_wait: float, limit: float, log) -> tuple[list, float | None]:
+    """The hold's idle floor (D.4): waits up to ``quiet_wait`` seconds for a reading under the quiet
+    ``limit``, then ``count`` readings; answers them and their median (``None`` when nothing was
+    read)."""
     if count <= 0:
         return [], None
     deadline = time.monotonic() + max(0.0, quiet_wait)
     while True:
         first = read_cpu()
-        if first is None or first < QUIET_CPU or time.monotonic() >= deadline:
+        if first is None or first < limit or time.monotonic() >= deadline:
             break
-        say(log, f"floor: {first:.1f} % is not quiet yet")
+        say(log, f"floor: {first:.2f} % is not quiet yet (the limit {limit:g} %)")
     readings = [first] + [read_cpu() for _ in range(count - 1)]
     read = [r for r in readings if r is not None]
     return readings, (statistics.median(read) if read else None)
@@ -839,13 +866,13 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
         except OSError as error:
             say(log, f"no topology: {error}")
         builds = prepare(args, study, repo, out, commit, log)
+        level = quiet_limit(facts.system, getattr(args, "quiet_limit", None))
         floor_values, floor = floor_readings(read_cpu, args.floor_readings, args.quiet_wait if hold_run else 0.0,
-                                             log)
-        if hold_run and floor is not None and floor >= QUIET_CPU:
-            say(log, f"the hold's floor is {floor:.2f} %: not a quiet machine (the owner's 5 %)")
+                                             level, log)
+        if hold_run and floor is not None and floor >= level:
+            say(log, f"the hold's floor is {floor:.2f} %: not a quiet machine (its limit is {level:g} %, D55)")
             outcome = "not quiet"
             return 1
-        level = marking_level(floor, facts.logical)
         # A run without a hold (--no-hold: a smoke run, data, never a measurement) neither settles
         # nor repeats: it records what it read.
         hold = Hold(facts, level, floor, read_cpu, args.settle if hold_run else 0.0,
@@ -863,7 +890,9 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "topology": topo.to_json() if topo else None,
             "state": state(),
             "floor": {"readings": floor_values, "busy": [hold.busy(r) for r in floor_values], "median": floor},
-            "level": round(level, 3),
+            "quiet_limit": {"percent": level, "busy": hold.busy(level),
+                            "source": "--quiet-limit" if getattr(args, "quiet_limit", None) is not None
+                            else f"QUIET_LIMITS[{facts.system!r}]"},
             "lock": str(lock) if lock else None,
             "builds": [{"name": b.name, "features": list(b.features), "rustflags": b.rustflags,
                         "tree": str(bin_.tree), "manytalk": describe_file(bin_.manytalk),
@@ -871,10 +900,11 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
                         "benches": {n: describe_file(p) for n, p in sorted(bin_.benches.items())}}
                        for b, bin_ in zip(study.builds, builds)],
             "options": {"runs": args.runs, "pad": args.pad, "limit": args.limit, "settle": args.settle,
-                        "tries": args.tries, "quick": args.quick, "only": args.only},
+                        "tries": args.tries, "quick": args.quick, "only": args.only,
+                        "quiet_limit": getattr(args, "quiet_limit", None)},
         }) + "\n")
         records.flush()
-        say(log, f"hold: floor {floor if floor is None else round(floor, 2)} %, level {level:.2f} % "
+        say(log, f"hold: floor {floor if floor is None else round(floor, 2)} %, quiet limit {level:.2f} % "
                  f"({facts.logical} logical processors)")
         commands = [c for c in study.commands if not args.only or any(o in c.id for o in args.only.split(","))]
         rounds = args.runs if (study.variant or any(c.kind == "suite" for c in commands)) else 1
@@ -931,7 +961,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--limit", type=float, default=7200.0, metavar="S", help="each command's limit (default 7200 s)")
     run.add_argument("--build-limit", type=float, default=3600.0, metavar="S", help="each build step's limit")
     run.add_argument("--settle", type=float, default=60.0, metavar="S",
-                     help="how long to wait before a command for a reading under the level (default 60 s)")
+                     help="how long to wait before a command for a reading under the quiet limit (default 60 s)")
+    run.add_argument("--quiet-limit", type=float, metavar="P",
+                     help="the quiet limit in per cent for this run (default: the machine's, QUIET_LIMITS: "
+                          "1 on Linux and Windows, 5 on macOS; D55)")
     run.add_argument("--floor-readings", type=int, default=10, metavar="N", help="the hold's floor readings (10)")
     run.add_argument("--tries", type=int, default=2, metavar="N", help="a marked one-run command's tries (2)")
     run.add_argument("--quiet-wait", type=float, default=600.0, metavar="S",

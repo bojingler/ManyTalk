@@ -3,9 +3,9 @@
 //! ratio between the release machine, the owner's Linux machine and the owner's Windows machine can
 //! be split into the processor's share and the system's (A.2, A.3). Measuring only: std only, never
 //! run by `scripts/check.sh`, every timed run bracketed by CPU readings ([`support::Bracketer`]: a
-//! run read at the marking level or more — 5 %, or `--mark-at`'s, the driver's hold floor plus one
-//! busy thread, ADR-025 D.4 — repeated, up to `--tries N`, default 2), and every section bracketed
-//! as the other benches' are. The numbers go into `benches/RESULTS.md`'s platform sections (E),
+//! run read at the marking level or more — 5 %, or `--mark-at`'s: the driver passes 1 % on the two
+//! x86 machines, the owner's decision D55 (ADR-025 D.4) — repeated, up to `--tries N`, default 2),
+//! and every section bracketed as the other benches' are. The numbers go into `benches/RESULTS.md`'s platform sections (E),
 //! whose headings do not name the §34.4 baseline.
 //!
 //! Sections (`--only` picks them by name):

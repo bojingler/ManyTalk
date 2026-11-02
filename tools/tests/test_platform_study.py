@@ -1,12 +1,12 @@
 """Tests for tools/platform_study.py, the platform study's driver (ADR-025 B.2, C.1, D; slice
-WS-P3.1): the sets as ADR-025 names them, on each machine's size; the marking level — the hold's
-floor plus one busy thread, never above 5 % (question 2's default (b)) — and the readings in busy
-threads; the variants' alternation; the placements' prefixes (``taskset -c`` on Linux, ``start
-/affinity`` on Windows); the lock; the system's state as read on each system (stand-ins); a ``git
-archive`` build tree (D.2); the bench executables from cargo's messages; and a hold end to end over
-stand-in binaries and readings — the floor, a marked run of a suite repeated and a bench's run not,
-the bench's ``--runs`` and ``--mark-at``, the environment's size, one JSON line per run, the lock
-released — and the command line."""
+WS-P3.1): the sets as ADR-025 names them, on each machine's size; the quiet limit per machine — 1 %
+on the owner's Linux and Windows machines, 5 % on the release machine (the owner's decision D55) —
+and the readings in busy threads; the variants' alternation; the placements' prefixes (``taskset
+-c`` on Linux, ``start /affinity`` on Windows); the lock; the system's state as read on each system
+(stand-ins); a ``git archive`` build tree (D.2); the bench executables from cargo's messages; and a
+hold end to end over stand-in binaries and readings — the floor, a hold refused over the limit, a
+marked run of a suite repeated and a bench's run not, the bench's ``--runs`` and ``--mark-at``, the
+environment's size, one JSON line per run, the lock released — and the command line."""
 
 from __future__ import annotations
 
@@ -118,13 +118,13 @@ class SetTests(unittest.TestCase):
 
 
 class ReadingTests(unittest.TestCase):
-    def test_the_marking_level(self):
-        # Question 2's default (b): the floor plus one busy thread, at most 5 %.
-        self.assertAlmostEqual(ps.marking_level(0.4, 128), 0.4 + 100 / 128)
-        self.assertAlmostEqual(ps.marking_level(0.4, 128) - 0.4, 0.78125)
-        self.assertEqual(ps.marking_level(2.0, 16), 5.0, "on the Mac one busy thread is 6.25 %: 5 % binds")
-        self.assertEqual(ps.marking_level(None, 128), 5.0)
-        self.assertEqual(ps.marking_level(4.6, 128), 5.0)
+    def test_the_quiet_limit_per_machine(self):
+        # The owner's decision D55: below 1 % on the two x86 machines, the owner's 5 % on the Mac
+        # and on a system the table does not name; --quiet-limit overrides it.
+        self.assertEqual(ps.QUIET_LIMITS, {"macOS": 5.0, "Linux": 1.0, "Windows": 1.0})
+        self.assertEqual([ps.quiet_limit(f.system) for f in (RELEASE, LINUX, WINDOWS)], [5.0, 1.0, 1.0])
+        self.assertEqual(ps.quiet_limit("FreeBSD"), 5.0)
+        self.assertEqual(ps.quiet_limit("Linux", 2.5), 2.5)
 
     def test_busy_threads(self):
         self.assertEqual(ps.busy_threads(0.78125, 128), 1.0)
@@ -151,6 +151,14 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(ps.placement_prefix("w15-smt", topo, windows=True)[-1], "ffff")
         with self.assertRaisesRegex(RuntimeError, "spans the processor groups"):
             ps.placement_prefix("w15-spread", topo, windows=True)
+
+    def test_a_placement_as_a_run_records_it(self):
+        self.assertEqual(ps.placement_record("w15-smt", linux_topology(), windows=False),
+                         {"name": "w15-smt", "cpus": list(range(8)) + list(range(64, 72)), "list": "0-7,64-71"})
+        record = ps.placement_record("w15-cores", windows_topology(), windows=True)
+        self.assertEqual(record["mask"], "55555555")
+        self.assertIn("as Windows assigned it", record["group"])
+        self.assertIsNone(ps.placement_record(None, linux_topology(), windows=False))
 
     def test_a_placement_the_machine_has_not(self):
         with self.assertRaisesRegex(RuntimeError, "no placement"):
@@ -282,7 +290,7 @@ class HoldTests(unittest.TestCase):
     def args(self, tmp: Path, **changes) -> argparse.Namespace:
         values = dict(out=str(tmp / "out"), runs=2, lock=str(tmp / "MEASURING"), builds=None, only=None, pad=7,
                       limit=60.0, build_limit=60.0, settle=0.0, floor_readings=3, tries=2, quiet_wait=1.0,
-                      rustc="1.99.1", quick=False, no_build=True, no_hold=False)
+                      rustc="1.99.1", quick=False, no_build=True, no_hold=False, quiet_limit=None)
         values.update(changes)
         return argparse.Namespace(**values)
 
@@ -302,7 +310,7 @@ class HoldTests(unittest.TestCase):
             binaries = self.stand_ins(tmp)
             study = ps.Study("T", "a stand-in set", (ps.bench("T.bench", "stub", "--only", "x", workers="15"),
                                                      ps.suite("T.suite", None)))
-            # The floor: three readings of 0.5 %, so the level is 0.5 + 100/128 = 1.28 %. The bench
+            # The floor: three readings of 0.5 %, under Linux's quiet limit of 1 % (D55). The bench
             # runs once (its own --runs 2); the suite twice, each round marked once and repeated.
             readings = [0.5, 0.5, 0.5,
                         0.6, 0.7,             # the bench: quiet
@@ -313,13 +321,15 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(left, [], "every reading taken")
             self.assertEqual([line["kind"] for line in lines], ["hold"] + ["run"] * 5 + ["end"])
             hold = lines[0]
-            self.assertEqual((hold["floor"]["median"], hold["level"]), (0.5, round(0.5 + 100 / 128, 3)))
+            self.assertEqual((hold["floor"]["median"], hold["quiet_limit"]["percent"]), (0.5, 1.0))
+            self.assertEqual(hold["quiet_limit"]["busy"], 1.28)
+            self.assertEqual(hold["quiet_limit"]["source"], "QUIET_LIMITS['Linux']")
             self.assertEqual(hold["floor"]["busy"], [0.64, 0.64, 0.64])
             self.assertEqual(hold["state"], {"system": "stand-in"})
             self.assertEqual(hold["topology"]["placements"]["w15-smt"]["list"], "0-7,64-71")
             bench_run = lines[1]
             printed = json.loads(bench_run["stdout"])
-            self.assertEqual(printed["argv"], ["--bench", "--runs", "2", "--only", "x", "--mark-at", "1.28"])
+            self.assertEqual(printed["argv"], ["--bench", "--runs", "2", "--only", "x", "--mark-at", "1.00"])
             self.assertEqual((printed["pad"], printed["cwd"]), (7, "mt-conformance"))
             self.assertFalse(bench_run["readings"]["marked"])
             self.assertEqual(bench_run["readings"]["busy_after"], 0.9)
@@ -347,7 +357,7 @@ class HoldTests(unittest.TestCase):
                 printed = json.loads(r["stdout"])
                 self.assertEqual(printed["argv"][:3], ["--bench", "--runs", "1"])
                 self.assertEqual(printed["x"], {"a": "1", "b": "2"}[r["config"]])
-                self.assertEqual(printed["argv"][-1], "5.00", "no floor: the owner's 5 %")
+                self.assertEqual(printed["argv"][-1], "1.00", "no floor: the machine's quiet limit")
 
     def test_the_toolchain_moved_and_a_failing_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -380,8 +390,8 @@ class HoldTests(unittest.TestCase):
             code, lines, left = self.run_hold(study, args, binaries, [27.0, 27.5, 26.0, 30.0, 30.0, 30.0, 30.0])
             self.assertEqual((code, left), (0, []))
             hold = lines[0]
-            self.assertEqual((hold["measurement"], hold["lock"], hold["floor"]["median"], hold["level"]),
-                             (False, None, 27.0, 5.0))
+            self.assertEqual((hold["measurement"], hold["lock"], hold["floor"]["median"],
+                              hold["quiet_limit"]["percent"]), (False, None, 27.0, 1.0))
             runs = [line for line in lines if line["kind"] == "run"]
             self.assertEqual([(r["command"], r["try"], r["readings"]["marked"]) for r in runs],
                              [("T.bench", 1, True), ("T.suite", 1, True)])
@@ -390,15 +400,22 @@ class HoldTests(unittest.TestCase):
             self.assertFalse((tmp / "MEASURING").exists())
 
     def test_a_busy_machine_holds_nothing(self):
+        # D55: a floor of 1.5 % — quiet under the owner's 5 % — is not quiet on Linux, whose limit
+        # is 1 %; --quiet-limit 2 lets the same floor hold.
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             binaries = self.stand_ins(tmp)
             study = ps.Study("T", "a stand-in set", (ps.bench("T.bench", "stub"),))
-            code, lines, _ = self.run_hold(study, self.args(tmp, quiet_wait=0.0), binaries, [9.0, 9.0, 9.0])
+            code, lines, _ = self.run_hold(study, self.args(tmp, quiet_wait=0.0), binaries, [1.5, 1.5, 1.5])
             self.assertEqual(code, 1)
             self.assertEqual([line["kind"] for line in lines], ["end"])
             self.assertEqual(lines[-1]["outcome"], "not quiet")
             self.assertFalse((tmp / "MEASURING").exists(), "the lock released")
+            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), quiet_wait=0.0,
+                                                            quiet_limit=2.0), binaries, [1.5, 1.5, 1.5, 1.5, 1.5])
+            self.assertEqual(code, 0)
+            self.assertEqual(lines[0]["quiet_limit"]["source"], "--quiet-limit")
+            self.assertEqual(json.loads(lines[1]["stdout"])["argv"][-1], "2.00")
 
 
 class CommandLineTests(unittest.TestCase):
