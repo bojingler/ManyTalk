@@ -7271,6 +7271,12 @@ checks' inline loops 5 %: the binary's and the image's layout, not located furth
 row explained before the gate, and this is the explanation for the integrator to accept; a crossed
 image, as pass 1 ran one, would tell the binary from the image.
 
+**Re-checked after slice WS-K11** (main 8336b21f, a transfer endpoint's producer settling through
+`Ledger::settle_endpoint`): the checks 10.07×, 9.20× and 5.73× cold, 10.83×, 8.88× and 5.62× warm —
+the inline loops 3 to 5 % faster by the binary's layout, the operations, a transfer's claim and the
+pending endpoints' roots unchanged; `RESULTS.md`, "ManyTalk 0.2: the §34.4 baseline, re-checked
+after slice WS-K11 (8336b21f)".
+
 **Verification.** `scripts/check.sh` green on the branch at its documents (2026-11-01 16:16–16:38):
 the format, the build, the workspace's tests (1 200 passed, 5 ignored), clippy with and without
 `barrier-stats` and `level0-stats` and for both Windows targets, rustdoc, the corpus lint (6 964
