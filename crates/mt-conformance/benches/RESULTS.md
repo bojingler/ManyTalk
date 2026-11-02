@@ -7133,7 +7133,80 @@ after) reading 10.31×, 8.95× and 5.72×, each passing.
 
 ## The platform study (ADR-025): the release machine
 
-*Slice WS-P3.4 writes this section: ADR-025's sets on the release machine (ADR-025 E, F.2).*
+ADR-025 B, D and E, slice WS-P3.4 (the owner's decision D54: a round that measures only): the
+study's measurement set on the release machine through its driver, `tools/platform_study.py`, at
+the study's commit S — A, the categories (medians of 5); B, scaling up to 15 workers (medians of
+3); C, the suites (five rounds); and the measuring-only additions, `platform_costs` (whose `smt`
+section says "not applicable" on macOS: no SMT, and macOS pins no thread of a user process) and
+`sched_costs --only strings` — each in two sessions, in different holds (D.6 b); the additions also
+at 1 280 and 2 560 bytes of environment, where A.3 attributes P's parts (D.6); and V5, the build
+`-C target-cpu=native` against the default `apple-m1`, last. Data, not checks: D39's three checks
+are untouched, and no ratio against another machine is taken here (slice P3.5's).
+
+**Commit:** `1d72e355` (main: the merge of slice WS-P3.1, the study's commit S, ADR-025 D.1)
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — as `tools/machine.py describe` names it, "Apple M4 Max (macOS, Mac16,6): 16 cores (12
+performance, 4 efficiency), 16 logical processors (available_parallelism 16); 128 GiB of memory":
+the release machine of the sections above, whose checks bind (D39). macOS 27.2 (build 26B123,
+Darwin 27.2.0), 16 KiB pages; `tools/machine.py topology`: one processor group (cpus 0–15), no L3
+slices read, no placements (the system pins no thread of a user process). The runtime's default
+is 15 workers (`available_parallelism` − 1), so set C's 15-worker row is also the default's.
+
+**The binaries and the toolchain (D.1).** The slice's worktree at S with a fresh `target/`:
+`rustc 1.99.1 (58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`, checked by the
+driver at every hold; the release profile as shipped and the benches in the bench profile,
+`cargo build --release -p manytalk` (7 s) and `cargo bench --no-run -p mt-conformance` (5 s), both
+before the first hold. `manytalk` SHA-256 `0f84688a48795cbf…a7eba4`, 6 070 560 bytes — slice
+P3.1's Mac build byte for byte —; the image it builds from S's corpus `469685d6b76299dd…b9bfe8`,
+12 810 920 bytes, main's (D.1), rebuilt by the driver at every hold and the same at every hold.
+The benches' SHA-256: `commit_clock` `cd111375…`, `family_costs` `4b161f2c…`, `gc_costs`
+`1340c1b2…`, `level0_costs` `9923383b…`, `platform_costs` `73c0f8fd…`, `sched_costs` `831f346b…`,
+`tm_costs` `826e8338…`, `tx_costs` `68654224…`. V5's two builds (C.1), each a `git archive` of S
+in a directory of the same length with its own target directory, built before any hold by the
+driver's own `prepare_builds`: the default (`apple-m1`, the target's default CPU) — its `manytalk`
+S's byte for byte, `0f84688a…` — and `-C target-cpu=native`, which rustc 1.99.1 resolves to
+`apple-m4` (`manytalk` `420a97d3…`, 6 070 560 bytes); both build main's image.
+
+**The conditions.** A MacBook Pro (`Mac16,6`) on AC power, the battery at 80 % and not charging,
+macOS's High Power mode (`pmset` `powermode 2`), sleep prevented (`caffeinate`); the owner's
+background as on the machine's other days — macOS's `mediaanalysisd` came and went (it kept the
+machine at 21–26 % for the first 53 minutes, and the first hold waited outside the lock), Spotlight,
+Little Snitch, the session's own terminals. Measured on 2026-11-02 and 2026-11-03 [to complete].
+
+**The protocol** (D.4, D.5, D.7; P3.1's "What P3.2 to P3.4 need"). Each hold is one invocation of
+`python3 -B tools/platform_study.py run SET --runs N --out DIR --lock tmp/locks/MEASURING [--only
+IDS] [--pad N] --limit 3300` from the worktree, started by the slice's scratch wrapper once the
+lock was free and three readings in a row read below 5 %, outside the lock, and bounded by it to
+60 minutes of the lock (SIGTERM to the driver's own pid at 3 590 s; never needed). The driver takes
+the lock (`O_EXCL`, its pid inside), checks the toolchain, finds the binaries fresh, builds the
+hold's image from S's corpus, reads the hold's idle floor (ten readings of the total CPU usage,
+user + sys of `top -l 2 -n 0 -s 2`'s second sample, their median below the release machine's 5 %,
+`QUIET_LIMITS['macOS']`; every reading also in busy threads of 16), then runs the set's commands in
+its fixed order, each from a quiet reading (up to 60 s of settling), with `--mark-at 5.00`, as a
+process tree under the limit, and records each run as one line of JSON (the commit, the binaries'
+SHA-256, rustc, the command, the readings, the output), every `token=` redacted. The benches
+bracket themselves: `level0_costs` and `platform_costs` read before and after every timed run and
+repeat a run read at 5 % or more once (`--tries 2`), keeping it marked when the repeat reads so;
+the others read before and after every section and mark it, repeating nothing; the driver repeats
+a marked suite run once. Medians of 5 for A and the additions, of 3 for B (several sections fix 3
+whatever `--runs` says), five rounds for C. The records stay outside the repository (E).
+
+**The holds** (2026-11-02; the lock from the driver taking it to its release; the floor the median
+and the range of the hold's ten readings; **marked** a reading of 5 % or more):
+
+| hold | set, `--only`, size | the lock | the floor, % (ten readings) | commands: seconds, the driver's readings before / after, % | bracketed runs: repeated, kept marked; marked sections | exit |
+|---|---|---|---|---|---|---:|
+| h01 | C, 0 bytes | 19:01–19:07 (6.5 min) | 1.71 (1.41–4.43) | `reference` 5 runs, 142 s; `workers-15-default` 6 runs, 171 s, 1 marked | —; 0 | 0 |
+| h02 | additions, 0 bytes | 19:08–19:28 (20.1 min) | 2.28 (1.29–3.21) | `platform_costs` 1 144 s, 1.7 / 2.3; `strings` 24 s, 2.5 / 2.5 | 320: 18, 13; 1 | 0 |
+| h03 | A, `A.tm_costs,A.commit_clock,A.level0_costs`, 0 bytes | 19:28–20:07 (38.8 min) | 2.21 (1.80–3.45) | `tm_costs` 59 s, 2.0 / 1.8; `commit_clock` 73 s, 2.1 / 1.9; `level0_costs` 2 158 s, 1.9 / 2.0 | 570: 34, 28; 1 | 0 |
+| h04 | A, `A.sched_costs,A.family_costs,A.tx_costs,A.gc_costs`, 0 bytes | 20:08–20:23 (15.1 min) | 2.25 (1.59–4.48) | `sched_costs` 175 s, 2.3 / 1.7; `family_costs` 354 s, 2.2 / 3.3; `tx_costs` 160 s, 1.9 / 2.5; `gc_costs` 178 s, 1.9 / 2.2 | —; 3 | 0 |
+| h05 | B, `B.level0_costs`, 0 bytes | 20:24–21:12 (48.3 min) | 2.13 (1.59–3.46) | `level0_costs` 2 869 s, 1.7 / 2.0 | 756: 39, 33; 1 | 0 |
+| h06 | B, `B.family_costs,B.sched_costs,B.gc_costs`, 0 bytes | 21:12–21:24 (11.3 min) | 2.26 (1.92–4.74) | `family_costs` 289 s, 2.4 / 3.6; `sched_costs` 233 s, 2.1 / 15.0 **marked**; `gc_costs` 60 s, 8.0 / 4.1 **marked** | —; 3 | 0 |
+| h07 | additions, 1280 bytes | 21:24–21:44 (19.6 min) | 2.80 (1.86–10.99) | `platform_costs` 1 122 s, 2.1 / 3.3; `strings` 24 s, 1.9 / 1.6 | 320: 19, 15; 0 | 0 |
+
+*A draft after the first session (holds h01 to h07): the second session, the size of 2 560 bytes,
+V5 and the tables of the run medians over the two sessions follow.*
 
 ## The platform study (ADR-025): the owner's Linux machine
 
