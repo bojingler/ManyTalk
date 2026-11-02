@@ -1424,6 +1424,688 @@ fn memory(args: &Args, br: &mut Bracketer) {
 }
 
 // ------------------------------------------------------------------------------------------
+// smt: hyper-threads against real cores (the owner's addition D56)
+// ------------------------------------------------------------------------------------------
+
+/// A workload of `smt`: one core's interpreter loop through `manytalk run`, a pure integer loop,
+/// the memory chase past an L3 slice, a streaming read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Load {
+    Interp,
+    Alu,
+    Chase,
+    Stream,
+}
+
+impl Load {
+    const ALL: [Load; 4] = [Load::Interp, Load::Alu, Load::Chase, Load::Stream];
+
+    fn name(self) -> &'static str {
+        match self {
+            Load::Interp => "interp",
+            Load::Alu => "alu",
+            Load::Chase => "chase",
+            Load::Stream => "stream",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Load> {
+        Load::ALL.into_iter().find(|l| l.name() == text)
+    }
+
+    fn what(self) -> &'static str {
+        match self {
+            Load::Interp => {
+                "(i) the interpreter: `interp`'s monomorphic send loop, `manytalk run` under the reference executor"
+            }
+            Load::Alu => {
+                "(ii) a pure integer loop in Rust: four independent multiply–xorshift chains"
+            }
+            Load::Chase => {
+                "(iii) the dependent-load chase over 256 MiB, past an L3 slice: latency-bound"
+            }
+            Load::Stream => {
+                "(iv) a streaming read, a sum of every word of 512 MiB: bandwidth-bound"
+            }
+        }
+    }
+
+    /// The unit of its throughput and the factor that scales a rate in units per second to it.
+    fn unit(self) -> (&'static str, f64) {
+        match self {
+            Load::Interp => ("M sends/s", 1e-6),
+            Load::Alu => ("G iterations/s", 1e-9),
+            Load::Chase => ("M loads/s", 1e-6),
+            Load::Stream => ("GB/s", 1e-9),
+        }
+    }
+}
+
+/// One copy's work in `smt`, a sixteenth of it under `--quick`.
+struct SmtWork {
+    sends: u64,
+    alu: u64,
+    chase_bytes: usize,
+    chase_loads: u64,
+    stream_bytes: usize,
+    stream_passes: usize,
+}
+
+impl SmtWork {
+    fn of(args: &Args) -> SmtWork {
+        SmtWork {
+            sends: args.scaled(4_000_000),
+            alu: args.scaled(1 << 30),
+            chase_bytes: 256 << 20,
+            chase_loads: args.scaled(1 << 23),
+            stream_bytes: 512 << 20,
+            stream_passes: args.scaled(64) as usize,
+        }
+    }
+}
+
+/// The interpreter copy's doit: `interp`'s send loop of `n`, started at the wall clock's `start`
+/// (ms since the epoch) so that two copies in two processes run their loops at once; answers
+/// `{ ms }`.
+fn smt_interp_doit(n: u64, start: u128) -> String {
+    format!(
+        "| t0 ms n start var x | n := {n}. start := {start}. x := 0. \
+         [ SystemClock wallMillis < start ] whileTrue: [ ]. \
+         t0 := SystemClock monotonicMillis. 1 to: n do: [ :i | x := i yourself ]. \
+         ms := SystemClock monotonicMillis - t0. \
+         (x = n) ifFalse: [ Error signal: 'platform_costs: a wrong result' ]. {{ ms }}"
+    )
+}
+
+/// Four independent multiply–xorshift chains of `iterations` steps: the integer units' throughput.
+fn alu(iterations: u64) -> u64 {
+    let (mut a, mut b, mut c, mut d) = (1u64, 2u64, 3u64, 4u64);
+    for _ in 0..black_box(iterations) {
+        a = a.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1);
+        a ^= a >> 29;
+        b = b.wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(3);
+        b ^= b >> 27;
+        c = c.wrapping_mul(0x94D0_49BB_1331_11EB).wrapping_add(5);
+        c ^= c >> 31;
+        d = d.wrapping_mul(0xD6E8_FEB8_6659_FD93).wrapping_add(7);
+        d ^= d >> 32;
+    }
+    black_box(a ^ b ^ c ^ d)
+}
+
+/// One pass of a sum over `buffer`.
+fn sum_pass(buffer: &[u64]) -> u64 {
+    let mut acc = [0u64; 4];
+    for words in buffer.as_chunks::<4>().0 {
+        for (a, w) in acc.iter_mut().zip(words) {
+            *a = a.wrapping_add(*w);
+        }
+    }
+    acc.iter().fold(0, |a, b| a.wrapping_add(*b))
+}
+
+/// Pins the calling thread to `cpu` (Linux: `taskset -p -c` on its own id).
+fn pin_self(cpu: usize) -> Result<(), String> {
+    let (tid, _) = thread_stat().ok_or("no thread id (/proc/thread-self/stat)")?;
+    let out = Command::new("taskset")
+        .args(["-p", "-c", &cpu.to_string(), &tid.to_string()])
+        .output()
+        .map_err(|e| format!("taskset did not start: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "taskset -p -c {cpu} {tid}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// A copy's outcome in the child: its seconds, its units of work, its CPU before and after.
+type CopyOutcome = Result<(f64, f64, i64, i64), String>;
+
+/// The child of one `smt` run (`--smt-child interp,bg:chase`, …): its copies, each a thread — the
+/// interpreter's thread running `manytalk run` —, inside the affinity the parent started it in; on
+/// Linux each copy pinned to its CPU of `--smt-cpus` (an interpreter copy's process by `taskset
+/// -c`). Prints a line a copy: `copy I LOAD seconds S units U cpus B A`. A copy marked `bg:` runs
+/// until every other copy has finished, its sibling's background.
+fn smt_child(args: &Args) {
+    let spec = args.option("smt-child").unwrap_or_default();
+    let copies: Vec<(Load, bool)> = spec
+        .split(',')
+        .filter_map(|c| {
+            let (background, name) = match c.strip_prefix("bg:") {
+                Some(name) => (true, name),
+                None => (false, c),
+            };
+            Load::parse(name).map(|l| (l, background))
+        })
+        .collect();
+    let cpus: Vec<usize> = args
+        .option("smt-cpus")
+        .map(parse_cpu_list)
+        .unwrap_or_default();
+    let work = SmtWork::of(args);
+    let manytalk = args.option("manytalk").map(std::path::PathBuf::from);
+    let image = args.option("image").map(std::path::PathBuf::from);
+    // Every copy's buffer is made before the copies start.
+    let buffers: Vec<Vec<u64>> = copies
+        .iter()
+        .enumerate()
+        .map(|(i, (load, _))| match load {
+            Load::Chase => chase_buffer(work.chase_bytes, 7 + i),
+            Load::Stream => (0..work.stream_bytes / 8).map(|w| w as u64).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let foreground_threads = copies
+        .iter()
+        .filter(|(l, bg)| !bg && *l != Load::Interp)
+        .count();
+    let start = Barrier::new(foreground_threads + 1);
+    let wall_start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+        + 600;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<CopyOutcome> = thread::scope(|scope| {
+        let handles: Vec<_> = copies
+            .iter()
+            .enumerate()
+            .map(|(i, &(load, background))| {
+                let (cpus, buffers, start, stop, work) = (&cpus, &buffers, &start, &stop, &work);
+                let (manytalk, image) = (&manytalk, &image);
+                scope.spawn(move || -> CopyOutcome {
+                    let cpu = cpus.get(i).copied();
+                    if let Some(cpu) = cpu
+                        && load != Load::Interp
+                    {
+                        pin_self(cpu)?;
+                    }
+                    let before = thread_stat().map_or(-1, |s| s.1);
+                    if !background && load != Load::Interp {
+                        start.wait();
+                    }
+                    let t = Instant::now();
+                    let units = match (load, background) {
+                        (Load::Interp, _) => {
+                            let (Some(manytalk), Some(image)) = (manytalk, image) else {
+                                return Err("no manytalk for the interpreter's copy".into());
+                            };
+                            let doit = smt_interp_doit(work.sends, wall_start);
+                            let mut command = match cpu {
+                                Some(cpu) => {
+                                    let mut c = Command::new("taskset");
+                                    c.arg("-c").arg(cpu.to_string()).arg(manytalk);
+                                    c
+                                }
+                                None => Command::new(manytalk),
+                            };
+                            let out = command
+                                .arg("run")
+                                .arg("--image")
+                                .arg(image)
+                                .arg("--eval")
+                                .arg(&doit)
+                                .env("MT_PAD", "x".repeat(support::inherited_pad()))
+                                .output()
+                                .map_err(|e| format!("manytalk did not start: {e}"))?;
+                            let text = String::from_utf8_lossy(&out.stdout);
+                            let ms = support::image::integers(text.lines().last().unwrap_or(""));
+                            match ms.first() {
+                                Some(&ms) if out.status.success() => {
+                                    return Ok((ms / 1e3, work.sends as f64, before, -1));
+                                }
+                                _ => {
+                                    return Err(format!(
+                                        "the interpreter's copy failed: {text}{}",
+                                        String::from_utf8_lossy(&out.stderr)
+                                    ));
+                                }
+                            }
+                        }
+                        (Load::Alu, false) => {
+                            alu(work.alu);
+                            work.alu as f64 * 4.0
+                        }
+                        (Load::Chase, false) => {
+                            chase(&buffers[i], work.chase_loads);
+                            work.chase_loads as f64
+                        }
+                        (Load::Stream, false) => {
+                            for _ in 0..work.stream_passes {
+                                black_box(sum_pass(&buffers[i]));
+                            }
+                            (buffers[i].len() * 8 * work.stream_passes) as f64
+                        }
+                        (load, true) => {
+                            let mut units = 0.0;
+                            while !stop.load(Ordering::Acquire) {
+                                units += match load {
+                                    Load::Chase => {
+                                        chase(&buffers[i], 1 << 16);
+                                        (1u64 << 16) as f64
+                                    }
+                                    Load::Stream => {
+                                        black_box(sum_pass(&buffers[i]));
+                                        (buffers[i].len() * 8) as f64
+                                    }
+                                    _ => {
+                                        alu(1 << 20);
+                                        (4u64 << 20) as f64
+                                    }
+                                };
+                            }
+                            units
+                        }
+                    };
+                    let seconds = t.elapsed().as_secs_f64();
+                    Ok((seconds, units, before, thread_stat().map_or(-1, |s| s.1)))
+                })
+            })
+            .collect();
+        if foreground_threads > 0 {
+            start.wait();
+        }
+        // The foreground copies first, then the background ones are told to stop.
+        let mut out: Vec<Option<CopyOutcome>> = (0..copies.len()).map(|_| None).collect();
+        let mut handles: Vec<_> = handles.into_iter().map(Some).collect();
+        for (i, (_, background)) in copies.iter().enumerate() {
+            if !background && let Some(h) = handles[i].take() {
+                out[i] = Some(h.join().unwrap_or_else(|_| Err("a copy panicked".into())));
+            }
+        }
+        stop.store(true, Ordering::Release);
+        for (i, h) in handles.iter_mut().enumerate() {
+            if let Some(h) = h.take() {
+                out[i] = Some(h.join().unwrap_or_else(|_| Err("a copy panicked".into())));
+            }
+        }
+        out.into_iter()
+            .map(|r| r.expect("every copy joined"))
+            .collect()
+    });
+    for (i, ((load, background), result)) in copies.iter().zip(results).enumerate() {
+        match result {
+            Ok((seconds, units, before, after)) => println!(
+                "copy {i} {}{} seconds {seconds:.6} units {units:.0} cpus {before} {after}",
+                if *background { "bg:" } else { "" },
+                load.name()
+            ),
+            Err(e) => println!("copy {i} failed: {}", e.replace('\n', " ")),
+        }
+    }
+}
+
+/// One copy of an `smt` run as the child reported it.
+#[derive(Clone, Debug)]
+struct CopyRun {
+    background: bool,
+    seconds: f64,
+    units: f64,
+    cpus: (i64, i64),
+}
+
+/// A placement of `smt`: its name, its CPUs (the machine's numbering) and, on Windows, the mask
+/// `start /affinity` takes.
+struct SmtPlace {
+    name: &'static str,
+    what: &'static str,
+    cpus: Vec<usize>,
+    mask: Option<String>,
+}
+
+/// The three placements from `tools/machine.py topology`: (A) the first CPU of `pair-smt` alone,
+/// its sibling idle; (B) `pair-smt`, one core's two threads; (C) `pair-slice`, two cores of one L3
+/// slice; on Windows each with its mask (A's the lowest bit of `pair-smt`'s).
+fn smt_places() -> Result<Vec<SmtPlace>, String> {
+    let read = |name: &str, mask: bool| {
+        let mut a = vec!["topology", "--placement", name];
+        if mask {
+            a.push("--mask");
+        }
+        support::machine_py(&a)
+            .ok_or_else(|| format!("no placement {name} (`tools/machine.py topology`)"))
+    };
+    let pair = parse_cpu_list(&read("pair-smt", false)?);
+    let slice = parse_cpu_list(&read("pair-slice", false)?);
+    if pair.len() != 2 || slice.len() != 2 {
+        return Err(
+            "the topology names no pair of one core's threads or of one slice's cores".into(),
+        );
+    }
+    let masks = if cfg!(windows) {
+        let pair_mask = read("pair-smt", true)?;
+        let slice_mask = read("pair-slice", true)?;
+        let hex = |m: &str| {
+            m.split_once(':')
+                .map(|(_, h)| h.to_string())
+                .unwrap_or_default()
+        };
+        let pair_bits = u64::from_str_radix(&hex(&pair_mask), 16).map_err(|e| e.to_string())?;
+        let lowest = pair_bits.isolate_lowest_one();
+        [
+            Some(format!("{lowest:x}")),
+            Some(hex(&pair_mask)),
+            Some(hex(&slice_mask)),
+        ]
+    } else {
+        [None, None, None]
+    };
+    let [a_mask, b_mask, c_mask] = masks;
+    Ok(vec![
+        SmtPlace {
+            name: "A",
+            what: "one copy alone on a core, its sibling idle",
+            cpus: vec![pair[0]],
+            mask: a_mask,
+        },
+        SmtPlace {
+            name: "B",
+            what: "two copies on one core's two hardware threads",
+            cpus: pair.clone(),
+            mask: b_mask,
+        },
+        SmtPlace {
+            name: "C",
+            what: "two copies on two cores of one L3 slice",
+            cpus: slice,
+            mask: c_mask,
+        },
+    ])
+}
+
+/// Runs one `smt` row once: the child under the placement's affinity — `taskset -c LIST` on Linux,
+/// `cmd /c start /b /wait /affinity MASK` on Windows —; answers its copies.
+fn smt_run(
+    spec: &str,
+    place: &SmtPlace,
+    cli: Option<&Cli>,
+    args: &Args,
+) -> Result<Vec<CopyRun>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let list = place
+        .cpus
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut command = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/c", "start", "/b", "/wait", "/affinity"])
+            .arg(place.mask.as_deref().unwrap_or("1"))
+            .arg(&exe);
+        c
+    } else {
+        let mut c = Command::new("taskset");
+        c.arg("-c").arg(&list).arg(&exe);
+        c
+    };
+    command.arg("--smt-child").arg(spec);
+    if !cfg!(windows) {
+        command.arg("--smt-cpus").arg(&list);
+    }
+    if args.quick {
+        command.arg("--quick");
+    }
+    if let Some(cli) = cli {
+        command
+            .arg("--manytalk")
+            .arg(&cli.manytalk)
+            .arg("--image")
+            .arg(&cli.image);
+    }
+    let out = command
+        .output()
+        .map_err(|e| format!("the child did not start: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut copies = Vec::new();
+    for line in text.lines().filter(|l| l.starts_with("copy ")) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.get(2) == Some(&"failed:") {
+            return Err(line.to_string());
+        }
+        let number = |key: &str| -> Option<f64> {
+            let at = words.iter().position(|w| *w == key)?;
+            words.get(at + 1)?.parse().ok()
+        };
+        let cpus_at = words.iter().position(|w| *w == "cpus");
+        copies.push(CopyRun {
+            background: words.get(2).is_some_and(|w| w.starts_with("bg:")),
+            seconds: number("seconds").unwrap_or(f64::NAN),
+            units: number("units").unwrap_or(f64::NAN),
+            cpus: cpus_at.map_or((-1, -1), |at| {
+                (
+                    words.get(at + 1).and_then(|w| w.parse().ok()).unwrap_or(-1),
+                    words.get(at + 2).and_then(|w| w.parse().ok()).unwrap_or(-1),
+                )
+            }),
+        });
+    }
+    if copies.is_empty() || !out.status.success() {
+        return Err(format!(
+            "the child answered nothing (status {:?}): {text}{}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(copies)
+}
+
+/// An `smt` row measured over its runs: per run the foreground copies' mean time and their summed
+/// throughput, the background copy's throughput, and the copies' CPUs.
+struct SmtMeasured {
+    times: Vec<f64>,
+    throughputs: Vec<f64>,
+    background: Vec<f64>,
+    cpus: Vec<String>,
+    brackets: Vec<Bracket>,
+    failed: Option<String>,
+}
+
+fn smt_measure(
+    spec: &str,
+    place: &SmtPlace,
+    cli: Option<&Cli>,
+    args: &Args,
+    br: &mut Bracketer,
+) -> SmtMeasured {
+    let mut m = SmtMeasured {
+        times: Vec::new(),
+        throughputs: Vec::new(),
+        background: Vec::new(),
+        cpus: Vec::new(),
+        brackets: Vec::new(),
+        failed: None,
+    };
+    for (run, bracket) in bracketed(br, args.runs, || smt_run(spec, place, cli, args)) {
+        m.brackets.push(bracket);
+        match run {
+            Ok(copies) => {
+                let fg: Vec<&CopyRun> = copies.iter().filter(|c| !c.background).collect();
+                m.times
+                    .push(fg.iter().map(|c| c.seconds).sum::<f64>() / fg.len().max(1) as f64);
+                m.throughputs
+                    .push(fg.iter().map(|c| c.units / c.seconds).sum::<f64>());
+                m.background.extend(
+                    copies
+                        .iter()
+                        .filter(|c| c.background)
+                        .map(|c| c.units / c.seconds),
+                );
+                m.cpus.push(
+                    copies
+                        .iter()
+                        .map(|c| format!("{}→{}", c.cpus.0, c.cpus.1))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+            Err(e) => m.failed = Some(e),
+        }
+    }
+    m.cpus.dedup();
+    m
+}
+
+fn smt(cli: Option<&Cli>, args: &Args, br: &mut Bracketer) {
+    let s = Section::start(
+        "hyper-threads against real cores (the owner's addition D56, `smt`): four workloads alone on a core, on one core's two threads and on two cores of one L3 slice",
+    );
+    if cfg!(target_os = "macos") {
+        println!(
+            "_Not applicable: the Mac has no simultaneous multithreading, and macOS pins no thread of a user process to a core (ADR-025 D56)._"
+        );
+        s.end();
+        return;
+    }
+    let places = match smt_places() {
+        Ok(places) => places,
+        Err(e) => {
+            println!("_Not run: {e}._");
+            s.end();
+            return;
+        }
+    };
+    for place in &places {
+        println!(
+            "- ({}) {}: cpus {}{}",
+            place.name,
+            place.what,
+            place
+                .cpus
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            place.mask.as_ref().map_or(String::new(), |m| format!(
+                " (`start /affinity {m}`, in the group Windows gives the process)"
+            ))
+        );
+    }
+    println!();
+    let loads: Vec<Load> = Load::ALL
+        .into_iter()
+        .filter(|l| *l != Load::Interp || cli.is_some())
+        .collect();
+    let mut bracket_rows = Vec::new();
+    // results[load][place]
+    let mut results: Vec<Vec<SmtMeasured>> = Vec::new();
+    for &load in &loads {
+        let mut by_place = Vec::new();
+        for place in &places {
+            let spec = if place.name == "A" {
+                load.name().to_string()
+            } else {
+                format!("{},{}", load.name(), load.name())
+            };
+            let m = smt_measure(&spec, place, cli, args, br);
+            bracket_rows.push((
+                format!("{}, ({})", load.name(), place.name),
+                m.brackets.clone(),
+            ));
+            by_place.push(m);
+        }
+        results.push(by_place);
+    }
+    println!(
+        "| workload | placement | copies | per-copy time, s, median (range) | total throughput, median | the copies' CPUs, before → after |"
+    );
+    println!("|---|---|---:|---:|---:|---|");
+    for (l, &load) in loads.iter().enumerate() {
+        let (unit, scale) = load.unit();
+        for (p, place) in places.iter().enumerate() {
+            let m = &results[l][p];
+            if let Some(e) = &m.failed {
+                println!(
+                    "| {} | ({}) | - | failed: {e} | | |",
+                    load.what(),
+                    place.name
+                );
+                continue;
+            }
+            let shown = range(&m.times, 3);
+            println!(
+                "| {} | ({}) {} | {} | {} ({shown}) | {} {unit} | {} |",
+                load.what(),
+                place.name,
+                place.what,
+                if place.name == "A" { 1 } else { 2 },
+                f3(median(&mut m.times.clone())),
+                f2(median(&mut m.throughputs.clone()) * scale),
+                if cfg!(target_os = "linux") {
+                    m.cpus.join("; ")
+                } else {
+                    "-".into()
+                }
+            );
+        }
+    }
+    println!(
+        "\n| workload | the SMT yield: throughput (B) / (A) | the per-thread slowdown: time (B) / (A) | two cores of one slice: throughput (C) / (A) |"
+    );
+    println!("|---|---:|---:|---:|");
+    for (l, &load) in loads.iter().enumerate() {
+        let med = |p: usize, f: &dyn Fn(&SmtMeasured) -> Vec<f64>| median(&mut f(&results[l][p]));
+        let (ta, tb, tc) = (
+            med(0, &|m| m.throughputs.clone()),
+            med(1, &|m| m.throughputs.clone()),
+            med(2, &|m| m.throughputs.clone()),
+        );
+        let (sa, sb) = (med(0, &|m| m.times.clone()), med(1, &|m| m.times.clone()));
+        println!(
+            "| {} | {}× | {}× | {}× |",
+            load.name(),
+            f2(tb / ta),
+            f2(sb / sa),
+            f2(tc / ta)
+        );
+    }
+    if cli.is_some() {
+        println!(
+            "\n| the interpreter loop on one core's thread, its sibling running | the loop's time, s, median (range) | slowdown against the loop alone (A) | the sibling's throughput |"
+        );
+        println!("|---|---:|---:|---:|");
+        let alone = median(&mut results[0][0].times.clone());
+        for (sibling, label) in [
+            (Load::Chase, "(iii) the chase"),
+            (Load::Stream, "(iv) the streaming read"),
+        ] {
+            let spec = format!("interp,bg:{}", sibling.name());
+            let m = smt_measure(&spec, &places[1], cli, args, br);
+            bracket_rows.push((
+                format!("interp beside {}, (B)", sibling.name()),
+                m.brackets.clone(),
+            ));
+            if let Some(e) = &m.failed {
+                println!("| {label} | failed: {e} | | |");
+                continue;
+            }
+            let (unit, scale) = sibling.unit();
+            let shown = range(&m.times, 3);
+            let t = median(&mut m.times.clone());
+            println!(
+                "| {label} | {} ({shown}) | {}× | {} {unit} |",
+                f3(t),
+                f2(t / alone),
+                f2(median(&mut m.background.clone()) * scale)
+            );
+        }
+    }
+    print_brackets(&bracket_rows, br);
+    println!(
+        "\nMedians of {} runs, after a warm-up run. Each run is a child process of this bench started inside the placement — `taskset -c` with `tools/machine.py topology`'s CPUs on Linux, where each copy is also pinned to its own CPU (a thread by `taskset -p -c` on its id, the interpreter's process by `taskset -c`) and reads its CPU back from `/proc/thread-self/stat`; `cmd /c start /b /wait /affinity` with the placement's mask on Windows, the copies where the system puts them inside it —, so the CPU readings are taken outside the pinned process. The copies of a run start together: threads at a barrier, the interpreter's processes at one instant of the wall clock after their image loads; a copy's time is its own loop's (the doit's clock for the interpreter's). The throughput sums the copies' rates; the SMT yield is what a second hardware thread adds to one core's work, the per-thread slowdown what it costs each thread, and (C) the core-against-core reference. The mixed rows run the interpreter's loop on one thread of a core while its sibling runs the chase or the streaming read for as long as the loop runs.{}",
+        args.runs,
+        if args.quick {
+            " A smoke run (`--quick`): loops a sixteenth as long, not a measurement."
+        } else {
+            ""
+        }
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
 // main
 // ------------------------------------------------------------------------------------------
 
@@ -1433,12 +2115,19 @@ fn main() {
     #[cfg(all(windows, feature = "timer-period"))]
     let timer_period = mt_platform::TimerPeriod::begin(1);
     let args = Args::parse();
+    // A child of the `smt` section (D56): its copies, inside the affinity its parent gave it.
+    if args.option("smt-child").is_some() {
+        smt_child(&args);
+        return;
+    }
     support::header(
         "ADR-025 B.2: one core's interpreter, the system's primitives and the memory (mt-conformance bench `platform_costs`)",
         &args,
     );
     let mut br = Bracketer::from_args(&args);
-    let needs_image = ["interp", "timer", "process"].iter().any(|s| args.wants(s));
+    let needs_image = ["interp", "timer", "process", "smt"]
+        .iter()
+        .any(|s| args.wants(s));
     let cli = if needs_image {
         Cli::locate(&args, "platform-costs-kernel.mtimage")
     } else {
@@ -1507,5 +2196,8 @@ fn main() {
     }
     if args.wants("memory") {
         memory(&args, &mut br);
+    }
+    if args.wants("smt") {
+        smt(cli.as_ref(), &args, &mut br);
     }
 }
