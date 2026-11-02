@@ -22,6 +22,10 @@ commit-no-tick = ["mt-authority/commit-no-tick"]
 # own life on Windows (`mt_platform::TimerPeriod`), so that its `timer` section's in-process waits
 # run under the finer tick, as the `timer-period` build of `manytalk` runs the doits.
 timer-period = ["mt-platform/timer-period"]
+# ADR-025 V4 (slice WS-P3.1; never shipped): `platform_costs`' `commit` rows over the zeroed
+# semispaces on Windows, as the `zeroed-semispaces` build of `manytalk` runs; for the bench alone,
+# never for this crate's tests, whose heaps on every thread would each commit 4 GiB at once.
+zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

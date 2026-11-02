@@ -291,8 +291,9 @@ pub(crate) enum WeakPolicySource<'h> {
 
 /// The to-space words a copy from `from` carves by `Copier::open`'s expectation (ADR-024 B.6):
 /// the from-space's carved words, which hold the live data, and a copy chunk for every label the
-/// copier may keep open — committed state's and each label of a chunk not discarded.
-#[cfg(windows)]
+/// copier may keep open — committed state's and each label of a chunk not discarded. Not in the
+/// measuring build `zeroed-semispaces` (ADR-025 V4), whose to-space is a zeroed allocation.
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 fn copy_bound(from: &Space, from_chunks: &[Chunk], chunk_words: usize) -> usize {
     let labels: std::collections::HashSet<Option<AttemptId>> = from_chunks
         .iter()
@@ -804,7 +805,7 @@ impl SharedHeap {
         // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
         // expectation states before anything moves, a refusal being the process's out-of-memory
         // report; a copy past the bound still commits on demand.
-        #[cfg(windows)]
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
         to.commit_for_copy(copy_bound(
             from,
             from_chunks,

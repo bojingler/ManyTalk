@@ -29,6 +29,11 @@ level0-stats = ["mt-interp/level0-stats"]
 # platform study prices the 15.6 ms tick in the timed waits, the idle workers' park and the
 # parallel suite; nothing of it compiles elsewhere.
 timer-period = ["mt-platform/timer-period"]
+# A measuring binary (ADR-025 V4, slice WS-P3.1; never shipped): on Windows the heap's semispaces
+# are the zeroed allocation of macOS and Linux (`mt-heap`'s `space.rs`), the reservation's
+# committed prefix gone from every word access; one process commits 4 GiB for them at once, so the
+# feature is for `manytalk` runs only. Nothing changes elsewhere.
+zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

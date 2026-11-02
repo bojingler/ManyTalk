@@ -1160,8 +1160,10 @@ fn commit(args: &Args, br: &mut Bracketer) {
         "commit and first touch (ADR-025 B.2 `commit`): the heap's own semispaces, the system allocator, small allocations",
     );
     let mib = (args.scaled(256) as usize).max(16);
-    let arm = if cfg!(windows) {
+    let arm = if cfg!(all(windows, not(feature = "zeroed-semispaces"))) {
         "the reservation committed ahead of its carves, 16 MiB at a time (ADR-024 B.6)"
+    } else if cfg!(windows) {
+        "the zeroed allocation (the measuring feature `zeroed-semispaces`, ADR-025 V4)"
     } else {
         "the zeroed allocation"
     };
@@ -1465,12 +1467,19 @@ fn main() {
             Err(error) => format!("refused: {error}"),
         }
     );
+    let features: Vec<&str> = [
+        ("timer-period", cfg!(feature = "timer-period")),
+        ("zeroed-semispaces", cfg!(feature = "zeroed-semispaces")),
+    ]
+    .into_iter()
+    .filter_map(|(name, on)| on.then_some(name))
+    .collect();
     println!(
         "- features: {}",
-        if cfg!(feature = "timer-period") {
-            "timer-period"
+        if features.is_empty() {
+            "none".to_string()
         } else {
-            "none"
+            features.join(", ")
         }
     );
     println!();

@@ -10,7 +10,12 @@
 //! separate word that grows after collections. On Windows, whose process heap commits a large
 //! allocation when it makes it, the words are reserved address space committed ahead of use
 //! instead (ADR-024 B.6; `Words`): `Space::acquire` commits before it carves, and a copy commits
-//! its to-space before anything moves (`Space::commit_for_copy`).
+//! its to-space before anything moves (`Space::commit_for_copy`). The measuring feature
+//! `zeroed-semispaces` (ADR-025 V4, slice WS-P3.1; never shipped) gives Windows the zeroed
+//! allocation of macOS and Linux instead, so that the platform study prices the committed prefix
+//! read at every word access: for `manytalk` runs only, since one process bears the 4 GiB the
+//! process heap then commits for its two semispaces at once (ADR-024 Context item 7), where a
+//! `cargo test` binary holding a heap on every thread could exhaust the commit limit.
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -298,8 +303,8 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
 pub(crate) use words::Words;
 
 /// A space's words off Windows (ADR-024 B.6): a zeroed allocation, the contract of
-/// `zeroed_words`.
-#[cfg(not(windows))]
+/// `zeroed_words`; on Windows too in the measuring build `zeroed-semispaces` (ADR-025 V4).
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 mod words {
     use std::sync::atomic::AtomicU64;
 
@@ -332,8 +337,8 @@ mod words {
 
 /// A space's words on Windows (ADR-024 B.6), where the process heap commits a large allocation
 /// when it makes it, so a zeroed allocation would charge a heap's whole reservation against the
-/// system's commit limit at once.
-#[cfg(windows)]
+/// system's commit limit at once; every build but the measuring one `zeroed-semispaces`.
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 mod words {
     use std::alloc::{Layout, handle_alloc_error};
     use std::sync::atomic::AtomicU64;
@@ -503,7 +508,7 @@ impl Space {
     /// this space, its to-space (ADR-024 B.6): a refusal is the process's out-of-memory report,
     /// `std::alloc::handle_alloc_error` with the bytes asked of the system, before anything moves;
     /// a carve past `end` still commits on demand ([`Space::acquire`]).
-    #[cfg(windows)]
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn commit_for_copy(&self, end: usize) {
         let end = end.min(self.max_words());
         if let Err(asked) = words::commit(&self.words, end, 0) {
@@ -821,7 +826,7 @@ mod tests {
 
     /// ADR-024 B.6: on Windows a semispace reserves its words and commits them ahead of its
     /// carves, a step at a time; the words are reached through the committed prefix.
-    #[cfg(windows)]
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     #[test]
     fn a_semispace_commits_ahead_of_its_carves() {
         use words::COMMIT_STEP_WORDS as STEP;
@@ -873,7 +878,7 @@ mod tests {
 
     /// ADR-024 B.6: a commit the system refuses answers `None` before anything is carved, as a
     /// carve beyond the reservation does, and a refused step leaves the carve its own words.
-    #[cfg(windows)]
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     #[test]
     fn a_refused_commit_carves_nothing() {
         let s = Space {

@@ -180,7 +180,9 @@ pub struct HeapConfig {
     /// its to-space up to the from-space's carved words before anything moves. So a heap charges
     /// the system's commit limit with what it has carved, not with its reservation; a commit the
     /// system refuses is a full space to the allocator (it collects, then reports out of memory),
-    /// and to a collection's copy the process's out-of-memory report.
+    /// and to a collection's copy the process's out-of-memory report. The measuring build
+    /// `zeroed-semispaces` (ADR-025 V4; never shipped) gives Windows the zeroed allocation instead,
+    /// which commits both semispaces when the heap is made.
     pub max_words: usize,
     /// Number of worker slots to create (allocation handles; more can be added with
     /// [`SharedHeap::ensure_workers`]).
@@ -1677,7 +1679,7 @@ mod tests {
     /// ADR-024 B.6: on Windows a heap commits what it carves and a step, not its reservation, and
     /// a collection commits its to-space up to the from-space's carved words and a copy chunk
     /// before anything moves.
-    #[cfg(windows)]
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     #[test]
     fn a_heap_commits_its_carves_and_a_collection_its_to_space() {
         let mut heap = Heap::new(HeapConfig::default());
