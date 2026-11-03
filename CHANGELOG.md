@@ -68,6 +68,13 @@ from 0.1.0 on.
   owner's decision on builds (the heap's Windows arm: the reference suite 0.82; the timer request;
   the workers over both groups; `x86-64-v3`: the Linux suite 0.885; huge pages) and the first
   hints on the hypervisor's influence. The round is complete; ADR-025 stays Proposed.
+- ADR-025's amendment "placement" (Proposed; slice WS-P3.6) and the owner's decision D58: a
+  follow-up of the platform study measuring code, data and stack placement and the cores' clock on
+  the three machines, after a method finding — the benches' idle reading before each timed run lets
+  a core's clock fall, and on the owner's Linux machine under the default EPP a busy core then runs
+  at about 4.15 GHz for about 2.1 s before 5.42 GHz, so that the study's short Linux rows ran mostly
+  in that ramp; the Linux machine at EPP `performance` and `kernel.perf_event_paranoid` 2 for the
+  follow-up, the owner's settings.
 
 ## [0.2.0] - 2026-11-02
 
