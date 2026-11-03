@@ -40,6 +40,14 @@ from 0.1.0 on.
   default `apple-m1`: no change beyond the rounds' spread), fifteen holds under the measuring
   lock, in `crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025):
   the release machine". Data, not checks: D39's checks are untouched.
+- The platform study's measurements on the owner's Windows machine (ADR-025 D, E; slice
+  WS-P3.3), measuring only: sets A, B and C and the additions in two sessions, the additions also
+  at 1 280 and 2 560 bytes of environment, and the variants V2 (the processor groups, with D56's
+  equal worker counts: packing onto a core's two hardware threads costs 1.4 to 1.7×), V3 (the
+  1 ms timer: the timed waits end on time, the suites at 15 workers do not move) and V4 (zeroed
+  semispaces: the reference suite 18 % faster), twenty holds with ProBalance off (D57), in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the owner's
+  Windows machine". Data, not checks: D39's checks are untouched.
 
 ## [0.2.0] - 2026-11-02
 
