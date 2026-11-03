@@ -34,6 +34,12 @@ from 0.1.0 on.
   default build, `timer-period` (`timeBeginPeriod(1)` for our own process on Windows; ADR-007's
   note) and `zeroed-semispaces` (the Mac's and Linux's semispaces on Windows). Nothing ships: the
   image and the suites' counts are main's.
+- The platform study's measurements on the release machine (ADR-025 D, E; slice WS-P3.4),
+  measuring only: sets A, B and C and the additions in two sessions, the additions also at
+  1 280 and 2 560 bytes of environment, and the variant V5 (`-C target-cpu=native` against the
+  default `apple-m1`: no change beyond the rounds' spread), fifteen holds under the measuring
+  lock, in `crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025):
+  the release machine". Data, not checks: D39's checks are untouched.
 
 ## [0.2.0] - 2026-11-02
 

@@ -709,3 +709,71 @@ peaked at 118 MB of committed memory with the default build and 4 209 MB with
   applicable.
 - P3.5 sums each test's `duration_ms` from set C's results files, kept beside the records
   (`C.*.json`), over the tests that pass on all three machines.
+
+## Implementation notes of slice P3.4 (WS-P3, 2026-11-02 and 2026-11-03)
+
+Slice WS-P3.4 measured this record's set on the release machine at S (main 1d72e355), measuring
+only (D54): no code changed. The numbers are in `crates/mt-conformance/benches/RESULTS.md`'s
+section "The platform study (ADR-025): the release machine"; the run records — one `runs.jsonl` a
+hold, every bench's output and set C's results files beside it — stay in the round's scratch
+directory on the release machine (E).
+
+**What ran.** D.1 first, on the slice's worktree at S with a fresh target directory: rustc 1.99.1
+(58cf8f9c3 2026-10-13), `manytalk` `0f84688a…` (P3.1's Mac build byte for byte) and the image it
+builds from S's corpus, `469685d6…bfe8`, main's, the same at every hold. Then fifteen holds of the
+driver under the measuring lock, 6 h 14 min of the lock in all, the longest 56.2 minutes, every
+command exiting 0: session 1 (h01 to h06: C; the additions; A in two holds by `--only`; B in two),
+the additions at 1 280 bytes (h07), session 2 in the reverse order (h08 to h13), the additions at
+2 560 bytes (h14), and V5 (h15: `-C target-cpu=native`, which rustc resolves to `apple-m4`,
+against the default `apple-m1`, five rounds, all completed). The holds' floors read 1.71 to
+3.02 %, under the release machine's 5 % (D55 left it there).
+
+**Departures**, each recorded in the slice's plan and progress files:
+1. *Fifteen holds, not the brief's about ten* (the integrator accepted the plan): A, about an hour
+   at medians of 5, and B, about 65 minutes at medians of 3, need two holds a session at
+   `--only`'s command granularity — B's `level0_costs` alone took 48.3 and 49.5 minutes, as
+   projected from h03's `kernels` before it ran (the integrator's rule: skipped at a projection of
+   57 minutes or more) —; C and the additions are holds of their own, and D.6's two further sizes
+   two more.
+2. *V5 at five rounds, D.2's default*: the plan had three, five projecting to 52 to 61 minutes
+   with 30 % of the bracketed runs repeated; the sets' holds repeated 5 to 8 %, five rounds
+   projected to 47 minutes, and the integrator approved them. The hold took 56.2 minutes (an
+   `interp,memory` invocation 223 to 274 s, not the 180 projected), all five rounds completed.
+3. *The sizes as the integrator ruled*: the additions at 1 280 and 2 560 bytes, a hold each; A, B,
+   C and V5 at 0 bytes.
+4. *The worktree's HEAD detached at S from h08 on*: the slice's draft commit moved its branch, and
+   every record names `HEAD`; detached, every hold's record names S, and V5's `git archive HEAD`
+   is S's.
+5. *A scratch wrapper around each hold*: it waited outside the lock until the lock was free and
+   three readings in a row read quiet, so that no hold held the lock while the machine was busy
+   (the first waited 53 minutes, `mediaanalysisd` at about 3.4 cores), and would have stopped the
+   driver by its pid at 3 590 s of the lock (never needed). V5's two trees were built before the
+   first hold by the driver's own `prepare_builds`, so that its hold built nothing.
+
+**Findings**, none acted on (the round measures only):
+1. *A timed wait on the quiet Mac overshoots by half the time asked*: 1, 2 and 10 ms of
+   `thread::sleep`, `park_timeout` and `Condvar::wait_timeout` end 0.52, 1.02 and 5.02 ms late,
+   where P3.1's smoke on the busy machine read a quarter — consistent with macOS's timer
+   coalescing. The parallel executor's idle park of 2 ms (`PARALLEL_IDLE_SLICE`) so lasts about
+   3 ms here, and N2.1's probe reads 1.995 ms a sleep under the reference executor and 2.998 on one
+   worker: for P3.5's S4, beside Windows' 15.6 ms tick.
+2. *At 2 560 bytes of environment three rows move on identical code*: C.1's `Plain` loop by 7 and
+   10 %, the reference `Float` row by 4 % and the 16 MiB chase by 7 %; every other `interp` row
+   stays within 1 %. P's interpreter part should take t over the four holds with its range (A.2),
+   as RESULTS.md gives it.
+3. *The wake is bimodal on the Mac*: park/unpark 2.2 to 2.3 or 2.9 to 3.6 µs from run to run,
+   spinning 0.083 µs; macOS places the pair, and nothing pins it.
+4. *`-C target-cpu=native` changes nothing beyond the rounds' spread on the Mac* (V5): the
+   interpreter within 1.5 %, the streams 1.5 %, the String rows 2 % (the long non-ASCII ones 0.89
+   to 0.98, the ranges overlapping), the TM's single-threaded costs 3 %, the reference suite 0.2 %:
+   P's code-generation part on the Mac's side is 1 within the spread.
+5. *The per-section benches repeat no marked section*: D.4's single repeat reaches the bracketed
+   benches' runs (`level0_costs`, `platform_costs`) and the driver's suite runs, so a marked
+   section of `sched_costs`, `family_costs`, `tx_costs`, `tm_costs`, `commit_clock` or `gc_costs`
+   stays in its session's numbers. None was marked in both sessions here (RESULTS.md lists them);
+   a change of the kit for the integrator to weigh, not needed for this section.
+6. *The release machine's background*: `mediaanalysisd` at about 3.4 cores for the first hour and
+   `IntelligencePlatform` at about one core near 21:20, which marked every section of B's
+   `sched_costs` in h06 (its session 2 read quiet); the floors 1.71 to 3.02 %.
+7. *Set C*: the reference suite 28.27 s (28.21 to 28.34) and at 15 workers, the default, 28.47 s
+   (28.46 to 28.48), 1 726 of 1 817 tests passing and 91 skipped in all 21 runs.
