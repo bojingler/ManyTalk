@@ -12700,9 +12700,10 @@ its source. M, L and W are the release machine, the owner's Linux machine and th
 machine.
 
 **Reading the tables.** Each row gives its t on the three machines and A.2's decomposition,
-`t_W / t_M = P × O` exactly, with `P = t_L / t_M` — the processor: the core with its caches, its
-code generation and its page size, the Linux machine's memory against the Mac's, Linux against
-macOS — and `O = t_W / t_L` — Windows against Linux on the same processor, the two Threadrippers'
+`t_W / t_M = P × O` exactly, with `P = t_L / t_M` — the processor as the Linux machine runs it:
+the core with its caches and its clock as that machine sets it, its code generation and its page
+size, the Linux machine's memory against the Mac's, Linux against macOS — and `O = t_W / t_L` —
+the Windows machine against the Linux machine, one processor model, the two Threadrippers'
 memories included. Every factor is a ratio of times (of the inverse where a row is a throughput,
 Mcommits/s or GB/s), above 1 the second machine the slower; its spread is the range its two
 machines' ranges allow, `[lo/hi, hi/lo]`, and a factor in *italics* holds 1 in its range: no
@@ -12739,12 +12740,14 @@ the two sessions at 0 bytes and the holds at 1 280 and 2 560 bytes.
 | `String >> at:`, non-ASCII, 16 384 characters, ns a call | 1 | 10 192.9 (9 765.6–10 620.1) | 10 040.3 (10 009.8–10 070.8) | 7 904.1 (7 812.5–7 934.6) | 0.78 (0.74–0.81) | *0.99 (0.94–1.03)* | 0.79 (0.78–0.79) |
 | `String >> at:`, ASCII but the last, 16 384, ns a call | 1 | 232.2 (229.8–232.7) | 407.7 (401.5–415.8) | 329.5 (328.1–331.9) | 1.42 (1.41–1.44) | 1.76 (1.73–1.81) | 0.81 (0.79–0.83) |
 
-One core's interpretation takes the Threadripper under Linux 1.39 to 1.95 times the M4 Max's
-time (P: the garbage loop to an allocated object, the send 1.89 and 1.90), the long non-ASCII
-`at:` alone no difference. Under Windows the same core takes 0.78 to 0.82 of Linux's time on the
-loops that touch the heap little — the clock (A.3, below) — and more where the heap's Windows arm
-weighs: `Array new: 16` 0.91 and 0.97, C.1's `Plain` loop no difference, the garbage loop 1.43 and
-1.45; `Float` addition 1.30 and 1.32.
+One core's interpretation takes the Threadripper as the Linux machine runs it 1.39 to 1.95 times
+the M4 Max's time (P: the garbage loop to an allocated object, the send 1.89 and 1.90), the long
+non-ASCII `at:` alone no difference. On the Windows machine the same processor model takes 0.78 to
+0.82 of the Linux machine's time on the loops that touch the heap little — the two machines'
+clocks (A.3, below), whose cause the round did not separate: the power plan against the governor,
+the machines' firmware, or both — and more where the heap's Windows arm weighs: `Array new: 16`
+0.91 and 0.97, C.1's `Plain` loop no difference, the garbage loop 1.43 and 1.45; `Float` addition
+1.30 and 1.32.
 
 #### The categories (§34.4) at one worker and at 15
 
@@ -12899,7 +12902,8 @@ every cache line, 2²⁴ dependent loads a run; the streams over 2 GiB).
 | a copy, 8 threads, GB/s | 8 | 336.4 (335.6–337.9) | 152.4 (148.6–154.1) | 77.6 (77.0–84.1) | 4.34 (3.99–4.39) | 2.21 (2.18–2.27) | 1.96 (1.77–2.00) |
 | a copy, one thread a core, GB/s | 16, 64, 64 | 344.2 (342.1–346.5) | 106.3 (103.7–106.7) | 358.1 (349.5–365.7) | 0.96 (0.94–0.99) | 3.24 (3.21–3.34) | 0.30 (0.28–0.31) |
 
-**The two Threadrippers' memories.** Past an L3 slice the chase reads 0.84 to 0.89 of Linux's
+**The two Threadrippers' memories**, each as its machine's firmware sets it (what A.2's premise
+leaves open, below). Past an L3 slice the chase reads 0.84 to 0.89 of Linux's
 latency on Windows (78 against 93 ns at 64 MiB, 106 against 126 at 1 GiB, 114 against 129 at
 4 GiB); inside the slices 0.56 to 0.79, where the clock and the caches decide (A.3). Bandwidth: one
 thread reads 62.5 GB/s on Windows against 45.8 on Linux (O 0.73), one thread a core reads 326
@@ -12969,20 +12973,29 @@ default run by run on one machine) or from a probe:
   15-worker round trips, which hand their work to another worker and back, one wake pair a round
   trip (the bench issues one round trip an iteration; `wake`'s round trip is that pair): the Mac's
   time with Linux's system wake (park/unpark less spin) in place of its own, over the Mac's;
-- of **O**: *the clock* — A.2's power plan against the governor, priced as A.3 prices the memory,
-  by the chase's ratio at the row's working set, here in L1: W / L 0.77 (0.77–0.78), a dependent
-  load each few cycles whatever the system (the L2-resident sizes and `tm_costs`' loop alone read
-  0.78; `smt`'s integer loop pinned alone on a core 0.83 (0.79–0.83)), applied to every row that
-  computes, though measured on one core —; *memory*: none (S3); *the
-  heap's arm* (V4) — Windows' default over `zeroed-semispaces` —; *the tick* (V3) — Windows' default
-  over `timer-period` —; *placement* (V2 with V1, at 15 workers) — Windows' own placement over its
-  `w15-cores`, over Linux's own over Linux's `w15-cores` —; and *the wake* on the 15-worker round
-  trips, Linux's time with Windows' system wake in place of its own, over Linux's.
+- of **O**: *the clock* — the Windows machine's core clock against the Linux machine's, priced as
+  A.3 prices the memory, by the chase's ratio at the row's working set, here in L1: W / L 0.77
+  (0.77–0.78), a dependent load each few cycles whatever the system (the L2-resident sizes and
+  `tm_costs`' loop alone read 0.78; `smt`'s integer loop pinned alone on a core 0.83 (0.79–0.83)),
+  applied to every row that computes, though measured on one core. It is O's by A.2's definition,
+  but its cause is not separated: A.2 names the power plan against the governor — Windows' High
+  performance plan against Linux's `powersave` with EPP `balance_performance` —, while the two
+  installations of one processor model also differ in firmware the round never read (boost and
+  power limits, Precision Boost Overdrive, the memory profile), and the Windows machine's firmware
+  is not at its defaults: its memory runs at 7 200 MT/s on modules rated 4 800 (its section), the
+  Linux machine's at 6 400 —; *memory*: none (S3); *the heap's arm* (V4) — Windows' default over
+  `zeroed-semispaces` —; *the tick* (V3) — Windows' default over `timer-period` —; *placement* (V2
+  with V1, at 15 workers) — Windows' own placement over its `w15-cores`, over Linux's own over
+  Linux's `w15-cores` —; and *the wake* on the 15-worker round trips, Linux's time with Windows'
+  system wake in place of its own, over Linux's.
 
 What no variant removes is the core itself and Linux against macOS: **P's remainder is the
-processor's share proper**, explained by A.3's rule only where it holds 1. A variant priced only
-the rows it ran (ADR-025 C.1; the machines' sections name them); a row without one carries the part
-in its remainder.
+processor's share** — the processor as the Linux machine runs it, its clock as that machine's
+governor and firmware set it —, explained by A.3's rule only where it holds 1. How much of P (the
+suite's 1.30, the image-level rows' 1.3 to 1.9) belongs to the processor and how much to the
+system rests on the clock's cause, which the round did not separate (below). A variant priced only
+the rows it ran (ADR-025 C.1; the machines' sections name them); a row without one carries the
+part in its remainder.
 
 **One core.**
 
@@ -13173,10 +13186,20 @@ part (the slice's notes in ADR-025 collect them for the integrator):
    against 0.085 within a slice; V1 did not run `commit_clock`); the 8-way kernel with the flag on
    at 15 workers reads 1.55 after the clock against the flag off's 1.30.
 10. *Linux's bandwidth on every core*: 0.52 (a read) and 0.30 (a copy) of Windows', below the 0.78
-    the channels allow (S3); and its collector's cost per MB falling past 100 MB.
+    the channels allow (S3; A.2's premise, below); and its collector's cost per MB falling past
+    100 MB.
 11. *Windows' high-resolution sleep and its 1 ms timer*: a 1 ms `thread::sleep` lasts 1.52 ms
     there against 1.05 on Linux (1.44, the tick not in it), and N2.1's probe with `timer-period`
     2.47 ms a sleep against Linux's 2.00 (1.23 and 1.15).
+
+**What A.2's premise leaves open.** "One processor" holds for the model, not for the firmware: the
+two x86 machines are two installations of one processor model whose firmware settings were never
+read, the Windows machine's demonstrably not at its defaults (its memory at 7 200 MT/s on modules
+rated 4 800). The clock part (W / L 0.77) and the memory's — the latency's 0.84 to 0.89 past an L3
+slice, the bandwidth beyond what the channels predict — may belong to the machines' firmware as
+much as to their systems: O holds them by A.2's definition, the Windows machine against the Linux
+machine as each is configured, and P carries the Linux machine's clock as configured. The slice's
+notes in ADR-025 record it as an open finding and name what would tell the clock's causes apart.
 
 ### Set C: the tests' own durations
 

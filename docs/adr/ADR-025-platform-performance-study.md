@@ -1027,25 +1027,29 @@ machine (A.2).
   notes of N2.1 read 1.43 and 1.47 (data, before D57). At the defaults the x86 machines' many
   workers outrun the release machine's 15 where a row scales: G.5's 10 µs bodies in 41 and 51 ms
   against 99.5.
-- **S2, the split** (the columns P and O of the section's tables of S1; the parts in its "The
-  parts (A.3)"). The processor's share is the larger on nearly every row: P is 1.3 to 1.9 on the
-  image-level rows and O 0.6 to 1.3, so that the suite's 1.49 is P 1.30 × O 1.15 under the
-  reference executor (the processor 66 % of the logarithm) and P 1.56 × O 0.96 at 15 workers.
-  O exceeds P where Windows' system or its heap arm costs: the collector over live heaps (O 1.60
-  to 2.56 against P 0.89 to 1.31), the rollback of 10 001 undo entries (2.95 against 1.55), the
-  timed waits (the tick, O 15) and process start (5.23); O falls below 1 where Windows' clock or
-  wake wins — one core's loops 0.78 to 0.82, the 15-worker round trips 0.62 to 0.71, context
-  establishment 0.35 to 0.91. The memory's part is 1 on every row (S3).
-- **S3, the memory** (the section's table "The memory (S3)" and its test of memory-bound rows).
-  Past an L3 slice the Windows machine's memory (eight channels at 7 200 MT/s) answers a dependent
-  load in 0.84 to 0.89 of the Linux machine's time (seven registered channels at 6 400) and streams
-  1.37 times its bandwidth on one thread, 1.93 and 3.37 times on one thread a core (a read and a
-  copy) — more than the 0.78 of peak the channels predict (an open finding) —, while eight threads
-  on Windows share one L3 slice's link (70 GB/s against Linux's 165). No row of set A is
-  memory-bound on both x86 machines: the collector's cost per MB live grows past 32 MB on the
-  release machine and on Windows, and falls on Linux. So O's memory part is 1, and the two
-  memories show in the probes alone. Against the release machine, the DRAM latency's 1.19 to 1.23
-  is the TLB's reach: glibc's huge pages (V6) leave 1.01 to 1.08 of it.
+- **S2, the split** (the columns P and O of the section's tables of S1; the parts in its "The parts
+  (A.3)"). The processor's share is the larger on nearly every row: P is 1.3 to 1.9 on the
+  image-level rows and O 0.6 to 1.3, so that the suite's 1.49 is P 1.30 × O 1.15 under the reference
+  executor (the processor 66 % of the logarithm) and P 1.56 × O 0.96 at 15 workers. P is the
+  processor as the Linux machine runs it, its clock as that machine is configured, so how much of P
+  belongs to the processor and how much to the system rests on the clock's cause, which the round
+  did not separate (open finding 7). O exceeds P where Windows' system or its heap arm costs: the
+  collector over live heaps (O 1.60 to 2.56 against P 0.89 to 1.31), the rollback of 10 001 undo
+  entries (2.95 against 1.55), the timed waits (the tick, O 15) and process start (5.23); O falls
+  below 1 where the Windows machine's clock or Windows' wake wins — one core's loops 0.78 to 0.82,
+  the 15-worker round trips 0.62 to 0.71, context establishment 0.35 to 0.91. The memory's part is 1
+  on every row (S3).
+- **S3, the memory** (the section's table "The memory (S3)" and its test of memory-bound rows). Past
+  an L3 slice the Windows machine's memory (eight channels at 7 200 MT/s, each memory as its
+  machine's firmware sets it: open finding 7) answers a dependent load in 0.84 to 0.89 of the Linux
+  machine's time (seven registered channels at 6 400) and streams 1.37 times its bandwidth on one
+  thread, 1.93 and 3.37 times on one thread a core (a read and a copy) — more than the 0.78 of peak
+  the channels predict (an open finding) —, while eight threads on Windows share one L3 slice's link
+  (70 GB/s against Linux's 165). No row of set A is memory-bound on both x86 machines: the
+  collector's cost per MB live grows past 32 MB on the release machine and on Windows, and falls on
+  Linux. So O's memory part is 1, and the two memories show in the probes alone. Against the release
+  machine, the DRAM latency's 1.19 to 1.23 is the TLB's reach: glibc's huge pages (V6) leave 1.01 to
+  1.08 of it.
 - **S4, the system's parts** (the section's tables of the primitives and of the parts). The tick:
   V3 explains the timed waits entirely (a 1 ms `park_timeout` lasts 1.03 ms with our own request
   against 15.96), moves neither the futures demo nor the round trips, and slows the suite at 63
@@ -1064,18 +1068,20 @@ machine (A.2).
   the reference suite.
 - **S5, the processor's parts** (the section's "One core: the interpreter (S5)" and its parts; the
   x86 sections' `smt` and `wake` tables, and their V1 and V2 tables of D56's equal counts). One
-  core's interpreter throughput: the Threadripper under Linux's governor takes 1.39 to 1.95 times
-  the M4 Max's time, and under Windows' power plan the same core runs at 0.77 of Linux's time (the
-  clock: the chase in L1); with the zeroed semispaces the Windows build interprets at 1.02 to 1.33
-  times the release machine's time (`Float` 1.79). Code generation (V5): `znver5` names 1.01 to 1.15
-  of P on the interpreter's loops, the release machine's `native` nothing. Page size (V6): nothing
-  on the interpreter, 2.36 to 3.75 of the first touch, 1.14 to 1.18 of the chase past the TLB's
-  reach. The hand-offs: a spin round trip within a core 0.055 µs, within an L3 slice 0.085 and
-  across slices 0.370 on Linux, 0.083 on the release machine; Linux's own placement of a pair
-  crosses slices (0.206). SMT, D56's named part: the yield is 1.40 (Linux) and 1.13 (Windows) for
-  the interpreter, 1.45 and 1.43 for the integer loop, 1.91 and 1.89 for the chase, 1.12 and 1.03
-  for the streaming read; k workers on k/2 cores' both threads take 1.02 to 1.81 times the time of k
-  cores on Linux (k = 8 to 64) and 1.13 to 1.76 times on Windows (k = 8 to 32).
+  core's interpreter throughput: the Threadripper as the Linux machine runs it takes 1.39 to 1.95
+  times the M4 Max's time, and the same processor model as the Windows machine runs it 0.77 of the
+  Linux machine's time (the clock: the chase in L1) — the power plan against the governor, the
+  machines' firmware or both, not separated (open finding 7); with the zeroed semispaces the Windows
+  build interprets at 1.02 to 1.33 times the release machine's time (`Float` 1.79). Code generation
+  (V5): `znver5` names 1.01 to 1.15 of P on the interpreter's loops, the release machine's `native`
+  nothing. Page size (V6): nothing on the interpreter, 2.36 to 3.75 of the first touch, 1.14 to 1.18
+  of the chase past the TLB's reach. The hand-offs: a spin round trip within a core 0.055 µs, within
+  an L3 slice 0.085 and across slices 0.370 on Linux, 0.083 on the release machine; Linux's own
+  placement of a pair crosses slices (0.206). SMT, D56's named part: the yield is 1.40 (Linux) and
+  1.13 (Windows) for the interpreter, 1.45 and 1.43 for the integer loop, 1.91 and 1.89 for the
+  chase, 1.12 and 1.03 for the streaming read; k workers on k/2 cores' both threads take 1.02 to
+  1.81 times the time of k cores on Linux (k = 8 to 64) and 1.13 to 1.76 times on Windows (k = 8 to
+  32).
 - **S6, scaling** (the section's "S6: scaling (set B)"). G.5's program outside a transaction scales
   to each machine's size — 9.86× at the release machine's 15 workers, 33.95× at Linux's 63 and
   36.10× at 127, 24.91× at Windows' 63 and no more at 127 —, Windows and Linux even to 31 workers
@@ -1157,10 +1163,14 @@ remainders and the system's parts, not measurements, and the question remains op
   (`x86-64-v3` 0.885 of the suite, `znver5` 0.937); huge pages for first touch and large working
   sets (0.27 to 0.42, the chase 0.85 to 0.93), the interpreter and the suite unmoved; the parallel
   executor's cost in the suite (21 % at 15 workers over the reference executor, where the other
-  machines read 1 %: open finding 8); the placement of hand-offs (`w15-smt` makes a 15-worker
-  future round trip 4.38 µs against 8.18 where the system puts the workers); and the governor:
-  the same core runs at 0.77 of Linux's time under Windows' power plan — a configuration, not a
-  build.
+  machines read 1 %: open finding 8); the placement of hand-offs (`w15-smt` makes a 15-worker future
+  round trip 4.38 µs against 8.18 where the system puts the workers); and the clock: the same
+  processor model runs at 0.77 of the Linux machine's time on the Windows machine — Windows' High
+  performance plan against Linux's `powersave` with EPP `balance_performance`, or the two machines'
+  firmware (boost and power limits, Precision Boost Overdrive, the memory profile; never read, the
+  Windows machine's not at its defaults), or both. What would tell them apart: a read-only reading
+  of the cores' frequency under a single-threaded load on both machines, or a session with Linux's
+  EPP at `performance` (a configuration change, the owner's, C.2).
 - *The release machine.* A timed wait overshoots by half the time asked (P3.4's finding 1), so the
   parallel executor's 2 ms idle park lasts about 3 ms; `native` changes nothing (V5); the wake is
   bimodal (P3.4's finding 3).
@@ -1208,6 +1218,17 @@ slices' notes stand as they are, and corrections are made here):
    high-resolution sleep (1.52 ms for 1 ms) and its 1 ms timer (2.47 ms a sleep in N2.1's probe).
    Runs of the round's own kinds would price parts these remainders carry: V4 over set A's rows
    and the suites at 15 and 63 workers, V1 over `commit_clock`, and O1.
+7. *A.2's premise "one processor" holds for the model, not for the firmware*: the two x86 machines
+   are two installations of one processor model whose firmware settings — boost and power limits,
+   Precision Boost Overdrive, the memory profile — were never read, and the Windows machine's
+   firmware is not at its defaults (its memory at 7 200 MT/s on modules rated 4 800, the Linux
+   machine's at 6 400). The clock part (W / L 0.77) and the memory's — the latency's 0.84 to 0.89
+   past an L3 slice and the bandwidth beyond the channels' prediction — may belong to the machines'
+   firmware as much as to their systems. O holds them by A.2's definition, the Windows machine
+   against the Linux machine as each is configured; P carries the Linux machine's clock as
+   configured, so the split of P and O between the processor and the system rests on the cause (the
+   Linux note above names what would tell the clock's causes apart; RESULTS.md's "What A.2's premise
+   leaves open").
 
 **What the three sections leave inconsistent** (recorded; the sections stand, F.2):
 
