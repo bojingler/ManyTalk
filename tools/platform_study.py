@@ -47,8 +47,10 @@ the same on every machine, each command under the configurations it names:
   ``default``'s), ``interp`` under both executors and the reference suite;
 - ``pinned-V5`` (Linux), ``pinned-V4`` and ``pinned-V3`` (Windows; five rounds): the variants' builds
   at ``fn-64`` and ``line-meta-1``, ``pinned-V4`` also over the rows V4 did not run (the owner's
-  decision D59: set A's one-worker image-level rows and the rollback of 10 001 undo entries, each a
-  command of its own for ``--only`` to split the hold);
+  decision D59, P3.5's items 3 and 4: ``sched_costs``' futures demo, round trips and publications
+  at one worker, ``tx_costs``' ``rollback`` and ``plain``, ``family_costs``' ``layers`` and
+  ``tx_costs``' ``retry``, the 10 001 undo entries — three rounds, ``--runs 5`` five —, each a
+  command ``pinned-V4.arm-…`` of its own for ``--only`` to split the hold);
 - ``stack1`` (H.5; the measuring build ``manytalk --features placement``; on Linux under
   ``setarch -R``): ``interp``'s five rows under both executors over 36 pads, one run each;
   ``stack2`` (five rounds): the 0-byte pad, stage 1's four farthest (``--stage1 DIR``) and D.6's
@@ -176,7 +178,9 @@ class Command:
     its environment, whether a suite reports its placement (the measuring build's
     ``MANYTALK_PLACEMENT_REPORT``, into a file beside the records), whether the driver's Windows
     clock sampler runs beside it, and a bench's own ``--runs`` where its set fixes one (stage 1's
-    single run) — ``--runs`` given to ``run`` still wins."""
+    single run), and in a variant the rounds a command runs where its set runs more (``rounds``:
+    D59's arm rows, three of ``pinned-V4``'s five) — ``--runs`` given to ``run`` still wins over
+    both."""
     id: str
     kind: str
     name: str
@@ -188,6 +192,7 @@ class Command:
     report: bool = False
     sampler: bool = False
     runs: int | None = None
+    rounds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -242,8 +247,9 @@ class Study:
         return [c for c in self.configs if not command.configs or c.name in command.configs]
 
 
-def bench(id_: str, name: str, *args: str, workers: str = "", configs: tuple[str, ...] = ()) -> Command:
-    return Command(id_, "bench", name, tuple(args), workers, configs=configs)
+def bench(id_: str, name: str, *args: str, workers: str = "", configs: tuple[str, ...] = (),
+          rounds: int | None = None) -> Command:
+    return Command(id_, "bench", name, tuple(args), workers, configs=configs, rounds=rounds)
 
 
 def suite(id_: str, workers: int | None, configs: tuple[str, ...] = (), report: bool = False) -> Command:
@@ -545,22 +551,23 @@ def follow_up_studies(facts: machine.Facts, choices: dict | None = None) -> dict
                                   [by[n] for n in ("fn-64", "line-meta-1", "znver5-fn-64", "znver5-line-meta-1",
                                                    "x86-64-v3-fn-64", "x86-64-v3-line-meta-1")],
                                   pinned_rows("pinned-V5"), 5, systems=("Linux",))
-    # V4 pinned (H.3) and, by the owner's decision D59 (question 6), over the rows V4 did not run:
-    # set A's one-worker image-level rows and the rollback of 10 001 undo entries — each its own id,
-    # so that `--only` splits the hold (`--only interp,suite` and `--only arm,rollback`).
+    # V4 pinned (H.3) and, by the owner's decision D59 (question 6), over the rows V4 did not run —
+    # P3.5's items 3 and 4: the futures demo, the round trips and the publications at one worker,
+    # an empty transaction and `Plain`, `atomicNested:`, the rollback of 10 001 undo entries
+    # (`tx_costs`' `retry`) —, the arm rows at three rounds (the integrator, 2026-11-03; `--runs 5`
+    # gives them five), each its own id, so that `--only` splits the hold (`--only interp,suite`
+    # and `--only arm`).
+    arm = 3
     out["pinned-V4"] = variant_of(
         "pinned-V4", "V4 pinned (ADR-025 H.3): the default and zeroed-semispaces builds, each at fn-64 and at "
-                     "line-meta-1, and over the rows V4 did not run (D59: set A's one-worker image-level rows, "
-                     "the rollback)",
+                     "line-meta-1, and over the rows V4 did not run (D59: P3.5's items 3 and 4, three rounds)",
         [by[n] for n in ("fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1")],
         pinned_rows("pinned-V4") + (
-            bench("pinned-V4.rollback", "tx_costs", "--only", "rollback", workers="reference"),
-            bench("pinned-V4.arm-tx", "tx_costs", "--only", "detection,plain", workers="reference"),
-            bench("pinned-V4.arm-sched", "sched_costs", "--only", "futures,contexts,publication", "--workers",
-                  "1", workers="1"),
-            bench("pinned-V4.arm-family", "family_costs", "--only", "scaling,members,layers,reads,recovery,parks",
-                  "--workers", "1", workers="1"),
-            bench("pinned-V4.arm-gc", "gc_costs", "--only", "heap,rate,serial", "--workers", "1", workers="1"),
+            bench("pinned-V4.arm-sched", "sched_costs", "--only", "futures-demo,futures-loops,publication",
+                  "--workers", "1", workers="1", rounds=arm),
+            bench("pinned-V4.arm-tx", "tx_costs", "--only", "rollback,plain", workers="reference", rounds=arm),
+            bench("pinned-V4.arm-family", "family_costs", "--only", "layers", workers="reference", rounds=arm),
+            bench("pinned-V4.arm-retry", "tx_costs", "--only", "retry", workers="reference", rounds=arm),
         ), 5, systems=("Windows",))
     out["pinned-V3"] = variant_of("pinned-V3", "V3 pinned (ADR-025 H.3): the default and timer-period builds at "
                                                "fn-64, the suites at 63 and 15 workers",
@@ -1764,6 +1771,8 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
         for round_ in range(rounds):
             for command in commands:
                 if command.kind == "bench" and not study.variant and round_ > 0:
+                    continue
+                if command.rounds is not None and not hold.runs_given and round_ >= command.rounds:
                     continue
                 for config in config_order(study.configs_of(command), round_):
                     if study.builds[config.build].name in dropped:

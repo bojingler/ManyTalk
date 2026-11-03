@@ -458,6 +458,25 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(lines[-1]["outcome"], "the default build is not S's")
 
+    def test_a_command_s_rounds_stop_it_early_unless_runs_are_given(self):
+        # D59's arm rows (the integrator): three of their variant's five rounds; `--runs 5` runs
+        # every command five times.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = self.stand_ins(tmp)
+            study = ps.Study("R", "a stand-in variant",
+                             (ps.bench("R.all", "stub"), ps.bench("R.arm", "stub", rounds=2)),
+                             configs=(ps.Config("a"), ps.Config("b")), rounds=3)
+            code, lines, _ = self.run_hold(study, self.args(tmp, runs=None, floor_readings=0), binaries, [0.1] * 40)
+            self.assertEqual(code, 0)
+            runs = [(line["command"], line["round"]) for line in lines if line["kind"] == "run"]
+            self.assertEqual(runs.count(("R.all", 2)), 2)
+            self.assertEqual([r for r in runs if r[0] == "R.arm"], [("R.arm", 0)] * 2 + [("R.arm", 1)] * 2)
+            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), runs=5, floor_readings=0),
+                                           binaries, [0.1] * 80)
+            runs = [(line["command"], line["round"]) for line in lines if line["kind"] == "run"]
+            self.assertEqual((code, sum(1 for r in runs if r[0] == "R.arm"), max(r[1] for r in runs)), (0, 10, 4))
+
     def test_a_busy_machine_holds_nothing(self):
         # D55: a floor of 1.5 % — quiet under the owner's 5 % — is not quiet on Linux, whose limit
         # is 1 %; --quiet-limit 2 lets the same floor hold.
@@ -588,13 +607,17 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual([c.name for c in linux["zero"].configs], ["default", "placement"])
         self.assertTrue(linux["clock"].commands[0].sampler)
         self.assertEqual(linux["perf-check"].configs[1].bench_args, ("--perf", ps.PERF_EVENTS))
-        # D59 (question 6): V4's pinned builds over the rows V4 did not run, ids `--only` splits by.
+        # D59 (question 6): V4's pinned builds over the rows V4 did not run — P3.5's items 3 and 4,
+        # three rounds of the set's five (the integrator) —, ids `--only` splits by.
         v4 = ps.studies(WINDOWS)["pinned-V4"]
         self.assertEqual([c.name for c in v4.configs], ["fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1"])
         self.assertEqual([c.id for c in v4.commands],
-                         ["pinned-V4.interp", "pinned-V4.suite", "pinned-V4.rollback", "pinned-V4.arm-tx",
-                          "pinned-V4.arm-sched", "pinned-V4.arm-family", "pinned-V4.arm-gc"])
-        self.assertEqual(v4.commands[2].args, ("--only", "rollback"))
+                         ["pinned-V4.interp", "pinned-V4.suite", "pinned-V4.arm-sched", "pinned-V4.arm-tx",
+                          "pinned-V4.arm-family", "pinned-V4.arm-retry"])
+        self.assertEqual([c.args for c in v4.commands[2:]],
+                         [("--only", "futures-demo,futures-loops,publication", "--workers", "1"),
+                          ("--only", "rollback,plain"), ("--only", "layers"), ("--only", "retry")])
+        self.assertEqual((v4.rounds, [c.rounds for c in v4.commands]), (5, [None, None, 3, 3, 3, 3]))
         self.assertNotIn("pinned-V4-arm", ps.studies(WINDOWS))
 
     def test_windows_rustflags_begin_with_the_configs(self):
