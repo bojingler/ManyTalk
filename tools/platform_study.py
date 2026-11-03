@@ -46,7 +46,9 @@ the same on every machine, each command under the configurations it names:
   slowest and fastest builds (``--code-from DIR``, by the geometric mean of ``interp``'s rows over
   ``default``'s), ``interp`` under both executors and the reference suite;
 - ``pinned-V5`` (Linux), ``pinned-V4`` and ``pinned-V3`` (Windows; five rounds): the variants' builds
-  at ``fn-64`` and ``line-meta-1``; ``pinned-V4-arm``: question 6's rows (its default: not run);
+  at ``fn-64`` and ``line-meta-1``, ``pinned-V4`` also over the rows V4 did not run (the owner's
+  decision D59: set A's one-worker image-level rows and the rollback of 10 001 undo entries, each a
+  command of its own for ``--only`` to split the hold);
 - ``stack1`` (H.5; the measuring build ``manytalk --features placement``; on Linux under
   ``setarch -R``): ``interp``'s five rows under both executors over 36 pads, one run each;
   ``stack2`` (five rounds): the 0-byte pad, stage 1's four farthest (``--stage1 DIR``) and D.6's
@@ -531,33 +533,37 @@ def follow_up_studies(facts: machine.Facts, choices: dict | None = None) -> dict
         bench("code2.interp", "platform_costs", "--only", "interp", "--executors", "reference,1",
               workers="reference, 1"),
         suite("code2.suite", None)), 5)
-    pinned_rows = (bench("pinned.interp", "platform_costs", "--only", "interp", "--executors", "reference",
-                         workers="reference"),
-                   suite("pinned.suite", None))
+    def pinned_rows(name: str) -> tuple[Command, ...]:
+        return (bench(f"{name}.interp", "platform_costs", "--only", "interp", "--executors", "reference",
+                      workers="reference"),
+                suite(f"{name}.suite", None))
+
     out["pinned-V5"] = variant_of("pinned-V5", "V5 pinned (ADR-025 H.3): the default, znver5 and x86-64-v3 "
                                                "builds, each at fn-64 and at line-meta-1",
                                   [by[n] for n in ("fn-64", "line-meta-1", "znver5-fn-64", "znver5-line-meta-1",
                                                    "x86-64-v3-fn-64", "x86-64-v3-line-meta-1")],
-                                  pinned_rows, 5, systems=("Linux",))
-    v4 = [by[n] for n in ("fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1")]
-    out["pinned-V4"] = variant_of("pinned-V4", "V4 pinned (ADR-025 H.3): the default and zeroed-semispaces "
-                                               "builds, each at fn-64 and at line-meta-1", v4, pinned_rows, 5,
-                                  systems=("Windows",))
-    out["pinned-V3"] = variant_of("pinned-V3", "V3 pinned (ADR-025 H.3): the default and timer-period builds at fn-64, "
-                                               "the suites at 63 and 15 workers",
+                                  pinned_rows("pinned-V5"), 5, systems=("Linux",))
+    # V4 pinned (H.3) and, by the owner's decision D59 (question 6), over the rows V4 did not run:
+    # set A's one-worker image-level rows and the rollback of 10 001 undo entries — each its own id,
+    # so that `--only` splits the hold (`--only interp,suite` and `--only arm,rollback`).
+    out["pinned-V4"] = variant_of(
+        "pinned-V4", "V4 pinned (ADR-025 H.3): the default and zeroed-semispaces builds, each at fn-64 and at "
+                     "line-meta-1, and over the rows V4 did not run (D59: set A's one-worker image-level rows, "
+                     "the rollback)",
+        [by[n] for n in ("fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1")],
+        pinned_rows("pinned-V4") + (
+            bench("pinned-V4.rollback", "tx_costs", "--only", "rollback", workers="reference"),
+            bench("pinned-V4.arm-tx", "tx_costs", "--only", "detection,plain", workers="reference"),
+            bench("pinned-V4.arm-sched", "sched_costs", "--only", "futures,contexts,publication", "--workers",
+                  "1", workers="1"),
+            bench("pinned-V4.arm-family", "family_costs", "--only", "scaling,members,layers,reads,recovery,parks",
+                  "--workers", "1", workers="1"),
+            bench("pinned-V4.arm-gc", "gc_costs", "--only", "heap,rate,serial", "--workers", "1", workers="1"),
+        ), 5, systems=("Windows",))
+    out["pinned-V3"] = variant_of("pinned-V3", "V3 pinned (ADR-025 H.3): the default and timer-period builds at "
+                                               "fn-64, the suites at 63 and 15 workers",
                                   [by["fn-64"], by["timer-period-fn-64"]], suites(facts, "pinned-V3", "parallel"), 5,
                                   systems=("Windows",))
-    out["pinned-V4-arm"] = variant_of(
-        "pinned-V4-arm", "V4 pinned over the rows V4 did not run (ADR-025 question 6; its default: not run): set A's "
-                         "one-worker image-level rows and the rollback", v4, (
-            bench("arm.sched_costs", "sched_costs", "--only", "futures,contexts,publication", "--workers", "1",
-                  workers="1"),
-            bench("arm.family_costs", "family_costs", "--only", "members,layers,reads,recovery,parks", "--workers",
-                  "1", workers="1"),
-            bench("arm.tx_costs", "tx_costs", "--only", "rollback,detection,failures,retry,plain",
-                  workers="reference"),
-            bench("arm.gc_costs", "gc_costs", "--only", "heap,rate", "--workers", "1", workers="1"),
-        ), 5, systems=("Windows",))
     measuring = [by["placement"]]
     # On the Linux machine the stack's sweep runs with randomization off for our own process (H.5).
     stack_config = (Config("aslr-off", placement="setarch"),) if linux else (Config("default"),)

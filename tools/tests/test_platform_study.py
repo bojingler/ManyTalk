@@ -588,6 +588,14 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual([c.name for c in linux["zero"].configs], ["default", "placement"])
         self.assertTrue(linux["clock"].commands[0].sampler)
         self.assertEqual(linux["perf-check"].configs[1].bench_args, ("--perf", ps.PERF_EVENTS))
+        # D59 (question 6): V4's pinned builds over the rows V4 did not run, ids `--only` splits by.
+        v4 = ps.studies(WINDOWS)["pinned-V4"]
+        self.assertEqual([c.name for c in v4.configs], ["fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1"])
+        self.assertEqual([c.id for c in v4.commands],
+                         ["pinned-V4.interp", "pinned-V4.suite", "pinned-V4.rollback", "pinned-V4.arm-tx",
+                          "pinned-V4.arm-sched", "pinned-V4.arm-family", "pinned-V4.arm-gc"])
+        self.assertEqual(v4.commands[2].args, ("--only", "rollback"))
+        self.assertNotIn("pinned-V4-arm", ps.studies(WINDOWS))
 
     def test_windows_rustflags_begin_with_the_configs(self):
         with tempfile.TemporaryDirectory() as tmp:
