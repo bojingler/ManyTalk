@@ -7208,6 +7208,7 @@ time limits and their readings:
 | H9 | V1, `--only costs-k8,costs-k16,costs-k32` | 3 | 0 | 22:52–23:39 (47 min) | 3600 s / 3500 s | 0.00 (0.00–0.05) | 0.00–0.00 | none |
 | H10 | V5, `--only V5.interp-memory` | 5 | 0 | 23:40–00:38 (58 min) | 5600 s / 5400 s | 0.00 (0.00–0.02) | 0.00–0.00 | none |
 | H11 | V5, `--only V5.strings,V5.tm_costs,V5.reference` | 5 | 0 | 00:38–01:03 (25 min) | 3600 s / 3500 s | 0.00 (0.00–0.00) | 0.00–0.13 | none |
+| H12 | V6, `--only V6.interp-commit-memory` | 5 | 0 | 01:03–01:45 (42 min) | 3600 s / 3500 s | 0.00 (0.00–0.07) | 0.00–0.00 | none |
 
 ### Set A, the categories (ADR-025 B.1)
 
@@ -8933,6 +8934,110 @@ _Rounds: `default` 5, `znver5` 5, `x86-64-v3` 5._
 | `default` | 5 | 1 726 / 91 | 37.4 (36.1–38.5) | 37.4 (36.1–38.4) | 36.8 (35.4–37.8) | 1.000× |
 | `znver5` | 5 | 1 726 / 91 | 35.1 (34.0–35.7) | 35.0 (33.9–35.7) | 34.4 (33.3–35.1) | 0.937× |
 | `x86-64-v3` | 5 | 1 726 / 91 | 33.1 (32.6–33.3) | 33.1 (32.5–33.3) | 32.5 (31.9–32.7) | 0.885× |
+
+### V6, glibc's huge pages (ADR-025 C.1 V6)
+
+The checkout's build under two environments alternating run by run, five rounds (`--runs 1` a
+round; one session): `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` — glibc's `malloc` asks for
+transparent huge pages on its own allocations, which the system's `madvise` mode grants; no
+setting changes — against the default, whose environment carries a variable of the same length
+(`MT_TUNABLES_OFF`), so that only the tunable differs (P3.1's departure 4): `platform_costs --only
+interp,commit,memory` (H12), `gc_costs --only heap --workers 1,15` and the suite under the
+reference executor (H13). A cell is the median over the five rounds with their range.
+
+**one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`, under the
+reference executor and on one worker**
+
+| row | what | executor | iterations | ns per iteration — default | ns per iteration — hugetlb | hugetlb / default |
+|---|---|---|---:|---:|---:|---:|
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | reference | 4 000 000 | 209.2 (208.0–217.0) | 215.2 (206.8–217.8) | 1.029 |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 4 000 000 | 358.2 (351.2–364.2) | 356.8 (339.2–359.8) | 0.996 |
+| SmallInteger | `x := x + i`: SmallInteger addition | reference | 4 000 000 | 255.2 (249.8–258.0) | 257.0 (249.0–398.8) | 1.007 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 2 000 000 | 496.5 (475.5–503.0) | 492.0 (473.0–502.5) | 0.991 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 2 000 000 | 347.5 (341.0–366.0) | 364.5 (338.5–375.0) | 1.049 |
+| Array | `x := Array new: 16`: an Array's allocation | reference | 2 000 000 | 595.5 (557.0–604.0) | 577.5 (549.5–598.0) | 0.970 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 100 000 | 3 810.0 (3 780.0–3 840.0) | 3 720.0 (3 700.0–3 760.0) | 0.976 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 1 000 000 | 4 336.0 (4 245.0–4 595.0) | 4 430.0 (4 283.0–4 496.0) | 1.022 |
+| loop | `1 to: n do: [ :i \| x := i ]`: the loop and a store | 1 worker | 4 000 000 | 215.0 (208.0–215.5) | 213.8 (207.5–216.2) | 0.994 |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | 1 worker | 4 000 000 | 340.0 (335.5–359.5) | 353.0 (334.8–360.5) | 1.038 |
+| SmallInteger | `x := x + i`: SmallInteger addition | 1 worker | 4 000 000 | 245.0 (242.5–250.8) | 251.0 (243.5–253.2) | 1.024 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | 1 worker | 2 000 000 | 475.5 (471.0–490.5) | 487.0 (478.0–491.5) | 1.024 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | 1 worker | 2 000 000 | 337.5 (335.5–357.0) | 354.5 (334.0–400.5) | 1.050 |
+| Array | `x := Array new: 16`: an Array's allocation | 1 worker | 2 000 000 | 584.5 (551.5–622.5) | 549.5 (546.5–563.0) | 0.940 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | 1 worker | 100 000 | 3 850.0 (3 800.0–3 870.0) | 3 710.0 (3 700.0–3 770.0) | 0.964 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | 1 worker | 1 000 000 | 4 316.0 (4 255.0–4 360.0) | 4 386.0 (4 103.0–4 390.0) | 1.016 |
+
+_Every row: environment 0 bytes (inherited)._
+
+| executor | ns per allocation of 1 000 slots — default | ns per allocation of 1 000 slots — hugetlb | hugetlb / default |
+|---|---:|---:|---:|
+| reference | 3 810.0 (3 780.0–3 840.0) | 3 720.0 (3 700.0–3 760.0) | 0.976 |
+| 1 worker | 3 850.0 (3 800.0–3 870.0) | 3 710.0 (3 700.0–3 770.0) | 0.964 |
+
+_Every row: environment 0 bytes (inherited); collections in the garbage loop 61.0._
+
+**commit and first touch (ADR-025 B.2 `commit`): the heap's own semispaces, the system allocator,
+small allocations**
+
+| path | µs per MiB, first touch (first semispace) — default | µs per MiB, first touch (first semispace) — hugetlb | first touch (second semispace) — default | first touch (second semispace) — hugetlb | written again (warm) — default | written again (warm) — hugetlb | first touch less warm — default | first touch less warm — hugetlb | hugetlb / default | hugetlb / default | hugetlb / default | hugetlb / default |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| the heap's semispaces (objects of 1 024 words) | 185.1 (182.7–194.0) | 78.4 (77.0–78.6) | 180.9 (178.0–190.1) | 78.2 (77.7–78.8) | 38.1 (37.5–38.2) | 38.5 (38.3–38.8) | 146.4 (142.2–148.8) | 39.7 (39.0–40.0) | 0.424 | 0.432 | 1.010 | 0.271 |
+| the system allocator (a zeroed `Vec`, a byte every 4 KiB) | 143.5 (142.4–145.6) | 38.3 (38.1–38.9) | - | - | 2.3 (2.3–2.3) | 2.3 (2.3–2.4) | 141.2 (140.0–143.3) | 36.0 (35.8–36.6) | 0.267 | - | 1.000 | 0.255 |
+
+_Every row: MiB 256._
+
+| threads | per thread | ns per allocation and free — default | ns per allocation and free — hugetlb | hugetlb / default |
+|---:|---:|---:|---:|---:|
+| 1 | 20 000 000 | 4.59 (4.58–4.65) | 4.59 (4.58–4.59) | 1.000 |
+| 15 | 5 000 000 | 44.88 (42.92–50.04) | 43.62 (42.79–49.92) | 0.972 |
+
+_Every row: small allocations (64 bytes, allocated and freed) the system allocator._
+
+**the memory (ADR-025 B.2 `memory`): a dependent-load chase over 16 KiB to 4 GiB, and streaming
+reads and copies on 1, 8 and one thread per core**
+
+| buffer | lines | ns per load — default | ns per load — hugetlb | hugetlb / default |
+|---:|---:|---:|---:|---:|
+| 16 KiB | 256 | 1.47 (1.45–1.48) | 1.46 (1.46–1.49) | 0.993 |
+| 32 KiB | 512 | 1.46 (1.45–1.48) | 1.45 (1.45–1.46) | 0.993 |
+| 64 KiB | 1 024 | 3.88 (3.85–3.92) | 3.88 (3.87–3.92) | 1.000 |
+| 128 KiB | 2 048 | 3.90 (3.88–3.92) | 3.89 (3.87–3.93) | 0.997 |
+| 256 KiB | 4 096 | 3.89 (3.88–3.93) | 3.90 (3.87–3.95) | 1.003 |
+| 512 KiB | 8 192 | 4.41 (4.24–4.44) | 4.41 (4.39–4.42) | 1.000 |
+| 1 MiB | 16 384 | 6.67 (6.29–6.88) | 6.88 (6.70–7.26) | 1.031 |
+| 2 MiB | 32 768 | 10.65 (10.63–10.93) | 10.70 (10.60–10.84) | 1.005 |
+| 4 MiB | 65 536 | 12.92 (12.43–13.11) | 11.96 (11.58–12.12) | 0.926 |
+| 8 MiB | 131 072 | 13.93 (13.49–14.14) | 12.25 (12.22–13.11) | 0.879 |
+| 16 MiB | 262 144 | 14.66 (14.35–16.07) | 12.79 (12.74–14.07) | 0.872 |
+| 32 MiB | 524 288 | 40.38 (38.62–44.25) | 20.23 (15.57–20.55) | 0.501 |
+| 64 MiB | 1 048 576 | 91.31 (85.53–98.81) | 77.57 (76.24–78.36) | 0.850 |
+| 128 MiB | 2 097 152 | 108.60 (107.92–111.84) | 97.65 (96.11–99.02) | 0.899 |
+| 256 MiB | 4 194 304 | 116.84 (116.45–120.20) | 102.63 (102.40–105.39) | 0.878 |
+| 512 MiB | 8 388 608 | 121.73 (121.26–123.17) | 106.98 (106.36–110.31) | 0.879 |
+| 1 GiB | 16 777 216 | 125.20 (124.41–126.18) | 108.66 (108.46–110.33) | 0.868 |
+| 2 GiB | 33 554 432 | 128.03 (126.47–128.25) | 109.82 (109.44–110.92) | 0.858 |
+| 4 GiB | 67 108 864 | 129.60 (128.14–129.61) | 110.48 (109.94–111.58) | 0.852 |
+
+_Every row: loads a run 16 777 216._
+
+| stream | MiB | threads | GB/s — default | GB/s — hugetlb | hugetlb / default |
+|---|---:|---:|---:|---:|---:|
+| read (a sum of every word) | 2 048 | 1 | 45.9 (45.6–48.0) | 42.7 (42.6–44.1) | 0.930 |
+| read (a sum of every word) | 2 048 | 8 | 174.7 (145.9–175.5) | 174.5 (145.9–175.3) | 0.999 |
+| read (a sum of every word) | 2 048 | 64 | 170.9 (158.8–177.5) | 173.4 (160.9–182.5) | 1.015 |
+| copy (`copy_from_slice`, read + written) | 1 024 + 1 024 | 1 | 49.7 (48.2–51.0) | 48.1 (47.7–49.6) | 0.968 |
+| copy (`copy_from_slice`, read + written) | 1 024 + 1 024 | 8 | 152.3 (131.5–155.3) | 148.6 (134.0–155.6) | 0.976 |
+| copy (`copy_from_slice`, read + written) | 1 024 + 1 024 | 64 | 103.5 (98.5–106.0) | 104.2 (102.0–107.0) | 1.007 |
+
+_Every row: passes a run 4._
+
+_Rounds: `default` 5, `hugetlb` 5._
+
+_Not measured yet._
+
+**The suite under the reference executor:**
+
+_Not measured yet._
 
 ## The platform study (ADR-025): the owner's Windows machine
 
