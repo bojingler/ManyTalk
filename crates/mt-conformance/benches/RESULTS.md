@@ -7210,28 +7210,29 @@ under V3's default (the reference executor, one worker) and 507 and 505 ms under
 `zeroed-semispaces`, its two semispaces committed at once.
 
 **Method** (ADR-025 D, by the driver slice P3.1 built). A hold is one `python
-tools/platform_study.py run SET --runs N --out DIR --lock %USERPROFILE%\manytalk-p3.3\MEASURING
---limit S [--only IDS] [--pad N] [--builds DIR]` under Git Bash, the interpreter named by its own
-path, started detached through WMI (`Win32_Process.Create`, as slice N2.1 found) as one process tree
-under the hold's limit (`tools/proctree.py`, a Job Object stopping the whole tree), and followed by
-its process id (`Wait-Process`); the holds ran back to back, one at a time, in the integrator's
-window. The driver takes the lock, checks the toolchain and the binaries, builds the image, reads
-the hold's idle floor — ten readings of the total CPU usage, user + sys over two seconds,
-`GetSystemTimes` summed over both processor groups — and begins only when it lies below the quiet
-limit, 1 % (the owner's decision D55: 1.28 of the 128 hardware threads). Each command waits for a
-reading below it (at most 60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that
-its own brackets — a reading before and after every timed run, or a section's — repeat a run read at
-1 % or more once and keep it marked when both tries read so, and mark a section read so; a suite run
-read so is repeated once by the driver. The benches' medians are their own: `--runs 5` (set B
-`--runs 3`), and some sections at medians of 3 whatever `--runs` says (`family_costs`' `scaling`,
-`sched_costs`' `futures-demo` and `subdivisions`, `gc_costs`' `rate` and `serial`); the suites run
-five rounds. A variant runs each command with `--runs 1` once per round under each of its
-configurations in turn, the order reversed every other round (D.2): V3 and V4 five rounds, V2 three
-(as V1's on the owner's Linux machine, the integrator's ruling). **In the tables** a row's value is
-t, the median of its medians over the sessions (the additions: also over the environment sizes),
-followed by the range of those medians (A.2): `t (lo–hi)`; a column that does not vary between them
-is printed plainly. The holds, their limits and their readings — `OocOn` read off before each, and
-ProBalance's entries for the hold's processes counted after it:
+tools/platform_study.py run SET --runs N --out DIR --lock WORKDIR\MEASURING --limit S [--only IDS]
+[--pad N] [--builds DIR]` (WORKDIR the work directory, `manytalk-p3.3` in the account's profile)
+under Git Bash, the interpreter named by its own path, started detached through WMI
+(`Win32_Process.Create`, as slice N2.1 found) as one process tree under the hold's limit
+(`tools/proctree.py`, a Job Object stopping the whole tree), and followed by its process id
+(`Wait-Process`); the holds ran back to back, one at a time, in the integrator's window. The driver
+takes the lock, checks the toolchain and the binaries, builds the image, reads the hold's idle floor
+— ten readings of the total CPU usage, user + sys over two seconds, `GetSystemTimes` summed over
+both processor groups — and begins only when it lies below the quiet limit, 1 % (the owner's
+decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below it (at most
+60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own brackets — a
+reading before and after every timed run, or a section's — repeat a run read at 1 % or more once and
+keep it marked when both tries read so, and mark a section read so; a suite run read so is repeated
+once by the driver. The benches' medians are their own: `--runs 5` (set B `--runs 3`), and some
+sections at medians of 3 whatever `--runs` says (`family_costs`' `scaling`, `sched_costs`'
+`futures-demo` and `subdivisions`, `gc_costs`' `rate` and `serial`); the suites run five rounds. A
+variant runs each command with `--runs 1` once per round under each of its configurations in turn,
+the order reversed every other round (D.2): V3 and V4 five rounds, V2 three (as V1's on the owner's
+Linux machine, the integrator's ruling). **In the tables** a row's value is t, the median of its
+medians over the sessions (the additions: also over the environment sizes), followed by the range of
+those medians (A.2): `t (lo–hi)`; a column that does not vary between them is printed plainly. The
+holds, their limits and their readings — `OocOn` read off before each, and ProBalance's entries for
+the hold's processes counted after it:
 
 | hold | set, commands | `--runs` | `--pad` | the hold, start–end | limit / `--limit` | floor, % (ten readings) | the commands' readings, % | marked | ProBalance, entries of ours |
 |---|---|---:|---:|---|---|---|---|---|---|
@@ -7721,7 +7722,7 @@ _Every row: backoff yields 64._
 
 | build | median, ms |
 |---|---:|
-| this build (%USERPROFILE%\manytalk-p3.3\repo\target\release\manytalk.exe) | 4 261 |
+| this build (`target\release\manytalk.exe`) | 4 261 |
 
 **G.5's bodies (ADR-018 G.5's program outside a transaction, 10 µs bodies) on every build, through
 `manytalk run`**
