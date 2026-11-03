@@ -1837,3 +1837,9 @@ the sets' names, and the new section's heading.
   meanwhile on the additions and the suites; question 7's counts are recorded on every Linux run of
   the code, stack and data sets; each hold's `state` reads both settings.
 - **Questions 3, 5 and 6** stay open, their defaults applying until decided.
+- **Questions 5 and 6: as recommended** (D59, 14:56): "Questions 5 and 6 approved (re-measure Linux
+  main and exteded memory-handling comparison in Windows)." Question 5 (b): set A once more on the
+  owner's Linux machine at boost, two holds at EPP `performance` (D58), read against the study's two
+  sessions; question 6: V4's pinned builds also over the rows V4 did not run — set A's one-worker
+  image-level rows and the rollback of 10 001 undo entries —, the Windows machine's hold 3 split in
+  two, six holds there. Question 3 stays open until the data.
