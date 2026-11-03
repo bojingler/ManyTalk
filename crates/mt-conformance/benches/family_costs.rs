@@ -142,16 +142,18 @@ impl Cli {
     /// which moves the process's stack (`RESULTS.md`, "Threats to validity": the environment's
     /// size): a row is believed only over several paddings.
     fn run_padded(&self, flags: &[String], doit: &str, pad: usize) -> Vec<f64> {
-        let out = Command::new(&self.manytalk)
+        // The support's doit (ADR-025's amendment, slice WS-P3.7): this command as it was, unless
+        // `--perf`, `--warm-ms` or the runs' clock ask for more.
+        let (mut run, text) = support::image::Doit::new(&self.manytalk, doit);
+        run.command()
             .arg("run")
             .arg("--image")
             .arg(&self.image)
             .args(flags)
             .arg("--eval")
-            .arg(doit)
-            .env("MT_PAD", "x".repeat(pad))
-            .output()
-            .expect("manytalk runs");
+            .arg(&text)
+            .env("MT_PAD", "x".repeat(pad));
+        let out = run.output().expect("manytalk runs");
         let text = String::from_utf8_lossy(&out.stdout);
         let values: Vec<f64> = text
             .lines()

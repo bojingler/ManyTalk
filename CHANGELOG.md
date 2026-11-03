@@ -75,6 +75,21 @@ from 0.1.0 on.
   at about 4.15 GHz for about 2.1 s before 5.42 GHz, so that the study's short Linux rows ran mostly
   in that ramp; the Linux machine at EPP `performance` and `kernel.perf_event_paranoid` 2 for the
   follow-up, the owner's settings.
+- The placement follow-up's measuring kit (ADR-025's amendment, H.2 to H.10; slice WS-P3.7),
+  measuring only: the measuring build `manytalk --features placement` — `MT_PLACEMENT`'s virtual
+  shift of the image, real offset of the semispaces and stack pad at every executor's entry, and a
+  report of each run (the method cache's hits, misses, evictions and clears per worker, the
+  addresses the run found) —; `platform_costs`' section `clock` (a core's clock under a
+  single-threaded load after an idle wait, by placement) and `interp`'s configurations alternating
+  run by run, the warm test and the warm rule; `perf stat` counts of every doit's process on the
+  owner's Linux machine (`--perf`), `tx_costs`' and `family_costs`' doits among them;
+  `tools/platform_study.py`'s sets of the follow-up — the clock, the code set's builds and their
+  second session, the pinned variants (V4 also over the rows it did not run, P3.5's items 3 and
+  4 at three rounds: the owner's decision D59), the stack's two stages, the data and
+  randomization —, Windows' `RUSTFLAGS` with
+  `.cargo/config.toml`'s flags first and every `manytalk.exe` checked, `setarch -R`, the Windows
+  clock sampler; `tools/machine.py describe`'s caches and the probe's placements. Nothing ships:
+  the default `manytalk` is the study's byte for byte, the image and the suites' counts main's.
 
 ## [0.2.0] - 2026-11-02
 

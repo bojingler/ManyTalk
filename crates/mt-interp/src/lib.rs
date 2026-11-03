@@ -963,7 +963,7 @@ pub struct Interpreter {
     /// The class indices of the privileged value classes (`mt_values::KnownClasses`), for the
     /// numeric primitives; `None` when the image lacks one of them.
     pub(crate) known: Option<KnownClasses>,
-    pub(crate) cache: MethodCache,
+    pub(crate) cache: send::Cache,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1114,7 +1114,7 @@ impl Interpreter {
             pinned: Vec::new(),
             parked: Vec::new(),
             known: None,
-            cache: MethodCache::new(),
+            cache: send::Cache::new(),
             operations: invocations::OperationCache::default(),
             yield_requested: false,
             pending_renewed: false,

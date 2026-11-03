@@ -25,6 +25,10 @@ step "cargo clippy --features level0-stats (slice WS-L1.5's measuring build, nev
 cargo clippy -p mt-interp -p manytalk --all-targets \
     --features mt-interp/level0-stats,manytalk/level0-stats --quiet -- -D warnings
 
+step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, never shipped)"
+cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
+    --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
+
 step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
 windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
 sysroot="$(rustc --print sysroot)"

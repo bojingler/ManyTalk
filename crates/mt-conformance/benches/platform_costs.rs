@@ -58,6 +58,32 @@
 //! workloads a sixteenth as long, three runs, nothing bracketed, the chase up to 64 MiB and the
 //! streams over 256 MiB).
 //!
+//! **The placement follow-up** (ADR-025's amendment "placement", H.2 to H.6; slice WS-P3.7):
+//!
+//! - `interp` takes `--rows a,b` (the stack set's `loop,send,Float,object,Plain`), `--placements
+//!   LIST` — configurations of the measuring build `placement`, each `default` or fields joined by
+//!   `+`: `shift=K` (words), `offset=B` or `offset=none`, `pad=P` (bytes), `env=E` (the doits'
+//!   environment, bytes) —, which alternate run by run, their order reversed every other round,
+//!   every run with `MT_PLACEMENT` at one width and its report (`MANYTALK_PLACEMENT_REPORT=stderr`),
+//!   a table of every run with its report, counts and clock beside the medians; and `--warm-ms
+//!   a,b`, the warm test's configurations (one value is the process's warm rule).
+//! - `smt` takes `--smt-loads interp` and `--smt-places A,B` (the code set's interpreter pair alone),
+//!   the mixed rows then left out (`--smt-mixed off` leaves them out of the whole section).
+//! - `memory` takes `--chase-mib 16,32` (those buffers alone) and `--streams off`.
+//! - `clock` (run only when `--only` names it): the probe of H.2 — a single-threaded load, the chase
+//!   in L1, after `--clock-idle` s idle (3) for `--clock-load` s (10), on each placement of
+//!   `--clock-places` (`unpinned`, `best`, `slice0`, …, or `short`, H.7's `unpinned,best`; all by
+//!   default), sampled every 100 ms — on Linux the load thread's CPU and that CPU's
+//!   `scaling_cur_freq`, with every CPU's `amd_pstate_prefcore_ranking`, `amd_pstate_highest_perf`
+//!   and `amd_pstate_max_freq` read once; on Windows the load in a child under `cmd /c start /b
+//!   /wait /affinity`, its interval printed for the driver's sampler of the processors' counters —;
+//!   the ramp to 95 % of the peak, the clock after it, the time and the cycles per load; and with
+//!   `--clock-gaps 0.1,0.5,…` the ramp after each idle gap between two loads.
+//! - The support's process-wide options (`support/mod.rs`): `--warm-ms N` (the warm rule: every
+//!   doit busy-waits N ms before its clock, every in-process timed run spins as long), `--perf
+//!   EVENTS` (every doit's process under `perf stat -x,`, the interpreter's `smt` copies among them)
+//!   and `--clock-peak MHZ` (a doit whose clock reads below 95 % of the hold's peak is marked).
+//!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench
 //! platform_costs -- --runs 5` (`--only interp,wake,timer,spawn,process,commit,memory`); the
 //! platform study runs it through `tools/platform_study.py` (ADR-025 B.2, D).
@@ -66,7 +92,7 @@ mod support;
 
 use std::hint::black_box;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -154,11 +180,20 @@ fn parse_cpu_list(text: &str) -> Vec<usize> {
 }
 
 /// One warm-up call of `f`, then `runs` calls, each bracketed by `br`; answers every run's value
-/// and bracket.
+/// and bracket. Under the warm rule (`--warm-ms N`, ADR-025 H.2) each timed call spins N ms on
+/// this thread first, inside its bracket and outside its own timing.
 fn bracketed<T>(br: &mut Bracketer, runs: usize, mut f: impl FnMut() -> T) -> Vec<(T, Bracket)> {
     let _ = f();
     br.forget();
-    (0..runs).map(|_| br.run(&mut f)).collect()
+    let warm = support::warm_ms();
+    (0..runs)
+        .map(|_| {
+            br.run(|| {
+                support::spin(warm);
+                f()
+            })
+        })
+        .collect()
 }
 
 /// Prints the brackets of a section's timed runs: every run's, then the summary.
@@ -358,11 +393,120 @@ fn executors(args: &Args) -> Vec<Option<u32>> {
     }
 }
 
+/// One configuration of `interp` (ADR-025's amendment "placement", H.2, H.4, H.5): the measuring
+/// build's options (`MT_PLACEMENT`, at the fixed width every configuration shares), the doits'
+/// environment size and their warm-up. Every configuration of an invocation alternates with the
+/// others run by run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InterpConfig {
+    /// Its name in the tables: the `--placements` item, and the warm-up when `--warm-ms` lists
+    /// several.
+    label: String,
+    /// `MT_PLACEMENT`'s value, with `--placements` (every configuration has one then, the default
+    /// `shift=00,offset=none,pad=0000`).
+    placement: Option<String>,
+    /// The environment's size in bytes (`MT_PAD`), when the item names one (`env=E`).
+    env: Option<usize>,
+    /// The warm-up, ms, when `--warm-ms` lists several values (one value is the process's rule).
+    warm: Option<u64>,
+}
+
+/// `MT_PLACEMENT` at the fixed width of `manytalk`'s measuring build: `shift=00,offset=none,pad=0000`.
+fn placement_value(shift: u64, offset: Option<u64>, pad: u64) -> String {
+    let offset = offset.map_or_else(|| "none".to_string(), |b| format!("{b:04}"));
+    format!("shift={shift:02},offset={offset},pad={pad:04}")
+}
+
+/// The configurations of `interp`: `--placements` items — `default`, or fields joined by `+`,
+/// `shift=K`, `offset=B` or `offset=none`, `pad=P`, `env=E` — crossed with `--warm-ms`'s values
+/// when it lists several; one configuration without either.
+fn interp_configs(args: &Args) -> Result<Vec<InterpConfig>, String> {
+    let mut placements: Vec<(String, Option<String>, Option<usize>)> = Vec::new();
+    match args.option("placements") {
+        None => placements.push(("-".into(), None, None)),
+        Some(list) => {
+            for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+                let (mut shift, mut offset, mut pad, mut env) = (0u64, None, 0u64, None);
+                if item != "default" {
+                    for field in item.split('+') {
+                        let (key, value) = field
+                            .split_once('=')
+                            .ok_or_else(|| format!("--placements: `{field}` is no key=value"))?;
+                        let number = || {
+                            value
+                                .parse::<u64>()
+                                .map_err(|_| format!("--placements: `{field}` takes a number"))
+                        };
+                        match key {
+                            "shift" => shift = number()?,
+                            "offset" if value == "none" => offset = None,
+                            "offset" => offset = Some(number()?),
+                            "pad" => pad = number()?,
+                            "env" => env = Some(number()? as usize),
+                            _ => return Err(format!("--placements: no field `{key}`")),
+                        }
+                    }
+                }
+                placements.push((
+                    item.to_string(),
+                    Some(placement_value(shift, offset, pad)),
+                    env,
+                ));
+            }
+        }
+    }
+    let warms: Vec<u64> = numbers(args, "warm-ms", &[]);
+    let mut configs = Vec::new();
+    for (label, placement, env) in &placements {
+        if warms.len() > 1 {
+            for &warm in &warms {
+                configs.push(InterpConfig {
+                    label: format!("{label}, warm {warm} ms"),
+                    placement: placement.clone(),
+                    env: *env,
+                    warm: Some(warm),
+                });
+            }
+        } else {
+            configs.push(InterpConfig {
+                label: label.clone(),
+                placement: placement.clone(),
+                env: *env,
+                warm: None,
+            });
+        }
+    }
+    Ok(configs)
+}
+
+/// One timed run of `interp`, for the table of runs.
+struct InterpRun {
+    order: usize,
+    row: usize,
+    executor: usize,
+    config: usize,
+    output: support::image::RunOutput,
+    bracket: Bracket,
+}
+
 fn interp(cli: &Cli, args: &Args, br: &mut Bracketer) {
     let s = Section::start(
         "one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`, under the reference executor and on one worker",
     );
-    let rows = interp_rows(args);
+    let mut rows = interp_rows(args);
+    if let Some(list) = args.option("rows") {
+        let wanted: Vec<&str> = list.split(',').map(str::trim).collect();
+        rows.retain(|r| wanted.contains(&r.label));
+        if rows.is_empty() {
+            println!("_No row of `interp` is named `{list}`._");
+            s.end();
+            return;
+        }
+    }
+    let configs = match interp_configs(args) {
+        Ok(configs) => configs,
+        Err(e) => panic!("{e}"),
+    };
     let execs = executors(args);
     let pads: Vec<Option<usize>> = match args.option("pads") {
         Some(_) => numbers(args, "pads", &[])
@@ -371,107 +515,202 @@ fn interp(cli: &Cli, args: &Args, br: &mut Bracketer) {
             .collect(),
         None => vec![None],
     };
-    let run = |row: &InterpRow, workers: Option<u32>, pad: Option<usize>| -> Vec<f64> {
+    let run = |row: &InterpRow, workers: Option<u32>, pad: Option<usize>, config: &InterpConfig| {
         let flags = run_flags(workers, &[]);
-        match pad {
-            Some(pad) => cli.run_padded(&flags, &row.doit, pad),
-            None => cli.run(&flags, &row.doit),
+        let mut options = support::image::RunOptions::default();
+        if let Some(pad) = config.env.or(pad) {
+            options.pad = pad;
         }
+        options.placement = config.placement.clone();
+        options.report = config.placement.is_some();
+        if config.warm.is_some() {
+            options.warm_ms = config.warm;
+        }
+        cli.run_with(&flags, &row.doit, &options)
+            .unwrap_or_else(|report| panic!("{flags:?} {}\n{report}", row.doit))
     };
-    // samples[pad][row][executor]: every run's values and brackets.
+    // samples[pad][row][executor][config]: every run's values and brackets.
     type Runs = (Vec<Vec<f64>>, Vec<Bracket>);
-    let mut samples: Vec<Vec<Vec<Runs>>> = Vec::new();
+    let mut samples: Vec<Vec<Vec<Vec<Runs>>>> = Vec::new();
+    let mut runs_done: Vec<Vec<InterpRun>> = Vec::new();
+    let mut order = 0usize;
     for &pad in &pads {
+        // One warm-up of each row on each executor (the first configuration's), not timed.
         for row in &rows {
             for &workers in &execs {
-                let _ = run(row, workers, pad);
+                let _ = run(row, workers, pad, &configs[0]);
             }
         }
         br.forget();
-        let mut at_pad: Vec<Vec<Runs>> = rows
+        let mut at_pad: Vec<Vec<Vec<Runs>>> = rows
             .iter()
-            .map(|_| execs.iter().map(|_| (Vec::new(), Vec::new())).collect())
+            .map(|_| {
+                execs
+                    .iter()
+                    .map(|_| configs.iter().map(|_| (Vec::new(), Vec::new())).collect())
+                    .collect()
+            })
             .collect();
-        for _ in 0..args.runs {
+        let mut done = Vec::new();
+        for round in 0..args.runs {
             for (r, row) in rows.iter().enumerate() {
                 for (e, &workers) in execs.iter().enumerate() {
-                    let (v, bracket) = br.run(|| run(row, workers, pad));
-                    at_pad[r][e].0.push(v);
-                    at_pad[r][e].1.push(bracket);
+                    // The configurations alternate run by run, their order reversed every other
+                    // round (ADR-025 D.2).
+                    let order_of: Vec<usize> = if round % 2 == 0 {
+                        (0..configs.len()).collect()
+                    } else {
+                        (0..configs.len()).rev().collect()
+                    };
+                    for c in order_of {
+                        let (output, bracket) = br.run(|| run(row, workers, pad, &configs[c]));
+                        at_pad[r][e][c].0.push(output.values.clone());
+                        at_pad[r][e][c].1.push(bracket);
+                        order += 1;
+                        done.push(InterpRun {
+                            order,
+                            row: r,
+                            executor: e,
+                            config: c,
+                            output,
+                            bracket,
+                        });
+                    }
                 }
             }
         }
         samples.push(at_pad);
+        runs_done.push(done);
     }
-    let pad_name = |pad: Option<usize>| match pad {
+    let pad_name = |pad: Option<usize>, config: &InterpConfig| match config.env.or(pad) {
         Some(p) => format!("{p} bytes"),
         None => format!("{} bytes (inherited)", support::inherited_pad()),
     };
-    // Per pad, per row, per executor: the median ms and its range.
+    // Per pad, per row, per executor, per configuration: the median ms and its range.
     let ms_of = |runs: &Runs| -> (f64, String) {
         let mut ms: Vec<f64> = runs.0.iter().map(|v| v[0]).collect();
         let shown = range(&ms, 0);
         (median(&mut ms), shown)
     };
-    println!(
-        "| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | ns per operation, over `loop` |"
-    );
-    println!("|---|---|---|---|---:|---:|---:|---:|");
+    let labelled = configs.len() > 1 || configs[0].placement.is_some();
+    if labelled {
+        println!(
+            "| row | what | executor | configuration | environment | iterations | ms, median (range) | ns per iteration | ns per operation, over `loop` |"
+        );
+        println!("|---|---|---|---|---|---:|---:|---:|---:|");
+    } else {
+        println!(
+            "| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | ns per operation, over `loop` |"
+        );
+        println!("|---|---|---|---|---:|---:|---:|---:|");
+    }
+    let loop_row = rows.iter().position(|r| r.label == "loop");
     for (p, &pad) in pads.iter().enumerate() {
         for (e, &workers) in execs.iter().enumerate() {
-            let (loop_ms, _) = ms_of(&samples[p][0][e]);
-            let loop_ns = loop_ms * 1e6 / rows[0].n as f64;
-            for (r, row) in rows.iter().enumerate() {
-                let (ms, shown) = ms_of(&samples[p][r][e]);
-                let per_iteration = ms * 1e6 / row.n as f64;
-                let per_op = if row.per_op {
-                    f1(per_iteration - loop_ns)
-                } else {
-                    "-".into()
-                };
-                println!(
-                    "| {} | {} | {} | {} | {} | {} ({shown}) | {} | {per_op} |",
-                    row.label,
-                    row.what,
-                    executor(workers),
-                    pad_name(pad),
-                    row.n,
-                    f1(ms),
-                    f1(per_iteration),
-                );
+            for (c, config) in configs.iter().enumerate() {
+                let loop_ns = loop_row.map_or(f64::NAN, |l| {
+                    ms_of(&samples[p][l][e][c]).0 * 1e6 / rows[l].n as f64
+                });
+                for (r, row) in rows.iter().enumerate() {
+                    let (ms, shown) = ms_of(&samples[p][r][e][c]);
+                    let per_iteration = ms * 1e6 / row.n as f64;
+                    let per_op = if row.per_op {
+                        f1(per_iteration - loop_ns)
+                    } else {
+                        "-".into()
+                    };
+                    let config_cell = if labelled {
+                        format!(" {} |", config.label)
+                    } else {
+                        String::new()
+                    };
+                    println!(
+                        "| {} | {} | {} |{config_cell} {} | {} | {} ({shown}) | {} | {per_op} |",
+                        row.label,
+                        row.what,
+                        executor(workers),
+                        pad_name(pad, config),
+                        row.n,
+                        f1(ms),
+                        f1(per_iteration),
+                    );
+                }
             }
         }
     }
     // The garbage row's collections.
     if let Some(g) = rows.iter().position(|r| r.label == "garbage") {
         println!(
-            "\n| executor | environment | collections in the garbage loop | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |"
+            "\n| executor | configuration | environment | collections in the garbage loop | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |"
         );
-        println!("|---|---|---:|---:|---:|---:|");
+        println!("|---|---|---|---:|---:|---:|---:|");
         for (p, &pad) in pads.iter().enumerate() {
             for (e, &workers) in execs.iter().enumerate() {
-                let runs = &samples[p][g][e].0;
-                let mut ms: Vec<f64> = runs.iter().map(|v| v[0]).collect();
-                let mut collections: Vec<f64> =
-                    runs.iter().filter_map(|v| v.get(1).copied()).collect();
-                let mut pauses: Vec<f64> = runs.iter().filter_map(|v| v.get(2).copied()).collect();
-                let (ms, c, pause) = (
-                    median(&mut ms),
-                    median(&mut collections),
-                    median(&mut pauses),
-                );
+                for (c, config) in configs.iter().enumerate() {
+                    let runs = &samples[p][g][e][c].0;
+                    let mut ms: Vec<f64> = runs.iter().map(|v| v[0]).collect();
+                    let mut collections: Vec<f64> =
+                        runs.iter().filter_map(|v| v.get(1).copied()).collect();
+                    let mut pauses: Vec<f64> =
+                        runs.iter().filter_map(|v| v.get(2).copied()).collect();
+                    let (ms, cs, pause) = (
+                        median(&mut ms),
+                        median(&mut collections),
+                        median(&mut pauses),
+                    );
+                    println!(
+                        "| {} | {} | {} | {} | {} | {} | {} |",
+                        executor(workers),
+                        config.label,
+                        pad_name(pad, config),
+                        f1(cs),
+                        f1(pause),
+                        f1(ms * 1e6 / rows[g].n as f64),
+                        if cs > 0.0 {
+                            f1(ms * 1e3 / cs)
+                        } else {
+                            "-".into()
+                        }
+                    );
+                }
+            }
+        }
+    }
+    // Every run with what it read beside its time: the measuring build's report, the counts and
+    // the clock (ADR-025 H.4, H.7's records).
+    let extras = runs_done.iter().flatten().any(|run| {
+        run.output.report.is_some() || !run.output.perf.is_empty() || run.output.clock.is_some()
+    });
+    if extras {
+        println!(
+            "\nEvery timed run in its order: its row, executor and configuration, ms, and what it read beside them — the measuring build's report (`placement: …`, the command line dropped), the counts of `perf stat` and the clock (MHz):\n"
+        );
+        println!(
+            "| run | row | executor | configuration | ms | bracket | report | counts and clock |"
+        );
+        println!("|---:|---|---|---|---:|---|---|---|");
+        for (p, done) in runs_done.iter().enumerate() {
+            for run in done {
+                let config = &configs[run.config];
                 println!(
-                    "| {} | {} | {} | {} | {} | {} |",
-                    executor(workers),
-                    pad_name(pad),
-                    f1(c),
-                    f1(pause),
-                    f1(ms * 1e6 / rows[g].n as f64),
-                    if c > 0.0 {
-                        f1(ms * 1e3 / c)
+                    "| {} | {} | {} | {}{} | {} | {} | {} | {} |",
+                    run.order,
+                    rows[run.row].label,
+                    executor(execs[run.executor]),
+                    config.label,
+                    if pads.len() > 1 {
+                        format!(", {}", pad_name(pads[p], config))
                     } else {
-                        "-".into()
-                    }
+                        String::new()
+                    },
+                    run.output.values.first().map_or("-".into(), |v| f1(*v)),
+                    run.bracket.shown(),
+                    run.output
+                        .report
+                        .as_deref()
+                        .unwrap_or("-")
+                        .trim_start_matches("placement: "),
+                    run.output.extras(),
                 );
             }
         }
@@ -480,17 +719,44 @@ fn interp(cli: &Cli, args: &Args, br: &mut Bracketer) {
     for (p, &pad) in pads.iter().enumerate() {
         for (r, row) in rows.iter().enumerate() {
             for (e, &workers) in execs.iter().enumerate() {
-                bracket_rows.push((
-                    format!("{}, {}, {}", row.label, executor(workers), pad_name(pad)),
-                    samples[p][r][e].1.clone(),
-                ));
+                for (c, config) in configs.iter().enumerate() {
+                    bracket_rows.push((
+                        format!(
+                            "{}, {}, {}{}",
+                            row.label,
+                            executor(workers),
+                            pad_name(pad, config),
+                            if labelled {
+                                format!(", {}", config.label)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        samples[p][r][e][c].1.clone(),
+                    ));
+                }
             }
         }
     }
     print_brackets(&bracket_rows, br);
     println!(
-        "\nMedians of {}, every row on every executor in turn, round by round, after a warm-up run of each; each doit times its own loop (process start and the image's load stay outside). The operation's cost is the row's ns per iteration less the `loop` row's on the same executor and environment. `sched_costs --only strings` gives the String rows beside these (the driver's set of the additions).{}",
+        "\nMedians of {}, every row on every executor in turn, round by round, after a warm-up run of each{}; each doit times its own loop (process start and the image's load stay outside). The operation's cost is the row's ns per iteration less the `loop` row's on the same executor, configuration and environment.{}{} `sched_costs --only strings` gives the String rows beside these (the driver's set of the additions).{}",
         args.runs,
+        if configs.len() > 1 {
+            "; the configurations alternate run by run, their order reversed every other round (ADR-025 D.2)"
+        } else {
+            ""
+        },
+        if configs.iter().any(|c| c.placement.is_some()) {
+            " Every run sets `MT_PLACEMENT` at one width — the measuring build `placement` reads it, the default build ignores it — and asks for the report (`MANYTALK_PLACEMENT_REPORT=stderr`)."
+        } else {
+            ""
+        },
+        match (support::warm_ms(), configs.iter().any(|c| c.warm.is_some())) {
+            (_, true) => " Each doit busy-waits its configuration's warm-up before its own clock starts (`--warm-ms`, ADR-025 H.2's warm test).".to_string(),
+            (0, false) => String::new(),
+            (ms, false) => format!(" Each doit busy-waits {ms} ms before its own clock starts (the warm rule, `--warm-ms`; ADR-025 H.2)."),
+        },
         if args.quick {
             " A smoke run (`--quick`): loops a sixteenth as long, not a measurement."
         } else {
@@ -1336,8 +1602,17 @@ fn memory(args: &Args, br: &mut Bracketer) {
     let mut bracket_rows = Vec::new();
     println!("| buffer | lines | loads a run | ns per load, median (range) |");
     println!("|---:|---:|---:|---:|");
-    let mut size = 16usize << 10;
-    while size <= max_mib << 20 {
+    // `--chase-mib a,b` (ADR-025 H.5's stage 2: the chase at 16 and 32 MiB) runs those sizes alone.
+    let sizes: Vec<usize> = match args.option("chase-mib") {
+        Some(_) => numbers(args, "chase-mib", &[])
+            .into_iter()
+            .map(|m| (m as usize) << 20)
+            .collect(),
+        None => std::iter::successors(Some(16usize << 10), |s| Some(s * 2))
+            .take_while(|s| *s <= max_mib << 20)
+            .collect(),
+    };
+    for size in sizes {
         let buffer = chase_buffer(size, size.trailing_zeros() as usize);
         let runs = bracketed(br, args.runs, || chase(&buffer, loads));
         let mut ns: Vec<f64> = runs.iter().map(|(v, _)| *v).collect();
@@ -1359,7 +1634,15 @@ fn memory(args: &Args, br: &mut Bracketer) {
             runs.into_iter().map(|(_, b)| b).collect(),
         ));
         drop(buffer);
-        size *= 2;
+    }
+    if args.option("streams") == Some("off") {
+        print_brackets(&bracket_rows, br);
+        println!(
+            "\nMedians over {} runs, after a warm-up run; the chase alone (`--streams off`): one random cycle through every cache line of the buffer, each load's address the word it loaded.",
+            args.runs
+        );
+        s.end();
+        return;
     }
     let stream_mib = args
         .option("stream-mib")
@@ -1609,13 +1892,14 @@ fn smt_child(args: &Args) {
         .map_or(0, |d| d.as_millis())
         + 600;
     let stop = std::sync::atomic::AtomicBool::new(false);
+    let perf_lines: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     let results: Vec<CopyOutcome> = thread::scope(|scope| {
         let handles: Vec<_> = copies
             .iter()
             .enumerate()
             .map(|(i, &(load, background))| {
                 let (cpus, buffers, start, stop, work) = (&cpus, &buffers, &start, &stop, &work);
-                let (manytalk, image) = (&manytalk, &image);
+                let (manytalk, image, perf_lines) = (&manytalk, &image, &perf_lines);
                 scope.spawn(move || -> CopyOutcome {
                     let cpu = cpus.get(i).copied();
                     if let Some(cpu) = cpu
@@ -1634,14 +1918,31 @@ fn smt_child(args: &Args) {
                                 return Err("no manytalk for the interpreter's copy".into());
                             };
                             let doit = smt_interp_doit(work.sends, wall_start);
+                            // `--perf EVENTS` (ADR-025 question 7, D58): the copy's process counted
+                            // by `perf stat`, inside the placement as the copy is.
+                            let perf_file = support::perf_events().map(support::image::perf_output);
                             let mut command = match cpu {
                                 Some(cpu) => {
                                     let mut c = Command::new("taskset");
-                                    c.arg("-c").arg(cpu.to_string()).arg(manytalk);
+                                    c.arg("-c").arg(cpu.to_string());
                                     c
                                 }
+                                None if perf_file.is_some() => Command::new("perf"),
                                 None => Command::new(manytalk),
                             };
+                            if let (Some(events), Some(file)) = (support::perf_events(), &perf_file)
+                            {
+                                if cpu.is_some() {
+                                    command.arg("perf");
+                                }
+                                command
+                                    .args(["stat", "-x", ",", "-e", events, "-o"])
+                                    .arg(file)
+                                    .arg("--")
+                                    .arg(manytalk);
+                            } else if cpu.is_some() {
+                                command.arg(manytalk);
+                            }
                             let out = command
                                 .arg("run")
                                 .arg("--image")
@@ -1653,6 +1954,17 @@ fn smt_child(args: &Args) {
                                 .map_err(|e| format!("manytalk did not start: {e}"))?;
                             let text = String::from_utf8_lossy(&out.stdout);
                             let ms = support::image::integers(text.lines().last().unwrap_or(""));
+                            if let Some(file) = &perf_file {
+                                let counts = support::image::read_perf(file)
+                                    .iter()
+                                    .map(|(event, value)| format!("{event}={value:.0}"))
+                                    .collect::<Vec<_>>()
+                                    .join(";");
+                                perf_lines
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .push((i, counts));
+                            }
                             match ms.first() {
                                 Some(&ms) if out.status.success() => {
                                     // The process was started by `taskset -c CPU` (Linux), not
@@ -1729,10 +2041,15 @@ fn smt_child(args: &Args) {
             .map(|r| r.expect("every copy joined"))
             .collect()
     });
+    let perf_lines = perf_lines.into_inner().unwrap_or_else(|p| p.into_inner());
     for (i, ((load, background), result)) in copies.iter().zip(results).enumerate() {
+        let perf = perf_lines
+            .iter()
+            .find(|(copy, _)| *copy == i)
+            .map_or(String::new(), |(_, counts)| format!(" perf {counts}"));
         match result {
             Ok((seconds, units, before, after)) => println!(
-                "copy {i} {}{} seconds {seconds:.6} units {units:.0} cpus {before} {after}",
+                "copy {i} {}{} seconds {seconds:.6} units {units:.0} cpus {before} {after}{perf}",
                 if *background { "bg:" } else { "" },
                 load.name()
             ),
@@ -1748,6 +2065,8 @@ struct CopyRun {
     seconds: f64,
     units: f64,
     cpus: (i64, i64),
+    /// The copy's `perf stat` counts, `event=value;…` (`--perf`, the interpreter's copy on Linux).
+    perf: Option<String>,
 }
 
 /// A placement of `smt`: its name, its CPUs (the machine's numbering) and, on Windows, the mask
@@ -1849,6 +2168,9 @@ fn smt_run(
     if !cfg!(windows) {
         command.arg("--smt-cpus").arg(&list);
     }
+    if let Some(events) = support::perf_events() {
+        command.arg("--perf").arg(events);
+    }
     if args.quick {
         command.arg("--quick");
     }
@@ -1874,7 +2196,13 @@ fn smt_run(
             words.get(at + 1)?.parse().ok()
         };
         let cpus_at = words.iter().position(|w| *w == "cpus");
+        let perf = words
+            .iter()
+            .position(|w| *w == "perf")
+            .and_then(|at| words.get(at + 1))
+            .map(|w| w.to_string());
         copies.push(CopyRun {
+            perf,
             background: words.get(2).is_some_and(|w| w.starts_with("bg:")),
             seconds: number("seconds").unwrap_or(f64::NAN),
             units: number("units").unwrap_or(f64::NAN),
@@ -1905,6 +2233,8 @@ struct SmtMeasured {
     cpus: Vec<String>,
     brackets: Vec<Bracket>,
     failed: Option<String>,
+    /// Per run, each foreground copy's `perf stat` counts (`--perf`).
+    perf: Vec<Vec<String>>,
 }
 
 fn smt_measure(
@@ -1921,12 +2251,17 @@ fn smt_measure(
         cpus: Vec::new(),
         brackets: Vec::new(),
         failed: None,
+        perf: Vec::new(),
     };
     for (run, bracket) in bracketed(br, args.runs, || smt_run(spec, place, cli, args)) {
         m.brackets.push(bracket);
         match run {
             Ok(copies) => {
                 let fg: Vec<&CopyRun> = copies.iter().filter(|c| !c.background).collect();
+                let perf: Vec<String> = fg.iter().filter_map(|c| c.perf.clone()).collect();
+                if !perf.is_empty() {
+                    m.perf.push(perf);
+                }
                 m.times
                     .push(fg.iter().map(|c| c.seconds).sum::<f64>() / fg.len().max(1) as f64);
                 m.throughputs
@@ -1993,10 +2328,27 @@ fn smt(cli: Option<&Cli>, args: &Args, br: &mut Bracketer) {
         );
     }
     println!();
+    // `--smt-loads interp` and `--smt-places A,B` (ADR-025 H.6: the code set's interpreter pair
+    // alone); the mixed rows run with every load only.
+    let chosen: Option<Vec<Load>> = args
+        .option("smt-loads")
+        .map(|list| list.split(',').filter_map(Load::parse).collect());
     let loads: Vec<Load> = Load::ALL
         .into_iter()
         .filter(|l| *l != Load::Interp || cli.is_some())
+        .filter(|l| chosen.as_ref().is_none_or(|c| c.contains(l)))
         .collect();
+    let places: Vec<SmtPlace> = match args.option("smt-places") {
+        Some(list) => {
+            let names: Vec<&str> = list.split(',').map(str::trim).collect();
+            places
+                .into_iter()
+                .filter(|p| names.contains(&p.name))
+                .collect()
+        }
+        None => places,
+    };
+    let place_index = |name: &str| places.iter().position(|p| p.name == name);
     let mut bracket_rows = Vec::new();
     // results[load][place]
     let mut results: Vec<Vec<SmtMeasured>> = Vec::new();
@@ -2055,13 +2407,18 @@ fn smt(cli: Option<&Cli>, args: &Args, br: &mut Bracketer) {
     );
     println!("|---|---:|---:|---:|");
     for (l, &load) in loads.iter().enumerate() {
-        let med = |p: usize, f: &dyn Fn(&SmtMeasured) -> Vec<f64>| median(&mut f(&results[l][p]));
+        let med = |name: &str, f: &dyn Fn(&SmtMeasured) -> Vec<f64>| {
+            place_index(name).map_or(f64::NAN, |p| median(&mut f(&results[l][p])))
+        };
         let (ta, tb, tc) = (
-            med(0, &|m| m.throughputs.clone()),
-            med(1, &|m| m.throughputs.clone()),
-            med(2, &|m| m.throughputs.clone()),
+            med("A", &|m| m.throughputs.clone()),
+            med("B", &|m| m.throughputs.clone()),
+            med("C", &|m| m.throughputs.clone()),
         );
-        let (sa, sb) = (med(0, &|m| m.times.clone()), med(1, &|m| m.times.clone()));
+        let (sa, sb) = (
+            med("A", &|m| m.times.clone()),
+            med("B", &|m| m.times.clone()),
+        );
         println!(
             "| {} | {}× | {}× | {}× |",
             load.name(),
@@ -2070,18 +2427,46 @@ fn smt(cli: Option<&Cli>, args: &Args, br: &mut Bracketer) {
             f2(tc / ta)
         );
     }
-    if cli.is_some() {
+    let counted: Vec<(String, &SmtMeasured)> = loads
+        .iter()
+        .enumerate()
+        .flat_map(|(l, load)| {
+            places
+                .iter()
+                .enumerate()
+                .map(move |(p, place)| (format!("{}, ({})", load.name(), place.name), (l, p)))
+        })
+        .map(|(label, (l, p))| (label, &results[l][p]))
+        .filter(|(_, m)| !m.perf.is_empty())
+        .collect();
+    if !counted.is_empty() {
+        println!(
+            "\nThe interpreter's copies' counts, run by run (`perf stat -x,`, user space; ADR-025 question 7):\n"
+        );
+        println!("| row | run | each copy's counts |");
+        println!("|---|---:|---|");
+        for (label, m) in counted {
+            for (k, perf) in m.perf.iter().enumerate() {
+                println!("| {label} | {} | {} |", k + 1, perf.join(" / "));
+            }
+        }
+    }
+    let mixed = chosen.is_none()
+        && args.option("smt-mixed") != Some("off")
+        && place_index("A").is_some()
+        && place_index("B").is_some();
+    if cli.is_some() && mixed {
         println!(
             "\n| the interpreter loop on one core's thread, its sibling running | the loop's time, s, median (range) | slowdown against the loop alone (A) | the sibling's throughput |"
         );
         println!("|---|---:|---:|---:|");
-        let alone = median(&mut results[0][0].times.clone());
+        let alone = median(&mut results[0][place_index("A").unwrap_or(0)].times.clone());
         for (sibling, label) in [
             (Load::Chase, "(iii) the chase"),
             (Load::Stream, "(iv) the streaming read"),
         ] {
             let spec = format!("interp,bg:{}", sibling.name());
-            let m = smt_measure(&spec, &places[1], cli, args, br);
+            let m = smt_measure(&spec, &places[place_index("B").unwrap_or(1)], cli, args, br);
             bracket_rows.push((
                 format!("interp beside {}, (B)", sibling.name()),
                 m.brackets.clone(),
@@ -2115,6 +2500,525 @@ fn smt(cli: Option<&Cli>, args: &Args, br: &mut Bracketer) {
 }
 
 // ------------------------------------------------------------------------------------------
+// clock: the cores' clock under a single-threaded load (ADR-025's amendment, H.2)
+// ------------------------------------------------------------------------------------------
+
+/// Bytes of the probe's chase: a cycle through 256 lines, inside every first-level data cache.
+const CLOCK_CHASE_BYTES: usize = 16 << 10;
+
+/// One sample of the probe: seconds since the load began, the load thread's CPU (Linux; -1
+/// unread), that CPU's clock in MHz (Linux; NaN unread) and the time per load since the sample
+/// before, ns.
+#[derive(Clone, Copy, Debug)]
+struct ClockSample {
+    t: f64,
+    cpu: i64,
+    mhz: f64,
+    ns: f64,
+}
+
+/// What the probe read: its samples, and the load's wall-clock interval (ms since the epoch), the
+/// span the driver's Windows sampler matches its counters to.
+struct ClockProbe {
+    samples: Vec<ClockSample>,
+    start_ms: u128,
+    end_ms: u128,
+}
+
+fn wall_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// A CPU's `/sys` cpufreq value (Linux), parsed.
+fn cpufreq(cpu: i64, name: &str) -> Option<f64> {
+    std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/{name}"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The probe (ADR-025 H.2): a thread pinned to `pin` where given (Linux, `taskset -p -c` on its
+/// id), idle — parked — for `idle`, then loading the chase in L1 for `load`, sampled every 100 ms
+/// by this thread: its progress, and on Linux its CPU (`/proc/self/task/TID/stat`) and that CPU's
+/// `scaling_cur_freq`. With `preload` the thread loads that long first, so that the idle is a gap
+/// between two loads (the ramp against the idle gap).
+fn clock_probe(
+    pin: Option<usize>,
+    idle: Duration,
+    load: Duration,
+    preload: Duration,
+) -> Result<ClockProbe, String> {
+    let buffer = chase_buffer(CLOCK_CHASE_BYTES, 3);
+    let progress = AtomicU64::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let ready = Barrier::new(2);
+    let (tid_tx, tid_rx) = mpsc::channel::<Result<Option<u64>, String>>();
+    thread::scope(|scope| {
+        let loader = scope.spawn(|| {
+            let placed = match pin {
+                Some(cpu) => pin_self(cpu).map(|()| thread_stat().map(|s| s.0)),
+                None => Ok(thread_stat().map(|s| s.0)),
+            };
+            let _ = tid_tx.send(placed);
+            ready.wait();
+            let chase_for = |until: &dyn Fn() -> bool| {
+                let mut at = 0usize;
+                let mut done = 0u64;
+                while !until() {
+                    for _ in 0..4096 {
+                        at = buffer[at * LINE_WORDS] as usize;
+                    }
+                    done += 4096;
+                    progress.store(done, Ordering::Release);
+                }
+                black_box(at);
+            };
+            if !preload.is_zero() {
+                let until = Instant::now() + preload;
+                chase_for(&|| Instant::now() >= until);
+            }
+            while !go.load(Ordering::Acquire) {
+                thread::park();
+            }
+            progress.store(0, Ordering::Release);
+            chase_for(&|| stop.load(Ordering::Acquire));
+        });
+        let tid = tid_rx.recv().map_err(|e| e.to_string())??;
+        ready.wait();
+        thread::sleep(preload + idle);
+        let started = Instant::now();
+        let start_ms = wall_ms();
+        go.store(true, Ordering::Release);
+        loader.thread().unpark();
+        let mut samples = Vec::new();
+        let (mut last_t, mut last_done) = (0.0f64, 0u64);
+        while started.elapsed() < load {
+            thread::sleep(Duration::from_millis(100));
+            let t = started.elapsed().as_secs_f64();
+            let done = progress.load(Ordering::Acquire);
+            let cpu = tid
+                .and_then(|tid| std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).ok())
+                .and_then(|text| {
+                    let after = &text[text.rfind(')')? + 1..];
+                    after.split_whitespace().nth(36)?.parse::<i64>().ok()
+                })
+                .unwrap_or(-1);
+            let mhz = if cpu >= 0 {
+                cpufreq(cpu, "scaling_cur_freq").map_or(f64::NAN, |khz| khz / 1000.0)
+            } else {
+                f64::NAN
+            };
+            let ns = if done > last_done {
+                (t - last_t) * 1e9 / (done - last_done) as f64
+            } else {
+                f64::NAN
+            };
+            samples.push(ClockSample { t, cpu, mhz, ns });
+            (last_t, last_done) = (t, done);
+        }
+        stop.store(true, Ordering::Release);
+        let end_ms = wall_ms();
+        loader
+            .join()
+            .map_err(|_| "the load thread panicked".to_string())?;
+        Ok(ClockProbe {
+            samples,
+            start_ms,
+            end_ms,
+        })
+    })
+}
+
+/// A probe's summary: the peak clock (MHz), the ramp (s to 95 % of the peak), the clock after it
+/// (median MHz), the time per load after it (median ns) and the cycles per load (time times clock);
+/// where no clock was read, the ramp of the time per load (to within 5 % of its best) stands in.
+struct ClockSummary {
+    peak: f64,
+    ramp: f64,
+    after: f64,
+    ns: f64,
+    cycles: f64,
+    cpus: String,
+}
+
+fn clock_summary(samples: &[ClockSample]) -> ClockSummary {
+    let read: Vec<&ClockSample> = samples.iter().filter(|s| !s.ns.is_nan()).collect();
+    let peak = read
+        .iter()
+        .map(|s| s.mhz)
+        .filter(|m| !m.is_nan())
+        .fold(f64::NAN, f64::max);
+    let best_ns = read.iter().map(|s| s.ns).fold(f64::INFINITY, f64::min);
+    let ramp_at = read
+        .iter()
+        .position(|s| {
+            if peak.is_nan() {
+                s.ns <= best_ns * 1.05
+            } else {
+                s.mhz >= 0.95 * peak
+            }
+        })
+        .unwrap_or(0);
+    let ramp = if ramp_at == 0 {
+        0.0
+    } else {
+        read[ramp_at - 1].t
+    };
+    let tail = &read[ramp_at..];
+    let mut mhz: Vec<f64> = tail.iter().map(|s| s.mhz).filter(|m| !m.is_nan()).collect();
+    let mut ns: Vec<f64> = tail.iter().map(|s| s.ns).collect();
+    let mut cycles: Vec<f64> = tail
+        .iter()
+        .filter(|s| !s.mhz.is_nan())
+        .map(|s| s.ns * s.mhz / 1e3)
+        .collect();
+    let mut cpus: Vec<i64> = samples.iter().map(|s| s.cpu).filter(|c| *c >= 0).collect();
+    cpus.sort_unstable();
+    cpus.dedup();
+    ClockSummary {
+        peak,
+        ramp,
+        after: median(&mut mhz),
+        ns: median(&mut ns),
+        cycles: median(&mut cycles),
+        cpus: if cpus.is_empty() {
+            "-".into()
+        } else {
+            cpus.iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        },
+    }
+}
+
+/// The child of a Windows probe (`--clock-child IDLE_MS,LOAD_MS,PRELOAD_MS`): the probe unpinned,
+/// inside the affinity `cmd /c start /affinity` gave it; prints `interval START END` and a line
+/// `sample T NS` a sample.
+fn clock_child(args: &Args) {
+    let ms: Vec<u64> = args
+        .option("clock-child")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    let (idle, load, preload) = (
+        Duration::from_millis(ms.first().copied().unwrap_or(3000)),
+        Duration::from_millis(ms.get(1).copied().unwrap_or(10_000)),
+        Duration::from_millis(ms.get(2).copied().unwrap_or(0)),
+    );
+    match clock_probe(None, idle, load, preload) {
+        Ok(probe) => {
+            println!("interval {} {}", probe.start_ms, probe.end_ms);
+            for s in &probe.samples {
+                println!("sample {:.3} {:.4}", s.t, s.ns);
+            }
+        }
+        Err(e) => println!("failed {e}"),
+    }
+}
+
+/// One placement of the probe: its name, the CPU to pin to (Linux) or the mask (Windows).
+struct ClockPlace {
+    name: String,
+    cpu: Option<usize>,
+    mask: Option<String>,
+}
+
+/// The probe's placements (`--clock-places a,b`, `--clock-places short` for H.7's short form
+/// `unpinned,best`; all by default): `unpinned`, `best` — the best-ranked CPU, `amd_pstate_prefcore_ranking`'s highest on
+/// Linux — and `slice0` … — one CPU of each L3 slice (`tools/machine.py topology`'s
+/// `clock-sliceK`) —; on Windows a mask each, within the group Windows gives the child; on macOS
+/// unpinned alone (no affinity for a user process).
+fn clock_places(args: &Args) -> Vec<ClockPlace> {
+    let wanted: Option<Vec<String>> = match args.option("clock-places") {
+        Some("short") => Some(vec!["unpinned".into(), "best".into()]),
+        Some(list) => Some(list.split(',').map(|n| n.trim().to_string()).collect()),
+        None => None,
+    };
+    let want = |name: &str| wanted.as_ref().is_none_or(|w| w.iter().any(|n| n == name));
+    let mut places = Vec::new();
+    if want("unpinned") {
+        places.push(ClockPlace {
+            name: "unpinned".into(),
+            cpu: None,
+            mask: None,
+        });
+    }
+    if cfg!(target_os = "macos") {
+        return places;
+    }
+    let read = |name: &str| -> Option<(Option<usize>, Option<String>)> {
+        let list = support::machine_py(&["topology", "--placement", name])?;
+        let cpu = parse_cpu_list(&list).first().copied();
+        let mask = if cfg!(windows) {
+            support::machine_py(&["topology", "--placement", name, "--mask"])
+                .and_then(|m| m.split_once(':').map(|(_, h)| h.to_string()))
+        } else {
+            None
+        };
+        Some((cpu, mask))
+    };
+    if want("best") {
+        match read("clock-best") {
+            Some((cpu, mask)) => places.push(ClockPlace {
+                name: "best".into(),
+                cpu,
+                mask,
+            }),
+            None => println!("_No best-ranked CPU is known on this machine (`clock-best`)._"),
+        }
+    }
+    for k in 0.. {
+        let name = format!("slice{k}");
+        let Some((cpu, mask)) = read(&format!("clock-slice{k}")) else {
+            break;
+        };
+        if want(&name) {
+            places.push(ClockPlace { name, cpu, mask });
+        }
+    }
+    places
+}
+
+/// Runs the probe at one placement: in-process (pinned on Linux), or on Windows as a child inside
+/// `cmd /c start /b /wait /affinity MASK`, the readings outside the pinned process.
+fn clock_at(
+    place: &ClockPlace,
+    idle: Duration,
+    load: Duration,
+    preload: Duration,
+) -> Result<ClockProbe, String> {
+    if !cfg!(windows) {
+        return clock_probe(place.cpu, idle, load, preload);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = match &place.mask {
+        Some(mask) => {
+            let mut c = Command::new("cmd");
+            c.args(["/c", "start", "/b", "/wait", "/affinity", mask])
+                .arg(&exe);
+            c
+        }
+        None => Command::new(&exe),
+    };
+    let out = command
+        .arg("--clock-child")
+        .arg(format!(
+            "{},{},{}",
+            idle.as_millis(),
+            load.as_millis(),
+            preload.as_millis()
+        ))
+        .output()
+        .map_err(|e| format!("the probe's child did not start: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut probe = ClockProbe {
+        samples: Vec::new(),
+        start_ms: 0,
+        end_ms: 0,
+    };
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["interval", start, end] => {
+                probe.start_ms = start.parse().unwrap_or(0);
+                probe.end_ms = end.parse().unwrap_or(0);
+            }
+            ["sample", t, ns] => probe.samples.push(ClockSample {
+                t: t.parse().unwrap_or(f64::NAN),
+                cpu: -1,
+                mhz: f64::NAN,
+                ns: ns.parse().unwrap_or(f64::NAN),
+            }),
+            ["failed", ..] => return Err(line.to_string()),
+            _ => {}
+        }
+    }
+    if probe.samples.is_empty() {
+        return Err(format!("the probe's child answered nothing: {text}"));
+    }
+    Ok(probe)
+}
+
+/// Linux's per-CPU performance ranks: `amd_pstate_prefcore_ranking`, `amd_pstate_highest_perf`
+/// and `amd_pstate_max_freq`, CPUs of equal values together.
+fn print_prefcore() {
+    let online = std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap_or_default();
+    let mut groups: Vec<((String, String, String), Vec<usize>)> = Vec::new();
+    for cpu in parse_cpu_list(&online) {
+        let read = |name: &str| {
+            std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/{name}"))
+                .map_or("-".to_string(), |t| t.trim().to_string())
+        };
+        let key = (
+            read("amd_pstate_prefcore_ranking"),
+            read("amd_pstate_highest_perf"),
+            read("amd_pstate_max_freq"),
+        );
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, cpus)) => cpus.push(cpu),
+            None => groups.push((key, vec![cpu])),
+        }
+    }
+    groups.sort_by(|a, b| {
+        b.0.0
+            .parse::<i64>()
+            .unwrap_or(-1)
+            .cmp(&a.0.0.parse::<i64>().unwrap_or(-1))
+    });
+    println!(
+        "| `amd_pstate_prefcore_ranking` | `amd_pstate_highest_perf` | `amd_pstate_max_freq`, kHz | CPUs |"
+    );
+    println!("|---:|---:|---:|---|");
+    for ((rank, perf, max), cpus) in &groups {
+        let list = cpus.iter().map(usize::to_string).collect::<Vec<_>>();
+        println!("| {rank} | {perf} | {max} | {} |", compress_cpus(&list));
+    }
+    println!();
+}
+
+/// A CPU list in `/sys`'s syntax, runs collapsed (`0-7,64-71`).
+fn compress_cpus(cpus: &[String]) -> String {
+    let mut numbers: Vec<usize> = cpus.iter().filter_map(|c| c.parse().ok()).collect();
+    numbers.sort_unstable();
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Option<(usize, usize)> = None;
+    for n in numbers {
+        run = match run {
+            Some((a, b)) if n == b + 1 => Some((a, n)),
+            Some((a, b)) => {
+                out.push(if a == b {
+                    a.to_string()
+                } else {
+                    format!("{a}-{b}")
+                });
+                Some((n, n))
+            }
+            None => Some((n, n)),
+        };
+    }
+    if let Some((a, b)) = run {
+        out.push(if a == b {
+            a.to_string()
+        } else {
+            format!("{a}-{b}")
+        });
+    }
+    out.join(",")
+}
+
+fn clock(args: &Args, br: &mut Bracketer) {
+    let s = Section::start(
+        "the clock (ADR-025's amendment, H.2 `clock`): a single-threaded load after an idle wait, the chase in L1, by placement",
+    );
+    let seconds = |key: &str, default: f64| {
+        args.option(key)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(if args.quick { default / 4.0 } else { default })
+    };
+    let idle = Duration::from_secs_f64(seconds("clock-idle", 3.0));
+    let load = Duration::from_secs_f64(seconds("clock-load", 10.0));
+    if cfg!(target_os = "linux") {
+        print_prefcore();
+    }
+    let places = clock_places(args);
+    let gaps: Vec<f64> = args
+        .option("clock-gaps")
+        .map(|l| l.split(',').filter_map(|g| g.parse().ok()).collect())
+        .unwrap_or_default();
+    println!(
+        "| placement | CPUs | ramp, s (to 95 % of the peak) | clock after it, MHz (median) | peak, MHz | ns per load after it | cycles per load | the load's interval, ms since the epoch |"
+    );
+    println!("|---|---|---:|---:|---:|---:|---:|---|");
+    let mut bracket_rows = Vec::new();
+    let mut series = Vec::new();
+    let mut runs: Vec<(String, Duration, Duration, Duration, &ClockPlace)> = places
+        .iter()
+        .map(|p| (p.name.clone(), idle, load, Duration::ZERO, p))
+        .collect();
+    // The ramp against the idle gap (H.2, once on the Linux machine under the default EPP): a
+    // load of 2 s, the gap, the load again, on the first placement pinned (`best`) or unpinned.
+    if let Some(at) = places.iter().find(|p| p.name == "best").or(places.first()) {
+        for &gap in &gaps {
+            runs.push((
+                format!("{}, after a gap of {gap} s", at.name),
+                Duration::from_secs_f64(gap),
+                Duration::from_secs_f64(3.0),
+                Duration::from_secs(2),
+                at,
+            ));
+        }
+    }
+    for (label, idle, load, preload, place) in runs {
+        let (probe, bracket) = br.run(|| clock_at(place, idle, load, preload));
+        bracket_rows.push((label.clone(), vec![bracket]));
+        match probe {
+            Ok(probe) => {
+                let sum = clock_summary(&probe.samples);
+                println!(
+                    "| {label} | {} | {} | {} | {} | {} | {} | {}–{}{} |",
+                    sum.cpus,
+                    f1(sum.ramp),
+                    f1(sum.after),
+                    f1(sum.peak),
+                    f3(sum.ns),
+                    f2(sum.cycles),
+                    probe.start_ms,
+                    probe.end_ms,
+                    place
+                        .mask
+                        .as_ref()
+                        .map_or(String::new(), |m| format!(", mask {m}"))
+                );
+                // A line the driver's Windows sampler matches its counters to (ADR-025 H.2).
+                series.push(format!(
+                    "clock-load: place={} start_ms={} end_ms={}{}",
+                    label.replace(' ', "_"),
+                    probe.start_ms,
+                    probe.end_ms,
+                    place
+                        .mask
+                        .as_ref()
+                        .map_or(String::new(), |m| format!(" mask={m}"))
+                ));
+                series.push(format!(
+                    "clock-samples: place={} {}",
+                    label.replace(' ', "_"),
+                    probe
+                        .samples
+                        .iter()
+                        .map(|s| format!("{:.1}:{}:{:.0}:{:.3}", s.t, s.cpu, s.mhz, s.ns))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+            Err(e) => println!("| {label} | failed: {e} | | | | | | |"),
+        }
+    }
+    println!(
+        "\nEvery sample, `t:cpu:MHz:ns` (seconds since the load began, the load thread's CPU, its clock and the time per load since the sample before; -1 and NaN where unread):\n"
+    );
+    println!("```");
+    for line in &series {
+        println!("{line}");
+    }
+    println!("```");
+    print_brackets(&bracket_rows, br);
+    println!(
+        "\nEach placement: the load thread parked for {:.1} s (the core idle), then the chase in L1 ({} KiB, one random cycle) for {:.1} s, sampled every 100 ms — on Linux the load thread's CPU (`/proc/self/task/TID/stat`) and that CPU's `scaling_cur_freq`, the thread pinned with `taskset -p -c` where placed; on Windows the load runs in a child inside `cmd /c start /b /wait /affinity MASK` and the driver reads the clock outside it (`Win32_PerfRawData_Counters_ProcessorInformation`, matched to the interval above); on macOS the owner's `powermetrics` reads it. The ramp is the time to 95 % of the peak clock (where no clock was read, to within 5 % of the best time per load); the cycles per load, time times clock, should agree between two installations of one core.",
+        idle.as_secs_f64(),
+        CLOCK_CHASE_BYTES >> 10,
+        load.as_secs_f64()
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
 // main
 // ------------------------------------------------------------------------------------------
 
@@ -2127,6 +3031,11 @@ fn main() {
     // A child of the `smt` section (D56): its copies, inside the affinity its parent gave it.
     if args.option("smt-child").is_some() {
         smt_child(&args);
+        return;
+    }
+    // A child of the `clock` section on Windows (ADR-025 H.2): the probe inside its affinity.
+    if args.option("clock-child").is_some() {
+        clock_child(&args);
         return;
     }
     support::header(
@@ -2208,5 +3117,10 @@ fn main() {
     }
     if args.wants("smt") {
         smt(cli.as_ref(), &args, &mut br);
+    }
+    // The clock (ADR-025's amendment, H.2) runs only when `--only` names it: the study's sets, which
+    // run the bench whole, stay as they were.
+    if args.only.iter().any(|o| o == "clock") {
+        clock(&args, &mut br);
     }
 }

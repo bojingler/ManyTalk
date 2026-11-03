@@ -203,6 +203,9 @@ class TopologyTests(unittest.TestCase):
             "k64-cores": "0-63",
             "k64-smt": "0-3,8-11,16-19,24-27,32-35,40-43,48-51,56-59,64-67,72-75,80-83,88-91,96-99,104-107,"
                        "112-115,120-123",
+            # The clock probe (ADR-025's amendment, H.2): one processor of each L3 slice; no
+            # best-ranked processor where the stand-in names no rank.
+            **{f"clock-slice{k}": str(8 * k) for k in range(8)},
         })
         # Linux takes taskset's lists: no mask (Windows' start /affinity) is named there.
         self.assertIsNone(topo.mask(topo.placements()["w15-smt"].cpus))
@@ -264,14 +267,75 @@ class TopologyTests(unittest.TestCase):
             files[f"{root}/cpu{cpu}/cache/index0/level"] = "3"
             files[f"{root}/cpu{cpu}/cache/index0/shared_cpu_list"] = "0-3"
         topo = machine.linux_topology(read=files.get)
-        self.assertEqual(sorted(topo.placements()), ["pair-slice"])
+        self.assertEqual(sorted(topo.placements()), ["clock-slice0", "pair-slice"])
         self.assertIsNone(topo.l3_bytes)
         # A record of another relationship and a cache record of an older system (GroupCount 0) parse.
         numa = struct.pack("<II", 1, 8 + 24) + bytes(24)
         old_cache = struct.pack("<II", 2, 56) + struct.pack("<BBHII18xH", 3, 16, 64, 1 << 25, 0, 0)
         old_cache += struct.pack("<QH6x", 0xF, 0)
         _, caches, _ = machine.parse_logical_processor_information(numa + old_cache)
-        self.assertEqual(caches, [(3, 0, 1 << 25, [(0xF, 0)])])
+        self.assertEqual(caches, [(3, 0, 1 << 25, [(0xF, 0)], 16, 64)])
+
+    def test_the_clock_probes_placements_follow_the_ranks(self):
+        # ADR-025's amendment, H.2: the best-ranked processor by Linux's prefcore ranking (the
+        # lowest of equals), none when every rank is equal; on Windows by SchedulingClass within
+        # group 0, the rest of its clock placements within group 0 too.
+        files = linux_sys()
+        for cpu in range(128):
+            files[f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/amd_pstate_prefcore_ranking"] = (
+                "236\n" if cpu in (5, 69, 21) else "196\n")
+        topo = machine.linux_topology(read=files.get)
+        self.assertEqual(machine.cpu_list(topo.placements()["clock-best"].cpus), "5")
+        self.assertEqual(topo.to_json()["ranks"]["5"], 236)
+        for cpu in range(128):
+            files[f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/amd_pstate_prefcore_ranking"] = "196\n"
+        self.assertNotIn("clock-best", machine.linux_topology(read=files.get).placements())
+        windows = machine.windows_topology_from(*machine.parse_logical_processor_information(windows_records()))
+        sets = b""
+        for cpu in range(128):
+            group, index = divmod(cpu, 64)
+            scheduling = 3 if cpu in (70, 9) else 1
+            # SYSTEM_CPU_SET_INFORMATION (x64): Size, Type, then the set's 24 bytes — Id, Group, four
+            # indices, EfficiencyClass, flags, SchedulingClass in a DWORD, AllocationTag.
+            sets += struct.pack("<II", 32, 0) + struct.pack("<IHBBBBBBI8x", 256 + cpu, group, index, index // 2, 0, 0,
+                                                            0, 0, scheduling)
+        ranks = machine.parse_cpu_sets(sets, windows.group_bases)
+        self.assertEqual((ranks[9], ranks[70], len(ranks)), ((9, 3), (70, 3), 128))
+        placements = machine.replace(windows, ranks=ranks, rank_source="SchedulingClass").placements()
+        self.assertEqual(machine.cpu_list(placements["clock-best"].cpus), "9", "within group 0")
+        self.assertEqual([machine.cpu_list(placements[f"clock-slice{k}"].cpus) for k in range(4)],
+                         ["0", "16", "32", "48"])
+        self.assertNotIn("clock-slice4", placements)
+
+    def test_the_caches_as_each_system_names_them(self):
+        # ADR-025's amendment, H.7: the caches as describe reads them on the three systems.
+        root = "/sys/devices/system/cpu"
+        files = {}
+        for index, (level, kind, size, ways, shared) in enumerate((
+                (1, "Data", "48K", 12, "0,64"), (1, "Instruction", "32K", 8, "0,64"),
+                (2, "Unified", "1024K", 16, "0,64"), (3, "Unified", "32768K", 16, "0-7,64-71"))):
+            base = f"{root}/cpu0/cache/index{index}"
+            files.update({f"{base}/level": f"{level}\n", f"{base}/type": f"{kind}\n", f"{base}/size": f"{size}\n",
+                          f"{base}/ways_of_associativity": f"{ways}\n", f"{base}/coherency_line_size": "64\n",
+                          f"{base}/shared_cpu_list": f"{shared}\n"})
+        caches = machine.linux_caches(read=files.get)
+        self.assertEqual(caches[1], machine.Cache(1, "instruction", 32 << 10, 8, 64, 2))
+        self.assertEqual(caches[3], machine.Cache(3, "unified", 32 << 20, 16, 64, 16))
+        self.assertEqual(machine.describe_caches(caches),
+                         "L1d 48 KiB 12-way shared by 2, L1i 32 KiB 8-way shared by 2, L2 1 MiB 16-way shared by 2, "
+                         "L3 32 MiB 16-way shared by 16, 64-byte lines")
+        _, records, _ = machine.parse_logical_processor_information(windows_records())
+        windows = machine.windows_caches(records)
+        self.assertEqual([(c.level, c.size, c.ways, c.line, c.shared) for c in windows],
+                         [(2, 1 << 20, 16, 64, 2), (3, 32 << 20, 16, 64, 16)])
+        keys = {"hw.cachelinesize": "128", "hw.perflevel0.l1icachesize": "196608",
+                "hw.perflevel0.l1dcachesize": "131072", "hw.perflevel0.l2cachesize": "16777216",
+                "hw.perflevel0.cpusperl2": "6", "hw.perflevel1.l1dcachesize": "65536"}
+        mac = machine.darwin_caches(read=keys.get)
+        self.assertEqual([(c.level, c.kind, c.size, c.shared, c.cores) for c in mac], [
+            (1, "instruction", 192 << 10, 1, "performance"), (1, "data", 128 << 10, 1, "performance"),
+            (2, "unified", 16 << 20, 6, "performance"), (1, "data", 64 << 10, 1, "efficiency")])
+        self.assertIn("performance cores: L1i 192 KiB", machine.describe_caches(mac))
 
     def test_macos_offers_no_placement(self):
         topo = machine.Topology("macOS", tuple(machine.Core((k,)) for k in range(16)), pins=False)

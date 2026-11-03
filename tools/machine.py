@@ -39,6 +39,14 @@ F.3; the owner's decision D52; slice WS-N1.2). Standard library only; macOS, Win
   over the L3 slices, within group 0 where there are several groups — each as ``taskset -c``'s
   list and, on Windows, as the group and the mask ``cmd /c start /affinity`` takes when it lies in
   one group. macOS pins no thread of a user process: no placement there.
+- **The caches** (ADR-025's amendment "placement", H.7; slice WS-P3.7): each level's size, ways,
+  line and the logical processors that share it, as ``describe`` reads them — ``/sys``'s
+  ``cache/index*`` of cpu0 on Linux, ``GetLogicalProcessorInformationEx``'s cache records on Windows,
+  ``sysctl``'s ``hw.perflevel*`` keys on macOS (each core type's) —; and in ``topology`` each
+  logical processor's **rank** where the system names one (Linux's ``amd_pstate_prefcore_ranking``,
+  Windows' CPU sets' ``SchedulingClass``), with the clock probe's placements ``clock-best`` — the
+  best-ranked processor, within group 0 on Windows — and ``clock-slice0``, ``clock-slice1``, … — one
+  processor of each L3 slice (H.2).
 - **The test threads** the stage gates give the Rust rows and the exit tests (``--test-threads``,
   G.3 and D.2; D52): those take about 4 GB per test thread — 64.4 GB on the release machine's 16 —,
   and ``cargo test`` starts one per unit of parallelism, so the gates pass ``--test-threads N`` when
@@ -73,7 +81,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 WINDOWS = os.name == "nt"
 DARWIN = sys.platform == "darwin"
@@ -84,6 +92,31 @@ SAMPLE_SECONDS = 2.0  # top -l 2 -s 2: the second sample covers two seconds
 # memory for them — the rest the system's and the desktop's, the owner's machine being a workstation.
 PER_TEST_THREAD_GIB = 4.0
 MEMORY_SHARE = 0.75
+
+
+@dataclass(frozen=True)
+class Cache:
+    """One level of a core's caches (ADR-025's amendment, H.7): its level and kind (``data``,
+    ``instruction`` or ``unified``), its size in bytes, its ways and line in bytes where named, the
+    logical processors that share it, and on a machine of two core types the type it belongs to."""
+    level: int
+    kind: str
+    size: int
+    ways: int | None = None
+    line: int | None = None
+    shared: int | None = None
+    cores: str | None = None
+
+    def describe(self) -> str:
+        name = f"L{self.level}" + {"instruction": "i", "data": "d"}.get(self.kind, "")
+        size = (f"{self.size // 2 ** 20} MiB" if self.size >= 2 ** 20 and self.size % 2 ** 20 == 0
+                else f"{self.size // 1024} KiB")
+        parts = [f"{name} {size}"]
+        if self.ways:
+            parts.append(f"{self.ways}-way")
+        if self.shared and self.shared > 1:
+            parts.append(f"shared by {self.shared}")
+        return " ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -99,6 +132,7 @@ class Facts:
     model: str | None = None
     performance: int | None = None
     efficiency: int | None = None
+    caches: tuple[Cache, ...] = ()
 
     def describe(self) -> str:
         """One line: ``AMD … (Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64
@@ -115,8 +149,25 @@ class Facts:
                        f"{self.parallelism}")
         else:
             logical = f"{self.logical} logical processors"
-        return (f"{what}: {cores}, {logical} (available_parallelism {self.parallelism}); "
+        line = (f"{what}: {cores}, {logical} (available_parallelism {self.parallelism}); "
                 f"{self.memory / GIB:.0f} GiB of memory")
+        if self.caches:
+            line += "; caches " + describe_caches(self.caches)
+        return line
+
+
+def describe_caches(caches) -> str:
+    """The caches in one phrase, each core type's apart: ``L1i 32 KiB 8-way, L1d 48 KiB 12-way, …,
+    64-byte lines``."""
+    out = []
+    for cores in dict.fromkeys(c.cores for c in caches):
+        these = [c for c in caches if c.cores == cores]
+        lines = sorted({c.line for c in these if c.line})
+        text = ", ".join(c.describe() for c in these)
+        if lines:
+            text += f", {'/'.join(str(n) for n in lines)}-byte lines"
+        out.append(f"{cores} cores: {text}" if cores else text)
+    return "; ".join(out)
 
 
 # --- macOS ---------------------------------------------------------------------------------------
@@ -137,6 +188,23 @@ def _int(text: str | None) -> int | None:
         return None
 
 
+def darwin_caches(read=sysctl) -> tuple[Cache, ...]:
+    """The caches of each core type from ``sysctl``'s ``hw.perflevelN`` keys: L1i and L1d a core's,
+    L2 shared by ``cpusperl2`` cores; the line ``hw.cachelinesize``."""
+    line = _int(read("hw.cachelinesize"))
+    out = []
+    for level, cores in ((0, "performance"), (1, "efficiency")):
+        key = f"hw.perflevel{level}"
+        for name, cache_level, kind, shared in (("l1icachesize", 1, "instruction", "1"),
+                                                ("l1dcachesize", 1, "data", "1"),
+                                                ("l2cachesize", 2, "unified", read(f"{key}.cpusperl2")),
+                                                ("l3cachesize", 3, "unified", read(f"{key}.cpusperl3"))):
+            size = _int(read(f"{key}.{name}"))
+            if size:
+                out.append(Cache(cache_level, kind, size, None, line, _int(shared), cores))
+    return tuple(out)
+
+
 def darwin_facts() -> Facts:
     logical = os.cpu_count() or 1
     return Facts(
@@ -150,6 +218,7 @@ def darwin_facts() -> Facts:
         model=sysctl("hw.model"),
         performance=_int(sysctl("hw.perflevel0.physicalcpu")),
         efficiency=_int(sysctl("hw.perflevel1.physicalcpu")),
+        caches=darwin_caches(),
     )
 
 
@@ -237,7 +306,26 @@ def linux_facts() -> Facts:
         memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (ValueError, OSError, AttributeError):
         memory = 0
-    return Facts("Linux", name, len(pairs) or None, logical, 1, parallelism, memory)
+    return Facts("Linux", name, len(pairs) or None, logical, 1, parallelism, memory, caches=linux_caches())
+
+
+def linux_caches(read=None, root: str = "/sys/devices/system/cpu") -> tuple[Cache, ...]:
+    """cpu0's caches from ``/sys``'s ``cache/index*``: level, type, size, ways, line and the CPUs
+    that share each."""
+    read = read or _read_file
+    out = []
+    for index in range(8):
+        base = f"{root}/cpu0/cache/index{index}"
+        level = _int((read(f"{base}/level") or "").strip() or None)
+        if level is None:
+            continue
+        kind = {"Data": "data", "Instruction": "instruction", "Unified": "unified"}.get(
+            (read(f"{base}/type") or "").strip(), (read(f"{base}/type") or "").strip().lower() or "unified")
+        size = _cache_size((read(f"{base}/size") or "").strip().upper()) or 0
+        shared = parse_cpu_list(read(f"{base}/shared_cpu_list"))
+        out.append(Cache(level, kind, size, _int((read(f"{base}/ways_of_associativity") or "").strip() or None),
+                         _int((read(f"{base}/coherency_line_size") or "").strip() or None), len(shared) or None))
+    return tuple(out)
 
 
 # --- Windows -------------------------------------------------------------------------------------
@@ -295,7 +383,29 @@ def windows_facts() -> Facts:
     status = MemoryStatus()
     status.dwLength = ctypes.sizeof(status)
     memory = int(status.ullTotalPhys) if k32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
-    return Facts("Windows", windows_processor_name(), cores, logical, groups, max(per_group or [logical]), memory)
+    caches: tuple[Cache, ...] = ()
+    try:
+        caches = windows_caches(parse_logical_processor_information(windows_information())[1])
+    except OSError:
+        pass
+    return Facts("Windows", windows_processor_name(), cores, logical, groups, max(per_group or [logical]), memory,
+                 caches=caches)
+
+
+def windows_caches(caches_raw) -> tuple[Cache, ...]:
+    """The caches of the first core from ``GetLogicalProcessorInformationEx``'s cache records: the
+    records whose masks hold logical processor 0 of group 0, each level and kind once."""
+    kinds = {0: "unified", 1: "instruction", 2: "data", 3: "trace"}
+    out = {}
+    for record in caches_raw:
+        level, kind, size, masks = record[:4]
+        ways, line = (record[4], record[5]) if len(record) > 5 else (None, None)
+        if not any(group == 0 and mask & 1 for mask, group in masks):
+            continue
+        shared = sum(bin(mask).count("1") for mask, _ in masks)
+        out.setdefault((level, kind), Cache(level, kinds.get(kind, str(kind)), size, ways or None, line or None,
+                                            shared or None))
+    return tuple(out[key] for key in sorted(out, key=lambda k: (k[0], -k[1])))
 
 
 def windows_processor_name() -> str:
@@ -389,6 +499,8 @@ class Topology:
     l3_bytes: int | None = None
     source: str = ""
     pins: bool = True
+    ranks: tuple[tuple[int, int], ...] = ()
+    rank_source: str = ""
 
     @property
     def logical(self) -> int:
@@ -468,6 +580,16 @@ class Topology:
             if len(smt_k) == k // 2:
                 add(f"k{k}-smt", [cpu for c in smt_k for cpu in c.cpus[:2]],
                     f"{k} workers on {k // 2} cores{where}, both threads, spread evenly over the L3 slices")
+        # The clock probe (ADR-025's amendment, H.2): the best-ranked processor and one processor of
+        # each L3 slice, within group 0 where there are several (start /affinity pins within one).
+        in_group = [cpu for core in self.cores if len(self.groups) <= 1 or core.group == 0 for cpu in core.cpus]
+        ranked = [(rank, -cpu) for cpu, rank in self.ranks if cpu in in_group]
+        if ranked and len({rank for rank, _ in ranked}) > 1:
+            add("clock-best", [-max(ranked)[1]], f"the clock probe: the best-ranked processor{where} "
+                                                 f"({self.rank_source})")
+        for k, slice_cores in enumerate(pool if any(c.slice is not None for c in cores) else []):
+            add(f"clock-slice{k}", [slice_cores[0].cpus[0]],
+                f"the clock probe: one processor of L3 slice {k}{where}")
         return out
 
     def cores_by_slice(self, group: int | None = None) -> list[list[Core]]:
@@ -500,6 +622,8 @@ class Topology:
             "l3_bytes": self.l3_bytes,
             "groups": [list(g) for g in self.groups],
             "group_bases": list(self.group_bases),
+            "ranks": {str(cpu): rank for cpu, rank in self.ranks},
+            "rank_source": self.rank_source,
             "placements": placements,
         }
 
@@ -613,7 +737,13 @@ def linux_topology(read=_read_file, root: str = "/sys/devices/system/cpu") -> To
     for cpus in sorted(core_sets, key=min):
         shared = l3_of.get(cpus[0])
         cores.append(Core(tuple(sorted(cpus)), 0, slices.index(shared) if shared in slices else None))
-    return Topology("Linux", tuple(cores), slices, (tuple(sorted(online)),), (0,), l3_bytes, "/sys")
+    ranks = []
+    for cpu in online:
+        rank = _int((read(f"{root}/cpu{cpu}/cpufreq/amd_pstate_prefcore_ranking") or "").strip() or None)
+        if rank is not None:
+            ranks.append((cpu, rank))
+    return Topology("Linux", tuple(cores), slices, (tuple(sorted(online)),), (0,), l3_bytes, "/sys",
+                    ranks=tuple(ranks), rank_source="amd_pstate_prefcore_ranking" if ranks else "")
 
 
 def _cache_size(text: str) -> int | None:
@@ -631,7 +761,8 @@ CACHE_UNIFIED = 0
 
 def parse_logical_processor_information(buffer: bytes) -> tuple[list, list, list]:
     """``(cores, caches, groups)`` from ``GetLogicalProcessorInformationEx``'s records (x64 layout):
-    each core ``(flags, [(mask, group)…])``, each cache ``(level, type, size, [(mask, group)…])``,
+    each core ``(flags, [(mask, group)…])``, each cache ``(level, type, size, [(mask, group)…],
+    ways, line)``,
     each active group ``(active processors, active mask)``. A record of another relationship is
     skipped; a cache's ``GroupCount`` 0 (an older system's) counts as one mask."""
     import struct
@@ -649,10 +780,10 @@ def parse_logical_processor_information(buffer: bytes) -> tuple[list, list, list
             masks = [struct.unpack_from("<QH", buffer, body + 24 + 16 * k) for k in range(count)]
             cores.append((flags, masks))
         elif relationship == RELATION_CACHE:
-            level, _, _, cache_size, kind = struct.unpack_from("<BBHII", buffer, body)
+            level, ways, line, cache_size, kind = struct.unpack_from("<BBHII", buffer, body)
             (count,) = struct.unpack_from("<H", buffer, body + 30)
             masks = [struct.unpack_from("<QH", buffer, body + 32 + 16 * k) for k in range(max(1, count))]
-            caches.append((level, kind, cache_size, masks))
+            caches.append((level, kind, cache_size, masks, ways, line))
         elif relationship == RELATION_GROUP:
             _, active = struct.unpack_from("<HH", buffer, body)
             for g in range(active):
@@ -681,9 +812,9 @@ def windows_topology_from(cores_raw, caches_raw, groups_raw) -> Topology:
         return tuple(sorted(out))
 
     groups = tuple(cpus_of([(mask, g)]) for g, (_, mask) in enumerate(groups_raw))
-    slice_sets = sorted({cpus_of(masks) for level, kind, _, masks in caches_raw
-                         if level == 3 and kind == CACHE_UNIFIED and cpus_of(masks)}, key=min)
-    l3_bytes = next((size for level, kind, size, _ in caches_raw if level == 3 and kind == CACHE_UNIFIED), None)
+    slice_sets = sorted({cpus_of(record[3]) for record in caches_raw
+                         if record[0] == 3 and record[1] == CACHE_UNIFIED and cpus_of(record[3])}, key=min)
+    l3_bytes = next((record[2] for record in caches_raw if record[0] == 3 and record[1] == CACHE_UNIFIED), None)
     cores = []
     for _, masks in cores_raw:
         cpus = cpus_of(masks)
@@ -696,14 +827,64 @@ def windows_topology_from(cores_raw, caches_raw, groups_raw) -> Topology:
                     "GetLogicalProcessorInformationEx")
 
 
-def windows_topology() -> Topology:
+def windows_information() -> bytes:
+    """``GetLogicalProcessorInformationEx(RelationAll)``'s records."""
     ctypes, wt, k32, _, _ = _kernel32()
     size = wt.DWORD(0)
     k32.GetLogicalProcessorInformationEx(RELATION_ALL, None, ctypes.byref(size))
     buffer = ctypes.create_string_buffer(size.value)
     if not size.value or not k32.GetLogicalProcessorInformationEx(RELATION_ALL, buffer, ctypes.byref(size)):
         raise OSError(ctypes.get_last_error(), "GetLogicalProcessorInformationEx failed")
-    return windows_topology_from(*parse_logical_processor_information(buffer.raw[:size.value]))
+    return buffer.raw[:size.value]
+
+
+def parse_cpu_sets(buffer: bytes, bases) -> tuple[tuple[int, int], ...]:
+    """``(processor, SchedulingClass)`` from ``GetSystemCpuSetInformation``'s records (x64 layout:
+    ``Size``, ``Type``, then the set's ``Id``, ``Group``, ``LogicalProcessorIndex``, ``CoreIndex``,
+    ``LastLevelCacheIndex``, ``NumaNodeIndex``, ``EfficiencyClass``, flags and ``SchedulingClass``),
+    each processor numbered after the groups before it."""
+    import struct
+
+    out, offset = [], 0
+    while offset + 8 <= len(buffer):
+        size, kind = struct.unpack_from("<II", buffer, offset)
+        if size < 8 or offset + size > len(buffer):
+            break
+        if kind == 0 and size >= 24:
+            _, group, index, _, _, _, _, _, scheduling = struct.unpack_from("<IHBBBBBBB", buffer, offset + 8)
+            base = bases[group] if group < len(bases) else 64 * group
+            out.append((base + index, scheduling))
+        offset += size
+    return tuple(sorted(out))
+
+
+def windows_ranks(bases) -> tuple[tuple[int, int], ...]:
+    """Each logical processor's ``SchedulingClass`` from ``GetSystemCpuSetInformation`` (read only,
+    no elevation): Windows' preferred-core ranking, higher preferred; none where it cannot be read."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetSystemCpuSetInformation.argtypes = [ctypes.c_void_p, wt.ULONG, ctypes.POINTER(wt.ULONG), wt.HANDLE,
+                                                wt.ULONG]
+    k32.GetSystemCpuSetInformation.restype = wt.BOOL
+    size = wt.ULONG(0)
+    k32.GetSystemCpuSetInformation(None, 0, ctypes.byref(size), None, 0)
+    if not size.value:
+        return ()
+    buffer = ctypes.create_string_buffer(size.value)
+    if not k32.GetSystemCpuSetInformation(buffer, size, ctypes.byref(size), None, 0):
+        return ()
+    return parse_cpu_sets(buffer.raw[:size.value], bases)
+
+
+def windows_topology() -> Topology:
+    topo = windows_topology_from(*parse_logical_processor_information(windows_information()))
+    try:
+        ranks = windows_ranks(topo.group_bases)
+    except (OSError, AttributeError):
+        ranks = ()
+    return replace(topo, ranks=ranks, rank_source="SchedulingClass") if ranks else topo
 
 
 def darwin_topology() -> Topology:

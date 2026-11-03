@@ -1843,3 +1843,405 @@ the sets' names, and the new section's heading.
   sessions; question 6: V4's pinned builds also over the rows V4 did not run — set A's one-worker
   image-level rows and the rollback of 10 001 undo entries —, the Windows machine's hold 3 split in
   two, six holds there. Question 3 stays open until the data.
+
+## Implementation notes of slice P3.7 (WS-P3, 2026-11-03)
+
+Slice WS-P3.7 built the placement follow-up's kit, H.10's row, on main b5791519 (rebased onto
+bb85cda6, D59's record), measuring only (D54): the owner's decision D58 applying (the owner's Linux
+machine at EPP `performance` and `kernel.perf_event_paranoid` 2), D59 folded in as it came
+(questions 5 and 6, question 6's rows as the integrator ruled them on the smoke run's price,
+departure 8), question 3 open. Each part is a commit of its own: the measuring feature `placement`
+in `mt-platform`, `mt-heap`, `mt-interp` and `manytalk`; the bench `platform_costs` with the
+support; `tx_costs`' and `family_costs`' doit runners; `tools/machine.py`;
+`tools/platform_study.py`; `scripts/check.sh`; then D59's rows, the perf default, the rows' ruling,
+the Windows sampler's fix, the pad test's fix and these documents. Nothing ships: the default
+`manytalk` is S's byte for byte on all three machines (Verification), the image built from the
+slice's tree is main's (`469685d6…bfe8`) and the suites' counts are main's. Every timing below is
+data, never a measurement: the slice's runs were smoke runs, without holds.
+
+**What landed, by file.**
+- *The measuring feature `placement`* (H.4, H.5), in no default build: `manytalk`'s
+  `src/placement.rs` reads `MT_PLACEMENT` once — `shift=00,offset=none,pad=0000`, every field at its
+  default, written at one width by the tools, so that every configuration's environment has one size
+  —, opens the image 8 × `shift` bytes above `HeapConfig::default().base`, has `mt-heap` lend each
+  semispace from `offset` bytes past a 2 MiB boundary (`none`, the default, the system's own
+  placement) and enters every executor's loop `pad` bytes deeper; `MANYTALK_PLACEMENT_REPORT`
+  (`1`/`stderr`, or a file to append to) reports the run as the command returns. `mt-heap`:
+  `Heap::set_placement_offset`, `SharedHeap::placement_addresses`, the zeroed arm's offset in
+  `space/words.rs` — a zeroed allocation larger by 2 MiB and the offset, the lent slice made once —;
+  `mt-platform`: a `Reservation` of its own in that build, lent from the offset with the same two
+  calls (ADR-007's note); `mt-interp`: the counting cache (`send/placement.rs`), evictions — fills
+  over a valid entry of the current epoch — and clears beside the hits and misses every build
+  counts, and two hot functions' addresses (`exec::step::<Plain>`, `send_at::<Plain>`).
+- *The pad* (H.5): on each thread that runs an executor — worker 0 on the main thread under either
+  executor, each spawned worker — `manytalk`'s `Executor` enters the loop through frames of one size
+  recursed until they reach `pad` bytes below the first of them, every pad, 0 among them, through
+  the same frames, so that the pads differ in depth alone; the frame is 48 bytes on the release
+  machine and on Linux and 112 on Windows (a 16-byte array), and the report gives the depth reached
+  (within a frame of the pad), the frames and their size, the stack pointer at the entry and where
+  the loop was entered.
+- *The report*, one line a run: the options, the image's base, the collections, each semispace's
+  first word, the two hot functions, the page size, and per worker the hits, misses, evictions,
+  clears and entries, and at the worker's first entry its stack pointer, the loop's entry, the pad's
+  depth, frames and frame size, the `Interpreter`'s and the cache's addresses.
+- `benches/platform_costs.rs`: `interp`'s `--rows`, `--placements` (configurations of the measuring
+  build, `default` or fields joined by `+`: `shift=K`, `offset=B|none`, `pad=P`, `env=E`,
+  alternating run by run, the order reversed every other round, a table of every run's report,
+  counts and clock) and `--warm-ms a,b` (the warm test); `smt`'s `--smt-loads` and `--smt-places`
+  (the code set's interpreter pair alone), the interpreter's copies counted under `--perf`;
+  `memory`'s `--chase-mib` and `--streams off`; the section `clock`, run only when `--only` names it
+  (H.2's probe, below).
+- `benches/support/`: `image::Doit`, every runner's doit — `Command::output` as before unless
+  `--perf` (each doit's process under `perf stat -x,`, a line `- doit: LABEL counts`) or the runs'
+  clock (`--run-clock on` or `--clock-peak`: on Linux the child's CPU and `scaling_cur_freq` every
+  100 ms, a run below 95 % of the peak marked and repeated as a busy run is) asks for more —,
+  `Cli::run_with` (the environment, `MT_PLACEMENT`, the report, a warm-up), and the warm rule
+  (`--warm-ms N`: a doit busy-waits N ms before its clock, `image::warm_doit`, the statement there
+  at every warm-up so that a warm test's configurations run one compiled doit; an in-process timed
+  run spins as long).
+- `tools/machine.py`: `describe`'s caches (each level's size, ways, line and sharing, from `/sys`,
+  `GetLogicalProcessorInformationEx` and `sysctl`'s `hw.perflevelN`), each processor's rank (Linux's
+  `amd_pstate_prefcore_ranking`, Windows' CPU sets' `SchedulingClass`), the probe's placements
+  `clock-best` and `clock-sliceK`.
+- `tools/platform_study.py`: H.6's sets, H.3's builds in trees of one length named by build (`p00`
+  …), the Windows `RUSTFLAGS` and checks, `setarch -R`, the reports and counts into the records, the
+  Windows sampler, the probe's short form at every x86 hold, stage 2's and the second session's
+  choices (the module documentation); `scripts/check.sh`: clippy over the feature.
+
+**Departures**, each decided for the kit:
+1. *`tx_costs`' and `family_costs`' doit runners go through the support* — H.10 named
+   `platform_costs.rs` and `support/mod.rs` among the benches, and P3.1's finding 5 had kept these
+   two runners out of its slice; H.6's code set runs their rows on five builds and D58 records
+   counts on every Linux run of it, so the integrator ruled (2026-11-03) that they take the
+   support's doit: nothing changes without the new options (the same command and `Command::output`,
+   the doit as given; checked against main's benches: the same lines, digits masked, and
+   `tools/baseline_check.py --with-benches --bench-output` reads the three checks from the new
+   output as from the old), one commit of their own.
+2. *The default build's byte identity reached the sources' byte lengths* (finding 1): `mt-heap`'s
+   offset interface is associated functions of `Heap` and `SharedHeap` in `space/placement.rs`, not
+   a `mt_heap::placement` module, so that the crate's root keeps its bytes; the feature's code hangs
+   off `space.rs` and `send.rs` in files of its own; `manytalk`'s files keep their length in total,
+   the measuring builds' report comments in `main.rs` made one.
+3. *`MT_PLACEMENT`'s offset defaults to `none`*, not zeros: H.4 runs the system's own placement and
+   an offset of 0 bytes past a 2 MiB boundary as two configurations; `none` is as wide as `0000`.
+4. *The pad is counted from its first frame*, which every pad enters the loop through (0 among
+   them), not from the entry; the depth reached lies within a frame (48 bytes; 112 on Windows) above
+   the pad.
+5. *The runs' clock is asked for* (`--run-clock on`, implied by `--clock-peak`) rather than read at
+   every doit on Linux, so that without the follow-up's options the benches' output stays as it was
+   (the integrator's condition for departure 1); the driver passes the short probe's peak.
+6. *`--perf default` is five events*: the NMI watchdog holds one of Zen 5's six general counters on
+   the owner's Linux machine, so six events or more are multiplexed; the iTLB's misses go to an
+   explicit list (Verification).
+7. *`clock` runs only when `--only` names it*, so that the study's sets, which run the bench whole,
+   stay as they were; *`--clock-places short`* is the hold's short form (a bare flag would take the
+   next option as its value in the support's parser).
+8. *Question 6's rows are those P3.5's items 3 and 4 name, at three rounds* — commands of
+   `pinned-V4` (`pinned-V4.arm-sched`, `-tx`, `-family`, `-retry`), `--only arm` and `--only
+   interp,suite` splitting the hold, rather than a set of their own. The first reading, every
+   image-level section of set A at one worker, cost 2 290 s a round on the Windows machine in the
+   smoke run, about 191 minutes at five rounds; the amendment's "about 15 minutes" was an estimate.
+   The integrator's ruling (2026-11-03): `sched_costs`' futures demo, round trips and publications
+   at one worker, `tx_costs`' `rollback` (an empty transaction) and `plain`, `family_costs`'
+   `layers` (`atomicNested:`) and `tx_costs`' `retry` — where the rollback of 10 001 undo entries
+   lives, in-process; `--only rollback` holds the empty transaction —, three rounds of the set's
+   five: about 38 minutes (764 s a round in the smoke run; five rounds about 64), so that the
+   Windows machine's hold 3 splits in two as D59 approved (the recalibration splits two more there,
+   below). `run pinned-V4 --runs 5` gives them five rounds, in two holds, should the owner want it
+   (a command's `rounds`, which `--runs` overrides).
+9. *The best-ranked processor on Windows* is the highest `SchedulingClass` of
+   `GetSystemCpuSetInformation` within group 0 (read only), where H.2 names Linux's ranking alone.
+10. *The second session's slowest and fastest builds* are those of the largest and smallest
+    geometric mean over `interp`'s rows of their medians against `default`'s, among the builds the
+    session does not run anyway (`default`, the line's, `cgu-1`).
+
+**Verification** (the amendment's "to be verified" and the slice's brief):
+- *The default build is S's byte for byte* (H.7's D.1): the release machine's `0f84688a…` and the
+  Linux machine's `d74747c7…` (the files), and on the Windows machine the code sections `6cdc7921…`
+  (`.text` 4 426 240 bytes, as P3.3's binary of S, the file differing in its paths alone), checked
+  by the kit's `--expect-default` in each machine's smoke run of the code set (at 00722966) and
+  again on all three machines from the slice's final tree, whose image is main's there too; reaching
+  it took the sources' byte lengths (finding 1).
+- *The image and the suites*: every build of the slice's tree, the measuring build among them,
+  builds main's image, `469685d6…bfe8` (12 810 920 bytes); the reference suite counts main's 1 817
+  tests, 1 726 passed and 91 skipped, on all three machines under the default build and under the
+  measuring build (the release machine's suite at 15 workers too).
+- *The LLVM options on rustc 1.99.1* (LLVM 23.1.1): `-align-all-functions` and
+  `-align-all-nofallthru-blocks` exist and take the alignment's log2 (their help texts);
+  `-align-loops` exists ("Default alignment for loops") and takes bytes — `=64` emits `.p2align 6`
+  on aarch64 and on x86-64, `=6` `.p2align 2` —, so `line-all` passes `-align-loops=64` on the x86
+  machines and 128 on the release machine. Every build of the code set built on all three machines
+  (one transient failure: finding 3).
+- *`-C metadata` reshuffles identical code*: yes — `meta-1`'s and `meta-2`'s code differs from
+  `default`'s on every machine (their digests), the image unchanged. Where the two hot functions
+  land is another matter: on the release machine `meta-1` moves both (`__text` 192 bytes shorter,
+  `exec::step::<Plain>` from …246c to …1018) and `meta-2` leaves both where `default` has them; on
+  the Linux machine `meta-1` leaves both and `meta-2` moves both (`step` to a page offset of 96 from
+  1 600); on the Windows machine both keep `send_at` where `default` has it and move `step`
+  (`meta-2` by 32 bytes). The records give each build's hot offsets, so a reading knows which builds
+  moved the dispatch loop. The pinned builds keep it: `line-meta-1`'s hot functions sit at `fn-64`'s
+  addresses on the x86 machines, at `fn-128`'s line for `send_at` on the release machine.
+  `RUSTFLAGS` do not enter cargo's own `-C metadata`: a codegen-neutral flag (`-C
+  target-cpu=apple-m1` there) changes the file's load commands (61 bytes), not its code sections.
+- *The bench profile inherits `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`*: yes — under
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, `cargo bench --no-run -v` passes `-C codegen-units=1` to
+  `mt_heap`, `mt_interp` and `platform_costs`, so `cgu-1`'s benches are built as its `manytalk`.
+- *The collector's copy order is deterministic*: for a doit, yes — the garbage loop's counts (hits,
+  misses, evictions, clears, collections) are equal in three runs on each executor and equal under
+  both, and `data-counts`' rows read equal under both executors on all three machines. The reference
+  suite's are not quite: its hits differ by about 0.05 % run to run (165 336 099 and 165 334 663 on
+  the release machine), its collections (147) and clears (1 076) equal — some tests are bound to
+  time or entropy (finding 6).
+- *The Windows counters' names*: the CIM class `Win32_PerfRawData_Counters_ProcessorInformation`,
+  128 instances `0,0` to `0,127`, with `PercentProcessorPerformance` and
+  `PercentProcessorPerformance_Base`, `ProcessorFrequency` (3 200, the nominal MHz),
+  `PercentProcessorUtility` and `PercentProcessorUtility_Base`. A processor's clock is the
+  performance's delta over its base's (a percentage) times `ProcessorFrequency` over 100, about
+  3 830 to 4 410 MHz on processors mostly idle in an eight-second test; the busiest processor is the
+  one with the largest utility delta. The smoke run's sampler wrote no line (finding 9).
+- *Zen 5's events in `perf list`* (perf 7.0.14 at `perf_event_paranoid` 2, read on the owner's Linux
+  machine, which D58 left at it): `op_cache_hit_miss.all_op_cache_accesses`, `.op_cache_hit` and
+  `.op_cache_miss`, `de_src_op_disp.op_cache`, the iTLB's misses `bp_l1_tlb_miss_l2_tlb_hit` and
+  `bp_l1_tlb_miss_l2_tlb_miss` (by page size) and the generic `iTLB-load-misses`; `:u` counts our
+  own process in user space. The NMI watchdog (`kernel.nmi_watchdog` 1) holds one of Zen 5's six
+  general counters, so six events or more are multiplexed (80 to 85 % of the time each) and five
+  count whole (departure 6).
+- *`perf stat`'s cost stays within the rounds' spread* (`perf-check`, five rounds, the owner's Linux
+  machine, data): within — 16 of 16 rows inside both configurations' ranges, the counted runs'
+  medians 0.904 to 1.017 of the plain runs' (median 0.991).
+- *The measuring build at all-zero `MT_PLACEMENT` against `default` on `interp`* (`zero`, five
+  rounds): not within the rounds' spread on the release machine — the measuring build 2.1 % over
+  `default` (the median of 16 rows, 1.000 to 1.043), 6 rows outside both builds' ranges, its run
+  under the lock but not quiet (readings up to 17 %) —; on the Linux machine within (16 of 16 rows;
+  0.971 to 1.080, median 1.012; its ranges wide, finding 4); on the Windows machine 13 of 16 within
+  (0.989 to 1.040, median 1.009), the allocating rows `Float` and `Array` 3.6 to 4.0 % over and
+  outside. The measuring build is a layout of its own (finding 2).
+- *`scripts/check.sh`*: passed on 0e232f99 with these documents' draft in 19 min 31 s — every gate,
+  `cargo test` 1 202 passed and 5 ignored, `Conformance-LevelZero` 47 of 47 under both executors,
+  the tools' tests 402 (3 skipped), the feature's clippy step and the Windows steps with
+  `--all-features` among them — and again on the slice's final tree. The feature's own tests, which
+  no default build compiles, pass with the feature in a debug and a release build (366 and 362
+  passed, none failed); the pad's test, which had assumed a release build's 48-byte frame, reads a
+  debug build's 272 since 9385f012.
+
+**The smoke runs** (data, never measurements; `--no-hold`, `--runs 1`, each set end to end; each x86
+machine from a clone of a bundle of the branch at 00722966 (c30fd574 after the slice's rebase onto
+main), the Windows machine's arm rows as ruled at 58c3dacb and its clock again at 0e232f99, rustc
+1.99.1; the owner's Linux machine read at EPP `performance` and `kernel.perf_event_paranoid` 2
+before and after, neither changed, its code, stack and data sets under `--perf default`; the release
+machine's sets at the same commit, the machine busy with other work, its readings up to 17 %):
+
+| set, wall seconds with its builds | the owner's Linux machine | the owner's Windows machine | the release machine |
+|---|---:|---:|---:|
+| `clock` (the probe; the warm test) | 337 | 286 | 259 |
+| `clock-gaps` (Linux) | 133 | – | – |
+| `code` (ten builds built) | 1 635 | 1 896 | 1 387 |
+| `code2` | 680 | 761 | 637 |
+| `pinned-V5` / `pinned-V4` / `pinned-V3` | 634 | – / 2 783 / 279 | – |
+| `zero` / `perf-check` | 249 / 234 | 301 / – | 231 / – |
+| `stack1` (36 pads, five rows, both executors) | 1 364 | 1 444 | 1 264 |
+| `stack2` / `stack2-chase` | 344 / 123 | 285 / 129 | 286 / 120 |
+| `data-counts` / `data-layout` / `data-random` | 188 / 565 / 317 | 205 / 601 / 205 | 138 / 513 / 140 |
+| after them: `zero` and `perf-check` at five rounds | 919 / 918 | 988 / – | 1 636 (under the lock) / – |
+| after them: `pinned-V4 --only arm` as ruled; `clock` with the sampler fixed | – | 923; 299 | – |
+
+Every command of every set exited 0 on every machine, but the release machine's first `code`: rustc
+stopped on a SIGTRAP compiling `mt-boot` for `line-meta-1` (finding 3); the same tree built by hand
+and again in the rerun, which passed with `code2` after it. On the Windows machine the driver's
+clock sampler recorded nothing: its PowerShell stopped on a FormatError before its first line
+(finding 9). The fix ran there as a test and the clock set again (at 0e232f99, every interval with
+its clock). The checks the driver makes held at every run: the default build S's (above), the image
+main's, on Windows every `manytalk.exe` through `tools/pe_imports.py --check` (the static runtime,
+the 8 MiB stack), on Linux every placement build under `setarch -R` where the set asks for it. What
+the records show (data; each machine's slice measures):
+- *The clock* (H.2): on the Linux machine at EPP `performance` the probe's load ran at its clock
+  from the first sample on every placement (ramp 0.0 s): the best-ranked CPU (4, `prefcore` ranking
+  241) and CPU 0 at about 5 435 MHz, one CPU of each other L3 slice at 5 050 to 5 145 MHz, 6.01
+  cycles a load everywhere; the code set's runs read 5 424 to 5 435 MHz, none marked below 95 % of
+  the short probe's peak. On the Windows machine, the clock set again with the sampler fixed:
+  unpinned the load ran at 5 268 to 5 275 MHz after a ramp of 0.0 to 0.6 s (peaks 5 332 to 5 337),
+  on the slices and on `best`'s processor of group 1 at 5 002 to 5 033 MHz, on processor 6 of group
+  0 (the short probe's `best`) at 5 293 MHz, 1.13 to 1.21 ns a load (finding 10). On the release
+  machine the probe's loads took 1.38 to 1.40 ns after its first 0.1 s; its clock is the owner's
+  `powermetrics` to read.
+- *The code set* (H.3): on the Linux machine `cgu-1` ran `interp`'s rows 23 to 27 % under
+  `default`'s in both sessions and under both executors (`loop` 490 and 507 ms against 669 and 682),
+  with 9 % fewer instructions and an IPC of 5.9 against 4.7 — code generation, not placement, which
+  the instructions' count tells apart —; the reshuffles and alignments within a few per cent in one
+  round, `line-all`'s `.text` 46 % longer (6.24 MB) at about `default`'s speed. On the release
+  machine `cgu-1` 4 to 7 % under `default`, `line-all` 5 to 6 % over it in both sessions. On the
+  Windows machine every build ran within 1 to 7 % of `default` in one round, `default` the slowest
+  on `Plain` (4 352 ms against 4 073 to 4 318), `cgu-1` among them (finding 8). Under `default`
+  `send` took 0.50 L1i misses a thousand instructions on the Linux machine, under `meta-1` 0.025, at
+  the same time.
+- *The stack* (H.5): on the Linux machine under `setarch -R` one pad stands out — 2 304 bytes, in
+  stage 1 and again in stage 2: every row 25 to 60 % slower under both executors (`loop` 1 062 and
+  1 039 ms against 660 to 716 at the other pads), at the same instructions, L1i, branch and op-cache
+  misses, its IPC 3.15 against 4.6 to 4.9 — a stall in the back end the five events do not name
+  (finding 4). On the release machine `send` on one worker at pad 1 920 ran 830 and 832 ms in the
+  two stages against 750 to 760 at every other pad, the reference executor not. On the Windows
+  machine, whose stack randomization stays on (it has no `setarch`), two of stage 1's 360 runs ran
+  1.18 and 1.57 times their rows' medians (`loop` on one worker 1 046 ms against 657); they entered
+  the loop at page offsets 2 352 and 2 368, where no other run entered, while runs entering at 2 112
+  to 2 144 ran as the rest. Stage 2's pads ran within 8 %. The pads reached lie within a frame of
+  the asked one (48 bytes on the release machine and on Linux, 112 on Windows, whose calling
+  convention adds its shadow space), the sizes `env-1280` and `env-2560` at pad 0 move the stack as
+  the environment does (D.6).
+- *The data* (H.4): the shifts move the image's base by 8 × K bytes and the offsets lend each
+  semispace from a 2 MiB boundary plus B, as the reports read back; the systems' own placement
+  (`offset=none`) puts a semispace at a page offset of 0 on macOS (on a 2 MiB boundary) and of 16 on
+  Linux (glibc's allocation header) and on a 64 KiB boundary (`VirtualAlloc`'s granularity) on
+  Windows. Under `setarch -R` every Linux address repeats run to run but the stack pointer, which
+  moves with the doit's length (its `argv`); with randomization on the stack's start moves in
+  16-byte steps within a page and the rest by pages; on the release machine only whole pages move
+  (finding 7).
+- *The counts* (H.4): `data-counts`' rows read the same hits, misses, evictions, clears and
+  collections under both executors on all three machines, and on the three machines alike but for
+  nine hits here and there (`send` 4 000 059 on the x86 machines and 4 000 050 on the release
+  machine, `Float` and `Array` nine more on the Windows machine); the reference suite's evictions
+  are 3.18 million of its 3.35 million misses (finding 6).
+
+**Findings**, each for the integrator, none fixed here but the kit's own (9):
+1. *On Linux the default build's identity reaches the sources' byte lengths.* An inline `asm` that
+   the standard library inlines into `manytalk`'s modules (`asm sideeffect "", "~{memory}"`) carries
+   `!srcloc`, its span's global byte position in the compiler session's source map. A source file
+   loaded before it that grows by one byte moves it, and with it the module's bitcode, ThinLTO's
+   module hash, the names ThinLTO gives promoted locals (`anon.<cgu>.N.llvm.<hash>`, in ELF's
+   `.strtab`) and the build-id — while code and data stay the same. The slice's first tree built
+   `2b1b9d52…` there, not `d74747c7…`. Mach-O and PE keep no such names, so the release machine and
+   the Windows machine would not have shown it. Panic `Location`s carry each site's line and column,
+   so a moved line changes the binary on every system. The kit keeps both lengths and lines
+   (departure 2). For later work: a change to any source of the default build changes S's Linux hash
+   even when it changes no code, so "S byte for byte" there checks the sources; the code sections'
+   digest, as on Windows, compares the code.
+2. *A feature that moves no code path still moves the layout*, which is the effect the follow-up
+   measures. At all-zero `MT_PLACEMENT` the measuring build runs 2.1 % over `default` on the release
+   machine (Verification): its counting cache and executor wrapper move `step::<Plain>` and
+   `send_at::<Plain>` (to …f4d0 and …7640 from …246c and …9ec0). So the data and stack sets' ratios
+   are read inside the measuring build, against its own zero configuration, and the code set
+   compares the default-feature builds among themselves. Two cautions: the release machine's run was
+   not quiet (readings up to 17 %), and on the x86 machines, at five rounds as data without a hold,
+   the Linux machine read it within its rounds' wide ranges (median 1.012) and the Windows machine
+   0.9 % over (`Float` and `Array` 3.6 to 4.0 % over and outside theirs).
+3. *rustc stopped once on a SIGTRAP* compiling `mt-boot` for `line-meta-1` on the release machine
+   (`-C llvm-args=-align-all-functions=7 -C metadata=placement-1`). The same tree built twice
+   afterwards, and nothing like it happened on the x86 machines. The driver stops a set on a failed
+   build, as designed, and a machine's slice reruns the set; the kit keeps built trees, so a rerun
+   builds only what is missing.
+4. *A stack placement of 2 304 bytes slows the Linux machine's interpreter by 25 to 60 %* (data: one
+   run in each stage under `setarch -R`, both executors, every row; the smoke runs above). The
+   instruction count and the L1i, branch and op-cache misses stay the same, so the stall is in the
+   back end. A candidate is a 4 KiB alias between the loop's stack slots and data it reads, which
+   store-to-load forwarding's partial address check would serialize. The default build would meet
+   such a placement wherever randomization puts its stack (in 16-byte steps within a page), so a
+   share of the study's Linux runs may have run at one, inside its spreads. The five-round runs read
+   it so: with randomization on, 12 of their 320 runs on the Linux machine ran 1.21 to 1.51 times
+   their rows' medians, the measuring build's two among them entering the loop at page offsets 2 112
+   and 2 128, where pad 2 304 had put it under `setarch -R` (2 096 and 2 128), and none of the
+   release machine's 160; the Windows machine's two in stage 1 entered at 2 352 and 2 368, another
+   binary's band. `--perf default`'s five events do not name it; P3.8 can add a load-store event to
+   the stack set's `--perf` list (Zen 5 lists `ls_bad_status2.stli_other`, a load's non-forwardable
+   conflict with an older store, `ls_stlf` and `de_no_dispatch_per_slot.backend_stalls`).
+5. *`fn-16` is not `default` on the x86 machines.* H.3 expected 16-byte function alignment to be
+   x86-64's default, but `fn-16`'s code differs: `.text` 688 bytes longer on the Linux machine, the
+   same length and the same hot addresses but other bytes on the Windows machine. LLVM aligns cold
+   and size-optimized functions below 16 bytes. So the drop rule never fires there, and `fn-16` runs
+   as a build of its own.
+6. *The method cache thrashes in the reference suite*: 3.18 million evictions among 3.35 million
+   misses (95 %; 1 024 direct-mapped slots indexed by class and selector address), while the
+   interpreter's loops miss fewer than 110 times. The suite's counts also vary by about 0.05 % run
+   to run (tests bound to time or entropy), so they are read as a range.
+7. *The release machine's randomization moves whole pages only.* In ten runs the stack pointer's
+   offset within 16 KiB (5 367), the `Interpreter`'s (6 304) and `step`'s (13 520) did not change,
+   and the semispaces stayed at one offset from a 2 MiB boundary. So H.1's option (a), randomization
+   as the reading of data placement, reads nothing below a page there; the shifts and offsets do. On
+   Linux the stack moves within a page (above).
+8. *One codegen unit makes the Linux machine's interpreter 23 to 27 % faster* (data from two
+   sessions of one round; the code set above), with 9 % fewer instructions. That is inlining across
+   the crates' former units, a build setting rather than placement. No default changes here (H.11);
+   it is a candidate for P3.11's reading and for a later milestone's levers, as M7's LTO was. On the
+   release machine `cgu-1` is 4 to 7 % faster, on the Windows machine — the same processor as the
+   Linux machine's — 1 to 7 % (`Plain` 5 to 7 %, `loop` 0 to 3 %): the Linux target's sixteen units
+   cost what the Windows target's do not, which bears on P3.5's first remainder (the interpreter
+   faster on Windows than its clock explains).
+9. *The Windows clock sampler wrote no line in the smoke run.* PowerShell reads
+   `[Console]::Out.WriteLine('{0} {1}' -f $t, $x)` as two arguments of `WriteLine`, the format given
+   one value, and the loop stopped on a FormatError before its first line, its standard error
+   discarded. Fixed in 0e232f99: the format stands in parentheses, the sampler's errors go to a file
+   beside its samples, and the driver logs a command whose sampler gave none. Tested there for eight
+   seconds (15 samples of 128 instances); the clock set ran again with it (finding 10).
+10. *The Windows sampler's instances run across both processor groups*: `0,0` to `0,127`, so a load
+    at affinity bit k shows on `0,k` or `0,64+k`. In the rerun the loads of `best`, `slice0`,
+    `slice2` and `slice3` ran on `0,70`, `0,64`, `0,96` and `0,112`, in group 1, because `start
+    /affinity` gives a process either group (P3.1's finding 2); `slice1` and the short probe's
+    `best` ran in group 0. Group 1's processors read 5 002 to 5 033 MHz there, and processor 6 of
+    group 0 read 5 293. So a placement's clock is read where the load ran, its group taken from the
+    instance, and H.2's `best` is the best-ranked processor of whichever group Windows chose. P3.9
+    reads the instance with each clock.
+
+**The holds, recalibrated** from the smoke runs by H.7's model (a bracketed run its execution and a
+reading, a command the driver's two readings, a variant's rounds its smoke round repeated, a bench
+of one configuration its fixed part and warm-ups once; the benches' settling beyond one reading,
+which a busy machine lengthened, left out; a hold's floor, the builds' check and on the x86 machines
+the probe's short form, 39 s, beside them), each split by `--only` where it reaches 57 minutes
+(P3.4's rule):
+
+| machine | hold | `run SET`, `--only` where a set is split | minutes |
+|---|---:|---|---:|
+| the owner's Linux machine | 1 | `clock --only probe` (the probe on ten placements; the warm test and `clock-gaps` run under the default EPP alone, D58: 8 minutes more), `code --only interp,suite` | 36 |
+| | 2 | `code --only tx_costs,family_costs,smt` | 43 |
+| | 3 | `pinned-V5` | 45 |
+| | 4 | `stack1`, `stack2 --stage1 DIR`, `stack2-chase` | 48 |
+| | 5 | `data-counts`, `data-layout`, `data-random` | 52 |
+| | 6 | `code2 --code-from DIR` | 53 |
+| | 7, 8 | set A at boost (D59, question 5): `A --only A.sched_costs,A.family_costs,A.tx_costs,A.tm_costs,A.commit_clock,A.gc_costs` and `A --only A.level0_costs` (P3.2's H3 and H4) | 24, 39 |
+| the owner's Windows machine | 1 | `clock` (the probe, the warm test), `data-counts`, `data-layout`, `data-random` | 48 |
+| | 2 | `code --only interp,suite` | 35 |
+| | 3 | `code --only tx_costs,family_costs,smt` | 46 |
+| | 4 | `pinned-V4 --only interp,suite`, `pinned-V3` | 50 |
+| | 5 | `pinned-V4 --only arm` (D59, question 6; three rounds) | 39 |
+| | 6 | `stack1`, `stack2 --stage1 DIR`, `stack2-chase` | 46 |
+| | 7, 8 | `code2 --code-from DIR --only interp`, then `--only suite` | 40, 20 |
+| the release machine | 1 | `clock` (the warm test; the probe's loads), `code --only interp,suite` | 36 |
+| | 2 | `code --only tx_costs,family_costs` | 30 |
+| | 3 | `stack1`, `stack2 --stage1 DIR`, `stack2-chase` (the warm rule at 0.3 s) | 52 |
+| | 4 | `data-counts`, `data-layout`, `data-random` | 38 |
+| | 5 | `code2 --code-from DIR` | 52 |
+
+So eight holds on the Linux machine (H.7's six and D59's two), about 5.7 hours at EPP `performance`;
+eight on the Windows machine, about 5.4 hours and its warm-up's share; five on the release machine,
+about 3.5 hours with a warm-up of 0.3 s. H.7 projected six, five and four. Its model held, but the
+code set's first session reaches 57 minutes on every machine with its rows on five builds, and the
+Windows machine's second session does too, by a minute with its floor; D59's rows add the Windows
+machine's hold 5 and the Linux machine's holds 7 and 8. The Linux machine's figures carry `perf
+stat` around every doit of the code, stack and data sets, the cost within the rounds' spread
+(Verification).
+
+**What P3.8 to P3.10 need.**
+- The follow-up's commit S′ is the kit's merge on main (H.7's D.1). Each machine clones a bundle of
+  it and runs `python3 tools/platform_study.py run SET --out DIR --lock FILE --builds DIR` per hold.
+  The x86 machines' first run is `code --expect-default d74747c7` (Linux) or `code --map
+  --expect-default 6cdc79213214ccf4` (Windows); the release machine's is `--expect-default
+  0f84688a`. A set without `--runs` runs its own rounds, and `--only` splits a set (the table
+  above). `--stage1 DIR` (stack2) and `--code-from DIR` (code2) read the earlier hold's records.
+- On the Linux machine every run of the code, stack and data sets takes `--perf default`; for
+  finding 4 the stack set can take an explicit list instead. The state read at every hold names EPP
+  and `perf_event_paranoid`, as D58 asks.
+- On the Windows machine the code and pinned sets take `--map` (the hot functions' offsets from the
+  linker's map). Only a build of 0e232f99 or later has the clock sampler that writes its lines
+  (finding 9).
+- On the release machine and the Windows machine the warm rule applies from the second hold on
+  (H.7). The first hold's warm test sets `--warm-ms N`. At 0.3 s the doits of the release machine's
+  holds 3 to 5 take about 6, 4 and 4 minutes more (included above); the Windows machine's warm-up is
+  its own warm test's to set (not included).
+- A script given to a remote shell on its standard input must be written before the background job
+  starts: a job started with `&` reads `/dev/null` (the slice's first Linux start ran an empty
+  script). This is the counterpart of P3.1's note on `&&`.
+
+**What the slice changed.** The measuring feature `placement` in `mt-platform`, `mt-heap`,
+`mt-interp` and `manytalk` (in no default build), `platform_costs` and the benches' support, the
+doit runners of `tx_costs` and `family_costs`, `tools/machine.py`, `tools/platform_study.py` with
+its tests, `scripts/check.sh`'s clippy step, ADR-007's note, these notes and the CHANGELOG's line.
+The `docs/development.md` rows went to the integrator. No shipped behaviour, no default and no
+baseline check changed: the default `manytalk` is S's on all three machines. This record stays
+Proposed.

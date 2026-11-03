@@ -759,6 +759,14 @@ impl Interpreter {
     }
 }
 
+// [`MethodCache`], or the measuring build's counting cache (ADR-025 H.4).
+#[cfg(not(feature = "placement"))]
+pub(crate) type Cache = MethodCache;
+#[cfg(feature = "placement")]
+pub(crate) type Cache = placement::CountingCache;
+#[cfg(feature = "placement")]
+pub mod placement;
+
 #[cfg(test)]
 mod tests {
     use super::*;

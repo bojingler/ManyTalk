@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -430,6 +432,51 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(lines[-1]["outcome"], "done")
             self.assertFalse((tmp / "MEASURING").exists())
 
+    def test_a_follow_up_hold_records_reports_counts_and_the_default_build(self):
+        # ADR-025's amendment (H.4, H.7): a reporting suite's MT_PLACEMENT and report file, a
+        # bench's `- doit:` lines into its record, the default build checked against S's.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = self.stand_ins(tmp)
+            for name, text in (("manytalk_stub", STUB_REPORTING_MANYTALK), ("bench_stub", STUB_DOIT_BENCH)):
+                (tmp / name).write_text(text, encoding="utf-8", newline="\n")
+            study = ps.Study("F", "a stand-in follow-up set",
+                             (ps.bench("F.bench", "stub"), ps.suite("F.suite", None, report=True)), rounds=1)
+            code, lines, _ = self.run_hold(study, self.args(tmp, runs=None, floor_readings=0), binaries, [0.1] * 8)
+            self.assertEqual(code, 0)
+            runs = [line for line in lines if line["kind"] == "run"]
+            self.assertEqual(runs[0]["doits"], ["00ff cycles:u=12 clock=5400 min=5390 cpus=5 samples=3"])
+            self.assertEqual(json.loads(runs[0]["stdout"].splitlines()[0])["argv"][:3], ["--bench", "--runs", "1"])
+            self.assertEqual(runs[1]["report"], ["placement: options=shift=00,offset=none,pad=0000 w0.hits=3"])
+            self.assertEqual(lines[0]["default_check"]["what"], "file")
+            expected = ps.sha256(binaries.manytalk)
+            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), runs=None, floor_readings=0,
+                                                            expect_default=expected[:12]), binaries, [0.1] * 8)
+            self.assertEqual((code, lines[0]["default_check"]["same"]), (0, True))
+            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out3"), runs=None, floor_readings=0,
+                                                            expect_default="0f84688a"), binaries, [0.1] * 8)
+            self.assertEqual(code, 1)
+            self.assertEqual(lines[-1]["outcome"], "the default build is not S's")
+
+    def test_a_command_s_rounds_stop_it_early_unless_runs_are_given(self):
+        # D59's arm rows (the integrator): three of their variant's five rounds; `--runs 5` runs
+        # every command five times.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = self.stand_ins(tmp)
+            study = ps.Study("R", "a stand-in variant",
+                             (ps.bench("R.all", "stub"), ps.bench("R.arm", "stub", rounds=2)),
+                             configs=(ps.Config("a"), ps.Config("b")), rounds=3)
+            code, lines, _ = self.run_hold(study, self.args(tmp, runs=None, floor_readings=0), binaries, [0.1] * 40)
+            self.assertEqual(code, 0)
+            runs = [(line["command"], line["round"]) for line in lines if line["kind"] == "run"]
+            self.assertEqual(runs.count(("R.all", 2)), 2)
+            self.assertEqual([r for r in runs if r[0] == "R.arm"], [("R.arm", 0)] * 2 + [("R.arm", 1)] * 2)
+            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), runs=5, floor_readings=0),
+                                           binaries, [0.1] * 80)
+            runs = [(line["command"], line["round"]) for line in lines if line["kind"] == "run"]
+            self.assertEqual((code, sum(1 for r in runs if r[0] == "R.arm"), max(r[1] for r in runs)), (0, 10, 4))
+
     def test_a_busy_machine_holds_nothing(self):
         # D55: a floor of 1.5 % — quiet under the owner's 5 % — is not quiet on Linux, whose limit
         # is 1 %; --quiet-limit 2 lets the same floor hold.
@@ -447,6 +494,253 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(lines[0]["quiet_limit"]["source"], "--quiet-limit")
             self.assertEqual(json.loads(lines[1]["stdout"])["argv"][-1], "2.00")
+
+
+STUB_REPORTING_MANYTALK = """#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+out = argv[argv.index("-o") + 1]
+with open(out, "w") as f:
+    json.dump({"tests": []}, f)
+with open(os.environ["MANYTALK_PLACEMENT_REPORT"], "a") as f:
+    f.write("placement: options=" + os.environ.get("MT_PLACEMENT", "-") + " w0.hits=3 -- test --image x token=s\\n")
+print("0 tests")
+"""
+
+STUB_DOIT_BENCH = """#!/usr/bin/env python3
+import json, sys
+print(json.dumps({"argv": sys.argv[1:]}))
+print("- doit: 00ff cycles:u=12 clock=5400 min=5390 cpus=5 samples=3")
+"""
+
+
+def macho_binary(code: bytes) -> bytes:
+    """A thin 64-bit Mach-O with one segment holding one section of instructions, ``code``."""
+    at = 32 + 72 + 80
+    header = struct.pack("<IiiIIII4x", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 72 + 80, 0)
+    segment = struct.pack("<II16sQQQQiiII", 0x19, 72 + 80, b"__TEXT", 0, 0, 0, at + len(code), 7, 5, 1, 0)
+    section = struct.pack("<16s16sQQIIIIIIII", b"__text", b"__TEXT", 0, len(code), at, 2, 0, 0, 0x80000400, 0, 0, 0)
+    return header + segment + section + code
+
+
+def elf_binary(code: bytes) -> bytes:
+    """An ELF64 with a null section, ``.text`` (executable) holding ``code`` and ``.shstrtab``."""
+    names = b"\0.text\0.shstrtab\0"
+    text_at = 64
+    names_at = text_at + len(code)
+    headers_at = names_at + len(names)
+    ident = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+    header = ident + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, 0, 0, headers_at, 0, 64, 0, 0, 64, 3, 2)
+    null = bytes(64)
+    text = struct.pack("<IIQQQQIIQQ", 1, 1, 6, 0, text_at, len(code), 0, 0, 16, 0)
+    strtab = struct.pack("<IIQQQQIIQQ", 7, 3, 0, 0, names_at, len(names), 0, 0, 1, 0)
+    return header + code + names + null + text + strtab
+
+
+def pe_binary(code: bytes) -> bytes:
+    """A PE with no optional header and one code section, ``.text``, holding ``code``."""
+    dos = b"MZ" + bytes(58) + struct.pack("<I", 64)
+    coff = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 0, 0)
+    raw_at = 64 + len(coff) + 40
+    section = struct.pack("<8sIIIIIIHHI", b".text", len(code), 0x1000, len(code), raw_at, 0, 0, 0, 0, 0x60000020)
+    return dos + coff + section + code
+
+
+class FollowUpTests(unittest.TestCase):
+    """ADR-025's amendment "placement" (H.2 to H.7; slice WS-P3.7): the follow-up's sets and
+    builds, the run modes and the choices made from earlier records."""
+
+    def test_the_code_sets_builds_and_rows(self):
+        code = ps.studies(LINUX)["code"]
+        self.assertEqual([c.name for c in code.configs],
+                         ["default", "meta-1", "meta-2", "fn-16", "fn-32", "fn-64", "fn-128", "line-meta-1",
+                          "line-all", "cgu-1"])
+        self.assertEqual([b.tree for b in code.builds], [f"p{k:02}" for k in range(10)])
+        builds = {b.name: b for b in code.builds}
+        self.assertIsNone(builds["default"].rustflags)
+        self.assertEqual(builds["meta-1"].rustflags, "-C metadata=placement-1")
+        self.assertEqual(builds["fn-64"].rustflags, "-C llvm-args=-align-all-functions=6")
+        self.assertEqual(builds["line-meta-1"].rustflags, "-C llvm-args=-align-all-functions=6 -C metadata=placement-1")
+        self.assertIn("-align-loops=64", builds["line-all"].rustflags)
+        self.assertEqual(builds["cgu-1"].cargo_env, (("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),))
+        self.assertEqual(builds["fn-16"].drop_if_same, "default")
+        self.assertEqual(code.rounds, 3)
+        rows = {c.id: [x.name for x in code.configs_of(c)] for c in code.commands}
+        self.assertEqual(rows["code.suite"], ["default", "meta-1", "fn-64"])
+        self.assertEqual(rows["code.smt"], ["default", "meta-1", "meta-2", "fn-64", "cgu-1"])
+        # The release machine's line is 128 bytes and it has no SMT row.
+        mac = ps.studies(RELEASE)["code"]
+        mac_builds = {b.name: b for b in mac.builds}
+        self.assertEqual(mac_builds["line-meta-1"].rustflags,
+                         "-C llvm-args=-align-all-functions=7 -C metadata=placement-1")
+        self.assertIn("-align-loops=128", mac_builds["line-all"].rustflags)
+        self.assertNotIn("code.smt", [c.id for c in mac.commands])
+        self.assertEqual([c.name for c in ps.studies(RELEASE)["code2"].configs], ["default", "fn-128", "cgu-1"])
+        chosen = ps.studies(LINUX, {"code2": ["line-all", "meta-2"]})["code2"]
+        self.assertEqual([c.name for c in chosen.configs], ["default", "fn-64", "cgu-1", "line-all", "meta-2"])
+
+    def test_the_stack_and_data_sets(self):
+        items = ps.stage1_items()
+        self.assertEqual(len(items), 36)
+        self.assertEqual(items[:9], ["pad=0", "pad=2048", "pad=1024", "pad=3072", "pad=512", "pad=2560", "pad=1536",
+                                     "pad=3584", "pad=0"])
+        self.assertEqual(sorted({int(i[4:]) for i in items}), [128 * k for k in range(32)])
+        self.assertEqual([k for k, i in enumerate(items) if i == "pad=0"], [0, 8, 17, 26, 35])
+        linux = ps.studies(LINUX, {"stage2": [384, 2944, 1152, 64]})
+        stack1 = linux["stack1"]
+        self.assertEqual([(c.name, c.placement) for c in stack1.configs], [("aslr-off", "setarch")])
+        self.assertEqual(stack1.commands[0].runs, 1)
+        self.assertEqual(stack1.builds[0].features, ("manytalk/placement",))
+        placements = linux["stack2"].commands[0].args
+        self.assertEqual(placements[placements.index("--placements") + 1],
+                         "pad=0,pad=384,pad=2944,pad=1152,pad=64,env=1280,env=2560")
+        windows = ps.studies(WINDOWS, {"stage2": [384, 2944, 1152, 64]})["stack2"].commands[0].args
+        self.assertEqual(windows[windows.index("--placements") + 1], "pad=0,pad=384,pad=2944,pad=1152,pad=64",
+                         "the environment reaches no stack on Windows: no sizes there")
+        self.assertEqual([c.pad for c in linux["stack2-chase"].configs], [0, 1280, 2560])
+        counts = linux["data-counts"]
+        suite = counts.commands[1]
+        self.assertTrue(suite.report)
+        self.assertEqual(dict(suite.env), {"MT_PLACEMENT": "shift=00,offset=none,pad=0000"})
+        self.assertEqual([c.name for c in linux["data-random"].configs], ["aslr-on", "aslr-off"])
+        self.assertEqual([c.name for c in ps.studies(RELEASE)["data-random"].configs], ["as-is"])
+        self.assertEqual([c.name for c in linux["zero"].configs], ["default", "placement"])
+        self.assertTrue(linux["clock"].commands[0].sampler)
+        self.assertEqual(linux["perf-check"].configs[1].bench_args, ("--perf", ps.PERF_EVENTS))
+        # D59 (question 6): V4's pinned builds over the rows V4 did not run — P3.5's items 3 and 4,
+        # three rounds of the set's five (the integrator) —, ids `--only` splits by.
+        v4 = ps.studies(WINDOWS)["pinned-V4"]
+        self.assertEqual([c.name for c in v4.configs], ["fn-64", "line-meta-1", "zeroed-fn-64", "zeroed-line-meta-1"])
+        self.assertEqual([c.id for c in v4.commands],
+                         ["pinned-V4.interp", "pinned-V4.suite", "pinned-V4.arm-sched", "pinned-V4.arm-tx",
+                          "pinned-V4.arm-family", "pinned-V4.arm-retry"])
+        self.assertEqual([c.args for c in v4.commands[2:]],
+                         [("--only", "futures-demo,futures-loops,publication", "--workers", "1"),
+                          ("--only", "rollback,plain"), ("--only", "layers"), ("--only", "retry")])
+        self.assertEqual((v4.rounds, [c.rounds for c in v4.commands]), (5, [None, None, 3, 3, 3, 3]))
+        self.assertNotIn("pinned-V4-arm", ps.studies(WINDOWS))
+
+    def test_windows_rustflags_begin_with_the_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / ".cargo").mkdir()
+            (tree / ".cargo" / "config.toml").write_text(
+                '[target.x86_64-pc-windows-msvc]\nrustflags = ["-C", "target-feature=+crt-static", '
+                '"-C", "link-arg=/STACK:8388608"]\n', encoding="utf-8")
+            build = ps.Build("fn-64", rustflags="-C llvm-args=-align-all-functions=6",
+                             cargo_env=(("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),))
+            env = ps.cargo_env(build, tree, windows=True, target="x86_64-pc-windows-msvc")
+            self.assertEqual(env["RUSTFLAGS"], "-C target-feature=+crt-static -C link-arg=/STACK:8388608 "
+                                               "-C llvm-args=-align-all-functions=6")
+            self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "1")
+            self.assertNotIn("RUSTFLAGS", ps.cargo_env(ps.Build("default"), tree, windows=True,
+                                                       target="x86_64-pc-windows-msvc"),
+                             "the default build keeps the config's flags by setting none")
+            mapped = ps.cargo_env(ps.Build("default"), tree, windows=True, target="x86_64-pc-windows-msvc",
+                                  map_file=True)
+            self.assertTrue(mapped["RUSTFLAGS"].endswith("-C link-arg=/MAP"))
+            self.assertEqual(ps.cargo_env(build, tree, windows=False)["RUSTFLAGS"], "-C llvm-args=-align-all-functions=6")
+
+    def test_setarch_is_a_linux_placement(self):
+        self.assertEqual(ps.placement_prefix("setarch", linux_topology(), windows=False),
+                         ["setarch", ps.platform.machine() or "x86_64", "-R"])
+        with self.assertRaisesRegex(RuntimeError, "Linux's"):
+            ps.placement_prefix("setarch", windows_topology(), windows=True)
+        self.assertEqual(ps.placement_record("setarch", None)["name"], "setarch")
+
+    def test_a_bench_gets_the_holds_counts_clock_and_warm_rule(self):
+        binaries = ps.Binaries(Path("/t"), Path("/t/manytalk"), Path("/t/k.mtimage"),
+                               {"platform_costs": Path("/t/pc")})
+        hold = ps.Hold(LINUX, 1.0, 0.1, None, 0.0, 2, 60.0, 0, 5, False, Path("/o"), None, None, None,
+                       perf="cycles:u", clock_peak=5420.4, warm_ms=300, runs_given=False)
+        fixed = ps.Command("x", "bench", "platform_costs", ("--only", "interp"), "1", runs=1)
+        argv = ps.argv_of(fixed, binaries, hold, None, False, ps.Config("perf", bench_args=("--tries", "3")))
+        self.assertEqual(argv[:4], ["/t/pc", "--bench", "--runs", "1"], "the command's own runs")
+        self.assertIn("--perf", argv)
+        self.assertEqual(argv[argv.index("--clock-peak") + 1], "5420")
+        self.assertEqual(argv[argv.index("--warm-ms") + 1], "300")
+        self.assertEqual(argv[-2:], ["--tries", "3"])
+        warm_test = ps.Command("w", "bench", "platform_costs", ("--warm-ms", "0,3000"), "1")
+        self.assertEqual(ps.argv_of(warm_test, binaries, hold, None, False).count("--warm-ms"), 1,
+                         "a command's own --warm-ms wins")
+        given = ps.Hold(LINUX, 1.0, 0.1, None, 0.0, 2, 60.0, 0, 4, False, Path("/o"), None, None, None)
+        self.assertEqual(ps.argv_of(fixed, binaries, given, None, False)[3], "4", "--runs given wins")
+        suite = ps.argv_of(ps.suite("s", None, report=True), binaries, hold, Path("/o/r.json"), False,
+                           perf_file=Path("/o/p.csv"))
+        self.assertEqual(suite[:9], ["perf", "stat", "-x", ",", "-e", "cycles:u", "-o", "/o/p.csv", "--"])
+
+    def test_the_readers_of_binaries_and_of_perf(self):
+        code = b"\x90\xc3\x0f\x0b"
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, data in (("macho", macho_binary(code)), ("elf", elf_binary(code)), ("pe", pe_binary(code))):
+                path = Path(tmp) / name
+                path.write_bytes(data)
+                digest = ps.code_digest(path)
+                self.assertEqual((digest["sha256"], digest["bytes"]), (hashlib.sha256(code).hexdigest(), 4), name)
+            (Path(tmp) / "text").write_text("no executable")
+            self.assertIsNone(ps.code_digest(Path(tmp) / "text"))
+        nm = ("0000000100099ec0 t <mt_interp::Interpreter>::send_at::<mt_authority::mode::Plain>\n"
+              "000000010010246c t mt_interp::exec::step::<mt_authority::mode::Plain>\n"
+              "00000001000fd9dc t mt_interp::exec::step::<mt_interp::transactions::Speculative>\n")
+        hot = ps.hot_functions_from_nm(nm, 16384)
+        self.assertEqual(hot["step"], {"address": "0x10010246c", "page_offset": 0x246c})
+        self.assertEqual(hot["send_at"]["page_offset"], 0x1ec0)
+        mapped = ps.hot_functions_from_map(
+            " 0001:00012345       _RINvNtCs8IaHl44ZWGx_9mt_interp4exec4stepNtNtCsx_12mt_authority4mode5PlainEB4_ "
+            "0000000140013345 f   mt_interp.o\n", 4096)
+        self.assertEqual(mapped["step"]["page_offset"], 0x345)
+        with tempfile.TemporaryDirectory() as tmp:
+            csv = Path(tmp) / "p.csv"
+            csv.write_text("# started on …\n\n12345,,cycles:u,1000,100.00,,\n<not counted>,,op_cache:u,0,0.00,,\n")
+            self.assertEqual(ps.read_perf_csv(csv), {"cycles:u": 12345.0, "op_cache:u": None})
+        table = ("| placement | CPUs | ramp | clock | peak | ns | cycles | interval |\n|---|\n"
+                 "| unpinned | 7 | 0.0 | 5420.0 | 5476.0 | 0.170 | 0.92 | 1–2 |\n"
+                 "| best | 3 | 0.0 | 5422.0 | 5478.5 | 0.170 | 0.92 | 3–4 |\n")
+        self.assertEqual(ps.peak_from_probe(table), 5478.5)
+
+    def test_the_windows_samplers_clock_by_interval(self):
+        # Two instances; "0,3" busy through the interval at a ratio of 1.5625 of 3 200 MHz.
+        def sample(t, n):
+            return (t, {"0,3": (156.25 * n, 100.0 * n, 3200.0, 100.0 * n, 100.0 * n),
+                        "0,4": (100.0 * n, 100.0 * n, 3200.0, 1.0 * n, 100.0 * n)})
+        samples = [sample(1000 + 500 * k, k + 1) for k in range(6)]
+        stdout = "clock-load: place=best start_ms=1400 end_ms=3600 mask=8\n"
+        (interval,) = ps.clock_intervals(stdout, samples)
+        self.assertEqual((interval["instance"], interval["peak_mhz"], interval["after_mhz"]), ("0,3", 5000.0, 5000.0))
+        self.assertEqual(interval["utility"], 1.0)
+        parsed = ps.parse_samples("1700000000000 0,3|1|2|3200|4|5;0,4|1|2|3200|4|5\nnot a sample\n")
+        self.assertEqual(parsed, [(1700000000000, {"0,3": (1.0, 2.0, 3200.0, 4.0, 5.0),
+                                                   "0,4": (1.0, 2.0, 3200.0, 4.0, 5.0)})])
+        # PowerShell reads `WriteLine('{0} {1}' -f $t, $x)` as two arguments of WriteLine, the
+        # format given one value (a FormatError, no line at all): the format stands in parentheses.
+        self.assertIn("WriteLine(('{0} {1}' -f $t, ($rows -join ';')))", ps.WINDOWS_SAMPLER)
+
+    def test_stage_two_and_the_second_session_are_chosen_from_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            lines = ["| run | row | executor | configuration | ms | bracket | report | counts and clock |"]
+            ms = {0: 100.0, 128: 101.0, 256: 110.0, 384: 99.0, 512: 104.0, 640: 92.0, 768: 100.5}
+            k = 0
+            for pad, value in ms.items():
+                for row in ("loop", "send"):
+                    k += 1
+                    lines.append(f"| {k} | {row} | reference | pad={pad} | {value} | - | - | - |")
+            records = [{"kind": "run", "command": "stack1.interp", "status": 0, "stdout": "\n".join(lines)}]
+            def table(build, loop, send):
+                return "\n".join([
+                    "| row | what | executor | environment | iterations | ms, median (range) | ns | op |",
+                    f"| loop | `1 to: n do: [ :i | x := i ]` | reference | 0 bytes | 4000000 | {loop} ({loop}–{loop}) | 1 | - |",
+                    f"| send | `x := i yourself` | reference | 0 bytes | 4000000 | {send} ({send}–{send}) | 2 | 3 |"])
+            for build, loop, send in (("default", 100, 200), ("meta-1", 103, 204), ("meta-2", 98, 199),
+                                      ("fn-64", 120, 240), ("line-all", 107, 215), ("cgu-1", 80, 160)):
+                records.append({"kind": "run", "command": "code.interp", "status": 0, "config": build,
+                                "stdout": table(build, loop, send)})
+            (directory / "runs.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
+            self.assertEqual(ps.stage2_pads(directory), [256, 640, 512, 128])
+            self.assertEqual(ps.code2_builds(directory, LINUX), ["line-all", "meta-2"],
+                             "the slowest and the fastest beside default, fn-64 and cgu-1")
+            with self.assertRaisesRegex(RuntimeError, "no records"):
+                ps.stage2_pads(directory / "missing")
 
 
 class CommandLineTests(unittest.TestCase):
