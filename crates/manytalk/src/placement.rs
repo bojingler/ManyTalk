@@ -481,7 +481,13 @@ mod tests {
         for pad in [128usize, 1000, 3968] {
             let (value, d) = padded(pad, || pad + 1);
             assert_eq!(value, pad + 1);
-            assert!(d.frames >= 2 && d.reached() >= pad, "{pad}: {d:?}");
+            // A frame is 48 bytes in a release build here and some 270 in a debug build, so a
+            // small pad may be reached in one.
+            assert!(d.frames >= 1 && d.reached() >= pad, "{pad}: {d:?}");
+            assert!(
+                d.frames >= 2 || d.frame >= pad,
+                "one frame only when it spans the pad: {d:?}"
+            );
             assert!(d.frame >= 16, "a frame holds its array: {d:?}");
             assert!(d.reached() < pad + d.frame, "within a frame: {d:?}");
             assert_eq!(d.reached(), d.frames * d.frame, "frames of one size: {d:?}");
