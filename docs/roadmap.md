@@ -2259,8 +2259,12 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   system's, the memories apart; the kit (WS-P3.1, merged 2026-11-02, with the owner's addition
   D56: hyper-threads against real cores), the three machines' runs (the release machine's,
   WS-P3.4, the Windows machine's with ProBalance off (D57), WS-P3.3, and the Linux machine's,
-  WS-P3.2, all merged 2026-11-03) and the analysis (WS-P3.5); ADR-025 (Proposed, 2026-11-02; its
-  two questions decided by D55).
+  WS-P3.2, all merged 2026-11-03) and the analysis (WS-P3.5, done 2026-11-03: the decomposition
+  of every row into the processor's share and the system's in `RESULTS.md`'s section "…: the three
+  machines compared", ADR-025's answers to S1–S6, the levers' measured effects for the owner's
+  decision on builds, the first hints on the hypervisor's influence and the round's open findings
+  in its notes) — the round is complete. ADR-025 stays Proposed (2026-11-02; its two questions
+  decided by D55): its acceptance is the owner's.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

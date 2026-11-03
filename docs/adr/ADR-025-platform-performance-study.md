@@ -996,3 +996,262 @@ timeout, 2 s between tries) and changed nothing, as the integrator asked.
    rules) kept H19 and H20 running through the drops; the check that makes such a hold trustworthy
    afterwards is the boot time against the hold's start (`uptime -s`, `/proc/stat`'s `btime`), its
    end record and its readings.
+
+## Implementation notes of slice P3.5 (WS-P3, 2026-11-03)
+
+Slice WS-P3.5 analysed the round's measurements, all three machines' sections merged on main
+41f62eb0, documents only (F.2): no code, no measurement, no hold, no remote machine. Its tables are
+`crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the three
+machines compared"; every number there and here is computed from the three sections' t (lo–hi) or,
+for set C's sums, from the run records' results files (E), by the slice's scratch scripts, kept
+with the round's records outside the repository and reproducible from them. The round decides
+nothing (D54, F.4): these notes answer S1 to S6 (A.1), name each of F.4's levers with its measured
+effect for the owner's decision on builds after the round, give the first hints on the
+hypervisor's influence the owner asked for with D55, note what each platform could still
+optimize, and collect the round's open findings for the integrator. A factor below is a ratio of
+times; P is the Linux machine over the release machine, O the Windows machine over the Linux
+machine (A.2).
+
+**The answers (A.1).**
+
+- **S1, absolute costs** (the section's tables of S1). The release machine is the fastest on one
+  core and on nearly every row at 15 workers. One core's interpreter loops take the Windows
+  machine 1.34 to 2.03 times its time (the garbage loop the most) and the Linux machine 1.39 to
+  1.95 times; the categories' programs take Windows 1.17 to 1.93 times the release machine's time,
+  less where Windows' wake or its many workers win (the 15-worker round trips 0.94 to 1.41, the
+  TM's disjoint commits at 15 workers 0.87, the TM bench's own loop 0.49) and more where its heap
+  arm costs (the collector's pauses 2.07 to 2.41, the heap accessor 2.37, the rollback of 10 001
+  undo entries 4.58). The suites take 28.3, 36.7 and 42.1 s under the reference executor, 28.5,
+  44.4 and 42.4 s at 15 workers and 28.5, 46.6 and 42.9 s at each machine's default (15, 127 and
+  63 workers), the Windows machine 1.49 to 1.50 times the release machine on all three — ADR-024's
+  notes of N2.1 read 1.43 and 1.47 (data, before D57). At the defaults the x86 machines' many
+  workers outrun the release machine's 15 where a row scales: G.5's 10 µs bodies in 41 and 51 ms
+  against 99.5.
+- **S2, the split** (the columns P and O of the section's tables of S1; the parts in its "The parts
+  (A.3)"). The processor's share is the larger on nearly every row: P is 1.3 to 1.9 on the
+  image-level rows and O 0.6 to 1.3, so that the suite's 1.49 is P 1.30 × O 1.15 under the reference
+  executor (the processor 66 % of the logarithm) and P 1.56 × O 0.96 at 15 workers. P is the
+  processor as the Linux machine runs it, its clock as that machine is configured, so how much of P
+  belongs to the processor and how much to the system rests on the clock's cause, which the round
+  did not separate (open finding 7). O exceeds P where Windows' system or its heap arm costs: the
+  collector over live heaps (O 1.60 to 2.56 against P 0.89 to 1.31), the rollback of 10 001 undo
+  entries (2.95 against 1.55), the timed waits (the tick, O 15) and process start (5.23); O falls
+  below 1 where the Windows machine's clock or Windows' wake wins — one core's loops 0.78 to 0.82,
+  the 15-worker round trips 0.62 to 0.71, context establishment 0.35 to 0.91. The memory's part is 1
+  on every row (S3).
+- **S3, the memory** (the section's table "The memory (S3)" and its test of memory-bound rows). Past
+  an L3 slice the Windows machine's memory (eight channels at 7 200 MT/s, each memory as its
+  machine's firmware sets it: open finding 7) answers a dependent load in 0.84 to 0.89 of the Linux
+  machine's time (seven registered channels at 6 400) and streams 1.37 times its bandwidth on one
+  thread, 1.93 and 3.37 times on one thread a core (a read and a copy) — more than the 0.78 of peak
+  the channels predict (an open finding) —, while eight threads on Windows share one L3 slice's link
+  (70 GB/s against Linux's 165). No row of set A is memory-bound on both x86 machines: the
+  collector's cost per MB live grows past 32 MB on the release machine and on Windows, and falls on
+  Linux. So O's memory part is 1, and the two memories show in the probes alone. Against the release
+  machine, the DRAM latency's 1.19 to 1.23 is the TLB's reach: glibc's huge pages (V6) leave 1.01 to
+  1.08 of it.
+- **S4, the system's parts** (the section's tables of the primitives and of the parts). The tick:
+  V3 explains the timed waits entirely (a 1 ms `park_timeout` lasts 1.03 ms with our own request
+  against 15.96), moves neither the futures demo nor the round trips, and slows the suite at 63
+  workers by 6 % (the idle workers' 2 ms parks end on time). The wake: Windows' park/unpark round
+  trip takes 0.70 µs, 0.15 of Linux's, which the 15-worker round trips and context establishment
+  show. Thread spawn costs Windows 1.50 to 1.65 times Linux's time, process start 5.23 times
+  (`--version`; with the image's load 1.09 times). Commit and first touch: the system allocator's
+  first touch costs Windows 0.50 of Linux's time, the heap's 1.16 and its warm writes 3.25 — the
+  arm. The groups' placement (V2): Windows' own placement of 15 workers costs what one thread per
+  core costs (0.92 to 1.04), both threads of eight cores 0.48 to 1.55 (hand-offs faster, parallel
+  rows slower), and 64 workers packed onto group 0's 32 cores 1.15 to 1.36 times Windows' own
+  placement. The allocator: a small allocation costs 4.32 times Linux's on one thread and 3.47 on
+  15, the largest unpriced candidate for the suites' remainder. The hypervisor's root partition:
+  not separated (the hints below). ManyTalk's Windows arm (V4, Found 1): 1.09 to 1.29 on the
+  interpreter's loops, 1.97 on the garbage loop, 2.06 to 2.30 on the collector's pauses, 1.22 on
+  the reference suite.
+- **S5, the processor's parts** (the section's "One core: the interpreter (S5)" and its parts; the
+  x86 sections' `smt` and `wake` tables, and their V1 and V2 tables of D56's equal counts). One
+  core's interpreter throughput: the Threadripper as the Linux machine runs it takes 1.39 to 1.95
+  times the M4 Max's time, and the same processor model as the Windows machine runs it 0.77 of the
+  Linux machine's time (the clock: the chase in L1) — the power plan against the governor, the
+  machines' firmware or both, not separated (open finding 7); with the zeroed semispaces the Windows
+  build interprets at 1.02 to 1.33 times the release machine's time (`Float` 1.79). Code generation
+  (V5): `znver5` names 1.01 to 1.15 of P on the interpreter's loops, the release machine's `native`
+  nothing. Page size (V6): nothing on the interpreter, 2.36 to 3.75 of the first touch, 1.14 to 1.18
+  of the chase past the TLB's reach. The hand-offs: a spin round trip within a core 0.055 µs, within
+  an L3 slice 0.085 and across slices 0.370 on Linux, 0.083 on the release machine; Linux's own
+  placement of a pair crosses slices (0.206). SMT, D56's named part: the yield is 1.40 (Linux) and
+  1.13 (Windows) for the interpreter, 1.45 and 1.43 for the integer loop, 1.91 and 1.89 for the
+  chase, 1.12 and 1.03 for the streaming read; k workers on k/2 cores' both threads take 1.02 to
+  1.81 times the time of k cores on Linux (k = 8 to 64) and 1.13 to 1.76 times on Windows (k = 8 to
+  32).
+- **S6, scaling** (the section's "S6: scaling (set B)"). G.5's program outside a transaction scales
+  to each machine's size — 9.86× at the release machine's 15 workers, 33.95× at Linux's 63 and
+  36.10× at 127, 24.91× at Windows' 63 and no more at 127 —, Windows and Linux even to 31 workers
+  and Windows the slower from 63 on (O 1.16 and 1.27). The 1 ms futures scale to 38 to 40× on both
+  x86 machines, bound by the one producer, which bounds the 10 µs futures at 4 workers everywhere
+  (2.27 to 2.46×). Inside one transaction with window 16 the rows stop at 8 to 15 workers on every
+  machine, the family's serial bookkeeping, where keeping the workers on one L3 slice helps (Linux's
+  `w15-smt` 241 against 347 ms). The allocating rows stop at 31 to 63 workers and fall beyond, the
+  collector's serial fraction (§29.1) and the tables' write lock. Sharing cores costs both x86
+  machines at equal worker counts (D56, S5).
+
+**F.4's levers, with their measured effects** — each the variant's time over the default's on the
+rows it ran, the range over those rows and, for a headline row, its spread; for the owner's
+decision on builds after the round (D54), none recommended here:
+
+1. *The timer request* (V3, `timer-period`, `timeBeginPeriod(1)` for our own process, Windows):
+   a 1 ms `park_timeout` lasts 1.034 ms (1.012–1.066) against 15.960 (15.801–15.989), 0.065
+   (0.063–0.067); `Condvar::wait_timeout` the same; a 10 ms wait 10.26 to 10.49 ms against 15.96
+   and 15.99; N2.1's probe 2.465 ms a sleep against 15.750, 0.157 (0.153–0.159); `thread::sleep`
+   unmoved (0.999); the futures demo 0.98 to 1.02, the round trips 0.92 to 1.02; the suite at 15
+   workers 1.002 (0.991–1.012), at 63 workers 1.063 (1.049–1.080) — slower.
+2. *The workers over both groups and the default worker count* (V2, set B, set C, Windows): 127
+   workers over both groups against the default 63 change set B's rows by 0.96 to 1.17 (the 1 ms
+   futures 0.96 (0.94–0.97), the allocating rows 1.13 and 1.17); 64 workers packed onto group 0's
+   32 cores (`k64-smt`) take 1.15 to 1.36 times Windows' own placement on G.5's program outside a
+   transaction and the 1 ms futures (1.00 to 1.03 inside a transaction and for the shorter
+   futures); at 15 workers one thread per core takes 0.92 to 1.04 of Windows' own placement's
+   time; k workers on k/2 cores' both threads 1.13 to 1.76 for k = 8 to 32; the suite at 63
+   workers takes 1.01 of its time at 15 (42.9 against 42.4 s). On Linux, 127 against 63: 0.93 to
+   1.19, the suite 1.05 of 15 workers'.
+3. *The x86 builds' code-generation level* (V5, Linux): `-C target-cpu=znver5` 0.870 to 0.997 on
+   the interpreter's loops (C.1's `Plain` 0.929 (0.888–0.950)), the reference suite 0.937 (the
+   section's own); `x86-64-v3` 0.886 to 0.984 (`Plain` 0.889 (0.868–0.921)), the suite 0.885;
+   the memory probes 0.94 to 1.05, the String rows 0.83 to 1.10, `tm_costs` 0.85 to 1.20 (P3.2's
+   section). On the release machine `native` (`apple-m4`) 0.993 to 1.015, the suite 1.002.
+4. *The heap's Windows arm* (V4, `zeroed-semispaces`): the interpreter's loops 0.51 to 0.91
+   (`loop` 0.914 (0.880–0.923), the garbage loop 0.507 (0.500–0.528)), the reference suite 0.822
+   (0.810–0.828), the collector's pauses 0.43 to 0.50 (1 GB on one worker 0.435 (0.430–0.439)),
+   its rate 0.81 to 0.83, the heap's first touch 0.55 and its warm writes 0.23; its price, 4 GiB of
+   commit per `manytalk` process at once (P3.1's finding 4; ADR-024's Context item 7).
+5. *Huge pages* (V6, `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`, Linux): the first touch 0.42 (the
+   heap's semispaces) and 0.27 (the system allocator); the chase from 4 MiB on 0.85 to 0.93 (4 GiB
+   0.852 (0.848–0.871)), at 32 MiB 0.501 (0.352–0.532); the interpreter's loops 0.94 to 1.05, the
+   collector's pauses 0.98 to 1.01, the suite 1.014 (0.961–1.067): no difference.
+
+**First hints on the hypervisor's influence** (D55: no O1 ran — these are hints from O's
+remainders and the system's parts, not measurements, and the question remains open).
+
+- *Where it does not show.* In-process computation: the interpreter's loops and the TM bench's own
+  loop run on Windows at the clock's 0.77 of Linux's time or faster (open finding 1 below), so the
+  root partition costs nothing measurable in user-mode compute; the wake: Windows' park/unpark
+  round trip 0.70 µs against Linux's 4.80; the timed waits: the tick, which our own process's
+  request (V3) removes to within 35 µs of the time asked; the memory past the TLB's reach: the
+  chase over 64 MiB to 4 GiB in 0.84 to 0.89 of Linux's time with 4 KiB pages on both, where a
+  costly nested page walk would show first; the system allocator's first touch, 0.50 of Linux's.
+- *Where it could hide.* Process start (`manytalk --version` 3.92 ms against 0.75, O 5.23), where
+  the hypervisor's code-integrity checks stand beside Defender's real-time scan of a new process;
+  thread creation (1.50 to 1.65 times Linux's); and the collector over 1 GB (open finding 5): its
+  remainder after the clock and the arm grows with the heap — 1.00 at 10 MB, 1.04 at 100 MB, 1.34
+  at 1 GB on one worker —, a pattern a cost per TLB miss under the root partition's nested paging
+  would make, though the chase shows none.
+- *What would answer it.* An A/B session with VBS and HVCI off (O1, a restart, changed and
+  restored by the owner, as C.2 has it) against the standard installation, on the rows above:
+  `process`, `spawn`, `gc_costs --only heap`, the `memory` chase past 64 MiB and set C. C.2's
+  expectation stands: the in-cache interpreter loops should not move. O2 (a Defender exclusion of
+  the work directory) would take the process start's share apart.
+
+**What can still be optimized, by platform** (from the measured effects above; for the owner):
+
+- *Windows.* The heap's arm is the largest measured lever (V4: the reference suite 0.82, the
+  collector's pauses 0.43 to 0.50), at 4 GiB of commit per process; the system allocator, 4.32
+  times Linux's cost per small allocation, is the largest unpriced candidate for the suites'
+  remainder (1.22 after the clock and the arm); the timer request puts the timed waits on time at
+  6 % of the suite at 63 workers; one group's 63 workers against both groups' 127 changes the
+  scaling rows by 0.96 to 1.17, while packing onto one group's cores costs 1.15 to 1.36; `Float`
+  addition costs 1.5 times beyond the parts (open finding 2); a process starts in 5.2 times Linux's
+  time, which the tools' tests feel (ADR-024's notes of N1.2: 59 s against 27).
+- *Linux* (a measuring build; the Linux version is M10's, Found 7). The code-generation level
+  (`x86-64-v3` 0.885 of the suite, `znver5` 0.937); huge pages for first touch and large working
+  sets (0.27 to 0.42, the chase 0.85 to 0.93), the interpreter and the suite unmoved; the parallel
+  executor's cost in the suite (21 % at 15 workers over the reference executor, where the other
+  machines read 1 %: open finding 8); the placement of hand-offs (`w15-smt` makes a 15-worker future
+  round trip 4.38 µs against 8.18 where the system puts the workers); and the clock: the same
+  processor model runs at 0.77 of the Linux machine's time on the Windows machine — Windows' High
+  performance plan against Linux's `powersave` with EPP `balance_performance`, or the two machines'
+  firmware (boost and power limits, Precision Boost Overdrive, the memory profile; never read, the
+  Windows machine's not at its defaults), or both. What would tell them apart: a read-only reading
+  of the cores' frequency under a single-threaded load on both machines, or a session with Linux's
+  EPP at `performance` (a configuration change, the owner's, C.2).
+- *The release machine.* A timed wait overshoots by half the time asked (P3.4's finding 1), so the
+  parallel executor's 2 ms idle park lasts about 3 ms; `native` changes nothing (V5); the wake is
+  bimodal (P3.4's finding 3).
+
+**The round's open findings, collected** (recorded for the integrator, none fixed; the earlier
+slices' notes stand as they are, and corrections are made here):
+
+1. *Windows timings taken before D57*: ProBalance was on through slice P3.1's smoke runs on the
+   Windows machine — its table "The smoke runs", the `smt` section's first numbers, the probes of
+   200 sleeps (3 102 and 3 141 ms; 502 and 498 ms) and of `run --eval '3 + 4'`'s commit —, and
+   through slice P3.3's preparation (its probes, P3.1's finding 8's runs); off from 2026-11-02
+   18:39:55, before every hold (P3.3's notes). Earlier Windows timings ran before D57 with
+   ProBalance's state unrecorded: ADR-024's notes of slice N2.1 (the suites' 42.4 and 44.5 s and
+   their `--level0` and fault-injection runs, `scripts/check.sh` 25 min 4 s, the groups' fixed
+   workload 6.48 to 3.16 s, B.8's 200 sleeps in 3 154 ms, the release gate's rehearsal and the
+   soak's 4.25 s a seed) and ADR-024's "Verification on the owner's machine" (the 0.2.0 gate's
+   5 h 47 min, its steps' seconds, step 5's 10.43×, 11.09× and 4.81×, `scripts/check.sh` 1 500 s),
+   which this record's Context cites. The holds since read, for the suites, 42.1 and 42.9 s
+   (reference, 63 workers) where N2.1 read 42.4 and 44.5 on an earlier commit.
+2. *`tx_costs` prints the build's absolute path in its `Plain` table* (P3.4's review; P3.2's
+   finding 2, P3.3's departure 8): every section rewrites it, as a bench printing the build's name
+   or a relative path would not need — a change of the bench, the integrator's to weigh.
+3. *The driver's `--only` cannot take an id beginning with `-`* (P3.2's finding 1, met in P3.1's
+   smoke run as `--only -k8`): argparse stops with its usage error; `costs-k8` selects the same.
+   Inside a list it is taken (the Linux section's H8 ran `…,V1.gc_costs-63,-k64`).
+4. *The per-section benches never repeat a marked section* (P3.4's finding 5, P3.3's finding 4):
+   D.4's single repeat reaches the bracketed benches' runs (`level0_costs`, `platform_costs`) and
+   the driver's suite runs only; a marked section of `sched_costs`, `family_costs`, `tx_costs`,
+   `tm_costs`, `commit_clock` or `gc_costs` stays in its session's numbers (none was marked in both
+   sessions on any machine).
+5. *This record's toolchain wording* (P3.3's finding 1): the table "The three machines" names the
+   Windows machine's toolchain "rustc 1.99.1, the work directory's override"; inside the checkout
+   the repository's `rust-toolchain.toml` (`channel = "stable"`) is the nearer and wins over the
+   work directory's `rustup override`, so the builds used the account's `stable` — the same
+   compiler, 1.99.1 of commit 58cf8f9c3, which the driver checked at every hold. Read: "rustc
+   1.99.1, the account's `stable`, which `rust-toolchain.toml` selects".
+6. *The analysis's own* (RESULTS.md's "What the parts leave open", eleven remainders beyond their
+   spreads): the interpreter on Windows 7 to 15 % faster than its clock once the arm is out; the
+   boxed `Float` 1.5 times on Windows; the rows V4 did not run, whose remainders after the clock
+   (1.05 to 1.68) are of the arm's size, unpriced; the rollback of 10 001 undo entries (3.81); the
+   collector over 1 GB (1.34 and 1.44, growing with the heap); context establishment (Windows' wake,
+   uncounted); the suites (1.22 to 1.26: the allocator a candidate); Linux's parallel executor in
+   the suite (21 % at 15 workers); hand-offs across L3 slices (the TM's disjoint commits, the 8-way
+   kernel with the flag on); Linux's bandwidth on every core below its channels' 0.78; Windows'
+   high-resolution sleep (1.52 ms for 1 ms) and its 1 ms timer (2.47 ms a sleep in N2.1's probe).
+   Runs of the round's own kinds would price parts these remainders carry: V4 over set A's rows
+   and the suites at 15 and 63 workers, V1 over `commit_clock`, and O1.
+7. *A.2's premise "one processor" holds for the model, not for the firmware*: the two x86 machines
+   are two installations of one processor model whose firmware settings — boost and power limits,
+   Precision Boost Overdrive, the memory profile — were never read, and the Windows machine's
+   firmware is not at its defaults (its memory at 7 200 MT/s on modules rated 4 800, the Linux
+   machine's at 6 400). The clock part (W / L 0.77) and the memory's — the latency's 0.84 to 0.89
+   past an L3 slice and the bandwidth beyond the channels' prediction — may belong to the machines'
+   firmware as much as to their systems. O holds them by A.2's definition, the Windows machine
+   against the Linux machine as each is configured; P carries the Linux machine's clock as
+   configured, so the split of P and O between the processor and the system rests on the cause (the
+   Linux note above names what would tell the clock's causes apart; RESULTS.md's "What A.2's premise
+   leaves open").
+
+**What the three sections leave inconsistent** (recorded; the sections stand, F.2):
+
+1. The Windows section's V2 table of subdivisions at 127 workers (H10) prints the allocating
+   callbacks' elapsed time third and unnamed (`elapsed, ms`, 115.0, without its configuration),
+   where its 63-worker sibling names it `elapsed, ms: free` after the allocating inline loop: one
+   column out of place.
+2. The release machine's section heads its wake column "µs per round trip, median (range over
+   runs)" and its timer column "median (range of the runs' medians)" — the bench's own words —
+   while its cells are t over the four holds with their range, as its "Reading the tables" says;
+   the x86 sections head them "µs per round trip" and "median".
+3. The release machine's set C takes the suite's own `run.duration_ms` as t (28.27 and 28.47 s),
+   the x86 sections the wall time from start to exit; the comparison uses the wall time from the
+   records on all three (28.29 and 28.49 s there), the two within 0.3 % on every machine.
+4. Conventions differ, none wrong: the release machine's section prints numbers without thousands
+   separators and keeps its constant columns, the x86 sections separate thousands and move the
+   constant columns to notes; the Linux section names a variant's configuration after "—", the
+   Windows section after ":".
+5. P3.1's smoke runs read the Windows interpreter's SMT yield 1.12× with ProBalance on; the holds
+   read 1.13 to 1.15× (P3.3's finding 2) — consistent, the earlier reading data.
+
+**What the slice changed.** RESULTS.md's comparison section in place of its placeholder; these
+notes; `docs/architecture.md`'s sentence on the platform study's sections (F.2); the roadmap's
+bullet of the platform study, the analysis done and the round complete; the CHANGELOG's line. No
+code, no check and no other section changed; this record stays Proposed, its acceptance the
+owner's.

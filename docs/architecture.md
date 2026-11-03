@@ -1839,7 +1839,13 @@ sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the
 9e0b819)" holds the flag's numbers, its heading not naming the baseline, which stays the flag-off
 one (ADR-022 G.1). The second sibling, "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2,
 every row of G.1 on c28a66e)" (slice WS-P2.2), measures every row of G.1 with the flag on against
-the flag off, with the go/no-go table of G.5 and the flag-off rows G.4 needs (section 7).
+the flag off, with the go/no-go table of G.5 and the flag-off rows G.4 needs (section 7). The
+platform study (ADR-025; the owner's decision D54, measuring only) adds four sections, no heading
+naming the baseline: "The platform study (ADR-025): the release machine", "…: the owner's Linux
+machine" and "…: the owner's Windows machine" (slices WS-P3.4, WS-P3.2, WS-P3.3), one measurement
+set run identically on each, and "…: the three machines compared" (slice WS-P3.5), which splits
+each ratio of the Windows machine to the release machine into the processor's share and the
+system's, the memories apart, with its parts and remainders (ADR-025 A.2, A.3); data, not checks.
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

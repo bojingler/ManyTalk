@@ -57,6 +57,17 @@ from 0.1.0 on.
   faster), twenty-one holds, in `crates/mt-conformance/benches/RESULTS.md`'s section "The
   platform study (ADR-025): the owner's Linux machine". Data, not checks: D39's checks are
   untouched.
+- The platform study's analysis (ADR-025 A.2, A.3, F.4; slice WS-P3.5), documents only: the
+  section "The platform study (ADR-025): the three machines compared" of
+  `crates/mt-conformance/benches/RESULTS.md` splits each row's ratio of the Windows machine to the
+  release machine into the processor's share (the Linux machine over the release machine: 1.3 to
+  1.9 on the image-level rows) and the system's (Windows over Linux, the memories apart: 0.6 to
+  1.3, the collector 1.6 to 2.6; the two x86 machines' clocks differ, by their systems or their
+  firmware, not separated), with the parts the variants and probes price and the remainders left
+  open, and ADR-025's notes answer S1 to S6 and give each lever's measured effect for the
+  owner's decision on builds (the heap's Windows arm: the reference suite 0.82; the timer request;
+  the workers over both groups; `x86-64-v3`: the Linux suite 0.885; huge pages) and the first
+  hints on the hypervisor's influence. The round is complete; ADR-025 stays Proposed.
 
 ## [0.2.0] - 2026-11-02
 
