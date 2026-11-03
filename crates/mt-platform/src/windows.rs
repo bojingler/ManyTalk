@@ -345,6 +345,210 @@ impl Drop for TimerPeriod {
     }
 }
 
+/// The measuring build `placement` (ADR-025 H.4, "the real placement"; slice WS-P3.7; never
+/// shipped): [`Reservation`](placement::Reservation) as above, but lending its words from an offset
+/// past a 2 MiB boundary while one is set — reserved larger by 2 MiB and the offset, committed page
+/// by page from the lent start as the default's are from its base, released whole. The same two
+/// foreign functions, `VirtualAlloc` and `VirtualFree`; kept apart from the default's type, which
+/// stays as it is, so that the default build's code does not change (H.7's D.1).
+#[cfg(feature = "placement")]
+pub(crate) mod placement {
+    use std::ffi::c_void;
+    use std::io;
+    use std::ptr::{self, NonNull};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    use super::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE};
+    use super::{VirtualAlloc, VirtualFree};
+
+    /// The boundary the offset is counted from: 2 MiB, a large page.
+    const BOUNDARY: usize = 2 << 20;
+
+    /// The offset in bytes, or [`usize::MAX`] for none: lend from the reservation's base.
+    static OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    /// Sets the offset every reservation made from now on lends its words from: `Some(b)` lends
+    /// them `b` bytes past the first 2 MiB boundary inside it, `None` (the default) from its base.
+    /// `mt-heap`'s `Heap::set_placement_offset` sets it, checked there (a multiple of 8 below 2 MiB).
+    pub fn set_reservation_offset(offset: Option<usize>) {
+        OFFSET.store(offset.unwrap_or(usize::MAX), Ordering::Release);
+    }
+
+    /// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)`, lending its words from
+    /// `lent` — its base, or past the first 2 MiB boundary inside it by the offset —, whose pages
+    /// are committed from there as it fills and which is released with `VirtualFree` when dropped:
+    /// the contract of the default build's `Reservation`, the lent start moved.
+    #[derive(Debug)]
+    pub struct Reservation {
+        base: NonNull<u8>,
+        lent: NonNull<u8>,
+        bytes: usize,
+        /// Bytes committed from `lent`; the default's field, counted from the lent start.
+        committed: AtomicUsize,
+    }
+
+    // SAFETY: as for the default build's `Reservation`: a range of the process's address space,
+    // owned by this value, which `VirtualAlloc` and `VirtualFree` may serve from any thread.
+    unsafe impl Send for Reservation {}
+    // SAFETY: as for the default build's: every method takes `&self`, commits of overlapping ranges
+    // are allowed, the prefix only grows through an atomic maximum, and the lent words are atomics.
+    unsafe impl Sync for Reservation {}
+
+    impl Reservation {
+        /// Reserves `bytes` of address space to lend — 2 MiB and the offset more while one is set
+        /// —, committing none of it. Zero bytes, or more than the address space has free, is an
+        /// error, as the default's is.
+        pub fn new(bytes: usize) -> io::Result<Reservation> {
+            if bytes == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a reservation of no bytes",
+                ));
+            }
+            let offset = match OFFSET.load(Ordering::Acquire) {
+                usize::MAX => None,
+                b => Some(b),
+            };
+            let reserved = match offset {
+                None => Some(bytes),
+                Some(b) => bytes.checked_add(BOUNDARY + b),
+            }
+            .ok_or_else(|| io::Error::other("the reservation does not fit the address space"))?;
+            // SAFETY: as in the default's `new`: a null address asks the system to choose the
+            // range, reserving touches no memory, and the result is null or a fresh reservation of
+            // at least `reserved` bytes, which this value owns from here on.
+            let base =
+                unsafe { VirtualAlloc(ptr::null_mut(), reserved, MEM_RESERVE, PAGE_NOACCESS) };
+            let Some(base) = NonNull::new(base.cast::<u8>()) else {
+                return Err(io::Error::last_os_error());
+            };
+            let skip = match offset {
+                None => 0,
+                Some(b) => {
+                    (base.as_ptr() as usize).next_multiple_of(BOUNDARY) - base.as_ptr() as usize + b
+                }
+            };
+            // SAFETY: `skip + bytes <= reserved` (at most 2 MiB and the offset lie before the lent
+            // start), so the lent start lies inside the reservation.
+            let lent = unsafe { base.add(skip) };
+            let reservation = Reservation {
+                base,
+                lent,
+                bytes,
+                committed: AtomicUsize::new(0),
+            };
+            if lent.as_ptr().align_offset(align_of::<AtomicU64>()) != 0 {
+                return Err(io::Error::other(
+                    "a reservation's lent start is not aligned for a word",
+                ));
+            }
+            Ok(reservation)
+        }
+
+        /// The number of bytes lent, as asked.
+        pub fn len(&self) -> usize {
+            self.bytes
+        }
+
+        /// Whether the reservation lends nothing (never: one of no bytes is refused).
+        pub fn is_empty(&self) -> bool {
+            self.bytes == 0
+        }
+
+        /// The number of bytes committed from the lent start.
+        pub fn committed(&self) -> usize {
+            self.committed.load(Ordering::Acquire)
+        }
+
+        /// Commits the first `bytes` from the lent start, as the default's `commit_to` commits
+        /// them from its base: the pages past the committed prefix (Windows rounds the range out
+        /// to whole pages), zeroed, the prefix growing to `bytes`.
+        pub fn commit_to(&self, bytes: usize) -> io::Result<()> {
+            if bytes > self.bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "more bytes to commit than the reservation holds",
+                ));
+            }
+            let from = self.committed.load(Ordering::Acquire);
+            if bytes <= from {
+                return Ok(());
+            }
+            // SAFETY: `from < bytes <= self.bytes`, and the lent bytes lie inside the reservation
+            // this value keeps until its drop; committing makes the pages readable and writable
+            // and alters no memory any Rust value refers to (the default's argument).
+            let done = unsafe {
+                VirtualAlloc(
+                    self.lent.as_ptr().add(from).cast::<c_void>(),
+                    bytes - from,
+                    MEM_COMMIT,
+                    PAGE_READWRITE,
+                )
+            };
+            if done.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            self.committed.fetch_max(bytes, Ordering::Release);
+            Ok(())
+        }
+
+        /// The committed prefix from the lent start as atomic words.
+        pub fn committed_words(&self) -> &[AtomicU64] {
+            let words = self.committed.load(Ordering::Acquire) / size_of::<AtomicU64>();
+            // SAFETY: as in the default's `committed_words`, from the lent start: aligned for a
+            // word (checked in `new`), the first `words` words inside the committed prefix, which
+            // stays readable and writable until the drop the borrow cannot outlive, and reached as
+            // atomics alone.
+            unsafe { std::slice::from_raw_parts(self.lent.as_ptr().cast::<AtomicU64>(), words) }
+        }
+    }
+
+    impl Drop for Reservation {
+        fn drop(&mut self) {
+            // SAFETY: `base` is the address `VirtualAlloc(MEM_RESERVE)` answered, released once
+            // here with size 0, as `MEM_RELEASE` requires; no borrow of the lent words outlives
+            // the value.
+            unsafe {
+                VirtualFree(self.base.as_ptr().cast::<c_void>(), 0, MEM_RELEASE);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// ADR-025 H.4: with an offset set, the lent words begin that far past a 2 MiB boundary
+        /// and are committed from there; without one, from the reservation's base. One test, since
+        /// the offset is the process's setting.
+        #[test]
+        fn a_reservation_lends_from_its_offset() {
+            for b in [0usize, 16, 2048] {
+                set_reservation_offset(Some(b));
+                let reservation = Reservation::new(16 << 20).unwrap();
+                assert_eq!(reservation.len(), 16 << 20);
+                assert!(reservation.committed_words().is_empty());
+                reservation.commit_to(5000).unwrap();
+                let words = reservation.committed_words();
+                assert_eq!(words.len(), 5000 / 8);
+                assert_eq!(words.as_ptr() as usize % BOUNDARY, b, "offset {b}");
+                words[624].store(7, Ordering::Relaxed);
+                reservation.commit_to(1 << 20).unwrap();
+                assert_eq!(
+                    reservation.committed_words()[624].load(Ordering::Relaxed),
+                    7
+                );
+                assert!(reservation.commit_to((16 << 20) + 1).is_err());
+            }
+            set_reservation_offset(None);
+            let plain = Reservation::new(1 << 20).unwrap();
+            plain.commit_to(8).unwrap();
+            assert_eq!(plain.committed_words().as_ptr() as usize % (64 << 10), 0);
+            assert!(Reservation::new(0).is_err());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

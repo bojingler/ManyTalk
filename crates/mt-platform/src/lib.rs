@@ -15,6 +15,10 @@
 //!   start as it fills and lent as atomic words, released with `VirtualFree` when dropped: the
 //!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6).
 //!
+//! In the measuring build `placement` (ADR-025 H.4; slice WS-P3.7) `Reservation` lends its words
+//! from an offset past a 2 MiB boundary while one is set (`set_reservation_offset`), reserving that
+//! much more with the same two calls; no foreign function is added for it.
+//!
 //! `timeBeginPeriod` joins them in a measuring build alone (ADR-025 V3; ADR-007's note of slice
 //! WS-P3.1): behind the feature `timer-period`, `TimerPeriod` asks Windows for a 1 ms system timer
 //! for the process's life and ends the request when dropped — for the platform study's variant
@@ -44,7 +48,18 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{FileType, Readiness, Reservation, file_type, fill_random, wait_readable};
+pub use windows::{FileType, Readiness, file_type, fill_random, wait_readable};
+
+#[cfg(all(windows, not(feature = "placement")))]
+pub use windows::Reservation;
+
+// The measuring build `placement` (ADR-025 H.4; slice WS-P3.7; never shipped): the reservation lent
+// from an offset past a 2 MiB boundary while one is set, the same calls made; the default build's
+// reservation beside it under its own name.
+#[cfg(all(windows, feature = "placement"))]
+pub use windows::Reservation as DefaultReservation;
+#[cfg(all(windows, feature = "placement"))]
+pub use windows::placement::{Reservation, set_reservation_offset};
 
 #[cfg(all(windows, feature = "timer-period"))]
 pub use windows::TimerPeriod;

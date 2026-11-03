@@ -19,3 +19,8 @@ workspace = true
 # `timeBeginPeriod` and `timeEndPeriod` (`winmm`) for the process that holds it — the one foreign
 # pair ADR-007's note adds behind this feature alone. No default build compiles it.
 timer-period = []
+# A measuring build's data placement (ADR-025 H.4; slice WS-P3.7; never shipped): `Reservation`
+# lends its words from an offset past a 2 MiB boundary while one is set (`set_reservation_offset`),
+# committed page by page as the default's are; no foreign function is added. No default build
+# compiles it; `mt-heap`'s feature `placement` forwards to it on Windows.
+placement = []
