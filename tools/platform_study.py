@@ -416,10 +416,12 @@ PLACEMENT_ZERO = "shift=00,offset=none,pad=0000"
 STACK_ROWS = "loop,send,Float,object,Plain"
 # The kit's `perf stat` events (question 7; the owner's decision D58): user-space counts of our own
 # processes under `kernel.perf_event_paranoid` 2 — cycles, instructions, the first-level
-# instruction cache's misses, branch misses and the iTLB's misses; Zen 5's op-cache events by the
-# names `perf list` gives them there (ADR-025's notes of slice P3.7). `--perf default` names them.
-PERF_EVENTS = ("cycles:u,instructions:u,L1-icache-load-misses:u,branch-misses:u,iTLB-load-misses:u,"
-               "op_cache_hit_miss.all_op_cache_accesses:u,op_cache_hit_miss.op_cache_miss:u")
+# instruction cache's misses, branch misses and Zen 5's op-cache misses, by the names `perf list`
+# gives them on the owner's Linux machine. Five, since the NMI watchdog holds one of Zen 5's six
+# counters there: six or more are multiplexed (counted 80 % of the time, ADR-025's notes of slice
+# P3.7); `--perf EVENTS` names another list (the iTLB's `iTLB-load-misses:u` among them).
+# `--perf default` names these.
+PERF_EVENTS = "cycles:u,instructions:u,L1-icache-load-misses:u,branch-misses:u,op_cache_hit_miss.op_cache_miss:u"
 
 
 def line_log2(facts: machine.Facts) -> int:
