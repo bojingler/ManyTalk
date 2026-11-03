@@ -1027,8 +1027,9 @@ machine (A.2).
   notes of N2.1 read 1.43 and 1.47 (data, before D57). At the defaults the x86 machines' many
   workers outrun the release machine's 15 where a row scales: G.5's 10 µs bodies in 41 and 51 ms
   against 99.5.
-- **S2, the split.** The processor's share is the larger on nearly every row: P is 1.3 to 1.9 on
-  the image-level rows and O 0.6 to 1.3, so that the suite's 1.49 is P 1.30 × O 1.15 under the
+- **S2, the split** (the columns P and O of the section's tables of S1; the parts in its "The
+  parts (A.3)"). The processor's share is the larger on nearly every row: P is 1.3 to 1.9 on the
+  image-level rows and O 0.6 to 1.3, so that the suite's 1.49 is P 1.30 × O 1.15 under the
   reference executor (the processor 66 % of the logarithm) and P 1.56 × O 0.96 at 15 workers.
   O exceeds P where Windows' system or its heap arm costs: the collector over live heaps (O 1.60
   to 2.56 against P 0.89 to 1.31), the rollback of 10 001 undo entries (2.95 against 1.55), the
@@ -1061,19 +1062,20 @@ machine (A.2).
   not separated (the hints below). ManyTalk's Windows arm (V4, Found 1): 1.09 to 1.29 on the
   interpreter's loops, 1.97 on the garbage loop, 2.06 to 2.30 on the collector's pauses, 1.22 on
   the reference suite.
-- **S5, the processor's parts.** One core's interpreter throughput: the Threadripper under Linux's
-  governor takes 1.39 to 1.95 times the M4 Max's time, and under Windows' power plan the same core
-  runs at 0.77 of Linux's time (the clock: the chase in L1); with the zeroed semispaces the Windows
-  build interprets at 1.02 to 1.33 times the release machine's time (`Float` 1.79). Code
-  generation (V5): `znver5` names 1.01 to 1.15 of P on the interpreter's loops, the release
-  machine's `native` nothing. Page size (V6): nothing on the interpreter, 2.36 to 3.75 of the
-  first touch, 1.14 to 1.18 of the chase past the TLB's reach. The hand-offs: a spin round trip
-  within a core 0.055 µs, within an L3 slice 0.085 and across slices 0.370 on Linux, 0.083 on the
-  release machine; Linux's own placement of a pair crosses slices (0.206). SMT, D56's named part:
-  the yield is 1.40 (Linux) and 1.13 (Windows) for the interpreter, 1.45 and 1.43 for the integer
-  loop, 1.91 and 1.89 for the chase, 1.12 and 1.03 for the streaming read; k workers on k/2 cores'
-  both threads take 1.02 to 1.81 times the time of k cores on Linux (k = 8 to 64) and 1.13 to 1.76
-  times on Windows (k = 8 to 32).
+- **S5, the processor's parts** (the section's "One core: the interpreter (S5)" and its parts; the
+  x86 sections' `smt` and `wake` tables, and their V1 and V2 tables of D56's equal counts). One
+  core's interpreter throughput: the Threadripper under Linux's governor takes 1.39 to 1.95 times
+  the M4 Max's time, and under Windows' power plan the same core runs at 0.77 of Linux's time (the
+  clock: the chase in L1); with the zeroed semispaces the Windows build interprets at 1.02 to 1.33
+  times the release machine's time (`Float` 1.79). Code generation (V5): `znver5` names 1.01 to 1.15
+  of P on the interpreter's loops, the release machine's `native` nothing. Page size (V6): nothing
+  on the interpreter, 2.36 to 3.75 of the first touch, 1.14 to 1.18 of the chase past the TLB's
+  reach. The hand-offs: a spin round trip within a core 0.055 µs, within an L3 slice 0.085 and
+  across slices 0.370 on Linux, 0.083 on the release machine; Linux's own placement of a pair
+  crosses slices (0.206). SMT, D56's named part: the yield is 1.40 (Linux) and 1.13 (Windows) for
+  the interpreter, 1.45 and 1.43 for the integer loop, 1.91 and 1.89 for the chase, 1.12 and 1.03
+  for the streaming read; k workers on k/2 cores' both threads take 1.02 to 1.81 times the time of k
+  cores on Linux (k = 8 to 64) and 1.13 to 1.76 times on Windows (k = 8 to 32).
 - **S6, scaling** (the section's "S6: scaling (set B)"). G.5's program outside a transaction scales
   to each machine's size — 9.86× at the release machine's 15 workers, 33.95× at Linux's 63 and
   36.10× at 127, 24.91× at Windows' 63 and no more at 127 —, Windows and Linux even to 31 workers

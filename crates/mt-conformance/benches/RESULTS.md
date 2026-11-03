@@ -12969,10 +12969,11 @@ default run by run on one machine) or from a probe:
   15-worker round trips, which hand their work to another worker and back, one wake pair a round
   trip (the bench issues one round trip an iteration; `wake`'s round trip is that pair): the Mac's
   time with Linux's system wake (park/unpark less spin) in place of its own, over the Mac's;
-- of **O**: *the clock* — A.2's power plan against the governor: the chase in L1, W / L 0.77
-  (0.77–0.78), a dependent load each few cycles whatever the system (the L2-resident sizes and
-  `tm_costs`' loop alone read 0.78; `smt`'s integer loop pinned alone on a core 0.83 (0.79–0.83)),
-  applied to every row that computes, though measured on one core —; *memory*: none (S3); *the
+- of **O**: *the clock* — A.2's power plan against the governor, priced as A.3 prices the memory,
+  by the chase's ratio at the row's working set, here in L1: W / L 0.77 (0.77–0.78), a dependent
+  load each few cycles whatever the system (the L2-resident sizes and `tm_costs`' loop alone read
+  0.78; `smt`'s integer loop pinned alone on a core 0.83 (0.79–0.83)), applied to every row that
+  computes, though measured on one core —; *memory*: none (S3); *the
   heap's arm* (V4) — Windows' default over `zeroed-semispaces` —; *the tick* (V3) — Windows' default
   over `timer-period` —; *placement* (V2 with V1, at 15 workers) — Windows' own placement over its
   `w15-cores`, over Linux's own over Linux's `w15-cores` —; and *the wake* on the 15-worker round
