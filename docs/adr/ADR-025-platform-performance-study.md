@@ -827,9 +827,17 @@ reboot (its boot time, 2026-11-01, lies before the hold's start).
    50) and on `family_costs`' uncontended rows (8 workers 355 against 208 ms at 10 µs), and 64
    workers on group 0's 32 cores' both threads take 1.36× Windows' own placement (45 against 33 ms):
    the price of the packing ADR-024's notes of N2.1 saw at 63 workers, for P3.5's S5 and S6.
-8. *The environment's size moves no image loop here*: the `interp` rows at 0, 1 280 and 2 560 bytes
-   agree within 1 % — as expected where the environment block does not sit at the top of the main
-   thread's stack, whose alignment it shifts on macOS (P3.4's finding 2).
+8. *The environment's size moves no image loop beyond the sessions' spread here*: against the mean
+   of the two 0-byte sessions every `interp` row at 1 280 and 2 560 bytes lies within 2 %, the moves
+   going both ways (the reference send −1.8 % and the one-worker loop +1.4 % at 1 280 bytes, the
+   reference `Array` +1.3 % and the one-worker `SmallInteger` +1.2 % at 2 560), while the two 0-byte
+   sessions themselves differ by up to 1.7 % (RESULTS.md's table of the sizes, hold by hold); C.1's
+   `Plain` loop and the `Float` row, which moved at 2 560 bytes on the release machine (P3.4's
+   finding 2), stay here, and the String rows within 3 %. Of the memory rows the 16 MiB chase reads
+   6 % above its 0-byte mean at 2 560 bytes (12.37 ns a load against 11.32 to 11.77 in the other
+   holds), as it did there, and the 1 MiB chase 4.7 % below at 1 280 bytes; the 32 MiB chase, at an
+   L3 slice's edge, spreads 39.3 to 45.2 ns over the four holds, its two 0-byte sessions already 5.5
+   % apart.
 9. *Set C: the executor hardly matters to the suites here*: the reference executor 42.1 s (42.1 to
    42.2 over the sessions), 15 workers 42.4 s, the default 63 workers 42.9 s, 1 726 of 1 817 tests
    passing and 91 skipped in all 30 runs (and in V3's and V4's suite runs).
