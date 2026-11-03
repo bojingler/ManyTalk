@@ -130,15 +130,17 @@ impl Cli {
     /// Runs `doit` with the `run` options `flags` and answers every integer of the last line it
     /// printed (an Array of milliseconds).
     fn run_values(&self, flags: &[&str], doit: &str) -> Vec<f64> {
-        let out = Command::new(&self.manytalk)
+        // The support's doit (ADR-025's amendment, slice WS-P3.7): this command as it was, unless
+        // `--perf`, `--warm-ms` or the runs' clock ask for more.
+        let (mut run, text) = support::image::Doit::new(&self.manytalk, doit);
+        run.command()
             .arg("run")
             .arg("--image")
             .arg(&self.image)
             .args(flags)
             .arg("--eval")
-            .arg(doit)
-            .output()
-            .expect("manytalk runs");
+            .arg(&text);
+        let out = run.output().expect("manytalk runs");
         let text = String::from_utf8_lossy(&out.stdout);
         let values: Vec<f64> = text
             .lines()
@@ -157,14 +159,14 @@ impl Cli {
 
     /// Runs `doit` and answers the first integer it printed: its own milliseconds.
     fn run(&self, doit: &str) -> f64 {
-        let out = Command::new(&self.manytalk)
+        let (mut run, text) = support::image::Doit::new(&self.manytalk, doit);
+        run.command()
             .arg("run")
             .arg("--image")
             .arg(&self.image)
             .arg("--eval")
-            .arg(doit)
-            .output()
-            .expect("manytalk runs");
+            .arg(&text);
+        let out = run.output().expect("manytalk runs");
         let text = String::from_utf8_lossy(&out.stdout);
         text.split(|c: char| !c.is_ascii_digit() && c != '-')
             .find_map(|w| w.parse::<f64>().ok())
