@@ -35,6 +35,19 @@
 //! machine's quiet limit, 1 % on the owner's Linux and Windows machines (the owner's decision D55,
 //! in place of 5 % there), so that a run read at 1 % or more is repeated and marked as one read at
 //! 5 % is on the Mac. A level above [`QUIET_CPU`] is ignored: the owner's rule stays the bound.
+//!
+//! **The placement follow-up's options** (ADR-025's amendment "placement", H.2 and question 7;
+//! slice WS-P3.7), each read by [`Args::parse`] for the whole process and inert unless given:
+//! `--warm-ms N`, the warm rule — every doit [`image::Cli`] runs busy-waits N ms before its own
+//! clock starts ([`image::warm_doit`]) and an in-process bench may spin as long on its timing
+//! thread ([`spin`]), so that the core has left its ramp when the timed part begins (H.2's option
+//! b); `--perf EVENTS`, every doit's process counted by `perf stat -x, -e EVENTS` (Linux,
+//! `kernel.perf_event_paranoid` 2: user-space counts of our own processes, the owner's decision
+//! D58); `--run-clock on`, every doit's clock read during it on Linux — the child's CPU and that
+//! CPU's `scaling_cur_freq` every 100 ms ([`image::RunClock`]) —; and `--clock-peak MHZ`, the
+//! hold's peak clock, which reads the clock so too and below 95 % of which a run's clock marks the
+//! run as a busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
+//! runs as it did before: the same command, the same call, the same output.
 #![allow(dead_code)]
 
 pub mod image;
@@ -51,6 +64,58 @@ pub const QUIET_CPU: f64 = 5.0;
 
 /// The level `--mark-at` set for this process ([`Args::parse`]).
 static MARK_AT: OnceLock<f64> = OnceLock::new();
+
+/// The warm-up `--warm-ms` set for this process ([`Args::parse`]; one value).
+static WARM_MS: OnceLock<u64> = OnceLock::new();
+
+/// The events `--perf` set for this process ([`Args::parse`]).
+static PERF: OnceLock<String> = OnceLock::new();
+
+/// The hold's peak clock `--clock-peak` set for this process, MHz ([`Args::parse`]).
+static CLOCK_PEAK: OnceLock<f64> = OnceLock::new();
+
+/// Whether `--run-clock on` asked for every doit's clock ([`Args::parse`]).
+static RUN_CLOCK: OnceLock<bool> = OnceLock::new();
+
+/// The share of the hold's peak below which a run's clock marks it (ADR-025 H.2).
+pub const CLOCK_SHARE: f64 = 0.95;
+
+/// The warm-up every doit and in-process timed run gets, ms: `--warm-ms N`, else 0 (the study's
+/// runs as they were).
+pub fn warm_ms() -> u64 {
+    WARM_MS.get().copied().unwrap_or(0)
+}
+
+/// The `perf stat` events every doit's process is counted by (`--perf`), if any.
+pub fn perf_events() -> Option<&'static str> {
+    PERF.get().map(String::as_str)
+}
+
+/// The hold's peak clock in MHz (`--clock-peak`), if given.
+pub fn clock_peak() -> Option<f64> {
+    CLOCK_PEAK.get().copied()
+}
+
+/// Whether every doit's clock is read during it (Linux): `--run-clock on`, or `--clock-peak`.
+pub fn run_clock() -> bool {
+    cfg!(target_os = "linux")
+        && (RUN_CLOCK.get().copied().unwrap_or(false) || clock_peak().is_some())
+}
+
+/// Spins on this thread for `ms` milliseconds, busy (the warm rule of an in-process timed run).
+pub fn spin(ms: u64) {
+    if ms == 0 {
+        return;
+    }
+    let until = Instant::now() + Duration::from_millis(ms);
+    let mut x = 0u64;
+    while Instant::now() < until {
+        for _ in 0..1024 {
+            x = std::hint::black_box(x.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1));
+        }
+    }
+    std::hint::black_box(x);
+}
 
 /// The total CPU usage, in per cent, at or above which a reading marks a run: `--mark-at P` when a
 /// bench was given one below [`QUIET_CPU`] (the platform study's 1 % on the two x86 machines, the
@@ -128,6 +193,22 @@ impl Args {
             .filter(|level| level.is_finite() && *level > 0.0)
         {
             let _ = MARK_AT.set(level.min(QUIET_CPU));
+        }
+        let option = |key: &str| options.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        if let Some(ms) = option("warm-ms").and_then(|v| v.parse::<u64>().ok()) {
+            let _ = WARM_MS.set(ms);
+        }
+        if let Some(events) = option("perf").filter(|v| !v.is_empty()) {
+            let _ = PERF.set(events.clone());
+        }
+        if let Some(peak) = option("clock-peak")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|p| p.is_finite() && *p > 0.0)
+        {
+            let _ = CLOCK_PEAK.set(peak);
+        }
+        if option("run-clock").is_some_and(|v| v == "on") {
+            let _ = RUN_CLOCK.set(true);
         }
         Args {
             quick,
@@ -273,6 +354,27 @@ pub fn header(title: &str, args: &Args) {
             mark_at()
         );
     }
+    if let Some(ms) = WARM_MS.get() {
+        println!(
+            "- warm rule: every doit busy-waits {ms} ms before its own clock starts, every in-process timed run spins as long (`--warm-ms`; ADR-025 H.2)"
+        );
+    }
+    if let Some(events) = perf_events() {
+        println!(
+            "- counts: every doit's process under `perf stat -x, -e {events}` (`--perf`; ADR-025 question 7, the owner's decision D58)"
+        );
+    }
+    if let Some(peak) = clock_peak() {
+        println!(
+            "- the hold's peak clock: {peak:.0} MHz; a doit whose clock reads below {:.0} % of it is marked and repeated as a busy run is (`--clock-peak`; ADR-025 H.2)",
+            CLOCK_SHARE * 100.0
+        );
+    }
+    if run_clock() {
+        println!(
+            "- the runs' clock: every doit's CPU and that CPU's `scaling_cur_freq` read every 100 ms while it runs (ADR-025 H.2)"
+        );
+    }
     if !args.quick {
         let (cpu, waited) = settle(60);
         println!("- the start's settling: CPU usage {cpu:.1} % after {waited} s");
@@ -406,13 +508,21 @@ pub struct Bracket {
     pub after: f64,
     /// The tries the run took, the kept one included.
     pub tries: usize,
+    /// The kept try's clock, the median of its doit's samples in MHz (Linux; NaN: not read).
+    pub clock: f64,
 }
 
 impl Bracket {
-    /// Whether a reading of the kept try was at the marking level or more ([`mark_at`]).
+    /// Whether a reading of the kept try was at the marking level or more ([`mark_at`]), or its
+    /// clock below [`CLOCK_SHARE`] of the hold's peak ([`clock_peak`]).
     pub fn marked(&self) -> bool {
         let level = mark_at();
-        self.before >= level || self.after >= level
+        self.before >= level || self.after >= level || self.slow()
+    }
+
+    /// Whether the kept try's clock read below [`CLOCK_SHARE`] of the hold's peak.
+    pub fn slow(&self) -> bool {
+        clock_peak().is_some_and(|peak| !self.clock.is_nan() && self.clock < CLOCK_SHARE * peak)
     }
 
     /// `before/after` with one decimal, `×n` after a repeated run, in bold when marked; `-` when
@@ -421,7 +531,10 @@ impl Bracket {
         if self.before.is_nan() && self.after.is_nan() {
             return "-".into();
         }
-        let pair = format!("{:.1}/{:.1}", self.before, self.after);
+        let mut pair = format!("{:.1}/{:.1}", self.before, self.after);
+        if !self.clock.is_nan() {
+            pair.push_str(&format!("@{:.0}", self.clock));
+        }
         let pair = if self.marked() {
             format!("**{pair}**")
         } else {
@@ -473,12 +586,15 @@ impl Bracketer {
     /// value and bracket.
     pub fn run<T>(&mut self, mut f: impl FnMut() -> T) -> (T, Bracket) {
         if !self.enabled {
+            image::take_clock();
+            let value = f();
             return (
-                f(),
+                value,
                 Bracket {
                     before: f64::NAN,
                     after: f64::NAN,
                     tries: 1,
+                    clock: image::take_clock(),
                 },
             );
         }
@@ -486,13 +602,16 @@ impl Bracketer {
         loop {
             tries += 1;
             let before = self.last.take().unwrap_or_else(cpu_usage);
+            image::take_clock();
             let value = f();
+            let clock = image::take_clock();
             let after = cpu_usage();
             self.last = Some(after);
             let bracket = Bracket {
                 before,
                 after,
                 tries,
+                clock,
             };
             if !bracket.marked() || tries >= self.tries {
                 return (value, bracket);
@@ -514,8 +633,24 @@ pub fn brackets_summary(brackets: &[Bracket]) -> String {
     }
     let lo = read.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = read.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let clocks: Vec<f64> = brackets
+        .iter()
+        .map(|b| b.clock)
+        .filter(|c| !c.is_nan())
+        .collect();
+    let clock = if clocks.is_empty() {
+        String::new()
+    } else {
+        let lo = clocks.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = clocks.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        format!(
+            "; clocks {lo:.0} to {hi:.0} MHz, {} below {:.0} % of the peak",
+            brackets.iter().filter(|b| b.slow()).count(),
+            CLOCK_SHARE * 100.0
+        )
+    };
     format!(
-        "{} runs, {} repeated, {} kept marked; readings {lo:.1} to {hi:.1} %",
+        "{} runs, {} repeated, {} kept marked; readings {lo:.1} to {hi:.1} %{clock}",
         brackets.len(),
         brackets.iter().filter(|b| b.tries > 1).count(),
         brackets.iter().filter(|b| b.marked()).count(),
