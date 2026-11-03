@@ -8794,6 +8794,17 @@ _µs per iteration: the median over the rounds (their range); the workers k, the
 | `TaskScope run:` with one `fork: [ i ]` and its `join` | 15 workers | 50 000 | 14.3 (14.2–14.8) | 13.3 (13.2–13.6) | 15.9 (15.3–16.2) | 14.2 (13.8–14.3) | 15.6 (14.6–16.6) | 17.5 (17.5–17.6) | 15.0 (14.5–15.2) | 16.6 (15.6–16.9) | 0.93× | 0.89× | 1.12× | 1.11× |
 | the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 15 workers | 20 000 | 6.90 (6.80–8.05) | 7.30 (7.20–7.30) | 6.70 (6.60–6.75) | 7.35 (7.15–7.50) | 6.90 (6.25–6.95) | 7.00 (6.90–7.00) | 6.70 (6.65–7.00) | 6.85 (6.80–7.00) | 1.06× | 1.10× | 1.01× | 1.02× |
 
+What the placements' tables show. At 15 workers both threads of eight cores of one slice (`w15-smt`)
+make the round trips faster than any other placement — a future 4.38 µs on 15 workers against 6.88
+on `w15-cores` and 8.18 free — and the parallel rows slower: G.5's 10 µs bodies outside a
+transaction 142 ms against 126 free, `gc_costs`' allocating callbacks 272 ms against 191; one thread
+per core over all eight slices (`w15-spread`) costs the members at window 16 most (10 µs bodies 379
+ms against 271 on `w15-cores`). At 63 workers both threads of 32 cores (`w63-smt`) run G.5's program
+outside a transaction at 1.21× to 1.56× the free placement's time and 1 ms futures at 1.47×, while
+one thread per core (`w63-cores`) stays within 1.00× to 1.13×. At equal worker counts (D56) k/2
+cores' both threads cost G.5's program outside a transaction 1.12× to 1.81× and 1 ms futures 1.37×
+to 1.47× of k cores' time at k = 8 to 64; the members' window-0 rows stay within 0.94× to 1.11×.
+
 ### V5, code generation (ADR-025 C.1 V5)
 
 Three builds of S, each from a `git archive` of S in a directory of its own (`builds/b0` to `b2`,
@@ -8965,6 +8976,12 @@ _Rounds: `default` 5, `znver5` 5, `x86-64-v3` 5._
 | `znver5` | 5 | 1 726 / 91 | 35.1 (34.0–35.7) | 35.0 (33.9–35.7) | 34.4 (33.3–35.1) | 0.937× |
 | `x86-64-v3` | 5 | 1 726 / 91 | 33.1 (32.6–33.3) | 33.1 (32.5–33.3) | 32.5 (31.9–32.7) | 0.885× |
 
+What the builds' tables show: against the default `x86-64`, `-C target-cpu=znver5` runs `interp`'s
+loops at 0.87× to 1.00× of its time and `x86-64-v3` at 0.89× to 0.98× (C.1's `Plain` loop 0.92× to
+0.93× and 0.89×), the String rows at 0.83× to 1.10× and 0.86× to 1.05×, `tm_costs`' rows at 0.85× to
+1.20×, and the suite under the reference executor at 0.94× and 0.89×; the memory probes do not move
+(the chase 0.94× to 1.05×, the streams 0.97× to 1.02×). Each build's image is main's, byte for byte.
+
 ### V6, glibc's huge pages (ADR-025 C.1 V6)
 
 The checkout's build under two environments alternating run by run, five rounds (`--runs 1` a
@@ -9086,6 +9103,13 @@ _Rounds: `default` 5, `hugetlb` 5._
 |---|---:|---:|---:|---:|---:|---:|
 | `default` | 5 | 1 726 / 91 | 36.3 (35.7–38.1) | 36.2 (35.7–38.0) | 35.6 (35.1–37.4) | 1.000× |
 | `hugetlb` | 5 | 1 726 / 91 | 36.8 (36.6–38.1) | 36.8 (36.6–38.0) | 36.2 (36.0–37.4) | 1.015× |
+
+What the tables show: glibc's huge pages cut first touch to 0.42× (the heap's semispaces, 185 to 78
+µs per MiB) and 0.27× (the system allocator, 144 to 38), and shorten the chase from 4 MiB up by 7 to
+15 % (at 4 GiB 129.6 to 110.5 ns a load) and at 32 MiB, an L3 slice's size, by half (40.4 to 20.2
+ns); the single-threaded streaming read reads 0.93×. The interpreter's loops stay within 0.94× to
+1.05× — the spread the additions' two 0-byte sessions show (up to 5.5 %) —, the collector's pauses
+within 0.97× to 1.03×, and the suite under the reference executor reads 1.015×.
 
 ## The platform study (ADR-025): the owner's Windows machine
 
