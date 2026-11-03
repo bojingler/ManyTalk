@@ -1334,6 +1334,8 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
         stdout_path.write_text(stdout, encoding="utf-8", newline="\n")
         stderr_path.write_text(stderr, encoding="utf-8", newline="\n")
         extras = run_extras(stdout, perf_file, report_file, samples)
+        if samples is not None and not samples:
+            say(hold.log, f"{command.id}: the clock sampler gave no sample (its errors: {stem}.clock.txt.err)")
         if extras.get("clock_windows"):
             for interval in extras["clock_windows"]:
                 say(hold.log, f"clock {interval.get('place')}: instance {interval.get('instance')}, peak "
@@ -1441,15 +1443,16 @@ WINDOWS_SAMPLER = (
     "Where-Object { $_.Name -notlike '*_Total*' } | ForEach-Object { '{0}|{1}|{2}|{3}|{4}|{5}' -f $_.Name, "
     "$_.PercentProcessorPerformance, $_.PercentProcessorPerformance_Base, $_.ProcessorFrequency, "
     "$_.PercentProcessorUtility, $_.PercentProcessorUtility_Base }; "
-    "[Console]::Out.WriteLine('{0} {1}' -f $t, ($rows -join ';')); [Console]::Out.Flush(); "
+    "[Console]::Out.WriteLine(('{0} {1}' -f $t, ($rows -join ';'))); [Console]::Out.Flush(); "
     "Start-Sleep -Milliseconds 500 }"
 )
 
 
 class WindowsClockSampler:
     """The driver's sampler beside a command on Windows (ADR-025 H.2), outside the pinned process:
-    a PowerShell loop over the processors' raw counters, its lines into a file, stopped by its own
-    process's handle when the command ends."""
+    a PowerShell loop over the processors' raw counters, its lines into a file and its errors into
+    another beside it (``….clock.txt.err``), stopped by its own process's handle when the command
+    ends."""
 
     def __init__(self, path: Path, process):
         self.path = path
@@ -1458,9 +1461,11 @@ class WindowsClockSampler:
     @classmethod
     def start(cls, path: Path) -> "WindowsClockSampler":
         out = open(path, "wb")
+        err = open(path.with_name(path.name + ".err"), "wb")
         process = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SAMPLER],
-                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=err)
         out.close()
+        err.close()
         return cls(path, process)
 
     def stop(self) -> list:

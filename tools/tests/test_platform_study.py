@@ -711,6 +711,9 @@ class FollowUpTests(unittest.TestCase):
         parsed = ps.parse_samples("1700000000000 0,3|1|2|3200|4|5;0,4|1|2|3200|4|5\nnot a sample\n")
         self.assertEqual(parsed, [(1700000000000, {"0,3": (1.0, 2.0, 3200.0, 4.0, 5.0),
                                                    "0,4": (1.0, 2.0, 3200.0, 4.0, 5.0)})])
+        # PowerShell reads `WriteLine('{0} {1}' -f $t, $x)` as two arguments of WriteLine, the
+        # format given one value (a FormatError, no line at all): the format stands in parentheses.
+        self.assertIn("WriteLine(('{0} {1}' -f $t, ($rows -join ';')))", ps.WINDOWS_SAMPLER)
 
     def test_stage_two_and_the_second_session_are_chosen_from_records(self):
         with tempfile.TemporaryDirectory() as tmp:
