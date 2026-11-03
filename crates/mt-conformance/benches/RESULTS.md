@@ -8449,6 +8449,15 @@ _Every row: loads a run 16 777 216._
 
 _Every row: passes a run 4._
 
+#### D56: hyper-threads against real cores (`platform_costs`' `smt`)
+
+The owner's addition D56: four workloads — (i) the interpreter's send loop through `manytalk run`,
+(ii) a pure integer loop in Rust, (iii) the chase over 256 MiB, past an L3 slice, (iv) a streaming
+read — each (A) alone on a core (cpu 0, its sibling 64 idle), (B) twice on one core's two threads
+(`pair-smt`, cpus 0 and 64), (C) twice on two cores of one L3 slice (`pair-slice`, cpus 0 and 1);
+the SMT yield is throughput (B) / (A), the per-thread slowdown time (B) / (A), (C) the
+core-against-core reference.
+
 **hyper-threads against real cores (the owner's addition D56, `smt`): four workloads alone on a
 core, on one core's two threads and on two cores of one L3 slice**
 
