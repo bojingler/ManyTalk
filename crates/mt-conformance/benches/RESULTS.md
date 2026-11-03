@@ -7210,6 +7210,7 @@ and their readings:
 | H11 | V5, `--only V5.strings,V5.tm_costs,V5.reference` | 5 | 0 | 00:38–01:03 (25 min) | 3600 s / 3500 s | 0.00 (0.00–0.00) | 0.00–0.13 | none |
 | H12 | V6, `--only V6.interp-commit-memory` | 5 | 0 | 01:03–01:45 (42 min) | 3600 s / 3500 s | 0.00 (0.00–0.07) | 0.00–0.00 | none |
 | H13 | V6, `--only V6.gc_costs,V6.reference` | 5 | 0 | 01:46–02:02 (16 min) | 3600 s / 3500 s | 0.00 (0.00–0.00) | 0.00–0.15 | none |
+| H14 | C | 5 | 0 | 02:03–02:14 (12 min) | 3600 s / 3500 s | 0.00 (0.00–0.04) | 0.00–0.01 | none |
 
 ### Set A, the categories (ADR-025 B.1)
 
@@ -8275,13 +8276,13 @@ _Every row: environment, bytes 0; build this build._
 the machine's default, 127 workers (`available_parallelism` − 1), five rounds in each session
 (H1, H14); each round's results file is kept beside the records, every test's `duration_ms` in it
 for slice P3.5's sum over the tests that pass on all three machines. Every round passed 1 726
-tests and skipped 91 (those need the `fault-injection` build). The draft has session 1 only.
+tests and skipped 91 (those need the `fault-injection` build).
 
 | suite run | tests passed / skipped | wall time, s (start to exit) | the run's own `duration_ms`, s | the passed tests' `duration_ms` summed, s | the rounds' range per session, wall s |
 |---|---:|---:|---:|---:|---|
-| the reference executor | 1 726 / 91 | 36.9 | 36.8 | 36.2 | S1 35.9–37.9 (5 rounds) |
-| 15 workers | 1 726 / 91 | 44.7 | 44.6 | 43.9 | S1 42.1–45.7 (5 rounds) |
-| 127 workers (the default) | 1 726 / 91 | 46.6 | 46.6 | 45.6 | S1 46.4–47.0 (5 rounds) |
+| the reference executor | 1 726 / 91 | 36.7 (36.6–36.9) | 36.7 (36.5–36.8) | 36.1 (35.9–36.2) | S1 35.9–37.9 (5 rounds); S2 35.9–37.6 (5 rounds) |
+| 15 workers | 1 726 / 91 | 44.4 (44.1–44.7) | 44.4 (44.1–44.6) | 43.6 (43.4–43.9) | S1 42.1–45.7 (5 rounds); S2 43.6–45.3 (5 rounds) |
+| 127 workers (the default) | 1 726 / 91 | 46.6 (46.6–46.6) | 46.5 (46.5–46.6) | 45.6 (45.5–45.6) | S1 46.4–47.0 (5 rounds); S2 46.1–46.7 (5 rounds) |
 
 ### The additions: `platform_costs` and the String rows (ADR-025 B.2; D56)
 
