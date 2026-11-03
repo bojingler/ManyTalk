@@ -909,3 +909,90 @@ reboot (its boot time, 2026-11-01, lies before the hold's start).
 9. *Set C: the executor hardly matters to the suites here*: the reference executor 42.1 s (42.1 to
    42.2 over the sessions), 15 workers 42.4 s, the default 63 workers 42.9 s, 1 726 of 1 817 tests
    passing and 91 skipped in all 30 runs (and in V3's and V4's suite runs).
+
+## Implementation notes of slice P3.2 (WS-P3, 2026-11-02 and 2026-11-03)
+
+Slice WS-P3.2 measured this record's sets on the owner's Linux machine and wrote its section of
+`crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): the owner's Linux
+machine"; it changed no code (D54). The numbers are in that section; these notes say what ran, how
+it departed from the plan, and what was found. Every figure is data, never a check (D39).
+
+**What ran.** D.1 first, without a hold: the clone of S (1d72e355) from a `git bundle`, its `HEAD`
+S; rustc 1.99.1 (58cf8f9c3 2026-10-13), the owner's `stable`, which `rust-toolchain.toml` selects;
+`cargo build --release -p manytalk` in 9 s from a fresh `CARGO_HOME` and the benches in 4 s; the
+image built from S's corpus, 12 810 920 bytes, SHA-256 `469685d6…bfe8`, main's (P3.1's binary on
+that machine, `d74747c7…`, byte for byte). Then the slice's plan (calibrated on P3.1's smoke
+records) and the integrator's decisions on it (below), and 21 holds back to back from 2026-11-02
+18:10 to 2026-11-03 09:59, each one `tools/platform_study.py run` under the work directory's lock
+`MEASURING`, started detached (`setsid nohup timeout`) and followed by its pid: session 1 of the
+sets (H1 C, H2 the additions, H3 and H4 set A, H5 and H6 set B), the variants (H7 to H9 V1, H10 and
+H11 V5, H12 and H13 V6), session 2 of the sets (H14 to H19) and D.6's sizes (H20, H21: the additions
+at `MT_PAD` 1 280 and 2 560 bytes). The holds' floors read 0.00 % every time (single readings at
+most 0.13 %, about 0.17 of a hardware thread), no command had to wait for a quiet reading and every
+one read quiet before and after, every command exited 0, and of the benches' bracketed timed runs
+none was repeated or kept marked: D55's 1 % never bound on this machine.
+
+**Departures**, each the integrator's decision of 2026-11-02 on the slice's plan:
+1. *Holds of up to 90 minutes for a command the driver cannot split* (D.5 says at most 60; a grant
+   for both x86 machines). Set B's `level0_costs` — `kernels` on the reference executor and at 1 to
+   127 workers, 180 rows, its worker list part of the one command, so that `--only` cannot split it
+   — takes about 74 minutes at medians of 3, half of it (2 214 s) the two-second readings of its
+   1 080 bracketed runs; V5's `interp-memory`, one command under three builds alternating run by
+   run, about 59 minutes at five rounds. Both ran under `timeout 5600` and `--limit 5400` (H6
+   73 minutes, H10 59, H19 73); every other hold under `timeout 3600` stayed within 60.
+2. *V1 without its `level0_costs` rows*: the driver's V1 runs `kernels` under each 15- and 63-worker
+   placement (36 rows an invocation, about 7 minutes), about 86 and 65 minutes at three rounds, a
+   command's placements unsplittable; the placements' effect is priced by the `family_costs`,
+   `sched_costs` and `gc_costs` rows and by `platform_costs`' `wake` pairs, and Level 0 is off by
+   default.
+3. *The variants in one session each*: their configurations alternate run by run inside the hold
+   (D.2), and the default configuration's rows are a further reading of the sets' rows.
+4. *D.6's environment sizes on the additions alone*: `platform_costs` and the String rows at 1 280
+   and 2 560 bytes beside the two sessions at 0 — the interpreter's loops, whose cost is P's core
+   part, and against whose spread over the sizes V5's and V6's single-size ratios are read; V5, V6
+   and set A at the default size only.
+
+**The link's two drops** (2026-11-03): the machine was unreachable from the release machine from
+about 05:10 to 09:08 — the Windows machine's link dropped at the same time, the cause probably on
+the machines' side — and again from about 09:21 to 09:26. It did not reboot (up since 2026-11-02
+07:53): H19, whose last seven minutes ran in the first drop, and H20, which ran through the second,
+went on and ended by themselves, their readings those of their sister holds (H20's but five single
+readings of 0.2 to 0.5 %, under the 1 % limit); before H20 the system's state read as at every hold
+and its idle floor 0.0 % ten times. Meanwhile the slice retried in the background (a 10 s connection
+timeout, 2 s between tries) and changed nothing, as the integrator asked.
+
+**Findings**, none fixed here (the round measures only), each for the integrator:
+1. *`--only` cannot take an id that begins with `-`*: `--only -k8,-k16` stops the driver with
+   argparse's usage error; `--only costs-k8,costs-k16` selects the same commands.
+2. *Two bench outputs need rewriting before a section takes them*: `platform_costs`' `interp` table
+   prints a pipe inside a code span unescaped (`[ :i | x := i ]`, which GitHub's Markdown splits
+   into an extra cell; the section writes `\|`), and `tx_costs`' `Plain` table prints the build's
+   absolute path, which names the account (the section writes the build as "this build
+   (`target/release/manytalk`)", the integrator's form, as P3.4's merge did).
+3. *The brackets' readings set the long holds' length*: every bracketed run costs its execution and
+   a two-second reading (`tools/machine.py cpu`, about 2.05 s), a warm-up of each row first; the
+   model reproduced P3.1's smoke runs to a few seconds and this round's holds to about 2 % (B's
+   `level0_costs` 4 394 s against 4 417 modelled). Several sections take medians of 3 whatever
+   `--runs` says (`family_costs`' `scaling`, `sched_costs`' `futures-demo` and `subdivisions`,
+   `gc_costs`' `rate` and `serial`), so set B's `--runs 3` changes only the `kernels` rows.
+4. *V5's default build reproduces the checkout's binary*: `manytalk` built in `builds/b0` from a
+   `git archive` of S is the checkout's byte for byte (`d74747c7…`), and all three builds' images
+   are main's (`469685d6…bfe8`); the bench binaries differ between trees, as they embed their paths.
+5. *Data P3.5 will read* (no ratio to another machine here): sharing cores at equal worker counts
+   (D56: k workers on k/2 cores' both threads against k cores) costs G.5's program outside a
+   transaction 1.12× to 1.81× and 1 ms futures 1.37× to 1.47× at k = 8 to 64, while the members'
+   window-0 rows stay within 0.94× to 1.11×; at 15 workers both threads of 8 cores of one slice
+   (`w15-smt`) make the round trips faster than any other placement (a future 4.38 µs against 8.18
+   free) and the parallel rows slower (G.5's 10 µs bodies 142 ms against 126; `gc_costs`' allocating
+   callbacks 272 against 191); the SMT yields are 1.39× to 1.42× for the interpreter, 1.45× for the
+   integer loop, 1.91× and 1.92× for the chase and 1.10× to 1.14× for the streaming read;
+   `target-cpu` builds run the interpreter's loops at 0.87× to 1.00× of the default's time and the
+   suite at 0.94× (`znver5`) and 0.89× (`x86-64-v3`), the memory probes unmoved; glibc's huge pages
+   cut first touch to 0.42× (the heap's semispaces) and 0.27× (the system allocator) and the chase
+   from 4 MiB up by 7 to 15 % (at 32 MiB by half), the interpreter's loops, the collector's pauses
+   and the suite unmoved; the free `wake` pair migrated between CPUs within its runs (`79→6`,
+   `17→81`), every placed pair held its CPUs.
+6. *A detached hold survives the link*: `setsid nohup timeout` with a pid file (D.5, the machine's
+   rules) kept H19 and H20 running through the drops; the check that makes such a hold trustworthy
+   afterwards is the boot time against the hold's start (`uptime -s`, `/proc/stat`'s `btime`), its
+   end record and its readings.

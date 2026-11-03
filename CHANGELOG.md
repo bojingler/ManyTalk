@@ -48,6 +48,15 @@ from 0.1.0 on.
   semispaces: the reference suite 18 % faster), twenty holds with ProBalance off (D57), in
   `crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the owner's
   Windows machine". Data, not checks: D39's checks are untouched.
+- The platform study's measurements on the owner's Linux machine (ADR-025 D, E; slice WS-P3.2),
+  measuring only: sets A, B and C and the additions in two sessions, the additions also at 1 280
+  and 2 560 bytes of environment, and the variants V1 (placements, with D56's equal worker counts:
+  k workers on k/2 cores' both threads cost up to 1.8× the time of k cores'), V5 (`target-cpu`
+  builds: the interpreter's loops at 0.87 to 1.00× of the default's time, the suite at 0.89 to
+  0.94×) and V6 (glibc's huge pages: first touch at 0.27 to 0.42×, the chase past 4 MiB 7 to 15 %
+  faster), twenty-one holds, in `crates/mt-conformance/benches/RESULTS.md`'s section "The
+  platform study (ADR-025): the owner's Linux machine". Data, not checks: D39's checks are
+  untouched.
 
 ## [0.2.0] - 2026-11-02
 
