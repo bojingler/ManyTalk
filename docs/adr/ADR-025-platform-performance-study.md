@@ -15,7 +15,7 @@ crate), D53 and D54.
 
 Amended on 2026-11-03 at the owner's request: "Amendment: placement" at the end designs a follow-up
 that measures code, data and stack placement and the cores' clock on the three machines (Proposed;
-its open questions 3 to 6 with their defaults).
+its open questions 3 to 7 with their defaults).
 
 ## Context
 
@@ -1265,8 +1265,8 @@ owner's.
 Status: Proposed (2026-11-03). Written by the design slice WS-P3.6 after the round's report,
 documents only; its open questions are at the end, numbered after this record's two, and their
 defaults apply until the owner decides. A follow-up of the round, measuring only (D54): it ships
-nothing and changes no default, archive or check (G), and no system setting but one the owner makes
-and restores (C.2; question 4).
+nothing and changes no default, archive or check (G), and no system setting but those the owner
+makes and restores (C.2; questions 4 and 7).
 
 **The owner's request** (2026-11-03): "The report does not say anything about code and data
 alignments. Significant variations in past runs/tests were supposedly connected to "differences in
@@ -1320,7 +1320,7 @@ calling convention):
 
 | | the release machine (M4 Max, a P-core) | both x86 machines (Zen 5) |
 |---|---|---|
-| L1i, L1d, L2; the line | 192 KiB, 128 KiB, 16 MiB a cluster; 128 B | 32 KiB and 48 KiB a core, shared by its two threads, 1 MiB; 64 B (to be confirmed from the Linux machine's `/sys`) |
+| L1i, L1d, L2 (L3); the line | 192 KiB, 128 KiB, 16 MiB a cluster; 128 B | 32 KiB 8-way, 48 KiB 12-way and 1 MiB 16-way a core, each shared by the core's two threads (L3: 32 MiB 16-way, shared by 8 cores); 64 B throughout — read from the Linux machine's `/sys` at 13:23, where a core's threads are CPUs N and N + 64 and a slice's CPUs 0–7 and 64–71 |
 | `mt_interp::exec::step::<Plain>`, the per-bytecode dispatch (`exec` inlined) | 5 308 B, 1 327 instructions | 10 707 B, 2 423 instructions |
 | `Instruction::decode` | 692 B, out of line | inlined into `step` |
 | `send_at::<Plain>`; `activate_method`; `special_fast_path` | 1 344 B; 664 B; 632 B | 1 595 B; 561 B; 669 B |
@@ -1334,9 +1334,13 @@ in a first-level cache the core's two threads share, on the M4, where M6.0, WS-T
 their moves, through branch prediction and fetch alignment in a cache a tenth full. The two targets
 inline differently (`decode` on x86 alone), so the machines run different code: a placement range is
 read per machine, never shared (H.1). A loop touches few of the cache's entries, but their real
-addresses meet the hot heap words and the stack in the same sets (H.4). No profiler runs on either
-x86 machine (no `perf` for the account, none on Windows without elevation), so the dynamic hot set
-stays unmeasured: static sizes and the layout controls below are what the follow-up has.
+addresses meet the hot heap words and the stack in the same sets (H.4). No counter opens for us on
+either x86 machine as configured: `perf` is installed on the Linux machine (7.0.14), but
+`kernel.perf_event_paranoid` is 4, Ubuntu's default, so `perf stat … -- true` fails for the account
+with the advice to adjust it (read at 13:23) — "no `perf` for the account" holds as configured —,
+and Windows has no profiler without elevation. So the dynamic hot set stays unmeasured, static sizes
+and the layout controls below being what the follow-up has, unless the owner lowers the setting for
+the Linux machine's holds (question 7).
 
 ### The method finding: an idle bracket before a timed run lets the clock fall
 
@@ -1669,8 +1673,9 @@ follow-up stays small.
   departures 3 and 4).
 - *Quiet, holds, records*: D.4 with D55's limits; D.5's lock, windows and 60 minutes, a hold
   projected at 57 minutes or more split by `--only` before it starts (P3.4's rule); D.7's records,
-  with each run's report line, on Linux its clock, each build's offsets, and each machine's caches
-  as `tools/machine.py describe` reads them (`/sys`, `GetLogicalProcessorInformationEx`, `sysctl`).
+  with each run's report line, on Linux its clock and, should question 7 be approved, its counts,
+  each build's offsets, and each machine's caches as `tools/machine.py describe` reads them
+  (`/sys`, `GetLogicalProcessorInformationEx`, `sysctl`).
 
 The holds, projected from the study's records — a bracketed run its execution and a reading of 2.05
 s, 2.27 s on the release machine (P3.2's model held its holds to 2 %) —, the kit's smoke run
@@ -1732,8 +1737,10 @@ probes. It cannot separate:
   partition, and O1 (VBS and HVCI off, D55's later A/B test) would separate the hypervisor;
 - *Linux's mitigations* (STIBP always on), P3.5's other candidate for item 1: a boot parameter, a
   configuration change for a later A/B test, as D55 left O1 and O2;
-- *the dynamic hot set*: no profiler on either x86 machine (above), so the code's share of the
-  caches stays static sizes;
+- *the dynamic hot set*: no counter opens for the account on either x86 machine as configured
+  (above), so the code's share of the caches stays static sizes and a layout's move its effect alone
+  — unless question 7 gives the Linux machine's runs their counts, and with them the move's
+  mechanism; the release and the Windows machines have no counterpart without elevation;
 - *the wake, the timers, the allocator and the hand-offs across slices* (P3.5's items 6, 9 and 11;
   item 10, Linux's bandwidth, is the memories'): not placement; the arm's rows V4 did not run (items
   3 and 4) are V4's (question 6), and item 8's new candidate is the clock (H.8).
@@ -1750,7 +1757,7 @@ the comparison finds its update at its end.
 
 | slice | where | size | files | after |
 |---|---|---|---|---|
-| WS-P3.7, the placement kit | the release machine; a smoke run of each new set on both x86 machines, data | M | the measuring feature `placement`, each crate a commit of its own: `crates/manytalk` (`MT_PLACEMENT` read once; the virtual base where the session opens the image; the pad at each executor's entry, `session.rs`; the report under `MANYTALK_PLACEMENT_REPORT`), `mt-interp`'s `send.rs` and `lib.rs` (the evictions; the counts per worker — WS-L's files in M8, ADR-022 L.7), `mt-heap`'s `space.rs` (the offset in the zeroed arm; WS-A's file), `mt-platform`'s `Reservation` (lent from the offset; WS-N's file; no foreign function added); `benches/platform_costs.rs` (`interp`'s `--rows`, `--placements` and `--warm-ms`; `smt`'s interpreter pair alone; the section `clock`) and `benches/support/mod.rs` (the doits' warm-up and report lines; the runs' clock on Linux); `tools/platform_study.py` and its tests (the sets; a build's Cargo variables; Windows' `RUSTFLAGS` from `.cargo/config.toml`, its builds' imports and stack checked; `setarch -R` as a Linux placement; stage 2's choice; the Windows clock sampler); `tools/machine.py describe`'s caches (WS-N's file); one clippy line in `scripts/check.sh` for the feature (its Windows steps' `--all-features` lint it already); ADR-007's note on `mt-platform` (the feature, no new function); its notes; the CHANGELOG; rows for `docs/development.md` to the integrator | this amendment merged, its defaults applying |
+| WS-P3.7, the placement kit | the release machine; a smoke run of each new set on both x86 machines, data | M | the measuring feature `placement`, each crate a commit of its own: `crates/manytalk` (`MT_PLACEMENT` read once; the virtual base where the session opens the image; the pad at each executor's entry, `session.rs`; the report under `MANYTALK_PLACEMENT_REPORT`), `mt-interp`'s `send.rs` and `lib.rs` (the evictions; the counts per worker — WS-L's files in M8, ADR-022 L.7), `mt-heap`'s `space.rs` (the offset in the zeroed arm; WS-A's file), `mt-platform`'s `Reservation` (lent from the offset; WS-N's file; no foreign function added); `benches/platform_costs.rs` (`interp`'s `--rows`, `--placements` and `--warm-ms`; `smt`'s interpreter pair alone; the section `clock`) and `benches/support/mod.rs` (the doits' warm-up and report lines; the runs' clock on Linux; each doit under `perf stat -x,` when asked, question 7); `tools/platform_study.py` and its tests (the sets; a build's Cargo variables; Windows' `RUSTFLAGS` from `.cargo/config.toml`, its builds' imports and stack checked; `setarch -R` as a Linux placement; stage 2's choice; the Windows clock sampler; the counts into the records when asked); `tools/machine.py describe`'s caches (WS-N's file); one clippy line in `scripts/check.sh` for the feature (its Windows steps' `--all-features` lint it already); ADR-007's note on `mt-platform` (the feature, no new function); its notes; the CHANGELOG; rows for `docs/development.md` to the integrator | this amendment merged, its defaults applying |
 | WS-P3.8, Linux | the owner's Linux machine | M | its subsection; its notes | P3.7 merged |
 | WS-P3.9, Windows | the owner's Windows machine | M | its subsection; its notes | P3.7 merged |
 | WS-P3.10, the Mac | the release machine | S | its subsection; its notes | P3.7 merged |
@@ -1763,9 +1770,10 @@ integrator's to give.
 
 **H.11 What the follow-up does not do.** Nothing ships: the feature `placement` is in no default
 build and no archive (the kit checks `default` byte for byte), no default and no check changes, and
-no finding is fixed in it. No system setting changes but the Linux machine's EPP, should the owner
-approve and make it (question 4); `setarch -R`, every run option and every build are our own
-process's. No host name, alias, account or absolute path appears in anything committed.
+no finding is fixed in it. No system setting changes but the Linux machine's EPP and its
+`perf_event_paranoid`, should the owner approve and make them (questions 4 and 7); `setarch -R`,
+`perf stat`, every run option and every build are our own process's. No host name, alias, account
+or absolute path appears in anything committed.
 
 ### Open questions of the amendment (defaults apply until decided)
 
@@ -1797,6 +1805,20 @@ Numbered after this record's two, which D55 decided.
    the arm, not placement —: about 15 minutes more, so the Windows machine's hold 3 splits in two
    (six holds there). *Default*: not run. *Recommendation*: run: the same builds in the same hold
    price the arm where P3.5's remainders are of its size.
+7. **`perf` for the Linux machine's holds** (C.2; the Alternatives' "lower setting", proposed by the
+   integrator at 13:23): the owner sets `kernel.perf_event_paranoid` to 2 — `sudo sysctl
+   kernel.perf_event_paranoid=2`, upstream's default, under which an account counts its own
+   processes in user space — before hold 1, and back to 4 after the last (a reboot restores it,
+   unless it is written to `sysctl.d`). Each run of the code, stack and data sets then records its
+   user-space counts beside its time: cycles, instructions, `L1-icache-load-misses`,
+   `branch-misses`, and the iTLB's and Zen 5's op-cache events if the PMU lists them (`perf list`;
+   to be verified by the kit). They give the dynamic hot set and the mechanism of a layout's move —
+   capacity, fetch crossings or prediction —, which H.9 lists as unmeasured. The kit wraps a run in
+   `perf stat -x, -e …` when asked, for our own process only — the bench each doit's process, so
+   that the counts are a row's —, the configurations alternating as before (the counts' cost
+   within the rounds' spread: to be verified by the kit). *Default*: not changed, no counts.
+   *Recommendation*: changed. The release machine and the Windows machine have no counterpart
+   without elevation.
 
 The choices left to taste stand as proposed: the slices' numbers, the feature's, the builds' and
 the sets' names, and the new section's heading.
