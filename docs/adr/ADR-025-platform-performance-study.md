@@ -13,6 +13,10 @@ the machine line), ADR-024 B.6, B.8, F and its notes of slices N1.1 to N2.1 and 
 "The release" item 1; roadmap decisions D39 (the checks bind the release machine), D52 (the platform
 crate), D53 and D54.
 
+Amended on 2026-11-03 at the owner's request: "Amendment: placement" at the end designs a follow-up
+that measures code, data and stack placement and the cores' clock on the three machines (Proposed;
+its open questions 3 to 6 with their defaults).
+
 ## Context
 
 **The owner's question** (2026-11-02 13:17): "Next, I would like to look into the performance
@@ -1255,3 +1259,544 @@ notes; `docs/architecture.md`'s sentence on the platform study's sections (F.2);
 bullet of the platform study, the analysis done and the round complete; the CHANGELOG's line. No
 code, no check and no other section changed; this record stays Proposed, its acceptance the
 owner's.
+
+## Amendment: placement (the owner's request, 2026-11-03)
+
+Status: Proposed (2026-11-03). Written by the design slice WS-P3.6 after the round's report,
+documents only; its open questions are at the end, numbered after this record's two, and their
+defaults apply until the owner decides. A follow-up of the round, measuring only (D54): it ships
+nothing and changes no default, archive or check (G), and no system setting but one the owner makes
+and restores (C.2; question 4).
+
+**The owner's request** (2026-11-03): "The report does not say anything about code and data
+alignments. Significant variations in past runs/tests were supposedly connected to "differences in
+alinment". We still should check that."
+
+**The owner's answers on the two x86 machines** (2026-11-03, to the integrator's questions while
+this amendment was written). At 12:34: "There is an EXPO memory profile active on the Windows'
+machine BIOS, but this should not affect CPU clock. As far as I know, there is no Precision Boost
+Overdrive active on either machine." At 12:36: "Windows memory is indeed faster as also all memory
+banks are occupied which allows the CPU faster prefetchs as well." EXPO explains the Windows
+machine's memory at 7 200 MT/s on modules rated 4 800 and may set its memory and fabric clocks, not
+the cores'. With all eight channels populated there against seven of eight on the Linux machine
+(registered DDR5 at 6 400), it is the owner's explanation of P3.5's finding that Windows' streams
+beat the channels' prediction — 1.37× on one thread, 1.93× and 3.37× on one thread a core, against
+the 1.29× of speed times channels —: a balanced eight-channel interleave helps the prefetchers. That
+is hardware and firmware, not the systems; it stays in O's memory part (H.9). With Precision Boost
+Overdrive ruled out as far as the owner knows, the core clock's candidates were the systems' power
+management, the cores each system picks (preferred cores) and firmware settings never read.
+
+**The clock, read** (2026-11-03). The integrator's probe, 12:40 to 12:47 — a single-threaded busy
+loop of our own after 3 s idle, the loaded core's clock read without elevation. On the owner's Linux
+machine (`amd-pstate` active, prefcore enabled, `scaling_cur_freq` every 100 ms) the default EPP
+`balance_performance` holds the core at 4.1 to 4.2 GHz for about 2.1 s, then at 5.4 GHz
+(`amd_pstate_max_freq` 5 476 MHz) — pinned to the best-ranked CPU, pinned elsewhere and unpinned
+alike; EPP `performance`, which the owner set at about 12:43 for the integrator's holds H22 (the
+additions) and H23 (set C), to be restored after them, gives 5.4 GHz from the first sample. On the
+owner's Windows machine (High performance) about 5.0 GHz from the first half second, steady: the raw
+counters `Win32_PerfRawData_Counters_ProcessorInformation`, `PercentProcessorPerformance` over its
+`_Base` times `ProcessorFrequency` (3 200 MHz nominal), over 0.5 s; the instances are named "0,N",
+N = 0 to 127 (node, processor), not by group, and `Get-Counter`'s names are localized (German), so
+the CIM class is the way. On the release machine the owner ran `sudo powermetrics --samplers
+cpu_power -i 100 -n 50` at 12:55 around a single-threaded busy loop of 3 s after 1 s idle, unpinned
+(macOS pins no thread): the first 100 ms sample with the loop read 4 126 MHz, every later one 4 512
+MHz, the P-core's top frequency, macOS moving the thread among the six cores of one P cluster about
+every 100 ms while the other cluster stayed powered down; the clock fell within about 0.2 s of the
+loop's end.
+
+| machine | setting | a loaded thread's clock |
+|---|---|---|
+| the release machine | — | 4.51 GHz within 0.2 s |
+| the owner's Windows machine | High performance | about 5.0 GHz at once |
+| the owner's Linux machine | EPP `balance_performance` (the default) | 4.15 GHz for about 2.1 s, then 5.42 GHz |
+| the owner's Linux machine | EPP `performance` | 5.42 GHz at once |
+
+**The interpreter's code against the caches.** The owner asked at 13:01: "What is roughly the
+memory footprint of the interpreter core code on every machine and in relation to the respective
+processor L1 caches?" The integrator's static sizes, from a release build of main on the release
+machine and a cross-build of `mt-interp` for `x86_64-pc-windows-msvc` (objects, `objdump -d`;
+nothing ran on the x86 machines, and the Linux build's code differs from the Windows target's in its
+calling convention):
+
+| | the release machine (M4 Max, a P-core) | both x86 machines (Zen 5) |
+|---|---|---|
+| L1i, L1d, L2; the line | 192 KiB, 128 KiB, 16 MiB a cluster; 128 B | 32 KiB and 48 KiB a core, shared by its two threads, 1 MiB; 64 B (to be confirmed from the Linux machine's `/sys`) |
+| `mt_interp::exec::step::<Plain>`, the per-bytecode dispatch (`exec` inlined) | 5 308 B, 1 327 instructions | 10 707 B, 2 423 instructions |
+| `Instruction::decode` | 692 B, out of line | inlined into `step` |
+| `send_at::<Plain>`; `activate_method`; `special_fast_path` | 1 344 B; 664 B; 632 B | 1 595 B; 561 B; 669 B |
+| the barrier's `read_slot`, `write_slot`, `read_binding::<Plain>`, a copy each | about 0.55 to 0.65 KiB | about 0.7 KiB |
+| a simple loop's hot code (dispatch, decode, barrier, the send path) | 10 to 12 KiB, about 6 % of L1i | 15 to 18 KiB, about half of L1i |
+| the code within two calls of `step::<Plain>` | about 67 KiB, 35 % of L1i | an estimated 2 to 3 times L1i |
+| the method cache's entries (1 024 of about 48 B) | about 48 KiB | about 48 KiB, as large as L1d |
+
+So code placement may act differently in kind: on Zen 5 through capacity and fetch-window crossings
+in a first-level cache the core's two threads share, on the M4, where M6.0, WS-T4.2 and A11.1 found
+their moves, through branch prediction and fetch alignment in a cache a tenth full. The two targets
+inline differently (`decode` on x86 alone), so the machines run different code: a placement range is
+read per machine, never shared (H.1). A loop touches few of the cache's entries, but their real
+addresses meet the hot heap words and the stack in the same sets (H.4). No profiler runs on either
+x86 machine (no `perf` for the account, none on Windows without elevation), so the dynamic hot set
+stays unmeasured: static sizes and the layout controls below are what the follow-up has.
+
+### The method finding: an idle bracket before a timed run lets the clock fall
+
+Every timed run of the benches that bracket each run, and every section's first runs in the others,
+follow a reading of two idle seconds (D.4; the benches' `Bracketer`), during which the core idles
+too, and a slow ramp then costs the run. On the Linux machine a run shorter than about two seconds —
+seven of the eight `interp` rows (`Plain` takes 4.3 s), the String rows, the memory probes' runs,
+many of set A's doits — so ran mostly at about 4.15 GHz, a longer run in part. Three consequences,
+none corrected in the sections or the earlier notes (E; H.8 re-reads them):
+- P3.5's clock part, W / L 0.77 (the chase in L1), is largely the ramp: 4.15 GHz against Windows'
+  5.0 is 0.83, the remaining 7 % or so to be read from H22;
+- P, the Linux machine over the release machine, is inflated by up to 1.3× (5.42 / 4.15) on the
+  short rows, and O deflated by as much, their product unchanged (A.2);
+- P3.5's open finding 8 — the Linux machine's suite at 15 workers 21 % over its reference executor,
+  the other machines' 1 % — gains a candidate: a worker's core that parks for 2 ms at a time may
+  never leave the ramp, where the reference executor's one thread reaches 5.4 GHz after two
+  seconds; H23 reads it.
+
+The Windows machine does not ramp. The release machine reaches its full clock within 0.1 to 0.2 s,
+so the brackets cost its timed runs at most about a tenth of a second below it — 1 to 2 % on a run
+of 0.5 s, less on longer ones —: its rows are essentially at full clock, and D39's checks, taken
+with the same brackets, are not affected beyond that.
+
+### What the record says about placement
+
+- *Code.* ADR-020's notes of M6.0: an empty transaction 978–990 ns on the base against 1 023–1 038
+  ns on the slice, and with every function of both builds aligned to 64 bytes (`-C
+  llvm-args=-align-all-functions=6`) 1 038–1 048 against 1 028–1 035 ns, "so the difference is code
+  placement". ADR-020's notes of WS-T4.2, measured after the merge of WS-E7.1 (main 4257d20): G.5's
+  inline loop, which the slice's code never reaches, 1 066 → 1 092 ms, and 1 079 → 1 077.5 ms with
+  both builds so aligned. ADR-021's notes of M7.0: the `Plain` loop +0.2 to +2.0 % over three
+  passes, the third at 64-byte alignment, "within noise"; of A11.1: `family_costs`' inline loop
+  +6.6 %, the binary's by a cross run, and "the baseline's numbers should be taken with function
+  alignment or one codegen unit pinned, or each slice will move them by its size alone"; of P1.2
+  (E.4 c): `#[inline]` recovered round 1's in-attempt cost, out-of-line calls "whose placement
+  WS-A10.2's larger crates moved; inlined, nothing is left to move", and writing out
+  `codegen-units = 16`, the default's own value, laid 0.1 % of `__text` out anew. RESULTS.md's
+  threats: M8.0's binary runs G.5's inline loop 2 to 7 % faster than the release tree's (P2.1), the
+  0.2 candidate's up to 5.5 % slower than M8.0's (P2.3) — "a ratio over an inline loop moves with
+  the binary's layout".
+- *Data.* ADR-021's notes of M7.0: `tx_costs`' `plain` 5–6 % apart between two images, located by
+  three cross runs in the image's object placement — the method cache indexes by the selector's
+  address; of P1.1: "the `Plain` loop's 9 % is the image's object placement (the same binary 8.4 %
+  faster over C8.0's corpus)"; RESULTS.md's threat of P1.4: the release tree's boot places what
+  follows the web assets 21 152 bytes further on, "the kind of placement that moves an image-level
+  loop by a point or so".
+- *Stack.* RESULTS.md's threat of WS-F4.2 (E.2's trap): `tx_costs`' in-attempt read loop took 498
+  to 1 043 ms over 64 environments of 0 to 4 032 bytes. This record's D.6: on the release machine
+  three rows moved 4 to 10 % at 2 560 bytes (P3.4's finding 2), on the Linux machine single `interp`
+  rows 3 to 7 % against sessions 0.3 to 2.3 % apart (its table of the sizes), on the Windows machine
+  none beyond the spread (P3.3's finding 8).
+
+### Found while designing
+
+Each checked on main 20150583; what a system does, where marked "to be verified", is the kit's to
+read through its report (H.4).
+
+1. *The method cache sees virtual addresses.* An oop is a virtual address — a space is "`max_words`
+   atomic words at a virtual base", a reference `base + 8 * word_index` (`mt-heap`'s `space.rs`) —,
+   and every run opens its image at `HeapConfig::default().base`, `0x0000_1000_0000_0000`, the
+   second semispace 2³⁶ above it (`mt-boot`'s `open_image`). `MethodCache::index` multiplies the
+   class index and `selector.raw() >> 3`, every bit of that virtual address, into 1 024
+   direct-mapped slots. So its collisions are the image's object placement, what the doit allocates
+   and the collections' copies — one pattern on all three machines for one image and one doit —,
+   and neither address-space randomization nor where a system puts the words: a fixed address would
+   change nothing the cache sees. The identity hash is a header field (`Header1::ident_hash`), not
+   an address. The loader relocates an image to any base that is a non-zero multiple of 8
+   (`Heap::load_with`), every object at its word index, so a shifted base changes the virtual
+   addresses alone.
+2. *The system's placement reaches the hardware alone, and each system's differs.* Off Windows the
+   words are a zeroed allocation (`vec![0u64; n]`, mapped lazily), on Windows a `VirtualAlloc`
+   reservation at the 64 KiB allocation granularity (ADR-024 B.6); glibc puts a large chunk's data
+   16 bytes past a page boundary, and macOS's large allocations begin on a page (both to be
+   verified). One virtual layout so lands at different offsets within lines and pages on each
+   system — which objects straddle a line, which words share an L1 set or alias the stack modulo
+   4 KiB —, a difference the round did not control. A fixed absolute address would need `mmap` off
+   Windows, a foreign function outside ADR-007's list (the crates are `std` only, and `mt-platform`
+   holds Windows' calls alone).
+3. *Both `interp` executors run on the main thread*: worker 0 of the parallel executor is the
+   calling thread ("worker 0 is this thread", `manytalk`'s `session.rs`), and `--workers 1` spawns
+   no other (`Scheduler::worker_threads`); a spawned worker's stack, which the environment never
+   moves, is reached only from two workers on.
+4. *The environment reaches the main thread's stack differently on each system.* On Windows not at
+   all (P3.3's finding 8). On Linux x86-64 the kernel lowers the initial stack pointer by a random
+   amount below 8 KiB, in 16-byte steps, whenever randomization is on (`arch_align_stack`), so the
+   stack's offset within a page is drawn anew each run whatever the environment's size; on macOS the
+   strings' size sets it (both to be verified). If so, D.6's sizes were a control on the release
+   machine, a fresh draw on the Linux machine and nothing on the Windows machine; and each size was
+   a hold of its own after the two sessions (on the Linux machine after the link's outage), so a
+   size was also a time.
+5. *The cache's counters run in every build*: `hits` and `misses` are counted at every lookup
+   (`Interpreter::cache_stats()`); no bench and no image reads them.
+6. *The variants' builds moved code they do not touch*: V3's `timer-period` `manytalk.exe` is 512
+   bytes larger than its default, V4's `zeroed-semispaces` 64 000 bytes smaller, V5's `znver5` and
+   `x86-64-v3` builds 215 368 and 54 472 bytes larger (the sections' tables of builds). And
+   `x86-64-v3` ran C.1's `Plain` loop and the suite at 0.889 and 0.885 of the default against
+   `znver5`'s 0.929 and 0.937, though `znver5` has every feature `x86-64-v3` has: a hint that layout
+   carries part of V5's effect.
+7. *On Windows `RUSTFLAGS` drops `.cargo/config.toml`'s flags* (A.4): an alignment build there that
+   does not repeat `-C target-feature=+crt-static -C link-arg=/STACK:8388608` links the C runtime's
+   DLLs and gives the main thread 1 MiB.
+8. *What rustc 1.99.1 offers* (LLVM 23.1.1), read on the release machine with `rustc -C
+   llvm-args=--help-hidden`: `-align-all-functions=<log2>`, `-align-all-nofallthru-blocks=<log2>`
+   (blocks with no fall-through predecessor, "don't add nops that are executed"),
+   `-align-all-blocks=<log2>` (its padding executes), `-align-loops=<uint>` ("Default alignment for
+   loops", its unit unnamed: to be verified), `-max-bytes-for-alignment=<uint>`, and on x86
+   `-x86-align-branch-boundary` with `-x86-align-branch` and
+   `-x86-experimental-pref-innermost-loop-alignment=<log2>`. rustc's own `-Z
+   min-function-alignment` is refused by a stable compiler (`-Z` is nightly-only); `-C
+   codegen-units` and `-C metadata` are stable.
+
+### H. Decisions
+
+**H.1 The questions, and how each is read.** Each is asked of a row, at an executor, on a machine.
+- **Q1** *How far placement alone moves the row*: its **placement range** — the ratios, to its own
+  set's default in the same hold and binary, of each configuration's median in the code, data and
+  stack sets (H.3 to H.5), with its run-to-run range under randomization as it is —, beside its
+  session spread (the study's two sessions; here the code set's two).
+- **Q2** *Which cross-machine factors and variant effects survive it*: a factor of A.2 (P, O,
+  W / M) survives placement when its range, from the two machines' t widened by their placement
+  ranges, excludes 1; the **matched** factor — both machines at one real data offset, one stack pad
+  and one virtual layout, at a fixed clock — stands beside it as the better estimate. A part priced
+  by a variant (V3 to V5) survives when its ratio excludes 1 over the layouts H.3 gives its builds
+  (two for V4 and V5, one for V3) and exceeds the default build's code spread on that machine.
+- **Q3** *Which of P3.5's open remainders placement explains*: a remainder is **placement** when the
+  matched remainder holds 1, **within placement** when its range widened by the placement ranges
+  holds 1 and the matched one does not settle it, and **beyond placement** otherwise — for the
+  remainders placement can reach, P3.5's items 1 (the interpreter on Windows faster than its
+  clock), 2 (`Float` 1.53) and 7 (the suites' 1.22 to 1.26), and the parts V3 to V5 price; the other
+  items go to the controls their candidates name (H.9).
+- **Q4** *Whether pinned placement becomes the measuring rule* of the §34.4 baseline and of the
+  study (A11.1's note): the owner's, after the data (question 3); the data are the reshuffles'
+  spread under the default code generation against under each pin (H.3), beside the session
+  spreads.
+
+The machines run different code (the table above), so every range is a machine's own. A range is a
+minimum and a maximum over named configurations and grows with their number: the sets are fixed
+here, the same on every machine. *Options*: (a) randomization as it is, read run to run through the
+report (H.4) — cheap, but no low address bit may vary run to run on the release machine (to be
+verified), where it would read nothing; (b) a set per kind — code, data, stack —, each against its
+own default in the same hold, randomization beside them; (c) one set crossing the kinds, the code
+set's builds by the stack's and the data's configurations — some 9 × 36 × 9 configurations, holds by
+the dozen. *Recommended: (b)*: it prices each kind apart, which Q3's candidates need, within the
+holds the follow-up can spend (H.7).
+
+**H.2 The clock first: the probe, and the warm rule.** Every other control compares runs a few per
+cent apart, so the clock must not differ between them.
+- **The probe**, a control of every hold. On the two x86 machines `platform_costs --only clock`: a
+  single-threaded load after 3 s idle, for 10 s — the chase in L1, whose time per load is one
+  measure on both installations of the core —, unpinned, on the best-ranked CPU and on one CPU of
+  each L3 slice (`topology`). On Linux the bench samples every 100 ms the load thread's CPU (its
+  `/proc/thread-self/stat`) and that CPU's `scaling_cur_freq`, and reads once each CPU's
+  `amd_pstate_prefcore_ranking`, `amd_pstate_highest_perf` and `amd_pstate_max_freq`; on Windows
+  the driver samples, outside the process, the raw counters above every 0.5 s through
+  `Get-CimInstance` (the pinned processor's instance, unpinned the busiest by
+  `PercentProcessorUtility`'s delta; the names to be verified). Reported: the ramp's length (to 95 %
+  of the peak), the clock after it, the CPUs used, and the cycles per load (time times clock),
+  which must agree between the two installations of one core — a check of the two systems'
+  readings. Every hold opens with its short form (unpinned and the best-ranked CPU, about 30 s). On
+  the release machine the probe is the owner's, `sudo powermetrics --samplers cpu_power`, at the
+  follow-up's first hold there and whenever the owner runs it: agents never take `sudo`.
+- **Once on the Linux machine**, under the default EPP: the ramp after idle gaps of 0.1, 0.5, 1, 2
+  and 3 s — how short an idle resets it, and whether the bracket's two seconds do.
+- **The warm test**, in each machine's first hold: the `interp` rows on the reference executor with
+  a warm-up of 3 s (below) against without, alternating run by run, five rounds — on Linux the
+  ramp's cost row by row, elsewhere a check that no ramp reaches a row.
+
+*Options* for the rule against the ramp: (a) as now, a reading of two idle seconds right before each
+timed run (D.4); (b) **a warm-up inside the timed process**: an image-level doit runs its own loop,
+busy, for a fixed time before it starts its clock, and an in-process section spins on its timing
+thread after its reading, so that the core that runs the timed part has been busy for longer than
+the ramp — the readings stay where D.4 has them, outside the timed part and now outside the warm-up,
+and each run costs the warm-up more; (c) block brackets, a reading before and after a block of runs
+back to back, the block's first run discarded — the ramp paid once a block if a pin keeps the runs
+on one core, but a background burst marks the whole block and D.4's repeat of one run is lost; (d)
+**EPP `performance`** for the Linux machine's holds, a configuration change the owner makes and
+restores (C.2): the ramp gone at its source and no time added, but not the standard installation
+D55 asked for; (e) a keeper, our own spinner on the next run's CPU through the reading, its share
+subtracted from it and every run pinned there: no time added, but D.4's reading changes meaning.
+*Recommended: (b) as the rule*, on every machine, the warm-up the machine's ramp and half again as
+its probe and warm test read it — on the Linux machine under the default EPP 3 s, on the release
+machine 0.3 s, on the Windows machine none —, and on Linux each timed run's clock read during the
+run (the child's CPU and its `scaling_cur_freq`, every 100 ms), a run below 95 % of the hold's peak
+marked and repeated once, as D.4 repeats a busy run; **and (d)** for the Linux machine's holds 2 to
+6 if the owner approves (question 4), its warm-up then none: the same fixed clock without the
+warm-up's minutes, which on that machine add about half its lock time (H.7).
+
+**H.3 Code placement: the code set.** Builds of the follow-up's commit S′, each a `git archive` in a
+directory of the same length with its own target directory (D.2), alternating between invocations
+(`--runs 1` a round, P3.1's departure 3), the order reversed every other round. The machine's line
+is 64 bytes on the x86 machines and 128 on the release machine:
+
+| build | flags | what it isolates |
+|---|---|---|
+| `default` | none: S's `manytalk` byte for byte (H.7) | the study's own layout |
+| `meta-1`, `meta-2` | `-C metadata=placement-1`, `-C metadata=placement-2` | identical code laid out anew, the partitioning and the symbols' order reseeded (to be verified: the image and the code's size unchanged, the hot functions moved) — the move A11.1 named, with no code changed |
+| `fn-16` | `-C llvm-args=-align-all-functions=4` | only where it differs from `default` (x86-64 prefers 16 bytes already: dropped when identical) |
+| `fn-32`, `fn-64`, `fn-128` | `-C llvm-args=-align-all-functions=5`, `=6`, `=7` | every function on 32, 64 and 128 bytes — x86's line at 64 (M6.0's and WS-T4.2's control), the M4's at 128 |
+| `line-meta-1` | functions on the machine's line, and `meta-1`'s flag | whether the pin holds when the layout is reshuffled: Q4's test |
+| `line-all` | functions, blocks without a fall-through predecessor (`-align-all-nofallthru-blocks`) and loops (`-align-loops`) on the machine's line | the strongest pin whose padding executes only at a loop's entry |
+| `cgu-1` | `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`; no `RUSTFLAGS` | A11.1's other pin: one partition, no hash seeding it — a pin of the partitioning, not of alignment, and it changes inlining |
+
+`-align-all-blocks` is left out: its padding executes, so it changes what runs, not only where. On
+Windows every build's `RUSTFLAGS` begins with `.cargo/config.toml`'s table for the target (A.4),
+which the driver reads, and each `manytalk.exe` is checked for the static runtime (no runtime DLL
+among its imports, `tools/pe_imports.py`) and for an 8 MiB main stack; whether the bench profile
+inherits `cgu-1`'s variable is to be verified. Each build's record names its flags, its binaries'
+hashes and sizes, and its hot functions' offsets within a page — from the symbol table, or the
+linker's map on Windows (to be verified).
+
+*The pinned variants*, on the machines that ran them: **V5** on Linux, `default`, `znver5` and
+`x86-64-v3` each at `fn-64` and at `line-meta-1`; **V4** on Windows, the default and
+`zeroed-semispaces` each at `fn-64` and at `line-meta-1`; and **V3** on Windows, the default and
+`timer-period` at `fn-64`, on the suite at 63 workers, the row that moved (6 %, P3.3's finding 5),
+and at 15, its control. A variant's effect is so read over two layouts of each of its builds, V3's
+over one (Q2).
+
+*Options*: (a) the alignment builds alone — each changes alignment and layout at once, so their
+spread mixes the two; (b) (a) with the reshuffles, the strongest pin and one codegen unit; (c) (b)
+and a link order fixed by a symbol-ordering file (`lld`'s `--symbol-ordering-file`, `ld64`'s
+`-order_file`, MSVC's `/ORDER`), a tool per linker for one more kind of pin. *Recommended: (b)*:
+the reshuffles are the slice-to-slice move A11.1 named, and `line-meta-1` against `fn-64` or
+`fn-128`, beside `meta-1` against `default`, is the test Q4 needs.
+
+**H.4 Data placement.** The measuring feature **`placement`** (`manytalk`, forwarded to
+`mt-interp`, `mt-heap` and `mt-platform`; never shipped) reads its run options once at start from
+`MT_PLACEMENT` — fields `shift`, `offset` and `pad` (H.5) of fixed width, zeros for a set's default,
+so that every configuration's environment has one size (E.2's trap; V6's filler) — and reports as
+the command returns, one line a run, to standard error or appended to the file
+`MANYTALK_PLACEMENT_REPORT` names, as `barrier-stats` and `level0-stats` report:
+- **the cache's counts**: per worker its hits, misses and evictions — a fill that replaced a valid
+  entry of the current epoch, a collision —, and the collections that emptied it. They depend on the
+  virtual layout alone (Found 1): one run a row gives them, the same on all three machines and run
+  to run, which tests Found 1 (the collector's copy order deterministic: to be verified);
+- **the virtual layout**, `shift`: the image opened at `HeapConfig::default().base` plus 8 × k
+  bytes, which resamples the cache's slots and nothing else (Found 1) — k = 0, 1, 2, 3, 5 and 8
+  words, the same on every machine, so that each k is one pattern everywhere; with the counts, a
+  miss's cost on each machine;
+- **the real placement**, `offset`: each semispace's words begin b bytes past a 2 MiB boundary — off
+  Windows a zeroed allocation larger by 2 MiB and b, its slice made once; on Windows the
+  reservation lent from b, committed page by page as now —, which changes the hardware's view and
+  nothing the cache sees: b = 0 and 16, each one system's own offset (Found 2), and 2 048, half an
+  x86 page on, the system's own offset beside them. At b = 0, and again at 16, the two x86 machines
+  run one data placement: Q2's matched comparison;
+- **randomization as it is**: the addresses each run found, within their pages — the stack pointer
+  at the executor's entry on every thread, the `Interpreter`, the cache's entries, each semispace's
+  words and two hot functions (page-sized slides keep a function's offset) —, and on the Linux
+  machine randomization off for our own process, `setarch $(uname -m) -R` (the personality
+  `ADDR_NO_RANDOMIZE`, unprivileged, no system setting), against on, alternating: how much of the
+  run-to-run and session spreads is the stack's draw (Found 4).
+
+Neither option may add work to a word access or a send: the slice is made once, and the default's
+code paths stay as they are (to be verified by the kit: the measuring build at zeros against
+`default` on `interp`, within the rounds' spread).
+
+*Options* for the counts: (a) the report at exit in a measuring build; (b) a diagnostic,
+`RuntimeDiagnostics methodCache` — a primitive and a corpus method in the shipped build, moving the
+binary's layout and the image's object placement, the things measured; (c) both. *Recommended: (a)*:
+the counters run already, and the report adds a print and the eviction count to a measuring build
+alone. *Options* for the data's placement: (a) a reservation at a hint address on all three systems
+— `mmap` off Windows, outside ADR-007's list, and nothing the cache sees; (b) the virtual shift, the
+real offset and randomization as found, the counts beside them; (c) the counts alone.
+*Recommended: (b)*: each changes one thing — the cache's slots, the hardware's offsets, the stack's
+draw — and no foreign function is added (`VirtualAlloc` is `mt-platform`'s already).
+
+**H.5 Stack placement.** `MT_PLACEMENT`'s `pad`: on each thread that runs an executor — worker 0 on
+the main thread under either executor, each spawned worker — the run loop is entered b bytes
+deeper, through frames of one size recursed until the depth is reached (stable Rust has no
+`alloca`; the frame's size and the depth reached are read back and reported, within a frame of b).
+It moves the interpreter's frames against all else — the session and the `Interpreter` above the
+entry (to be verified), the heap and the code — the same way on every system, where the
+environment's size moves the whole main stack on the release machine, is drawn anew on the Linux
+machine and reaches nothing on the Windows machine (Found 4). The sweep runs on the `interp` rows
+`loop` (the control), `send`, `Float`, `object` and `Plain` under both executors (both on the main
+thread, Found 3), the pads alternating run by run inside one invocation (`--placements`):
+- **stage 1**: pads of 0 to 3 968 bytes in steps of 128 — one period of x86's 4 KiB aliasing and of
+  Zen 5's L1d sets (64 sets of 64-byte lines), a quarter of the M4's 16 KiB page — in bit-reversed
+  order, the 0-byte pad again after every eight, one run each;
+- **stage 2**: the 0-byte pad and the four pads stage 1 read farthest from it, by the largest move
+  of any of the ten series over its own 0-byte runs, and on the release and the Linux machines D.6's
+  sizes of 1 280 and 2 560 bytes at pad 0 — now alternating with 0 bytes inside one hold —, five
+  rounds; beside them the chase at 16 and 32 MiB (`platform_costs --only memory`) at the three
+  sizes, the rows that moved on identical code at the study's sizes: the 16 MiB chase by 7 and 6 %
+  at 2 560 bytes on the release and the Windows machines, the 32 MiB chase by 8 % at both sizes on
+  the Linux machine.
+
+On the Linux machine the sweep runs with randomization off for our own process (H.4), so that a pad
+is one offset. Should the report show the Windows machine drawing its stack anew run by run, its
+runs are read by the offset each found, not by the pad asked. *Options*: (a) the environment's size
+in finer steps — a control on the release machine alone; (b) the pad, the same on every system and
+thread; (c) (b), with D.6's sizes at stage 2 for continuity; (d) (c), and stage 1 on the release
+machine by the environment's size as well, where it is a control — one more hold there.
+*Recommended: (c)*.
+
+**H.6 The rows.**
+
+| set | rows | machines |
+|---|---|---|
+| the clock (H.2) | the probe; the ramp against the idle gap; the warm test on `interp`, reference executor | the probe on the x86 machines (on the release machine the owner's); the gaps Linux; the warm test all three |
+| the code set (H.3) | `interp` on the reference executor, every build; the reference suite on `default`, `meta-1` and `fn-64`; `tx_costs --only rollback,plain` (M6.0's empty transaction, M7.0's `plain`) and `family_costs --only scaling --workers 1` (WS-T4.2's and A11.1's inline loop) on `default`, `meta-1`, `meta-2`, `fn-64` and `cgu-1`; on the x86 machines `smt`'s interpreter pair, (A) and (B), on the same five | all three |
+| its second session | `default`, the line's build (`fn-64`, `fn-128` on the release machine), `cgu-1`, and the first session's slowest and fastest builds: `interp` under both executors, the reference suite | all three |
+| the pinned variants (H.3) | `interp` on the reference executor and the reference suite (V5, V4); the suites at 15 and 63 workers (V3) | Linux (V5), Windows (V3, V4) |
+| the stack (H.5) | `interp`'s `loop`, `send`, `Float`, `object` and `Plain` under both executors; the chase at 16 and 32 MiB at the sizes | all three |
+| the data (H.4) | the counts: `interp` under both executors and the reference suite, one run each; the shifts and the offsets: `interp` under both executors; randomization: the same rows, six rounds | all three |
+
+The remainders placement can reach are among them — `interp` for P3.5's items 1 and 2, the suite for
+item 7, `Float`'s 1.53 read at the matched offsets on both x86 machines —, and so is the
+interpreter's SMT yield, 1.40 on the Linux machine against 1.13 on the Windows machine (P3.5's S5),
+which the two builds' layouts in an L1i the core's two threads share may carry. The rest of sets A
+and B is not run again: placement is read on the rows the factors' parts rest on (A.3), and the
+follow-up stays small.
+
+**H.7 The protocol and the holds.** As D, with these:
+- *D.1*: the follow-up's commit S′ is the kit's merge on main. Its `default` `manytalk` is S's byte
+  for byte — the release machine's `0f84688a…`, the Linux machine's `d74747c7…`, on Windows the code
+  sections, the paths alone differing (D.2) —, checked by the kit and before each machine's first
+  hold, so that the follow-up's default rows are a third session of the study's binary; the image
+  is main's, `469685d6…bfe8`.
+- *The clock* (H.2): the probe's short form opens every hold on the x86 machines; the warm rule
+  applies from each machine's second hold, the first hold's warm test setting the warm-up; on the
+  Linux machine every placement set runs at a fixed clock — at EPP `performance` if the owner
+  approves (question 4: set before hold 2, restored after hold 6, the driver's `state` reading it at
+  every hold), under the warm rule otherwise.
+- *Alternation*: run options alternate run by run inside one bench invocation (`--placements`),
+  builds between invocations, the order reversed every other round (D.2).
+- *Repeats*: five rounds for the pinned variants, stage 2 and the code set's second session; three
+  for the code set's first session and the data's shifts and offsets (V1's and V2's precedent); one
+  for stage 1 and the counts; six for randomization. The code set has two sessions, the other sets
+  one, their configurations alternating inside the hold, as the variants' did (P3.2's and P3.3's
+  departures 3 and 4).
+- *Quiet, holds, records*: D.4 with D55's limits; D.5's lock, windows and 60 minutes, a hold
+  projected at 57 minutes or more split by `--only` before it starts (P3.4's rule); D.7's records,
+  with each run's report line, on Linux its clock, each build's offsets, and each machine's caches
+  as `tools/machine.py describe` reads them (`/sys`, `GetLogicalProcessorInformationEx`, `sysctl`).
+
+The holds, projected from the study's records — a bracketed run its execution and a reading of 2.05
+s, 2.27 s on the release machine (P3.2's model held its holds to 2 %) —, the kit's smoke run
+calibrating them:
+
+| machine | hold | contents | minutes |
+|---|---:|---|---:|
+| the owner's Linux machine | 1 | the clock: the probe on ten placements, the idle gaps, the warm test (the default EPP) | 19 |
+| | 2 | the code set | 52 |
+| | 3 | the pinned V5 | 44 |
+| | 4 | the stack | 54 |
+| | 5 | the data; randomization off against on | 45 |
+| | 6 | the code set's second session | 53 |
+| the owner's Windows machine | 1 | the clock (the probe, the warm test); the data; randomization as it is | 49 |
+| | 2 | the code set | 52 |
+| | 3 | the pinned V4 and V3 | 48 |
+| | 4 | the stack | 47 |
+| | 5 | the code set's second session | 54 |
+| the release machine | 1 | the owner's probe; the warm test; the code set | 50 |
+| | 2 | the stack | 53 |
+| | 3 | the data; randomization as it is | 33 |
+| | 4 | the code set's second session | 46 |
+
+So six holds on the Linux machine, about 4.5 hours of the lock at EPP `performance` from hold 2;
+five on the Windows machine, about 4.2 hours; four on the release machine, about 3.0 hours with its
+warm-up of 0.3 s. Under the warm rule alone on the Linux machine (question 4 declined) every short
+run there costs 3 s more: holds 2 to 6 grow to between 57 and 100 minutes and split in two, some six
+and a half hours in about eleven holds — fewer should the idle gaps show a shorter ramp after the
+bracket's two seconds.
+
+**H.8 The re-reading of P and O at boost.** The decomposition stands as computed — its t is what
+the machines ran —, but the Linux machine's short rows ran in the ramp (the method finding), so the
+split between P and O carries the ramp beside the processor and the systems. The re-reading changes
+no section (E):
+- *now*: the integrator's H22 (the additions) and H23 (set C) at EPP `performance` give the Linux
+  machine's one-core rows and suites at 5.42 GHz. On those rows P and O are recomputed with them,
+  the product W / M unchanged (A.2); the **ramp** is named as a part of its own, the Linux machine's
+  sessions over H22 and H23 on the same rows — Linux's power management under the brackets, P's as
+  Linux against macOS and O's as Windows against Linux, by A.2's definitions; the clock part is
+  priced by the clocks read (the table above) in place of the chase's 0.77; and P3.5's items 1, 2, 7
+  and 8 are read again;
+- *later*: the follow-up's runs at a fixed clock (H.2, H.7) give those rows again, with the probe's
+  clocks and the placement ranges (H.1), for the analysis slice (H.10).
+
+Set A's and set B's Linux rows are not measured again here (question 5): they stand as measured,
+read with the ramp named — P an upper bound and O a lower bound where a row ran in the ramp.
+
+**H.9 What the follow-up can and cannot separate.** It can separate the code's layout (H.3), the
+cache's slots and the hardware's view of the heap (H.4), the stack (H.5), and the clock (H.2): the
+core clock read on all three machines, the ramp priced row by row, preferred cores by the pinned
+probes. It cannot separate:
+- *the two memories*: the Windows machine's eight channels at 7 200 MT/s under EXPO against the
+  Linux machine's seven at 6 400, the owner's explanation of the streams beyond the channels'
+  prediction — hardware and firmware, kept in O's memory part and not removed;
+- *the collector over 1 GB*: its remainder on Windows after the clock and the arm grows with the
+  heap — 1.00, 1.04 and 1.34 on one worker at 10 MB, 100 MB and 1 GB — though Windows' memory is
+  the faster, which leaves the heap arm and the hypervisor's nested paging as the candidates there;
+  the real offset moves the words within a page and 2 MiB, not a page walk under the root
+  partition, and O1 (VBS and HVCI off, D55's later A/B test) would separate the hypervisor;
+- *Linux's mitigations* (STIBP always on), P3.5's other candidate for item 1: a boot parameter, a
+  configuration change for a later A/B test, as D55 left O1 and O2;
+- *the dynamic hot set*: no profiler on either x86 machine (above), so the code's share of the
+  caches stays static sizes;
+- *the wake, the timers, the allocator and the hand-offs across slices* (P3.5's items 6, 9 and 11;
+  item 10, Linux's bandwidth, is the memories'): not placement; the arm's rows V4 did not run (items
+  3 and 4) are V4's (question 6), and item 8's new candidate is the clock (H.8).
+
+**H.10 Where the results live, and the slices.** RESULTS.md gains one section after "…: the three
+machines compared", "The platform study (ADR-025): placement": a subsection per machine, its
+slice's, and one comparing them, the analysis slice's. The heading names no baseline, so
+`tools/baseline_check.py` reads on (E). The comparison section gains at its end the analysis slice's
+subsection — the re-reading at boost (H.8) and each remainder's status (Q3) —, its tables standing
+as P3.5 wrote them. Each slice's notes are ADR-025's; the run records stay outside the repository
+(E). *Options*: (a) as above; (b) subsections appended to each machine's section; (c) a file of the
+follow-up's own. *Recommended: (a)*: the merged sections stay their slices' work, and a reader of
+the comparison finds its update at its end.
+
+| slice | where | size | files | after |
+|---|---|---|---|---|
+| WS-P3.7, the placement kit | the release machine; a smoke run of each new set on both x86 machines, data | M | the measuring feature `placement`, each crate a commit of its own: `crates/manytalk` (`MT_PLACEMENT` read once; the virtual base where the session opens the image; the pad at each executor's entry, `session.rs`; the report under `MANYTALK_PLACEMENT_REPORT`), `mt-interp`'s `send.rs` and `lib.rs` (the evictions; the counts per worker — WS-L's files in M8, ADR-022 L.7), `mt-heap`'s `space.rs` (the offset in the zeroed arm; WS-A's file), `mt-platform`'s `Reservation` (lent from the offset; WS-N's file; no foreign function added); `benches/platform_costs.rs` (`interp`'s `--rows`, `--placements` and `--warm-ms`; `smt`'s interpreter pair alone; the section `clock`) and `benches/support/mod.rs` (the doits' warm-up and report lines; the runs' clock on Linux); `tools/platform_study.py` and its tests (the sets; a build's Cargo variables; Windows' `RUSTFLAGS` from `.cargo/config.toml`, its builds' imports and stack checked; `setarch -R` as a Linux placement; stage 2's choice; the Windows clock sampler); `tools/machine.py describe`'s caches (WS-N's file); one clippy line in `scripts/check.sh` for the feature (its Windows steps' `--all-features` lint it already); ADR-007's note on `mt-platform` (the feature, no new function); its notes; the CHANGELOG; rows for `docs/development.md` to the integrator | this amendment merged, its defaults applying |
+| WS-P3.8, Linux | the owner's Linux machine | M | its subsection; its notes | P3.7 merged |
+| WS-P3.9, Windows | the owner's Windows machine | M | its subsection; its notes | P3.7 merged |
+| WS-P3.10, the Mac | the release machine | S | its subsection; its notes | P3.7 merged |
+| WS-P3.11, the analysis | the release machine, documents only | S | the comparing subsection; the comparison section's update (H.8, Q3); Q1 to Q3 answered in its notes, Q4's data for the owner; the roadmap's and the CHANGELOG's lines | P3.8 to P3.10 merged |
+
+The order: P3.7 first; P3.8 and P3.9 side by side, each machine's holds one at a time in the
+integrator's windows; P3.10 whenever the release machine is quiet and no agent builds there; P3.11
+last. A finding that needs code goes to the integrator (F.3); the slices' numbers are the
+integrator's to give.
+
+**H.11 What the follow-up does not do.** Nothing ships: the feature `placement` is in no default
+build and no archive (the kit checks `default` byte for byte), no default and no check changes, and
+no finding is fixed in it. No system setting changes but the Linux machine's EPP, should the owner
+approve and make it (question 4); `setarch -R`, every run option and every build are our own
+process's. No host name, alias, account or absolute path appears in anything committed.
+
+### Open questions of the amendment (defaults apply until decided)
+
+Numbered after this record's two, which D55 decided.
+
+3. **Pinned placement as the measuring rule** (Q4; A11.1's note), after the data: (a) as now, two
+   sessions and the environment's sizes where a part is named (D.6, ADR-021 E.2); (b) the
+   baseline's slice-to-slice comparisons on a pinned measuring build beside the shipped one — the
+   pin the data show holding under a reshuffle —, D39's checks on the shipped build; (c) the pin
+   shipped, a decision on builds after the round (D54); (d) every baseline row with a reshuffle's
+   range beside it. *Default*: (a). *Recommendation*, by the data: (b) if `line-meta-1` stays
+   within the line's build's session spread on every machine where `meta-1` leaves `default`'s; (d)
+   if no pin holds.
+4. **EPP `performance` for the Linux machine's holds 2 to 6** (C.2), set by the owner before hold 2
+   and restored after hold 6, as for H22 and H23. *Default*: not changed — the warm rule alone
+   (H.2), about eleven holds there. *Recommendation*: changed — the same fixed clock without the
+   warm-up's minutes, six holds, the probe reading it at every hold. The integrator's question
+   whether a lower Linux clock should be confirmed by such a session (its default "not run") was
+   answered by the owner's switch for H22 and H23 at 12:43.
+5. **The study's Linux rows measured again at boost** (the integrator's question): (a) no — H22 and
+   H23 re-read the one-core rows and the suites, and sets A and B stand with the ramp named (H.8);
+   (b) set A once more at boost, two holds at EPP `performance` or under the warm rule; (c) sets A
+   and B in two sessions at boost, about eight holds. *Default*: (a). *Recommendation*: (b): set
+   A's doits — the futures demo, the round trips, context establishment, the publications — carry
+   P3.5's items 3, 6 and 9 and run mostly under two seconds, so one session at boost tells how far
+   the ramp reaches the categories.
+6. **The arm over the rows V4 did not run** (P3.5's items 3 and 4: set A's one-worker image-level
+   rows, the rollback of 10 001 undo entries), V4's pinned builds over them in the pinned hold —
+   the arm, not placement —: about 15 minutes more, so the Windows machine's hold 3 splits in two
+   (six holds there). *Default*: not run. *Recommendation*: run: the same builds in the same hold
+   price the arm where P3.5's remainders are of its size.
+
+The choices left to taste stand as proposed: the slices' numbers, the feature's, the builds' and
+the sets' names, and the new section's heading.
