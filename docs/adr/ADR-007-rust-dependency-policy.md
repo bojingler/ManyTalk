@@ -75,6 +75,19 @@ would write ourselves.
   `mt-conformance` forward the feature and depend on the crate for Windows alone; no default build
   compiles it, and `scripts/check.sh` lints it with `--all-features` for both Windows targets.
   D52's condition for a shipped call — WS-N2.1's probe, which asked for none — stands.*
+  *Note 2026-11-03 (ADR-025's amendment "placement", H.4 and H.10; slice WS-P3.7):* no foreign
+  function joins `mt-platform`. Behind the measuring feature `placement` alone, compiled into no
+  shipped build, its `Reservation` is a type of its own that lends its words from an offset past a
+  2 MiB boundary while one is set (`set_reservation_offset`): it reserves 2 MiB and the offset more
+  with the same `VirtualAlloc` and `VirtualFree`, commits page by page from the lent start and
+  lends its committed words as the default's do, each call and the lent slice in one block with
+  its `// SAFETY:` comment; the default build's `Reservation` stays as it is, re-exported as
+  `DefaultReservation` beside it in that build. `mt-heap`'s feature `placement` forwards to it on
+  Windows and adds, behind the same feature, the zeroed arm's offset (`space/words.rs`): the lent
+  slice built once from a leaked `Box<[AtomicU64]>` (a pointer `add` within the allocation and the
+  slice's `as_ref`), the box rebuilt once in the drop, and the words' `Send` and `Sync`, each with
+  its `// SAFETY:` comment. No default build compiles either; `scripts/check.sh` lints both, the
+  Windows arm with `--all-features` for both Windows targets.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 
