@@ -7176,24 +7176,24 @@ eight digits: `commit_clock` 504771a6, `family_costs` 3bb32d12, `gc_costs` a3bfe
 `tx_costs` 033e396f. The driver records each run's binaries in full.
 
 **Method** (ADR-025 D, by the driver slice P3.1 built). A hold is one `python3
-tools/platform_study.py run SET --runs N --out DIR --lock ~/manytalk-p3.2/MEASURING --limit S
-[--only IDS] [--pad N] [--builds DIR]`, started detached (`setsid nohup timeout T`, its pid in a
-file) and followed by its pid; the holds ran back to back, one at a time, in the integrator's
-window. The driver takes the lock, checks the toolchain and the binaries, builds the image, reads
-the hold's idle floor — ten readings of the total CPU usage, user + sys over two `/proc/stat`
-samples two seconds apart — and begins only when it lies below the quiet limit, 1 % (the owner's
-decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below it (at most
-60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own brackets — a
-reading before and after every timed run — repeat a run read at 1 % or more once and keep it
-marked when both tries read so; a suite run read so is repeated once by the driver. The benches'
-medians are their own: `--runs 5` (set B `--runs 3`), and some sections at medians of 3 whatever
-`--runs` says (`family_costs`' `scaling`, `sched_costs`' `futures-demo` and `subdivisions`,
+tools/platform_study.py run SET --runs N --out DIR --lock W/MEASURING --limit S [--only IDS] [--pad
+N] [--builds W/builds]`, W the slice's work directory on the machine, started detached (`setsid
+nohup timeout T`, its pid in a file) and followed by its pid; the holds ran back to back, one at a
+time, in the integrator's window. The driver takes the lock, checks the toolchain and the binaries,
+builds the image, reads the hold's idle floor — ten readings of the total CPU usage, user + sys over
+two `/proc/stat` samples two seconds apart — and begins only when it lies below the quiet limit, 1 %
+(the owner's decision D55: 1.28 of the 128 hardware threads). Each command waits for a reading below
+it (at most 60 s) and reads again after it; every bench gets `--mark-at 1.00`, so that its own
+brackets — a reading before and after every timed run — repeat a run read at 1 % or more once and
+keep it marked when both tries read so; a suite run read so is repeated once by the driver. The
+benches' medians are their own: `--runs 5` (set B `--runs 3`), and some sections at medians of 3
+whatever `--runs` says (`family_costs`' `scaling`, `sched_costs`' `futures-demo` and `subdivisions`,
 `gc_costs`' `rate` and `serial`); the suites run five rounds. A variant runs each command with
-`--runs 1` once per round under each of its configurations in turn, the order reversed every
-other round (D.2). **In the tables** a row's value is t, the median of its medians over the
-sessions (the additions: also over the environment sizes), followed by the range of those medians
-(A.2): `t (lo–hi)`; a column that does not vary between them is printed plainly. The holds, their
-time limits and their readings:
+`--runs 1` once per round under each of its configurations in turn, the order reversed every other
+round (D.2). **In the tables** a row's value is t, the median of its medians over the sessions (the
+additions: also over the environment sizes), followed by the range of those medians (A.2): `t
+(lo–hi)`; a column that does not vary between them is printed plainly. The holds, their time limits
+and their readings:
 
 | hold | set, commands | `--runs` | `--pad` | the hold, start–end | `timeout` / `--limit` | floor, % (ten readings) | the commands' readings, % | marked |
 |---|---|---:|---:|---|---|---|---|---|
@@ -7459,7 +7459,7 @@ _Every row: backoff yields 64._
 
 | build | median, ms |
 |---|---:|
-| this build (~/manytalk-p3.2/repo/target/release/manytalk) | 4 178 |
+| this build (`target/release/manytalk`) | 4 178 |
 
 **G.5's bodies (ADR-018 G.5's program outside a transaction, 10 µs bodies) on every build, through
 `manytalk run`**
