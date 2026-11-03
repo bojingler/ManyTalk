@@ -13312,6 +13312,30 @@ The default worker counts (D.3): 127 workers on Linux against 63 change set B's 
 1.19 (the allocating rows lose, G.5's 10 µs bodies gain 7 %); on Windows, both groups' 127 against
 one group's 63 by 0.96 to 1.17 (the 1 ms futures gain 4 %, the allocating rows lose 13 to 17 %).
 
+## The platform study (ADR-025): placement
+
+*ADR-025's amendment "placement" (the owner's decisions D58 and D59): code, data and stack
+placement and the cores' clock on the three machines, each row's placement range read per machine
+(H.1); each machine's subsection is its slice's, the comparison the analysis slice's (H.10). The
+heading names no baseline, so `tools/baseline_check.py` keeps reading the release tree's section.*
+
+### The release machine
+
+*Slice WS-P3.10 writes this subsection.*
+
+### The owner's Linux machine
+
+*Slice WS-P3.8 writes this subsection.*
+
+### The owner's Windows machine
+
+*Slice WS-P3.9 writes this subsection.*
+
+### The three machines compared
+
+*Slice WS-P3.11 writes this subsection once the three above are in, and the update at the end of
+"The platform study (ADR-025): the three machines compared" (H.8, Q3).*
+
 ## Commands
 
 ```
