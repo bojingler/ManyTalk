@@ -34,6 +34,13 @@ timer-period = ["mt-platform/timer-period"]
 # committed prefix gone from every word access; one process commits 4 GiB for them at once, so the
 # feature is for `manytalk` runs only. Nothing changes elsewhere.
 zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
+# A measuring binary (ADR-025 H.4 and H.5, slice WS-P3.7; never shipped): `MT_PLACEMENT`, read once,
+# moves one process's data and stack — the image opened at a shifted virtual base, each semispace
+# lent from an offset past a 2 MiB boundary, each executor's loop entered deeper by a pad — and
+# `main` reports the run as the command returns when `MANYTALK_PLACEMENT_REPORT` is set (`1` or
+# `stderr`: standard error; else a file to append to): the method cache's counts per worker, the
+# addresses the run found (`src/placement.rs`). The default build compiles none of it.
+placement = ["mt-heap/placement", "mt-interp/placement", "mt-platform/placement"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

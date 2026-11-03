@@ -31,7 +31,7 @@
 //! ledger ([`RuntimeOptions`]), `--orec-stripes` the session's striped orec table (ADR-019
 //! D.1), which the session installs in the authority tables before anything runs, and
 //! `--speculation-window` the closed-child families' window (ADR-020 J.2), which it hands to the
-//! session's `World` (0 until WS-F4.2 reads it).
+//! session's `World`, read since WS-F4.2.
 //!
 //! # The clock (ADR-011 notes "WS-K3")
 //!
@@ -51,13 +51,13 @@ use std::time::{Duration, Instant};
 
 use mt_boot::{
     BootOptions, ImageView, LiveError, LiveWarning, OpenedImage, compile_doit_into_image,
-    doit_warnings_in_image, image_flags, open_image, plan_corpus,
+    doit_warnings_in_image, image_flags, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::layout::special_objects;
 use mt_core::{Format, Oop, Pid, WorkerId};
 use mt_heap::{Heap, Roots, SharedHeap};
-use mt_interp::{Executor, Interpreter, PrimitiveRegistry, Run, Step, VmError};
+use mt_interp::{Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
 use mt_sched::{Clock, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
@@ -922,6 +922,12 @@ impl Session {
         view.text(view.slot(exception, position)?)
     }
 }
+
+// The `placement` build's own.
+#[cfg(feature = "placement")]
+use crate::placement::{Executor, open_image};
+#[cfg(not(feature = "placement"))]
+use {mt_boot::open_image, mt_interp::Executor};
 
 #[cfg(test)]
 mod tests {

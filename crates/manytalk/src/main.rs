@@ -52,6 +52,8 @@ mod fixpoint;
 mod host;
 mod lint;
 mod packages;
+#[cfg(feature = "placement")]
+mod placement;
 mod run;
 mod serve;
 mod services;
@@ -61,9 +63,8 @@ mod test;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    // The measuring build's timer resolution (ADR-025 V3; the feature `timer-period`, never
-    // shipped): a 1 ms system timer asked of Windows for the process's life, ended as `main`
-    // returns (and by Windows with the process).
+    // The measuring build `timer-period` (ADR-025 V3; never shipped): a 1 ms system timer asked of
+    // Windows for the process's life, ended as `main` returns.
     #[cfg(all(windows, feature = "timer-period"))]
     let _timer_period = match mt_platform::TimerPeriod::begin(1) {
         Ok(period) => Some(period),
@@ -81,14 +82,13 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     };
-    // The measuring build's barrier counters (ADR-021 E.4 a; the feature `barrier-stats`, never
-    // shipped), reported as the command returns when `MANYTALK_BARRIER_STATS` is set.
+    // The measuring builds' reports as the command returns, never shipped: the barrier counters
+    // (ADR-021 E.4 a), Level 0's attribution (WS-L1.5), the placement (ADR-025 H.4).
     #[cfg(feature = "barrier-stats")]
     mt_authority::barrier_stats::report_from_env(&args.join(" "));
-    // The measuring build's per-method attribution of restricted Level 0 (slice WS-L1.5; the
-    // feature `level0-stats`, never shipped), reported as the command returns when
-    // `MANYTALK_LEVEL0_STATS` is set.
     #[cfg(feature = "level0-stats")]
     mt_interp::level0_stats::report_from_env(&args.join(" "));
+    #[cfg(feature = "placement")]
+    placement::report_from_env(&args.join(" "));
     code
 }
