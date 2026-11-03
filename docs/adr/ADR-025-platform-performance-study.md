@@ -2245,3 +2245,99 @@ its tests, `scripts/check.sh`'s clippy step, ADR-007's note, these notes and the
 The `docs/development.md` rows went to the integrator. No shipped behaviour, no default and no
 baseline check changed: the default `manytalk` is S's on all three machines. This record stays
 Proposed.
+
+## Implementation notes of slice P3.10 (WS-P3, 2026-11-03 and 2026-11-04)
+
+Slice WS-P3.10 measured the amendment's follow-up on the release machine, H.10's row, measuring
+only (D54): no code changed. The numbers are in `crates/mt-conformance/benches/RESULTS.md`'s
+subsection "The release machine" under "The platform study (ADR-025): placement"; the run records —
+one `runs.jsonl` a driver run, every bench's output, the suites' results files and reports beside
+them — stay in the slice's scratch directory on the release machine (E).
+
+**What ran.** S′ 5fbd77b1 (H.7's D.1), the slice's worktree detached at it. Every build before the
+first hold, by the driver's own functions (20:28 to 20:30 on 2026-11-03, 112 s; P3.7's finding 3
+did not recur): the worktree's and `p00`'s `manytalk` S's byte for byte (`0f84688a…`, checked again
+by the driver's `--expect-default` at every hold with a default build), the nine other builds of
+H.3 and the measuring build, every tree's image main's (`469685d6…bfe8`). Then seven holds under
+the measuring lock, 3 h 55 min of it (20:32 to 00:45 CET), the longest 49.7 minutes, every command
+exiting 0: h1 the clock set (the probe, the warm test); h2 and h3 the code set's first session
+(`interp` and the suite; `tx_costs` and `family_costs`); h4 the stack's two stages; h5 the chase at
+D.6's sizes and the data sets; h6 and h7 the code set's second session (`interp`; the suite). The
+floors read 2.10 to 4.25 %, under the release machine's 5 %; the 46 suite runs each passed 1 726 of
+1 817 tests and skipped 91.
+
+**Departures**, each recorded in the slice's plan and progress files:
+1. *The code set out of hold 1, one warm rule for both its sessions* (the integrator's ruling before
+   hold 1, a departure from H.7's "from the second hold"): H.7 put the code set in each machine's
+   first hold and the warm rule from the second, and P3.7's table split the release machine's code
+   set over holds 1 and 2, so its sessions would have run under different rules. Hold 1 ran the
+   clock set alone; its warm test fixed the warm-up at 0.3 s (no ramp reached a row beyond 0.2 s),
+   and every later hold ran every doit under it. The default rows are compared with P3.4's two
+   unwarmed sessions through the warm test's measured difference on the same rows (RESULTS.md).
+2. *Seven holds, not P3.7's five*: one by departure 1, one by splitting the second session by
+   `--only` (departure 3); `stack2-chase` ran first in the data's hold, not in the stack's, which
+   re-projected from hold 2's actual times at about 58 minutes with it, over P3.4's 57.
+3. *Two attempts void.* Hold 3's first attempt began quiet at 21:17:31; from about 21:19 macOS's
+   XProtect Remediator scans (two processes at about 90 % each, `trustd` at about 46 %) held the Mac
+   at 5 to 16 %, and the slice stopped the driver by its pid at 21:22:08 (4.6 minutes of the lock;
+   the driver stopped its command's tree and released the lock); the hold ran again from scratch at
+   21:26:48, quiet. Hold 6's first attempt (`code2` whole) found its first `interp` runs at 91 and
+   97 s, not the 84 of P3.7's model — the warm-up's 0.3 s over 32 doits a run among the
+   difference —, which re-projected it at about 58 minutes; stopped at 23:46:53 (4.0 minutes), the
+   session ran as two holds split by `--only` (P3.4's rule). Neither void attempt's records are
+   read.
+4. *The clock*: the owner took no `powermetrics` reading during the slice's holds (the integrator,
+   on the slice's message at hold 1's start), so the amendment's reading of 12:55 stands as the
+   release machine's clock (H.2); the probe's loads are read against it.
+5. *The worktree detached at S′, and a scratch wrapper around each hold* (P3.4's departures 4 and
+   5): the wrapper waited outside the lock until the lock was free, no `rustc` or `cargo` process
+   ran on the Mac and three readings in a row read below 5 %, ran the hold's driver runs back to
+   back, bounded the hold to 60 minutes from its first taking of the lock (never reached) and held
+   idle sleep off with `caffeinate -w` on its own pid.
+
+**Findings**, none acted on (the follow-up measures only; the integrator: no extra measuring here,
+P3.11 reads them):
+1. *A reshuffle of identical code moves the M4's image-level rows by 3 to 6 %, through the hot
+   functions' addresses.* `meta-1`, which moves `step::<Plain>` and `send_at::<Plain>`, runs the six
+   short `interp` rows 2.9 to 5.2 % slower than `default`, `Plain` 1.3 %, the suite 2.2 %,
+   `family_costs`' rows 3.3 to 6.3 %; `meta-2`, whose code differs but whose hot functions sit where
+   `default`'s do, runs within −0.8 to +0.8 % (h2) and −0.7 to +2.5 % (h6, both executors).
+   `default`'s own two sessions differ by 0 to 1.3 %. Under the line's pin the same reshuffle
+   (`line-meta-1` over `fn-128`) moves the rows by −2.7 to +1.5 %, all but `Plain` within
+   `fn-128`'s sessions' −1.6 to +1.5 %: data for question 3 (Q4).
+2. *The strongest pin costs on the M4*: `line-all` (`__text` 2.29 times `default`'s) runs the
+   `interp` rows 5.2 to 11.9 % slower over both sessions and executors, `garbage` 1.8 to 2.9 %, the
+   suite 6.6 %. Functions on 32 bytes run the short rows 1.9 to 2.8 % slower; on the line's 128
+   bytes within −1.1 to +1.4 %.
+3. *One codegen unit makes the M4's interpreter 2.4 to 8.0 % faster* (`cgu-1` over both sessions
+   and executors, `garbage` 0 to 1.8 % slower), the suite 4.0 %, `family_costs`' rows 5.8 to
+   12.6 %, `tx_costs`' empty transaction and `Plain` 4.4 and 5.5 %, its `__text` 11.4 % smaller:
+   code generation, as P3.7's finding 8 read it on the Linux machine at 23 to 27 %.
+4. *Two stack placements slow a series in every run.* At a pad of 2 304 bytes `object` on one worker
+   takes 1.90 times its time (722 to 725 ms against 381, stage 1 1.907), the reference executor's
+   not; at 1 792 bytes `Plain` under the reference executor 1.083 times (3 244 to 3 297 ms), on one
+   worker not. 2 304 bytes is P3.7's Zen 5 band (its finding 4); the `Interpreter` lies on the same
+   stack 3 384 bytes above the loop's entry at that pad. Single runs move too at pads of 1 664 to
+   2 304 bytes — in stage 2 two of five `Plain` reference runs at 2 304 bytes 1.75 and 1.78 times,
+   two `object` reference runs at 1 664 bytes 1.22 and 1.24 —, though randomization moves whole
+   pages only here, so a pad is one offset in its page every run: those depend on more than it.
+5. *Data placement moves the M4's rows little*: the virtual shifts and the real offsets move every
+   row by at most 1.5 % but `Plain` (the reference executor 0.8 to 3.2 % slower, one worker 0.2 to
+   1.9 % faster); the shifts change which of the cache's slots collide (`send` 0 or 2 evictions),
+   the offsets none; macOS's own placement puts each semispace on a 2 MiB boundary.
+6. *The third session agrees with P3.4's*: corrected by the warm test, the default `interp` rows
+   lie within −1.6 to +0.9 % of P3.4's t under the reference executor and −2.1 to +0.6 % on one
+   worker, the suite at 0.997 and 1.000, `tx_costs`' two rows at 0.989 and 0.991; `family_costs`'
+   rows, uncorrected, 0.964 to 1.025.
+7. *The clock and the method cache*: the probe's loads 1.334 ns after 0.1 s, 6.02 cycles at the
+   owner's 4 512 MHz, and the warm test's unwarmed `loop` and `send` 1.3 and 0.9 % slower, as a
+   ramp of about 0.1 s would make them. Under the warm rule the cache's hits carry the warm-up's
+   own sends (some 58 000 a doit), while its misses and evictions repeat run to run as Found 1 has
+   them; the suite's misses ranged 3.35 to 3.64 million over nine runs, 95 % of them evictions.
+8. *A hold that begins quiet can still be disturbed* by the Mac's own scans (departure 3; P3.4's
+   finding 6 saw `mediaanalysisd` and `IntelligencePlatform`): the wrapper's pre-wait guards only
+   the start, the driver's settling and the benches' repeats the rest, which a scan of minutes
+   outlasts.
+
+**What the slice changed.** RESULTS.md's subsection and these notes; no code, no default, no check.
+This record stays Proposed.
