@@ -12689,7 +12689,604 @@ below normal for its last second (an (A) run, 1.200 s).
 
 ## The platform study (ADR-025): the three machines compared
 
-*Slice WS-P3.5 writes this section once the three above are in (ADR-025 A.2, A.3, F.4).*
+ADR-025 A.2, A.3 and F.4, slice WS-P3.5: the three sections above set side by side, documents
+only (F.2) — no code, no measurement, no hold. The round measures and decides nothing (D54, F.4);
+these are data, not checks: D39 binds the release machine alone, and no check changes. Every
+number below is computed from the three sections' own cells, their t (lo–hi) — a row's median
+over its sessions and, for the additions, its environment sizes, with the range of those medians
+(A.2) —, or, for set C's sums, from the run records' results files beside each hold (E), by the
+slice's scratch scripts, kept with the round's records outside the repository; each table names
+its source. M, L and W are the release machine, the owner's Linux machine and the owner's Windows
+machine.
+
+**Reading the tables.** Each row gives its t on the three machines and A.2's decomposition,
+`t_W / t_M = P × O` exactly, with `P = t_L / t_M` — the processor: the core with its caches, its
+code generation and its page size, the Linux machine's memory against the Mac's, Linux against
+macOS — and `O = t_W / t_L` — Windows against Linux on the same processor, the two Threadrippers'
+memories included. Every factor is a ratio of times (of the inverse where a row is a throughput,
+Mcommits/s or GB/s), above 1 the second machine the slower; its spread is the range its two
+machines' ranges allow, `[lo/hi, hi/lo]`, and a factor in *italics* holds 1 in its range: no
+difference. Values are rounded as the sections print them, factors to two decimals; `workers`
+names the executor or the worker count, `reference` the reference executor.
+
+### S1 and the decomposition (A.2)
+
+#### One core: the interpreter (S5)
+
+Source: the additions' `interp` table and `sched_costs --only strings` in each section, t over
+the two sessions at 0 bytes and the holds at 1 280 and 2 560 bytes.
+
+| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `loop`: the `to:do:` loop and a store, ns an iteration | reference | 117.9 (117.8–118.2) | 214.2 (209.2–215.5) | 166.8 (165.8–167.2) | 1.41 (1.40–1.42) | 1.82 (1.77–1.83) | 0.78 (0.77–0.80) |
+| `send`: a monomorphic send, ns an iteration | reference | 186.3 (185.8–186.8) | 353.1 (352.2–358.2) | 275.1 (273.2–280.2) | 1.48 (1.46–1.51) | 1.90 (1.89–1.93) | 0.78 (0.76–0.80) |
+| `SmallInteger` addition, ns an iteration | reference | 151.3 (151.0–151.8) | 254.0 (251.8–257.5) | 203.4 (201.5–204.0) | 1.34 (1.33–1.35) | 1.68 (1.66–1.71) | 0.80 (0.78–0.81) |
+| `Float` addition, a boxed Float allocated, ns an iteration | reference | 328.8 (327.5–341.0) | 493.8 (480.5–497.5) | 642.8 (641.5–644.0) | 1.95 (1.88–1.97) | 1.50 (1.41–1.52) | 1.30 (1.29–1.34) |
+| `object`: a two-slot object allocated, ns an iteration | reference | 187.2 (187.0–187.5) | 355.5 (343.0–367.0) | 291.5 (289.5–292.5) | 1.56 (1.54–1.56) | 1.90 (1.83–1.96) | 0.82 (0.79–0.85) |
+| `Array new: 16` allocated, ns an iteration | reference | 316.0 (315.5–316.5) | 594.0 (588.5–595.5) | 543.5 (539.0–547.5) | 1.72 (1.70–1.74) | 1.88 (1.86–1.89) | 0.91 (0.91–0.93) |
+| `garbage`: `Array new: 1000` until it collects, ns an iteration | reference | 2 755.0 (2 750.0–2 760.0) | 3 830.0 (3 800.0–3 850.0) | 5 550.0 (5 480.0–5 560.0) | 2.01 (1.99–2.02) | 1.39 (1.38–1.40) | 1.45 (1.42–1.46) |
+| `Plain`: C.1's dispatch-bound loop, ns an iteration | reference | 3 006.0 (2 990.0–3 210.0) | 4 331.0 (4 270.0–4 453.0) | 4 271.5 (4 269.0–4 287.0) | 1.42 (1.33–1.43) | 1.44 (1.33–1.49) | *0.99 (0.96–1.00)* |
+| `loop`: the `to:do:` loop and a store, ns an iteration | 1 | 117.1 (116.5–117.2) | 212.4 (208.5–215.8) | 164.7 (164.0–166.8) | 1.41 (1.40–1.43) | 1.81 (1.78–1.85) | 0.78 (0.76–0.80) |
+| `send`: a monomorphic send, ns an iteration | 1 | 185.0 (184.8–186.0) | 348.9 (337.2–351.0) | 272.1 (271.5–273.0) | 1.47 (1.46–1.48) | 1.89 (1.81–1.90) | 0.78 (0.77–0.81) |
+| `SmallInteger` addition, ns an iteration | 1 | 150.5 (150.2–151.0) | 248.3 (245.2–251.0) | 201.5 (199.5–204.0) | 1.34 (1.32–1.36) | 1.65 (1.62–1.67) | 0.81 (0.79–0.83) |
+| `Float` addition, a boxed Float allocated, ns an iteration | 1 | 328.0 (326.0–329.5) | 482.5 (475.5–487.0) | 639.0 (637.0–641.5) | 1.95 (1.93–1.97) | 1.47 (1.44–1.49) | 1.32 (1.31–1.35) |
+| `object`: a two-slot object allocated, ns an iteration | 1 | 186.2 (185.5–186.5) | 363.2 (361.0–365.0) | 287.8 (286.5–292.5) | 1.55 (1.54–1.58) | 1.95 (1.94–1.97) | 0.79 (0.78–0.81) |
+| `Array new: 16` allocated, ns an iteration | 1 | 314.5 (314.0–315.5) | 558.5 (554.0–593.0) | 540.2 (538.5–547.5) | 1.72 (1.71–1.74) | 1.78 (1.76–1.89) | 0.97 (0.91–0.99) |
+| `garbage`: `Array new: 1000` until it collects, ns an iteration | 1 | 2 710.0 (2 700.0–2 710.0) | 3 835.0 (3 830.0–3 840.0) | 5 500.0 (5 480.0–5 540.0) | 2.03 (2.02–2.05) | 1.42 (1.41–1.42) | 1.43 (1.43–1.45) |
+| `Plain`: C.1's dispatch-bound loop, ns an iteration | 1 | 2 977.0 (2 964.0–3 289.0) | 4 335.5 (4 226.0–4 362.0) | 4 249.5 (4 238.0–4 281.0) | 1.43 (1.29–1.44) | 1.46 (1.28–1.47) | *0.98 (0.97–1.01)* |
+| the garbage loop's collections (61), wall, µs a collection | reference | 4 516.4 (4 508.2–4 524.6) | 6 278.7 (6 229.5–6 311.5) | 9 098.4 (8 983.6–9 114.8) | 2.01 (1.99–2.02) | 1.39 (1.38–1.40) | 1.45 (1.42–1.46) |
+| `String >> at:`, ASCII, 16 characters, ns a call | 1 | 182.2 (181.2–183.1) | 341.9 (327.1–345.2) | 267.5 (262.3–270.8) | 1.47 (1.43–1.49) | 1.88 (1.79–1.91) | 0.78 (0.76–0.83) |
+| `String >> at:`, non-ASCII, 16 384 characters, ns a call | 1 | 10 192.9 (9 765.6–10 620.1) | 10 040.3 (10 009.8–10 070.8) | 7 904.1 (7 812.5–7 934.6) | 0.78 (0.74–0.81) | *0.99 (0.94–1.03)* | 0.79 (0.78–0.79) |
+| `String >> at:`, ASCII but the last, 16 384, ns a call | 1 | 232.2 (229.8–232.7) | 407.7 (401.5–415.8) | 329.5 (328.1–331.9) | 1.42 (1.41–1.44) | 1.76 (1.73–1.81) | 0.81 (0.79–0.83) |
+
+One core's interpretation takes the Threadripper under Linux 1.39 to 1.95 times the M4 Max's
+time (P: the garbage loop to an allocated object, the send 1.89 and 1.90), the long non-ASCII
+`at:` alone no difference. Under Windows the same core takes 0.78 to 0.82 of Linux's time on the
+loops that touch the heap little — the clock (A.3, below) — and more where the heap's Windows arm
+weighs: `Array new: 16` 0.91 and 0.97, C.1's `Plain` loop no difference, the garbage loop 1.43 and
+1.45; `Float` addition 1.30 and 1.32.
+
+#### The categories (§34.4) at one worker and at 15
+
+Source: set A's tables in each section, t over the two sessions; context establishment on the
+bench's 4 workers, the TM's rows in-process on one thread, the reference executor where the bench
+has no worker count.
+
+| §34.4 category | row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| explicit scheduling overhead | ADR-011's futures demo, 10 µs bodies, ms | 1 | 1 304.0 (1 302.0–1 306.0) | 1 725.0 (1 675.0–1 775.0) | 1 865.5 (1 855.0–1 876.0) | 1.43 (1.42–1.44) | 1.32 (1.28–1.36) | 1.08 (1.05–1.12) |
+|  | ADR-011's futures demo, 10 µs bodies, ms | 15 | 459.5 (454.0–465.0) | 726.5 (676.0–777.0) | 719.5 (710.0–729.0) | 1.57 (1.53–1.61) | 1.58 (1.45–1.71) | *0.99 (0.91–1.08)* |
+|  | ADR-011's futures demo, 100 µs bodies, ms | 1 | 991.0 (982.0–1 000.0) | 1 389.5 (1 363.0–1 416.0) | 1 326.5 (1 323.0–1 330.0) | 1.34 (1.32–1.35) | 1.40 (1.36–1.44) | 0.95 (0.93–0.98) |
+|  | ADR-011's futures demo, 100 µs bodies, ms | 15 | 93.5 (93.0–94.0) | 137.5 (134.0–141.0) | 114.0 (113.0–115.0) | 1.22 (1.20–1.24) | 1.47 (1.43–1.52) | 0.83 (0.80–0.86) |
+|  | ADR-011's futures demo, 1 ms bodies, ms | 1 | 958.0 (955.0–961.0) | 1 353.0 (1 327.0–1 379.0) | 1 289.5 (1 278.0–1 301.0) | 1.35 (1.33–1.36) | 1.41 (1.38–1.44) | 0.95 (0.93–0.98) |
+|  | ADR-011's futures demo, 1 ms bodies, ms | 15 | 84.0 (83.0–85.0) | 107.0 | 98.5 (97.0–100.0) | 1.17 (1.14–1.20) | 1.27 (1.26–1.29) | 0.92 (0.91–0.93) |
+|  | `([ i ] future) value`, µs a round trip | 1 | 1.97 (1.96–1.98) | 3.57 (3.56–3.58) | 3.67 (3.66–3.68) | 1.86 (1.85–1.88) | 1.81 (1.80–1.83) | 1.03 (1.02–1.03) |
+|  | `([ i ] future) value`, µs a round trip | 15 | 5.49 (5.48–5.50) | 8.27 (7.12–9.42) | 5.16 (5.08–5.24) | 0.94 (0.92–0.96) | 1.51 (1.29–1.72) | 0.62 (0.54–0.74) |
+|  | an actor request round trip, µs a round trip | 1 | 3.20 | 5.73 (5.68–5.78) | 5.68 (5.66–5.70) | 1.77 (1.77–1.78) | 1.79 (1.77–1.81) | *0.99 (0.98–1.00)* |
+|  | an actor request round trip, µs a round trip | 15 | 5.62 (5.58–5.66) | 11.71 (11.02–12.40) | 7.95 (7.90–8.00) | 1.41 (1.40–1.43) | 2.08 (1.95–2.22) | 0.68 (0.64–0.73) |
+|  | `TaskScope run:` with one fork and its join, µs a round trip | 1 | 5.12 (5.10–5.14) | 8.92 (8.88–8.96) | 9.19 (9.16–9.22) | 1.79 (1.78–1.81) | 1.74 (1.73–1.76) | 1.03 (1.02–1.04) |
+|  | `TaskScope run:` with one fork and its join, µs a round trip | 15 | 8.59 (8.56–8.62) | 15.19 (15.10–15.28) | 10.75 (10.70–10.80) | 1.25 (1.24–1.26) | 1.77 (1.75–1.79) | 0.71 (0.70–0.72) |
+|  | G.5's program outside a transaction, 10 µs bodies, ms | 1 | 1 051.0 (1 050.0–1 052.0) | 1 375.0 (1 270.0–1 480.0) | 1 404.5 (1 398.0–1 411.0) | 1.34 (1.33–1.34) | 1.31 (1.21–1.41) | *1.02 (0.94–1.11)* |
+|  | G.5's program outside a transaction, 10 µs bodies, ms | 15 | 98.0 (96.0–100.0) | 126.0 | 122.5 (122.0–123.0) | 1.25 (1.22–1.28) | 1.29 (1.26–1.31) | 0.97 (0.97–0.98) |
+| context establishment | a future with no capture, µs | 4 | 1.73 (1.70–1.75) | 5.47 (5.45–5.50) | 2.33 (2.30–2.35) | 1.35 (1.31–1.38) | 3.16 (3.11–3.24) | 0.43 (0.42–0.43) |
+|  | the primitive alone (`childCreate`), µs | 4 | 1.52 (1.50–1.55) | 5.50 | 1.95 | 1.28 (1.26–1.30) | 3.62 (3.55–3.67) | 0.35 |
+|  | 8 snapshot entries, µs | 4 | 3.83 (3.80–3.85) | 8.62 (8.55–8.70) | 6.18 (6.15–6.20) | 1.61 (1.60–1.63) | 2.25 (2.22–2.29) | 0.72 (0.71–0.73) |
+|  | a turn's start, µs | 4 | 2.85 | 6.78 (6.70–6.85) | 3.33 (3.30–3.35) | 1.17 (1.16–1.18) | 2.38 (2.35–2.40) | 0.49 (0.48–0.50) |
+|  | a fork under a read-only borrow, µs | 4 | 41.00 (40.90–41.10) | 67.65 (66.80–68.50) | 61.40 (61.20–61.60) | 1.50 (1.49–1.51) | 1.65 (1.63–1.67) | 0.91 (0.89–0.92) |
+|  | `TransferResult build:`, µs | 4 | 11.20 (11.10–11.30) | 19.80 (19.75–19.85) | 20.85 (20.75–20.95) | 1.86 (1.84–1.89) | 1.77 (1.75–1.79) | 1.05 (1.05–1.06) |
+| ownership checks | C.1's `Plain` loop (`tx_costs`), ms a million | reference | 3 050 (3 043–3 058) | 4 204 (4 178–4 231) | 4 262 (4 261–4 262) | 1.40 (1.39–1.40) | 1.38 (1.37–1.39) | 1.01 (1.01–1.02) |
+|  | an owned read outside a transaction, ns | reference | 268.84 (268.67–269.00) | 482.17 (448.67–515.67) | 413.16 (413.00–413.33) | 1.54 | 1.79 (1.67–1.92) | 0.86 (0.80–0.92) |
+| transaction tracking | rollback coverage: an empty transaction, added inside, ns | reference | 852.50 (850.00–855.00) | 1 385.00 (1 382.50–1 387.50) | 1 475.00 (1 470.00–1 480.00) | 1.73 (1.72–1.74) | 1.62 (1.62–1.63) | 1.06 (1.06–1.07) |
+|  | conflict detection: `SharedStorage` reads inside an attempt, ms | reference | 434.0 | 759.5 (758.0–761.0) | 637.0 (634.0–640.0) | 1.47 (1.46–1.47) | 1.75 | 0.84 (0.83–0.84) |
+|  | the TM bench's loop alone, index generation (in-process), ns | 1 | 2.27 (2.22–2.31) | 1.44 | 1.12 (1.11–1.12) | 0.49 (0.48–0.50) | 0.63 (0.62–0.65) | 0.78 (0.77–0.78) |
+|  | the TM: the heap accessor, an owned slot's read (in-process), ns | 1 | 2.19 (2.17–2.21) | 4.22 (4.20–4.24) | 5.20 | 2.37 (2.35–2.40) | 1.93 (1.90–1.95) | 1.23 (1.23–1.24) |
+|  | the TM: an ordinary `var` binding read (in-process), ns | 1 | 5.02 (4.93–5.11) | 8.85 (8.78–8.92) | 8.55 (8.44–8.66) | 1.70 (1.65–1.76) | 1.76 (1.72–1.81) | 0.97 (0.95–0.99) |
+|  | the TM: a read with its read-set entry, cell, ns | 1 | 20.52 (20.30–20.74) | 32.20 (32.05–32.35) | 30.64 (30.50–30.78) | 1.49 (1.47–1.52) | 1.57 (1.55–1.59) | 0.95 (0.94–0.96) |
+|  | the TM: a commit of one written cell, ns | 1 | 16.37 (16.13–16.61) | 33.62 (28.19–39.06) | 31.59 (29.67–33.50) | 1.93 (1.79–2.08) | 2.05 (1.70–2.42) | *0.94 (0.76–1.19)* |
+| speculative bookkeeping | an empty `atomicNested:`, ns | reference | 890.0 | 1 552.5 (1 545.0–1 560.0) | 1 592.5 (1 585.0–1 600.0) | 1.79 (1.78–1.80) | 1.74 (1.74–1.75) | 1.03 (1.02–1.04) |
+|  | a member, window 0, µs | 1 | 0.83 | 1.41 (1.40–1.42) | 1.34 | 1.61 | 1.70 (1.69–1.71) | 0.95 (0.94–0.96) |
+|  | a member's base read, ns | 1 | 225.50 | 409.50 (408.00–411.00) | 333.75 (333.00–334.50) | 1.48 | 1.82 (1.81–1.82) | 0.82 (0.81–0.82) |
+|  | the parks at a preceding grant, µs a member | 1 | 1.10 (1.00–1.20) | 2.00 (1.80–2.20) | 1.75 (1.50–2.00) | 1.59 (1.25–2.00) | 1.82 (1.50–2.20) | *0.88 (0.68–1.11)* |
+|  | the parks at a preceding grant, µs a member | 15 | 5.70 (5.50–5.90) | 7.35 (7.30–7.40) | 7.15 (6.90–7.40) | 1.25 (1.17–1.35) | 1.29 (1.24–1.35) | *0.97 (0.93–1.01)* |
+|  | Level 0's attempts, the flag on, ms | 1 | 309.0 | 486.5 (484.0–489.0) | 408.0 (405.0–411.0) | 1.32 (1.31–1.33) | 1.57 (1.57–1.58) | 0.84 (0.83–0.85) |
+|  | Level 0's attempts, the flag on, ms | 15 | 306.5 (306.0–307.0) | 477.5 (477.0–478.0) | 416.0 (415.0–417.0) | 1.36 (1.35–1.36) | 1.56 (1.55–1.56) | 0.87 |
+| conflict recovery | an internal retry's re-entry, µs | reference | 0.75 (0.71–0.79) | 1.13 (1.12–1.14) | 1.05 (1.00–1.10) | 1.40 (1.27–1.55) | 1.51 (1.42–1.61) | 0.93 (0.88–0.98) |
+|  | a rollback of 10 001 undo entries, µs | reference | 20.29 | 31.55 (31.53–31.58) | 92.95 (89.70–96.20) | 4.58 (4.42–4.74) | 1.55 (1.55–1.56) | 2.95 (2.84–3.05) |
+|  | a re-execution, 256 redo entries, µs | 1 | 85.71 (85.48–85.93) | 110.99 (110.43–111.55) | 140.38 (139.55–141.20) | 1.64 (1.62–1.65) | 1.29 (1.29–1.30) | 1.26 (1.25–1.28) |
+|  | TM commits, disjoint locations, Mcommits/s | 1 | 3.06 (3.06–3.07) | 1.81 (1.80–1.81) | 1.90 | 1.61 (1.61–1.62) | 1.69 (1.69–1.71) | 0.95 |
+|  | TM commits, disjoint locations, Mcommits/s | 15 | 13.10 | 9.32 (9.12–9.52) | 15.10 (14.71–15.48) | 0.87 (0.85–0.89) | 1.41 (1.38–1.44) | 0.62 (0.59–0.65) |
+|  | TM commits, 64 locations, Mcommits/s | 15 | 1.44 | 0.84 (0.83–0.86) | 1.10 (1.07–1.12) | 1.31 (1.29–1.35) | 1.71 (1.67–1.73) | 0.76 (0.74–0.80) |
+| fallback progress | Level 0's hand-off, the flag on, ms | 15 | 100.0 | 170.0 (169.0–171.0) | 149.0 (146.0–152.0) | 1.49 (1.46–1.52) | 1.70 (1.69–1.71) | 0.88 (0.85–0.90) |
+|  | the 8-way kernel, 100 µs bodies, the flag off, ms | 15 | 978.0 | 1 539.0 (1 517.0–1 561.0) | 1 550.0 (1 549.0–1 551.0) | 1.58 (1.58–1.59) | 1.57 (1.55–1.60) | *1.01 (0.99–1.02)* |
+|  | the 8-way kernel, 100 µs bodies, the flag on, ms | 15 | 192.5 (192.0–193.0) | 291.5 (287.0–296.0) | 349.5 (349.0–350.0) | 1.82 (1.81–1.82) | 1.51 (1.49–1.54) | 1.20 (1.18–1.22) |
+| result and failure publication | a SmallInteger result through `value`, µs a round trip | 1 | 1.90 | 3.45 | 3.50 | 1.84 | 1.82 | 1.01 |
+|  | a transfer result and its claim, µs a round trip | 1 | 14.72 (14.70–14.75) | 27.00 (26.95–27.05) | 27.92 (27.90–27.95) | 1.90 (1.89–1.90) | 1.83 (1.83–1.84) | 1.03 (1.03–1.04) |
+|  | a failed future's typed reconstruction, µs a round trip | 1 | 8.77 (8.70–8.85) | 12.30 (12.25–12.35) | 15.97 (15.95–16.00) | 1.82 (1.80–1.84) | 1.40 (1.38–1.42) | 1.30 (1.29–1.31) |
+|  | `Error signal:` across the abort boundary, µs a failure | reference | 16.67 (16.65–16.70) | 29.07 (29.00–29.15) | 32.02 (31.95–32.10) | 1.92 (1.91–1.93) | 1.74 (1.74–1.75) | 1.10 (1.10–1.11) |
+| garbage collection | a pause over a 10 MB live heap, ms | 1 | 7.10 | 9.28 (9.21–9.34) | 14.88 (14.65–15.11) | 2.10 (2.06–2.13) | 1.31 (1.30–1.32) | 1.60 (1.57–1.64) |
+|  | a pause over a 10 MB live heap, ms | 15 | 7.47 (7.43–7.52) | 9.26 (9.21–9.31) | 15.50 | 2.07 (2.06–2.09) | 1.24 (1.22–1.25) | 1.67 (1.66–1.68) |
+|  | a pause over a 100 MB live heap, ms | 1 | 39.17 (39.14–39.21) | 46.97 (46.97–46.98) | 83.88 (83.50–84.27) | 2.14 (2.13–2.15) | 1.20 | 1.79 (1.78–1.79) |
+|  | a pause over a 100 MB live heap, ms | 15 | 40.00 (39.91–40.09) | 46.64 (46.58–46.71) | 92.12 (91.89–92.35) | 2.30 (2.29–2.31) | 1.17 (1.16–1.17) | 1.98 (1.97–1.98) |
+|  | a pause over a 1 GB live heap, ms | 1 | 354.53 (354.04–355.02) | 323.44 (323.37–323.51) | 772.75 (770.49–775.01) | 2.18 (2.17–2.19) | 0.91 | 2.39 (2.38–2.40) |
+|  | a pause over a 1 GB live heap, ms | 15 | 367.81 (367.79–367.83) | 327.81 (327.06–328.56) | 840.73 (836.49–844.96) | 2.29 (2.27–2.30) | 0.89 | 2.56 (2.55–2.58) |
+|  | a pause at the roots' peak, 10 000 futures parked, ms | reference | 5.57 (5.55–5.60) | 9.04 (8.92–9.15) | 13.44 (13.17–13.71) | 2.41 (2.35–2.47) | 1.62 (1.59–1.65) | 1.49 (1.44–1.54) |
+|  | a pause at the roots' peak, 10 000 forks under a borrow, ms | reference | 6.12 (6.12–6.13) | 8.93 (8.11–9.74) | 14.27 (13.89–14.65) | 2.33 (2.27–2.39) | 1.46 (1.32–1.59) | 1.60 (1.43–1.81) |
+|  | allocating callbacks (the rate), ms | 1 | 1 471.0 (1 462.0–1 480.0) | 2 274.0 (2 266.0–2 282.0) | 2 000.5 (1 976.0–2 025.0) | 1.36 (1.34–1.39) | 1.55 (1.53–1.56) | 0.88 (0.87–0.89) |
+|  | allocating callbacks (the rate), ms | 15 | 146.5 (145.0–148.0) | 191.5 (191.0–192.0) | 202.0 | 1.38 (1.36–1.39) | 1.31 (1.29–1.32) | 1.05 (1.05–1.06) |
+|  | the pauses in G.5's run, 10 µs bodies, ms | 15 | 5.04 (4.87–5.21) | 8.31 (8.21–8.41) | 9.41 (9.36–9.46) | 1.87 (1.80–1.94) | 1.65 (1.58–1.73) | 1.13 (1.11–1.15) |
+
+Each category's factors, the range of the t over its rows (the parts follow in A.3):
+
+- *explicit scheduling overhead*: total 0.94 to 1.86, P 1.27 to 2.08, O 0.62 to 1.08 — at one
+  worker O is about 1 (0.95 to 1.08), the 15-worker round trips read 0.62 to 0.71 (the wake);
+- *context establishment* (4 workers): total 1.17 to 1.86, P 1.65 to 3.62, O 0.35 to 1.05 — a
+  child without a capture costs Linux's creator 3.16 times the Mac's, Windows' 0.43 of Linux's;
+- *ownership checks*: total 1.40 to 1.54, P 1.38 to 1.79, O 0.86 to 1.01;
+- *transaction tracking*: total 0.49 to 2.37, P 0.63 to 2.05, O 0.78 to 1.23 — the TM bench's
+  own loop runs on Linux in 0.63 of the Mac's time, the heap accessor in 1.93 times it, and
+  Windows' accessor takes 1.23 times Linux's;
+- *speculative bookkeeping*: total 1.25 to 1.79, P 1.29 to 1.82, O 0.82 to 1.03;
+- *conflict recovery*: total 0.87 to 4.58, P 1.29 to 1.71, O 0.62 to 2.95 — the rollback of
+  10 001 undo entries takes Windows 2.95 times Linux's time;
+- *fallback progress*: total 1.49 to 1.82, P 1.51 to 1.70, O 0.88 to 1.20;
+- *result and failure publication*: total 1.82 to 1.92, P 1.40 to 1.83, O 1.01 to 1.30;
+- *garbage collection*: total 1.36 to 2.41, P 0.89 to 1.65, O 0.88 to 2.56 — Linux collects a 1 GB
+  heap in 0.89 and 0.91 of the Mac's time, Windows in 2.39 and 2.56 of Linux's.
+
+#### The system's primitives (S4)
+
+Source: the additions' `wake`, `timer`, `spawn`, `process` and `commit` tables in each section. A
+timed wait is given by its length, the time asked plus the median overshoot the sections print.
+
+| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| the wake: park/unpark, where the system puts the pair, µs a round trip | - | 2.958 (2.250–3.000) | 4.803 (4.777–4.838) | 0.700 | 0.24 (0.23–0.31) | 1.62 (1.59–2.15) | 0.15 (0.14–0.15) |
+| the wake: spinning on one cache line, µs a round trip | - | 0.083 | 0.206 (0.200–0.240) | 0.100 | 1.20 | 2.48 (2.41–2.89) | 0.49 (0.42–0.50) |
+| the system's wake: park/unpark less spin (two wakes), µs a round trip | - | 2.875 (2.167–2.917) | 4.593 (4.577–4.606) | 0.600 | 0.21 (0.21–0.28) | 1.60 (1.57–2.13) | 0.13 |
+| the timer: `thread::sleep` of 1 ms, its length (asked and overshoot), ms | - | 1.518 (1.517–1.519) | 1.052 | 1.518 (1.516–1.521) | *1.00* | 0.69 | 1.44 (1.44–1.45) |
+| the timer: `park_timeout` of 1 ms, its length (asked and overshoot), ms | - | 1.515 (1.514–1.515) | 1.052 | 15.940 (15.861–15.978) | 10.52 (10.47–10.55) | 0.69 | 15.15 (15.07–15.19) |
+| the timer: `Condvar::wait_timeout` of 1 ms, its length (asked and overshoot), ms | - | 1.515 (1.514–1.517) | 1.052 | 15.956 (15.752–15.975) | 10.53 (10.38–10.55) | 0.69 (0.69–0.70) | 15.16 (14.97–15.18) |
+| the timer: `park_timeout` of 10 ms, its length (asked and overshoot), ms | - | 15.015 (15.013–15.017) | 10.311 (10.309–10.322) | 15.923 (15.882–15.952) | 1.06 | 0.69 | 1.54 (1.54–1.55) |
+| the timer: N2.1's probe, 200 sleeps of 1 ms, ms a sleep | reference | 1.995 | 1.998 (1.995–2.000) | 15.675 (15.605–15.720) | 7.86 (7.82–7.88) | *1.00* | 7.85 (7.80–7.88) |
+| the timer: N2.1's probe, 200 sleeps of 1 ms, ms a sleep | 1 | 2.998 (2.990–3.000) | 2.100 (2.095–2.100) | 15.713 (15.660–15.740) | 5.24 (5.22–5.26) | 0.70 | 7.48 (7.46–7.51) |
+| thread spawn: one thread spawned and joined, µs | - | 17.8 (17.5–18.1) | 25.6 (25.5–25.9) | 40.3 (40.0–41.6) | 2.26 (2.21–2.38) | 1.44 (1.41–1.48) | 1.57 (1.54–1.63) |
+| thread spawn: a pool of 15, until every one is joined, µs | - | 213.8 (207.5–221.5) | 306.9 (295.4–308.4) | 506.9 (504.1–529.7) | 2.37 (2.28–2.55) | 1.44 (1.33–1.49) | 1.65 (1.63–1.79) |
+| thread spawn: a pool of 63, until every one is joined, µs | - | 812.5 (793.2–835.1) | 1 457.9 (1 404.1–1 506.9) | 2 189.7 (2 161.0–2 208.0) | 2.70 (2.59–2.78) | 1.79 (1.68–1.90) | 1.50 (1.43–1.57) |
+| thread spawn: a pool of 127, until every one is joined, µs | - | 1 550.0 (1 543.3–1 560.2) | 3 097.6 (3 041.2–3 151.7) | 4 642.5 (4 614.0–4 697.9) | 3.00 (2.96–3.04) | 2.00 (1.95–2.04) | 1.50 (1.46–1.54) |
+| process start: `manytalk --version`, ms | - | 1.42 (1.35–1.43) | 0.75 (0.72–0.78) | 3.92 (3.88–4.03) | 2.76 (2.71–2.99) | 0.53 (0.50–0.58) | 5.23 (4.97–5.60) |
+| process start: `run --eval '0'`, the image's load in it, ms | - | 10.73 (10.70–10.79) | 19.56 (19.47–19.66) | 21.30 (21.23–21.46) | 1.99 (1.97–2.01) | 1.82 (1.80–1.84) | 1.09 (1.08–1.10) |
+| commit: the heap's semispaces, first touch, µs a MiB | - | 50.5 (48.9–51.2) | 178.2 (177.4–178.3) | 207.3 (206.3–210.2) | 4.10 (4.03–4.30) | 3.53 (3.46–3.65) | 1.16 (1.16–1.18) |
+| commit: the heap's semispaces, written again (warm), µs a MiB | - | 48.7 (48.6–49.0) | 38.9 (38.6–39.4) | 126.4 (125.9–126.4) | 2.60 (2.57–2.60) | 0.80 (0.79–0.81) | 3.25 (3.20–3.27) |
+| commit: the system allocator, first touch, µs a MiB | - | 41.3 (40.4–42.3) | 139.8 (139.5–141.3) | 69.8 (69.6–70.2) | 1.69 (1.65–1.74) | 3.38 (3.30–3.50) | 0.50 (0.49–0.50) |
+| commit: the system allocator, written again (warm), µs a MiB | - | 7.2 (7.1–7.4) | 2.3 (2.3–2.5) | 2.4 (1.8–2.9) | 0.33 (0.24–0.41) | 0.32 (0.31–0.35) | *1.04 (0.72–1.26)* |
+| the allocator: 64 bytes allocated and freed, 1 thread, ns | 1 | 8.22 (8.15–8.27) | 4.63 (4.59–4.65) | 20.02 (19.86–20.21) | 2.44 (2.40–2.48) | 0.56 (0.56–0.57) | 4.32 (4.27–4.40) |
+| the allocator: 64 bytes allocated and freed, 15 threads, ns | 15 | 13.86 (13.37–14.20) | 45.11 (41.62–45.43) | 156.34 (152.01–178.10) | 11.28 (10.70–13.32) | 3.25 (2.93–3.40) | 3.47 (3.35–4.28) |
+
+The wake: a park/unpark round trip takes 2.96 µs on the Mac, 4.80 on Linux and 0.70 on Windows,
+whose standard-library parker spins in `WaitOnAddress` before it sleeps (P3.1's finding 7); spinning
+on one cache line 0.083, 0.206 and 0.100 µs where each system puts the pair (Linux's pair crosses
+L3 slices: its section's `pair-slice` reads 0.085, `pair-cross` 0.370). The timer: a 1 ms
+`park_timeout` or `Condvar::wait_timeout` lasts 1.52 ms on the Mac (half the time asked, P3.4's
+finding 1), 1.05 on Linux and 15.9 on Windows, the tick; `thread::sleep`, Windows' high-resolution
+timer, lasts 1.52 there as on the Mac. Thread spawn costs Linux 1.44 times the Mac's time and
+Windows 1.57 times Linux's; `manytalk --version` starts in 0.75 ms on Linux against 1.42 on the
+Mac and 3.92 on Windows (O 5.23), while a start with the image's load, `run --eval '0'`, costs
+Windows only 1.09 times Linux's. The heap's first touch costs Linux 3.53 times the Mac's (pages a
+quarter of the Mac's 16 KiB), and its warm writes cost Windows 3.25 times Linux's (the arm); the
+system allocator's first touch costs Windows half Linux's, a small allocation 4.32 times (one
+thread) and 3.47 times (15).
+
+#### The memory (S3)
+
+Source: the additions' `memory` tables in each section (the chase over one random cycle through
+every cache line, 2²⁴ dependent loads a run; the streams over 2 GiB).
+
+| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| the chase over 16 KiB, ns a load | 1 | 1.50 (1.40–1.56) | 1.46 (1.46–1.47) | 1.13 (1.13–1.14) | 0.75 (0.72–0.81) | *0.97 (0.94–1.05)* | 0.77 (0.77–0.78) |
+| the chase over 256 KiB, ns a load | 1 | 6.64 (6.48–6.72) | 3.90 (3.88–3.92) | 3.04 (3.03–3.06) | 0.46 (0.45–0.47) | 0.59 (0.58–0.60) | 0.78 (0.77–0.79) |
+| the chase over 1 MiB, ns a load | 1 | 6.83 (6.73–6.84) | 6.98 (6.87–7.22) | 3.93 (3.75–3.96) | 0.58 (0.55–0.59) | 1.02 (1.00–1.07) | 0.56 (0.52–0.58) |
+| the chase over 16 MiB, ns a load | 1 | 13.64 (13.42–14.65) | 14.73 (14.37–15.07) | 11.65 (11.32–12.37) | 0.85 (0.77–0.92) | *1.08 (0.98–1.12)* | 0.79 (0.75–0.86) |
+| the chase over 32 MiB, ns a load | 1 | 26.28 (25.67–27.18) | 38.62 (36.89–40.18) | 41.78 (39.30–45.17) | 1.59 (1.45–1.76) | 1.47 (1.36–1.57) | *1.08 (0.98–1.22)* |
+| the chase over 64 MiB, ns a load | 1 | 52.98 (52.10–53.56) | 93.41 (86.58–96.58) | 78.19 (77.59–78.84) | 1.48 (1.45–1.51) | 1.76 (1.62–1.85) | 0.84 (0.80–0.91) |
+| the chase over 256 MiB, ns a load | 1 | 94.66 (94.42–94.95) | 116.52 (116.45–117.84) | 97.94 (97.48–99.24) | 1.03 (1.03–1.05) | 1.23 (1.23–1.25) | 0.84 (0.83–0.85) |
+| the chase over 1 GiB, ns a load | 1 | 102.83 (102.26–103.45) | 125.80 (124.95–126.32) | 105.81 (104.94–106.64) | 1.03 (1.01–1.04) | 1.22 (1.21–1.24) | 0.84 (0.83–0.85) |
+| the chase over 4 GiB, ns a load | 1 | 108.19 (107.56–108.58) | 128.78 (128.03–130.13) | 114.47 (113.48–115.13) | 1.06 (1.05–1.07) | 1.19 (1.18–1.21) | 0.89 (0.87–0.90) |
+| a streaming read, 1 thread, GB/s | 1 | 83.3 (82.3–83.8) | 45.8 (44.9–47.5) | 62.5 (62.1–63.1) | 1.33 (1.30–1.35) | 1.82 (1.73–1.87) | 0.73 (0.71–0.76) |
+| a streaming read, 8 threads, GB/s | 8 | 271.8 (269.9–275.7) | 164.9 (148.8–174.6) | 70.1 (68.8–76.1) | 3.88 (3.55–4.01) | 1.65 (1.55–1.85) | 2.35 (1.96–2.54) |
+| a streaming read, one thread a core, GB/s | 16, 64, 64 | 284.2 (278.4–286.4) | 168.8 (164.3–174.6) | 325.7 (323.4–327.3) | 0.87 (0.85–0.89) | 1.68 (1.59–1.74) | 0.52 (0.50–0.54) |
+| a copy, 1 thread, GB/s | 1 | 147.5 (146.8–149.5) | 49.5 (49.1–50.2) | 74.2 (72.9–74.6) | 1.99 (1.97–2.05) | 2.98 (2.92–3.04) | 0.67 (0.66–0.69) |
+| a copy, 8 threads, GB/s | 8 | 336.4 (335.6–337.9) | 152.4 (148.6–154.1) | 77.6 (77.0–84.1) | 4.34 (3.99–4.39) | 2.21 (2.18–2.27) | 1.96 (1.77–2.00) |
+| a copy, one thread a core, GB/s | 16, 64, 64 | 344.2 (342.1–346.5) | 106.3 (103.7–106.7) | 358.1 (349.5–365.7) | 0.96 (0.94–0.99) | 3.24 (3.21–3.34) | 0.30 (0.28–0.31) |
+
+**The two Threadrippers' memories.** Past an L3 slice the chase reads 0.84 to 0.89 of Linux's
+latency on Windows (78 against 93 ns at 64 MiB, 106 against 126 at 1 GiB, 114 against 129 at
+4 GiB); inside the slices 0.56 to 0.79, where the clock and the caches decide (A.3). Bandwidth: one
+thread reads 62.5 GB/s on Windows against 45.8 on Linux (O 0.73), one thread a core reads 326
+against 169 (0.52) and copies 358 against 106 (0.30) — below the 0.78 of Windows' peak that the
+Linux machine's seven channels at 6 400 MT/s allow against eight at 7 200 (ADR-025's table of the
+machines) —, while eight threads read 70 GB/s on Windows against 165 on Linux (O 2.35): Windows put
+the eight threads on one L3 slice, whose link to the memory carries about 66 GB/s (two copies of
+`smt`'s streaming read on one slice read 66.5 GB/s there), and Linux spread them over several.
+Against the Mac (P) the chase is no different in L1, takes 0.59 of the Mac's time at 256 KiB (the
+Mac's first level ends at 128 KiB, the Threadripper's second at 1 MiB), 1.47 and 1.76 times at 32
+and 64 MiB and 1.19 to 1.23 times in DRAM, of which glibc's huge pages (V6) leave 1.01 to 1.08
+from 256 MiB on (A.3): the difference in DRAM is the reach of the TLB, the Mac's 16 KiB pages
+against Linux's 4 KiB. The Mac reads and copies 1.65 to 3.24 times Linux's bandwidth.
+
+**Which rows are memory-bound (A.3).** A row is memory-bound when its cost per unit grows with its
+working set past an L3 slice's 32 MB on the machine itself. The rows of set A with a working set
+are the collector's pauses over live heaps of 10 MB to 1 GB (23, 118 and 1 069 MB live with the
+image's own objects); their cost per MB live, at 10 MB and for each further MB:
+
+| machine | workers | ms per MB live at 10 MB (23 MB live) | 10 → 100 MB, ms per further MB | 100 MB → 1 GB, ms per further MB |
+|---|---|---:|---:|---:|
+| the release machine | 1 | 0.309 | 0.338 | 0.332 |
+| the owner's Linux machine | 1 | 0.403 | 0.397 | 0.291 |
+| the owner's Windows machine | 1 | 0.647 | 0.726 | 0.724 |
+| the owner's Windows machine, `zeroed-semispaces` (V4) | 1 | 0.311 | 0.321 | 0.315 |
+| the release machine | 15 | 0.325 | 0.342 | 0.345 |
+| the owner's Linux machine | 15 | 0.403 | 0.393 | 0.296 |
+| the owner's Windows machine | 15 | 0.674 | 0.807 | 0.787 |
+| the owner's Windows machine, `zeroed-semispaces` (V4) | 15 | 0.322 | 0.353 | 0.343 |
+
+The collector's cost per MB grows past 32 MB on the release machine (by 5 and 9 %), on Windows
+with its heap arm (by 12 and 20 %) and with the zeroed semispaces (by 3 and 10 %), and not on
+Linux, where it falls (to 0.29 ms at 1 GB, the only machine where it does). So no row of set A is
+memory-bound on both x86 machines, where O compares them: **O's memory part is 1 for every row**,
+and the two memories show in the probes alone.
+
+#### The suites (set C) and the default worker counts (D.3)
+
+Source: set C's run records (wall time from start to exit, t over the two sessions' medians of
+five rounds) and set B's tables at each machine's default worker count (15, 127 and 63).
+
+| row | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| the suite (`manytalk test --coverage`), wall: the reference executor, s | reference | 28.3 (28.2–28.4) | 36.7 (36.6–36.9) | 42.1 (42.1–42.2) | 1.49 | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
+| the suite (`manytalk test --coverage`), wall: 15 workers, s | 15 | 28.5 | 44.4 (44.1–44.7) | 42.4 (42.4–42.5) | 1.49 | 1.56 (1.55–1.57) | 0.96 (0.95–0.96) |
+| the suite (`manytalk test --coverage`), wall: the machine's default: 15, 127, 63 workers, s | 15, 127, 63 | 28.5 | 46.6 | 42.9 | 1.50 (1.50–1.51) | 1.64 (1.63–1.64) | 0.92 |
+| G.5's program outside a transaction, 10 µs bodies, at the machine's default (set B), ms | 15, 127, 63 | 99.5 (99.0–100.0) | 41.0 (39.0–43.0) | 51.0 (50.0–52.0) | 0.51 (0.50–0.53) | 0.41 (0.39–0.43) | 1.24 (1.16–1.33) |
+| ADR-011's futures demo, 1 ms bodies, at the machine's default (set B), ms | 15, 127, 63 | 83.5 (83.0–84.0) | 38.0 (37.0–39.0) | 33.5 (33.0–34.0) | 0.40 (0.39–0.41) | 0.46 (0.44–0.47) | 0.88 (0.85–0.92) |
+
+The suite takes Linux 1.30 times the Mac's time under the reference executor and Windows 1.15
+times Linux's; at 15 workers Linux's suite takes 21 % longer than its reference executor's, the
+Mac's and Windows' 1 % (set C, below). At the machines' defaults — D.3's own rows, each machine
+with its count — Linux's 127 workers run G.5's 10 µs bodies in 41 ms and Windows' 63 in 51, the
+release machine's 15 in 99.5 ms.
+
+### The parts (A.3)
+
+Each factor is split into named parts, each a ratio of its own, and the remainder — the factor
+over the product of its parts — is given with its spread; a remainder in *italics* holds 1: the
+factor is explained. The parts priced, each from its variant's own table (alternating with the
+default run by run on one machine) or from a probe:
+
+- of **P**: *code generation* (V5) — Linux's default over `-C target-cpu=znver5`, over the Mac's
+  `apple-m1` over `apple-m4` (`native`, 1 within the spread there, P3.4's finding 4) —; *page
+  size* (V6) — Linux's default over glibc's huge pages —; *placement* (V1, at 15 workers) — Linux's
+  own placement over one thread per core on two L3 slices, `w15-cores` —; and *the wake* on the
+  15-worker round trips, which hand their work to another worker and back, one wake pair a round
+  trip (the bench issues one round trip an iteration; `wake`'s round trip is that pair): the Mac's
+  time with Linux's system wake (park/unpark less spin) in place of its own, over the Mac's;
+- of **O**: *the clock* — A.2's power plan against the governor: the chase in L1, W / L 0.77
+  (0.77–0.78), a dependent load each few cycles whatever the system (the L2-resident sizes and
+  `tm_costs`' loop alone read 0.78; `smt`'s integer loop pinned alone on a core 0.83 (0.79–0.83)),
+  applied to every row that computes, though measured on one core —; *memory*: none (S3); *the
+  heap's arm* (V4) — Windows' default over `zeroed-semispaces` —; *the tick* (V3) — Windows' default
+  over `timer-period` —; *placement* (V2 with V1, at 15 workers) — Windows' own placement over its
+  `w15-cores`, over Linux's own over Linux's `w15-cores` —; and *the wake* on the 15-worker round
+  trips, Linux's time with Windows' system wake in place of its own, over Linux's.
+
+What no variant removes is the core itself and Linux against macOS: **P's remainder is the
+processor's share proper**, explained by A.3's rule only where it holds 1. A variant priced only
+the rows it ran (ADR-025 C.1; the machines' sections name them); a row without one carries the part
+in its remainder.
+
+**One core.**
+
+| row | workers | P's parts | P's remainder | O's parts | O's remainder |
+|---|---|---:|---:|---:|---:|
+| `loop`: the `to:do:` loop and a store | reference | code generation (V5) 1.14 (1.05–1.83); page size (V6) 0.97 (0.96–1.05) | *1.64 (0.92–1.83)* | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.09 (1.08–1.14) | 0.92 (0.87–0.96) |
+| `send`: a monomorphic send | reference | code generation (V5) 1.04 (1.01–1.14); page size (V6) 1.00 (0.98–1.07) | 1.82 (1.55–1.96) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.14 (1.07–1.17) | 0.89 (0.84–0.97) |
+| `SmallInteger` addition | reference | code generation (V5) 1.08 (1.02–1.24); page size (V6) 0.99 (0.63–1.04) | 1.56 (1.29–2.67) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.11 (1.09–1.26) | 0.93 (0.80–0.97) |
+| `Float` addition, a boxed Float allocated | reference | code generation (V5) 1.06 (0.96–1.13); page size (V6) 1.01 (0.95–1.06) | 1.40 (1.17–1.67) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.10 (1.07–1.11) | 1.53 (1.49–1.63) |
+| `object`: a two-slot object allocated | reference | code generation (V5) 1.14 (0.96–1.20); page size (V6) 0.95 (0.91–1.08) | 1.74 (1.41–2.26) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.19 (1.15–1.27) | 0.89 (0.80–0.97) |
+| `Array new: 16` allocated | reference | code generation (V5) 1.07 (0.97–1.18); page size (V6) 1.03 (0.93–1.10) | 1.71 (1.44–2.09) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.29 (1.27–1.31) | 0.91 (0.88–0.96) |
+| `garbage`: `Array new: 1000` until it collects | reference | code generation (V5) 1.06 (1.04–1.10); page size (V6) 1.02 (1.01–1.04) | 1.28 (1.21–1.35) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.97 (1.89–2.00) | *0.95 (0.91–1.01)* |
+| `Plain`: C.1's dispatch-bound loop | reference | code generation (V5) 1.08 (1.03–1.16); page size (V6) 0.98 (0.94–1.07) | 1.36 (1.07–1.53) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.21 (1.18–1.24) | *1.05 (0.99–1.11)* |
+| `loop`: the `to:do:` loop and a store | 1 | code generation (V5) 1.08 (1.01–1.18); page size (V6) 1.01 (0.96–1.04) | 1.67 (1.45–1.90) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.11 (1.08–1.16) | 0.91 (0.84–0.97) |
+| `send`: a monomorphic send | 1 | code generation (V5) 1.07 (0.81–1.13); page size (V6) 0.96 (0.93–1.07) | 1.83 (1.49–2.52) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.13 (1.09–1.14) | 0.89 (0.87–0.97) |
+| `SmallInteger` addition | 1 | code generation (V5) 1.15 (1.03–1.54); page size (V6) 0.98 (0.96–1.03) | 1.47 (1.03–1.70) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.10 (1.07–1.14) | *0.96 (0.89–1.02)* |
+| `Float` addition, a boxed Float allocated | 1 | code generation (V5) 1.09 (1.00–1.14); page size (V6) 0.98 (0.96–1.03) | 1.39 (1.24–1.56) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.10 (1.09–1.13) | 1.55 (1.49–1.62) |
+| `object`: a two-slot object allocated | 1 | code generation (V5) 1.01 (0.94–1.15); page size (V6) 0.95 (0.84–1.07) | 2.04 (1.58–2.51) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.20 (1.17–1.27) | 0.85 (0.79–0.90) |
+| `Array new: 16` allocated | 1 | code generation (V5) 1.06 (0.96–1.15); page size (V6) 1.06 (0.98–1.14) | 1.58 (1.34–2.00) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.28 (1.25–1.33) | *0.98 (0.87–1.03)* |
+| `garbage`: `Array new: 1000` until it collects | 1 | code generation (V5) 1.07 (1.03–1.14); page size (V6) 1.04 (1.01–1.05) | 1.28 (1.19–1.38) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.97 (1.91–2.04) | 0.94 (0.90–0.99) |
+| `Plain`: C.1's dispatch-bound loop | 1 | code generation (V5) 1.11 (0.95–1.18); page size (V6) 0.98 (0.97–1.06) | 1.34 (1.02–1.60) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.23 (1.19–1.27) | *1.03 (0.98–1.11)* |
+| the garbage loop's collections (61), wall | reference | — | 1.39 (1.38–1.40) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.97 (1.89–2.00) | *0.95 (0.91–1.01)* |
+| `String >> at:`, ASCII, 16 characters | 1 | code generation (V5) 1.10 (0.97–1.24) | 1.70 (1.44–1.97) | the clock 0.77 (0.77–0.78) | *1.01 (0.97–1.08)* |
+| `String >> at:`, non-ASCII, 16 384 characters | 1 | code generation (V5) 0.83 (0.73–1.14) | *1.19 (0.82–1.41)* | the clock 0.77 (0.77–0.78) | *1.02 (0.99–1.03)* |
+| `String >> at:`, ASCII but the last, 16 384 | 1 | code generation (V5) 1.06 (0.94–1.20) | 1.66 (1.44–1.93) | the clock 0.77 (0.77–0.78) | 1.04 (1.01–1.08) |
+
+**The categories.**
+
+| row | workers | P's parts | P's remainder | O's parts | O's remainder |
+|---|---|---:|---:|---:|---:|
+| ADR-011's futures demo, 10 µs bodies | 1 | — | 1.32 (1.28–1.36) | the clock 0.77 (0.77–0.78) | 1.40 (1.34–1.46) |
+| ADR-011's futures demo, 10 µs bodies | 15 | placement (V1) 1.12 (1.05–1.19) | 1.42 (1.22–1.64) | the clock 0.77 (0.77–0.78); the tick (V3) 0.98 (0.97–0.99); placement (V2 / V1) 0.89 (0.82–0.95) | 1.46 (1.24–1.75) |
+| ADR-011's futures demo, 100 µs bodies | 1 | — | 1.40 (1.36–1.44) | the clock 0.77 (0.77–0.78) | 1.23 (1.20–1.27) |
+| ADR-011's futures demo, 100 µs bodies | 15 | placement (V1) 1.04 (0.92–1.22) | 1.42 (1.17–1.64) | the clock 0.77 (0.77–0.78); the tick (V3) 0.99 (0.95–1.03); placement (V2 / V1) 0.93 (0.79–1.05) | *1.16 (0.95–1.50)* |
+| ADR-011's futures demo, 1 ms bodies | 1 | — | 1.41 (1.38–1.44) | the clock 0.77 (0.77–0.78) | 1.23 (1.19–1.28) |
+| ADR-011's futures demo, 1 ms bodies | 15 | placement (V1) 0.88 (0.80–1.01) | 1.45 (1.25–1.61) | the clock 0.77 (0.77–0.78); the tick (V3) 1.00 (0.95–1.01); placement (V2 / V1) 1.14 (0.98–1.32) | *1.04 (0.87–1.30)* |
+| `([ i ] future) value` | 1 | — | 1.81 (1.80–1.83) | the clock 0.77 (0.77–0.78); the tick (V3) 1.01 (1.00–1.01) | 1.32 (1.30–1.34) |
+| `([ i ] future) value` | 15 | placement (V1) 1.19 (1.00–1.24); the wake (one pair) 1.31 (1.30–1.45) | *0.96 (0.72–1.32)* | the clock 0.77 (0.77–0.78); the tick (V3) 1.03 (0.96–1.04); placement (V2 / V1) 0.88 (0.81–1.06); the wake (one pair) 0.52 (0.33–0.76) | *1.73 (0.81–3.72)* |
+| an actor request round trip | 1 | — | 1.79 (1.77–1.81) | the clock 0.77 (0.77–0.78); the tick (V3) 1.02 (1.00–1.04) | 1.26 (1.20–1.31) |
+| an actor request round trip | 15 | placement (V1) 1.00 (0.94–1.25); the wake (one pair) 1.31 (1.28–1.45) | 1.60 (1.07–1.85) | the clock 0.77 (0.77–0.78); the tick (V3) 1.01 (0.96–1.08); placement (V2 / V1) 1.12 (0.83–1.20); the wake (one pair) 0.66 (0.57–0.76) | *1.18 (0.82–2.09)* |
+| `TaskScope run:` with one fork and its join | 1 | — | 1.74 (1.73–1.76) | the clock 0.77 (0.77–0.78); the tick (V3) 1.00 (0.97–1.03) | 1.33 (1.28–1.40) |
+| `TaskScope run:` with one fork and its join | 15 | placement (V1) 1.02 (1.00–1.25); the wake (one pair) 1.20 (1.19–1.29) | 1.44 (1.09–1.51) | the clock 0.77 (0.77–0.78); the tick (V3) 0.99 (0.92–1.22); placement (V2 / V1) 1.00 (0.80–1.06); the wake (one pair) 0.74 (0.73–0.75) | *1.26 (0.92–1.74)* |
+| G.5's program outside a transaction, 10 µs bodies | 1 | — | 1.31 (1.21–1.41) | the clock 0.77 (0.77–0.78) | 1.32 (1.21–1.45) |
+| G.5's program outside a transaction, 10 µs bodies | 15 | placement (V1) 1.00 (0.93–1.17) | 1.29 (1.08–1.42) | the clock 0.77 (0.77–0.78); placement (V2 / V1) 1.02 (0.83–1.10) | 1.24 (1.13–1.53) |
+| context establishment: a future with no capture | 4 | — | 3.16 (3.11–3.24) | the clock 0.77 (0.77–0.78) | 0.55 (0.54–0.56) |
+| context establishment: the primitive alone (`childCreate`) | 4 | — | 3.62 (3.55–3.67) | the clock 0.77 (0.77–0.78) | 0.46 (0.45–0.46) |
+| context establishment: 8 snapshot entries | 4 | — | 2.25 (2.22–2.29) | the clock 0.77 (0.77–0.78) | 0.93 (0.91–0.94) |
+| context establishment: a turn's start | 4 | — | 2.38 (2.35–2.40) | the clock 0.77 (0.77–0.78) | 0.63 (0.62–0.65) |
+| context establishment: a fork under a read-only borrow | 4 | — | 1.65 (1.63–1.67) | the clock 0.77 (0.77–0.78) | 1.17 (1.14–1.20) |
+| context establishment: `TransferResult build:` | 4 | — | 1.77 (1.75–1.79) | the clock 0.77 (0.77–0.78) | 1.36 (1.34–1.38) |
+| ownership checks: C.1's `Plain` loop (`tx_costs`) | reference | — | 1.38 (1.37–1.39) | the clock 0.77 (0.77–0.78) | 1.31 (1.29–1.33) |
+| ownership checks: an owned read outside a transaction | reference | — | 1.79 (1.67–1.92) | the clock 0.77 (0.77–0.78) | 1.11 (1.03–1.20) |
+| rollback coverage: an empty transaction, added inside | reference | — | 1.62 (1.62–1.63) | the clock 0.77 (0.77–0.78) | 1.38 (1.36–1.39) |
+| conflict detection: `SharedStorage` reads inside an attempt | reference | — | 1.75 | the clock 0.77 (0.77–0.78) | 1.08 (1.07–1.10) |
+| the TM bench's loop alone, index generation (in-process) | 1 | code generation (V5) 1.06 (1.05–1.07) | 0.60 (0.58–0.62) | the clock 0.77 (0.77–0.78) | *1.00 (0.99–1.01)* |
+| the TM: the heap accessor, an owned slot's read (in-process) | 1 | code generation (V5) 1.02 (1.01–1.03) | 1.88 (1.84–1.93) | the clock 0.77 (0.77–0.78) | 1.59 (1.57–1.61) |
+| the TM: an ordinary `var` binding read (in-process) | 1 | code generation (V5) 1.01 (0.99–1.04) | 1.74 (1.66–1.82) | the clock 0.77 (0.77–0.78) | 1.25 (1.21–1.28) |
+| the TM: a read with its read-set entry, cell | 1 | code generation (V5) 1.01 (0.98–1.06) | 1.55 (1.46–1.62) | the clock 0.77 (0.77–0.78) | 1.23 (1.21–1.25) |
+| the TM: a commit of one written cell | 1 | code generation (V5) 1.03 (0.96–1.08) | 2.00 (1.56–2.53) | the clock 0.77 (0.77–0.78) | *1.21 (0.97–1.55)* |
+| speculative bookkeeping: an empty `atomicNested:` | reference | — | 1.74 (1.74–1.75) | the clock 0.77 (0.77–0.78) | 1.33 (1.30–1.35) |
+| speculative bookkeeping: a member, window 0 | 1 | — | 1.70 (1.69–1.71) | the clock 0.77 (0.77–0.78) | 1.23 (1.21–1.25) |
+| speculative bookkeeping: a member's base read | 1 | — | 1.82 (1.81–1.82) | the clock 0.77 (0.77–0.78) | 1.05 (1.04–1.07) |
+| speculative bookkeeping: the parks at a preceding grant | 1 | — | 1.82 (1.50–2.20) | the clock 0.77 (0.77–0.78) | *1.13 (0.87–1.45)* |
+| speculative bookkeeping: the parks at a preceding grant | 15 | — | 1.29 (1.24–1.35) | the clock 0.77 (0.77–0.78) | 1.26 (1.19–1.32) |
+| speculative bookkeeping: Level 0's attempts, the flag on | 1 | — | 1.57 (1.57–1.58) | the clock 0.77 (0.77–0.78) | 1.08 (1.06–1.10) |
+| speculative bookkeeping: Level 0's attempts, the flag on | 15 | — | 1.56 (1.55–1.56) | the clock 0.77 (0.77–0.78) | 1.13 (1.11–1.14) |
+| conflict recovery: an internal retry's re-entry | reference | — | 1.51 (1.42–1.61) | the clock 0.77 (0.77–0.78) | 1.20 (1.12–1.28) |
+| conflict recovery: a rollback of 10 001 undo entries | reference | — | 1.55 (1.55–1.56) | the clock 0.77 (0.77–0.78) | 3.81 (3.64–3.97) |
+| conflict recovery: a re-execution, 256 redo entries | 1 | — | 1.29 (1.29–1.30) | the clock 0.77 (0.77–0.78) | 1.63 (1.60–1.66) |
+| conflict recovery: TM commits, disjoint locations | 1 | — | 1.69 (1.69–1.71) | the clock 0.77 (0.77–0.78) | 1.23 (1.21–1.24) |
+| conflict recovery: TM commits, disjoint locations | 15 | — | 1.41 (1.38–1.44) | the clock 0.77 (0.77–0.78) | 0.80 (0.75–0.84) |
+| conflict recovery: TM commits, 64 locations | 15 | — | 1.71 (1.67–1.73) | the clock 0.77 (0.77–0.78) | *0.99 (0.95–1.05)* |
+| fallback progress: Level 0's hand-off, the flag on | 15 | — | 1.70 (1.69–1.71) | the clock 0.77 (0.77–0.78) | 1.13 (1.09–1.17) |
+| fallback progress: the 8-way kernel, 100 µs bodies, the flag off | 15 | — | 1.57 (1.55–1.60) | the clock 0.77 (0.77–0.78) | 1.30 (1.27–1.33) |
+| fallback progress: the 8-way kernel, 100 µs bodies, the flag on | 15 | — | 1.51 (1.49–1.54) | the clock 0.77 (0.77–0.78) | 1.55 (1.51–1.59) |
+| publication: a SmallInteger result through `value` | 1 | — | 1.82 | the clock 0.77 (0.77–0.78) | 1.31 (1.30–1.32) |
+| publication: a transfer result and its claim | 1 | — | 1.83 (1.83–1.84) | the clock 0.77 (0.77–0.78) | 1.34 (1.32–1.35) |
+| publication: a failed future's typed reconstruction | 1 | — | 1.40 (1.38–1.42) | the clock 0.77 (0.77–0.78) | 1.68 (1.65–1.70) |
+| publication: `Error signal:` across the abort boundary | reference | — | 1.74 (1.74–1.75) | the clock 0.77 (0.77–0.78) | 1.42 (1.40–1.44) |
+| garbage collection: a pause over a 10 MB live heap | 1 | page size (V6) 1.02 (0.99–1.04) | 1.28 (1.25–1.33) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.06 (1.89–2.11) | *1.00 (0.95–1.13)* |
+| garbage collection: a pause over a 10 MB live heap | 15 | page size (V6) 1.01 (0.99–1.05) | 1.23 (1.17–1.27) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.06 (2.00–2.20) | *1.05 (0.97–1.09)* |
+| garbage collection: a pause over a 100 MB live heap | 1 | page size (V6) 1.00 (0.81–1.01) | 1.20 (1.19–1.47) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.21 (2.15–2.27) | 1.04 (1.00–1.08) |
+| garbage collection: a pause over a 100 MB live heap | 15 | page size (V6) 1.00 (0.99–1.02) | 1.17 (1.14–1.18) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.22 (2.19–2.28) | 1.15 (1.10–1.18) |
+| garbage collection: a pause over a 1 GB live heap | 1 | page size (V6) 1.00 (1.00–1.01) | 0.91 (0.90–0.92) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.30 (2.28–2.33) | 1.34 (1.31–1.37) |
+| garbage collection: a pause over a 1 GB live heap | 15 | page size (V6) 1.01 (1.00–1.04) | 0.88 (0.86–0.90) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 2.30 (2.23–2.35) | 1.44 (1.39–1.50) |
+| garbage collection: a pause at the roots' peak, 10 000 futures parked | reference | — | 1.62 (1.59–1.65) | the clock 0.77 (0.77–0.78) | 1.92 (1.84–2.00) |
+| garbage collection: a pause at the roots' peak, 10 000 forks under a borrow | reference | — | 1.46 (1.32–1.59) | the clock 0.77 (0.77–0.78) | 2.06 (1.83–2.35) |
+| garbage collection: allocating callbacks (the rate) | 1 | — | 1.55 (1.53–1.56) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.20 (1.17–1.23) | 0.95 (0.90–0.99) |
+| garbage collection: allocating callbacks (the rate) | 15 | placement (V1) 0.99 (0.98–1.03) | 1.31 (1.26–1.35) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.24 (1.21–1.28); placement (V2 / V1) 1.02 (0.95–1.05) | 1.08 (1.01–1.19) |
+| garbage collection: the pauses in G.5's run, 10 µs bodies | 15 | — | 1.65 (1.58–1.73) | the clock 0.77 (0.77–0.78) | 1.46 (1.43–1.50) |
+
+**The system's primitives with a variant** (the other primitives are themselves the parts):
+
+| row | workers | P's parts | P's remainder | O's parts | O's remainder |
+|---|---|---:|---:|---:|---:|
+| the timer: `thread::sleep` of 1 ms, its length (asked and overshoot) | - | — | 0.69 | the tick (V3) 1.00 | 1.44 (1.44–1.45) |
+| the timer: `park_timeout` of 1 ms, its length (asked and overshoot) | - | — | 0.69 | the tick (V3) 15.43 (14.82–15.80) | *0.98 (0.95–1.02)* |
+| the timer: `Condvar::wait_timeout` of 1 ms, its length (asked and overshoot) | - | — | 0.69 (0.69–0.70) | the tick (V3) 15.57 (15.14–15.89) | *0.97 (0.94–1.00)* |
+| the timer: `park_timeout` of 10 ms, its length (asked and overshoot) | - | — | 0.69 | the tick (V3) 1.56 (1.51–1.60) | *0.99 (0.96–1.03)* |
+| the timer: N2.1's probe, 200 sleeps of 1 ms | reference | — | *1.00* | the tick (V3) 6.39 (6.29–6.54) | 1.23 (1.19–1.25) |
+| the timer: N2.1's probe, 200 sleeps of 1 ms | 1 | — | 0.70 | the tick (V3) 6.53 (6.26–6.58) | 1.15 (1.13–1.20) |
+| commit: the heap's semispaces, first touch | - | page size (V6) 2.36 (2.32–2.52) | 1.49 (1.38–1.57) | the heap's arm (V4) 1.83 (1.74–2.06) | 0.63 (0.56–0.68) |
+| commit: the heap's semispaces, written again (warm) | - | page size (V6) 0.99 (0.97–1.00) | 0.81 (0.79–0.84) | the heap's arm (V4) 4.41 (4.15–4.59) | 0.74 (0.70–0.79) |
+| commit: the system allocator, first touch | - | page size (V6) 3.75 (3.66–3.82) | 0.90 (0.86–0.96) | — | 0.50 (0.49–0.50) |
+| commit: the system allocator, written again (warm) | - | page size (V6) 1.00 (0.96–1.00) | 0.32 (0.31–0.37) | — | *1.04 (0.72–1.26)* |
+
+**The memory** (the probes from which the parts are priced; V6 alone moves them):
+
+| row | workers | P's parts | P's remainder | O's parts | O's remainder |
+|---|---|---:|---:|---:|---:|
+| the chase over 16 KiB | 1 | page size (V6) 1.01 (0.97–1.01) | *0.97 (0.92–1.08)* | — | 0.77 (0.77–0.78) |
+| the chase over 256 KiB | 1 | page size (V6) 1.00 (0.98–1.02) | 0.59 (0.57–0.62) | — | 0.78 (0.77–0.79) |
+| the chase over 1 MiB | 1 | page size (V6) 0.97 (0.87–1.03) | *1.05 (0.98–1.24)* | — | 0.56 (0.52–0.58) |
+| the chase over 16 MiB | 1 | page size (V6) 1.15 (1.02–1.26) | *0.94 (0.78–1.10)* | — | 0.79 (0.75–0.86) |
+| the chase over 32 MiB | 1 | page size (V6) 2.00 (1.88–2.84) | 0.74 (0.48–0.83) | — | *1.08 (0.98–1.22)* |
+| the chase over 64 MiB | 1 | page size (V6) 1.18 (1.09–1.30) | 1.50 (1.25–1.70) | — | 0.84 (0.80–0.91) |
+| the chase over 256 MiB | 1 | page size (V6) 1.14 (1.10–1.17) | 1.08 (1.04–1.13) | — | 0.84 (0.83–0.85) |
+| the chase over 1 GiB | 1 | page size (V6) 1.15 (1.13–1.16) | 1.06 (1.04–1.10) | — | 0.84 (0.83–0.85) |
+| the chase over 4 GiB | 1 | page size (V6) 1.17 (1.15–1.18) | 1.01 (1.00–1.05) | — | 0.89 (0.87–0.90) |
+| a streaming read, 1 thread | 1 | page size (V6) 0.93 (0.89–0.97) | 1.96 (1.79–2.10) | — | 0.73 (0.71–0.76) |
+| a streaming read, 8 threads | 8 | page size (V6) 1.00 (0.83–1.20) | 1.65 (1.29–2.23) | — | 2.35 (1.96–2.54) |
+| a streaming read, one thread a core | 16, 64, 64 | page size (V6) 1.01 (0.91–1.15) | 1.66 (1.39–1.92) | — | 0.52 (0.50–0.54) |
+| a copy, 1 thread | 1 | page size (V6) 0.97 (0.94–1.03) | 3.08 (2.84–3.26) | — | 0.67 (0.66–0.69) |
+| a copy, 8 threads | 8 | page size (V6) 0.98 (0.86–1.18) | 2.26 (1.84–2.64) | — | 1.96 (1.77–2.00) |
+| a copy, one thread a core | 16, 64, 64 | page size (V6) 1.01 (0.96–1.09) | 3.22 (2.95–3.47) | — | 0.30 (0.28–0.31) |
+
+**The suites.**
+
+| row | workers | P's parts | P's remainder | O's parts | O's remainder |
+|---|---|---:|---:|---:|---:|
+| the suite (`manytalk test --coverage`), wall: the reference executor | reference | code generation (V5) 1.07 (1.00–1.14); page size (V6) 0.99 (0.94–1.04) | 1.23 (1.08–1.39) | the clock 0.77 (0.77–0.78); the heap's arm (V4) 1.22 (1.21–1.23) | 1.22 (1.19–1.24) |
+| the suite (`manytalk test --coverage`), wall: 15 workers | 15 | — | 1.56 (1.55–1.57) | the clock 0.77 (0.77–0.78); the tick (V3) 1.00 (0.99–1.01) | 1.24 (1.20–1.27) |
+| the suite (`manytalk test --coverage`), wall: the machine's default: 15, 127, 63 workers | 15, 127, 63 | — | 1.64 (1.63–1.64) | the clock 0.77 (0.77–0.78); the tick (V3) 0.94 (0.93–0.95) | 1.26 (1.23–1.29) |
+
+**What the parts explain.** On O: the timed waits of `park_timeout` and `Condvar::wait_timeout`,
+entirely, by the tick (the remainders 0.97 to 0.99); the collector's pauses over 10 MB by the
+clock and the arm (1.00 and 1.05), as the garbage loop under the reference executor and its
+collections (0.95), C.1's `Plain` loop through `manytalk run` (1.03 and 1.05), `SmallInteger` and
+`Array` on one worker (0.96 and 0.98); the TM bench's own loop, two of the String rows and the
+TM's 64-location commits at 15 workers by the clock alone (0.99 to 1.02); the 15-worker round trips
+and the 100 µs and 1 ms futures at 15 workers by the clock, the placement and the wake, within
+their wide spreads, as the TM's commit of one cell and the parks on one worker. On P: code
+generation names 1.01 to 1.15 of the interpreter's rows and 1.01 to 1.06 of the TM's, the page
+size 1.14 to 3.75 of the first touch and of the chase past the TLB's reach and nothing elsewhere;
+the rest of P is the core. P holds 1 after its parts where it was about 1 already (the long
+non-ASCII `at:`, the chase in L1 and at 1 and 16 MiB, N2.1's probe under the reference executor),
+on the `loop` under the reference executor, whose V5 range is wide (one round of the default build
+at 338.5 ns), and on the 15-worker future round trip, within its spread.
+
+**What the parts leave open** — each remainder beyond its spread, recorded and not forced into a
+part (the slice's notes in ADR-025 collect them for the integrator):
+
+1. *The interpreter's loops run faster on Windows than its clock explains once the arm is taken
+   out*: O's remainder 0.85 to 0.98 on `loop`, `send`, `SmallInteger`, `object` and `Array`,
+   beyond the spread on eight of the ten rows (0.85 to 0.93) — with the zeroed semispaces the same
+   core interprets 7 to 15 % faster under Windows. Candidates the round did not separate: the two
+   targets' code generation and layout, which V5 shows moving these loops by up to 13 % on Linux,
+   and Linux's default mitigations (STIBP always on) against an interpreter's indirect dispatch.
+2. *`Float` addition on Windows*: O's remainder 1.53 and 1.55; with the zeroed semispaces the
+   boxed Float still takes 587 ns against Linux's 494, where the two-slot object, which allocates
+   as well, has no such remainder.
+3. *The rows V4 did not run carry the arm*: O's remainder after the clock is 1.05 to 1.68 on the
+   image-level rows of set A at one worker — the futures demo 1.23 to 1.40, the round trips 1.26 to
+   1.33, `tx_costs`' `Plain` loop 1.31, an empty transaction 1.38, `atomicNested:` 1.33, the
+   publication rows 1.31 to 1.68 —, and 1.23 to 1.59 on the TM's in-process heap accesses: the
+   size of the arm where V4 measured it (1.09 to 1.29 on the interpreter's loops, 1.22 on the
+   suite), but unpriced on these rows.
+4. *The rollback of 10 001 undo entries*: O's remainder 3.81 — 9.3 ns an entry on Windows against
+   3.2 on Linux; the arm's warm writes cost 4.41 times in V4's `commit` table, not on this row.
+5. *The collector over 1 GB*: O's remainder 1.34 and 1.44 after the clock and the arm, against
+   1.00 to 1.05 at 10 MB and 1.04 to 1.15 at 100 MB — growing with the heap on Windows while
+   Linux's cost per MB falls (S3); the roots' pauses at a burst's peak 1.92 and 2.06, V4 not run.
+6. *Context establishment*: O's remainder 0.46 to 0.93 on four of the six rows (0.55 for a future
+   without a capture) — Windows' creator is the faster, as its wake would make it (0.30 µs a wake
+   against Linux's 2.30), a count the runtime does not keep —, and 1.17 and 1.36 for the fork
+   under a borrow and `TransferResult build:`, which allocate a region (V4 not run).
+7. *The suites*: O's remainder 1.22 under the reference executor after the clock and the arm, and
+   1.24 and 1.26 at 15 workers and at the default, where only the tick is priced; set C's four
+   largest packages read O 1.12 to 1.26 alike. Candidates: the allocator (a small allocation 4.32
+   times Linux's cost, a count the runtime does not keep), the arm at 15 workers, `Float`.
+8. *Linux's parallel executor in the suite*: at 15 workers the suite takes 21 % over the
+   reference executor on Linux against 1 % on the other two (set C), in every large package. The
+   idle workers' park — 2 ms that end after 2.05 on Linux and at the 15.6 ms tick on Windows, whose
+   suite at 63 workers V3 slows by 6 % when they end on time — and the wake are candidates,
+   unpriced.
+9. *Hand-offs between threads*: the TM's disjoint commits at 15 workers read O 0.62, 0.80 after
+   the clock (Linux's free placement spreads the threads, its cross-slice spin round trip 0.370 µs
+   against 0.085 within a slice; V1 did not run `commit_clock`); the 8-way kernel with the flag on
+   at 15 workers reads 1.55 after the clock against the flag off's 1.30.
+10. *Linux's bandwidth on every core*: 0.52 (a read) and 0.30 (a copy) of Windows', below the 0.78
+    the channels allow (S3); and its collector's cost per MB falling past 100 MB.
+11. *Windows' high-resolution sleep and its 1 ms timer*: a 1 ms `thread::sleep` lasts 1.52 ms
+    there against 1.05 on Linux (1.44, the tick not in it), and N2.1's probe with `timer-period`
+    2.47 ms a sleep against Linux's 2.00 (1.23 and 1.15).
+
+### Set C: the tests' own durations
+
+Source: the results files of set C's runs (`C.*.json`, ten a machine and executor: five rounds in
+each of two sessions, the last try of each round), each test's `duration_ms` summed over the
+1 726 tests that pass on all three machines — the same 1 726 on every machine and in every run;
+the 91 skipped need the `fault-injection` build. t is the median of the two sessions' medians,
+its range theirs, beside the wall time and the run's own `duration_ms`.
+
+| the suite | workers | the release machine | the owner's Linux machine | the owner's Windows machine | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| the reference executor: wall time, s (start to exit) | reference | 28.3 (28.2–28.4) | 36.7 (36.6–36.9) | 42.1 (42.1–42.2) | 1.49 | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
+| the reference executor: the run's own `duration_ms`, s | reference | 28.3 (28.2–28.3) | 36.7 (36.5–36.8) | 42.0 | 1.49 (1.48–1.49) | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
+| the reference executor: the 1 726 tests' `duration_ms` summed, s | reference | 27.7 (27.6–27.8) | 36.1 (35.9–36.2) | 41.4 | 1.49 (1.49–1.50) | 1.30 (1.29–1.31) | 1.15 (1.14–1.15) |
+| 15 workers: wall time, s (start to exit) | 15 | 28.5 | 44.4 (44.1–44.7) | 42.4 (42.4–42.5) | 1.49 | 1.56 (1.55–1.57) | 0.96 (0.95–0.96) |
+| 15 workers: the run's own `duration_ms`, s | 15 | 28.5 | 44.4 (44.1–44.6) | 42.3 (42.3–42.4) | 1.49 (1.48–1.49) | 1.56 (1.55–1.57) | 0.95 (0.95–0.96) |
+| 15 workers: the 1 726 tests' `duration_ms` summed, s | 15 | 27.8 | 43.6 (43.4–43.9) | 41.6 (41.5–41.6) | 1.50 (1.49–1.50) | 1.57 (1.56–1.58) | 0.95 (0.94–0.96) |
+| the machine's default: 15, 127, 63 workers: wall time, s (start to exit) | 15, 127, 63 | 28.5 | 46.6 | 42.9 | 1.50 (1.50–1.51) | 1.64 (1.63–1.64) | 0.92 |
+| the machine's default: 15, 127, 63 workers: the run's own `duration_ms`, s | 15, 127, 63 | 28.5 | 46.5 (46.5–46.6) | 42.8 | 1.50 | 1.63 (1.63–1.64) | 0.92 |
+| the machine's default: 15, 127, 63 workers: the 1 726 tests' `duration_ms` summed, s | 15, 127, 63 | 27.8 | 45.6 (45.5–45.6) | 41.8 (41.8–41.9) | 1.51 | 1.64 | 0.92 |
+
+The 1 726 tests' own durations are 98 % of each suite's wall time on every machine, so the
+factors of the sums are the suites'. By package (each test's median over the ten runs, summed):
+
+| package (tests) | executor | the release machine, s | the owner's Linux machine, s | the owner's Windows machine, s | total, W / M | P = L / M | O = W / L |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Kernel-Compiler-Tests (169) | reference | 16.00 | 20.60 | 23.91 | 1.49 | 1.29 | 1.16 |
+| Web-Tools (104) | reference | 4.95 | 6.28 | 7.14 | 1.44 | 1.27 | 1.14 |
+| Kernel-Tests (972) | reference | 3.66 | 4.69 | 5.92 | 1.62 | 1.28 | 1.26 |
+| Web-Server (90) | reference | 2.35 | 2.84 | 3.18 | 1.35 | 1.21 | 1.12 |
+| Conformance-Execution (19) | reference | 0.47 | 0.76 | 0.72 | 1.53 | 1.62 | 0.95 |
+| the 18 others (372) | reference | 0.23 | 0.44 | 0.41 | 1.80 | 1.96 | 0.92 |
+| Kernel-Compiler-Tests (169) | 15 | 15.99 | 25.24 | 23.64 | 1.48 | 1.58 | 0.94 |
+| Web-Tools (104) | 15 | 4.97 | 7.77 | 7.21 | 1.45 | 1.56 | 0.93 |
+| Kernel-Tests (972) | 15 | 3.61 | 6.13 | 5.85 | 1.62 | 1.70 | 0.96 |
+| Web-Server (90) | 15 | 2.35 | 3.53 | 3.18 | 1.35 | 1.50 | 0.90 |
+| Conformance-Execution (19) | 15 | 0.46 | 0.76 | 0.72 | 1.58 | 1.65 | 0.96 |
+| the 18 others (372) | 15 | 0.21 | 0.47 | 0.47 | 2.23 | 2.21 | 1.01 |
+
+The in-image compiler's tests (`Kernel-Compiler-Tests`, 169 tests) are 58 % of the suite on every
+machine and carry its factors — P 1.29, O 1.16 under the reference executor —; the 972
+`Kernel-Tests` read O 1.26. At 15 workers the four largest packages take 1.22 to 1.31 times their
+reference time on Linux, 0.99 to 1.00 of it on the Mac and on Windows: Linux's parallel executor
+costs the suite where the other two's do not (open finding 8).
+
+### S6: scaling (set B)
+
+Source: set B's tables in each section, t over the two sessions, each machine up to its own size;
+a speed-up is the inline loop's time over the parallel time (the collector's rate against its own
+run on one worker). "The last count gaining 10 %" is the last count whose speed-up exceeds the one
+before by 10 % or more.
+
+| row | machine | 1 | 2 | 4 | 8 | 12 | 15 | 31 | 63 | 127 | the last count gaining 10 % | the best |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| G.5's program outside a transaction, 10 µs bodies (`family_costs`) | the release machine | 0.93× | 1.81× | 3.62× | 6.43× | 8.94× | 9.86× |  |  |  | 15 (9.86×) | 15 (9.86×) |
+|  | the owner's Linux machine | 0.94× | 2.32× | 3.99× | 7.34× | 10.15× | 11.89× | 22.28× | 33.95× | 36.10× | 63 (33.95×) | 127 (36.10×) |
+|  | the owner's Windows machine | 0.92× | 1.81× | 3.52× | 6.54× | 9.26× | 10.47× | 17.97× | 24.91× | 24.48× | 63 (24.91×) | 63 (24.91×) |
+| G.5's program outside a transaction, 1 µs bodies | the release machine | 0.71× | 1.29× | 2.40× | 3.57× | 4.59× | 4.85× |  |  |  | 12 (4.59×) | 15 (4.85×) |
+|  | the owner's Linux machine | 0.69× | 1.26× | 2.19× | 3.54× | 4.87× | 5.67× | 8.37× | 9.73× | 8.99× | 63 (9.73×) | 63 (9.73×) |
+|  | the owner's Windows machine | 0.63× | 1.20× | 2.21× | 3.93× | 4.24× | 4.79× | 6.85× | 8.37× | 7.60× | 63 (8.37×) | 63 (8.37×) |
+| Q.2's 100 µs bodies inside one transaction, window 16 | the release machine | 0.97× | 1.91× | 3.81× | 7.24× | 10.23× | 8.93× |  |  |  | 12 (10.23×) | 12 (10.23×) |
+|  | the owner's Linux machine | 1.10× | 1.98× | 3.67× | 7.00× | 9.48× | 12.25× | 12.35× | 10.89× | 10.67× | 15 (12.25×) | 31 (12.35×) |
+|  | the owner's Windows machine | 0.94× | 1.88× | 3.69× | 6.79× | 8.88× | 10.22× | 10.49× | 10.52× | 10.64× | 15 (10.22×) | 127 (10.64×) |
+| G.5's 10 µs bodies inside one transaction, window 16 | the release machine | 0.91× | 1.64× | 3.09× | 4.46× | 5.93× | 5.74× |  |  |  | 12 (5.93×) | 12 (5.93×) |
+|  | the owner's Linux machine | 0.98× | 1.97× | 3.50× | 3.93× | 4.50× | 4.52× | 4.33× | 4.12× | 3.99× | 12 (4.50×) | 15 (4.52×) |
+|  | the owner's Windows machine | 0.88× | 1.65× | 3.08× | 5.02× | 4.65× | 4.32× | 4.20× | 3.99× | 3.92× | 8 (5.02×) | 8 (5.02×) |
+| ADR-011's futures demo, 1 ms bodies (`sched_costs`) | the release machine | 1.00× | 1.98× | 3.86× | 7.52× | 10.91× | 11.63× |  |  |  | 12 (10.91×) | 15 (11.63×) |
+|  | the owner's Linux machine | 1.10× | 1.99× | 3.81× | 7.56× | 11.23× | 14.12× | 26.09× | 38.32× | 38.33× | 63 (38.32×) | 127 (38.33×) |
+|  | the owner's Windows machine | 0.99× | 1.96× | 3.85× | 7.43× | 10.89× | 12.67× | 25.25× | 37.91× | 39.66× | 63 (37.91×) | 127 (39.66×) |
+| ADR-011's futures demo, 10 µs bodies | the release machine | 0.73× | 1.37× | 2.46× | 2.20× | 2.11× | 2.08× |  |  |  | 4 (2.46×) | 4 (2.46×) |
+|  | the owner's Linux machine | 0.81× | 1.49× | 2.34× | 2.32× | 2.05× | 1.94× | 1.76× | 1.69× | 1.71× | 4 (2.34×) | 4 (2.34×) |
+|  | the owner's Windows machine | 0.69× | 1.28× | 2.27× | 2.17× | 1.83× | 1.78× | 1.78× | 1.76× | 1.75× | 4 (2.27×) | 4 (2.27×) |
+| G.5's program with allocating callbacks (subdivisions) | the release machine | 0.97× | 1.81× | 3.59× | 6.44× | 9.00× | 9.87× |  |  |  | 12 (9.00×) | 15 (9.87×) |
+|  | the owner's Linux machine | 0.96× | 1.96× | 3.95× | 6.65× | 9.61× | 11.47× | 19.87× | 18.75× | 17.25× | 31 (19.87×) | 31 (19.87×) |
+|  | the owner's Windows machine | 0.91× | 1.78× | 3.47× | 6.66× | 8.67× | 9.85× | 17.02× | 13.56× | 11.89× | 31 (17.02×) | 31 (17.02×) |
+| allocating callbacks, the collector's rate (`gc_costs`) | the release machine | 1.00× | 1.89× | 3.60× | 6.43× | 9.31× | 9.91× |  |  |  | 12 (9.31×) | 15 (9.91×) |
+|  | the owner's Linux machine | 1.00× | 1.90× | 3.25× | 6.06× | 8.65× | 10.52× | 18.88× | 20.83× | 17.49× | 63 (20.83×) | 63 (20.83×) |
+|  | the owner's Windows machine | 1.00× | 1.95× | 3.62× | 6.62× | 9.02× | 10.20× | 16.77× | 15.26× | 13.01× | 31 (16.77×) | 31 (16.77×) |
+| Level 0's 8-way kernel, 100 µs bodies, the flag on (`level0_costs`) | the release machine | 1.00× | 1.86× | 3.11× | 5.35× | 5.12× | 5.05× |  |  |  | 8 (5.35×) | 8 (5.35×) |
+|  | the owner's Linux machine | 0.93× | 1.75× | 3.03× | 5.43× | 4.94× | 5.33× | 5.45× | 4.39× | 4.38× | 8 (5.43×) | 31 (5.45×) |
+|  | the owner's Windows machine | 0.99× | 1.80× | 3.33× | 4.99× | 4.47× | 4.39× | 4.15× | 4.31× | 4.14× | 8 (4.99×) | 8 (4.99×) |
+
+Where each row stops and what bounds it there:
+
+- *G.5's program outside a transaction* scales on each machine to its size: 9.86× on the Mac's
+  15 workers, 33.95× on Linux's 63 and 36.10× at 127, 24.91× on Windows' 63 and no more at 127.
+  Windows and Linux run even to 31 workers (O 1.04) and part at 63 (1.16) and 127 (1.27). Sharing
+  cores is a price both pay (D56): k workers on k/2 cores' both threads take 1.13 to 1.76 times the
+  time of k cores on Windows (k = 8 to 32) and 1.02 to 1.81 times on Linux (k = 8 to 64); packing
+  64 workers onto group 0's 32 cores (`k64-smt`) takes 1.15 to 1.35 times Windows' own placement
+  — so Windows' own is not that packing —, and both threads of 32 cores (`w63-smt`) take 1.21 to
+  1.56 times Linux's own.
+- *ADR-011's futures demo with 1 ms bodies* scales to 11.63× on the Mac, 38.3× on Linux from 63
+  workers on and 39.66× on Windows at 127: one producer's thousand futures bound it, as the 10 µs
+  bodies show, bound at 4 workers on every machine (2.27 to 2.46×) by the producer's own cost per
+  future, the serial establishment of ADR-021's notes of slices P1.5 and A11.6.
+- *Inside one transaction, window 16*: Q.2's 100 µs bodies stop at 12 workers on the Mac (10.23×),
+  at 15 on Linux (12.25×) and on Windows (10.22×); G.5's 10 µs bodies at 12, 12 and 8 (5.93×, 4.50×
+  and 5.02×) — the family's serial bookkeeping, priced by placement: on Linux both threads of eight
+  cores of one slice (`w15-smt`) run the 10 µs bodies in 241 ms against 347 where the system puts
+  them, on Windows the 1 µs bodies in 245 against 510 — hand-offs within one slice.
+- *The allocating rows* — subdivisions with allocating callbacks and the collector's rate — stop at
+  31 workers on Windows (17.0× and 16.8×) and Linux's subdivisions (19.9×), at 63 for Linux's rate
+  (20.8×), and fall beyond: the stop-the-world collector's serial fraction (§29.1) and the tables'
+  write lock (E.4 f); from 63 to 127 workers they lose 9 to 19 % on both machines, and the arm
+  doubles Windows' pauses (V4: 2.06 to 2.30 on the collector's rows).
+- *Level 0's 8-way kernel* stops at its own eight ways on every machine (4.99 to 5.43×).
+
+The default worker counts (D.3): 127 workers on Linux against 63 change set B's rows by 0.93 to
+1.19 (the allocating rows lose, G.5's 10 µs bodies gain 7 %); on Windows, both groups' 127 against
+one group's 63 by 0.96 to 1.17 (the 1 ms futures gain 4 %, the allocating rows lose 13 to 17 %).
 
 ## Commands
 
