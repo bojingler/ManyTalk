@@ -1119,6 +1119,7 @@ fn the_provisional_attempts_view_lists_a_held_attempt_from_another_tab() {
         r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| cell script task until waited | cell := SharedStorage size: 1 initial: 0. script := ScheduleScript named: #servedAttempt. script checkpoint: #servedHeld for: 'servedAttempt'. script checkpoint: #servedReleased. script order: #servedReleased before: #servedHeld. script install. task := [ Processor activeProcess name: 'servedAttempt'. Transaction atomic: [ cell at: 1 put: (cell at: 1) + 1. Checkpoint reach: #servedHeld. cell at: 1 ] ] future. until := SystemClock monotonicMillis + 30000. waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] ensure: [ script uninstall ]. (waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString"}}"#,
     );
     let mut seen = None;
+    let mut last = String::new();
     for attempt in 0..100 {
         send_text(
             &mut observer,
@@ -1128,14 +1129,18 @@ fn the_provisional_attempts_view_lists_a_held_attempt_from_another_tab() {
             ),
         );
         let reply = read_text(&mut observer);
-        if reply.contains("\"name\":\"servedAttempt\"") {
+        // The attempt is listed from its first read, a moment before it parks at the checkpoint:
+        // wait for the parked state, not only for its name.
+        if reply.contains("\"name\":\"servedAttempt\"") && reply.contains("\"state\":\"parked\"") {
             seen = Some(reply);
             break;
         }
+        last = reply;
         std::thread::sleep(Duration::from_millis(50));
     }
-    let reply =
-        seen.unwrap_or_else(|| panic!("the held attempt never appeared under diag.attempts"));
+    let reply = seen.unwrap_or_else(|| {
+        panic!("the held attempt never appeared parked under diag.attempts: {last}")
+    });
     for field in [
         "\"total\":1",
         "\"state\":\"parked\"",
