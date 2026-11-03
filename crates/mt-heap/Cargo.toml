@@ -25,3 +25,8 @@ mt-platform = { path = "../mt-platform" }
 # `manytalk` runs only: one process bears the 4 GiB both semispaces then commit at once. Nothing
 # changes elsewhere, and no default build compiles it.
 zeroed-semispaces = []
+# A measuring build (ADR-025 H.4, slice WS-P3.7; never shipped): each semispace's words lent from a
+# real offset past a 2 MiB boundary (`Heap::set_placement_offset`; the zeroed arm here, the reservation
+# in `mt-platform` on Windows), and the semispaces' real addresses for `manytalk`'s report. The
+# default build compiles none of it; `manytalk --features placement` reads `MT_PLACEMENT`.
+placement = ["mt-platform/placement"]

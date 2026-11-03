@@ -302,9 +302,9 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
 
 pub(crate) use words::Words;
 
-/// A space's words off Windows (ADR-024 B.6): a zeroed allocation, the contract of
-/// `zeroed_words`; on Windows too in the measuring build `zeroed-semispaces` (ADR-025 V4).
+/// A space's words off Windows (ADR-024 B.6), and in `zeroed-semispaces` (V4): `zeroed_words`'.
 #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+#[cfg(not(feature = "placement"))]
 mod words {
     use std::sync::atomic::AtomicU64;
 
@@ -680,6 +680,13 @@ pub(crate) fn shape_at(words: &[u64], index: usize) -> Option<Shape> {
         body_words: body_words(format, len),
     })
 }
+
+// The measuring build `placement` (ADR-025 H.4): `space/words.rs`, `space/placement.rs`.
+#[cfg(feature = "placement")]
+mod placement;
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+#[cfg(feature = "placement")]
+mod words;
 
 #[cfg(test)]
 mod tests {
