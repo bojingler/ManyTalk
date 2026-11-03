@@ -709,3 +709,127 @@ peaked at 118 MB of committed memory with the default build and 4 209 MB with
   applicable.
 - P3.5 sums each test's `duration_ms` from set C's results files, kept beside the records
   (`C.*.json`), over the tests that pass on all three machines.
+
+## Implementation notes of slice P3.3 (WS-P3, 2026-11-02 and 2026-11-03)
+
+Slice WS-P3.3 measured this record's set on the owner's Windows machine at S (main 1d72e355),
+measuring only (D54): no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "The platform study (ADR-025): the owner's
+Windows machine"; the run records — one `runs.jsonl` a hold, every bench's output and set C's
+results files beside it — stay in the round's scratch directory on the release machine (E), every
+`token=` redacted on the machine.
+
+**The preparation** (2026-11-02, 17:58 to 18:35, data, no hold). D.1: a `git bundle` of S through
+the machine's share, cloned into the work directory, `HEAD` S; rustc 1.99.1 (58cf8f9c3 2026-10-13);
+`manytalk.exe` `6a5fdf6a…` and the image it builds from S's corpus, `469685d6…bfe8`, main's, the
+same at every hold. V3's and V4's builds made by the driver itself under `--builds` (b0 the default,
+b1 the feature, `git archive`s of S at paths of one length, D.2), checked to do what they are for:
+200 sleeps of 1 ms in 3 111 ms under V3's default and 507 ms under `timer-period`, `run --eval '3 +
+4'` committing 118 MB at its peak under V4's default and 4 209 MB under `zeroed-semispaces`. `sets`
+and `--dry-run` of every hold, P3.1's finding 8 probed (finding 2 below), and the plan handed back
+at 18:35: no hold could begin while the idle floor read 1.69 to 1.82 % (P3.1's finding 1) and
+Process Lasso's ProBalance was on.
+
+**The owner's decision** (2026-11-02, 18:55): "ProBalance has been switched off and noteburner has
+terminated." D55's 1 % stood (no `--quiet-limit`); the integrator ruled V2 at three rounds, as V1's
+on the owner's Linux machine. ProBalance was on during slice P3.1's smoke runs and this slice's
+preparation, and off from 18:39:55 for every hold: `prolasso.ini` read `OocOn=false` before each,
+and its log names none of the holds' processes (no entry at all in any hold's window).
+
+**What ran.** Twenty holds back to back from 18:57 to 06:02 on 2026-11-03, 10 h 57 min in all, one
+at a time under the work directory's `MEASURING`, each started detached through WMI as one process
+tree under its limit and followed by its process id, every command exiting 0: session 1 (H01 to H06:
+C; the additions; A in two holds by `--only`; B in two), the variants (H07 V3 and H08 V4, five
+rounds; H09 to H12 V2, three rounds), the additions at 1 280 and 2 560 bytes (H13, H14), session 2
+in the same order (H15 to H20). The holds' floors read 0.29 to 0.60 % (single readings 0.15 to 1.69
+%), all under 1 %; the longest hold under the 60 minutes' rule took 44 minutes, and B's
+`level0_costs` 79 minutes in each session under the 90-minute grant. During H20 the link to the
+machine was down from about 05:00 to 09:08, the owner's Linux machine's at the same time (the cause
+on the machines' side): the hold, started detached, ran on to its end, and the machine did not
+reboot (its boot time, 2026-11-01, lies before the hold's start).
+
+**Departures**, each recorded in the slice's plan and progress files:
+
+1. *D.5's 60 minutes*: H06 and H20, `level0_costs --only kernels` at nine worker counts and `--runs
+   3`, one command whose `--workers` list the driver fixes, held under the integrator's grant of
+   2026-11-02 18:15 (a single command the driver cannot split, at most 90 minutes): the hold's limit
+   5 600 s and `--limit 5400`.
+2. *V2 without its `level0_costs` rows* (`V2.level0_costs-15`, `-63`, `-127`), as V1's are left out
+   on the owner's Linux machine: the placements are priced by `family_costs`, `sched_costs`,
+   `gc_costs` and `platform_costs`' `wake`, and Level 0 is off by default (the integrator).
+3. *V2 at three rounds* (the integrator, 18:57, to match P3.2's V1); V3 and V4 at five.
+4. *The variants in one session each* (D.6 asks two of every row): their rows alternate with the
+   default run by run inside the hold, which is the comparison they make, as P3.2 and P3.4 ran
+   theirs.
+5. *The environment sizes* on the additions only (the integrator's ruling): sets A, B, C and the
+   variants at 0 bytes.
+6. *V2's 63- and 127-worker rows* have the one configuration `free` as the driver builds V2: they
+   repeat set B's rows at those counts, one count a process.
+7. *A scratch wrapper around each hold*: before it, no lock, no process of the slice and
+   `OocOn=false` checked; after it, the records fetched from the share and ProBalance's entries for
+   the hold's processes counted in Process Lasso's logs (read only, which the brief allowed).
+8. *`tx_costs`' `Plain` row names the build by its absolute path in the account's profile*: the
+   section writes it `target\release\manytalk.exe` (the integrator), and every path in the section
+   is relative or none.
+9. *H20's records came back by `scp` over the machine's SSH access*: after the link's outage the
+   share was not mounted on the release machine again; they are the files the hold wrote to the
+   share's folder on the machine, every `token=` redacted there.
+
+**Findings**, none acted on (the round measures only):
+
+1. *The toolchain is the account's `stable`*: inside the checkout the repository's
+   `rust-toolchain.toml` (`channel = "stable"`) is nearer than the work directory's `rustup override
+   set 1.99.1` and wins, so this record's table ("rustc 1.99.1, the work directory's override")
+   names the wrong mechanism; the compiler is the same (commit-hash 58cf8f9c35b3…, both toolchains),
+   and the driver's check of `rustc 1.99.1` held at every hold.
+2. *P3.1's finding 8 is settled: the interpreter's SMT yield here is not a placement's artefact.*
+   Under `cmd /c start /b /wait /affinity 3` both `manytalk` processes inherit the child's mask in
+   the child's one group (group 0 in 4 of 12 runs, group 1 in 8), every thread's affinity the same,
+   and both logical processors of the core read 98.4 to 100 % busy to the first exit; the yield
+   stays 1.12× with each process pinned to its own thread of the core (its mask set to one bit as it
+   appeared, as `taskset -c` pins each copy on Linux) and is 1.19× with V4's zeroed semispaces. In
+   the holds the `smt` section read the interpreter's yield at 1.13 to 1.15× in all four additions
+   holds, the integer loop's at 1.38 to 1.51×, the chase's at 1.88 to 1.91×, the streaming read's at
+   1.03×: for P3.5's S5.
+3. *ProBalance restrained one-worker processes too* while it was on: a probe's single-threaded
+   `manytalk.exe`, alone on one logical processor, lowered to below normal for its last second
+   (18:12:18), besides the multi-worker runs P3.1's log shows. Off from 18:39:55, it touched no
+   hold.
+4. *The machine's background still crosses 1 % now and then*: with the floors at 0.29 to 0.60 %, the
+   benches repeated 345 of their 5 170 bracketed runs and kept 303 marked (5.9 %), and 47 of 327
+   sections of the per-section benches read 1 % or more at their start or end — none in both
+   sessions —; as P3.4's finding 5 says, those benches repeat no marked section, and the tables
+   carry the marked values.
+5. *V3: Windows grants the 1 ms timer, and it moves the timed waits, not the suites the tick was
+   suspected of* (Found 3). `park_timeout` and `Condvar::wait_timeout` of 1 ms overshoot by 14.96
+   and 14.98 ms under the default and by 35 and 27 µs under `timer-period`; `thread::sleep`, a
+   high-resolution timer already, by 0.52 ms under both; N2.1's probe takes 3 150 ms and 493 ms. The
+   futures demo at 15 workers does not move (1 ms bodies 99 ms in both), the suite at 15 workers
+   neither (42.4 and 42.5 s), and at 63 workers the suite takes 45.5 s under the 1 ms timer against
+   42.8 s, about 6 % more where the idle workers' 2 ms parks end on time instead of at the tick (a
+   hypothesis for P3.5); the reference suite, which never waits, already takes what the parallel
+   ones take (finding 9).
+6. *V4: the committed prefix at each word access (Found 1) is a large part of Windows' costs.* With
+   the zeroed semispaces of macOS and Linux the reference suite takes 34.6 s against 42.1 s (−18 %),
+   the interpreter's loops 9 to 23 % less (the send 245 against 278 ns an iteration, `Array new: 16`
+   419 against 542), the garbage loop 2.81 against 5.54 µs an iteration, C.1's `Plain` loop 3.51
+   against 4.25 µs, a collection of a 1 GB live heap 337 against 776 ms, and the heap's first touch
+   115 against 211 µs per MiB with its warm writes 29 against 126: for P3.5's O, the heap's arm as a
+   part of its own.
+7. *V2: Windows' own placement of 15 workers costs what one thread per core costs, and packing
+   costs.* `free` and `w15-cores` agree within 4 % on every row but one (`family_costs`' 100 µs
+   bodies inside a transaction with window 16, 8 % faster on one thread per core); `w15-smt` — both
+   threads of eight cores, one slice — takes 1.4 to 1.5× on the futures demo's 100 µs and 1 ms
+   bodies, the subdivisions and `gc_costs`' allocating callbacks, while the contended 1 µs body
+   inside a transaction with window 16 runs in 245 ms against 510, its hand-offs within one slice.
+   D56's equal counts: k workers on k/2 cores' both threads take 1.6 to 1.7× the k cores' time on
+   the futures demo's 1 ms bodies (8 workers 303 against 179 ms, 16 155 against 96, 32 83 against
+   50) and on `family_costs`' uncontended rows (8 workers 355 against 208 ms at 10 µs), and 64
+   workers on group 0's 32 cores' both threads take 1.36× Windows' own placement (45 against 33 ms):
+   the price of the packing ADR-024's notes of N2.1 saw at 63 workers, for P3.5's S5 and S6.
+8. *The environment's size moves no image loop here*: the `interp` rows at 0, 1 280 and 2 560 bytes
+   agree within 1 % — as expected where the environment block does not sit at the top of the main
+   thread's stack, whose alignment it shifts on macOS (P3.4's finding 2).
+9. *Set C: the executor hardly matters to the suites here*: the reference executor 42.1 s (42.1 to
+   42.2 over the sessions), 15 workers 42.4 s, the default 63 workers 42.9 s, 1 726 of 1 817 tests
+   passing and 91 skipped in all 30 runs (and in V3's and V4's suite runs).
