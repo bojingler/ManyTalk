@@ -5886,12 +5886,12 @@ mod tests {
                 slot.state() == SlotState::Runnable
             });
             assert_eq!(sched.runnable_count(), 0, "inside the wake: not yet queued");
-            assert_eq!(sched.pending_timers(), 1, "the timer the thread holds");
             assert_eq!(
                 sched.deadlock_report(),
                 None,
                 "a timer being handed over is still pending"
             );
+            assert_eq!(sched.pending_timers(), 1, "the timer the thread holds");
             drop(held);
             until(Duration::from_secs(60), "the push", || {
                 sched.runnable_count() == 1 && sched.pending_timers() == 0
