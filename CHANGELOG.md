@@ -134,6 +134,11 @@ from 0.1.0 on.
   interpreter's rows but `garbage` at 0.72 to 0.82 on the Linux machine, 0.92 to 0.98 on the release
   machine); the stack band is left out for now, and these optimizations are revisited when a JIT
   compiler arrives. The amendment's question 3 goes to that round's design.
+- The next round's scope (the owner's decision D61): beside D60's two levers, the segment heap on
+  Windows, a high-resolution timer for the runtime's own timed waits there and a larger or two-way
+  method cache, measured, and the measuring kit's three findings fixed; `x86-64-v3` left to specific
+  builds, not the released baseline; ADR-025's question 3 decided (d): every baseline row with a
+  reshuffle's range beside it, each change measured over two code layouts.
 
 ## [0.2.0] - 2026-11-02
 

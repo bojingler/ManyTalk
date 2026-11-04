@@ -2808,6 +2808,13 @@ machines."
 - **These optimizations are revisited when a JIT compiler arrives.**
 - **The amendment's question 3** (pinned placement as the measuring rule; its data in P3.11's notes,
   its rule giving (d)) goes to the next round's design, its default (a) applying until then.
+- **Question 3 decided (D61, the same day)**: the owner, "We should leave x86-64-v3 to specific
+  builds and not release this as baseline. I agree to all other suggestions you made." — (d): every
+  baseline row with a reshuffle's range beside it, each change the next round carries measured over
+  two code layouts. The same decision leaves `x86-64-v3` (V5) to specific builds, not the released
+  baseline, and gives the next round the integrator's further candidates: the segment heap on
+  Windows, a high-resolution timer for the runtime's own timed waits there, a larger or two-way
+  method cache, and the measuring kit's three findings fixed.
 - **Clean-up**: the study's work directories on both x86 machines, the share's transfer folders and
   the slices' worktrees and branches are removed; the run records stay in the slices' scratch
   directories on the release machine (E).
