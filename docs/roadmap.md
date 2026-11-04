@@ -2291,7 +2291,7 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   waits on Windows, a larger or two-way method cache, and the measuring kit's three findings fixed;
   `x86-64-v3` left to specific builds, not the released baseline; the stack band left out; these
   optimizations revisited when a JIT compiler arrives. Its design first, on the owner's word:
-  ADR-026 (Proposed 2026-11-04), its four questions the owner's.
+  ADR-026 (Proposed 2026-11-04), its five questions the owner's.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

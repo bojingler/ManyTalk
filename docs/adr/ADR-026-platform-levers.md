@@ -1,7 +1,7 @@
 # ADR-026: The platform levers — five changes into the builds, each kept over two code layouts
 
 Status: Proposed (2026-11-04). Written in a design round between M8 and M9 by the owner's decisions
-D60 and D61, documents only; its four questions (G) are the owner's, their defaults applying until
+D60 and D61, documents only; its five questions (G) are the owner's, their defaults applying until
 decided. It decides the round's levers and what each must show to ship, each lever's design, the
 measuring rule (d) and the protocol, the release, the documents and the slices. Date: 2026-11-04.
 Spec: §34.4 (each cost measured separately), §27 (the scheduler, its timers, blocking services),
@@ -271,7 +271,9 @@ Windows 11 build is; the schema, the minimum build, and whether the element appl
 `.cargo/config.toml`'s two Windows tables beside A.4's flags: every Windows binary the workspace
 links carries it — `manytalk.exe`, the test binaries and the benches, so the suites, the Rust rows
 and the in-process benches run on the allocator that ships —, macOS reads nothing of it, but the
-path is relative to the linker's working directory (the workspace root, to be verified) and
+path is relative to the linker's working directory (the workspace root, to be verified, for the
+host's own artifacts too: a native Windows build links the dependencies' build scripts and
+procedural macros with the same table, so the slice builds and tests the whole workspace there) and
 `RUSTFLAGS` drops it with A.4's flags, which `scripts/package.sh` refuses and the kit prepends;
 (ii) a build script of `manytalk` printing `cargo:rustc-link-arg-bins=` the same two arguments, the
 path made absolute from `CARGO_MANIFEST_DIR`, kept under `RUSTFLAGS` — `manytalk.exe` alone, a build
@@ -490,6 +492,11 @@ every row they run at both layouts, and the baseline section changes only at a r
   ProBalance's state read before each hold (D57's `OocOn`), and the hold detached as P3.9's were.
 - *Records*: ADR-025 D.7's line per run, with each build's commit, flags, layout, binaries' SHA-256,
   code digest and hot offsets; the run records stay outside the repository (ADR-025 E).
+- *The stack band* (ADR-025 H.5, left out by D60): a build can land in a machine's band — on the
+  release machine a build is in it on every run or on none, `object` on one worker up to 1.90 —, so
+  a guard row that moves by the band's size at one layout alone, on the band's rows, is named in
+  the verdicts, and the builds at that layout are measured again at the next seed in place of it;
+  nothing of the band's mechanism is measured.
 - *Results*: `crates/mt-conformance/benches/RESULTS.md` gains "The platform levers (ADR-026): the
   release machine", "…: the owner's Windows machine" and "…: the verdicts" — headings that do not
   name the baseline, so `baseline_check.py` reads on —; the slices' notes are this record's.
@@ -570,8 +577,8 @@ stream's file a commit of its own.
 | WS-P4.4, the verdicts | S | `RESULTS.md`'s verdicts; its notes; the kept profile line (`Cargo.toml`) with ADR-021 E.4 c's note; B.7's recipe and the kept levers' sentences (WS-H's files, commits of their own) | the Mac, documents only | P4.2, P4.3 |
 | WS-P4.5, the baseline on the candidate (with D (a)) | M | `RESULTS.md`'s "ManyTalk 0.2.1: the §34.4 baseline (release candidate …)" with C.2's columns; its notes | the release machine, about 4 holds | the kept levers merged, the candidate cut |
 
-**F.3 The order.** P4.1, N3.1, N3.2 and N3.3 start together once the owner has answered or the
-defaults apply; A13.1 follows P4.1's counts. The levers are measured from their branches, each
+**F.3 The order.** P4.1, N3.1, N3.2 and N3.3 start together once the owner has decided G's
+questions; A13.1 follows P4.1's counts. The levers are measured from their branches, each
 rebased on the round's base, so that a lever not kept never lands on main; P4.2 and P4.3 run side
 by side, each machine's holds one at a time in the integrator's windows. P4.4 states the verdicts;
 the integrator merges the kept levers, each with its documents; with D (a), the candidate, P4.5,
@@ -606,6 +613,13 @@ needs code goes to the integrator, as in ADR-025.
    (a), D61's decision. *Recommendation*: (b): the fallback trades what the new path leaves over
    for a commit charge that a smaller machine than the owner's feels with every process, and for
    tests that no longer run the heap that ships.
+5. **The timer's foreign functions** (B.4; the integrator's addition at the review). D52 decided
+   the platform crate's foreign calls as a list, which WS-N2.1 kept to when it declined
+   `CancelIoEx` and `SetThreadGroupAffinity` (ADR-024's notes of N2.1). (a) B.4 (b)'s six `kernel32`
+   functions join that list; (b) B.4 (c) instead: the timer thread over the standard library's
+   `thread::sleep` in short slices, no foreign function, a deadline registered during a slice late
+   by up to the slice and the thread awake once a slice while any sleep is pending. *Default and
+   recommendation: (a)*: the thread wakes once a deadline, and an earlier deadline wakes it at once.
 
 The choices left to the owner's taste stand as proposed: the slices' numbers, the manifest's file
 name, the kit's command names and the sections' headings.
@@ -654,5 +668,5 @@ ADR-007 (the note on `mt-platform`), ADR-022 (B.1), ADR-021 (E.2, E.3, E.4 c), A
 
 ## Open questions (defaults apply until decided)
 
-The four questions are G's, their defaults applying until the owner decides them; nothing else
+The five questions are G's, their defaults applying until the owner decides them; nothing else
 is left open.
