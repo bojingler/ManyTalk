@@ -2450,8 +2450,16 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
     for record in measured:
         by_command.setdefault(record["command"], {}).setdefault(record["config"], []).append(
             invocation_cost(record, reading, shares))
+    # A command another set ran (a set projected from its siblings' records: the owner's Windows
+    # machine's lever-candidate, the integrator's ruling): that set's invocations, every
+    # configuration's alike.
+    elsewhere: dict[str, list[float]] = {}
+    for record in records:
+        if record.get("kind") == "run" and record.get("status") == 0 and record.get("set") != study.name:
+            elsewhere.setdefault(record["command"], []).append(invocation_cost(record, reading, shares))
     commands = []
     missing = []
+    borrowed: list[str] = []
     for command in study.commands:
         seen = by_command.get(command.id, {})
         if not seen:
@@ -2461,6 +2469,12 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
             siblings = [c for c in study.commands if c.id.rsplit("-", 1)[0] == parent and c.id != parent]
             if parent != command.id and by_command.get(parent):
                 seen = {config: [v / len(siblings) for v in values] for config, values in by_command[parent].items()}
+            elif elsewhere.get(command.id):
+                seen = {"*": elsewhere[command.id]}
+                borrowed.append(command.id)
+            elif parent != command.id and elsewhere.get(parent):
+                seen = {"*": [v / len(siblings) for v in elsewhere[parent]]}
+                borrowed.append(command.id)
         if not seen:
             missing.append(command.id)
             continue
@@ -2488,6 +2502,7 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
                           "over": seconds > split * 60, "commands": part})
     return {"set": study.name, "system": system, "rounds": planned, "runs_given": runs_given, "reading_s": reading,
             "fixed_s": round(fixed, 1), "split_minutes": split, "holds": holds_out, "missing": missing,
+            "borrowed": borrowed,
             "minutes": round(sum(h["minutes"] for h in holds_out), 1), "shares": shares}
 
 
@@ -2876,6 +2891,8 @@ def main(argv: list[str] | None = None) -> int:
             for k, h in enumerate(projected["holds"], 1):
                 print(f"  {k}: run {projected['set']} --only {h['only']}: {h['minutes']} min"
                       + (" (over the split: one command)" if h["over"] else ""))
+            if projected["borrowed"]:
+                print(f"  from other sets' records: {', '.join(projected['borrowed'])}")
             if projected["missing"]:
                 print(f"  not in the records: {', '.join(projected['missing'])}")
         return 0

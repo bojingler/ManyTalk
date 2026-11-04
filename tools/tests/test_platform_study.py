@@ -1025,6 +1025,10 @@ class PlanAndKeepTests(unittest.TestCase):
         shared = ps.plan_holds(split_study, records, "macOS", shares=shares)
         self.assertEqual([(c["id"], c["seconds"]) for h in shared["holds"] for c in h["commands"]],
                          [("S.bench-1", 640.0), ("S.bench-2", 640.0), ("S.suite", 960.0)])
+        # A set without runs of its own takes the same commands' runs in other sets.
+        other = [dict(r, set="O") if r.get("kind") == "run" else r for r in records]
+        borrowed = ps.plan_holds(study, other, "macOS", shares=shares)
+        self.assertEqual((borrowed["borrowed"], borrowed["minutes"]), (["S.bench", "S.suite"], 37.8))
         self.assertEqual(ps.bench_name(records[1]), "platform_costs")
         self.assertEqual(ps.bench_name(records[2]), "suite")
         windows = {"argv": ["C:\\t\\k1\\target\\release\\deps\\platform_costs-0123456789abcdef.exe"]}
