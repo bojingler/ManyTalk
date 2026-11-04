@@ -90,6 +90,14 @@ from 0.1.0 on.
   `.cargo/config.toml`'s flags first and every `manytalk.exe` checked, `setarch -R`, the Windows
   clock sampler; `tools/machine.py describe`'s caches and the probe's placements. Nothing ships:
   the default `manytalk` is the study's byte for byte, the image and the suites' counts main's.
+- The placement follow-up on the release machine (ADR-025's amendment, H.1 to H.7; slice
+  WS-P3.10), measuring only, in seven holds under the measuring lock: the clock and the warm test,
+  the code set's ten builds in two sessions, the stack's two stages of pads, the method cache's
+  counts, the data's shifts and offsets, and randomization — a reshuffle of identical code moves
+  the image-level rows by 3 to 6 %, one codegen unit runs the interpreter 2.4 to 8.0 % faster, and
+  a stack pad of 2 304 bytes makes one row 1.90 times slower in every run —, in RESULTS.md's
+  subsection "The release machine" under "The platform study (ADR-025): placement". Data, not
+  checks: the default `manytalk` is the study's byte for byte.
 
 ## [0.2.0] - 2026-11-02
 
