@@ -2198,18 +2198,20 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
         floor_values, floor = floor_readings(read_cpu, args.floor_readings, args.quiet_wait if hold_run else 0.0,
                                              level, log)
         floors = [{"readings": floor_values, "median": floor}]
+        timing["floor_s"] = round(time.monotonic() - t0, 1)
         retried = False
         if hold_run and floor is not None and floor >= level:
             say(log, f"the hold's floor is {floor:.2f} %: not quiet (its limit {level:g} %, D55): the part retries "
                      "once with --no-build (ADR-026 B.6 item 2)")
             retried = True
+            t0 = time.monotonic()
             again = argparse.Namespace(**{**vars(args), "no_build": True})
             builds = prepare(again, study, repo, out, commit, log)
             digests = [code_digest(b.manytalk) for b in builds]
             settles.append(settle_readings(read_cpu, level, 3, args.quiet_wait, log))
             floor_values, floor = floor_readings(read_cpu, args.floor_readings, args.quiet_wait, level, log)
             floors.append({"readings": floor_values, "median": floor})
-        timing["floor_s"] = round(time.monotonic() - t0, 1)
+            timing["retry_s"] = round(time.monotonic() - t0, 1)
         if hold_run and floor is not None and floor >= level:
             say(log, f"the hold's floor is {floor:.2f} %: not a quiet machine (its limit is {level:g} %, D55)")
             outcome = "not quiet"
