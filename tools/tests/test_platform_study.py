@@ -694,6 +694,21 @@ class LeversDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "a lever set's"):
             ps.with_extras(ps.studies(RELEASE)["C"], ["x=y"])
 
+    def test_only_names_a_command_exactly_or_by_a_part(self):
+        # plan's groups name ids exactly: `G.family_costs-1` is a part of `G.family_costs-15`'s id,
+        # and a hold given it alone must not run the other (the D63 plan's holds put them apart).
+        cgu = ps.studies(RELEASE)["lever-cgu"]
+
+        def ids(only):
+            return [c.id for c in ps.selected(cgu.commands, only)]
+
+        self.assertEqual(ids("G.family_costs-1"), ["G.family_costs-1"])
+        self.assertEqual(ids("G.tx_costs,G.family_costs-1"), ["G.tx_costs", "G.family_costs-1"])
+        self.assertEqual(ids("G.family_costs"), ["G.family_costs-1", "G.family_costs-15"], "a part: every match")
+        self.assertEqual(ids("interp,cgu"), ["G.interp-reference", "G.interp-1", "cgu.build"])
+        self.assertEqual(ids(None), [c.id for c in cgu.commands])
+        self.assertEqual(ids("no-such-command"), [])
+
     def test_the_seed_is_the_first_that_moves_the_dispatch_loop(self):
         offsets = {None: 1600, "-C metadata=placement-1": 1600, "-C metadata=placement-2": 96,
                    "-C metadata=placement-3": 512}

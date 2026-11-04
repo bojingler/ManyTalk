@@ -826,6 +826,18 @@ def with_extras(study: Study, extras) -> Study:
     return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names))
 
 
+def selected(commands, only: str | None) -> list[Command]:
+    """``--only IDS``'s commands, in their order: an item that names a command's id exactly selects
+    that command alone, any other every command whose id contains it (``interp,suite``), so that
+    ``plan``'s groups run as projected — ``G.family_costs-1`` without ``G.family_costs-15`` (since
+    slice WS-P4.1's D63 work; before it every item matched by containment)."""
+    if not only:
+        return list(commands)
+    items = [o for o in only.split(",") if o]
+    ids = {c.id for c in commands}
+    return [c for c in commands if any(c.id == o if o in ids else o in c.id for o in items)]
+
+
 def run_records(directory: Path, command: str) -> list[dict]:
     """The run records of ``command`` in ``directory``'s ``runs.jsonl`` (an earlier hold's)."""
     out = []
@@ -2294,7 +2306,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
                 records.write(json.dumps({"kind": "peak", "mhz": hold.clock_peak}) + "\n")
                 records.flush()
                 say(log, f"the hold's peak clock: {hold.clock_peak} MHz (the benches mark a run below 95 % of it)")
-        commands = [c for c in study.commands if not args.only or any(o in c.id for o in args.only.split(","))]
+        commands = selected(study.commands, args.only)
         rounds = hold.runs if (study.variant or any(c.kind == "suite" for c in commands)) else 1
         for round_ in range(rounds):
             for command in commands:
@@ -2803,7 +2815,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--lock", default=os.environ.get("MT_MEASURING_LOCK"), metavar="FILE",
                      help="the measuring lock (default $MT_MEASURING_LOCK; none without either)")
     run.add_argument("--builds", metavar="DIR", help="a variant's build trees (git archives of HEAD, D.2)")
-    run.add_argument("--only", metavar="IDS", help="the commands whose ids contain one of these")
+    run.add_argument("--only", metavar="IDS", help="the commands named by these ids, or whose ids contain one of "
+                                                   "them (an item naming an id exactly selects that command alone)")
     run.add_argument("--pad", type=int, default=0, metavar="N", help="MT_PAD's bytes (D.6; default 0)")
     run.add_argument("--limit", type=float, default=7200.0, metavar="S", help="each command's limit (default 7200 s)")
     run.add_argument("--build-limit", type=float, default=3600.0, metavar="S", help="each build step's limit")
@@ -2981,9 +2994,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.set == "code2" and "code2" not in choices:
         parser.error("code2 takes the code set's first session: --code-from DIR (H.6)")
     if args.dry_run:
-        for c in study.commands:
-            if args.only and not any(o in c.id for o in args.only.split(",")):
-                continue
+        for c in selected(study.commands, args.only):
             for config in study.configs_of(c):
                 print(f"{c.id} [{config.name}]: {c.name} {' '.join(c.args)}".rstrip())
         return 0
