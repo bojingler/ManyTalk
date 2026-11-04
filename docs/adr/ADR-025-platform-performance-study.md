@@ -2578,3 +2578,203 @@ reboot. The default build checked S's in every part that ran it.
 **What the slice changed.** RESULTS.md's subsection "The owner's Windows machine" and these notes;
 no code, no default, no check. The work directory stays on the machine (its trees, builds and run
 records); nothing of the slice runs there and no lock is left. This record stays Proposed.
+
+## Implementation notes of slice P3.11 (WS-P3, 2026-11-04)
+
+Slice WS-P3.11 analysed the placement follow-up, H.10's row, on main 1c1d669d (the three machines'
+subsections merged), documents only: no code, no measurement, no hold, no remote machine. Its tables
+are `crates/mt-conformance/benches/RESULTS.md`'s subsection "The three machines compared" under "The
+platform study (ADR-025): placement" and the comparison section's update at its end, "At boost, and
+against placement" (H.8, H.10), P3.5's tables standing. Every number there and here is computed from
+the three subsections' t (lo–hi) and ratios or, where they print none, from the run records (E) —
+the stack runs' reports, the data sets' configurations, the integrator's H22 and H23 —, by the
+slice's scratch scripts, kept with the records outside the repository. The follow-up decides nothing
+(D54, H.11): these notes answer Q1 to Q3, give question 3's data for the owner and collect the
+follow-up's open findings. M, L and W are the release machine, the owner's Linux machine and the
+owner's Windows machine.
+
+**The answers (H.1).**
+
+- **Q1, how far placement alone moves a row** (the subsection's two Q1 tables and its table of the
+  other rows). Each kind moves an `interp` row by a few per cent on every machine, about as far as
+  the machine's own sessions and runs differ: code M 0.987 to 1.119 (`line-all` the top; 0.987 to
+  1.052 without it), L 0.905 to 1.057, W 0.939 to 1.091; data M 0.981 to 1.032, L 0.942 to 1.064, W
+  0.971 to 1.033; the stack beside its band, stage 2's medians, M 0.993 to 1.018, L 0.905 to 1.068,
+  W 0.984 to 1.018 — against `default`'s sessions M 0.987 to 1.000, L 0.984 to 1.062, W 0.994 to
+  1.022 and randomization's runs M 0.988 to 1.058, L 0.939 to 1.229, W 0.969 to 1.065. One codegen
+  unit is code generation, not placement: L 0.715 to 0.964, M 0.920 to 1.018, W 0.955 to 1.024. The
+  reference suite moves 1.000 to 1.066 (M, `line-all`), 0.983 to 1.021 (L) and 0.980 to 1.000 (W);
+  the SMT yields' difference (1.28 on L at boost, 1.16 on W) is not the layouts' (each moved 2 % at
+  most), as H.6 had asked. Beside these, **the stack band**, the larger kind (the subsection's band
+  table): the loop entered at certain offsets in its stack page runs 1.07 to 1.90 times slower in
+  every run there on M (entries 2 392, 2 840 to 2 872 and 3 048 in a 16 KiB page, row by row), 1.11
+  to 1.52 on every row on L (2 016 to 2 112, under `setarch -R`) and 1.04 to 1.57 on W (2 352 to
+  2 464, row by row); M's randomization moves whole pages, so a build is in the band in every run or
+  in none, L's lands one run in about 37 there by chance, W's window at pad 0 misses it.
+- **Q2, which factors and variant parts survive placement** (Q2's table, the V5 and V4 tables). With
+  the Linux machine at boost, P survives on every row but `garbage` and `Plain` (1.13 and 1.24,
+  within the two machines' ranges); O survives on `Float`, `Array`, `garbage`, `Plain` on one
+  worker, the reference suite, `tx_costs`' `Plain` and empty transaction and G.5's program at one
+  worker, not on `loop`, `send`, `SmallInteger` and `object` (matched 0.95 to 1.03: the same time on
+  both systems) nor on `Plain` under the reference executor; W / M survives on every row. The
+  matched factors lie within 8 % of t, inside the widened ranges. By H.1's rule V4 survives on every
+  row it ran but the rollback of 10 001 undo entries (bimodal by process); V3 at 63 workers (1.068),
+  not at 15 (1.011); V5's `znver5` on four of its nine rows (`loop`, `send`, `SmallInteger`, the
+  suite) and `x86-64-v3` on six (and `object`, `Plain`), neither on `Float`, `Array` or `garbage`,
+  where the code set's own builds move the row as far. Inside the band no factor below the band's
+  size survives; the factors are read beside it, where the default builds' medians lie.
+- **Q3, which of P3.5's remainders placement explains** (the update's last table). None is
+  placement. Item 1, the interpreter on Windows: **beyond placement** — at boost O's remainder after
+  the clock (1.02) and the arm reads 0.81 to 0.92, matched 0.82 to 0.92, and `garbage` and `Plain`
+  join it at 0.86 to 0.93; with both machines at one codegen unit O reads 1.26 to 1.42 on the same
+  rows, so the remainder's sign follows the Linux target's sixteen codegen units (P3.7's finding 8),
+  a build setting. Item 2, `Float`: **beyond placement**, 1.47 and 1.50 at boost, matched 1.49 to
+  1.58. Item 7, the suites: P3.5's 1.22 was the ramp's clock; at boost the reference suite's
+  remainder reads 0.93 (0.91–0.95), **beyond placement** below 1 with item 1; at 15 workers 1.17,
+  beyond, the arm unpriced there (0.96 with the reference suite's arm); at the machine's default
+  1.10, **within placement**. Item 8, Linux's parallel executor: **the ramp** — at EPP `performance`
+  the 15-worker suite takes 0.985 of the reference executor's time, the other machines' 1.007, the
+  remainder 0.98 **within placement**.
+- **The clock and the re-reading at boost** (H.2, H.8; the subsection's clock table, the update's
+  first tables). The best cores load from L1 in 6.0 cycles on all three machines; the Linux
+  machine's slice 0 runs at 1.21 times the release machine's clock and 1.02 (1.02–1.03) times the
+  Windows machine's rank-15 processors, O's clock part at boost in place of P3.5's 0.77, which was
+  the Linux ramp. The ramp reaches 1.16 to 1.32 on the one-core rows and 1.02 to 1.31 on 54 of set
+  A's 60 rows (D59, question 5): P was an upper and O a lower bound there, as H.8 has it; at boost P
+  reads 1.13 to 1.55 on the interpreter's rows and O 0.97 to 1.04 on its simple loops. Neither x86
+  machine has one clock: their cores differ by 6 to 8 % (L's L3 slices, W's ranks), which a doit
+  pays when the scheduler moves it. P3.5's item 3 is the arm at boost: V4's pinned builds over its
+  rows (D59, question 6) leave 0.87 to 1.03 on twelve of them, the failed future's typed
+  reconstruction 1.32.
+
+**Q4's data for the owner (question 3)** — the reshuffles' spread under the default code generation
+against under the line's pin, beside the session spreads, `interp` on the reference executor (each
+value the range over the eight rows; the subsections' Q4 tables, the x86 machines' pinned variants'
+tables for the second hold of the pin):
+
+| | the release machine | the owner's Linux machine | the owner's Windows machine |
+|---|---|---|---|
+| the line's build | `fn-128` | `fn-64` | `fn-64` |
+| the reshuffles under the default code generation: `meta-1`; `meta-2` over `default` | 0.996 to 1.052; 0.992 to 1.017 | 0.921 to 1.026; 0.948 to 1.056 | 0.942 to 1.016; 0.980 to 1.024 |
+| `default`'s sessions, second over first | 0.987 to 1.000 | 0.984 to 1.062 | 0.994 to 1.022 |
+| the reshuffle under the pin: `line-meta-1` over the line's build | 0.973 to 1.015 | 0.993 to 1.045 (h1); 0.954 to 1.018 (h3) | 0.988 to 1.036 (H2); 0.988 to 1.025 (H4b) |
+| the line's build's sessions, second over first (its spread over the three holds that ran it) | 0.984 to 1.015 | 0.968 to 1.035 (1.022 to 1.059) | 0.979 to 1.007 (1.007 to 1.021) |
+| the rows where `meta-1` leaves `default`'s session spread, by row | all eight (six by 2.9 to 5.2 %) | `loop`, `garbage` by 4.9 and 7.9 %; `send`, `object`, `Array` by 0.1 to 1.8 points | `Plain` by 5.8 % against 0.0; `garbage` by 0.2 points |
+| the rows where `line-meta-1` leaves the line's build's session spread, by row | `Plain` (2.7 % against 1.6), and by 0.3 to 0.6 points `loop`, `object`, `Array`, `garbage` | against the three holds `Float` alone (4.3 % in h3 against 2.6); against two sessions also `object` and `Array` | six rows, `send`, `SmallInteger`, `Float` and `Array` in both holds, `garbage` and `Plain` in H2: 1.1 to 3.6 % against the line's build's 0.7 to 1.8 % over three holds |
+| the hot functions under the pin (`line-meta-1` against the line's build) | `send_at::<Plain>` kept, `step::<Plain>` moved by 5 888 bytes | both kept | `send_at::<Plain>` kept, `step::<Plain>` moved by 5 312 bytes |
+
+**The rule's outcome**, question 3's own: (b) if `line-meta-1` stays within the line's build's
+session spread on every machine where `meta-1` leaves `default`'s, (d) if no pin holds. `meta-1`
+leaves `default`'s session spread on all three machines, and on none does `line-meta-1` stay within
+the line's build's on every row — the release machine fails on `Plain`, the Linux machine on `Float`
+(and, against its two code-set sessions alone, on `object` and `Array`), the Windows machine on six
+rows, four of them in both holds. So (b)'s condition is not met, and by the rule as written no pin
+holds: **(d)**. For the owner beside it: the pin narrows the reshuffle on every machine (its largest
+move 2.7 % against `meta-1`'s 5.2 % on the release machine, 4.6 % against 7.9 % on the Linux
+machine, 3.6 % against 5.8 % on the Windows machine); on the Linux machine its moves change sign
+between its two holds (`Array` 1.045 and 0.954) and stay within the line's build's three holds on
+seven of eight rows, while on the Windows machine five rows keep one direction in both holds,
+`line-meta-1` the slower.
+
+**What the pin tests.** `line-meta-1` keeps `send_at::<Plain>` where the line's build has it but
+moves `step::<Plain>`, the dispatch loop, on the release machine (by 5 888 bytes, page offset 9 216
+to 3 328 in 16 KiB; P3.10's table of builds) and on the Windows machine (by 5 312 bytes, 1 856 to
+3 072; P3.9's finding 5); on the Linux machine it keeps both. So on the release and the Windows
+machines the pinned reshuffle compares two line-aligned places of the dispatch loop itself: it tests
+whether aligning every function to the line makes the dispatch loop's place immaterial — which the
+Windows machine's rows deny there —, not whether the pin keeps the hot code where it was. Only on
+the Linux machine does it test a reshuffle of the rest with both hot functions in place. A pin that
+holds the hot functions' addresses (H.3's option (c), a symbol order) was not run. Question 3 is the
+owner's; nothing here decides it.
+
+**The follow-up's open findings, collected** (recorded for the integrator, none fixed; the earlier
+slices' notes stand as they are, and corrections are made here):
+
+1. *`--clock-peak` judges a multi-worker doit by its main thread's core* (P3.8's finding 2): at 15
+   workers worker 0 parks while the others run, so its core reads an idle clock (down to 1 221 MHz
+   in h8, 141 of `sched_costs`' 223 doits below 95 % of the peak); a bracketing bench would repeat
+   such runs for a clock that is not theirs. The integrator ruled `--clock-peak 1` for h9 (P3.8's
+   departure 4), so the Linux set A at boost repeated nothing for the clock. A kit matter (P3.8):
+   the check fits a one-thread doit alone.
+2. *The driver rewrites a part's images, then reads its floor at once* (P3.9's finding 2): each part
+   rebuilds every build's image (12.8 MB written, two of V4's builds committing 4 GiB) and takes its
+   ten floor readings right after; on the Windows machine the burst refused two parts at 1.08 and
+   1.00 % and kept data-random's first reading above 1 % for nearly two minutes. P3.9's in-hold
+   retry with `--no-build` went around it; the order — rebuild, then floor — is the driver's.
+3. *The holds ran about 25 % over P3.7's model* (P3.9's finding 1, P3.8's departure 1): the model
+   left out the benches' repeats — the runs the Windows machine's background marked, the doits the
+   Linux clock check repeated (12 to 29 % of the smoke's `platform_costs` doits would have read so)
+   — and put a part's floor, builds' check and short probe at about a minute where they took 1.2 to
+   2.6. The 57-minute rule (P3.4's) left too little room: the Windows machine's H1, projected at 48
+   minutes, ended 8 s inside its 60, and both x86 slices split holds by `--only`.
+4. *P3.7's verification sentence "the pinned builds keep it: `line-meta-1`'s hot functions sit at
+   `fn-64`'s addresses on the x86 machines"* holds for the Linux machine alone: on the Windows
+   machine `line-meta-1` moves `step::<Plain>` by 5 312 bytes (`zeroed-line-meta-1` against
+   `zeroed-fn-64` by 6 080), as P3.7's own smoke records show (P3.9's finding 5); on the release
+   machine it moves it too (P3.10's table). Read: "the pinned builds keep `send_at::<Plain>` at the
+   line build's address on every machine, and `step::<Plain>` on the Linux machine alone".
+5. *The stack band's mechanism.* What is known: on the Linux machine the slow runs execute the same
+   instructions with the same L1i, branch and op-cache misses (P3.7's finding 4) and as many
+   non-forwardable store-to-load conflicts (`ls_bad_status2.stli_other`) and forwards (`ls_stlf`) as
+   at pad 0, while the back end stalls 4.1 dispatch slots a cycle against 2.9 (P3.8's finding 3);
+   the slow offset follows neither the method cache's nor the `Interpreter`'s page offsets there.
+   What stays open: the stall's cause, and whether the release and the Windows machines'
+   row-dependent bands, with edges 16 bytes wide, are the same effect. What could name it on the
+   Linux machine: the stack sets once more with other events of its PMU in `--perf`'s list — P3.8's
+   finding 3 names `ls_misal_loads.ma4k`, the L1d's and the TLB's —, five at a time beside the NMI
+   watchdog's counter (P3.7's departure 6); it would take `kernel.perf_event_paranoid` 2 again, the
+   owner's setting under D58, to be restored after the follow-up, and a hold there. The release and
+   the Windows machines count nothing without elevation (H.9). Nothing is proposed here.
+6. *The reference suite's cache counts take two modes* (P3.9's finding 7): misses 3.40 million in
+   six of seven runs on the Windows machine and 3.69 million in one, the evictions with them, the
+   clears and collections always the same; the release machine's ranged 3.35 to 3.64 million over
+   nine runs (P3.10's finding 7), P3.7's finding 6 saw 0.05 % in the hits. Tests bound to time or
+   entropy take other paths; the suite's counts are a range, its two modes 8.5 % apart.
+7. *The rollback of 10 001 undo entries takes two modes by process* (P3.9's finding 8, P3.5's item
+   4): 78 to 107 µs in ten of the Windows machine's twelve runs and 25.3 µs in two (each a median of
+   15 rollbacks in one process). At boost the slow mode reads O 3.80 against the Linux machine's
+   24.45 µs, the fast mode about 1.03: P3.5's remainder 3.81 rests on what decides the mode, which
+   no part priced; V4's ratio on it (0.279 and 0.976) is that, not the arm.
+8. *The 16 MiB chase is two-valued run to run* on the Linux machine (P3.8's finding 7): about 11.3
+   or 13 ns a load, all five runs at 0 bytes of environment the lower, four of five at 1 280 and
+   three of five at 2 560 the higher, its medians 1.167 and 1.128 of 0 bytes' so; the 32 MiB chase,
+   which the study read 8 % apart at the sizes there (H.5), stayed within 2 %. Whether the
+   environment's size or chance picks the mode is not separated; the chase's buffer is the bench's
+   own allocation, randomization on.
+9. *The release machine's own scans inside a hold* (P3.10's finding 8, departure 3): XProtect
+   Remediator's scans held the Mac at 5 to 16 % from two minutes into h3's first attempt, which the
+   slice voided; the wrapper's pre-wait guards a hold's start only, and the driver's settling and
+   the benches' repeats are outlasted by a scan of minutes (P3.4's finding 6 saw two other system
+   processes).
+10. *The analysis's own*: item 1's remainder follows the codegen-unit setting rather than placement
+    (Q3 above; P3.7's finding 8 named it a candidate), a lever for a later milestone's decision on
+    builds, not this round's (D54); and the clock part of a multi-worker row is not one number on
+    either x86 machine (their cores differ by 6 to 8 %), so the remainders of the 15-worker and
+    default suites carry a clock range of 0.95 to 1.09.
+
+**What the three subsections leave inconsistent** (recorded; the subsections stand):
+
+1. The Linux subsection's code ranges ("the placement builds' range") and stage 2's "range of the
+   ratios" leave out `default`'s own 1, where H.1 and the other two subsections include it (its
+   `Plain` first session reads 1.006 to 1.052, its `send` on one worker in stage 2 1.013 to 1.241);
+   the comparison reads them again with 1.
+2. Stage 2's ranges: the Linux subsection's include D.6's sizes, the release machine's row table
+   lists the four pads alone (its stage-2 table's own range includes the sizes), the Windows machine
+   ran no sizes; the comparison uses the pads alone.
+3. The session spread reads second over first on the release and the Windows machines and higher
+   over lower on the Linux machine; randomization reads a percentage on the release machine and a
+   run-to-run range on the x86 machines; the comparison prints second over first and the range
+   everywhere.
+4. The stack's ratios: over the series' pad-0 median on the release and the Linux machines, over the
+   row's median in its stage on the Windows machine (its pad 0 a random draw, P3.9's reading); the
+   band table keeps each.
+5. P3.8's finding 3 (and the Linux subsection's data paragraph) reads the band's runs in
+   `data-layout` as "1.21 to 1.48 times their configuration's median": over each configuration's own
+   median of three the records give 1.22 to 1.44 (one run at 2 016 1.06), 1.21 to 1.48 over the
+   row's `default` median.
+
+**What the slice changed.** RESULTS.md's subsection "The three machines compared" under the
+placement section, in place of its placeholder, and the comparison section's update at its end;
+these notes; the roadmap's bullet of the platform study (the follow-up's analysis done); the
+CHANGELOG's line. No code, no check and no other section changed; this record stays Proposed, its
+acceptance and question 3 the owner's.
