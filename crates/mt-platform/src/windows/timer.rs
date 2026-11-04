@@ -110,7 +110,8 @@ unsafe impl Send for HighResolutionTimer {}
 // SAFETY: every method takes `&self` and may run on several threads at once: `SetEvent` and the
 // waits are serialised by the system on the objects themselves, and two `wait`s at once would only
 // re-arm the one timer for each other's due time — a semantic matter of the one-waiter contract
-// above, never a memory access; the handles stay open until the drop, which `&self` borrows exclude.
+// above, never a memory access; the handles stay open until the drop, which a borrow of `&self`
+// excludes.
 unsafe impl Sync for HighResolutionTimer {}
 
 impl HighResolutionTimer {
