@@ -448,13 +448,23 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(runs[0]["doits"], ["00ff cycles:u=12 clock=5400 min=5390 cpus=5 samples=3"])
             self.assertEqual(json.loads(runs[0]["stdout"].splitlines()[0])["argv"][:3], ["--bench", "--runs", "1"])
             self.assertEqual(runs[1]["report"], ["placement: options=shift=00,offset=none,pad=0000 w0.hits=3"])
-            self.assertEqual(lines[0]["default_check"]["what"], "file")
-            expected = ps.sha256(binaries.manytalk)
-            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), runs=None, floor_readings=0,
-                                                            expect_default=expected[:12]), binaries, [0.1] * 8)
-            self.assertEqual((code, lines[0]["default_check"]["same"]), (0, True))
-            code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out3"), runs=None, floor_readings=0,
-                                                            expect_default="0f84688a"), binaries, [0.1] * 8)
+            # On Windows the check reads the executable's code sections (H.7's D.1), elsewhere its file;
+            # a script has no code sections, so the stub stands in with a digest of its own there.
+            self.assertEqual(lines[0]["default_check"]["what"], "code sections" if ps.WINDOWS else "file")
+            saved = ps.code_digest
+            if ps.WINDOWS:
+                ps.code_digest = lambda path: {"sha256": "c0de" * 16, "bytes": 4, "sections": {".text": 4}}
+            try:
+                expected = "c0de" * 16 if ps.WINDOWS else ps.sha256(binaries.manytalk)
+                code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out2"), runs=None,
+                                                                floor_readings=0, expect_default=expected[:12]),
+                                               binaries, [0.1] * 8)
+                self.assertEqual((code, lines[0]["default_check"]["same"]), (0, True))
+                code, lines, _ = self.run_hold(study, self.args(tmp, out=str(tmp / "out3"), runs=None,
+                                                                floor_readings=0, expect_default="0f84688a"),
+                                               binaries, [0.1] * 8)
+            finally:
+                ps.code_digest = saved
             self.assertEqual(code, 1)
             self.assertEqual(lines[-1]["outcome"], "the default build is not S's")
 
@@ -866,7 +876,7 @@ class FollowUpTests(unittest.TestCase):
                        perf="cycles:u", clock_peak=5420.4, warm_ms=300, runs_given=False)
         fixed = ps.Command("x", "bench", "platform_costs", ("--only", "interp"), "1", runs=1)
         argv = ps.argv_of(fixed, binaries, hold, None, False, ps.Config("perf", bench_args=("--tries", "3")))
-        self.assertEqual(argv[:4], ["/t/pc", "--bench", "--runs", "1"], "the command's own runs")
+        self.assertEqual(argv[:4], [str(Path("/t/pc")), "--bench", "--runs", "1"], "the command's own runs")
         self.assertIn("--perf", argv)
         self.assertEqual(argv[argv.index("--clock-peak") + 1], "5420")
         self.assertEqual(argv[argv.index("--warm-ms") + 1], "300")
@@ -878,7 +888,7 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual(ps.argv_of(fixed, binaries, given, None, False)[3], "4", "--runs given wins")
         suite = ps.argv_of(ps.suite("s", None, report=True), binaries, hold, Path("/o/r.json"), False,
                            perf_file=Path("/o/p.csv"))
-        self.assertEqual(suite[:9], ["perf", "stat", "-x", ",", "-e", "cycles:u", "-o", "/o/p.csv", "--"])
+        self.assertEqual(suite[:9], ["perf", "stat", "-x", ",", "-e", "cycles:u", "-o", str(Path("/o/p.csv")), "--"])
 
     def test_the_readers_of_binaries_and_of_perf(self):
         code = b"\x90\xc3\x0f\x0b"
