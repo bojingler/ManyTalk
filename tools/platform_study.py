@@ -755,7 +755,7 @@ def lean_guards(study: Study, targets: dict[str, tuple[str, ...]], windows: bool
     leaves as it is. On the release machine every lever keeps the guard rows, at three rounds where
     a row is none of the set's levers' targets, its target rows at their own rounds; the levers of
     :data:`TARGETS_ALONE` on their target rows alone. An ``--extra`` pair runs every row the set
-    keeps."""
+    keeps (``--extra-only`` limits it)."""
     def owner(config: Config) -> str:
         name = level_of(config.name)[0]
         return REFERENCES.get(name, name)
@@ -867,10 +867,12 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     return out
 
 
-def with_extras(study: Study, extras) -> Study:
+def with_extras(study: Study, extras, only: str | None = None) -> Study:
     """``study`` with a pair of builds and configurations for each ``--extra NAME=COMMIT`` (a lever
     set's optional candidate: WS-A13.1's contingency ``ws-a13.1-addr``, the integrator's request),
-    which runs every row its siblings run."""
+    which runs every row its siblings run — or, with ``--extra-only IDS`` (``only``, read as
+    ``--only``'s items), those rows alone: B.1 (c) beside (d) on the owner's Windows machine, on
+    ``interp`` and the reference suite (the integrator's ruling for D62's question 4, D63)."""
     names = []
     for item in extras or []:
         name, sep, _ = item.partition("=")
@@ -880,16 +882,27 @@ def with_extras(study: Study, extras) -> Study:
             raise RuntimeError(f"--extra {name}: the set has a build of that role already")
         names.append(name)
     if not names:
+        if only:
+            raise RuntimeError("--extra-only limits --extra's pairs: no --extra given")
         return study
     if not study.levers:
         raise RuntimeError(f"--extra is a lever set's: {study.name} has no levers")
     builds = list(study.builds)
     configs = list(study.configs)
+    added = []
     for name in names:
         for build in lever_pair(name):
             configs.append(Config(build.name, len(builds)))
             builds.append(build)
-    return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names))
+            added.append(build.name)
+    commands = study.commands
+    if only:
+        chosen = {c.id for c in selected(study.commands, only)}
+        if not chosen:
+            raise RuntimeError(f"--extra-only {only}: no command of {study.name}")
+        commands = tuple(c if c.id in chosen else replace(c, skip=c.skip + tuple(added)) for c in study.commands)
+    return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names),
+                   commands=commands)
 
 
 def selected(commands, only: str | None) -> list[Command]:
@@ -2349,7 +2362,8 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "options": {"runs": args.runs, "pad": args.pad, "limit": args.limit, "settle": args.settle,
                         "tries": args.tries, "quick": args.quick, "only": args.only,
                         "quiet_limit": getattr(args, "quiet_limit", None), "seed": getattr(args, "seed", None),
-                        "build": getattr(args, "build", None), "extra": getattr(args, "extra", None)},
+                        "build": getattr(args, "build", None), "extra": getattr(args, "extra", None),
+                        "extra_only": getattr(args, "extra_only", None)},
         }) + "\n")
         records.flush()
         say(log, f"hold: floor {floor if floor is None else round(floor, 2)} %, quiet limit {level:.2f} % "
@@ -2929,6 +2943,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="this machine's seed of C.1's second layout: L1 is -C metadata=placement-N")
     run.add_argument("--extra", action="append", metavar="NAME=COMMIT",
                      help="a lever set's optional extra candidate, a build pair of its own at L0 and L1 (repeated)")
+    run.add_argument("--extra-only", metavar="IDS",
+                     help="the commands the --extra pairs run, as --only names them (default: every command)")
     plan = sub.add_parser("plan", help="the holds of SET projected from an earlier run's records, split by --only "
                                        "where a hold passes --split-at minutes (ADR-026 B.6 item 3)")
     plan.add_argument("set")
@@ -2940,6 +2956,7 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--split-at", type=float, default=SPLIT_MINUTES, metavar="MIN")
     plan.add_argument("--fixed", type=float, metavar="S", help="a part's fixed seconds (default: as measured)")
     plan.add_argument("--extra", action="append", metavar="NAME=COMMIT", help="as run's")
+    plan.add_argument("--extra-only", metavar="IDS", help="as run's")
     plan.add_argument("--json", action="store_true")
     keep = sub.add_parser("keep", help="A.1's ρ₀, ρ₁ and σ of every row of a lever set's records and each lever's "
                                        "verdict per rule (ADR-026 B.6 item 4)")
@@ -2976,7 +2993,7 @@ def main(argv: list[str] | None = None) -> int:
             study = studies(plan_facts).get(args.set)
             if study is None:
                 parser.error(f"no set {args.set!r}")
-            study = with_extras(study, args.extra)
+            study = with_extras(study, args.extra, args.extra_only)
             shares = repeat_shares(read_records(args.repeats_from)) if args.repeats_from else None
             projected = plan_holds(study, records, plan_facts.system, runs=args.runs, shares=shares,
                                    split=args.split_at, fixed=args.fixed)
@@ -3049,7 +3066,7 @@ def main(argv: list[str] | None = None) -> int:
     if study is None:
         parser.error(f"no set {args.set!r}: {', '.join(all_sets)}")
     try:
-        study = with_extras(study, args.extra)
+        study = with_extras(study, args.extra, args.extra_only)
     except RuntimeError as error:
         parser.error(str(error))
     args.build = (args.build or []) + list(args.extra or [])

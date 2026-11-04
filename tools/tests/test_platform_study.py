@@ -1203,6 +1203,21 @@ class LeanGuardsTests(unittest.TestCase):
                          "15 workers, the Mac's default, a target")
         self.assertEqual(ps.studies(RELEASE)["lever-candidate"].commands, mac["lever-candidate"].commands)
 
+    def test_an_extra_pair_on_some_rows_alone(self):
+        heap = ps.with_extras(ps.studies(WINDOWS)["lever-heap"], ["heap-c=abc123"], "G.interp,G.suite-reference")
+        for cid, runs in (("G.interp-1", True), ("G.suite-reference", True), ("heap.gc_costs", False),
+                          ("G.tx_costs", False)):
+            command = next(c for c in heap.commands if c.id == cid)
+            self.assertEqual("heap-c-L0" in [c.name for c in heap.configs_of(command)], runs, cid)
+        commit = next(c for c in heap.commands if c.id == "heap.commit")
+        self.assertNotIn("heap+switch-L0", [c.name for c in heap.configs_of(commit)], "its own skips kept")
+        everywhere = ps.with_extras(ps.studies(RELEASE)["lever-heap"], ["heap-c=abc123"])
+        self.assertTrue(all("heap-c-L1" in [c.name for c in everywhere.configs_of(c)] for c in everywhere.commands))
+        with self.assertRaisesRegex(RuntimeError, "no --extra given"):
+            ps.with_extras(ps.studies(WINDOWS)["lever-heap"], [], "G.interp")
+        with self.assertRaisesRegex(RuntimeError, "no command"):
+            ps.with_extras(ps.studies(WINDOWS)["lever-heap"], ["heap-c=abc123"], "no-such-command")
+
 
 
 class CommandLineTests(unittest.TestCase):
