@@ -291,6 +291,7 @@ dependencies = [
  "mt-core",
  "mt-heap",
  "mt-ledger",
+ "mt-platform",
  "mt-process",
 ]
 

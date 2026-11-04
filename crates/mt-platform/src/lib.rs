@@ -40,7 +40,7 @@
 //! `kind = "raw-dylib"`, so no import library is needed on either Windows architecture; each call
 //! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
 //! its documentation states, and so does the slice a reservation lends over its committed words.
-//! `mt-net`, `mt-heap` and `manytalk` depend on this crate for Windows alone
+//! `mt-net`, `mt-heap`, `mt-sched` and `manytalk` depend on this crate for Windows alone
 //! (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their own.
 //! The crate stays `std` only: no `windows-sys`, no normal dependency.
 //!
