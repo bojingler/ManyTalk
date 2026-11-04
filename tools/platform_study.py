@@ -112,6 +112,22 @@ Windows the power plan, VBS and HVCI, Defender's real-time state; on the Mac the
 the floor and the limit; the last line the hold's end. Every ``token=`` is redacted from what is
 written. The records stay outside the repository (E): ``--out`` names their directory.
 
+**The platform levers** (ADR-026 B.6, C.1 to C.4; slice WS-P4.1): ``lever-cgu``, ``lever-heap``,
+``lever-timer-segment`` (the owner's Windows machine), ``lever-cache`` and ``lever-candidate``, each
+over the base pair and each lever's own pair at two layouts — L0 as Cargo builds the commit, L1
+reseeded with ``-C metadata=placement-N`` (``--seed N``) —, the builds alternating run by run, five
+rounds and C.3's three-round rows; ``--build ROLE=COMMIT`` names each role's commit (``base``,
+``cgu-all``, ``heap``, …: a ``git archive`` of it under ``--builds``), ``--extra NAME=COMMIT`` adds
+an optional pair (``--extra-only IDS`` limits it to some commands). As the owner's decision D63 has
+them (2026-11-05, :func:`lean_guards`): on the owner's Windows machine each lever on its own target
+rows and prices alone, A.1's guard rows read once, in the candidate's session; on the release
+machine every lever beside the guard rows at three rounds, its target rows at their own, the
+interpreter's crate alone on its target rows. ``plan`` projects a set's holds from an earlier run's
+records and packs them into holds of at most 48 projected minutes, each an ``--only`` group (an
+item naming a command's id exactly selects it alone); ``keep`` computes A.1's ρ₀, ρ₁ and σ of every
+row and each lever's rules; ``seed`` finds C.1's N; ``cache-counts`` counts B.5's caches on the
+measuring build. No ``--runs`` in a hold: it would override every command's rounds.
+
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
     tools/platform_study.py state [--json]              the system's state as read
@@ -121,6 +137,12 @@ Usage:
                             [--dry-run] [--no-build] [--perf EVENTS] [--clock-peak MHZ]
                             [--no-clock-probe] [--warm-ms N] [--expect-default HEX]
                             [--stage1 DIR] [--code-from DIR] [--map]
+                            [--build ROLE=COMMIT …] [--seed N] [--extra NAME=COMMIT …]
+                            [--extra-only IDS]
+    tools/platform_study.py plan SET --from DIR [--repeats-from DIR] [--runs N] [--split-at MIN]
+                            [--fixed S] [--extra NAME=COMMIT …] [--extra-only IDS] [--json]
+    tools/platform_study.py keep --records DIR … [--json]
+    tools/platform_study.py seed --build base=COMMIT --builds DIR [--max N] [--json]
 
 ``--no-hold`` is a smoke run's (ADR-025's slice P3.1 ran each set so on each machine, as data): no
 lock, the floor read and recorded but not required below 5 %, no settling before a command and no
