@@ -146,7 +146,7 @@ import subprocess
 import sys
 import tarfile
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import machine
@@ -180,7 +180,11 @@ class Command:
     clock sampler runs beside it, and a bench's own ``--runs`` where its set fixes one (stage 1's
     single run), and in a variant the rounds a command runs where its set runs more (``rounds``:
     D59's arm rows, three of ``pinned-V4``'s five) — ``--runs`` given to ``run`` still wins over
-    both."""
+    both. Since slice WS-P4.1 a command may also leave configurations out by name (``skip``: the
+    switch's configurations on an in-process row it cannot reach) or run at some layouts alone
+    (``layouts``: the clean build's price at L0), so that a pair ``--extra`` adds joins every row its
+    siblings run; its kinds ``build`` (a clean ``cargo build --release -p manytalk``) and ``probe``
+    (one ``manytalk run``) price a lever (ADR-026 A.2)."""
     id: str
     kind: str
     name: str
@@ -193,6 +197,8 @@ class Command:
     sampler: bool = False
     runs: int | None = None
     rounds: int | None = None
+    skip: tuple[str, ...] = ()
+    layouts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,13 +206,17 @@ class Config:
     """One configuration of a variant: its name, the build it runs (an index into the variant's
     builds; 0 for the default's), a placement's name (``setarch``: Linux's randomization off for
     the process, ADR-025 H.4), the environment it adds, its environment's size in place of
-    ``--pad`` (``pad``), and arguments every bench of it gets (``bench_args``)."""
+    ``--pad`` (``pad``), and arguments every bench of it gets (``bench_args``). Since slice WS-P4.1
+    also ``manytalk``'s runtime options it runs under (``run_args``: the owner's switch of D62 for
+    the zeroed semispaces), given to every suite and probe and, through the benches' support
+    (``--doit-flags``), to every doit."""
     name: str
     build: int = 0
     placement: str | None = None
     env: tuple[tuple[str, str], ...] = ()
     pad: int | None = None
     bench_args: tuple[str, ...] = ()
+    run_args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -217,18 +227,30 @@ class Build:
     Cargo's variables (``cargo_env``: ``CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1``), the tree it is
     built in under ``--builds`` (``tree``, a name of one length for every build: ``p00`` …), and
     the build it is dropped beside when its code is that build's (``drop_if_same``: ``fn-16`` on
-    x86-64, which aligns functions on 16 bytes already)."""
+    x86-64, which aligns functions on 16 bytes already). Since slice WS-P4.1 (ADR-026 B.6 item 4,
+    C.1) also the commit it is built from by its ``role`` (``--build ROLE=COMMIT``; ``None``: the
+    checkout's ``HEAD``), its ``layout`` — ``L0`` as Cargo builds it, ``L1`` the same commit with
+    ``-C metadata=placement-N``, N the machine's seed (``--seed``) — and whether its interpreter is
+    one codegen unit (``one_unit``: B.2's check, its L1 the build's ``fn-32`` where the seed leaves
+    ``step::<Plain>`` in place); its tree is then named by what it builds (:func:`tree_name`)."""
     name: str
     features: tuple[str, ...] = ()
     rustflags: str | None = None
     cargo_env: tuple[tuple[str, str], ...] = ()
     tree: str | None = None
     drop_if_same: str | None = None
+    role: str | None = None
+    layout: str | None = None
+    one_unit: bool = False
 
 
 @dataclass(frozen=True)
 class Study:
-    """A named set: its commands, and for a variant its configurations and builds."""
+    """A named set: its commands, and for a variant its configurations and builds; since slice
+    WS-P4.1 whether its builds need their hot functions on Windows (``map``: the linker's map, as
+    ``--map`` gives every set), and for a lever set (ADR-026 B.6 item 4) its levers' roles, each a
+    build pair at L0 and L1 beside the base's (``levers``), to which ``--extra NAME=COMMIT`` adds a
+    pair of its own."""
     name: str
     what: str
     commands: tuple[Command, ...]
@@ -236,6 +258,8 @@ class Study:
     builds: tuple[Build, ...] = (Build("default"),)
     systems: tuple[str, ...] = ("macOS", "Linux", "Windows")
     rounds: int | None = None
+    map: bool = False
+    levers: tuple[str, ...] = ()
 
     @property
     def variant(self) -> bool:
@@ -243,13 +267,15 @@ class Study:
 
     def configs_of(self, command: Command) -> list[Config]:
         """The configurations ``command`` runs under: those it names, in the variant's order, or
-        every one."""
-        return [c for c in self.configs if not command.configs or c.name in command.configs]
+        every one — less those it skips, and at the layouts it names alone."""
+        return [c for c in self.configs
+                if (not command.configs or c.name in command.configs) and c.name not in command.skip
+                and (not command.layouts or self.builds[c.build].layout in command.layouts)]
 
 
 def bench(id_: str, name: str, *args: str, workers: str = "", configs: tuple[str, ...] = (),
-          rounds: int | None = None) -> Command:
-    return Command(id_, "bench", name, tuple(args), workers, configs=configs, rounds=rounds)
+          rounds: int | None = None, skip: tuple[str, ...] = ()) -> Command:
+    return Command(id_, "bench", name, tuple(args), workers, configs=configs, rounds=rounds, skip=skip)
 
 
 def suite(id_: str, workers: int | None, configs: tuple[str, ...] = (), report: bool = False) -> Command:
@@ -636,6 +662,7 @@ def levers_studies(facts: machine.Facts, choices: dict | None = None) -> dict[st
     measuring = (follow_up_builds(facts)["placement"],)
     interp_both = ("--only", "interp", "--executors", "reference,1")
     sims = (CACHE_SIMS,)
+    out.update(lever_sets(facts))
     out["cache-counts"] = Study(
         "cache-counts", "B.5's candidate caches counted (ADR-026 B.5, B.6 item 5): interp under both executors and "
                         "the reference suite on the measuring build, MT_CACHE_SIMS=on, every run reported; three "
@@ -644,8 +671,147 @@ def levers_studies(facts: machine.Facts, choices: dict | None = None) -> dict[st
                     "reference, 1", runs=3, env=sims),
             Command("cache-counts.suite", "suite", "manytalk test", (), "reference", one_run=True,
                     env=(("MT_PLACEMENT", PLACEMENT_ZERO),) + sims, report=True)),
-        builds=measuring, rounds=3)
+        builds=(replace(measuring[0], tree=None, role="counted"),), rounds=3)
     return out
+
+
+# D62's switch of the zeroed semispaces (WS-N3.1's run-time option; ADR-026's owner's addition),
+# measured beside the measuring feature on the heap's target rows as data (P4.3).
+ZEROED_SWITCH = "--zeroed-semispaces"
+ZEROED_FEATURES = ("manytalk/zeroed-semispaces", "mt-conformance/zeroed-semispaces")
+
+
+def lever_pair(role: str, name: str | None = None, features: tuple[str, ...] = (), one_unit: bool = False) -> list[Build]:
+    """A lever's two builds (ADR-026 C.1): ``NAME-L0`` as Cargo builds its commit, ``NAME-L1`` reseeded."""
+    name = name or role
+    return [Build(f"{name}-{layout}", features, role=role, layout=layout, one_unit=one_unit) for layout in ("L0", "L1")]
+
+
+def lever_study(name: str, what: str, builds: list[Build], commands: list[Command], levers: tuple[str, ...],
+                systems=("macOS", "Windows"), extra_configs: tuple[Config, ...] = ()) -> Study:
+    """A lever set: a configuration a build, alternating run by run between invocations, the order
+    reversed every other round (C.3), five rounds; on Windows every build's hot functions read
+    from the linker's map (C.1's seed, B.2's check)."""
+    configs = tuple(Config(b.name, k) for k, b in enumerate(builds)) + extra_configs
+    return Study(name, what, tuple(commands), configs=configs, builds=tuple(builds), systems=tuple(systems), rounds=5,
+                 map=True, levers=levers)
+
+
+def guard_rows(facts: machine.Facts) -> list[Command]:
+    """ADR-026 A.1's guard rows, every lever's: ``interp`` under the reference executor and on one
+    worker, the reference suite and the suite at the machine's default worker count, ``tx_costs``'
+    C.1 loop and empty transaction, and ``family_costs``' scaling on 1 and 15 workers (three rounds:
+    the scaling rows, C.3)."""
+    default = default_workers(facts)
+    return [
+        bench("G.interp", "platform_costs", "--only", "interp", "--executors", "reference,1", workers="reference, 1"),
+        suite("G.suite-reference", None),
+        suite(f"G.suite-{default}-default", default),
+        bench("G.tx_costs", "tx_costs", "--only", "plain,rollback", workers="reference"),
+        bench("G.family_costs", "family_costs", "--only", "scaling", "--workers", "1,15", workers="1,15", rounds=3),
+    ]
+
+
+def lever_sets(facts: machine.Facts) -> dict[str, Study]:
+    """The lever sets (ADR-026 A.2, B.6 item 4, C.3, C.4), each its levers' target rows and the
+    guard rows over the base pair and each lever's own: ``lever-cgu`` (B.2's two forms, both
+    machines), ``lever-heap`` (B.1; on the Mac the guard rows alone, A.1 (ii)), ``lever-timer-segment``
+    (B.4 and B.3 together, the Windows machine), ``lever-cache`` (B.5, both machines) and
+    ``lever-candidate`` (the combined candidate's second session, C.3). The commits come from ``run
+    --build ROLE=COMMIT`` (``base``, and each lever's role), the layouts' seed from ``--seed N``."""
+    windows = facts.system == "Windows"
+    systems = ("macOS", "Windows")
+    base = lever_pair("base")
+    default = default_workers(facts)
+    out: dict[str, Study] = {}
+    build_time = Command("cgu.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=1,
+                         layouts=("L0",))
+    out["lever-cgu"] = lever_study(
+        "lever-cgu", "one codegen unit (ADR-026 B.2): the base, the whole build in one unit and the interpreter's "
+                     "crate alone, each at L0 and L1 — interp, the reference suite (A.2), the guard rows, and the "
+                     "price, a clean build's time (at L0, one round)",
+        base + lever_pair("cgu-all", one_unit=True) + lever_pair("cgu-interp", one_unit=True),
+        guard_rows(facts) + [build_time], ("cgu-all", "cgu-interp"), systems)
+    heap_rows = guard_rows(facts)
+    heap_builds = base + lever_pair("heap")
+    switch: tuple[Config, ...] = ()
+    if windows:
+        heap_builds += lever_pair("base", "zeroed", ZEROED_FEATURES)
+        # The heap's builds again with D62's switch: as data beside zeroed-semispaces (P4.3).
+        switch = tuple(Config(f"heap+switch-{layout}", 2 + k, run_args=(ZEROED_SWITCH,))
+                       for k, layout in enumerate(("L0", "L1")))
+        in_process = tuple(c.name for c in switch)
+        heap_rows += [
+            bench("heap.gc_costs", "gc_costs", "--only", "heap", "--workers", "1,15", workers="1,15", rounds=3),
+            bench("heap.commit", "platform_costs", "--only", "commit", workers="in-process", skip=in_process),
+            bench("heap.d59-sched", "sched_costs", "--only", "futures-demo,futures-loops,publication", "--workers",
+                  "1", workers="1"),
+            bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference"),
+            Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
+        ]
+    out["lever-heap"] = lever_study(
+        "lever-heap", "the heap's access path (ADR-026 B.1): the base, the new path and, on Windows, "
+                      "zeroed-semispaces (V4's numbers) and the new path under D62's switch, each at L0 and L1 — on "
+                      "Windows V4's rows that survived placement and the commit charge, everywhere the guard rows",
+        heap_builds, heap_rows, ("heap",), systems, switch)
+    ts_rows = guard_rows(facts) + [
+        bench("ts.timer", "platform_costs", "--only", "timer", workers="reference, 1; in-process"),
+        bench("ts.commit-process-spawn", "platform_costs", "--only", "commit,process,spawn",
+              workers="in-process; processes"),
+        suite("ts.suite-15", 15),
+    ]
+    out["lever-timer-segment"] = lever_study(
+        "lever-timer-segment", "the timer and the segment heap (ADR-026 B.4, B.3) together, the base pair shared: "
+                               "the timer's probe and rows, the allocator's, process and spawn rows, the suites at "
+                               "the reference executor, 15 and 63 workers, and the guard rows",
+        base + lever_pair("timer") + lever_pair("segment"), ts_rows, ("timer", "segment"), ("Windows",))
+    cache_rows = guard_rows(facts) + [bench("cache.level0-idle", "level0_costs", "--only", "idle", workers="1,15")]
+    if default != 15:
+        cache_rows.insert(3, suite("cache.suite-15", 15))
+    out["lever-cache"] = lever_study(
+        "lever-cache", "the method cache (ADR-026 B.5): the base and the cache, each at L0 and L1 — the suites at the "
+                       "reference executor, 15 workers and the default, interp's send (the guard's interp), the "
+                       "price `level0_costs --only idle`, and the guard rows; the counts are cache-counts' (--build "
+                       "counted=COMMIT)",
+        base + lever_pair("cache"), cache_rows, ("cache",), systems)
+    # The candidate's rows: the guard rows, each price, and every target row of this machine once
+    # (the 15-worker suite and the allocator's rows shared by the cache, the heap and the segment heap).
+    by_id = {row.id: row for row in heap_rows + ts_rows + cache_rows}
+    rows = guard_rows(facts) + [build_time, by_id["cache.level0-idle"]]
+    if windows:
+        rows += [replace(by_id[i], skip=()) for i in ("ts.suite-15", "heap.gc_costs", "heap.d59-sched",
+                                                       "heap.d59-layers", "heap.charge", "ts.timer",
+                                                       "ts.commit-process-spawn")]
+    out["lever-candidate"] = lever_study(
+        "lever-candidate", "the combined candidate against the base, its second session (ADR-026 C.3): every lever's "
+                           "target rows on this machine, the prices and the guard rows",
+        base + lever_pair("candidate"), rows, ("candidate",), systems)
+    return out
+
+
+def with_extras(study: Study, extras) -> Study:
+    """``study`` with a pair of builds and configurations for each ``--extra NAME=COMMIT`` (a lever
+    set's optional candidate: WS-A13.1's contingency ``ws-a13.1-addr``, the integrator's request),
+    which runs every row its siblings run."""
+    names = []
+    for item in extras or []:
+        name, sep, _ = item.partition("=")
+        if not sep or not name or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", name):
+            raise RuntimeError(f"--extra takes NAME=COMMIT, NAME of lower-case letters, digits, '.' and '-': {item!r}")
+        if name == "base" or any(b.role == name for b in study.builds):
+            raise RuntimeError(f"--extra {name}: the set has a build of that role already")
+        names.append(name)
+    if not names:
+        return study
+    if not study.levers:
+        raise RuntimeError(f"--extra is a lever set's: {study.name} has no levers")
+    builds = list(study.builds)
+    configs = list(study.configs)
+    for name in names:
+        for build in lever_pair(name):
+            configs.append(Config(build.name, len(builds)))
+            builds.append(build)
+    return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names))
 
 
 def run_records(directory: Path, command: str) -> list[dict]:
@@ -930,11 +1096,18 @@ def git(repo: Path, *args: str) -> str | None:
 @dataclass
 class Binaries:
     """A tree's binaries: ``manytalk``, the image built from its corpus, and the bench executables
-    by name."""
+    by name; since slice WS-P4.1 whether preparing them compiled anything (``built``: an artifact
+    cargo did not find fresh) or wrote the image (``wrote_image``) — after either a hold settles
+    before its floor (ADR-026 B.6 item 2) —, and the build as built (``effective``: its commit's
+    flags at its layout) with what the record says of it (``info``)."""
     tree: Path
     manytalk: Path
     image: Path
     benches: dict[str, Path] = field(default_factory=dict)
+    built: bool = False
+    wrote_image: bool = False
+    effective: "Build | None" = None
+    info: dict = field(default_factory=dict)
 
 
 def host_target() -> str | None:
@@ -1111,39 +1284,92 @@ def check_pe(binary: Path, tree: Path = ROOT) -> dict:
 
 
 
-def build_tree(tree: Path, build: Build, image: Path, log, limit: float, map_file: bool = False) -> Binaries:
-    """Builds ``manytalk`` (release) and the benches (the bench profile) in ``tree`` with the build's
-    features, flags and Cargo variables, and an image from the tree's corpus; on Windows checks the
-    build's imports and stack (:func:`check_pe`); raises ``RuntimeError`` on a failure."""
-    env = cargo_env(build, tree, map_file=map_file)
-    manytalk_features = [f.split("/", 1)[1] for f in build.features if f.startswith("manytalk/")]
-    bench_features = [f.split("/", 1)[1] for f in build.features if f.startswith("mt-conformance/")]
-    steps = [["cargo", "build", "--release", "-p", "manytalk"]
-             + (["--features", ",".join(manytalk_features)] if manytalk_features else [])]
-    for argv in steps:
-        say(log, f"build: {' '.join(argv)} in {tree}")
-        done = subprocess.run(argv, cwd=tree, env=env, capture_output=True, timeout=limit)
-        if done.returncode != 0:
-            raise RuntimeError(f"{' '.join(argv)} failed: {done.stderr.decode(errors='replace')[-2000:]}")
-    argv = (["cargo", "bench", "--no-run", "-p", "mt-conformance", "--message-format=json"]
-            + (["--features", ",".join(bench_features)] if bench_features else []))
-    say(log, f"build: {' '.join(argv)} in {tree}")
-    done = subprocess.run(argv, cwd=tree, env=env, capture_output=True, timeout=limit)
+def cargo_run(argv: list[str], tree: Path, env: dict, limit: float) -> tuple[bool, str]:
+    """Runs cargo in ``tree`` with ``--message-format=json-render-diagnostics``: whether it compiled
+    anything — a ``compiler-artifact`` it did not find ``fresh`` (ADR-026 B.6 item 2: a hold settles
+    after a build) — and its messages; raises ``RuntimeError`` with the end of what it printed."""
+    done = subprocess.run(argv + ["--message-format=json-render-diagnostics"], cwd=tree, env=env,
+                          capture_output=True, timeout=limit)
     if done.returncode != 0:
         raise RuntimeError(f"{' '.join(argv)} failed: {done.stderr.decode(errors='replace')[-2000:]}")
-    benches = bench_executables(done.stdout.decode("utf-8", errors="replace"))
-    manytalk_path = tree / "target" / "release" / f"manytalk{EXE}"
-    if WINDOWS:
-        checked = check_pe(manytalk_path, tree)
-        say(log, f"build {build.name}: tools/pe_imports.py --check: {checked['output']}")
-        if not checked["ok"]:
-            raise RuntimeError(f"{build.name}: manytalk.exe fails tools/pe_imports.py --check (ADR-024 A.4)")
+    text = done.stdout.decode("utf-8", errors="replace")
+    built = False
+    for line in text.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if message.get("reason") == "compiler-artifact" and not message.get("fresh", True):
+            built = True
+    return built, text
+
+
+def feature_args(build: Build, package: str) -> list[str]:
+    """``--features`` for ``package`` (``manytalk``, ``mt-conformance``) from the build's features."""
+    names = [f.split("/", 1)[1] for f in build.features if f.startswith(f"{package}/")]
+    return ["--features", ",".join(names)] if names else []
+
+
+def corpus_digest(tree: Path) -> str | None:
+    """The SHA-256 of ``tree``'s corpus — every file's path and bytes, in order —, the other half of
+    what an image is made from."""
+    corpus = tree / "corpus"
+    if not corpus.is_dir():
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(p for p in corpus.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(corpus).as_posix().encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def ensure_image(binary: Path, tree: Path, image: Path, limit: float, log=None) -> bool:
+    """``image`` built from ``tree``'s corpus by ``binary``, unless its stamp beside it
+    (``IMAGE.stamp``: the binary's SHA-256 and the corpus's) says it was made so already — ADR-026
+    B.6 item 2, P3.9's finding 2: a part writes an image only when its binary changed —; answers
+    whether it wrote it."""
+    stamp = {"binary_sha256": sha256(binary), "corpus_sha256": corpus_digest(tree)}
+    stamp_file = image.with_name(image.name + ".stamp")
+    try:
+        if image.exists() and json.loads(stamp_file.read_text(encoding="utf-8")) == stamp:
+            return False
+    except (OSError, ValueError):
+        pass
     image.parent.mkdir(parents=True, exist_ok=True)
-    built = subprocess.run([str(manytalk_path), "build", str(tree / "corpus"), "-o", str(image)], cwd=tree,
+    stamp_file.unlink(missing_ok=True)
+    built = subprocess.run([str(binary), "build", str(tree / "corpus"), "-o", str(image)], cwd=tree,
                            capture_output=True, timeout=limit)
     if built.returncode != 0:
         raise RuntimeError(f"the image did not build: {built.stderr.decode(errors='replace')[-2000:]}")
-    return Binaries(tree, manytalk_path, image, benches)
+    stamp_file.write_text(json.dumps(stamp) + "\n", encoding="utf-8", newline="\n")
+    if log is not None:
+        say(log, f"image {image}: written (its binary {(stamp['binary_sha256'] or '?')[:12]}…)")
+    return True
+
+
+def build_tree(tree: Path, build: Build, image: Path, log, limit: float, map_file: bool = False) -> Binaries:
+    """Builds ``manytalk`` (release) and the benches (the bench profile) in ``tree`` with the build's
+    features, flags and Cargo variables, and an image from the tree's corpus when its binary changed
+    (:func:`ensure_image`); on Windows checks the build's imports and stack with the tree's own
+    check (:func:`check_pe`); raises ``RuntimeError`` on a failure."""
+    env = cargo_env(build, tree, map_file=map_file)
+    argv = ["cargo", "build", "--release", "-p", "manytalk"] + feature_args(build, "manytalk")
+    say(log, f"build: {' '.join(argv)} in {tree}")
+    built, _ = cargo_run(argv, tree, env, limit)
+    argv = ["cargo", "bench", "--no-run", "-p", "mt-conformance"] + feature_args(build, "mt-conformance")
+    say(log, f"build: {' '.join(argv)} in {tree}")
+    built_benches, text = cargo_run(argv, tree, env, limit)
+    benches = bench_executables(text)
+    manytalk_path = tree / "target" / "release" / f"manytalk{EXE}"
+    if WINDOWS:
+        checked = check_pe(manytalk_path, tree)
+        say(log, f"build {build.name}: {checked['tool']} --check: {checked['output']}")
+        if not checked["ok"]:
+            raise RuntimeError(f"{build.name}: manytalk.exe fails tools/pe_imports.py --check (ADR-024 A.4)")
+    wrote = ensure_image(manytalk_path, tree, image, limit, log)
+    return Binaries(tree, manytalk_path, image, benches, built=built or built_benches, wrote_image=wrote,
+                    effective=build)
 
 
 def bench_executables(json_lines: str) -> dict[str, Path]:
@@ -1282,9 +1508,17 @@ def quiet_reading(hold: Hold) -> list[float | None]:
 def argv_of(command: Command, binaries: Binaries, hold: Hold, results: Path | None, variant: bool,
             config: Config | None = None, perf_file: Path | None = None) -> list[str]:
     config = config or Config("default")
+    if command.kind == "build":
+        # ADR-026 A.2's price of one codegen unit: a clean `cargo build --release -p manytalk`, in a
+        # target directory of its own (run_command makes it empty and removes it).
+        return ["cargo", "build", "--release", "-p", "manytalk"] + feature_args(binaries.effective or Build("-"),
+                                                                                  "manytalk")
+    if command.kind == "probe":
+        # One `manytalk run` from start to exit, its peak commit the record's (A.2's commit charge).
+        return [str(binaries.manytalk), "run", "--image", str(binaries.image), *config.run_args, *command.args]
     if command.kind == "suite":
         argv = [str(binaries.manytalk), "test", "--image", str(binaries.image), "--coverage", "-o", str(results),
-                *command.args]
+                *command.args, *config.run_args]
         if hold.perf and perf_file is not None:
             # Question 7's counts of the suite's own process (D58), as each doit's are in a bench.
             argv = ["perf", "stat", "-x", ",", "-e", hold.perf, "-o", str(perf_file), "--"] + argv
@@ -1304,6 +1538,10 @@ def argv_of(command: Command, binaries: Binaries, hold: Hold, results: Path | No
     if hold.warm_ms and "--warm-ms" not in given:
         argv += ["--warm-ms", str(hold.warm_ms)]
     argv += list(config.bench_args)
+    if config.run_args:
+        # The configuration's runtime options for every doit's `manytalk run` (the support's
+        # --doit-flags; D62's switch of the zeroed semispaces).
+        argv += ["--doit-flags", " ".join(config.run_args)]
     if not hold.measurement:
         argv += ["--tries", "1"]
     if hold.quick:
@@ -1328,12 +1566,20 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
         argv = placement_prefix(config.placement, topo) + argv_of(command, binaries, hold, results, study.variant,
                                                                   config, perf_file)
         env = dict(os.environ)
+        clean = None
+        if command.kind == "build":
+            env = cargo_env(binaries.effective or build, binaries.tree)
+            clean = binaries.tree / "target-clean"
+            remove_tree(clean)
+            env["CARGO_TARGET_DIR"] = str(clean)
         env["MT_PAD"] = "x" * (config.pad if config.pad is not None else hold.pad)
         for key, value in command.env + config.env:
             env[key] = value
         if report_file is not None:
             env["MANYTALK_PLACEMENT_REPORT"] = str(report_file)
+        t_read = time.monotonic()
         before = quiet_reading(hold)
+        read_before = time.monotonic() - t_read
         stdout_path, stderr_path = hold.out / f"{stem}.out", hold.out / f"{stem}.err"
         sampler = WindowsClockSampler.start(hold.out / f"{stem}.clock.txt") if (command.sampler and WINDOWS) else None
         start = datetime.datetime.now(datetime.timezone.utc)
@@ -1343,6 +1589,7 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
         with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
             cwd = binaries.tree / "crates" / "mt-conformance" if command.kind == "bench" else binaries.tree
             tree = proctree.Tree.start(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            peak = None
             try:
                 status = tree.wait(timeout=hold.limit)
             except subprocess.TimeoutExpired:
@@ -1355,10 +1602,15 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
                     sampler.stop()
                 raise
             finally:
+                peak = tree.peak_bytes()
                 tree.close()
+                if clean is not None:
+                    remove_tree(clean)
         seconds = time.monotonic() - t0
         samples = sampler.stop() if sampler is not None else None
+        t_read = time.monotonic()
         after = hold.reading()
+        read_after = time.monotonic() - t_read
         level = hold.level
         marked = any(r is not None and r >= level for r in (before[-1], after))
         stdout = redact(stdout_path.read_text(encoding="utf-8", errors="replace"))
@@ -1394,6 +1646,12 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
             "image": describe_file(binaries.image),
             "start": start.isoformat(timespec="seconds"),
             "seconds": round(seconds, 3),
+            "reading_s": {"before": round(read_before, 2), "after": round(read_after, 2)},
+            "peak_bytes": peak,
+            "kind_of_command": command.kind,
+            "build": {"name": build.name, "role": build.role, "layout": build.layout,
+                      "commit": binaries.info.get("commit", hold.commit),
+                      "rustflags": (binaries.effective or build).rustflags, "run_args": list(config.run_args)},
             "status": status,
             "timed_out": timed_out,
             "readings": {
@@ -1419,6 +1677,14 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
                       f"{' MARKED' if marked else ''}")
         if not (command.one_run and marked and tries < hold.tries and status == 0):
             return status
+
+
+def remove_tree(path: Path) -> None:
+    """Removes ``path`` and everything under it, if it is there (a clean build's target directory)."""
+    import shutil
+
+    if path.exists():
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def read_perf_csv(path: Path | None) -> dict | None:
@@ -1611,40 +1877,214 @@ def floor_readings(read_cpu, count: int, quiet_wait: float, limit: float, log) -
     return readings, (statistics.median(read) if read else None)
 
 
+# The roles a set builds from the checkout's HEAD unless --build names a commit for them.
+OPTIONAL_ROLES = ("counted",)
+
+# C.1's second layout: the same commit reseeded; B.2's fallback for a one-unit build, every
+# function on 32 bytes (ADR-025 H.3's fn-32).
+FN_32 = "-C llvm-args=-align-all-functions=5"
+
+
+def meta_flag(seed: int) -> str:
+    return f"-C metadata=placement-{seed}"
+
+
+def joined_flags(*flags: str | None) -> str | None:
+    return " ".join(f for f in flags if f) or None
+
+
+def layout_build(build: Build, seed: int | None, *, fn32: bool = False) -> Build:
+    """``build`` at its layout (ADR-026 C.1): ``L1`` adds ``-C metadata=placement-N`` to its own
+    flags, N the machine's seed — or, for a one-unit build whose seed moved nothing (B.2), its
+    ``fn-32``'s alignment —; any other layout as it is."""
+    if build.layout != "L1":
+        return build
+    if fn32:
+        return replace(build, rustflags=joined_flags(build.rustflags, FN_32))
+    if seed is None:
+        raise RuntimeError(f"{build.name}: a build at L1 needs the machine's seed, --seed N (ADR-026 C.1; "
+                           "platform_study.py seed finds it)")
+    return replace(build, rustflags=joined_flags(build.rustflags, meta_flag(seed)))
+
+
+def tree_name(commit: str, build: Build) -> str:
+    """A build tree's name, one length for every build (D.2): ``k`` and eleven hexadecimal digits of
+    the SHA-256 of what it builds — the commit, the features, ``RUSTFLAGS`` and Cargo's variables —,
+    so that a base pair is one tree a layout whatever set or hold builds it (ADR-026 B.6 item 4)."""
+    key = json.dumps([commit, sorted(build.features), build.rustflags, sorted(build.cargo_env)])
+    return "k" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:11]
+
+
+def resolve_commits(repo: Path, items) -> dict[str, str]:
+    """``--build ROLE=COMMIT`` items as ``{role: the commit's full hash}``; a malformed item or a
+    commit that does not resolve stops the run."""
+    out = {}
+    for item in items or []:
+        role, sep, name = item.partition("=")
+        if not sep or not role or not name:
+            raise RuntimeError(f"--build takes ROLE=COMMIT, not {item!r}")
+        full = git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
+        if not full:
+            raise RuntimeError(f"--build {item}: no commit {name!r} in {repo}")
+        out[role] = full
+    return out
+
+
+def is_default_build(build: Build) -> bool:
+    """Whether ``build`` is the round's shipped build as Cargo makes it — the study's ``default``, or
+    a lever set's base at L0 —, which ``--expect-default`` checks (H.7's D.1)."""
+    plain = not build.features and build.rustflags is None and not build.cargo_env
+    return plain and (build.name == "default" or (build.role == "base" and build.layout == "L0"))
+
+
+def obtain(args, build: Build, tree: Path, image: Path, log, map_file: bool) -> Binaries:
+    """The binaries of ``build`` in ``tree``: built (:func:`build_tree`), or with ``--no-build``
+    found — the benches through ``cargo bench --no-run`` with the build's own features and flags, so
+    that nothing is rebuilt without them — and the image written only when its binary changed."""
+    if not args.no_build:
+        return build_tree(tree, build, image, log, args.build_limit, map_file=map_file)
+    env = cargo_env(build, tree, map_file=map_file)
+    built, text = cargo_run(["cargo", "bench", "--no-run", "-p", "mt-conformance"]
+                            + feature_args(build, "mt-conformance"), tree, env, args.build_limit)
+    manytalk_path = tree / "target" / "release" / f"manytalk{EXE}"
+    wrote = ensure_image(manytalk_path, tree, image, args.build_limit, log)
+    return Binaries(tree, manytalk_path, image, bench_executables(text), built=built, wrote_image=wrote,
+                    effective=build)
+
+
+def one_unit_check(args, build: Build, measured: Binaries, base: Binaries | None, commit: str, repo: Path,
+                   log, map_file: bool) -> Binaries:
+    """ADR-026 B.2's check of a one-unit build at L1: when ``-C metadata=placement-N`` leaves
+    ``step::<Plain>`` at its L0's offset within a page, the seed moves nothing the round reads and
+    the build's second layout is its ``fn-32`` (built in its own tree); otherwise the reseeded build
+    stands. The outcome joins the build's record."""
+    here = hot_functions(measured.manytalk).get("step")
+    there = hot_functions(base.manytalk).get("step") if base is not None else None
+    info = {"check": "ADR-026 B.2", "l0_step": there, "meta_step": here}
+    if here is None or there is None:
+        info["outcome"] = "not read: no hot functions (on Windows the linker's map, --map)"
+        measured.info.update(info)
+        return measured
+    if here["page_offset"] != there["page_offset"]:
+        info["outcome"] = "the seed moves step::<Plain>: L1 is the reseeded build"
+        measured.info.update(info)
+        return measured
+    fn32 = layout_build(build, None, fn32=True)
+    tree = Path(args.builds) / tree_name(commit, fn32)
+    archive_tree(repo, commit, tree)
+    moved = obtain(args, fn32, tree, tree / "target" / "study-kernel.mtimage", log, map_file)
+    info["outcome"] = "the seed leaves step::<Plain> in place: L1 is fn-32 (B.2)"
+    info["fn32_step"] = hot_functions(moved.manytalk).get("step")
+    moved.info.update(info)
+    moved.built = moved.built or measured.built
+    moved.wrote_image = moved.wrote_image or measured.wrote_image
+    say(log, f"build {build.name}: {info['outcome']} (L0 {there['page_offset']}, reseeded {here['page_offset']}, "
+             f"fn-32 {(info['fn32_step'] or {}).get('page_offset')})")
+    return moved
+
+
+def settle_readings(read_cpu, limit: float, count: int, wait: float, log) -> dict:
+    """ADR-026 B.6 item 2: after a build or an image write, ``count`` readings under the quiet
+    ``limit`` in a row, waited for up to ``wait`` seconds, before the floor's; answers the readings,
+    whether the run of quiet ones was had and the seconds spent (nothing read: no wait)."""
+    started = time.monotonic()
+    readings, quiet = [], 0
+    while quiet < count:
+        reading = read_cpu()
+        readings.append(reading)
+        if reading is None:
+            break
+        quiet = quiet + 1 if reading < limit else 0
+        if quiet < count and time.monotonic() - started >= wait:
+            break
+    if quiet < count and readings and readings[-1] is not None:
+        say(log, f"settle: {count} quiet readings in a row not had in {wait:g} s: {readings}")
+    return {"readings": readings, "quiet": quiet >= count, "seconds": round(time.monotonic() - started, 1)}
+
+
 def prepare_builds(args, study: Study, repo: Path, out: Path, commit: str | None, log) -> list[Binaries]:
-    """The binaries of every build of ``study``: the checkout's for a set and a variant of one build,
-    each a ``git archive`` of ``HEAD`` under ``--builds DIR`` for a variant of several (D.2), built
-    unless ``--no-build`` (then only found, the image built if missing)."""
+    """The binaries of every build of ``study``: the checkout's for a set of one build without a
+    role, each a ``git archive`` of its commit under ``--builds DIR`` otherwise (D.2) — the
+    checkout's ``HEAD``, or for a role the commit ``--build ROLE=COMMIT`` names (ADR-026 B.6 item 4)
+    —, at its layout (C.1, B.2), built unless ``--no-build`` (then only found). An image is written
+    only when its binary changed (B.6 item 2)."""
     builds: list[Binaries] = []
-    map_file = bool(getattr(args, "map", False))
-    for k, build in enumerate(study.builds):
-        if len(study.builds) == 1 and build.tree is None:
-            tree, image = repo, out / "kernel.mtimage"
+    map_file = bool(getattr(args, "map", False)) or (WINDOWS and study.map)
+    commits = getattr(args, "commits", None) or {}
+    seed = getattr(args, "seed", None)
+    at_l0: dict[tuple, Binaries] = {}
+    for build in study.builds:
+        effective = layout_build(build, seed)
+        source = commit
+        if len(study.builds) == 1 and build.tree is None and build.role is None:
+            tree, image = repo, repo / "target" / "study-kernel.mtimage"
         else:
             if not args.builds:
                 raise RuntimeError(f"{study.name} needs --builds DIR for its builds (D.2)")
-            if commit is None:
+            if build.role is not None:
+                # cache-counts' build counts the checkout's HEAD unless --build counted=COMMIT.
+                source = commits.get(build.role, commit if build.role in OPTIONAL_ROLES else None)
+                if source is None:
+                    raise RuntimeError(f"{study.name}: the build {build.name} needs --build {build.role}=COMMIT "
+                                       "(ADR-026 B.6 item 4)")
+            if source is None:
                 raise RuntimeError("no commit to archive")
-            # The follow-up's builds each in a tree of their own name, one length for all (H.3).
-            tree = Path(args.builds) / (build.tree or f"b{k}")
-            archive_tree(repo, commit, tree)
+            # The follow-up's builds each in a tree of their own name (H.3); the levers' named by
+            # what they build, one length for all.
+            tree = Path(args.builds) / (build.tree or tree_name(source, effective))
+            archive_tree(repo, source, tree)
             image = tree / "target" / "study-kernel.mtimage"
-        if args.no_build:
-            found = subprocess.run(["cargo", "bench", "--no-run", "-p", "mt-conformance", "--message-format=json"],
-                                   cwd=tree, env=cargo_env(build, tree, map_file=map_file), capture_output=True,
-                                   timeout=args.build_limit)
-            binaries = Binaries(tree, tree / "target" / "release" / f"manytalk{EXE}", image,
-                                bench_executables(found.stdout.decode("utf-8", errors="replace")))
-            if not image.exists():
-                image.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run([str(binaries.manytalk), "build", str(tree / "corpus"), "-o", str(image)], cwd=tree,
-                               capture_output=True, timeout=args.build_limit, check=True)
-        else:
-            binaries = build_tree(tree, build, image, log, args.build_limit, map_file=map_file)
+        binaries = obtain(args, effective, tree, image, log, map_file)
+        key = (build.role, build.features, build.cargo_env, build.rustflags)
+        if build.layout == "L0":
+            at_l0[key] = binaries
+        if build.one_unit and build.layout == "L1":
+            binaries = one_unit_check(args, build, binaries, at_l0.get(key), source, repo, log, map_file)
+        binaries.info.update({"commit": source, "layout": build.layout, "role": build.role,
+                              "rustflags": (binaries.effective or effective).rustflags})
         say(log, f"build {build.name}: manytalk {describe_file(binaries.manytalk)}; image "
                  f"{describe_file(binaries.image)}; code {code_digest(binaries.manytalk)}")
         builds.append(binaries)
     return builds
+
+
+def build_manytalk(repo: Path, builds: Path, commit: str, build: Build, limit: float, log, map_file: bool) -> Path:
+    """``manytalk`` alone of ``build`` at ``commit``, in the tree a lever set builds it in
+    (:func:`tree_name`), checked by the tree's own ``tools/pe_imports.py`` on Windows; its path."""
+    tree = builds / tree_name(commit, build)
+    archive_tree(repo, commit, tree)
+    argv = ["cargo", "build", "--release", "-p", "manytalk"] + feature_args(build, "manytalk")
+    say(log, f"build: {' '.join(argv)} in {tree} ({build.rustflags or 'no RUSTFLAGS'})")
+    cargo_run(argv, tree, cargo_env(build, tree, map_file=map_file), limit)
+    binary = tree / "target" / "release" / f"manytalk{EXE}"
+    if WINDOWS:
+        checked = check_pe(binary, tree)
+        if not checked["ok"]:
+            raise RuntimeError(f"{build.name}: manytalk.exe fails tools/pe_imports.py --check: {checked['output']}")
+    return binary
+
+
+def find_seed(repo: Path, builds: Path, commit: str, top: int, limit: float, log, map_file: bool,
+              hot=None, make=None) -> dict:
+    """ADR-026 C.1's seed on this machine: the first N (1, 2, …, ``top``) whose build of ``commit``
+    with ``-C metadata=placement-N`` puts ``step::<Plain>``, the dispatch loop, at another offset
+    within its page than the base's L0 does; every N tried with both hot functions' offsets."""
+    hot = hot or hot_functions
+    make = make or (lambda build: build_manytalk(repo, builds, commit, build, limit, log, map_file))
+    l0 = Build("base-L0", role="base", layout="L0")
+    found = hot(make(l0))
+    if "step" not in found:
+        raise RuntimeError("no hot functions in the base's L0 (on Windows: --map)")
+    tried = []
+    for n in range(1, top + 1):
+        build = layout_build(Build("base-L1", role="base", layout="L1"), n)
+        at = hot(make(build))
+        moved = "step" in at and at["step"]["page_offset"] != found["step"]["page_offset"]
+        tried.append({"seed": n, "hot": at, "moved": moved})
+        say(log, f"seed {n}: step::<Plain> at {at.get('step')}, L0 {found['step']}: {'moved' if moved else 'kept'}")
+        if moved:
+            return {"commit": commit, "seed": n, "l0": found, "tried": tried, "page": page_size()}
+    return {"commit": commit, "seed": None, "l0": found, "tried": tried, "page": page_size()}
 
 
 def rustc_version() -> str | None:
@@ -1690,6 +2130,8 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             outcome = "the toolchain moved"
             return 1
         commit = git(repo, "rev-parse", "HEAD")
+        # ADR-026 B.6 item 4: the commits the set's roles build (--build ROLE=COMMIT).
+        args.commits = resolve_commits(repo, getattr(args, "build", None))
         if facts.system not in study.systems:
             say(log, f"note: {study.name} is planned for {', '.join(study.systems)}, not {facts.system}")
         if lock is not None:
@@ -1704,7 +2146,11 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             topo = topology()
         except OSError as error:
             say(log, f"no topology: {error}")
+        level = quiet_limit(facts.system, getattr(args, "quiet_limit", None))
+        timing: dict = {}
+        t0 = time.monotonic()
         builds = prepare(args, study, repo, out, commit, log)
+        timing["prepare_s"] = round(time.monotonic() - t0, 1)
         # The follow-up's builds (ADR-025 H.3, H.7): each one's code and hot functions, a build
         # dropped where its code is another's (fn-16 on x86-64), and the study's own build checked
         # against S's — the file's SHA-256, on Windows the code sections', the paths differing.
@@ -1720,7 +2166,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
         expected = getattr(args, "expect_default", None)
         default_check = None
         for k, build in enumerate(study.builds):
-            if build.name == "default" and not build.features and build.rustflags is None and not build.cargo_env:
+            if is_default_build(build):
                 seen = (digests[k] or {}).get("sha256") if WINDOWS else sha256(builds[k].manytalk)
                 same = None if not expected else bool(seen and seen.startswith(expected))
                 default_check = {"what": "code sections" if WINDOWS else "file", "sha256": seen,
@@ -1732,9 +2178,30 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
                     outcome = "the default build is not S's"
                     say(log, "the default build is not S's byte for byte (ADR-025 H.7's D.1): the run stops")
                     return 1
-        level = quiet_limit(facts.system, getattr(args, "quiet_limit", None))
+        # ADR-026 B.6 item 2: after any build or image write, three quiet readings in a row before
+        # the floor's ten; a part the floor refuses retries once, its binaries found again with
+        # --no-build (nothing rebuilt, no image rewritten), settled again (P3.9's departure 3).
+        settles = []
+        if hold_run and any(b.built or b.wrote_image for b in builds):
+            t0 = time.monotonic()
+            settles.append(settle_readings(read_cpu, level, 3, args.quiet_wait, log))
+            timing["settle_s"] = round(time.monotonic() - t0, 1)
+        t0 = time.monotonic()
         floor_values, floor = floor_readings(read_cpu, args.floor_readings, args.quiet_wait if hold_run else 0.0,
                                              level, log)
+        floors = [{"readings": floor_values, "median": floor}]
+        retried = False
+        if hold_run and floor is not None and floor >= level:
+            say(log, f"the hold's floor is {floor:.2f} %: not quiet (its limit {level:g} %, D55): the part retries "
+                     "once with --no-build (ADR-026 B.6 item 2)")
+            retried = True
+            again = argparse.Namespace(**{**vars(args), "no_build": True})
+            builds = prepare(again, study, repo, out, commit, log)
+            digests = [code_digest(b.manytalk) for b in builds]
+            settles.append(settle_readings(read_cpu, level, 3, args.quiet_wait, log))
+            floor_values, floor = floor_readings(read_cpu, args.floor_readings, args.quiet_wait, level, log)
+            floors.append({"readings": floor_values, "median": floor})
+        timing["floor_s"] = round(time.monotonic() - t0, 1)
         if hold_run and floor is not None and floor >= level:
             say(log, f"the hold's floor is {floor:.2f} %: not a quiet machine (its limit is {level:g} %, D55)")
             outcome = "not quiet"
@@ -1764,12 +2231,18 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "topology": topo.to_json() if topo else None,
             "state": state(),
             "floor": {"readings": floor_values, "busy": [hold.busy(r) for r in floor_values], "median": floor},
+            "floors": floors,
+            "settle": settles,
+            "retried": retried,
+            "timing": timing,
             "quiet_limit": {"percent": level, "busy": hold.busy(level),
                             "source": "--quiet-limit" if getattr(args, "quiet_limit", None) is not None
                             else f"QUIET_LIMITS[{facts.system!r}]"},
             "lock": str(lock) if lock else None,
             "builds": [{"name": b.name, "features": list(b.features), "rustflags": b.rustflags,
-                        "cargo_env": dict(b.cargo_env), "tree": str(bin_.tree),
+                        "cargo_env": dict(b.cargo_env), "tree": str(bin_.tree), "role": b.role,
+                        "layout": b.layout, "info": bin_.info,
+                        "built": bin_.built, "wrote_image": bin_.wrote_image,
                         "manytalk": describe_file(bin_.manytalk), "code": digest,
                         "hot": hot_functions(bin_.manytalk), "image": describe_file(bin_.image),
                         "benches": {n: describe_file(p) for n, p in sorted(bin_.benches.items())},
@@ -1780,7 +2253,8 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "warm_ms": hold.warm_ms or None,
             "options": {"runs": args.runs, "pad": args.pad, "limit": args.limit, "settle": args.settle,
                         "tries": args.tries, "quick": args.quick, "only": args.only,
-                        "quiet_limit": getattr(args, "quiet_limit", None)},
+                        "quiet_limit": getattr(args, "quiet_limit", None), "seed": getattr(args, "seed", None),
+                        "build": getattr(args, "build", None), "extra": getattr(args, "extra", None)},
         }) + "\n")
         records.flush()
         say(log, f"hold: floor {floor if floor is None else round(floor, 2)} %, quiet limit {level:.2f} % "
@@ -1898,10 +2372,39 @@ def main(argv: list[str] | None = None) -> int:
                      help="the code set's first session's records, for code2's slowest and fastest builds (H.6)")
     run.add_argument("--map", action="store_true",
                      help="on Windows the linker's map of every build (/MAP), for its hot functions' offsets")
+    # The platform levers (ADR-026 B.6, C.1; slice WS-P4.1).
+    run.add_argument("--build", action="append", metavar="ROLE=COMMIT",
+                     help="the commit a lever set's role builds from (base, cgu-all, heap, …; repeated)")
+    run.add_argument("--seed", type=int, metavar="N",
+                     help="this machine's seed of C.1's second layout: L1 is -C metadata=placement-N")
+    run.add_argument("--extra", action="append", metavar="NAME=COMMIT",
+                     help="a lever set's optional extra candidate, a build pair of its own at L0 and L1 (repeated)")
+    seed = sub.add_parser("seed", help="C.1's seed on this machine: the first N whose -C metadata=placement-N moves "
+                                       "step::<Plain> within its page against the base's L0")
+    seed.add_argument("--build", action="append", required=True, metavar="base=COMMIT", help="the round's base")
+    seed.add_argument("--builds", required=True, metavar="DIR", help="the build trees (shared with the lever sets)")
+    seed.add_argument("--max", type=int, default=8, metavar="N", help="the largest N tried (8)")
+    seed.add_argument("--build-limit", type=float, default=3600.0, metavar="S")
+    seed.add_argument("--map", action="store_true", help="on Windows the linker's map (implied there)")
+    seed.add_argument("--json", action="store_true")
     sets.add_argument("--stage1", metavar="DIR", help="stage 1's records, for stack2's four pads")
     sets.add_argument("--code-from", metavar="DIR", help="the code set's records, for code2's builds")
     args = parser.parse_args(argv)
     facts = machine.facts()
+    if args.what == "seed":
+        try:
+            commits = resolve_commits(ROOT, args.build)
+            if "base" not in commits:
+                parser.error("seed takes --build base=COMMIT")
+            found = find_seed(ROOT, Path(args.builds), commits["base"], args.max, args.build_limit, None,
+                              args.map or WINDOWS)
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            print(f"seed: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(found, indent=2) if args.json else
+              f"seed {found['seed']} (the base's step::<Plain> at page offset {found['l0']['step']['page_offset']}; "
+              + ", ".join(f"N={t['seed']}: {t['hot'].get('step', {}).get('page_offset')}" for t in found["tried"]) + ")")
+        return 0 if found["seed"] is not None else 1
     choices = {}
     try:
         if getattr(args, "stage1", None):
@@ -1936,6 +2439,11 @@ def main(argv: list[str] | None = None) -> int:
     study = all_sets.get(args.set)
     if study is None:
         parser.error(f"no set {args.set!r}: {', '.join(all_sets)}")
+    try:
+        study = with_extras(study, args.extra)
+    except RuntimeError as error:
+        parser.error(str(error))
+    args.build = (args.build or []) + list(args.extra or [])
     if (args.runs is not None and args.runs < 1) or args.tries < 1:
         parser.error("--runs and --tries take 1 or more")
     if args.set == "stack2" and "stage2" not in choices:

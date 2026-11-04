@@ -479,12 +479,13 @@ class HoldTests(unittest.TestCase):
 
     def test_a_busy_machine_holds_nothing(self):
         # D55: a floor of 1.5 % — quiet under the owner's 5 % — is not quiet on Linux, whose limit
-        # is 1 %; --quiet-limit 2 lets the same floor hold.
+        # is 1 %; refused after its one retry (ADR-026 B.6 item 2: a settle reading, the floor's
+        # three again); --quiet-limit 2 lets the same floor hold.
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             binaries = self.stand_ins(tmp)
             study = ps.Study("T", "a stand-in set", (ps.bench("T.bench", "stub"),))
-            code, lines, _ = self.run_hold(study, self.args(tmp, quiet_wait=0.0), binaries, [1.5, 1.5, 1.5])
+            code, lines, _ = self.run_hold(study, self.args(tmp, quiet_wait=0.0), binaries, [1.5] * 7)
             self.assertEqual(code, 1)
             self.assertEqual([line["kind"] for line in lines], ["end"])
             self.assertEqual(lines[-1]["outcome"], "not quiet")
@@ -494,6 +495,215 @@ class HoldTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(lines[0]["quiet_limit"]["source"], "--quiet-limit")
             self.assertEqual(json.loads(lines[1]["stdout"])["argv"][-1], "2.00")
+
+
+class LeversDriverTests(unittest.TestCase):
+    """ADR-026 B.6 items 2 and 4 (slice WS-P4.1): the floor after the images — a settle of three
+    quiet readings after a build or an image write, a part refused as not quiet retried once with
+    --no-build, an image written only when its binary or corpus changed —, builds from named
+    commits at two layouts, the one-unit builds' check, and the new commands' argument lists."""
+
+    def hold(self, tmp: Path, study, readings, binaries, **changes):
+        calls = []
+
+        def prepare(args, *rest):
+            calls.append(args.no_build)
+            return [binaries] * len(study.builds)
+
+        values = iter(readings)
+        args = HoldTests.args(None, tmp, **changes)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = ps.run_study(args, study, LINUX, read_cpu=lambda: next(values), prepare=prepare,
+                                rustc=lambda: "rustc 1.99.1 (58cf8f9c3 2026-10-13)", topology=linux_topology,
+                                state=lambda: {"system": "stand-in"})
+        lines = [json.loads(line) for line in (Path(args.out) / "runs.jsonl").read_text().splitlines()]
+        return code, lines, list(values), calls
+
+    def test_a_refused_part_retries_once_with_no_build_and_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = HoldTests.stand_ins(None, tmp)
+            study = ps.Study("T", "a stand-in set", (ps.bench("T.bench", "stub"),))
+            readings = [0.5, 1.5, 1.5,   # the floor: its median not quiet on Linux (D55's 1 %)
+                        0.5, 0.5, 0.5,   # the retry's settle: three quiet readings in a row
+                        0.5, 0.5, 0.5,   # its floor
+                        0.5, 0.5]        # the bench's readings
+            code, lines, left, calls = self.hold(tmp, study, readings, binaries, no_build=False)
+            self.assertEqual((code, left), (0, []))
+            self.assertEqual(calls, [False, True], "prepared again with --no-build")
+            hold = lines[0]
+            self.assertTrue(hold["retried"])
+            self.assertEqual([f["median"] for f in hold["floors"]], [1.5, 0.5])
+            self.assertEqual(hold["settle"], [{"readings": [0.5, 0.5, 0.5], "quiet": True, "seconds": 0.0}])
+            self.assertIn("floor_s", hold["timing"])
+
+    def test_a_build_or_an_image_write_settles_before_the_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = HoldTests.stand_ins(None, tmp)
+            binaries.wrote_image = True
+            study = ps.Study("T", "a stand-in set", (ps.bench("T.bench", "stub"),))
+            readings = [2.0, 0.5, 3.0, 0.5, 0.5, 0.5,   # the settle: three quiet in a row
+                        0.5, 0.5, 0.5, 0.5, 0.5]
+            code, lines, left, calls = self.hold(tmp, study, readings, binaries, quiet_wait=60.0)
+            self.assertEqual((code, left, calls), (0, [], [True]))
+            self.assertEqual(lines[0]["settle"][0]["readings"], [2.0, 0.5, 3.0, 0.5, 0.5, 0.5])
+            self.assertFalse(lines[0]["retried"])
+            binaries.wrote_image = False
+            code, lines, left, _ = self.hold(tmp, study, [0.5] * 5, binaries, out=str(tmp / "out2"))
+            self.assertEqual((code, left, lines[0]["settle"]), (0, [], []), "nothing built: no settle")
+
+    def test_an_image_is_written_only_when_its_binary_or_corpus_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "corpus").mkdir()
+            (tmp / "corpus" / "A.st").write_text("Object subclass: #A\n")
+            binary = tmp / "manytalk"
+            binary.write_text("#!/usr/bin/env python3\nimport sys\nopen(sys.argv[sys.argv.index('-o') + 1], 'w')"
+                              ".write('image')\n# one\n", encoding="utf-8", newline="\n")
+            binary.chmod(0o755)
+            image = tmp / "target" / "study-kernel.mtimage"
+            self.assertTrue(ps.ensure_image(binary, tmp, image, 60))
+            self.assertTrue(image.exists() and (tmp / "target" / "study-kernel.mtimage.stamp").exists())
+            self.assertFalse(ps.ensure_image(binary, tmp, image, 60), "the same binary and corpus")
+            binary.write_text(binary.read_text().replace("# one", "# two"), encoding="utf-8", newline="\n")
+            self.assertTrue(ps.ensure_image(binary, tmp, image, 60), "the binary changed")
+            (tmp / "corpus" / "A.st").write_text("Object subclass: #B\n")
+            self.assertTrue(ps.ensure_image(binary, tmp, image, 60), "the corpus changed")
+            image.unlink()
+            self.assertTrue(ps.ensure_image(binary, tmp, image, 60), "the image gone")
+
+    def test_layouts_trees_and_roles(self):
+        base = ps.Build("base-L0", role="base", layout="L0")
+        l1 = ps.Build("base-L1", role="base", layout="L1")
+        flagged = ps.Build("x-L1", rustflags="-C llvm-args=-align-all-functions=6", role="x", layout="L1")
+        self.assertIs(ps.layout_build(base, 3), base)
+        self.assertEqual(ps.layout_build(l1, 3).rustflags, "-C metadata=placement-3")
+        self.assertEqual(ps.layout_build(flagged, 1).rustflags,
+                         "-C llvm-args=-align-all-functions=6 -C metadata=placement-1")
+        self.assertEqual(ps.layout_build(l1, None, fn32=True).rustflags, "-C llvm-args=-align-all-functions=5")
+        with self.assertRaisesRegex(RuntimeError, "--seed N"):
+            ps.layout_build(l1, None)
+        names = {ps.tree_name("a" * 40, b) for b in (base, ps.layout_build(l1, 1), ps.layout_build(l1, 2))}
+        self.assertEqual(len(names), 3)
+        self.assertEqual({len(n) for n in names}, {12}, "one length (D.2)")
+        self.assertEqual(ps.tree_name("a" * 40, base), ps.tree_name("a" * 40, ps.Build("other", role="base")),
+                         "named by what it builds")
+        self.assertNotEqual(ps.tree_name("a" * 40, base), ps.tree_name("b" * 40, base))
+        self.assertTrue(ps.is_default_build(base))
+        self.assertTrue(ps.is_default_build(ps.Build("default")))
+        self.assertFalse(ps.is_default_build(l1))
+        self.assertFalse(ps.is_default_build(ps.Build("base-L0", features=("manytalk/x",), role="base", layout="L0")))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+            subprocess.run(git + ["init", "-q"], check=True)
+            (repo / "f").write_text("1\n")
+            subprocess.run(git + ["add", "f"], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "one"], check=True)
+            head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(ps.resolve_commits(repo, [f"base={head[:8]}", "cgu-all=HEAD"]),
+                             {"base": head, "cgu-all": head})
+            for bad in ("base", "=HEAD", "base=no-such-commit"):
+                with self.assertRaises(RuntimeError):
+                    ps.resolve_commits(repo, [bad])
+
+    def test_the_one_unit_check_falls_back_to_fn_32_where_the_seed_moves_nothing(self):
+        hot = {"/l0/manytalk": 1600, "/moved/manytalk": 96, "/kept/manytalk": 1600, "/fn32/manytalk": 2112}
+        obtained = []
+
+        def obtain(args, build, tree, image, log, map_file):
+            obtained.append(build.rustflags)
+            return ps.Binaries(tree, Path("/fn32/manytalk"), image)
+
+        saved = (ps.hot_functions, ps.obtain, ps.archive_tree)
+        ps.hot_functions = lambda binary: {"step": {"page_offset": hot[str(binary)]}}
+        ps.obtain = obtain
+        ps.archive_tree = lambda repo, commit, tree: None
+        try:
+            build = ps.Build("cgu-all-L1", role="cgu-all", layout="L1", one_unit=True)
+            args = argparse.Namespace(builds="/b")
+            l0 = ps.Binaries(Path("/t"), Path("/l0/manytalk"), Path("/i"))
+            moved = ps.Binaries(Path("/t"), Path("/moved/manytalk"), Path("/i"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                kept = ps.one_unit_check(args, build, moved, l0, "c" * 40, Path("."), None, False)
+                self.assertIs(kept, moved)
+                self.assertIn("moves step", kept.info["outcome"])
+                fallback = ps.one_unit_check(args, build, ps.Binaries(Path("/t"), Path("/kept/manytalk"), Path("/i")),
+                                             l0, "c" * 40, Path("."), None, False)
+            self.assertEqual(obtained, ["-C llvm-args=-align-all-functions=5"])
+            self.assertIn("fn-32", fallback.info["outcome"])
+            self.assertEqual(fallback.info["fn32_step"], {"page_offset": 2112})
+        finally:
+            ps.hot_functions, ps.obtain, ps.archive_tree = saved
+
+    def test_the_lever_sets_and_an_extra_pair(self):
+        cgu = ps.studies(RELEASE)["lever-cgu"]
+        self.assertEqual([c.name for c in cgu.configs],
+                         ["base-L0", "base-L1", "cgu-all-L0", "cgu-all-L1", "cgu-interp-L0", "cgu-interp-L1"])
+        self.assertEqual([(b.role, b.layout, b.one_unit) for b in cgu.builds[2:4]],
+                         [("cgu-all", "L0", True), ("cgu-all", "L1", True)])
+        build = next(c for c in cgu.commands if c.id == "cgu.build")
+        self.assertEqual([c.name for c in cgu.configs_of(build)], ["base-L0", "cgu-all-L0", "cgu-interp-L0"])
+        guard = [c.id for c in cgu.commands][:5]
+        self.assertEqual(guard, ["G.interp", "G.suite-reference", "G.suite-15-default", "G.tx_costs", "G.family_costs"])
+        heap = ps.studies(WINDOWS)["lever-heap"]
+        self.assertEqual([c.name for c in heap.configs][-4:], ["zeroed-L0", "zeroed-L1", "heap+switch-L0",
+                                                                "heap+switch-L1"])
+        self.assertEqual(heap.builds[4].features, ps.ZEROED_FEATURES)
+        self.assertEqual(heap.configs[6].run_args, ("--zeroed-semispaces",))
+        commit = next(c for c in heap.commands if c.id == "heap.commit")
+        self.assertNotIn("heap+switch-L0", [c.name for c in heap.configs_of(commit)], "in-process: no switch")
+        self.assertEqual([c.name for c in ps.studies(RELEASE)["lever-heap"].configs],
+                         ["base-L0", "base-L1", "heap-L0", "heap-L1"], "the Mac: the guard rows alone")
+        self.assertNotIn("lever-timer-segment", [n for n, st in ps.studies(RELEASE).items() if "macOS" in st.systems])
+        extra = ps.with_extras(ps.studies(RELEASE)["lever-cache"], ["cache-addr=abc123"])
+        self.assertEqual([c.name for c in extra.configs][-2:], ["cache-addr-L0", "cache-addr-L1"])
+        self.assertEqual(extra.levers, ("cache", "cache-addr"))
+        idle = next(c for c in extra.commands if c.id == "cache.level0-idle")
+        self.assertIn("cache-addr-L1", [c.name for c in extra.configs_of(idle)], "the extra runs every row")
+        for bad, why in ((["cache=x"], "of that role"), (["Bad=x"], "lower-case"), (["noequals"], "NAME=COMMIT")):
+            with self.assertRaisesRegex(RuntimeError, why):
+                ps.with_extras(ps.studies(RELEASE)["lever-cache"], bad)
+        with self.assertRaisesRegex(RuntimeError, "a lever set's"):
+            ps.with_extras(ps.studies(RELEASE)["C"], ["x=y"])
+
+    def test_the_seed_is_the_first_that_moves_the_dispatch_loop(self):
+        offsets = {None: 1600, "-C metadata=placement-1": 1600, "-C metadata=placement-2": 96,
+                   "-C metadata=placement-3": 512}
+        made = []
+
+        def make(build):
+            made.append(build.rustflags)
+            return build.rustflags
+
+        def hot(binary):
+            return {"step": {"page_offset": offsets[binary]}, "send_at": {"page_offset": 7}}
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = ps.find_seed(Path("."), Path("/b"), "c" * 40, 8, 60, None, False, hot=hot, make=make)
+        self.assertEqual(found["seed"], 2)
+        self.assertEqual(made, [None, "-C metadata=placement-1", "-C metadata=placement-2"])
+        self.assertEqual([t["moved"] for t in found["tried"]], [False, True])
+        offsets["-C metadata=placement-2"] = 1600
+        with contextlib.redirect_stdout(io.StringIO()):
+            none = ps.find_seed(Path("."), Path("/b"), "c" * 40, 2, 60, None, False, hot=hot, make=make)
+        self.assertIsNone(none["seed"])
+
+    def test_the_new_commands_argument_lists(self):
+        binaries = ps.Binaries(Path("/t"), Path("/t/manytalk"), Path("/t/k.mtimage"), {"platform_costs": Path("/t/pc")},
+                               effective=ps.Build("z", features=("manytalk/zeroed-semispaces",)))
+        hold = ps.Hold(LINUX, 1.0, 0.1, None, 0.0, 2, 60.0, 0, 5, False, Path("/o"), None, None, None)
+        switch = ps.Config("heap+switch-L0", run_args=("--zeroed-semispaces",))
+        self.assertEqual(ps.argv_of(ps.Command("b", "build", "cargo build", (), "-"), binaries, hold, None, True),
+                         ["cargo", "build", "--release", "-p", "manytalk", "--features", "zeroed-semispaces"])
+        self.assertEqual(ps.argv_of(ps.Command("p", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
+                                    binaries, hold, None, True, switch),
+                         ["/t/manytalk", "run", "--image", "/t/k.mtimage", "--zeroed-semispaces", "--eval", "3 + 4"])
+        suite = ps.argv_of(ps.suite("s", 15), binaries, hold, Path("/o/r.json"), True, switch)
+        self.assertEqual(suite[-3:], ["--workers", "15", "--zeroed-semispaces"])
+        bench = ps.argv_of(ps.bench("x", "platform_costs", "--only", "interp"), binaries, hold, None, True, switch)
+        self.assertEqual(bench[bench.index("--doit-flags") + 1], "--zeroed-semispaces")
 
 
 STUB_REPORTING_MANYTALK = """#!/usr/bin/env python3
