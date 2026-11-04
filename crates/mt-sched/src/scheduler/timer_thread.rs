@@ -158,6 +158,8 @@ fn run(me: &Weak<Scheduler>, timer: &HighResolutionTimer, control: &Control) {
 impl Drop for TimerThread {
     fn drop(&mut self) {
         self.control.stop.store(true, Ordering::Release);
+        // The signal ends the thread's wait — a wait for a signal alone, with no deadline
+        // pending, ends by nothing else, and the join below would then wait for ever.
         if let Some(Some(timer)) = self.timer.get() {
             let _ = timer.signal();
         }
