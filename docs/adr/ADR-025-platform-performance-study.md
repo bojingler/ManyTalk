@@ -1,7 +1,9 @@
 # ADR-025: The platform performance study — one measurement set on three machines, measuring only
 
-Status: Proposed (2026-11-02). Written in a design round between M8 and M9 by the owner's decision
-D54, a round that measures and ships nothing. The owner settled the Linux machine's toolchain, the
+Status: Accepted (2026-11-04) as built, with its amendment "placement" and the departures in its
+slices' implementation notes (D60, "Owner decisions at the close" at the end); Proposed 2026-11-02.
+Written in a design round between M8 and M9 by the owner's decision D54, a round that measures and
+ships nothing. The owner settled the Linux machine's toolchain, the
 status of a timing on either machine and the reading of both before it was written ("Decided before
 this record"); its two open questions decided by the owner the same day (D55, "Owner decisions" at
 the end). It decides the questions the study answers and what counts as explained, the measurement
@@ -2778,3 +2780,34 @@ placement section, in place of its placeholder, and the comparison section's upd
 these notes; the roadmap's bullet of the platform study (the follow-up's analysis done); the
 CHANGELOG's line. No code, no check and no other section changed; this record stays Proposed, its
 acceptance and question 3 the owner's.
+
+## Owner decisions at the close (D60, 2026-11-04)
+
+The owner, after the follow-up's report: "Thank you. We can close ADR-025 then. What should we carry
+forward for the next round? I suggest: zeroing out the pages on Windows and compiling the
+interpreter in one unit. We should leave the stack alignment out for the moment and revert on these
+optimizations when the JIT compiler arrives. What else do you suggest? You may also clean up all
+machines."
+
+- **This record is accepted as built**, with its amendment "placement" and the departures recorded
+  in its slices' notes (P3.1 to P3.11). The study and its follow-up measured; nothing shipped.
+- **Carried forward to the next round**, each a design of that round's, measured there:
+  - *The heap's zeroed semispaces on Windows* (V4; F.4's lever 4): the interpreter's loops at 0.51
+    to 0.91 of the default's time and the reference suite at 0.82 in the study, 0.50 to 0.92 and
+    0.83 to 0.84 over both layouts in the follow-up. Its price is ADR-024 B.6's reason for the arm:
+    4 GiB of commit per process at once, which a test binary building images on every hardware
+    thread can exhaust. The round's design settles it: zeroed semispaces for the `manytalk` binary
+    alone, or memory committed as the allocator advances, so that no access pays the arm's check.
+  - *The interpreter compiled in one codegen unit* (P3.7's finding 8; the follow-up's `cgu-1`):
+    the `interp` rows but `garbage` at 0.72 to 0.82 of the default's time on the owner's Linux
+    machine (`garbage` 0.92 to 0.96), 0.92 to 0.98 on the release machine (`garbage` 1.00 to 1.02)
+    and 0.96 to 1.02 on the owner's Windows machine; measured there as the whole build in one unit
+    and as the interpreter's crate alone.
+- **The stack band** (H.5; the follow-up's subsections and P3.11's notes) **is left out for now**:
+  no further measurement of its mechanism.
+- **These optimizations are revisited when a JIT compiler arrives.**
+- **The amendment's question 3** (pinned placement as the measuring rule; its data in P3.11's notes,
+  its rule giving (d)) goes to the next round's design, its default (a) applying until then.
+- **Clean-up**: the study's work directories on both x86 machines, the share's transfer folders and
+  the slices' worktrees and branches are removed; the run records stay in the slices' scratch
+  directories on the release machine (E).

@@ -127,6 +127,13 @@ from 0.1.0 on.
   P3.5's decomposition at boost (the Linux ramp 1.16 to 1.32 on the one-core rows) and finds none of
   its remainders to be placement. ADR-025's notes answer Q1 to Q3, give question 3's data for the
   owner (by its own rule (d)) and collect the follow-up's open findings. ADR-025 stays Proposed.
+- ADR-025 accepted as built with its amendment "placement" (the owner's decision D60): the next
+  round carries forward the heap's zeroed semispaces on Windows (V4: the interpreter's loops at 0.50
+  to 0.92 of the time, the reference suite 0.82; its price, 4 GiB of commit per process at once,
+  ADR-024 B.6, for that round's design) and the interpreter compiled in one codegen unit (the
+  interpreter's rows but `garbage` at 0.72 to 0.82 on the Linux machine, 0.92 to 0.98 on the release
+  machine); the stack band is left out for now, and these optimizations are revisited when a JIT
+  compiler arrives. The amendment's question 3 goes to that round's design.
 
 ## [0.2.0] - 2026-11-02
 
