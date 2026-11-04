@@ -108,6 +108,15 @@ from 0.1.0 on.
   conflicts, and set A's benches at boost run at 0.77 to 0.92 of the study's times (each bench's
   median) —, in RESULTS.md's subsection "The owner's Linux machine". Data, not checks: the default
   `manytalk` is the study's byte for byte.
+- The placement follow-up on the owner's Windows machine (ADR-025's amendment, H.1 to H.7; slice
+  WS-P3.9), measuring only, in ten holds with ProBalance off (D57): the clock with the Windows
+  sampler, the code set in two sessions, V4 and V3 pinned with D59's arm rows (question 6), the
+  stack, the data and randomization — the default build's layout the slowest of the ten on `Plain`
+  (the others 1 to 6 % faster), the functions aligned on 32 to 128 bytes 5 to 9 % slower on
+  `garbage`, runs entering the interpreter's loop 2 352 or 2 368 bytes into a page 1.11 to 1.57
+  times slower, V4 at both layouts 0.50 to 0.92 of the default on `interp` and 0.83 to 0.84 on the
+  suite —, in RESULTS.md's subsection "The owner's Windows machine". Data, not checks: the default
+  build's code is the study's.
 
 ## [0.2.0] - 2026-11-02
 

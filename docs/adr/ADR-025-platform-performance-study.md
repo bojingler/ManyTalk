@@ -2448,3 +2448,133 @@ for a reading, every command exited 0.
    member at 1 and 15 workers), its conflict recovery at windows 0 and 16 (1.06 and 1.08) and one of
    `commit_clock`'s no-tick rates; so the ramp (the amendment's method finding) reached nearly every
    category at the default EPP.
+
+## Implementation notes of slice P3.9 (WS-P3, 2026-11-03 and 2026-11-04)
+
+Slice WS-P3.9 measured the amendment "placement" on the owner's Windows machine at S′ (main
+5fbd77b1, the kit's merge), measuring only (D54): no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s subsection "The owner's Windows machine" under "The
+platform study (ADR-025): placement"; the run records — a directory for each part of each hold,
+every bench's output, the sampler's samples and the suites' results files beside them — stay in the
+slice's scratch directory on the release machine (E), every `token=` redacted on the machine.
+
+**The preparation** (2026-11-03, 20:26 to 20:36, data, no hold). D.1: a `git bundle` of the slice's
+branch through the machine's share, cloned into the work directory, its `HEAD` set to S′; the
+toolchain the account's `stable` through the checkout's `rust-toolchain.toml`, rustc 1.99.1 as the
+driver checked at every part (P3.3's finding 1 holds); every build the plan runs made before the
+first hold by the driver itself (`run SET --only no-such-command --no-hold --no-clock-probe`): the
+code set's ten trees with the linker's map, V4's and V3's pinned trees, the measuring build and the
+checkout. The default build's code sections `6cdc7921…8a98`, S's, on the tree `p00` and on the
+checkout (`--expect-default 6cdc79213214ccf4`: the same); the fifteen images `469685d6…bfe8`,
+main's; every build's code digest as P3.7's smoke run read it on this machine.
+
+**What ran.** Ten holds back to back from 2026-11-03 20:37 to 2026-11-04 03:22, 6 h 33 min of
+them in 6 h 45 min, one at a time under the work directory's `MEASURING`, each one job of its parts
+started detached through WMI: H1 the clock (the probe, the warm test) and the data (the counts, the
+shifts and offsets, randomization); H2 and H3 the code set's first session (`interp` and the suite;
+`tx_costs` and `family_costs`); H4 V4's pinned `interp` and suite (refused at its start) and the
+code set's `smt` pair; H4b V4's pinned rows again, as a retry; H5 D59's rows of the arm; H6 the
+stack's stage 1 and the chase at the three sizes; H7 stage 2 and V3; H8 and H9 the code set's
+second session (`interp` under both executors; the suite). Every command exited 0, every hold
+ended within its 60 minutes (H1 8 s inside), the parts' floors read 0.38 to 0.78 %, and 415 of the
+benches' 2 130 timed runs were kept marked (19.5 %, finding 9). ProBalance was off before every
+hold and its log names nothing in any hold's window; the link held and the machine did not
+reboot. The default build checked S's in every part that ran it.
+
+**Departures**, each recorded in the slice's plan and progress files:
+
+1. *Ten holds, not P3.7's eight.* H1 ran 25 % over P3.7's model (60 minutes against 48: the
+   benches' repeats of runs read at 1 % or more, and 1.2 to 2.6 minutes of floor, builds' check and
+   short probe a part); re-projected with H1's factors, P3.7's holds 3, 4 and 6 reached 57 minutes,
+   so by the brief's rule they were split by `--only` before they started: `smt`'s pair moved beside
+   V4's rows (H4), V3 beside the stack's stage 2 (H7), stage 2 a hold after stage 1 (H6, H7). H4's
+   V4 part, refused at its start (finding 2), ran again as H4b.
+2. *A hold of several parts.* A hold is one job started through WMI, its parts back to back, each a
+   driver invocation under the work directory's lock as one process tree limited to what was left
+   of the hold's 3 600 s.
+3. *A refused part retries once inside its hold* (from H4b on; the integrator's approval,
+   2026-11-03 23:31): should the driver end a part "not quiet" — its floor's median at 1 % or more —
+   the job waits for three readings under 1 % in a row (`tools/machine.py cpu`, at most 300 s) and
+   runs the part once more with the driver's `--no-build` into `PART.retry`, the binaries and images
+   those the first try checked minutes before, the floor still read before the timed runs and the
+   hold's 3 600 s still binding it. Why: the driver rewrites every build's image right before the
+   floor (finding 2), and a retry that rewrote them again would meet the same burst. H4b's V4 part
+   ran so (its first try refused at a floor of 1.00 %; three quiet readings after 73 s).
+4. *A hold followed on the share.* From H1's 25th minute on, the holds were followed by their
+   records' marker on the share — a file test every 2 s on the release machine — instead of by a
+   `Wait-Process` in a PowerShell started on the machine every few minutes, whose start could reach
+   a bracket's reading.
+5. *The smt part kept as run* (the integrator, 2026-11-03 23:27): H4's `code --only smt` ran while
+   the machine's background read 1 to 3 %, 25 of its 32 timed runs kept marked; no rerun.
+
+**Findings**, none acted on (the round measures only):
+
+1. *The holds run about 25 % over P3.7's model here*: the benches repeat the runs the machine's
+   background marks, and each part spends 1.2 to 2.6 minutes on its floor, builds' check and the
+   probe's short form, about a minute in P3.7's model. P3.4's rule of 57 projected minutes leaves
+   too little room here: H1, projected at 48 minutes, ended 8 s inside its 60.
+2. *The driver reads a part's floor right after rewriting its builds' images* (the integrator's
+   ruling, 2026-11-03 23:27: a finding about the driver's order, rebuild then floor). Each part
+   rebuilds every build's image (`manytalk build`, 12.8 MB written; two of V4's builds commit 4 GiB
+   on the way) and takes its ten floor readings at once: H1's data-random waited from 21:23:16 to
+   21:25:05 for its first reading under 1 % (1.1 to 2.3 % until then), H4's V4 part was refused at a
+   median of 1.08 % (its first reading under 1 % 22 s after the builds) and H4b's first try at a
+   median of 1.00 %. The machine's background stood near 1 % that evening (an application of the
+   owner's its largest share, read at 23:22; the integrator told the owner), so the rebuild's burst
+   decided it. Not this slice's to fix; the in-hold retry with `--no-build` (departure 3) went
+   around it.
+3. *The clock is the processor's, and `best` is a mask.* A single-threaded load runs at 5.27 to 5.30
+   GHz on group 0's rank-15 processors (6 to 8; 1.131 ns a chase load) and at 4.97 to 5.03 GHz on
+   every other processor read, rank 0 or 7 in either group (1.198 to 1.207 ns): 6 % apart, 6.0
+   cycles a load wherever the load stayed on one processor. An unpinned load ran on the rank-15
+   processors in every probe. `start /affinity 40` names processor 6 of whichever group Windows
+   gives the process, so H.2's `best` ran on processor 70, rank 0, in seven of the fifteen short
+   probes. For P3.11: a mask under `start /affinity` (`smt`'s pairs, V2's placements) lands in group
+   0 (processors 0 and 1 for `smt`, rank 11, a clock the probe did not read) or in group 1 (64 and
+   65, rank 0, about 5.0 GHz), while the probe's unpinned load ran on the 5.3 GHz processors (where
+   an unpinned `manytalk run` lands was not read).
+4. *No ramp here* (H.2's expectation holds): the warm test reads a warm-up of 3 s over none at 0.995
+   to 1.019 on every row, and the probe's first 0.1 s samples take each load's own time; the
+   sampler's "ramp to 95 % of the peak" (0.04 to 2.2 s) is the scatter of its 0.5 s readings.
+5. *On this machine `line-meta-1` keeps `send_at::<Plain>` where `fn-64` has it but not
+   `step::<Plain>`*, which it moves by 5 312 bytes (page offset 1 856 to 3 072, both on 64-byte
+   lines; `zeroed-line-meta-1` against `zeroed-fn-64` by 6 080), as P3.7's smoke records show too;
+   P3.7's verification says the pinned builds keep both hot functions at `fn-64`'s addresses on the
+   x86 machines. The line pins where each function starts within a line, not where the layout puts
+   it: Q4's test (`line-meta-1` against `fn-64`) compares two layouts of the dispatch loop here.
+6. *A stack band at 2 352 to 2 464 bytes into a page slows the interpreter 11 to 57 %.* Every run of
+   stages 1 and 2 that entered the loop at 2 352 or 2 368 took 1.11 to 1.57 times its row's median
+   (eight of eight, six of the ten series), at 2 400 the `loop` and `object` rows 1.13 to 1.28 and
+   `Float` 1.04 to 1.08, at 2 464 one `Plain` run 1.20; the offsets beside them read 0.97 to 1.00,
+   every other offset up to 1.13 (one run). P3.7's smoke run met the same offsets. Windows' draw at
+   pad 0 never reaches the band: the loop's entry took 126 of the 128 16-byte positions of a 2 KiB
+   window (3 344 to 4 095 and 0 to 1 280) in H1's 544 runs of the measuring build. No counter opens
+   without elevation (H.9), so the mechanism is not measured here; a load's 4 KiB alias with an
+   older store, P3.7's candidate for Linux's band, fits one this narrow.
+7. *The reference suite's cache counts are bimodal*: misses 3.40 million in six of seven runs and
+   3.69 million in one, the evictions with them, clears and collections always the same (P3.7's
+   finding 6 saw 0.05 % in the hits; here the modes are 8.5 % apart in the misses).
+8. *The rollback of 10 001 undo entries is bimodal by process*: 78 to 107 µs in ten of its twelve
+   runs in H5 and 25.3 µs in two (`zeroed-fn-64`'s second and third rounds; its first 81.4), each
+   value a median of 15 rollbacks in one process — for P3.5's item 4, whose remainder (3.81) rests
+   on the slow mode.
+9. *The machine's background rose to about 1 % from 23:00* on 2026-11-03 (an application of the
+   owner's its largest share): H4b kept 88 of its 162 timed runs marked, H6 112 of 394, against 76
+   of 638 in H1; the marked values stand in the tables, as the protocol says (the integrator).
+10. *The code's layout moves three `interp` rows beyond the sessions' spread here* (0.979 to 1.026):
+    `Plain` runs 1 to 6 % under `default` on every other build in both sessions — `default` the
+    slowest of the ten, `tx_costs`' own `Plain` path likewise —, the garbage loop 5 to 9 % over on
+    `fn-32`, `fn-64`, `fn-128` and `line-meta-1`, `Float` 2 to 4 % over on five builds; the data's
+    shifts and offsets (0.971 to 1.033) and randomization (0.969 to 1.065) stay of the rounds' size.
+    For question 3 (Q4): `meta-1` moves `Plain` 5.8 % from `default`, whose sessions agree, and
+    under the pin `line-meta-1` still moves it 3.6 % from `fn-64`, whose sessions are 0.7 % apart —
+    with finding 5's caveat that the pin moves `step::<Plain>` itself here.
+11. *V4 and V3 hold at both layouts here*: `zeroed-semispaces` over the default 0.50 to 0.92 on
+    `interp` and 0.83 to 0.84 on the reference suite at `fn-64` and at `line-meta-1`, D59's rows
+    0.77 to 0.90, the layout's own move 0.98 to 1.04; the 1 ms timer 1.068 at 63 workers and 1.011
+    at 15 at `fn-64` (P3.3's 1.063 and 1.002). Q2's reading against the default build's code spread
+    is P3.11's.
+
+**What the slice changed.** RESULTS.md's subsection "The owner's Windows machine" and these notes;
+no code, no default, no check. The work directory stays on the machine (its trees, builds and run
+records); nothing of the slice runs there and no lock is left. This record stays Proposed.

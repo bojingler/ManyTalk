@@ -15408,7 +15408,673 @@ on against the flag off, through `manytalk run`**
 
 ### The owner's Windows machine
 
-*Slice WS-P3.9 writes this subsection.*
+ADR-025's amendment "placement" on the owner's Windows machine, slice WS-P3.9 (H.1 to H.7; the
+owner's decisions D58 and D59): the clock (H.2), the code set in two sessions (H.3, H.6), the
+pinned variants V4 and V3 with D59's rows of the arm (H.3; question 6), the stack (H.5) and the
+data (H.4), each set's configurations alternating inside its hold (D.2). **Data, not checks**:
+nothing here binds a release, and no number here is set against another machine's, which is slice
+P3.11's comparison. Measured on 2026-11-03 and 2026-11-04 in the holds below, every one under the
+driver `tools/platform_study.py`.
+
+**Commit:** S′ = `5fbd77b1`, the kit's merge on main (H.7's D.1), carried to the machine as a `git
+bundle` through its share and cloned there, the clone's `HEAD` checked against S′; every build
+below is a `git archive` of S′ in a tree of its own (`p00` …) at paths of one length, each with its
+own target directory (D.2, H.3).
+
+**The default build is S's** (H.7's D.1): its code sections hash to
+`6cdc79213214ccf48c4792309bea7c01556319e50954491b2a5855e879278a98` (`.text`, 4 426 240 bytes), as
+slice P3.3's binary of S did, the files differing in their paths alone — checked by the driver's
+`--expect-default 6cdc79213214ccf4` before the first hold and again in every part that ran the
+build (H1's clock on the checkout, the code set's parts on `p00`). Its rows below are therefore a
+third session of the study's binary (the last table). Every image the builds made from their
+trees' corpus is main's, `469685d6…bfe8` (12 810 920 bytes).
+
+**The machine**, as `tools/machine.py describe` names it: AMD Ryzen Threadripper PRO 9985WX 64-Cores
+(Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64 (available_parallelism
+64); 255 GiB of memory; caches L1d 48 KiB 12-way, L1i 32 KiB 8-way and L2 1 MiB 16-way, each shared
+by a core's 2 logical processors, L3 32 MiB 16-way shared by 16, 64-byte lines. `topology`: a
+core's two hardware threads numbered next to each other, eight L3 slices of 16 logical processors,
+two groups of 64; the processors' ranks (Windows' CPU sets' `SchedulingClass`): 15 on group 0's
+processors 6 to 9 (two cores), 9 to 14 on the rest of that first slice (0 to 15), 1 to 8 on group
+1's slice 80 to 95, 0 on every other processor. **The system** as `tools/platform_study.py state`
+read it at every part, the same each time: Windows 11 Pro, build 10.0.26300, the power plan High
+performance (`8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`), virtualization-based security running with
+HVCI, Defender's real-time protection on; 4 KiB pages; a standard installation (D55): nothing was
+changed for the follow-up. **Process Lasso's ProBalance** was off throughout: `prolasso.ini`'s
+`OocOn=false` (written 2026-11-02 18:39:55) read before every hold, and its log has no entry at all
+in any hold's window (the table of holds).
+
+**The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13, LLVM 23.1.1) and cargo 1.99.1 (5f94df478
+2026-08-27); the work directory carries the override `1.99.1`, but inside the checkout the
+repository's `rust-toolchain.toml` (`stable`) is the nearer and wins — the account's `stable`, the
+same compiler (P3.3's finding 1); the driver checked `rustc 1.99.1` at the start of every part.
+
+**The builds** (H.3): S′'s release builds — the benches in the bench profile — made by the driver
+before the first hold, every `manytalk.exe` checked by `tools/pe_imports.py --check` (no C runtime
+DLL, an 8 MiB main stack), the code set's and the pinned variants' with the linker's map (`--map`,
+`-C link-arg=/MAP`, which leaves the code as it is: `p00` with it hashes as S), the hot functions'
+addresses from it (the image's preferred base 0x140000000; Windows moves an image by 64 KiB, so a
+page offset holds in every run):
+
+| build | tree | flags (after `.cargo/config.toml`'s for the target) | `manytalk.exe` SHA-256 | bytes | code sections' SHA-256 | `.text`, bytes | `step::<Plain>`: address, page offset | `send_at::<Plain>` |
+|---|---|---|---|---:|---|---:|---|---|
+| `default` | `p00` | none (S's `manytalk` byte for byte in its code) | `5daae931…481e` | 5 486 592 | `6cdc7921…` | 4 426 240 | 0x14019f6c0, 1 728 | 0x1400e0680, 1 664 |
+| `meta-1` | `p01` | `-C metadata=placement-1` | `4da0e4df…7a36` | 5 486 592 | `f80d9d38…` | 4 426 240 | 0x1401a0af0, 2 800 | 0x1400e0680, 1 664 |
+| `meta-2` | `p02` | `-C metadata=placement-2` | `d9a8fd05…edb7` | 5 486 592 | `3cac0bda…` | 4 426 240 | 0x14019f6a0, 1 696 | 0x1400e0680, 1 664 |
+| `fn-16` | `p03` | `-C llvm-args=-align-all-functions=4` | `a64d72c1…9f8a` | 5 486 592 | `44d3357d…` | 4 426 240 | 0x14019f6c0, 1 728 | 0x1400e0680, 1 664 |
+| `fn-32` | `p04` | `-C llvm-args=-align-all-functions=5` | `77e5ec0b…865a` | 5 578 752 | `66fea729…` | 4 518 400 | 0x1401a89e0, 2 528 | 0x1400e5be0, 3 040 |
+| `fn-64` | `p05` | `-C llvm-args=-align-all-functions=6` | `8889de5c…fd69` | 5 779 968 | `52cacd16…` | 4 719 616 | 0x1401bc740, 1 856 | 0x1400f1540, 1 344 |
+| `fn-128` | `p06` | `-C llvm-args=-align-all-functions=7` | `b3594078…d73a` | 6 118 400 | `a64be117…` | 5 058 048 | 0x1401e0480, 1 152 | 0x140107900, 2 304 |
+| `line-meta-1` | `p07` | `-C llvm-args=-align-all-functions=6 -C metadata=placement-1` | `0cfba1e9…1aea` | 5 779 968 | `08ae9f2f…` | 4 719 616 | 0x1401bdc00, 3 072 | 0x1400f1540, 1 344 |
+| `line-all` | `p08` | `-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=6 -C llvm-args=-align-loops=64` | `74f34eb4…4eb2` | 7 128 064 | `1177754f…` | 6 067 712 | 0x140236f00, 3 840 | 0x140131500, 1 280 |
+| `cgu-1` | `p09` | `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` | `9f53d1a7…966c` | 5 072 896 | `9c5076f8…` | 4 155 392 | 0x1400cbf20, 3 872 | 0x1400b6550, 1 360 |
+| `zeroed-fn-64` | `p15` | `-C llvm-args=-align-all-functions=6`, feature `zeroed-semispaces` | `8658fb93…8431` | 5 714 432 | `9c72350b…` | 4 655 104 | 0x1401be8c0, 2 240 | 0x1400ede40, 3 648 |
+| `zeroed-line-meta-1` | `p16` | `-C llvm-args=-align-all-functions=6 -C metadata=placement-1`, feature `zeroed-semispaces` | `4b97bc4a…77ab` | 5 714 432 | `f7b53e75…` | 4 655 104 | 0x1401c0080, 128 | 0x1400ede40, 3 648 |
+| `timer-period-fn-64` | `p17` | `-C llvm-args=-align-all-functions=6`, feature `timer-period` | `b4decc59…8c6b` | 5 780 480 | `d76d47a9…` | 4 720 128 | 0x1401bc8c0, 2 240 | 0x1400f16c0, 1 728 |
+| `placement` | `p10` | feature `placement` | `32ed4cbd…ac78` | 5 547 520 | `3b3cf170…` | 4 477 952 | – | – |
+| `the checkout` | `repo` | none (the clock set's) | `d38909e1…dcf4` | 5 486 592 | `6cdc7921…` | 4 426 240 | – | – |
+
+`fn-16` is a build of its own here (P3.7's finding 5: its code differs from `default`'s, at the same
+length and the same hot functions' addresses). The reshuffles move `step::<Plain>` and leave
+`send_at::<Plain>` where `default` has it (`meta-1` by 5 168 bytes, page offset 1 728 to 2 800;
+`meta-2` by 32); `line-meta-1` keeps `fn-64`'s `send_at::<Plain>` but moves its `step::<Plain>` by 5
+312 bytes (page offset 1 856 to 3 072), and `zeroed-line-meta-1` likewise against `zeroed-fn-64` (by
+6 080 bytes): the line pins each function's start, not where the layout puts the function. The
+measuring build `placement` and the checkout were built without the map: the measuring build's
+report gives its own runs' addresses (`step` at page offset 1 952, `send_at` at 3 504).
+
+**Method** (H.7). A hold is one job on the machine, started detached through WMI and limited to
+3 600 s: its parts back to back, each part one `python tools/platform_study.py run SET --out DIR
+--lock WORKDIR\MEASURING --builds DIR --limit 3300 [--only IDS] …` under `tools/proctree.py` (a
+Job Object stopping the whole tree), its limit what was left of the hold's. No `--runs`: every set
+ran its own rounds (H.7's repeats; D59's arm rows three of `pinned-V4`'s five). Each part takes the
+lock, checks the toolchain and its builds (rebuilding each build's image), reads its idle floor —
+ten readings of the total CPU usage, user + sys over two seconds, `GetSystemTimes` summed over both
+groups — and begins only below the quiet limit, 1 % (D55); it then opens with the clock probe's
+short form (below) and runs its commands, each after a reading below 1 % (waiting at most 60 s) and
+read again after it, every bench marking and repeating a timed run read at 1 % or more once and
+keeping it marked when both tries read so (the per-section benches mark a section and do not repeat
+it), a suite run read so repeated once by the driver. **A part refused at its start retried once
+inside its hold** (from H4b on, the integrator's approval): after three readings under 1 % in a row
+(at most 300 s), with the driver's `--no-build`, the binaries and images as the first try had
+checked them minutes before, so that no image was rewritten right before the floor; its records are
+its own (`PART.retry`). **Parts that ran as a retry: H4b's `pinned-V4 --only interp,suite`.** The
+holds, back to back from 2026-11-03 20:37 to 2026-11-04 03:22:
+
+| hold | parts: `run SET`, options | start–end | floor, % (ten readings), by part | the commands' readings, % | marked | ProBalance |
+|---|---|---|---|---|---|---|
+| H1 | `clock --expect-default 6cdc7921…`; `data-counts`; `data-layout`; `data-random` | 20:37–21:37 (60 min) | 0.54 (0.28–1.19); 0.44 (0.27–0.82); 0.41 (0.35–0.82); 0.39 (0.34–0.86) | 0.30–1.47 | 1 command read at the limit; timed runs: 80 repeated, 76 kept marked; 3 sections read at the limit | off, 0 of ours (0 in all) |
+| H2 | `code --only interp,suite --map --expect-default 6cdc7921…` | 21:41–22:17 (37 min) | 0.42 (0.20–1.27) | 0.16–1.38 | 2 commands read at the limit; timed runs: 26 repeated, 24 kept marked; 4 sections read at the limit | off, 0 of ours (0 in all) |
+| H3 | `code --only tx_costs,family_costs --map --expect-default 6cdc7921…` | 22:18–22:58 (40 min) | 0.38 (0.29–0.91) | 0.27–3.74 | 6 commands read at the limit; timed runs: 2 repeated, 2 kept marked; 23 sections read at the limit | off, 0 of ours (0 in all) |
+| H4 | `pinned-V4 --only interp,suite --map` (refused at its start: not quiet); `code --only smt --map --expect-default 6cdc7921…` | 22:59–23:20 (22 min) | 1.08, refused; 0.78 (0.45–1.01) | 0.44–3.18 | 6 commands read at the limit; timed runs: 26 repeated, 25 kept marked; 13 sections read at the limit | off, 0 of ours (0 in all) |
+| H4b | `pinned-V4 --only interp,suite --map` (refused at its start: not quiet); its retry, `pinned-V4 --only interp,suite --map` with `--no-build` | 23:24–00:14 (50 min) | 1.00, refused; 0.77 (0.42–1.25) | 0.27–5.04 | 15 commands read at the limit; timed runs: 92 repeated, 88 kept marked; 14 sections read at the limit | off, 0 of ours (0 in all) |
+| H5 | `pinned-V4 --only arm --map` | 00:15–00:56 (41 min) | 0.62 (0.34–0.95) | 0.28–1.96 | 10 commands read at the limit; timed runs: 2 repeated, 2 kept marked; 28 sections read at the limit | off, 0 of ours (0 in all) |
+| H6 | `stack1`; `stack2-chase` | 00:57–01:36 (39 min) | 0.57 (0.37–1.28); 0.55 (0.38–0.87) | 0.22–1.56 | 5 commands read at the limit; timed runs: 128 repeated, 112 kept marked; 5 sections read at the limit | off, 0 of ours (0 in all) |
+| H7 | `stack2 --stage1 H6/stack1`; `pinned-V3 --map` | 01:37–02:17 (40 min) | 0.55 (0.41–0.92); 0.41 (0.23–0.85) | 0.17–1.49 | 2 commands read at the limit; timed runs: 61 repeated, 51 kept marked | off, 0 of ours (0 in all) |
+| H8 | `code2 --code-from H2/code --only interp --map --expect-default 6cdc7921…` | 02:17–02:59 (41 min) | 0.49 (0.29–1.12) | 0.19–1.23 | 3 commands read at the limit; timed runs: 37 repeated, 34 kept marked; 3 sections read at the limit | off, 0 of ours (0 in all) |
+| H9 | `code2 --code-from H2/code --only suite --map --expect-default 6cdc7921…` | 02:59–03:22 (23 min) | 0.40 (0.25–0.49) | 0.21–1.43 | 3 commands read at the limit; timed runs: 1 repeated, 1 kept marked | off, 0 of ours (0 in all) |
+
+Ten holds from 2026-11-03 20:37 to 2026-11-04 03:22, 6 h 33 min of them in 6 h 45 min, each
+within its 60 minutes (the longest, H1, ended 8 s inside its limit); every command exited 0. Two
+parts were refused at their start, not quiet — H4's and H4b's first `pinned-V4 --only
+interp,suite`, their floors 1.08 and 1.00 %, taken right after their builds' images were rewritten
+(ADR-025's notes of slice P3.9, finding 2) —, and H4b's ran as its retry. The parts' floors read
+0.38 to 0.78 % (single readings 0.20 to 1.28 %); of the bracketed benches' 2 130 timed runs 455
+were repeated and 415 kept marked (19.5 %), and 93 of the per-section benches' 256 sections read
+1 % or more at their start or end: from about 23:00 the machine's background stood near 1 % (an
+application of the owner's its largest share), marking up to half of a hold's runs (H4b 88 of 162,
+H6 112 of 394, against 76 of 638 in H1). The tables carry the marked values, as the protocol says.
+The link to the machine held throughout, and the machine did not reboot (its boot time lies before
+the first hold).
+
+#### The clock (H.2)
+
+**The probe** (H1's `clock`): `platform_costs --only clock` — a single-threaded load, the chase in
+L1, after 3 s idle, for 10 s —, unpinned, on `best` (`start /affinity 40`: processor 6, the
+highest-ranked of group 0) and on one processor of each of group 0's four L3 slices (`slice0` …
+`slice3`), each in the processor group Windows gave its process (P3.1's finding 2). Beside it the
+driver's sampler read every processor's raw counters every 0.5 s
+(`Win32_PerfRawData_Counters_ProcessorInformation`: a processor's clock is its
+`PercentProcessorPerformance` delta over its base's times `ProcessorFrequency`, 3 200 MHz nominal),
+the load's processor the busiest by `PercentProcessorUtility` (P3.7's findings 9 and 10: the
+instance `0,k` names group k ÷ 64, processor k mod 64). The bench's samples, every 0.1 s, give the
+time per load; the cycles per load are that time times the sampler's clock:
+
+| placement | mask | the load ran on (instance; group, processor; rank) | ns per load (the bench) | the sampler's clock after its ramp, MHz | peak, MHz | cycles per load |
+|---|---|---|---:|---:|---:|---:|
+| unpinned | – | `0,8`; 0, 8; 15 | 1.134 | 5 111 | 5 336 | 5.80 |
+| best | 40 | `0,70`; 1, 6; 0 | 1.199 | 5 040 | 5 045 | 6.04 |
+| slice0 | 1 | `0,64`; 1, 0; 0 | 1.199 | 5 029 | 5 045 | 6.03 |
+| slice1 | 10000 | `0,80`; 1, 16; 7 | 1.206 | 4 996 | 5 016 | 6.03 |
+| slice2 | 100000000 | `0,96`; 1, 32; 0 | 1.204 | 5 004 | 5 026 | 6.02 |
+| slice3 | 1000000000000 | `0,48`; 0, 48; 0 | 1.207 | 5 026 | 5 050 | 6.07 |
+
+Every part of every hold opened with the probe's short form (unpinned and `best`, about 40 s), the
+sampler beside it:
+
+| hold, part | unpinned: on (rank) | ns per load | clock, MHz | `best`: on (rank) | ns per load | clock, MHz |
+|---|---|---:|---:|---|---:|---:|
+| H1, clock | `0,6` (15) | 1.131 | 5 178 | `0,70` (0) | 1.199 | 5 026 |
+| H1, data-counts | `0,6` (15) | 1.131 | 5 212 | `0,70` (0) | 1.198 | 5 026 |
+| H1, data-layout | `0,6` (15) | 1.131 | 5 267 | `0,6` (15) | 1.131 | 5 285 |
+| H1, data-random | `0,6` (15) | 1.131 | 5 268 | `0,6` (15) | 1.131 | 5 296 |
+| H2, code | `0,6` (15) | 1.131 | 5 259 | `0,70` (0) | 1.199 | 5 005 |
+| H3, code | `0,6` (15) | 1.133 | 5 255 | `0,6` (15) | 1.131 | 5 298 |
+| H4, code-smt | `0,6` (15) | 1.139 | 5 269 | `0,70` (0) | 1.199 | 5 013 |
+| H4b, pinned-V4.retry | `0,6` (15) | 1.137 | 5 172 | `0,6` (15) | 1.134 | 5 271 |
+| H5, pinned-V4-arm | `0,6` (15) | 1.133 | 5 253 | `0,70` (0) | 1.198 | 5 021 |
+| H6, stack1 | `0,7` (15) | 1.133 | 5 167 | `0,6` (15) | 1.132 | 5 290 |
+| H6, stack2-chase | `0,6` (15) | 1.131 | 5 256 | `0,6` (15) | 1.133 | 5 290 |
+| H7, pinned-V3 | `0,6` (15) | 1.131 | 5 258 | `0,6` (15) | 1.132 | 5 303 |
+| H7, stack2 | `0,6` (15) | 1.131 | 5 267 | `0,70` (0) | 1.199 | 5 017 |
+| H8, code2 | `0,6` (15) | 1.132 | 5 164 | `0,70` (0) | 1.200 | 5 025 |
+| H9, code2 | `0,6` (15) | 1.133 | 5 202 | `0,6` (15) | 1.132 | 5 274 |
+
+So a load's clock is its processor's: on a rank-15 processor of group 0 (6, 7 or 8) the chase takes
+1.131 to 1.139 ns a load, 5.27 to 5.30 GHz at 6.0 cycles; on every other processor read — rank 0
+or 7, in group 1 or group 0's fourth slice — 1.198 to 1.207 ns, 4.97 to 5.03 GHz: 6 % apart. The
+cycles per load agree at 5.98 to 6.07 wherever the load stayed on one processor; unpinned, the load
+moved among processors 6, 7 and 8 within its interval (their utilities 56 to 67 % each in H1's
+probe) and the sampler's clock of the busiest read up to 4 % low (5.80 to 6.00 cycles). `best`'s
+mask names processor 6 of whichever group Windows gives the process: in group 0 the best-ranked
+processor, in group 1 processor 70, rank 0 — so `best` read 5.0 GHz in seven of the fifteen short
+probes and 5.3 GHz in the others. **No ramp**: the bench's first 0.1 s samples take each load's own
+time (1.13 or 1.20 ns) from the start; the sampler's "ramp to 95 % of the peak" (0.04 to 2.2 s) is
+the scatter of its 0.5 s readings (4.9 to 5.34 GHz around a steady load), not a clock rising.
+
+**The warm test** (H1; `interp` on the reference executor with a warm-up of 3 s inside the timed
+process against none, alternating run by run, five rounds):
+
+| row | no warm-up, ms | a warm-up of 3 s, ms | warm-up over none |
+|---|---:|---:|---:|
+| loop | 664 (656–676) | 669 (665–675) | 1.008 |
+| send | 1 095 (1 087–1 119) | 1 095 (1 092–1 107) | 1.000 |
+| SmallInteger | 807 (799–813) | 822 (807–831) | 1.019 |
+| Float | 1 282 (1 275–1 305) | 1 288 (1 274–1 293) | 1.005 |
+| object | 581 (579–584) | 588 (577–600) | 1.012 |
+| Array | 1 076 (1 069–1 101) | 1 077 (1 070–1 096) | 1.001 |
+| garbage | 549 (540–557) | 546 (545–556) | 0.995 |
+| Plain | 4 272 (4 266–4 285) | 4 281 (4 253–4 345) | 1.002 |
+
+A warm-up leaves every row within 0.995 to 1.019 of none: no ramp reaches a row here, and every
+hold after H1 ran without one (H.2's rule for this machine).
+
+#### The code set (H.3, H.6)
+
+H.3's ten builds (the table of builds), alternating between invocations, the order reversed every
+other round. **The first session**, three rounds: `interp` on the reference executor over the ten
+builds and the reference suite on `default`, `meta-1` and `fn-64` (H2); `tx_costs --only
+rollback,plain` and `family_costs --only scaling --workers 1` (H3) and `smt`'s interpreter pair (H4)
+on `default`, `meta-1`, `meta-2`, `fn-64` and `cgu-1`. **The second session**, five rounds:
+`interp` under both executors (H8) and the reference suite (H9) on `default`, the line's build
+`fn-64`, `cgu-1` and the first session's slowest and fastest builds by the geometric mean of
+`interp`'s rows over `default`'s — `fn-32` (1.013) and `meta-1` (0.994; `cgu-1`, 0.990, runs
+anyway). In the tables `default`'s value is `t (lo–hi)` over its rounds, every other build's its
+median over `default`'s, and the last column the range of those ratios (the builds at its ends).
+
+The first session, `interp` (reference executor, ms) and the reference suite (H2):
+
+| row | default | meta-1 | meta-2 | fn-16 | fn-32 | fn-64 | fn-128 | line-meta-1 | line-all | cgu-1 | the builds' range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| loop / reference | 662 (660–662) | 1.009 | 1.003 | 1.006 | 1.008 | 1.003 | 1.014 | 1.003 | 1.009 | 1.002 | 1.000–1.014 (default, fn-128) |
+| send / reference | 1 090 (1 088–1 118) | 1.016 | 1.000 | 0.999 | 1.004 | 1.003 | 1.013 | 1.016 | 0.999 | 0.972 | 0.972–1.016 (cgu-1, meta-1) |
+| SmallInteger / reference | 817 (812–821) | 1.005 | 1.000 | 1.001 | 1.006 | 1.002 | 1.006 | 1.020 | 1.000 | 1.010 | 1.000–1.020 (default, line-meta-1) |
+| Float / reference | 1 299 (1 286–1 311) | 1.006 | 1.024 | 1.005 | 1.021 | 1.011 | 1.021 | 1.023 | 1.042 | 0.994 | 0.994–1.042 (cgu-1, line-all) |
+| object / reference | 582 (574–587) | 0.991 | 0.990 | 0.997 | 1.012 | 1.000 | 1.015 | 1.000 | 0.986 | 1.007 | 0.986–1.015 (line-all, fn-128) |
+| Array / reference | 1 077 (1 067–1 090) | 0.992 | 0.986 | 0.998 | 0.998 | 0.981 | 1.020 | 0.994 | 0.990 | 0.972 | 0.972–1.020 (cgu-1, fn-128) |
+| garbage / reference | 549 (544–553) | 0.993 | 1.004 | 1.013 | 1.091 | 1.080 | 1.051 | 1.067 | 1.002 | 1.013 | 0.993–1.091 (meta-1, fn-32) |
+| Plain / reference | 4 300 (4 270–4 333) | 0.942 | 0.980 | 0.990 | 0.969 | 0.939 | 0.958 | 0.973 | 0.951 | 0.957 | 0.939–1.000 (fn-64, default) |
+| the reference suite: wall, s | 42.1 (42.0–42.2) | 0.988 | – | – | – | 0.984 | – | – | – | – | 0.984–1.000 (fn-64, default) |
+| the reference suite: duration_ms, s | 42.0 (41.9–42.1) | 0.989 | – | – | – | 0.984 | – | – | – | – | 0.984–1.000 (fn-64, default) |
+| the reference suite: passed tests' duration_ms summed, s | 41.4 (41.2–41.4) | 0.988 | – | – | – | 0.984 | – | – | – | – | 0.984–1.000 (fn-64, default) |
+
+The first session, `tx_costs --only rollback,plain` (H3; ms):
+
+| row | default | meta-1 | meta-2 | fn-64 | cgu-1 | the builds' range |
+|---|---:|---:|---:|---:|---:|---|
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt): outside, ms | 71.0 | 1.014 | 0.986 | 1.070 | 1.028 | 0.986–1.070 (meta-2, fn-64) |
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt): inside, ms | 667 (664–668) | 0.984 | 0.984 | 0.975 | 0.979 | 0.975–1.000 (fn-64, default) |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array): outside, ms | 1 405 (1 374–1 408) | 0.945 | 0.978 | 0.948 | 0.944 | 0.944–1.000 (cgu-1, default) |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array): inside, ms | 1 471 (1 455–1 492) | 0.974 | 1.013 | 1.004 | 0.987 | 0.974–1.013 (meta-1, meta-2) |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times): outside, ms | 1 392 (1 371–1 400) | 0.967 | 1.000 | 0.965 | 0.971 | 0.965–1.000 (fn-64, default) |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times): inside, ms | 1 409 (1 407–1 431) | 1.009 | 1.016 | 1.013 | 1.004 | 1.000–1.016 (default, meta-2) |
+| owned read (no instrumentation): outside, ms | 1 232 (1 230–1 237) | 0.990 | 0.985 | 0.987 | 0.965 | 0.965–1.000 (cgu-1, default) |
+| owned read (no instrumentation): inside, ms | 1 268 (1 260–1 269) | 0.980 | 0.995 | 0.994 | 0.994 | 0.980–1.000 (meta-1, default) |
+| the `Plain` path (C.1), ms a million iterations | 4 284 (4 284–4 289) | 0.957 | 0.982 | 0.959 | 0.958 | 0.957–1.000 (meta-1, default) |
+
+The first session, `family_costs --only scaling --workers 1` (H3; ms; G.5's inline loop and the
+program's elapsed time, one worker):
+
+| row | default | meta-1 | meta-2 | fn-64 | cgu-1 | the builds' range |
+|---|---:|---:|---:|---:|---:|---|
+| 1 µs bodies, outside a transaction (M4): the inline loop, ms | 330 (330–336) | 1.009 | 1.012 | 0.991 | 1.015 | 0.991–1.015 (fn-64, cgu-1) |
+| 1 µs bodies, outside a transaction (M4): elapsed, ms | 528 (526–541) | 0.992 | 1.011 | 1.009 | 0.998 | 0.992–1.011 (meta-1, meta-2) |
+| 1 µs bodies, inside, window 0: the inline loop, ms | 333 (332–337) | 0.991 | 1.000 | 0.985 | 0.994 | 0.985–1.000 (fn-64, default) |
+| 1 µs bodies, inside, window 0: elapsed, ms | 696 (692–702) | 0.984 | 1.001 | 1.006 | 0.986 | 0.984–1.006 (meta-1, fn-64) |
+| 1 µs bodies, inside, window 16: the inline loop, ms | 331 (329–338) | 1.003 | 1.009 | 1.000 | 1.003 | 1.000–1.009 (default, meta-2) |
+| 1 µs bodies, inside, window 16: elapsed, ms | 702 (700–707) | 0.993 | 0.999 | 1.007 | 0.989 | 0.989–1.007 (cgu-1, fn-64) |
+| 10 µs bodies, outside a transaction (M4): the inline loop, ms | 1 276 (1 274–1 290) | 0.999 | 0.996 | 1.001 | 0.995 | 0.995–1.001 (cgu-1, fn-64) |
+| 10 µs bodies, outside a transaction (M4): elapsed, ms | 1 390 (1 389–1 403) | 0.997 | 1.002 | 1.007 | 0.993 | 0.993–1.007 (cgu-1, fn-64) |
+| 10 µs bodies, inside, window 0: the inline loop, ms | 1 276 (1 275–1 287) | 0.995 | 0.995 | 1.001 | 1.002 | 0.995–1.002 (meta-1, cgu-1) |
+| 10 µs bodies, inside, window 0: elapsed, ms | 1 464 (1 451–1 468) | 1.006 | 1.006 | 0.999 | 0.995 | 0.995–1.006 (cgu-1, meta-1) |
+| 10 µs bodies, inside, window 16: the inline loop, ms | 1 288 (1 269–1 288) | 0.988 | 0.998 | 0.994 | 0.986 | 0.986–1.000 (cgu-1, default) |
+| 10 µs bodies, inside, window 16: elapsed, ms | 1 472 (1 456–1 481) | 0.995 | 1.004 | 0.999 | 0.987 | 0.987–1.004 (cgu-1, meta-2) |
+| 100 µs bodies, outside a transaction (M4): the inline loop, ms | 1 257 (1 245–1 266) | 0.990 | 1.000 | 1.003 | 0.990 | 0.990–1.003 (meta-1, fn-64) |
+| 100 µs bodies, outside a transaction (M4): elapsed, ms | 1 311 (1 288–1 340) | 0.975 | 0.997 | 0.990 | 0.983 | 0.975–1.000 (meta-1, default) |
+| 100 µs bodies, inside, window 0: the inline loop, ms | 1 265 (1 245–1 292) | 0.981 | 0.993 | 0.991 | 0.987 | 0.981–1.000 (meta-1, default) |
+| 100 µs bodies, inside, window 0: elapsed, ms | 1 296 (1 288–1 306) | 0.988 | 0.999 | 0.996 | 0.978 | 0.978–1.000 (cgu-1, default) |
+| 100 µs bodies, inside, window 16: the inline loop, ms | 1 250 (1 243–1 283) | 0.994 | 1.004 | 1.005 | 0.990 | 0.990–1.005 (cgu-1, fn-64) |
+| 100 µs bodies, inside, window 16: elapsed, ms | 1 313 (1 313–1 368) | 1.001 | 1.018 | 1.000 | 0.997 | 0.997–1.018 (cgu-1, meta-2) |
+
+The first session, `smt`'s interpreter pair (H4; `--smt-loads interp --smt-places A,B`, each
+copy's process under `start /affinity` in the group Windows gave it, P3.1's finding 2); this part
+ran while the machine's background read 1 to 3 % (25 of its 32 timed runs kept marked; the
+integrator kept it as run):
+
+| build | (A) one copy alone, s | (B) two copies on one core's threads, s a copy | the SMT yield, (B) over (A) |
+|---|---:|---:|---:|
+| `default` | 1.206 (1.174–1.211) | 2.064 (2.024–2.083) | 1.16 (1.16–1.17) |
+| `meta-1` | 1.185 (1.168–1.276) | 2.054 (2.046–2.061) | 1.15 (1.14–1.24) |
+| `meta-2` | 1.173 (1.171–1.197) | 2.051 (2.032–2.071) | 1.14 (1.13–1.18) |
+| `fn-64` | 1.166 (1.157–1.178) | 2.004 (1.996–2.024) | 1.15 (1.15–1.18) |
+| `cgu-1` | 1.141 (1.125–1.283) | 2.037 (2.034–2.045) | 1.12 (1.10–1.26) |
+
+The second session, `interp` under both executors (H8; ms):
+
+| row | default | fn-64 | cgu-1 | fn-32 | meta-1 | the builds' range |
+|---|---:|---:|---:|---:|---:|---|
+| loop / reference | 668 (665–682) | 0.994 | 0.997 | 0.999 | 0.993 | 0.993–1.000 (meta-1, default) |
+| send / reference | 1 114 (1 094–1 118) | 0.978 | 0.967 | 0.981 | 0.982 | 0.967–1.000 (cgu-1, default) |
+| SmallInteger / reference | 824 (822–847) | 1.000 | 1.007 | 0.994 | 0.992 | 0.992–1.007 (meta-1, cgu-1) |
+| Float / reference | 1 291 (1 286–1 316) | 1.018 | 1.005 | 1.037 | 1.015 | 1.000–1.037 (default, fn-32) |
+| object / reference | 587 (582–613) | 0.971 | 1.024 | 1.002 | 0.963 | 0.963–1.024 (meta-1, cgu-1) |
+| Array / reference | 1 087 (1 084–1 107) | 0.965 | 0.970 | 0.989 | 1.000 | 0.965–1.000 (fn-64, default) |
+| garbage / reference | 552 (548–557) | 1.071 | 0.996 | 1.072 | 0.998 | 0.996–1.072 (cgu-1, fn-32) |
+| Plain / reference | 4 299 (4 269–4 335) | 0.946 | 0.955 | 0.963 | 0.950 | 0.946–1.000 (fn-64, default) |
+| loop / 1 worker | 652 (650–660) | 1.011 | 1.008 | 1.011 | 1.009 | 1.000–1.011 (default, fn-64) |
+| send / 1 worker | 1 096 (1 083–1 100) | 0.995 | 0.965 | 0.987 | 0.995 | 0.965–1.000 (cgu-1, default) |
+| SmallInteger / 1 worker | 809 (799–811) | 1.000 | 0.994 | 0.996 | 0.996 | 0.994–1.000 (cgu-1, default) |
+| Float / 1 worker | 1 288 (1 273–1 294) | 1.024 | 0.997 | 1.044 | 1.013 | 0.997–1.044 (cgu-1, fn-32) |
+| object / 1 worker | 577 (573–585) | 0.990 | 1.009 | 1.002 | 0.977 | 0.977–1.009 (meta-1, cgu-1) |
+| Array / 1 worker | 1 076 (1 064–1 092) | 0.969 | 0.971 | 0.993 | 0.989 | 0.969–1.000 (fn-64, default) |
+| garbage / 1 worker | 553 (545–579) | 1.067 | 1.005 | 1.076 | 1.013 | 1.000–1.076 (default, fn-32) |
+| Plain / 1 worker | 4 233 (4 183–4 297) | 0.961 | 0.973 | 0.986 | 0.954 | 0.954–1.000 (meta-1, default) |
+
+The second session, the reference suite (H9; s):
+
+| row | default | fn-64 | cgu-1 | fn-32 | meta-1 | the builds' range |
+|---|---:|---:|---:|---:|---:|---|
+| the reference suite: wall, s | 42.2 (42.0–43.3) | 0.980 | 0.982 | 0.992 | 0.991 | 0.980–1.000 (fn-64, default) |
+| the reference suite: duration_ms, s | 42.0 (41.9–43.1) | 0.980 | 0.982 | 0.992 | 0.991 | 0.980–1.000 (fn-64, default) |
+| the reference suite: passed tests' duration_ms summed, s | 41.4 (41.3–42.5) | 0.980 | 0.981 | 0.992 | 0.991 | 0.980–1.000 (fn-64, default) |
+
+Across both sessions the layout moves three of `interp`'s rows beyond the sessions' spread (each
+build's second session over its first, 0.979 to 1.026). `Plain`, `tx_costs`' C.1 loop verbatim, runs
+1 to 6 % under `default` on every other build — 0.939 to 0.990 in the first session, 0.946 to 0.986
+in the second, `tx_costs`' own `Plain` path 0.957 to 0.982 —: `default` is the slowest of the ten
+builds, as P3.7's smoke run found here. The garbage loop runs 5 to 9 % over `default` on `fn-32`
+(1.091; 1.072 and 1.076 in the second session), `fn-64` (1.080; 1.067 and 1.071), `fn-128` (1.051)
+and `line-meta-1` (1.067), not on `fn-16`, `line-all`, the reshuffles or `cgu-1` (0.993 to 1.013).
+`Float` runs 2 to 4 % over on `meta-2`, `fn-32`, `fn-128`, `line-meta-1` and `line-all` (in the
+second session `fn-32` 1.037 and 1.044, `fn-64` 1.018 and 1.024). The other rows stay within 0.96 to
+1.03. One codegen unit is no lever on this target: `cgu-1` within 0.955 to 1.026 of `default` on
+every row (P3.7's finding 8). The reference suite moves 1 to 2 % (`meta-1` 0.988 and `fn-64` 0.984
+in the first session, 0.980 to 0.992 in the second), `tx_costs`' rows 0.94 to 1.07 (its writes
+outside a transaction 0.94 to 0.97 on every build but `meta-2`, its 71 ms empty-transaction row the
+1.07), `family_costs`' one-worker rows 0.975 to 1.018, and `smt`'s pair 0.95 to 0.98 alone, its
+yield 1.12 to 1.16 on every build.
+
+**Question 3's data** (Q4, the owner's after the data): the reshuffles under the default code
+generation against the reshuffle under the line's pin, and `cgu-1`, beside each build's session
+spread (reference executor; the first session's medians; S2 / S1 for the builds both ran):
+
+| row (reference executor) | `meta-1` / `default` | `meta-2` / `default` | `line-meta-1` / `fn-64` | `cgu-1` / `default` | session spread, `default` (S2 / S1) | `fn-64` | `cgu-1` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| loop | 1.009 | 1.003 | 1.000 | 1.002 | 1.009 | 1.000 | 1.005 |
+| send | 1.016 | 1.000 | 1.013 | 0.972 | 1.022 | 0.996 | 1.016 |
+| SmallInteger | 1.005 | 1.000 | 1.017 | 1.010 | 1.009 | 1.006 | 1.006 |
+| Float | 1.006 | 1.024 | 1.012 | 0.994 | 0.994 | 1.001 | 1.005 |
+| object | 0.991 | 0.990 | 1.000 | 1.007 | 1.009 | 0.979 | 1.026 |
+| Array | 0.992 | 0.986 | 1.013 | 0.972 | 1.009 | 0.992 | 1.007 |
+| garbage | 0.993 | 1.004 | 0.988 | 1.013 | 1.005 | 0.997 | 0.989 |
+| Plain | 0.942 | 0.980 | 1.036 | 0.957 | 1.000 | 1.007 | 0.999 |
+
+`meta-1` leaves `default`'s session spread clearly on `Plain` alone (5.8 % against `default`'s two
+sessions 0.0 % apart; elsewhere within it or 0.2 points beyond, `garbage` 0.7 % against 0.5 %);
+under the pin `line-meta-1` moves `Plain` 3.6 % from `fn-64`, whose sessions are 0.7 % apart, and
+`send`, `SmallInteger`, `Float`, `Array` and `garbage` 1.2 to 1.7 %, beyond `fn-64`'s 0.1 to 0.8 % —
+on this machine `line-meta-1` also moves `step::<Plain>` itself (the table of builds).
+
+#### The pinned variants (H.3)
+
+**V4, the heap's arm** (H4b, as a retry; five rounds): the default and `zeroed-semispaces` builds,
+each at `fn-64` and at `line-meta-1` — the variant's effect read at two layouts of each of its
+builds, beside the layout's own move:
+
+| row | `fn-64` | `zeroed-fn-64` / `fn-64` | `line-meta-1` | `zeroed-line-meta-1` / `line-meta-1` | `line-meta-1` / `fn-64` |
+|---|---:|---:|---:|---:|---:|
+| loop / reference | 678 (662–681) | 0.894 | 670 (661–685) | 0.918 | 0.988 |
+| send / reference | 1 100 (1 088–1 112) | 0.920 | 1 117 (1 096–1 139) | 0.877 | 1.015 |
+| SmallInteger / reference | 823 (817–825) | 0.914 | 832 (819–849) | 0.892 | 1.011 |
+| Float / reference | 1 323 (1 311–1 345) | 0.875 | 1 342 (1 338–1 354) | 0.887 | 1.014 |
+| object / reference | 578 (567–582) | 0.867 | 580 (579–605) | 0.874 | 1.003 |
+| Array / reference | 1 062 (1 054–1 080) | 0.783 | 1 089 (1 079–1 114) | 0.747 | 1.025 |
+| garbage / reference | 589 (579–608) | 0.496 | 590 (578–671) | 0.498 | 1.002 |
+| Plain / reference | 4 111 (4 060–4 133) | 0.856 | 4 181 (4 144–4 251) | 0.843 | 1.017 |
+| the reference suite: wall, s | 41.9 (41.6–42.2) | 0.838 | 42.3 (42.2–43.0) | 0.829 | 1.009 |
+| the reference suite: duration_ms, s | 41.8 (41.4–42.1) | 0.838 | 42.2 (42.1–42.9) | 0.828 | 1.009 |
+| the reference suite: passed tests' duration_ms summed, s | 41.1 (40.8–41.4) | 0.836 | 41.5 (41.4–42.3) | 0.826 | 1.010 |
+
+**V4 over the rows V4 did not run** (H5; D59, question 6; three rounds): `sched_costs`' futures
+demo, round trips and publications at one worker, `tx_costs`' `rollback` (an empty transaction) and
+`plain`, `family_costs`' `layers` and `tx_costs`' `retry`, the same four builds (ms; the retry's
+rows µs, each a median of 15 rollbacks in one process; its rows of 1 to 101 entries, 0.1 to 0.6 µs,
+read at the timer's 0.1 µs, are in the records):
+
+| row | `fn-64` | `zeroed-fn-64` / `fn-64` | `line-meta-1` | `zeroed-line-meta-1` / `line-meta-1` | `line-meta-1` / `fn-64` |
+|---|---:|---:|---:|---:|---:|
+| futures demo, 10 µs bodies, reference: futures, ms | 1 890 (1 889–1 912) | 0.837 | 1 905 (1 896–1 915) | 0.836 | 1.008 |
+| futures demo, 10 µs bodies, 1 worker: futures, ms | 1 830 (1 825–1 833) | 0.840 | 1 848 (1 832–1 870) | 0.832 | 1.010 |
+| futures demo, 100 µs bodies, reference: futures, ms | 1 352 (1 352–1 358) | 0.844 | 1 371 (1 355–1 372) | 0.835 | 1.014 |
+| futures demo, 100 µs bodies, 1 worker: futures, ms | 1 363 (1 356–1 365) | 0.824 | 1 373 (1 370–1 388) | 0.822 | 1.007 |
+| futures demo, 1 ms bodies, reference: futures, ms | 1 314 (1 296–1 323) | 0.841 | 1 321 (1 315–1 322) | 0.834 | 1.005 |
+| futures demo, 1 ms bodies, 1 worker: futures, ms | 1 288 (1 284–1 289) | 0.842 | 1 299 (1 299–1 306) | 0.840 | 1.009 |
+| round trip, an actor request round trip, `(ref request: #yourself) value`, reference: ms | 301 (300–302) | 0.834 | 309 (302–321) | 0.838 | 1.027 |
+| round trip, `(Task execute: [ i ]) value`, reference: ms | 219 (218–227) | 0.790 | 226 (219–244) | 0.770 | 1.032 |
+| round trip, `([ i ] future) value`, reference: ms | 180 (179–188) | 0.822 | 181 (178–193) | 0.812 | 1.006 |
+| round trip, `TaskScope run:` with one `fork: [ i ]` and its `join`, reference: ms | 461 (458–468) | 0.796 | 458 (457–458) | 0.797 | 0.993 |
+| round trip, the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork), reference: ms | 111 (109–111) | 0.793 | 111 (110–115) | 0.793 | 1.000 |
+| round trip, an actor request round trip, `(ref request: #yourself) value`, 1 worker: ms | 273 (272–292) | 0.853 | 284 (284–285) | 0.842 | 1.040 |
+| round trip, `(Task execute: [ i ]) value`, 1 worker: ms | 222 (221–229) | 0.797 | 221 (220–223) | 0.792 | 0.995 |
+| round trip, `([ i ] future) value`, 1 worker: ms | 182 (182–183) | 0.846 | 182 (181–188) | 0.824 | 1.000 |
+| round trip, `TaskScope run:` with one `fork: [ i ]` and its `join`, 1 worker: ms | 465 (456–466) | 0.787 | 460 (456–462) | 0.791 | 0.989 |
+| round trip, the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork), 1 worker: ms | 104 (103–105) | 0.798 | 105 (105–109) | 0.781 | 1.010 |
+| publication, a SmallInteger result through `value`, `([ i ] future) value`: ms | 72.0 (69.0–77.0) | 0.819 | 72.0 (70.0–73.0) | 0.806 | 1.000 |
+| publication, the same through `awaitOutcome` (an Outcome as data): ms | 71.0 (71.0–75.0) | 0.845 | 71.0 (71.0–73.0) | 0.831 | 1.000 |
+| publication, a value result validated for repeated sharing, `([ i -> 2 ] future) value`: ms | 108 (107–114) | 0.843 | 107 (107–112) | 0.850 | 0.991 |
+| publication, a transfer result and its claim (`TransferResult build:`, escrow, `claim`): ms | 545 (545–547) | 0.778 | 548 (547–550) | 0.794 | 1.006 |
+| publication, a failed future's typed reconstruction, `Error signal:` handled around `value`: ms | 317 (316–332) | 0.845 | 315 (313–321) | 0.860 | 0.994 |
+| publication, the same failure as data, `awaitOutcome`: ms | 270 (270–271) | 0.848 | 265 (262–272) | 0.849 | 0.981 |
+| publication, `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed: ms | 427 (426–433) | 0.843 | 425 (424–430) | 0.845 | 0.995 |
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt): outside, ms | 70.0 | 0.886 | 70.0 (69.0–71.0) | 0.900 | 1.000 |
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt): inside, ms | 660 (658–661) | 0.792 | 665 (663–669) | 0.786 | 1.008 |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array): outside, ms | 1 356 (1 356–1 366) | 0.856 | 1 330 (1 329–1 347) | 0.880 | 0.981 |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array): inside, ms | 1 460 (1 459–1 490) | 0.862 | 1 488 (1 483–1 512) | 0.833 | 1.019 |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times): outside, ms | 1 361 (1 350–1 383) | 0.861 | 1 350 (1 339–1 354) | 0.873 | 0.992 |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times): inside, ms | 1 422 (1 418–1 433) | 0.865 | 1 454 (1 453–1 455) | 0.860 | 1.023 |
+| owned read (no instrumentation): outside, ms | 1 228 (1 211–1 241) | 0.874 | 1 232 (1 210–1 280) | 0.877 | 1.003 |
+| owned read (no instrumentation): inside, ms | 1 262 (1 256–1 304) | 0.879 | 1 264 (1 247–1 264) | 0.890 | 1.002 |
+| the `Plain` path (C.1), ms a million iterations | 4 078 (4 077–4 088) | 0.868 | 4 192 (4 187–4 197) | 0.844 | 1.028 |
+| layers, an empty `atomicNested:` (entry, checkpoint, label, reservation, merge): ms | 320 (313–320) | 0.784 | 323 (320–331) | 0.783 | 1.009 |
+| layers, a flattened `atomic:` inside the attempt: ms | 216 (214–219) | 0.792 | 217 (217–218) | 0.802 | 1.005 |
+| layers, the block alone (`[ k ] value`): ms | 38.0 (38.0–39.0) | 0.895 | 39.0 (38.0–39.0) | 0.872 | 1.026 |
+| layers, a layer's write, undo-logged (the filter cleared at its entry), its merge included: writes, ms | 1 122 (1 122–1 134) | 0.814 | 1 115 (1 098–1 116) | 0.841 | 0.994 |
+| layers, a layer's write, undo-logged (the filter cleared at its entry), its merge included: reads, ms | 947 (946–955) | 0.831 | 947 (946–956) | 0.854 | 1.000 |
+| layers, the attempt's write without a layer (logged once per attempt, the filter's hit after): writes, ms | 945 (943–949) | 0.872 | 968 (966–973) | 0.871 | 1.024 |
+| layers, the attempt's write without a layer (logged once per attempt, the filter's hit after): reads, ms | 844 (841–845) | 0.859 | 845 (837–850) | 0.869 | 1.001 |
+| layers, a discarded layer's write and its replay: writes, ms | 1 684 (1 668–1 691) | 0.780 | 1 669 (1 661–1 691) | 0.790 | 0.991 |
+| layers, a discarded layer's write and its replay: reads, ms | 1 529 (1 508–1 533) | 0.795 | 1 503 (1 500–1 506) | 0.814 | 0.983 |
+| retry, 1 001 undo entries: rollback, µs | 3.50 (3.50–4.00) | 0.771 | 3.50 | 0.800 | 1.000 |
+| retry, 10 001 undo entries: rollback, µs | 90.6 (87.3–106.5) | 0.279 | 84.2 (83.7–91.0) | 0.976 | 0.929 |
+
+The arm moves these rows by about the same at both layouts — the futures demo 0.82 to 0.84, the
+round trips 0.77 to 0.85, the publications 0.78 to 0.86, the transaction's rows 0.79 to 0.90
+(`tx_costs`' `Plain` 0.87 and 0.84), `layers` 0.78 to 0.90, the rollback of 1 001 entries 0.77 and
+0.80 —, while the layout's own move (`line-meta-1` over `fn-64`) stays within 0.98 to 1.04
+on them; the section's round trips at 15 workers, which it also runs, are in the records. One row
+is bimodal by process: the rollback of 10 001 undo entries read 78 to 107 µs in ten of its twelve
+runs (the study's sessions 89.7 and 96.2) and 25.3 µs in two, `zeroed-fn-64`'s second and third
+rounds (its first 81.4), each value a median of 15 rollbacks in one process, so the two modes are a
+process's, not a rollback's: the table's 0.279 is that, not the arm alone.
+
+**V3, the tick** (H7; five rounds): the default and `timer-period` builds at `fn-64`, the suites at
+15 and at 63 workers (s):
+
+| row | `fn-64` | `timer-period-fn-64` / `fn-64` |
+|---|---:|---:|
+| the suite at 15 workers: wall, s | 42.0 (41.6–42.1) | 1.011 |
+| the suite at 15 workers: duration_ms, s | 41.9 (41.5–42.0) | 1.011 |
+| the suite at 15 workers: passed tests' duration_ms summed, s | 41.0 (40.7–41.2) | 1.013 |
+| the suite at 63 workers: wall, s | 42.5 (42.1–42.7) | 1.068 |
+| the suite at 63 workers: duration_ms, s | 42.3 (42.0–42.6) | 1.068 |
+| the suite at 63 workers: passed tests' duration_ms summed, s | 41.4 (41.1–41.6) | 1.070 |
+
+The 1 ms timer adds 6.8 % to the suite at 63 workers at `fn-64` (45.3 against 42.5 s, the rounds'
+ranges apart: 45.2 to 46.4 against 42.1 to 42.7) and 1.1 % at 15 workers (42.5 against 42.0), as
+it did with the study's builds (P3.3's finding 5: 45.5 against 42.8 s, and 42.5 against 42.4).
+
+#### The stack (H.5)
+
+The measuring build `placement` (`p10`); every run's report gives where its first worker entered
+the loop. This machine's stack is drawn anew run by run (randomization stays on; Windows has no
+`setarch`), so a pad moves the loop's entry by its size from a random start, and the runs are read
+by the offset each found (H.5). **Stage 1** (H6): `interp`'s five rows under both executors over 36
+pads of 0 to 3 968 bytes in bit-reversed order, the 0-byte pad again after every eight, one run
+each:
+
+| row | executor | runs | median, ms | pad 0, ms (its runs) | the pads' medians over pad 0's | runs 1.10 or more times the row's median (the pad, where the loop was entered) |
+|---|---|---:|---:|---:|---|---|
+| loop | reference | 36 | 674 | 677 (5) | 0.965 (pad 3 840) to 1.278 (pad 2 816) | 1.28 (pad 2 816, at 2 400); 1.26 (pad 1 152, at 2 352) |
+| send | reference | 36 | 1 114 | 1 116 (5) | 0.975 (pad 128) to 1.394 (pad 2 304) | 1.40 (pad 2 304, at 2 352) |
+| Float | reference | 36 | 1 364 | 1 364 (5) | 0.990 (pad 512) to 1.044 (pad 3 072) | none |
+| object | reference | 36 | 583 | 583 (5) | 0.971 (pad 1 280) to 1.132 (pad 2 816) | 1.13 (pad 2 816, at 2 400) |
+| Plain | reference | 36 | 4 256 | 4 262 (5) | 0.980 (pad 1 408) to 1.199 (pad 896) | 1.20 (pad 896, at 2 464) |
+| loop | 1 worker | 36 | 667 | 662 (5) | 0.977 (pad 1 920) to 1.574 (pad 2 688) | 1.56 (pad 2 688, at 2 368); 1.26 (pad 1 536, at 2 352); 1.13 (pad 1 152, at 3 440) |
+| send | 1 worker | 36 | 1 095 | 1 106 (5) | 0.976 (pad 2 048) to 1.039 (pad 128) | none |
+| Float | 1 worker | 36 | 1 352 | 1 350 (5) | 0.992 (pad 2 048) to 1.078 (pad 1 024) | none |
+| object | 1 worker | 36 | 576 | 583 (5) | 0.961 (pad 1 024) to 1.106 (pad 1 152) | 1.12 (pad 1 152, at 2 352) |
+| Plain | 1 worker | 36 | 4 218 | 4 266 (5) | 0.974 (pad 1 280) to 1.013 (pad 3 968) | none |
+
+**Stage 2** (H7): the 0-byte pad and the four pads stage 1 read farthest from it by the driver's
+rule — 2 688, 2 304, 2 816 and 1 536 bytes —, five rounds:
+
+| row | executor | runs | median, ms | pad 0, ms (its runs) | the pads' medians over pad 0's | runs 1.10 or more times the row's median (the pad, where the loop was entered) |
+|---|---|---:|---:|---:|---|---|
+| loop | reference | 25 | 672 | 674 (5) | 0.988 (pad 1 536) to 1.000 (pad 0) | 1.27 (pad 2 688, at 2 400) |
+| send | reference | 25 | 1 106 | 1 106 (5) | 0.995 (pad 2 688) to 1.001 (pad 2 304) | none |
+| Float | reference | 25 | 1 358 | 1 361 (5) | 0.993 (pad 2 304) to 1.002 (pad 1 536) | 1.11 (pad 1 536, at 2 368) |
+| object | reference | 25 | 580 | 580 (5) | 0.995 (pad 2 816) to 1.005 (pad 1 536) | none |
+| Plain | reference | 25 | 4 269 | 4 281 (5) | 0.993 (pad 2 816) to 1.004 (pad 2 688) | none |
+| loop | 1 worker | 25 | 665 | 667 (5) | 0.990 (pad 2 304) to 1.000 (pad 0) | 1.27 (pad 2 304, at 2 352) |
+| send | 1 worker | 25 | 1 092 | 1 104 (5) | 0.984 (pad 2 816) to 1.000 (pad 0) | 1.22 (pad 2 688, at 2 352) |
+| Float | 1 worker | 25 | 1 348 | 1 347 (5) | 0.999 (pad 2 304) to 1.003 (pad 1 536) | none |
+| object | 1 worker | 25 | 572 | 568 (5) | 0.993 (pad 2 688) to 1.018 (pad 2 304) | none |
+| Plain | 1 worker | 25 | 4 221 | 4 249 (5) | 0.986 (pad 2 304) to 1.000 (pad 0) | none |
+
+**By where the loop was entered**, stages 1 and 2 pooled (610 runs, each over its own row's median
+in its stage), every offset between 2 304 and 2 496 bytes into the page:
+
+| entered at, bytes into the page | runs | their times over their rows' medians | the rows |
+|---|---:|---|---|
+| 2 304 | 2 | 1.00, 1.02 | Plain (1 w.), object (ref.) |
+| 2 336 | 1 | 0.97 | object (ref.) |
+| 2 352 | 6 | 1.12, 1.22, 1.26, 1.26, 1.27, 1.40 | loop (1 w.), loop (ref.), object (1 w.), send (1 w.), send (ref.) |
+| 2 368 | 2 | 1.11, 1.56 | Float (ref.), loop (1 w.) |
+| 2 384 | 2 | 1.00, 1.00 | Plain (ref.), send (1 w.) |
+| 2 400 | 7 | 1.04, 1.04, 1.05, 1.08, 1.13, 1.27, 1.28 | Float (1 w.), Float (ref.), loop (ref.), object (ref.) |
+| 2 416 | 5 | 0.99, 0.99, 0.99, 0.99, 1.00 | Float (ref.), Plain (1 w.), object (ref.), send (ref.) |
+| 2 448 | 2 | 0.99, 0.99 | send (1 w.), send (ref.) |
+| 2 464 | 1 | 1.20 | Plain (ref.) |
+| 2 496 | 1 | 1.00 | Float (1 w.) |
+| elsewhere (0–2 303, 2 497–4 095) | 581 | 0.97–1.13, 1 at 1.10 or more | every row |
+
+So the stack's placement moves a row on this machine only where the loop is entered between 2 352
+and 2 464 bytes into a page: every run entered at 2 352 or 2 368 took 1.11 to 1.57 times its row's
+median (eight of eight, six of the ten series among them), at 2 400 the `loop` and `object` rows
+1.13 to 1.28 and `Float` 1.04 to 1.08, at 2 464 one `Plain` run 1.20, while the offsets beside them
+(2 336, 2 384, 2 416, 2 448) and every other offset read 0.97 to 1.13 (the one run at 1.13 entered
+at 3 440). Stage 1's pads, 0.96 to 1.57 of pad 0, are those runs: a pad reaches the band only when
+the run's draw puts it there, so stage 2's pads, stage 1's farthest, read within 0.98 to 1.02 of
+pad 0 while four of their runs entered the band and were slow again. The same offsets slowed P3.7's
+smoke run here (2 352 and 2 368, P3.7's finding 4). Randomization does not reach them: at pad 0 the
+loop was entered at 126 of the 128 16-byte positions of a 2 KiB window, 3 344 to 4 095 and 0 to
+1 280 bytes into the page, in H1's 544 runs of the measuring build — so its rows at pad 0 never met
+the band (another binary's frames would enter elsewhere). The mechanism is not measured here (no
+counter opens without elevation, H.9); a load's 4 KiB alias with an older store, P3.7's candidate
+on Linux, fits a band this narrow.
+
+**The chase at the three sizes** (H6, `platform_costs --only memory --chase-mib 16,32 --streams
+off`, the environment grown to 0, 1 280 and 2 560 bytes, alternating, five rounds; ns per load):
+
+| chase | 0 bytes, ns per load | 1 280 bytes | 2 560 bytes | 1 280 over 0 | 2 560 over 0 |
+|---|---:|---:|---:|---:|---:|
+| 16 MiB | 11.79 (11.32–12.25) | 12.58 (11.42–15.37) | 12.05 (11.21–18.89) | 1.067 | 1.022 |
+| 32 MiB | 49.60 (41.05–54.00) | 44.79 (37.74–51.07) | 45.22 (43.42–55.21) | 0.903 | 0.912 |
+
+The environment's size moves neither chase beyond its own runs' range here (the 32 MiB chase at an
+L3 slice's edge spreads 38 to 55 ns run to run, as in the study).
+
+#### The data (H.4)
+
+The measuring build `placement` (`p10`) under `MT_PLACEMENT`, every run reporting (H1). **The
+method cache's counts** (`data-counts`: one run of each row under both executors and of the
+reference suite; `data-random`'s twelve runs of each row besides):
+
+| row | hits | misses | evictions | clears | collections | the same under both executors and in data-random's 12 runs |
+|---|---:|---:|---:|---:|---:|---|
+| loop | 51 | 63 | 0 | 1 | 0 | yes |
+| send | 4 000 059 | 64 | 0 | 1 | 0 | yes |
+| SmallInteger | 51 | 63 | 0 | 1 | 0 | yes |
+| Float | 2 000 061 | 75 | 3 | 4 | 3 | yes |
+| object | 2 000 045 | 70 | 3 | 5 | 4 | yes |
+| Array | 4 000 019 | 106 | 1 | 22 | 21 | yes |
+| garbage | 200 055 | 203 | 4 | 62 | 61 | yes |
+| Plain | 20 318 171 | 60 | 0 | 1 | 0 | yes |
+
+| the reference suite's run | wall, s | hits | misses | evictions | clears | collections |
+|---|---:|---:|---:|---:|---:|---:|
+| data-counts | 42.6 | 164 781 274 | 3 403 051 | 3 230 790 | 1 076 | 147 |
+| data-random, round 1 | 42.8 | 164 770 810 | 3 400 652 | 3 228 329 | 1 076 | 147 |
+| data-random, round 2 | 42.6 | 164 741 399 | 3 400 574 | 3 228 278 | 1 076 | 147 |
+| data-random, round 3 | 42.9 | 164 755 091 | 3 403 616 | 3 231 375 | 1 076 | 147 |
+| data-random, round 4 | 42.8 | 164 758 200 | 3 403 708 | 3 231 481 | 1 076 | 147 |
+| data-random, round 5 | 42.5 | 164 753 645 | 3 400 449 | 3 228 134 | 1 076 | 147 |
+| data-random, round 6 | 42.6 | 164 441 517 | 3 689 735 | 3 517 466 | 1 076 | 147 |
+
+Every `interp` row's counts are one pattern: the same in its `data-counts` run under both executors
+and in `data-random`'s six runs under each, and in `data-layout` the shifts change an eviction or
+two and the offsets nothing (the amendment's Found 1). The reference suite's are not one value: its
+misses read 3.40 million in six of its seven runs and 3.69 million in one (`data-random`'s sixth),
+the evictions with them, its clears (1 076) and collections (147) always the same — two modes some
+290 000 misses apart (tests bound to time or entropy taking other paths, P3.7's finding 6), at 42.5
+to 42.9 s either way.
+
+**The virtual shifts and the real offsets** (`data-layout`; three rounds; each configuration's
+median over the measuring build's `default` in the same invocation): `shift=K` opens the image 8 × K
+bytes above its usual base (the cache's slots resampled, nothing else), `offset=B` lends each
+semispace from B bytes past a 2 MiB boundary (Windows' own placement, `offset=none` in `default`,
+puts a semispace on a 64 KiB boundary):
+
+| row | executor | `default`, ms | `shift=1` | `shift=2` | `shift=3` | `shift=5` | `shift=8` | `offset=0` | `offset=16` | `offset=2048` | shifts | offsets |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| loop | reference | 665 (663–684) | 1.012 | 1.024 | 1.005 | 1.009 | 1.011 | 1.011 | 1.006 | 1.033 | 1.005–1.024 | 1.006–1.033 |
+| send | reference | 1 104 (1 101–1 116) | 1.005 | 1.002 | 0.998 | 1.010 | 1.000 | 1.000 | 0.998 | 0.992 | 0.998–1.010 | 0.992–1.000 |
+| SmallInteger | reference | 833 (823–848) | 0.971 | 0.976 | 0.998 | 0.975 | 0.989 | 0.980 | 0.977 | 0.990 | 0.971–0.998 | 0.977–0.990 |
+| Float | reference | 1 354 (1 351–1 359) | 1.009 | 1.002 | 1.003 | 1.006 | 1.007 | 0.996 | 1.001 | 1.004 | 1.002–1.009 | 0.996–1.004 |
+| object | reference | 571 (565–577) | 1.000 | 1.011 | 1.000 | 1.018 | 1.016 | 1.018 | 1.005 | 1.012 | 1.000–1.018 | 1.005–1.018 |
+| Array | reference | 1 102 (1 097–1 122) | 0.991 | 1.000 | 0.984 | 0.988 | 0.986 | 1.002 | 0.993 | 0.984 | 0.984–1.000 | 0.984–1.002 |
+| garbage | reference | 558 (557–558) | 1.014 | 1.011 | 1.014 | 0.991 | 1.022 | 1.007 | 0.986 | 1.002 | 0.991–1.022 | 0.986–1.007 |
+| Plain | reference | 4 288 (4 265–4 301) | 0.998 | 0.997 | 0.994 | 0.990 | 0.995 | 0.992 | 0.987 | 0.996 | 0.990–0.998 | 0.987–0.996 |
+| loop | 1 worker | 667 (653–669) | 0.999 | 1.000 | 0.996 | 1.001 | 0.993 | 0.987 | 0.990 | 1.000 | 0.993–1.001 | 0.987–1.000 |
+| send | 1 worker | 1 095 (1 081–1 099) | 1.007 | 0.999 | 0.995 | 1.002 | 1.000 | 0.994 | 1.005 | 1.004 | 0.995–1.007 | 0.994–1.005 |
+| SmallInteger | 1 worker | 802 (798–816) | 1.020 | 1.016 | 1.007 | 1.017 | 1.016 | 1.014 | 1.012 | 1.017 | 1.007–1.020 | 1.012–1.017 |
+| Float | 1 worker | 1 362 (1 345–1 384) | 0.994 | 0.994 | 0.992 | 0.989 | 0.996 | 0.990 | 1.003 | 0.997 | 0.989–0.996 | 0.990–1.003 |
+| object | 1 worker | 584 (569–587) | 0.986 | 0.979 | 0.997 | 0.981 | 0.990 | 0.983 | 0.986 | 0.983 | 0.979–0.997 | 0.983–0.986 |
+| Array | 1 worker | 1 096 (1 080–1 096) | 0.990 | 0.995 | 0.987 | 0.991 | 1.009 | 0.982 | 0.979 | 0.993 | 0.987–1.009 | 0.979–0.993 |
+| garbage | 1 worker | 563 (552–566) | 1.004 | 0.979 | 0.991 | 1.004 | 0.993 | 0.995 | 0.980 | 0.996 | 0.979–1.004 | 0.980–0.996 |
+| Plain | 1 worker | 4 219 (4 136–4 297) | 1.000 | 0.986 | 1.003 | 1.006 | 0.998 | 0.995 | 0.991 | 1.012 | 0.986–1.006 | 0.991–1.012 |
+
+The shifts and offsets move the rows by 0.971 to 1.033 against the measuring build's own
+`default`, most within the rounds' own spread: the largest, `SmallInteger`'s 0.971 to 0.998 on the
+reference executor, sit under a `default` whose own rounds span 823 to 848 ms, and `loop`'s 1.033
+at `offset=2048` is the reference executor's alone. **Randomization as it is** (`data-random`: six
+rounds of each row, the measuring build at its defaults) moves a row 0.969 to 1.065 run to run,
+each run entering the loop at another 16-byte position of the 2 KiB window above and placing its
+semispaces at another 64 KiB step within 2 MiB:
+
+| row | executor | ms over six runs | run to run, over the median | the loop's entries (page offsets) | the semispaces (offsets within 2 MiB, KiB) |
+|---|---|---:|---|---|---|
+| loop | reference | 670 (658–678) | 0.983–1.013 | 3 728, 288, 528, 176, 80, 3 472 | 1 024, 960, 768, 0, 384, 1 792 |
+| send | reference | 1 110 (1 094–1 142) | 0.986–1.029 | 224, 1 184, 4 080, 3 344, 208, 3 472 | 832, 448, 1 536, 1 280, 1 664, 640 |
+| SmallInteger | reference | 819 (801–832) | 0.978–1.016 | 864, 3 472, 176, 3 584, 3 520, 192 | 1 600, 1 600, 1 536, 1 216, 0, 1 472 |
+| Float | reference | 1 360 (1 351–1 376) | 0.994–1.012 | 1 056, 368, 432, 3 920, 912, 3 504 | 320, 1 856, 1 728, 1 856, 576, 128 |
+| object | reference | 578 (569–586) | 0.984–1.014 | 4 016, 416, 3 888, 3 936, 512, 1 056 | 64, 768, 1 792, 704, 448, 0 |
+| Array | reference | 1 097 (1 087–1 100) | 0.991–1.003 | 688, 3 520, 640, 832, 480, 3 744 | 832, 256, 64, 256, 832, 1 088 |
+| garbage | reference | 564 (549–575) | 0.974–1.020 | 3 952, 3 376, 384, 3 504, 912, 3 648 | 448, 256, 1 408, 256, 768, 0 |
+| Plain | reference | 4 268 (4 245–4 319) | 0.995–1.012 | 192, 1 024, 144, 1 136, 384, 352 | 704, 640, 704, 960, 512, 384 |
+| loop | 1 worker | 672 (658–690) | 0.979–1.027 | 768, 1 168, 960, 3 424, 3 648, 64 | 448, 640, 256, 512, 1 088, 1 856 |
+| send | 1 worker | 1 092 (1 089–1 119) | 0.997–1.025 | 1 136, 976, 4 064, 624, 672, 608 | 1 664, 768, 128, 384, 1 216, 320 |
+| SmallInteger | 1 worker | 824 (814–833) | 0.988–1.012 | 768, 1 120, 208, 4 080, 3 984, 1 168 | 1 152, 1 408, 1 920, 1 088, 128, 1 536 |
+| Float | 1 worker | 1 344 (1 340–1 370) | 0.997–1.019 | 352, 448, 1 024, 800, 1 264, 208 | 128, 1 408, 1 024, 64, 384, 1 472 |
+| object | 1 worker | 564 (563–601) | 0.997–1.065 | 976, 1 264, 432, 96, 960, 4 016 | 576, 1 600, 1 472, 704, 960, 704 |
+| Array | 1 worker | 1 080 (1 074–1 097) | 0.994–1.015 | 1 280, 3 632, 160, 352, 3 760, 704 | 64, 1 728, 1 920, 704, 0, 0 |
+| garbage | 1 worker | 568 (550–579) | 0.969–1.020 | 3 344, 352, 544, 480, 3 472, 3 568 | 1 472, 1 856, 1 536, 576, 1 216, 256 |
+| Plain | 1 worker | 4 252 (4 177–4 259) | 0.982–1.002 | 608, 1 152, 80, 320, 1 008, 4 016 | 1 408, 1 792, 768, 1 984, 1 664, 1 792 |
+
+#### Each row's placement ranges (H.1)
+
+Per `interp` row and executor: `default`'s time in each session; the code set's builds over
+`default` in each session (the ratios' range, `default`'s 1 among them); the session spread (the
+second session over the first, for `default`, `fn-64` and `cgu-1`); the data's shifts and offsets
+and randomization's run-to-run range (the measuring build over its own `default`); the stack's stage
+2 (each pad's median over pad 0's). Stage 1's band (above) lies outside every range here: a stack
+placement reached only through a pad.
+
+| row | executor | `default`, ms: S1; S2 | code S1 (10 builds) | code S2 (5 builds) | S2 / S1 (default; fn-64; cgu-1) | data: shifts | data: offsets | randomization, run to run | stack: stage 2's pads |
+|---|---|---|---|---|---|---|---|---|---|
+| loop | reference | 662 (660–662); 668 (665–682) | 1.000–1.014 | 0.993–1.000 | 1.009; 1.000; 1.005 | 1.005–1.024 | 1.006–1.033 | 0.983–1.013 | 0.988–1.000 |
+| send | reference | 1 090 (1 088–1 118); 1 114 (1 094–1 118) | 0.972–1.016 | 0.967–1.000 | 1.022; 0.996; 1.016 | 0.998–1.010 | 0.992–1.000 | 0.986–1.029 | 0.995–1.001 |
+| SmallInteger | reference | 817 (812–821); 824 (822–847) | 1.000–1.020 | 0.992–1.007 | 1.009; 1.006; 1.006 | 0.971–0.998 | 0.977–0.990 | 0.978–1.016 | – |
+| Float | reference | 1 299 (1 286–1 311); 1 291 (1 286–1 316) | 0.994–1.042 | 1.000–1.037 | 0.994; 1.001; 1.005 | 1.002–1.009 | 0.996–1.004 | 0.994–1.012 | 0.993–1.002 |
+| object | reference | 582 (574–587); 587 (582–613) | 0.986–1.015 | 0.963–1.024 | 1.009; 0.979; 1.026 | 1.000–1.018 | 1.005–1.018 | 0.984–1.014 | 0.995–1.005 |
+| Array | reference | 1 077 (1 067–1 090); 1 087 (1 084–1 107) | 0.972–1.020 | 0.965–1.000 | 1.009; 0.992; 1.007 | 0.984–1.000 | 0.984–1.002 | 0.991–1.003 | – |
+| garbage | reference | 549 (544–553); 552 (548–557) | 0.993–1.091 | 0.996–1.072 | 1.005; 0.997; 0.989 | 0.991–1.022 | 0.986–1.007 | 0.974–1.020 | – |
+| Plain | reference | 4 300 (4 270–4 333); 4 299 (4 269–4 335) | 0.939–1.000 | 0.946–1.000 | 1.000; 1.007; 0.999 | 0.990–0.998 | 0.987–0.996 | 0.995–1.012 | 0.993–1.004 |
+| loop | 1 worker | –; 652 (650–660) | – | 1.000–1.011 | – | 0.993–1.001 | 0.987–1.000 | 0.979–1.027 | 0.990–1.000 |
+| send | 1 worker | –; 1 096 (1 083–1 100) | – | 0.965–1.000 | – | 0.995–1.007 | 0.994–1.005 | 0.997–1.025 | 0.984–1.000 |
+| SmallInteger | 1 worker | –; 809 (799–811) | – | 0.994–1.000 | – | 1.007–1.020 | 1.012–1.017 | 0.988–1.012 | – |
+| Float | 1 worker | –; 1 288 (1 273–1 294) | – | 0.997–1.044 | – | 0.989–0.996 | 0.990–1.003 | 0.997–1.019 | 0.999–1.003 |
+| object | 1 worker | –; 577 (573–585) | – | 0.977–1.009 | – | 0.979–0.997 | 0.983–0.986 | 0.997–1.065 | 0.993–1.018 |
+| Array | 1 worker | –; 1 076 (1 064–1 092) | – | 0.969–1.000 | – | 0.987–1.009 | 0.979–0.993 | 0.994–1.015 | – |
+| garbage | 1 worker | –; 553 (545–579) | – | 1.000–1.076 | – | 0.979–1.004 | 0.980–0.996 | 0.969–1.020 | – |
+| Plain | 1 worker | –; 4 233 (4 183–4 297) | – | 0.954–1.000 | – | 0.986–1.006 | 0.991–1.012 | 0.982–1.002 | 0.986–1.000 |
+
+So on this machine the code's layout is the largest placement: up to 6 % on `Plain` (every build
+faster than `default`), 9 % on `garbage` (four function-aligned builds slower) and 4 % on `Float`,
+against sessions 0.979 to 1.026 apart; the data's shifts and offsets move a row 0.971 to 1.033 and
+randomization 0.969 to 1.065 run to run, of the rounds' own size; the stack's pads 0.984 to 1.018
+in stage 2 — until a run enters the loop in the band at 2 352 to 2 464 bytes, which only a pad
+reaches here (above).
+
+#### The default build: a third session of the study's binary
+
+`default`'s rows here beside the study's two sessions of the same binary (S's code; slice P3.3's
+H02 and H16 for `interp` at 0 bytes, H01 and H15 for the reference suite; ms, the suite s):
+
+| row | executor | the study: H02 | H16 | here: H2 | here: H8 | here: H9 | here over the study's t |
+|---|---|---:|---:|---:|---:|---:|---|
+| loop | reference | 669 (665–675) | 666 (662–678) | 662 (660–662) | 668 (665–682) | – | H2 0.992; H8 1.001 |
+| send | reference | 1 104 (1 094–1 147) | 1 121 (1 093–1 129) | 1 090 (1 088–1 118) | 1 114 (1 094–1 118) | – | H2 0.980; H8 1.001 |
+| SmallInteger | reference | 811 (809–815) | 806 (799–814) | 817 (812–821) | 824 (822–847) | – | H2 1.011; H8 1.019 |
+| Float | reference | 1 284 (1 273–1 294) | 1 288 (1 275–1 295) | 1 299 (1 286–1 311) | 1 291 (1 286–1 316) | – | H2 1.010; H8 1.004 |
+| object | reference | 585 (579–597) | 584 (572–596) | 582 (574–587) | 587 (582–613) | – | H2 0.996; H8 1.004 |
+| Array | reference | 1 084 (1 079–1 093) | 1 078 (1 072–1 088) | 1 077 (1 067–1 090) | 1 087 (1 084–1 107) | – | H2 0.996; H8 1.006 |
+| garbage | reference | 556 (548–577) | 554 (545–561) | 549 (544–553) | 552 (548–557) | – | H2 0.989; H8 0.995 |
+| Plain | reference | 4 287 (4 270–4 321) | 4 269 (4 190–4 300) | 4 300 (4 270–4 333) | 4 299 (4 269–4 335) | – | H2 1.005; H8 1.005 |
+| loop | 1 worker | 659 (650–684) | 656 (654–670) | – | 652 (650–660) | – | H8 0.992 |
+| send | 1 worker | 1 089 (1 080–1 092) | 1 092 (1 089–1 114) | – | 1 096 (1 083–1 100) | – | H8 1.005 |
+| SmallInteger | 1 worker | 806 (800–822) | 806 (791–812) | – | 809 (799–811) | – | H8 1.004 |
+| Float | 1 worker | 1 274 (1 269–1 305) | 1 279 (1 272–1 284) | – | 1 288 (1 273–1 294) | – | H8 1.009 |
+| object | 1 worker | 575 (570–583) | 585 (571–590) | – | 577 (573–585) | – | H8 0.995 |
+| Array | 1 worker | 1 077 (1 072–1 084) | 1 095 (1 062–1 096) | – | 1 076 (1 064–1 092) | – | H8 0.991 |
+| garbage | 1 worker | 554 (547–558) | 551 (543–575) | – | 553 (545–579) | – | H8 1.001 |
+| Plain | 1 worker | 4 256 (4 229–4 273) | 4 238 (4 187–4 266) | – | 4 233 (4 183–4 297) | – | H8 0.997 |
+| the reference suite, wall s | reference | 42.2 (42.0–42.3) | 42.1 (42.0–42.2) | 42.1 (42.0–42.2) | – | 42.2 (42.0–43.3) | H2 0.999; H9 1.001 |
+
+`default` reads 0.980 to 1.019 of the study's t (H2's three rounds and H8's five), within the
+study's own two sessions' spread (up to 1.7 % apart: `send`, the one-worker `Array`), and the
+reference suite 42.1 s in H2 and 42.2 s in H9 against the study's 42.2 and 42.1: the study's binary
+measured a third time, a day later.
 
 ### The three machines compared
 
