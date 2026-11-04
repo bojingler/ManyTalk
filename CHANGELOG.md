@@ -139,6 +139,15 @@ from 0.1.0 on.
   method cache, measured, and the measuring kit's three findings fixed; `x86-64-v3` left to specific
   builds, not the released baseline; ADR-025's question 3 decided (d): every baseline row with a
   reshuffle's range beside it, each change measured over two code layouts.
+- ADR-026 (Proposed, 2026-11-04), the design of the platform levers by the owner's decisions D60
+  and D61 ([ADR-026](docs/adr/ADR-026-platform-levers.md)): the heap's access path on Windows
+  without the arm's cost per word (the committed words borrowed once per operation, the commit
+  ahead of the carves kept), the interpreter in one codegen unit (the whole build or the
+  interpreter's crate), the segment heap on Windows through the application manifest, a
+  high-resolution timer thread for the runtime's sleeps on Windows, a larger or two-way method cache
+  chosen by its counts, and the measuring kit's three findings fixed; each lever kept by its rule
+  over two code layouts; ManyTalk 0.2.1 proposed; the slices of streams `WS-P4`, `WS-N3` and
+  `WS-A13` and five questions for the owner. Documentation only.
 
 ## [0.2.0] - 2026-11-02
 
