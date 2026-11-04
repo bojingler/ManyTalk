@@ -686,7 +686,7 @@ class LeversDriverTests(unittest.TestCase):
         extra = ps.with_extras(ps.studies(RELEASE)["lever-cache"], ["cache-addr=abc123"])
         self.assertEqual([c.name for c in extra.configs][-2:], ["cache-addr-L0", "cache-addr-L1"])
         self.assertEqual(extra.levers, ("cache", "cache-addr"))
-        idle = next(c for c in extra.commands if c.id == "cache.level0-idle")
+        idle = next(c for c in extra.commands if c.id == "cache.level0-idle-1280")
         self.assertIn("cache-addr-L1", [c.name for c in extra.configs_of(idle)], "the extra runs every row")
         for bad, why in ((["cache=x"], "of that role"), (["Bad=x"], "lower-case"), (["noequals"], "NAME=COMMIT")):
             with self.assertRaisesRegex(RuntimeError, why):

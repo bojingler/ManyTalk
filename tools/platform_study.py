@@ -751,8 +751,9 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
         heap_rows += [
             bench("heap.gc_costs", "gc_costs", "--only", "heap", "--workers", "1,15", workers="1,15", rounds=3),
             bench("heap.commit", "platform_costs", "--only", "commit", workers="in-process", skip=in_process),
+            # Three rounds, the longest benches' (C.3): with eight builds at five it passes a hold.
             bench("heap.d59-sched", "sched_costs", "--only", "futures-demo,futures-loops,publication", "--workers",
-                  "1", workers="1"),
+                  "1", workers="1", rounds=3),
             bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference"),
             Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
         ]
@@ -762,7 +763,7 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
                       "Windows V4's rows that survived placement and the commit charge, everywhere the guard rows",
         heap_builds, heap_rows, ("heap",), systems, switch)
     ts_rows = guard_rows(facts) + [
-        bench("ts.timer", "platform_costs", "--only", "timer", workers="reference, 1; in-process"),
+        bench("ts.timer", "platform_costs", "--only", "timer", workers="reference, 1; in-process", rounds=3),
         bench("ts.commit-process-spawn", "platform_costs", "--only", "commit,process,spawn",
               workers="in-process; processes"),
         suite("ts.suite-15", 15),
@@ -772,7 +773,11 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
                                "the timer's probe and rows, the allocator's, process and spawn rows, the suites at "
                                "the reference executor, 15 and 63 workers, and the guard rows",
         base + lever_pair("timer") + lever_pair("segment"), ts_rows, ("timer", "segment"), ("Windows",))
-    cache_rows = guard_rows(facts) + [bench("cache.level0-idle", "level0_costs", "--only", "idle", workers="1,15")]
+    # The cache's price, level0_costs' idle rows: an invocation takes about five minutes on the release
+    # machine, so one command an environment size (its --pads), three rounds (the longest benches, C.3).
+    idle = [bench(f"cache.level0-idle-{pad}", "level0_costs", "--only", "idle", "--pads", str(pad), workers="1,15",
+                  rounds=3) for pad in (0, 1280, 2560)]
+    cache_rows = guard_rows(facts) + idle
     if default != 15:
         cache_rows.insert(3, suite("cache.suite-15", 15))
     out["lever-cache"] = lever_study(
@@ -784,7 +789,7 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     # The candidate's rows: the guard rows, each price, and every target row of this machine once
     # (the 15-worker suite and the allocator's rows shared by the cache, the heap and the segment heap).
     by_id = {row.id: row for row in heap_rows + ts_rows + cache_rows}
-    rows = guard_rows(facts) + [build_time, by_id["cache.level0-idle"]]
+    rows = guard_rows(facts) + [build_time] + idle
     if windows:
         rows += [replace(by_id[i], skip=()) for i in ("ts.suite-15", "heap.gc_costs", "heap.d59-sched",
                                                        "heap.d59-layers", "heap.charge", "ts.timer",
@@ -2429,7 +2434,8 @@ def invocation_cost(record: dict, reading: float, shares: dict) -> float:
 # parent's invocation it takes where the records predate the split (an executor of two, a worker
 # count of two).
 SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp", 0.5),
-              "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5)}
+              "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5),
+              **{f"cache.level0-idle-{pad}": ("cache.level0-idle", 1 / 3) for pad in (0, 1280, 2560)}}
 
 
 def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | None = None, shares: dict | None = None,
