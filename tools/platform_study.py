@@ -410,6 +410,7 @@ def studies(facts: machine.Facts, choices: dict | None = None) -> dict[str, Stud
         configs=(Config("default", env=(filler,)), Config("hugetlb", env=(tunable,))),
         systems=("Linux",))
     sets.update(follow_up_studies(facts, choices))
+    sets.update(levers_studies(facts, choices))
     return sets
 
 
@@ -619,6 +620,31 @@ def follow_up_studies(facts: machine.Facts, choices: dict | None = None) -> dict
                                             "without, alternating", (
         bench("perf-check.interp", "platform_costs", *interp_both, workers="reference, 1"),),
         configs=(Config("plain"), Config("perf", bench_args=("--perf", PERF_EVENTS))), systems=("Linux",), rounds=5)
+    return out
+
+
+# --- the platform levers (ADR-026 B.6, C.1 to C.4; slice WS-P4.1) ----------------------------
+
+# The run option of the measuring build that feeds every method-cache lookup to B.5's simulated
+# caches (`mt_interp::send::placement`), whose counts the report adds.
+CACHE_SIMS = ("MT_CACHE_SIMS", "on")
+
+
+def levers_studies(facts: machine.Facts, choices: dict | None = None) -> dict[str, Study]:
+    """The platform levers' sets (ADR-026 B.6, C.3) as this machine runs them."""
+    out: dict[str, Study] = {}
+    measuring = (follow_up_builds(facts)["placement"],)
+    interp_both = ("--only", "interp", "--executors", "reference,1")
+    sims = (CACHE_SIMS,)
+    out["cache-counts"] = Study(
+        "cache-counts", "B.5's candidate caches counted (ADR-026 B.5, B.6 item 5): interp under both executors and "
+                        "the reference suite on the measuring build, MT_CACHE_SIMS=on, every run reported; three "
+                        "rounds, no quiet wait needed (the counts depend on the virtual layout alone)", (
+            Command("cache-counts.interp", "bench", "platform_costs", interp_both + ("--placements", "default"),
+                    "reference, 1", runs=3, env=sims),
+            Command("cache-counts.suite", "suite", "manytalk test", (), "reference", one_run=True,
+                    env=(("MT_PLACEMENT", PLACEMENT_ZERO),) + sims, report=True)),
+        builds=measuring, rounds=3)
     return out
 
 
@@ -1069,12 +1095,18 @@ def hot_functions(binary: Path) -> dict:
     return hot_functions_from_nm(text, page_size())
 
 
-def check_pe(binary: Path) -> dict:
+def check_pe(binary: Path, tree: Path = ROOT) -> dict:
     """``tools/pe_imports.py --check`` of a Windows build's ``manytalk.exe`` (H.3): no C runtime DLL
-    among its imports, an 8 MiB main stack (ADR-024 A.4, E.1)."""
-    done = subprocess.run([sys.executable, str(ROOT / "tools" / "pe_imports.py"), str(binary), "--check"],
-                          capture_output=True, timeout=120)
-    return {"ok": done.returncode == 0, "output": done.stdout.decode("utf-8", errors="replace").strip()
+    among its imports, an 8 MiB main stack (ADR-024 A.4, E.1). Since slice WS-P4.1 the check is the
+    build's own tree's — the ``tools/pe_imports.py`` of the commit it was built from —, so that every
+    build is checked by its own commit's rules: a lever's manifest by the check that requires it, the
+    base by the check of its own (the integrator's ruling for WS-N3.3's manifest, 2026-11-04)."""
+    tool = tree / "tools" / "pe_imports.py"
+    if not tool.exists():
+        tool = ROOT / "tools" / "pe_imports.py"
+    done = subprocess.run([sys.executable, str(tool), str(binary), "--check"], capture_output=True, timeout=120)
+    return {"ok": done.returncode == 0, "tool": str(tool),
+            "output": done.stdout.decode("utf-8", errors="replace").strip()
             + done.stderr.decode("utf-8", errors="replace").strip()}
 
 
@@ -1102,7 +1134,7 @@ def build_tree(tree: Path, build: Build, image: Path, log, limit: float, map_fil
     benches = bench_executables(done.stdout.decode("utf-8", errors="replace"))
     manytalk_path = tree / "target" / "release" / f"manytalk{EXE}"
     if WINDOWS:
-        checked = check_pe(manytalk_path)
+        checked = check_pe(manytalk_path, tree)
         say(log, f"build {build.name}: tools/pe_imports.py --check: {checked['output']}")
         if not checked["ok"]:
             raise RuntimeError(f"{build.name}: manytalk.exe fails tools/pe_imports.py --check (ADR-024 A.4)")
