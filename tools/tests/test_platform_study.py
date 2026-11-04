@@ -563,20 +563,34 @@ class LeversDriverTests(unittest.TestCase):
             code, lines, left, _ = self.hold(tmp, study, [0.5] * 5, binaries, out=str(tmp / "out2"))
             self.assertEqual((code, left, lines[0]["settle"]), (0, [], []), "nothing built: no settle")
 
+    @staticmethod
+    def runnable(path: Path, body: str, tag: str) -> Path:
+        """A stub executable that ``subprocess`` starts directly on any system: a script under its
+        shebang, on Windows a batch file that runs it with this interpreter; ``tag`` changes its
+        bytes."""
+        script = path.with_name(path.name + "-stub.py")
+        script.write_text(body, encoding="utf-8", newline="\n")
+        if ps.WINDOWS:
+            exe = path.with_suffix(".cmd")
+            exe.write_text(f'@echo off\r\nrem {tag}\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8",
+                           newline="")
+            return exe
+        path.write_text(f"#!/usr/bin/env python3\n# {tag}\n{body}", encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+        return path
+
     def test_an_image_is_written_only_when_its_binary_or_corpus_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "corpus").mkdir()
             (tmp / "corpus" / "A.st").write_text("Object subclass: #A\n")
-            binary = tmp / "manytalk"
-            binary.write_text("#!/usr/bin/env python3\nimport sys\nopen(sys.argv[sys.argv.index('-o') + 1], 'w')"
-                              ".write('image')\n# one\n", encoding="utf-8", newline="\n")
-            binary.chmod(0o755)
+            body = "import sys\nopen(sys.argv[sys.argv.index('-o') + 1], 'w').write('image')\n"
+            binary = self.runnable(tmp / "manytalk", body, "one")
             image = tmp / "target" / "study-kernel.mtimage"
             self.assertTrue(ps.ensure_image(binary, tmp, image, 60))
             self.assertTrue(image.exists() and (tmp / "target" / "study-kernel.mtimage.stamp").exists())
             self.assertFalse(ps.ensure_image(binary, tmp, image, 60), "the same binary and corpus")
-            binary.write_text(binary.read_text().replace("# one", "# two"), encoding="utf-8", newline="\n")
+            binary = self.runnable(tmp / "manytalk", body, "two")
             self.assertTrue(ps.ensure_image(binary, tmp, image, 60), "the binary changed")
             (tmp / "corpus" / "A.st").write_text("Object subclass: #B\n")
             self.assertTrue(ps.ensure_image(binary, tmp, image, 60), "the corpus changed")
@@ -619,7 +633,7 @@ class LeversDriverTests(unittest.TestCase):
                     ps.resolve_commits(repo, [bad])
 
     def test_the_one_unit_check_falls_back_to_fn_32_where_the_seed_moves_nothing(self):
-        hot = {"/l0/manytalk": 1600, "/moved/manytalk": 96, "/kept/manytalk": 1600, "/fn32/manytalk": 2112}
+        hot = {"l0": 1600, "moved": 96, "kept": 1600, "fn32": 2112}  # by the stand-in binary's directory
         obtained = []
 
         def obtain(args, build, tree, image, log, map_file):
@@ -627,7 +641,7 @@ class LeversDriverTests(unittest.TestCase):
             return ps.Binaries(tree, Path("/fn32/manytalk"), image)
 
         saved = (ps.hot_functions, ps.obtain, ps.archive_tree)
-        ps.hot_functions = lambda binary: {"step": {"page_offset": hot[str(binary)]}}
+        ps.hot_functions = lambda binary: {"step": {"page_offset": hot[Path(binary).parent.name]}}
         ps.obtain = obtain
         ps.archive_tree = lambda repo, commit, tree: None
         try:
@@ -710,7 +724,8 @@ class LeversDriverTests(unittest.TestCase):
                          ["cargo", "build", "--release", "-p", "manytalk", "--features", "zeroed-semispaces"])
         self.assertEqual(ps.argv_of(ps.Command("p", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
                                     binaries, hold, None, True, switch),
-                         ["/t/manytalk", "run", "--image", "/t/k.mtimage", "--zeroed-semispaces", "--eval", "3 + 4"])
+                         [str(Path("/t/manytalk")), "run", "--image", str(Path("/t/k.mtimage")), "--zeroed-semispaces",
+                          "--eval", "3 + 4"])
         suite = ps.argv_of(ps.suite("s", 15), binaries, hold, Path("/o/r.json"), True, switch)
         self.assertEqual(suite[-3:], ["--workers", "15", "--zeroed-semispaces"])
         bench = ps.argv_of(ps.bench("x", "platform_costs", "--only", "interp"), binaries, hold, None, True, switch)
