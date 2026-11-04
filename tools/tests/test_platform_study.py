@@ -994,6 +994,8 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertEqual(ps.plan_holds(study, records, "macOS", runs=2)["holds"][0]["commands"][1]["rounds"], 2)
         self.assertEqual(ps.bench_name(records[1]), "platform_costs")
         self.assertEqual(ps.bench_name(records[2]), "suite")
+        windows = {"argv": ["C:\\t\\k1\\target\\release\\deps\\platform_costs-0123456789abcdef.exe"]}
+        self.assertEqual(ps.bench_name(windows), "platform_costs", "a Windows record read on the Mac")
         held = [dict(records[1], stdout="3 runs, 1 repeated, 0 kept marked", readings={"before": [2.0, 0.5]}),
                 dict(records[2], **{"try": 2, "readings": {"before": [0.5]}})]
         self.assertEqual(ps.repeat_shares(held), {"benches": {"platform_costs": 1 / 3}, "suite": 1.0,

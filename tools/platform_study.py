@@ -2355,7 +2355,7 @@ def bench_name(record: dict) -> str:
     if "test" in argv[1:3] and "--coverage" in argv:
         return "suite"
     for word in argv:
-        name = Path(word).name
+        name = re.split(r"[\\/]", word)[-1]  # a Windows record's paths read anywhere
         if re.fullmatch(r"[a-z0-9_]+-[0-9a-f]{16}(\.exe)?", name):
             return name.rsplit("-", 1)[0]
     return kind or "?"
