@@ -2610,7 +2610,7 @@ def keep_verdicts(records: list[dict]) -> dict:
     for record in records:
         if record.get("kind") == "hold":
             m = record.get("machine") or {}
-            holds[record.get("set")] = (m.get("system"), m.get("model"))
+            holds[record.get("set")] = (m.get("system"), m.get("model") or m.get("processor"))
     for record in records:
         if record.get("kind") != "run" or record.get("status") != 0 or not str(record.get("set", "")).startswith("lever-"):
             continue
