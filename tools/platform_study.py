@@ -701,14 +701,19 @@ def guard_rows(facts: machine.Facts) -> list[Command]:
     """ADR-026 A.1's guard rows, every lever's: ``interp`` under the reference executor and on one
     worker, the reference suite and the suite at the machine's default worker count, ``tx_costs``'
     C.1 loop and empty transaction, and ``family_costs``' scaling on 1 and 15 workers (three rounds:
-    the scaling rows, C.3)."""
+    the scaling rows, C.3) — ``interp`` and the scaling one command an executor or a worker count,
+    so that ``plan`` can put them in holds apart (each, with six builds, near a hold on the owner's
+    Windows machine)."""
     default = default_workers(facts)
     return [
-        bench("G.interp", "platform_costs", "--only", "interp", "--executors", "reference,1", workers="reference, 1"),
+        bench("G.interp-reference", "platform_costs", "--only", "interp", "--executors", "reference",
+              workers="reference"),
+        bench("G.interp-1", "platform_costs", "--only", "interp", "--executors", "1", workers="1"),
         suite("G.suite-reference", None),
         suite(f"G.suite-{default}-default", default),
         bench("G.tx_costs", "tx_costs", "--only", "plain,rollback", workers="reference"),
-        bench("G.family_costs", "family_costs", "--only", "scaling", "--workers", "1,15", workers="1,15", rounds=3),
+        bench("G.family_costs-1", "family_costs", "--only", "scaling", "--workers", "1", workers="1", rounds=3),
+        bench("G.family_costs-15", "family_costs", "--only", "scaling", "--workers", "15", workers="15", rounds=3),
     ]
 
 
@@ -2446,22 +2451,32 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
     for command in study.commands:
         seen = by_command.get(command.id, {})
         if not seen:
+            # A command split since the records were made (`G.interp-reference` from `G.interp`): its
+            # share of the run it was split from, the parent's cost over the commands derived from it.
+            parent = command.id.rsplit("-", 1)[0]
+            siblings = [c for c in study.commands if c.id.rsplit("-", 1)[0] == parent and c.id != parent]
+            if parent != command.id and by_command.get(parent):
+                seen = {config: [v / len(siblings) for v in values] for config, values in by_command[parent].items()}
+        if not seen:
             missing.append(command.id)
             continue
         rounds = planned if runs_given or command.rounds is None else min(planned, command.rounds)
         everyone = [statistics.mean(v) for v in seen.values()]
         per_round = sum(statistics.mean(seen.get(c.name) or everyone) for c in study.configs_of(command))
         commands.append({"id": command.id, "rounds": rounds, "seconds": round(per_round * rounds, 1)})
-    out_holds: list[dict] = []
-    current: list[dict] = []
-    for command in commands:
-        total = fixed + sum(c["seconds"] for c in current) + command["seconds"]
-        if current and total > split * 60:
-            out_holds.append(current)
-            current = []
-        current.append(command)
-    if current:
-        out_holds.append(current)
+    # First fit, the longest first: each command into the first hold it fits in under the split, a
+    # hold's commands then run in the set's order; a command over the split alone a hold of its own.
+    order = {c["id"]: k for k, c in enumerate(commands)}
+    out_holds: list[list[dict]] = []
+    for command in sorted(commands, key=lambda c: -c["seconds"]):
+        for part in out_holds:
+            if fixed + sum(c["seconds"] for c in part) + command["seconds"] <= split * 60:
+                part.append(command)
+                break
+        else:
+            out_holds.append([command])
+    out_holds = [sorted(part, key=lambda c: order[c["id"]]) for part in out_holds]
+    out_holds.sort(key=lambda part: order[part[0]["id"]])
     holds_out = []
     for part in out_holds:
         seconds = fixed + sum(c["seconds"] for c in part)
@@ -2633,7 +2648,7 @@ def keep_verdicts(records: list[dict]) -> dict:
             worse = {row: r for row, r in ratios.items() if max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
             verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
                        "ii_rows_above": sorted(worse), "ii": not worse}
-            interp = {row: t for row, t in rows.items() if row.startswith("G.interp | ") and "ms, median" in row}
+            interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
             if family == "cgu" and interp:
                 mean = mean_row(interp, lever)
                 verdict["interp_mean"] = mean

@@ -645,8 +645,9 @@ class LeversDriverTests(unittest.TestCase):
                          [("cgu-all", "L0", True), ("cgu-all", "L1", True)])
         build = next(c for c in cgu.commands if c.id == "cgu.build")
         self.assertEqual([c.name for c in cgu.configs_of(build)], ["base-L0", "cgu-all-L0", "cgu-interp-L0"])
-        guard = [c.id for c in cgu.commands][:5]
-        self.assertEqual(guard, ["G.interp", "G.suite-reference", "G.suite-15-default", "G.tx_costs", "G.family_costs"])
+        guard = [c.id for c in cgu.commands][:7]
+        self.assertEqual(guard, ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-15-default",
+                                 "G.tx_costs", "G.family_costs-1", "G.family_costs-15"])
         heap = ps.studies(WINDOWS)["lever-heap"]
         self.assertEqual([c.name for c in heap.configs][-4:], ["zeroed-L0", "zeroed-L1", "heap+switch-L0",
                                                                 "heap+switch-L1"])
@@ -992,6 +993,13 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertEqual([h["only"] for h in split["holds"]], ["S.bench", "S.suite"])
         self.assertEqual([h["minutes"] for h in split["holds"]], [21.8, 16.5])
         self.assertEqual(ps.plan_holds(study, records, "macOS", runs=2)["holds"][0]["commands"][1]["rounds"], 2)
+        # A command split since the records were made takes its share of the run it came from.
+        split_study = ps.Study("S", "split", (ps.bench("S.bench-1", "platform_costs"), ps.bench("S.bench-2", "platform_costs"),
+                                              ps.suite("S.suite", None)),
+                               configs=study.configs, builds=study.builds, rounds=5)
+        shared = ps.plan_holds(split_study, records, "macOS", shares=shares)
+        self.assertEqual([(c["id"], c["seconds"]) for h in shared["holds"] for c in h["commands"]],
+                         [("S.bench-1", 640.0), ("S.bench-2", 640.0), ("S.suite", 960.0)])
         self.assertEqual(ps.bench_name(records[1]), "platform_costs")
         self.assertEqual(ps.bench_name(records[2]), "suite")
         windows = {"argv": ["C:\\t\\k1\\target\\release\\deps\\platform_costs-0123456789abcdef.exe"]}
