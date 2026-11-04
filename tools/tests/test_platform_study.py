@@ -1153,6 +1153,58 @@ class TimerAndSegmentRulesTests(unittest.TestCase):
         self.assertTrue(segment["i"], "the small allocations 40 % faster at both layouts")
 
 
+class LeanGuardsTests(unittest.TestCase):
+    """The owner's decision D63 (2026-11-05; ADR-026 C.3, C.4): each machine's lever sets, an extra
+    pair on some rows alone, and keep's reading of them."""
+
+    def test_each_machine_s_sets_as_d63_runs_them(self):
+        win, mac = ps.studies(WINDOWS), ps.studies(RELEASE)
+
+        def ids(st):
+            return [c.id for c in st.commands]
+
+        def under(st, cid):
+            return [c.name for c in st.configs_of(next(c for c in st.commands if c.id == cid))]
+
+        def rounds(st, cid):
+            return next(c for c in st.commands if c.id == cid).rounds
+
+        # The owner's Windows machine: each lever on its own target rows and prices alone.
+        self.assertEqual(ids(win["lever-cgu"]), ["G.interp-reference", "G.interp-1", "G.suite-reference", "cgu.build"])
+        heap = win["lever-heap"]
+        self.assertEqual(ids(heap), ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.tx_costs",
+                                     "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers", "heap.charge"])
+        self.assertEqual(under(heap, "heap.charge")[-4:], ["zeroed-L0", "zeroed-L1", "heap+switch-L0", "heap+switch-L1"],
+                         "the references on every target row of the heap")
+        self.assertNotIn("heap+switch-L0", under(heap, "heap.commit"))
+        ts = win["lever-timer-segment"]
+        self.assertEqual(ids(ts), ["G.suite-reference", "G.suite-63-default", "ts.timer", "ts.commit-process-spawn",
+                                   "ts.suite-15"])
+        self.assertEqual(under(ts, "ts.timer"), ["base-L0", "base-L1", "timer-L0", "timer-L1"])
+        self.assertEqual(under(ts, "G.suite-reference"), ["base-L0", "base-L1", "segment-L0", "segment-L1"])
+        self.assertEqual(len(under(ts, "G.suite-63-default")), 6, "the timer's price, the segment heap's target")
+        self.assertEqual(ids(win["lever-cache"]), ["G.interp-reference", "G.interp-1", "G.suite-reference",
+                                                   "cache.suite-15", "G.suite-63-default", "cache.level0-idle-0",
+                                                   "cache.level0-idle-1280", "cache.level0-idle-2560"])
+        candidate = win["lever-candidate"]
+        self.assertIn("G.family_costs-15", ids(candidate), "the guard rows once, in the candidate's session")
+        self.assertEqual((rounds(candidate, "G.family_costs-1"), rounds(candidate, "G.tx_costs")), (3, None))
+        # The release machine: the guard rows at three rounds beside the targets at their own, the
+        # crate alone on its targets; the heap's rows all A.1 (ii)'s there.
+        cgu = mac["lever-cgu"]
+        self.assertEqual(ids(cgu)[:7], ["G.interp-reference", "G.interp-1", "G.suite-reference",
+                                        "G.suite-15-default", "G.tx_costs", "G.family_costs-1", "G.family_costs-15"])
+        self.assertEqual((rounds(cgu, "G.interp-1"), rounds(cgu, "G.tx_costs"), rounds(cgu, "cgu.build")), (None, 3, 3))
+        self.assertEqual(under(cgu, "G.tx_costs"), ["base-L0", "base-L1", "cgu-all-L0", "cgu-all-L1"])
+        self.assertIn("cgu-interp-L1", under(cgu, "G.suite-reference"))
+        self.assertEqual({rounds(mac["lever-heap"], c) for c in ids(mac["lever-heap"])}, {3})
+        cache = mac["lever-cache"]
+        self.assertEqual((rounds(cache, "G.suite-15-default"), rounds(cache, "G.family_costs-15")), (None, 3),
+                         "15 workers, the Mac's default, a target")
+        self.assertEqual(ps.studies(RELEASE)["lever-candidate"].commands, mac["lever-candidate"].commands)
+
+
+
 class CommandLineTests(unittest.TestCase):
     @staticmethod
     def run_main(*argv: str) -> tuple[int, str]:

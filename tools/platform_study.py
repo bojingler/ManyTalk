@@ -717,13 +717,75 @@ def guard_rows(facts: machine.Facts) -> list[Command]:
     ]
 
 
+def lever_targets(facts: machine.Facts) -> dict[str, tuple[str, ...]]:
+    """ADR-026 A.2's target rows and prices of each lever's role on this machine, by command id —
+    the rows the owner's decision D63 runs a lever on alone on the owner's Windows machine, and at
+    their own rounds beside the guard rows at three on the release machine. The heap's threshold is
+    the Windows machine's (A.2's "ships to"): on the release machine its rows are A.1 (ii)'s alone,
+    none a target there."""
+    default = f"G.suite-{default_workers(facts)}-default"
+    fifteen = default if default_workers(facts) == 15 else "cache.suite-15"
+    interp = ("G.interp-reference", "G.interp-1")
+    cgu = interp + ("G.suite-reference", "cgu.build")
+    heap: tuple[str, ...] = ()
+    if facts.system == "Windows":
+        heap = interp + ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit", "heap.d59-sched",
+                         "heap.d59-layers", "heap.charge")
+    return {"cgu-all": cgu, "cgu-interp": cgu, "heap": heap,
+            "timer": ("ts.timer", "ts.suite-15", default),
+            "segment": ("ts.commit-process-spawn", "G.suite-reference", "ts.suite-15", default),
+            "cache": interp + ("G.suite-reference", fifteen, default)
+            + tuple(f"cache.level0-idle-{pad}" for pad in (0, 1280, 2560))}
+
+
+# D63 on the release machine: the levers on their target rows alone — the interpreter's crate in one
+# unit, its other rows read for the whole build in one unit, whose change contains its own.
+TARGETS_ALONE = ("cgu-interp",)
+# The configurations that measure beside a lever and run where it runs: the heap's references, V4's
+# zeroed semispaces and D62's switch.
+REFERENCES = {"zeroed": "heap", "heap+switch": "heap"}
+
+
+def lean_guards(study: Study, targets: dict[str, tuple[str, ...]], windows: bool) -> Study:
+    """A lever set as the owner's decision D63 runs it (ADR-026 C.3, C.4; 2026-11-05). On the
+    owner's Windows machine each lever on its own target rows and prices alone (A.2), at the set's
+    five rounds and C.3's three-round rows: a command none of the set's levers names is left out,
+    and a command runs under the base pair and the levers whose row it is, their references with
+    them — A.1's guard rows are read once, in the combined candidate's session, whose set this
+    leaves as it is. On the release machine every lever keeps the guard rows, at three rounds where
+    a row is none of the set's levers' targets, its target rows at their own rounds; the levers of
+    :data:`TARGETS_ALONE` on their target rows alone. An ``--extra`` pair runs every row the set
+    keeps."""
+    def owner(config: Config) -> str:
+        name = level_of(config.name)[0]
+        return REFERENCES.get(name, name)
+
+    commands = []
+    for command in study.commands:
+        owners = {lever for lever in study.levers if command.id in targets.get(lever, ())}
+        if windows:
+            if not owners:
+                continue
+            skip = [c.name for c in study.configs if owner(c) not in owners | {"base"}]
+        else:
+            skip = [c.name for c in study.configs if owner(c) in TARGETS_ALONE and owner(c) not in owners]
+            if not owners:
+                command = replace(command, rounds=min(command.rounds or 3, 3))
+        commands.append(replace(command, skip=command.skip + tuple(n for n in skip if n not in command.skip)))
+    lean = ("D63: each lever on its own target rows and prices alone, the guard rows in the candidate's session"
+            if windows else
+            "D63: the guard rows at three rounds beside the target rows, cgu-interp on its targets alone")
+    return replace(study, what=f"{study.what}; {lean}", commands=tuple(commands))
+
+
 def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     """The lever sets (ADR-026 A.2, B.6 item 4, C.3, C.4), each its levers' target rows and the
     guard rows over the base pair and each lever's own: ``lever-cgu`` (B.2's two forms, both
     machines), ``lever-heap`` (B.1; on the Mac the guard rows alone, A.1 (ii)), ``lever-timer-segment``
     (B.4 and B.3 together, the Windows machine), ``lever-cache`` (B.5, both machines) and
     ``lever-candidate`` (the combined candidate's second session, C.3). The commits come from ``run
-    --build ROLE=COMMIT`` (``base``, and each lever's role), the layouts' seed from ``--seed N``."""
+    --build ROLE=COMMIT`` (``base``, and each lever's role), the layouts' seed from ``--seed N``.
+    Every set but the candidate's runs as the owner's decision D63 has it (:func:`lean_guards`)."""
     windows = facts.system == "Windows"
     systems = ("macOS", "Windows")
     base = lever_pair("base")
@@ -798,6 +860,10 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
         "lever-candidate", "the combined candidate against the base, its second session (ADR-026 C.3): every lever's "
                            "target rows on this machine, the prices and the guard rows",
         base + lever_pair("candidate"), rows, ("candidate",), systems)
+    # The owner's decision D63 (2026-11-05): each lever set's commands and rounds on this machine.
+    targets = lever_targets(facts)
+    for name in ("lever-cgu", "lever-heap", "lever-timer-segment", "lever-cache"):
+        out[name] = lean_guards(out[name], targets, windows)
     return out
 
 
