@@ -2396,8 +2396,11 @@ def main(argv: list[str] | None = None) -> int:
             commits = resolve_commits(ROOT, args.build)
             if "base" not in commits:
                 parser.error("seed takes --build base=COMMIT")
-            found = find_seed(ROOT, Path(args.builds), commits["base"], args.max, args.build_limit, None,
-                              args.map or WINDOWS)
+            import contextlib
+
+            with contextlib.redirect_stdout(sys.stderr):  # the log beside the answer
+                found = find_seed(ROOT, Path(args.builds), commits["base"], args.max, args.build_limit, None,
+                                  args.map or WINDOWS)
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
             print(f"seed: {error}", file=sys.stderr)
             return 1
