@@ -3,13 +3,14 @@
 Status: Proposed (2026-11-04). Written in a design round between M8 and M9 by the owner's decisions
 D60 and D61, documents only; its five questions (G) decided by the owner the same day (D62): as
 recommended, with a run-time switch for the zeroed semispaces on Windows in place of D61's fallback
-("Owner decisions (D62, 2026-11-04)" at the end). It decides the round's levers and what each must
-show to ship, each lever's design, the measuring rule (d) and the protocol, the release, the
-documents and the slices. Date: 2026-11-04. Spec: §34.4 (each cost measured separately), §27 (the
-scheduler, its timers, blocking services), §29 (one heap, its collector), §2.2 (identity hashes);
-ADR-025 (the platform study, its amendment "placement" and the decisions at its close), ADR-024 A.4,
-B.6, B.8, E.1, F and D52, ADR-021 E (the §34.4 baseline and E.4's rules), ADR-022 B.1, ADR-007,
-ADR-001; roadmap decisions D39, D45, D52, D55, D57, D60 and D61.
+("Owner decisions (D62, 2026-11-04)" at the end), and its budget after the kit's smoke runs by D63
+(2026-11-05). It decides the round's levers and what each must show to ship, each lever's design,
+the measuring rule (d) and the protocol, the release, the documents and the slices. Date:
+2026-11-04. Spec: §34.4 (each cost measured separately), §27 (the scheduler, its timers, blocking
+services), §29 (one heap, its collector), §2.2 (identity hashes); ADR-025 (the platform study, its
+amendment "placement" and the decisions at its close), ADR-024 A.4, B.6, B.8, E.1, F and D52,
+ADR-021 E (the §34.4 baseline and E.4's rules), ADR-022 B.1, ADR-007, ADR-001; roadmap decisions
+D39, D45, D52, D55, D57, D60 and D61.
 
 ## Context
 
@@ -514,6 +515,13 @@ from P4.1's smoke runs):
 The cache's counts (B.5) take no hold: they run under the lock without quiet waits, as E.4 (a)'s
 counts did.
 
+*Amended by the owner's decision D63 (2026-11-05)*, after WS-P4.1's smoke runs put the sets as built
+at 37 holds in 22.2 hours on the owner's Windows machine and 12 in 7.8 hours on the release machine:
+on the owner's Windows machine each lever on its target rows alone and the guard rows once, at three
+rounds, in the candidate's session (about 20 holds in 13 hours); on the release machine the guard
+rows at three rounds and the interpreter's crate alone on its target rows (about 8 holds in 5.5
+hours) — "Owner decisions (D63, 2026-11-05)".
+
 ### D. The release
 
 *Options*: (a) **ManyTalk 0.2.1** at the round's end, with every kept lever: the version 0.2.1
@@ -705,6 +713,28 @@ words without the enum); P4.3 measures the switch beside it on the heap's target
 (the switch pays B.1 (c)'s one match per operation). *Tests*: Windows-only — a heap made with the
 switch carves from plain words and commits nothing ahead; the commit charge of `run --eval '3 + 4'`
 with the switch near V4's 4 209 MB, without it near today's 118 MB (data).
+
+## Owner decisions (D63, 2026-11-05)
+
+The budget (C.4) after slice WS-P4.1's smoke runs, which put the lever sets as built at 37 holds in
+22.2 hours on the owner's Windows machine — C.4's about 13 in some 11 hours, approved by D62's
+question 2 — and at 12 holds in 7.8 hours on the release machine (C.4's about 5), the guard rows
+about two thirds of every set (the notes of slice P4.1, "The budget against C.4's"). The owner chose
+the integrator's recommendation, "Lean guards":
+
+1. *The owner's Windows machine*: each lever's set runs its target rows (A.2) and its price alone,
+   at five rounds (C.3's three-round rows at three), and the guard rows (A.1) run once, at three
+   rounds, in the combined candidate's session (C.3) beside every target row and price — about 20
+   holds in 13 hours. A.1 (ii) there reads a lever's target rows in its own session and the guard
+   rows in the candidate's; a guard row above 1 + σ in the candidate's session names no lever, so
+   the kept levers are measured apart on that row before the candidate is kept.
+2. *The release machine*: every lever's set keeps the guard rows, at three rounds, its target rows
+   at five; the interpreter's crate alone runs its target rows, A.1 (ii) reading the whole build's
+   guard rows for the rest, whose change contains the crate's — about 8 holds in 5.5 hours. The
+   candidate's session there stays P4.5's baseline (C.3).
+3. Three rounds in place of five narrow σ by about a third — the run-to-run range sees less of the
+   spread, not less spread —, so the guard rows are read the stricter for it; the target rows, which
+   decide A.2's thresholds, keep five rounds.
 
 ## Implementation notes of slice P4.1 (ADR-026, 2026-11-04)
 

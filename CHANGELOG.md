@@ -175,6 +175,11 @@ from 0.1.0 on.
   `lever-cgu-interp` (one codegen unit, the whole build and the interpreter's crate). Nothing
   ships: the default `manytalk` is main's byte for byte, the image and the suites' counts are
   main's.
+- The platform levers' budget decided (the owner's decision D63): on the owner's Windows machine
+  each lever measured on its own target rows at five rounds and the guard rows once, at three
+  rounds, in the combined candidate's session (about 20 holds in 13 hours, the sets as built needing
+  37 in 22.2); on the release machine every lever with the guard rows at three rounds (about 8 holds
+  in 5.5 hours).
 
 ## [0.2.0] - 2026-11-02
 
