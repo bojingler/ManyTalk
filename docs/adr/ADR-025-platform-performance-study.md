@@ -2245,3 +2245,110 @@ its tests, `scripts/check.sh`'s clippy step, ADR-007's note, these notes and the
 The `docs/development.md` rows went to the integrator. No shipped behaviour, no default and no
 baseline check changed: the default `manytalk` is S's on all three machines. This record stays
 Proposed.
+
+## Implementation notes of slice P3.8 (WS-P3, 2026-11-03 and 2026-11-04)
+
+Slice WS-P3.8 measured the placement follow-up on the owner's Linux machine (H.1 to H.7; the owner's
+decisions D58 and D59, question 3 open) and wrote its subsection of
+`crates/mt-conformance/benches/RESULTS.md`, "The platform study (ADR-025): placement" → "The owner's
+Linux machine"; it changed no code (D54). The numbers are in that subsection; these notes say what
+ran, how it departed from slice P3.7's plan, and what was found. Every figure is data, never a check
+(D39).
+
+**What ran.** S' (5fbd77b1, the kit's merge, H.7's D.1) from a `git bundle`, the clone's `HEAD`
+checked; rustc 1.99.1 (58cf8f9c3 2026-10-13), the owner's `stable`. Before the first hold the driver
+itself built every build of the holds (`run SET --no-hold --no-clock-probe --floor-readings 0`, its
+`--only` naming no command, for `clock`, `code`, `pinned-V5` and `stack1`): the default `manytalk` —
+the checkout's and `p00`'s — is S's `d74747c7…` byte for byte (`--expect-default`), every image
+main's `469685d6…bfe8`, and every build P3.7's smoke build of the same name on this machine byte for
+byte. Then nine holds back to back, 2026-11-03 20:35 to 2026-11-04 02:35, each one or more driver
+runs under the work directory's lock, started detached (`setsid nohup timeout 3600`) and followed by
+its pid: h1 the probe on ten placements and the code set's first session on `interp` and the suite,
+h2 its other benches, h3 V5 pinned, h4 the stack's two stages, h5 the chase at D.6's sizes, the
+cache's counts and the data's shifts and offsets, h6 the code set's second session on `interp`, h7
+randomization and the second session's suite, h8 and h9 set A at boost (D59). Before and after every
+hold the slice read D58's settings — EPP `performance` on all 128 CPUs, `kernel.perf_event_paranoid`
+2 — and the boot time: the same each time, no reboot (up since 2026-11-02 07:53). Every floor read
+0.00 to 0.03 % (single readings at most 0.96 %), no command or bench run was repeated or kept marked
+for a reading, every command exited 0.
+
+**Departures**, the first three the slice's within the brief's rules, the fourth the integrator's:
+1. *Nine holds, not P3.7's eight.* In a hold a doit whose clock reads below 95 % of the short
+   probe's peak is repeated once (`--clock-peak`, H.2; the `Bracketer` of `platform_costs` and
+   `level0_costs`), but P3.7's smoke ran `--tries 1`, so neither its records nor the recalibrated
+   table carry those repeats; 12 to 29 % of the smoke's `platform_costs` doits read so. Projected
+   with them (one more run of the section's mean for each), the data hold came to 60 minutes and
+   `code2` to 62, so both were split by `--only` before they started (P3.4's rule): `data-random`
+   joined `code2 --only code2.suite` in h7, `code2 --only code2.interp` took h6, the chase moved to
+   h5. The holds then ran at or up to five minutes under their projections (the table in the
+   subsection).
+2. *The stack sets' events.* `stack1`, `stack2` and `stack2-chase` counted `cycles:u`,
+   `instructions:u`, `ls_bad_status2.stli_other:u`, `ls_stlf:u` and
+   `de_no_dispatch_per_slot.backend_stalls:u` (`--perf` with that list) — cycles, instructions and
+   P3.7's finding 4's three events —, five events within the five counters the NMI watchdog leaves
+   (both this list and `--perf default`'s counted 100.00 % of the time before the first hold); the
+   code, pinned and data sets ran `--perf default`, the clock set and set A none, as the study's
+   sessions ran them.
+3. *A login during h1* rewrote the work directory's hold list (the split of departure 1) at about
+   20:40 — beyond following the pid. h1 had read its own parts at its start; no reading of h1 was
+   marked.
+4. *h9 under `--clock-peak 1`* (the integrator's ruling, 2026-11-04 01:58, on the slice's question):
+   with the short probe's peak, `level0_costs`' `Bracketer` would have repeated most of its
+   15-worker runs (finding 2), and h9 — one command, which `--only` cannot split — projected at 55
+   to 60 minutes. So h9 kept H.7's short probe and read every doit's clock, but marked none for it:
+   the boost session repeats nothing for the clock, as the study's H4 and h8 did not.
+
+**Findings**, none fixed here (the round measures only), each for the integrator:
+1. *At EPP `performance` the clock is the core's, not the machine's.* The probe reads slice 0's
+   cores at 5 435 to 5 438 MHz, slice 7's at 5 157 and slices 1 to 6 at 5 048 to 5 110 — where
+   `amd_pstate_prefcore_ranking` puts slice 0's cores first, slice 7's next and the rest last (166)
+   —, 6.00 to 6.02 cycles a load everywhere. A doit's main thread runs on slice 0 unless the
+   scheduler moves it, which it does in a share of the runs, up to 7 % slower: of `interp`'s 2 230
+   timed runs in h1 and h3 to h7, 325 (14.6 %) read below 95 % of the peak and were repeated, and
+   123 (5.5 %) stayed so and are in their rows' medians, marked — the allocating rows most
+   (`garbage`'s 69 % and 44 %, `object`'s 26 % and 9 %), `Plain`'s never. The user-space cycles
+   `perf stat` counts separate the clock from placement: the subsection gives every ratio in both.
+2. *`--clock-peak` judges a doit by its main thread's core*, which fits a one-thread doit alone. At
+   15 workers worker 0 parks while the others run, and its core reads an idle clock: h8's 15-worker
+   doits read down to 1 221 MHz, 141 of `sched_costs`' 223 doits below 95 % of the peak (that bench
+   repeats nothing). A bench that brackets its doits (`level0_costs`) would repeat such runs for a
+   clock that is not theirs (departure 4). A kit matter, for the integrator. And P3.7's recalibrated
+   holds leave the repeats out (departure 1): on this machine they lengthened the holds of
+   `platform_costs`' doits by up to a quarter; the other two machines read no doit's clock.
+3. *The stack's slow band is a fixed offset of the loop's entry within its page.* P3.7's finding 4
+   reproduced in both stages and every round: under `setarch -R` pad 2 304 (2 176 for `Plain` on one
+   worker) slows every row by 1.22 to 1.52, its loop entered at page offsets 2 048 to 2 112 under
+   both executors, where neither the method cache's nor the `Interpreter`'s page offsets agree
+   between them (1 984 and 2 496, 2 832 and 2 816 for `loop`). The instructions are the same and the
+   back end stalls 4.1 dispatch slots a cycle against 2.9, but `ls_bad_status2.stli_other` (a load's
+   non-forwardable conflict with an older store) and `ls_stlf` count the same as at pad 0: the stall
+   is not the store-to-load conflict those events count. With randomization on a run lands there by
+   chance and makes the run-to-run range's top: 7 of `data-layout`'s 432 runs entered at 2 016 to
+   2 128, six of them 1.21 to 1.48 times their configuration's median, and 3 of `data-random`'s 96,
+   1.20 to 1.23 times — under `setarch -R` the same rows' rounds lay within 0.97 to 1.05 of each
+   other (but one, 1.107). Other events the PMU lists (`ls_misal_loads.ma4k`, the L1d's and the
+   TLB's) may name it.
+4. *Each kind of placement moves the interpreter's rows by a few per cent on this machine*: code by
+   0.905 to 1.057 of `default` over both sessions (0.934 to 1.068 in cycles), the extremes of the
+   first session both reshuffles of identical code (`meta-1`, `meta-2`), at the same instructions;
+   data by 0.942 to 1.064 (shifts and offsets alike, the method cache's counts unmoved); the stack
+   by 0.903 to 1.087 beside its one band — each about as far as the code set's two sessions apart on
+   `default` (1.000 to 1.062). The line's pin under a reshuffle (`line-meta-1` over `fn-64`) stayed
+   within 0.993 to 1.045 (Q4's data). One codegen unit (`cgu-1`) is not placement: 0.715 to 0.822
+   (`garbage` 0.92 to 0.96) with 5 to 9 % fewer instructions (P3.7's finding 8), in both sessions.
+5. *V5 holds over two layouts*: `znver5` 0.885 to 0.982 of the default code generation and
+   `x86-64-v3` 0.866 to 0.978 at `fn-64` and `line-meta-1` (`garbage` 0.996 to 1.007; `x86-64-v3`'s
+   `Float` at `line-meta-1` 1.120), the suite 0.909 and 0.938, 0.884 and 0.886; set beside each
+   row's code range (finding 4) by P3.11 (Q2).
+6. *The default rows at boost are the integrator's H22 again*: 0.97 to 1.05 of H22's, 0.75 to 0.88
+   of the study's two sessions at the default EPP.
+7. *The 16 MiB chase is two-valued run by run* (about 11.3 or 13 ns a load): all five runs at 0
+   bytes read the lower, four of five at 1 280 and three of five at 2 560 the higher.
+8. *Set A at boost* (D59): each bench's time columns ran at a median of 0.767 to 0.924 of the
+   study's t over its two sessions at the default EPP — `level0_costs` 0.780 (none of its doits
+   repeated for the clock, departure 4), `tm_costs` 0.767 (its first table), `tx_costs` 0.796,
+   `family_costs` 0.813, `gc_costs` 0.825, `sched_costs` 0.832, `commit_clock` 0.924 (its rates
+   inverted) —, slower at boost only `family_costs`' parks (1.15 and 1.32 times the study's µs per
+   member at 1 and 15 workers), its conflict recovery at windows 0 and 16 (1.06 and 1.08) and one of
+   `commit_clock`'s no-tick rates; so the ramp (the amendment's method finding) reached nearly every
+   category at the default EPP.
