@@ -705,3 +705,411 @@ words without the enum); P4.3 measures the switch beside it on the heap's target
 (the switch pays B.1 (c)'s one match per operation). *Tests*: Windows-only — a heap made with the
 switch carves from plain words and commits nothing ahead; the commit charge of `run --eval '3 + 4'`
 with the switch near V4's 4 209 MB, without it near today's 118 MB (data).
+
+## Implementation notes of slice P4.1 (ADR-026, 2026-11-04)
+
+Slice WS-P4.1 built the round's measuring kit, F.2's row, on main f78360e5 (D62), measuring only:
+ADR-025's kit with its three open findings fixed (B.6 items 1 to 3), the lever sets and their
+verdicts (item 4), the cache's candidates counted (item 5, B.5's counts), the reshuffle beside the
+checks (item 6), B.2's lever branches and C.1's seed on both machines. Each part is a commit of its
+own: `mt-interp`'s simulations (b83c3e3f), `manytalk`'s report of them (258907e5), the driver's
+cache-counts set and per-tree check (b6bb9fc0), `tools/baseline_check.py` (df72df6f, WS-D's file),
+the benches' support (7152d963, 15d403ed, 1d59978a), the driver (21902b7c onwards, with `plan`,
+`keep` and `seed`, and its corrections from the smoke runs' records), the tools' tests on Windows
+(d0e2e7a1, 09e76fd9), ADR-021's notes (8faa835f) and these documents; the lever branches
+`lever-cgu-all` (9deb40ce) and `lever-cgu-interp` (7fc0a6a6), one commit each from f78360e5. Nothing
+ships: the default `manytalk` built from the slice's tree is main's byte for byte on the release
+machine (`0f84688a48795cbf…`) and its code sections main's on the owner's Windows machine
+(`6cdc7921…8a98`), the image built from it is main's (`469685d6…bfe8`) and the reference suite
+counts main's 1 817 tests, 1 726 passed and 91 skipped. Every timing below is data, never a
+measurement: the slice's runs were smoke runs and counts, without holds.
+
+**What landed, by part.**
+- *B.6 item 1, the runs' clock over a doit's busy threads* (`benches/support/clock.rs`, the sampler
+  in `support/image.rs`): every 100 ms the sampler reads every thread of the doit's process
+  (`/proc/PID/task/*/stat`, its processor and its times; under `perf stat` the doit is perf's child)
+  and each busy one's CPU clock; a thread counts in a sample when its processor time grew since the
+  sample before — one first seen counts from its start —, and the run's clock is the median over
+  those readings. A run of one thread is judged as before; worker 0 parked beside fourteen busy
+  workers no longer marks a run. The `- doit:` line gains `threads=K`, the most busy threads in a
+  sample. Tested on fixtures of the sampler's files (`tests/bench_clock.rs`, which includes the file
+  by its path: the benches are `harness = false`): a 15-worker doit whose main thread parks at 1 221
+  MHz (P3.8's h8) read at 5 410 MHz where the main thread alone read 1 221, a single-threaded doit
+  read as before, threads ending and starting between samples, a name with parentheses.
+- *B.6 item 2, the floor after the images* (`tools/platform_study.py`): an image is written only
+  when its binary or its corpus changed (`IMAGE.stamp` beside it: both SHA-256s); a build is a cargo
+  invocation that compiled anything (an artifact its JSON messages report not `fresh`); after any
+  build or image write a hold waits for three quiet readings in a row, up to `--quiet-wait`, before
+  the floor's ten; a part whose floor is refused retries once inside its hold — its binaries found
+  again with `--no-build`, nothing rebuilt, no image rewritten, settled again — and stops only when
+  the second floor is refused too. The hold's record names the settle's readings, both floors, the
+  retry and the part's timings (preparation, settle, floor).
+- *B.6 item 3, the holds' model*: `platform_study.py plan SET --from DIR [--repeats-from DIR]
+  [--runs N] [--split-at 48] [--extra NAME=COMMIT]` projects every hold of a set from an earlier
+  run's records (a smoke run, `--runs 1`): each command under each configuration its run's
+  execution, the driver's readings before and after it as recorded (`reading_s`), the settling and
+  the repeats that machine's earlier holds took per bench (`--repeats-from`: the share of bracketed
+  runs repeated, from the benches' bracket summaries, and of suite runs the driver repeated), a
+  repeated run costing its execution — half of what its invocation spent beside its readings, one
+  warm-up a timed run — and a reading; times its rounds (the set's, each row's cap); each part's
+  floor, builds' check, settle and probe as the records measured them; and it packs a set's commands
+  into holds of at most 48 projected minutes, four fifths of the limit — first fit, the longest
+  first, each hold's commands in the set's order, its `--only` group printed. A command without
+  records of its own set takes those of the run it was split from (its id less a suffix), else the
+  same command's runs in other sets (how the Windows machine's `lever-candidate` is projected,
+  below).
+- *B.6 item 4, the lever sets*: builds from named commits (`--build ROLE=COMMIT`, a branch, tag or
+  hash; a `git archive` of each in a tree named by what it builds — `k` and eleven hexadecimal
+  digits of the commit's, the features', the flags' and Cargo's variables' SHA-256, one length for
+  all —, so that a base pair is one tree a layout whatever set builds it), at L0 or L1 (C.1: `-C
+  metadata=placement-N`, `--seed N`), the one-unit builds' check (B.2: a one-unit build's L1 is its
+  `fn-32` where the seed leaves `step::<Plain>` at its L0's page offset), and five sets:
+  `lever-cgu`, `lever-heap`, `lever-timer-segment`, `lever-cache` and `lever-candidate` (below);
+  `--extra NAME=COMMIT` adds an optional candidate's pair to a lever set (the integrator's request
+  for WS-A13.1's contingency `ws-a13.1-addr`); `platform_study.py keep --records DIR` computes A.1's
+  ρ₀, ρ₁ and σ for every row and prints each lever's verdict per rule; `platform_study.py seed
+  --build base=COMMIT --builds DIR` finds C.1's N. On Windows every build's `RUSTFLAGS` begin with
+  its own commit's `.cargo/config.toml` table, the linker's map gives the hot offsets (the lever
+  sets set `--map`), and every `manytalk.exe` is checked by its own commit's `tools/pe_imports.py
+  --check` (the integrator's request for WS-N3.3's manifest check, below).
+- *B.6 item 5, the cache's candidates* (`mt-interp`'s `send/placement.rs`, a commit of its own;
+  `manytalk`'s `placement.rs`): under the run option `MT_CACHE_SIMS=on` every lookup of the
+  measuring build's counting cache is also fed to twenty tag-only simulations — B.5's six
+  geometries, each with two ways or more under the least recently used and the least recently filled
+  way, each under the address index and the identity index —, which fill when the real cache fills,
+  clear with it at every collection, stamp the epoch and count their hits, misses (fills) and
+  evictions; the image's heap is attached as the measuring build opens it, for the selectors'
+  identity hashes; the report gains per worker `w0.sims=NAME:HITS/MISSES/EVICTIONS,…` and
+  `w0.unhashed`. `addr-1024x1` counts what the cache counts, hit for hit (a test, and every run of
+  the counts). The default build compiles none of it.
+- *B.6 item 6* (`tools/baseline_check.py`, WS-D's file, a commit of its own): a checks table's
+  column whose header begins with `reshuffle` is reported beside each check, its first `N.NN×`, and
+  never checked (D62, question 3), as `warm` is; the `measured` cell may hold `L0 (L1)`, its first
+  number binding.
+- *The benches' support* gains `--doit-flags "A B"` — runtime options appended to every doit's
+  `manytalk run` (`run` reads them in any position), how a lever set's configuration runs a build
+  under D62's switch — and `--settle-limit S`, a cap on every settling wait (0, one reading, in the
+  driver's smoke runs). Without them every doit and wait is as before.
+- *B.2's lever branches*: `lever-cgu-all` (`[profile.release] codegen-units = 1`) and
+  `lever-cgu-interp` (`[profile.release.package.mt-interp] codegen-units = 1`), one commit each.
+
+**The lever sets** (A.1, A.2, C.3), each a configuration a build, the builds alternating run by run
+between invocations, the order reversed every other round, five rounds — three for the scaling rows
+(`family_costs --only scaling`), the collector's heap rows, the clean build and the longest benches
+(the heap's D59 `sched_costs` rows, the timer's section, the idle rows; departure 13) —, A.1's guard
+rows in every set, a command an executor or a worker count so that `plan` can part them
+(`G.interp-reference` and `G.interp-1`: `platform_costs --only interp --executors reference` and
+`1`; `G.suite-reference` and `G.suite-N-default`, the suite at the reference executor and at the
+machine's default worker count; `G.tx_costs`: `tx_costs --only plain,rollback`; `G.family_costs-1`
+and `-15`: `family_costs --only scaling --workers 1` and `15`):
+
+| set | builds (each at L0 and L1) | target rows and prices beside the guard rows | machines |
+|---|---|---|---|
+| `lever-cgu` | the base, `cgu-all`, `cgu-interp` (B.2's check on both) | `interp` and the reference suite (the guard's); the price, a clean `cargo build --release -p manytalk` in a fresh target directory, at L0, three rounds (`cgu.build`) | both |
+| `lever-heap` | the base, `heap`; on Windows also `zeroed` (the base with the feature `zeroed-semispaces`, V4's numbers) and `heap+switch` (the heap's builds run with `--zeroed-semispaces`, D62's addition, data) | on Windows `gc_costs --only heap --workers 1,15`, `platform_costs --only commit` (in-process: not under the switch), D59's rows but the rollback of 10 001 entries (`sched_costs --only futures-demo,futures-loops,publication --workers 1`, `tx_costs`' guard rows, `family_costs --only layers`) and the commit charge, `manytalk run --eval '3 + 4'`'s peak commit (`heap.charge`); on the Mac the guard rows alone (A.1 (ii)) | both |
+| `lever-timer-segment` | the base, `timer`, `segment` (the base pair shared, C.4) | `platform_costs --only timer` (N2.1's probe under both executors), `--only commit,process,spawn` (the small allocations on 1 and 15 threads), the suites at the reference executor, 15 and 63 workers; the suites' peak commit (the segment heap's price) | Windows |
+| `lever-cache` | the base, `cache` (and `--extra` pairs) | the suites at the reference executor, 15 workers and the default; `interp`'s `send` (the guard's); the price `level0_costs --only idle`, one command an environment size (`--pads 0`, `1280`, `2560`); the counts are `cache-counts`' (`--build counted=COMMIT`) | both |
+| `lever-candidate` | the base, `candidate` | every target row of this machine once and each price, the guard rows | both |
+
+Every run's record names its build (role, layout, commit, flags), its readings' times and, on
+Windows, its peak commit (`tools/proctree.py`'s job), which `keep` reads as A.2's prices.
+
+**`keep`'s rows and rules.** A row is a suite's, a probe's or a clean build's wall time (and its
+peak commit where read), or a bench's table row's own times — named by its section, its cells before
+the first time column (a binary's path left out) and the column; derived columns (speed-ups,
+`added`, `over`, differences) and the per-run and bracket listings left out. Per row and lever: ρ₀
+and ρ₁ the lever's median over the base's at L0 and L1; σ the largest of the base's layout move, the
+lever's and the four configurations' run-to-run ranges over their medians; a geometric mean
+(`interp`'s 16 rows for `cgu`) a row of its own, its values the rounds' means. The rules by lever
+family (`cgu-all` and `cgu-interp` are `cgu`'s, an extra `cache-addr` `cache`'s): (i) A.2's
+threshold at both layouts, its gains below 1 − σ (the heap: every row over `zeroed`'s at most 1 +
+σ); (ii) no ρ above 1 + σ on any row of the set; (iii) the price — a clean build under twice the
+base's, a peak commit within 10 %; the cache's 64 KiB is its geometry's, stated by A13.1 —, and
+beside `cgu`'s the crate-alone form's share of the whole build's gain at each layout, chosen at 80 %
+(E.4 c). The verdict across machines — (i) on one machine a lever ships to, (ii) on every one — is
+the analysis slice's to state from both machines' runs.
+
+**B.5's counts** (the release machine, 2026-11-04 12:54 to 13:02; `run cache-counts --no-hold` under
+the Mac's measuring lock, taken by the slice's own wrapper, no quiet waits — C.4; the measuring
+build of ws-p4.1 at 258907e5, image `469685d6…bfe8`; three runs each of the reference suite and of
+the eight `interp` rows under both executors; every run's `addr-1024x1` equal to the cache's own
+counts, no lookup unhashed). The reference suite's misses (fills) and evictions, three runs:
+
+| candidate | entries' bytes a worker | misses | evictions |
+|---|---:|---|---|
+| address, 1 024 × 1 (today) | 32 KiB | 3 475 965 / 3 421 149 / 3 434 469 | 3 303 127 / 3 248 354 / 3 261 942 |
+| address, 512 × 2, LRU / LRF | 32 KiB | 1.13 M / 1.21 M | 0.95 M / 1.02 M |
+| address, 1 024 × 2, LRU | 64 KiB | 687 437 / 687 437 / 686 570 | 447 336 / 447 232 / 446 657 |
+| address, 1 024 × 2, LRF | 64 KiB | 713 578 / 713 497 / 711 867 | 473 477 / 473 292 / 471 954 |
+| address, 2 048 × 1 | 64 KiB | 1 750 690 / 1 758 154 / 1 741 296 | 1 531 987 / 1 537 411 / 1 520 719 |
+| identity, 1 024 × 1 | 32 KiB | 2 885 514 / 2 888 187 / 2 876 323 | 2 713 220 / 2 715 910 / 2 704 476 |
+| identity, 512 × 2, LRU / LRF | 32 KiB | 1.23 M / 1.30 M | 1.04 M / 1.11 M |
+| **identity, 1 024 × 2, LRU** | 64 KiB | **701 815 / 701 781 / 701 479** | 461 336 / 461 324 / 461 528 |
+| identity, 1 024 × 2, LRF | 64 KiB | 725 504 / 725 467 / 725 117 | 485 025 / 485 010 / 485 166 |
+| identity, 2 048 × 1 | 64 KiB | 1 628 044 / 1 629 681 / 1 622 825 | 1 406 746 / 1 408 405 / 1 402 010 |
+| beyond 64 KiB: address 2 048 × 2 / 1 024 × 4, LRU | 128 KiB | 0.48 M / 0.41 M | 0.19 M / 0.10 M |
+| beyond 64 KiB: identity 2 048 × 2 / 1 024 × 4, LRU | 128 KiB | 0.51 M / 0.40 M | 0.22 M / 0.10 M |
+
+The `interp` rows miss 63 (`loop`), 64 (`send`), 63 (`SmallInteger`), 75 (`Float`), 70 (`object`),
+106 (`Array`), 203 (`garbage`) and 60 times (`Plain`) under every candidate, in every run and under
+both executors — but under the identity index at one way (1 024 × 1 and 2 048 × 1), where two of the
+`Plain` loop's keys share a set: 2 000 039 misses, two an iteration. **B.5's rule**, run by run, the
+same answer in each: the fewest misses within 64 KiB are address 1 024 × 2's under LRU (686 570 to
+687 437); within 10 % of them lie the four 1 024 × 2 candidates alone, so the geometry is **1 024
+sets × 2 ways**, 64 KiB; there the identity index misses 1.021 to 1.022 times the address index's,
+within 10 %, so **the identity index**; and the least recently filled way misses 1.034 times the
+least recently used's under it (1.037 to 1.038 under the address index), more than 2 %, so **LRU**.
+The suite's misses fall 4.9-fold (3.42 to 3.48 million against 0.70) and its evictions from 3.25 to
+3.30 million to 0.46. Sent to the integrator at about 13:10; WS-A13.1 builds it as the simulations
+do (`send/placement.rs`'s module documentation: the hash, a way's emptiness, the replacement). *The
+integrator's ruling on A.2's price* (2026-11-04): "the cache at most 64 KiB a worker" counts the
+entries — 2 048 of 32 bytes, 64 KiB —; restricted Level 0's arrays per slot (a byte and two, 6 KiB a
+worker, allocated only when the flag considers a send) are reported beside it, and the flag-on
+`idle` row remains A.2's guard.
+
+**Verification** (the brief's and B.6's, B.2's and C.1's "to be verified").
+- *The default build is main's byte for byte*: the release `manytalk` built with no feature from a
+  `git archive` of f78360e5 and from the slice's tree is `0f84688a48795cbf…` on the release machine,
+  and on the owner's Windows machine both builds' code sections are `6cdc7921…8a98` (the driver's
+  `--expect-default` in each smoke run); the measuring build's image and the default's are main's,
+  `469685d6…bfe8`; the reference suite counts main's 1 817 tests, 1 726 passed and 91 skipped (the
+  counts' three runs, the smoke runs).
+- *`size_of::<Option<CacheEntry>>()`* (Found 5): 32 bytes, as `CacheEntry` itself — the `Option`
+  takes a niche of `Resolved`'s tag (`send/placement.rs`'s test `an_entry_is_32_bytes`); ADR-025's
+  amendment's "about 48 B" was an estimate.
+- *A package's override in the `bench` and `profiling` profiles* (B.2): inherited — under
+  `[profile.release.package.mt-interp] codegen-units = 1` rustc gets `-C codegen-units=1` for
+  `mt_interp` and `16` for `mt_heap` in `cargo bench --no-run` and in `cargo build --profile
+  profiling` (read from `-v`).
+- *C.1's seed*: N = 1 on both machines. On the release machine `-C metadata=placement-1` moves
+  `step::<Plain>` from page offset 9 324 to 4 120 in its 16 KiB page (`send_at::<Plain>` 7 872 to
+  7 744); on the owner's Windows machine from 1 728 to 2 800 in its 4 KiB page, `send_at` kept at
+  1 664 — as ADR-025's notes of P3.7 and P3.10 read for S′'s `meta-1`.
+- *The tools' tests on the owner's Windows machine* (the integrator's request, from WS-N3.3's
+  hand-back: two of `tools/tests/test_platform_study.py`'s tests failed there on main's base as on
+  the levers, the release gate of 0.2.1 runs them in `scripts/check.sh`): one compared argument
+  lists with POSIX paths, the other expected the default build's check of the file where Windows
+  checks the code sections, which a script stub has none of — fixed in a commit of their own
+  (d0e2e7a1) —, and three of the slice's new tests had the same faults (a script started directly,
+  POSIX paths), fixed in place (09e76fd9). The whole suite at 09e76fd9, from a clone of its own
+  there (data): 414 tests passed in 71 s, one skipped (`test_package.py`'s macOS branch).
+- *B.2's first check, whether the seed still moves a one-unit build's code*: it does, on both
+  machines — `-C metadata=placement-1` moves `step::<Plain>` within its page in both one-unit
+  builds: on the release machine `cgu-all`'s from 1 924 to 68 and `cgu-interp`'s from 7 748 to 616,
+  on the owner's Windows machine from 3 872 to 3 696 and from 3 184 to 3 616 (the driver's check in
+  each smoke run's preparation). So every L1 of the round is the reseeded build; `fn-32` is not
+  needed. (A likely cause, not traced: the seed enters the crates' disambiguators, so the mangled
+  names change, and the order the units and the linker give the functions with them.)
+
+**Departures**, each decided for the kit or asked of the integrator:
+1. *The simulations under a run option*: `MT_CACHE_SIMS=on`, off by default, so that the measuring
+   build's other sets (ADR-025's stack and data sets) run as they did; B.6 item 5 names none.
+2. *The busy-thread clock's fixtures are written in `/proc`'s stat format* (proc(5)), modelled on
+   P3.8's h8 — a 15-worker doit whose main thread parks at 1 221 MHz —, not recorded on a live
+   machine: the owner's Linux machine is not used this round (B.6 item 1).
+3. *Each Windows build is checked by its own commit's `tools/pe_imports.py`* (the integrator's
+   ruling for WS-N3.3, 2026-11-04): N3.3's check requires the segment heap's manifest, which the
+   base has not, so one checkout's check would refuse the base or never check a lever. In the
+   Windows smoke run the segment heap's builds (WS-N3.3's branch head merged) passed N3.3's own
+   check, which read their manifest's `heapType SegmentHeap` and requires it, and the base's passed
+   its own commit's, which asks for no manifest.
+4. *`--extra NAME=COMMIT`* (the integrator's request): an optional candidate's pair in a lever set,
+   running every row its siblings run — WS-A13.1's contingency `ws-a13.1-addr`, the address index at
+   the same geometry, measured only should the identity build fail a guard row its dependent load
+   explains.
+5. *Two options of the benches' support*: `--doit-flags`, how a lever set's configuration runs a
+   build under D62's switch (`heap+switch`), and `--settle-limit`, which the driver's smoke runs set
+   to 0 — the release machine's first smoke run met a busy machine (another slice's test binary), on
+   which every bench spent two settling waits of 60 s, stretching the runs whose times plan the
+   holds (it was stopped and run again). Neither changes a bench without the option.
+6. *The checkout's image of a set of one build* moved from the records' directory to
+   `target/study-kernel.mtimage` with its stamp, so that a later part finds it (B.6 item 2).
+7. *`--no-build` finds the benches with the build's own features*: before, it ran `cargo bench
+   --no-run` without them, which would have rebuilt a featured build's benches without the feature.
+   P3.9's in-hold retries ran `pinned-V4 --only interp,suite`, whose rows run the tree's own
+   `manytalk` and no in-process code, so their numbers stand.
+8. *The smoke runs measured throw-away merges* (refs `refs/p4.1-smoke/*`, removed at the end): a
+   build's benches are its own commit's, so a lever branch from f78360e5 would run main's benches,
+   which ignore the kit's options unseen (finding 2); each lever merged onto the slice's branch, the
+   base the branch itself (its default build main's), WS-N3.1's to WS-N3.3's branch heads of the
+   moment standing in for the heap, the timer and the segment heap and the base for the cache and
+   the candidate, none of it a lever's measurement.
+9. *plan's repeat* — a repeated bracketed run costs its execution and a reading, its execution
+   estimated as half of what its invocation spent beside its readings (one warm-up a timed run), the
+   shares from the machine's earlier holds (ADR-025's P3.9 and P3.10): `platform_costs`' runs
+   repeated 21.4 % on the owner's Windows machine and 10.6 % on the release machine, the suites
+   9.0 % and 10.9 %, a run's settling 0.58 and 0.46 extra readings; the other benches repeat nothing
+   a run (they mark sections).
+10. *keep's σ and rows*: the row's run-to-run range read as the largest of its four configurations'
+    ranges over their medians; the rows every table's own times (the guard's and the targets'), so
+    that (ii) reads every row a set runs.
+11. *The lever sets' choices* (left to the kit by ADR-026): five rounds, three for `family_costs
+    --only scaling`, `gc_costs --only heap`, the clean build (at L0 alone) and the longest benches
+    (departure 13); the cache's counts kept in `cache-counts` (the measuring build of a commit,
+    `--build counted=COMMIT`) rather than among `lever-cache`'s timed configurations; D62's switch
+    left out of `platform_costs --only commit`, an in-process row it cannot reach; on the release
+    machine `lever-heap` runs the guard rows alone, and no `zeroed` pair (the feature changes
+    nothing off Windows).
+12. *The guard rows one command an executor and a worker count* (`G.interp-reference`, `G.interp-1`,
+    `G.family_costs-1`, `G.family_costs-15`), read from the Windows smoke run's `lever-cgu`: with
+    six builds at five rounds `interp` under both executors projected at 57 minutes and the scaling
+    on 1 and 15 workers at 49, each over the 48-minute split alone, which `--only` cannot cut.
+    `plan` takes such a command's share of the run it was split from where the records predate the
+    split (the smoke runs' `lever-cgu`, and every Windows set), and packs a set's commands into
+    holds first fit, the longest first.
+13. *The longest benches at three rounds* (C.3's "three for the scaling rows and the longest
+    benches"), read from the smoke runs: `level0_costs --only idle` (the cache's price) takes about
+    313 s a configuration on the release machine, `heap.d59-sched` 90 s and `ts.timer` 88 s on the
+    owner's Windows machine — at five rounds 107, 68 and 55 minutes, each past a hold alone; at
+    three, and the idle rows one command an environment size (`cache.level0-idle-0`, `-1280`,
+    `-2560`: `--pads`), every command of every set fits under the split.
+
+**Findings**, for the integrator:
+1. *B.5's rule answers 1 024 × 2, the identity index, LRU* (the counts above, sent at about 13:10).
+   Under the identity index at one way two of the `Plain` loop's keys share a set at both 1 024 and
+   2 048 sets (2 000 039 misses against 60), a direct-mapped identity index's own hazard; two ways
+   cure it.
+2. *A measured build must contain the kit*: each build's benches are its own commit's, and a bench
+   ignores an option it does not know, so a lever branch without the kit runs D62's switch's
+   configuration without the switch and the smoke's runs with 60 s settles. The integrator's plan:
+   `measure/<lever>` branches, each a merge of a lever into the kit's merge, the kit's merge the
+   base pair (2026-11-04); `--build` takes any name `git rev-parse` resolves.
+3. *ws-p4.1 and ws-n3.1 conflict in `crates/manytalk/src/placement.rs`* (the measuring build's
+   `open_image`): N3.1's `open_image_with` with `open_image_bytes_with`, then P4.1's
+   `attach_heap(…)` after it (told the integrator, 2026-11-04).
+4. *The `--no-build` path rebuilt a featured build's benches without the feature* (departure 7).
+5. *The round's budget is C.4's two and a half to three times* (the holds above): the guard rows,
+   seven commands over every build pair at five rounds, take about two thirds of each set. The
+   options' table gives the integrator and the owner what each change saves; none of them is the
+   kit's default.
+6. *One codegen unit's clean build at its price's edge* (the smoke data above): 1.99 and 2.15 times
+   the base's, against A.2's twice, in one build a machine.
+
+**The smoke runs** (data, never measurements: `run SET --runs 1 --no-hold --seed 1`, every set end
+to end, each machine's builds as departure 8 says — the base the slice's branch, the levers merged
+onto it; the release machine with H.2's warm rule of 0.3 s and every set under its measuring lock in
+turn, taken by the slice's own wrapper, while other slices built and tested beside it (floors of 13
+to 28 %); the owner's Windows machine from a clone of the slice's bundle, its floors 1.5 to 1.8 %
+beside the N slices' tests, every hold's short clock probe kept). Every command of every set exited
+0 on both machines; the driver's checks held at every set — the default build main's, each
+`manytalk.exe` through its own commit's `tools/pe_imports.py --check`, B.2's check at each one-unit
+build's L1:
+
+| set | the release machine | the owner's Windows machine |
+|---|---:|---:|
+| `lever-cgu` | 38 min, 33 runs | 45 min, 34 runs |
+| `lever-heap` | 29 min, 28 runs | 79 min, 79 runs |
+| `lever-timer-segment` | – | 63 min, 49 runs |
+| `lever-cache` | 48 min, 32 runs | 54 min, 29 runs |
+| `lever-candidate` | 48 min, 34 runs | not run: projected (the integrator's ruling) |
+
+What the smoke runs read beside their timings (data: one round a configuration, `keep` over their
+records; levers stood in as departure 8 says, so nothing here is a lever's verdict):
+- *One codegen unit's price at its edge*: a clean `cargo build --release -p manytalk` of the whole
+  build in one unit took 1.99 times the base's on the release machine (one build each; 7.8 s for the
+  base) and 2.15 times on the owner's Windows machine — against A.2's "under twice the base's time"
+  —, the crate alone 1.64 and 1.73 times. For the integrator; and why `cgu.build` runs three rounds
+  (7f2ca1aa).
+- *The interpreter in one unit*: `interp`'s geometric mean at L0 and L1 0.961 and 0.928 for the
+  whole build, 0.967 and 0.947 for the crate alone on the release machine (its share of the whole
+  build's gain 0.85 and 0.73); 0.969 and 1.001, 0.997 and 1.019 on the owner's Windows machine.
+- *WS-N3.2's timer* (its branch head): N2.1's probe at 1.995 to 2.000 ms a sleep under both
+  executors at both layouts against the base's 15.6 to 15.8, A.2's 2.5 ms met; the suites at 15 and
+  63 workers within 1 + σ of the base's.
+- *WS-N3.3's segment heap* (its branch head): the small allocations 0.79 and 0.76 of the base's time
+  on one thread, 0.79 and 0.61 on fifteen; the suites' peak commit within 4 % of the base's.
+- *WS-N3.1's access path and D62's switch* (its branch head): the commit charge of `run --eval '3 +
+  4'`, 118 MB, and the suites' peaks the base's under the new path; under `--zeroed-semispaces`
+  4 209 MB, as under `zeroed-semispaces` — V4's own numbers —, the suites' 21 to 24 times the
+  base's.
+
+**The holds, recalibrated** by `plan` from each machine's smoke run and a no-op part of each set
+(`--only no-such-command`, its builds present: a later part's fixed costs), the repeats and settling
+of the machine's earlier holds beside them (departure 9), five rounds as C.3 has them (three for the
+scaling rows, the collector's heap rows, the clean build and the longest benches), each hold at most
+48 projected minutes:
+
+| machine | set | holds: `--only` groups (projected minutes) | minutes |
+|---|---|---|---:|
+| the release machine | `lever-cgu` (4, fixed 25 s) | `G.interp-reference,G.family_costs-15` (46); `G.interp-1,G.suite-15-default,cgu.build` (48); `G.suite-reference` (19); `G.tx_costs,G.family_costs-1` (48) | 161 |
+| the release machine | `lever-heap` (3, fixed 25 s) | `G.interp-reference,G.interp-1` (43); `G.suite-reference,G.suite-15-default,G.family_costs-15` (45); `G.tx_costs,G.family_costs-1` (40) | 127 |
+| the release machine | `lever-cache` (5, fixed 25 s) | `G.interp-reference,cache.level0-idle-2560` (42); `G.interp-1,G.tx_costs` (40); `G.suite-reference` (13); `G.suite-15-default,G.family_costs-1,G.family_costs-15` (44); `cache.level0-idle-0,cache.level0-idle-1280` (43) | 183 |
+| the release machine | `lever-candidate` (5, fixed 24 s) | `G.interp-reference,cache.level0-idle-2560` (42); `G.interp-1,G.tx_costs` (39); `G.suite-reference` (13); `G.suite-15-default,G.family_costs-1,G.family_costs-15` (44); `cgu.build,cache.level0-idle-0,cache.level0-idle-1280` (45) | 183 |
+| the owner's Windows machine | `lever-cgu` (6, fixed 72 s) | `G.interp-reference` (27); `G.interp-1` (27); `G.suite-reference` (27); `G.suite-63-default` (27); `G.tx_costs,cgu.build` (35); `G.family_costs-1,G.family_costs-15` (46) | 189 |
+| the owner's Windows machine | `lever-heap` (9, fixed 71 s) | `G.interp-reference` (34); `G.interp-1` (34); `G.suite-reference` (32); `G.suite-63-default` (33); `G.tx_costs` (39); `G.family_costs-1,heap.d59-layers` (46); `G.family_costs-15,heap.commit` (46); `heap.gc_costs` (26); `heap.d59-sched,heap.charge` (44) | 336 |
+| the owner's Windows machine | `lever-timer-segment` (9, fixed 72 s) | `G.interp-reference` (28); `G.interp-1` (28); `G.suite-reference` (27); `G.suite-63-default` (27); `G.tx_costs` (31); `G.family_costs-1,G.family_costs-15` (46); `ts.timer` (32); `ts.commit-process-spawn` (40); `ts.suite-15` (27) | 286 |
+| the owner's Windows machine | `lever-cache` (6, fixed 71 s) | `G.interp-reference,cache.level0-idle-2560` (43); `G.interp-1,cache.suite-15` (36); `G.suite-reference,G.family_costs-1` (33); `G.suite-63-default,cache.level0-idle-1280` (43); `G.tx_costs,cache.level0-idle-0` (45); `G.family_costs-15` (16) | 216 |
+| the owner's Windows machine | `lever-candidate` (7, fixed 71 s; projected from the other sets' runs) | `G.interp-reference,G.interp-1,heap.d59-layers` (45); `G.suite-reference,G.suite-63-default,heap.gc_costs` (47); `G.tx_costs,cgu.build,cache.level0-idle-0` (48); `G.family_costs-1,G.family_costs-15` (30); `cache.level0-idle-1280,heap.d59-sched,heap.charge` (47); `cache.level0-idle-2560,ts.suite-15` (43); `ts.timer,ts.commit-process-spawn` (48) | 307 |
+
+**The budget against C.4's, and the integrator's options** (asked 2026-11-04 for the owner, D62's
+question 2 approving about thirteen holds on the owner's Windows machine; no default of the kit
+changed for them). As built the round needs on the release machine 12 holds in 7.8 hours of the lock
+for P4.2 (`lever-cgu` 4, `lever-heap` 3, `lever-cache` 5; `lever-candidate` 5 more, 3.1 hours, the
+candidate's session P4.5's baseline takes there) against C.4's about 5, and on the owner's Windows
+machine 37 holds in 22.2 hours for P4.3 (`lever-cgu` 6, `lever-heap` 9, `lever-timer-segment` 9,
+`lever-cache` 6, `lever-candidate` 7) against C.4's about 13 in some 11 hours: with six to eight
+builds at five rounds, every guard command takes 27 to 34 minutes on the Windows machine, and the
+guard rows are about two thirds of every set. Each option below, projected by the same `plan` over
+hypothetical sets made from the kit's definitions (the slice's scratch script):
+
+| option | the release machine: holds (hours) | the owner's Windows machine: holds (hours) |
+|---|---:|---:|
+| as built | 12 (7.8) | 37 (22.2) |
+| the guard rows at three rounds | 9 (5.9) | 27 (17.9) |
+| every row at three rounds | 9 (5.9) | 24 (16.7) |
+| without the suite at the default worker count | 10 (7.0) | 33 (20.2) |
+| without tx_costs' guard row | 10 (6.7) | 33 (19.9) |
+| without the scaling on one worker | 10 (6.9) | 35 (20.5) |
+| cgu-interp on its targets alone | 11 (7.4) | 35 (21.6) |
+| the heap's references on its target rows alone | – | 36 (21.5) |
+| the cache's pair in the timer and segment heap's set (one base pair less) | – | 35 (21.1) |
+| together: the guard rows at three, cgu-interp on its targets, the heap's references on theirs, the cache merged | – | 24 (16.1) |
+| together, every row at three rounds | – | 22 (14.9) |
+| each lever on its targets, the guard rows on the candidate's session alone | 10 (6.5) | 26 (15.9) |
+| each lever on its targets, the guard rows on the candidate's session at three rounds | 8 (5.0) | 20 (13.0) |
+| each lever on its targets, the guard rows on the candidate's session, every row at three rounds (on Windows the heap's references on their targets) | 8 (5.0) | 18 (11.8) |
+| together (the release machine): the guard rows at three, cgu-interp on its targets | 8 (5.5) | – |
+
+What each costs, beside the holds it saves:
+- *Three rounds in place of five* (the guard rows, or every row): from the five-round sessions of
+  ADR-025's predecessors (P3.9's and P3.10's `code2`: `interp` under both executors and the
+  reference suite, 75 row-builds a machine), a row's run-to-run range over its median reads 1.61 %
+  at three rounds against 2.38 % at five on the owner's Windows machine (the 90th percentiles 3.82
+  and 4.06 %), 1.02 against 1.49 % on the release machine (2.15 and 3.47 %): A.1's σ narrows by
+  about a third — it sees less of the spread, not less spread —, and a three-round median lies
+  within 0.15 % of the five-round one (the 90th percentile 0.69 %) on the Windows machine, within
+  0.38 % at the 90th percentile on the release machine: beside A.2's 2 % thresholds the margin is
+  0.7 points.
+- *The base pair shared by more levers* (C.3): no cost in σ's terms; each round grows by the pair a
+  merged set adds, so a lever's runs and the base's lie further apart in time (the sessions' drift,
+  ADR-025's 0.994 to 1.022 on the Windows machine, enters within a round).
+- *Fewer guard commands*: rule (ii) loses the dropped rows' check on every lever; each guard command
+  costs the time listed.
+- *`cgu-interp` on its targets alone* (`interp` and the reference suite; the clean build): rule (ii)
+  then reads the crate-alone form on those rows only, the other guard rows read for the whole build,
+  whose change contains the crate alone's.
+- *The heap's references on its target rows alone* (`zeroed` and `heap+switch` off the default suite
+  and the scaling rows, A.2 naming V4's rows for them): nothing the heap's rules read is lost.
+
+**What P4.2 to P4.4 need.**
+- *The commits*: the kit's merge on main, K, is the base pair; each lever's `measure/<lever>`
+  branch, a merge of the lever's branch into K (the integrator's), its role's commit — so that every
+  tree carries the kit (finding 2). The seed is 1 on both machines (`--seed 1`).
+- *A hold*: `python3 tools/platform_study.py run SET --out DIR --lock FILE --builds DIR --seed 1
+  --build base=K --build ROLE=measure/LEVER … --only IDS --expect-default HEX`, the sets and their
+  `--only` groups as `plan` packs them (the holds above); on the release machine `--warm-ms 300`
+  (H.2's warm rule, the release machine's 0.3 s; the smoke ran with it), on the owner's Windows
+  machine none and the short clock probe at every hold's start; `--expect-default` the release
+  machine's `0f84688a48795cbf` and the Windows machine's `6cdc79213214ccf4`, so long as K changes no
+  shipped code. A first part builds every tree it needs (about 15 s a build on the Windows machine,
+  8 s on the release machine); a `--only no-such-command --no-hold` part builds them before the
+  first hold, as P3.9 did.
+- *WS-A13.1's contingency*: `run lever-cache … --extra cache-addr=ws-a13.1-addr` (after its merge
+  into K) adds its pair to every row; `keep` reads it under the cache's rules.
+- *The verdicts*: `python3 tools/platform_study.py keep --records DIR …` over a set's parts on one
+  machine prints every row's ρ₀, ρ₁ and σ and each lever's rules (i) to (iii) there (`--json` for
+  the analysis); A.1's "on at least one machine" and "on every machine" are the analysis slice's,
+  from both machines' outputs. `plan SET --from DIR --repeats-from DIR` re-projects a set's holds
+  from any earlier part's records.
+- *The counts of a lever's cache*: `run cache-counts --build counted=measure/cache --no-hold` under
+  the release machine's lock (C.4), no quiet wait.
