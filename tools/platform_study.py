@@ -2535,7 +2535,7 @@ def row_values(record: dict) -> dict[str, float]:
                 for j in columns:
                     value = number_of(cells[j])
                     if value is not None and value > 0:
-                        out[f"{section} | {label} | {header[j]}"] = value
+                        out[f"{section} | {header[0]}: {label} | {header[j]}"] = value
             continue
         k += 1
     return out
@@ -2651,8 +2651,10 @@ def keep_verdicts(records: list[dict]) -> dict:
                 ok_suite = any(max(r["rho0"], r["rho1"]) <= 0.98 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"] for r in suites)
                 verdict["i"] = ok_small or ok_suite
             if family == "timer":
-                probe = {row: t for row, t in rows.items() if row.startswith("ts.timer") and "200" in row}
-                per_sleep = {row: statistics.median(t[(lever, layout)]) / 200 for row, t in probe.items()
+                # N2.1's probe, 200 sleeps of 1 ms under each executor: its column `ms per sleep`.
+                probe = {row: t for row, t in rows.items()
+                         if row.startswith("ts.timer") and "N2.1" in row and row.endswith("| ms per sleep")}
+                per_sleep = {f"{row} ({layout})": statistics.median(t[(lever, layout)]) for row, t in probe.items()
                              for layout in ("L0", "L1") if t.get((lever, layout))}
                 verdict["probe_ms_a_sleep"] = per_sleep
                 verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())

@@ -1025,8 +1025,8 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertAlmostEqual(row["rho1"], 97.5 / 100.5)
         self.assertAlmostEqual(row["sigma"], 0.01, msg="the runs' range, 1 % of the base's L0 median")
         self.assertTrue(cache["i"], "3 % at both layouts, below 1 − σ")
-        loop = cache["rows"]["G.interp | one core's interpreter throughput | loop / `x` / reference / 0 bytes / 1000 | "
-                             "ms, median (range)"]
+        loop = cache["rows"]["G.interp | one core's interpreter throughput | row: loop / `x` / reference / 0 bytes / "
+                             "1000 | ms, median (range)"]
         self.assertAlmostEqual(loop["rho1"], 1.12)
         self.assertEqual(cache["ii_rows_above"], sorted(r for r in cache["rows"] if r.startswith("G.interp")),
                          "the loop's time columns, ms and ns per iteration")
@@ -1043,8 +1043,51 @@ class PlanAndKeepTests(unittest.TestCase):
         plain = {"stdout": "## the `Plain` path (C.1): the loop\n| build | runs (ms) | median, ms |\n|---|---|---:|\n"
                            "| this build (/a/builds/k1/target/release/manytalk) | 3083, 3056 | 3083 |\n",
                  "argv": ["/t/tx_costs-0123456789abcdef"], "kind_of_command": "bench"}
-        self.assertEqual(ps.row_values(plain), {"the `Plain` path | this build | median, ms": 3083.0},
+        self.assertEqual(ps.row_values(plain), {"the `Plain` path | build: this build | median, ms": 3083.0},
                          "the binary's path is no part of the row's name")
+
+
+def timer_and_allocations(per_sleep: float, small_ns: float) -> str:
+    """`platform_costs --only timer` and `--only commit`'s tables in their own shapes."""
+    return "\n".join([
+        "## the timed waits' overshoot (ADR-025 B.2 `timer`)", "",
+        "| `SystemClock sleepMillis: 1` × 200 | executor | ms, median (range) | ms per sleep | overshoot per sleep, µs |",
+        "|---|---|---:|---:|---:|",
+        f"| N2.1's probe | reference | {per_sleep * 200} ({per_sleep * 200}–{per_sleep * 200}) | {per_sleep} | 10 |",
+        f"| N2.1's probe | 1 worker | {per_sleep * 200} ({per_sleep * 200}–{per_sleep * 200}) | {per_sleep} | 10 |",
+        "", "## commit and first touch (ADR-025 B.2 `commit`)", "",
+        "| small allocations (64 bytes, allocated and freed) | threads | per thread | ns per allocation and free, "
+        "median (range) |", "|---|---:|---:|---:|",
+        f"| the system allocator | 1 | 100000 | {small_ns} ({small_ns}–{small_ns}) |",
+        f"| the system allocator | 15 | 100000 | {small_ns} ({small_ns}–{small_ns}) |"])
+
+
+class TimerAndSegmentRulesTests(unittest.TestCase):
+    def test_the_timer_s_probe_and_the_segment_heap_s_allocations(self):
+        records = [{"kind": "hold", "set": "lever-timer-segment",
+                    "machine": {"system": "Windows", "model": None, "processor": "AMD"}}]
+        values = {"base": (15.75, 100.0), "timer": (2.1, 100.0), "segment": (15.75, 60.0)}
+        for build, (sleep, small) in values.items():
+            for layout in ("L0", "L1"):
+                for k in range(3):
+                    records.append({"kind": "run", "set": "lever-timer-segment", "command": "ts.timer",
+                                    "config": f"{build}-{layout}", "round": k, "status": 0, "seconds": 9.0,
+                                    "kind_of_command": "bench", "argv": ["/t/platform_costs-0123456789abcdef"],
+                                    "stdout": timer_and_allocations(sleep, small)})
+        report = ps.keep_verdicts(records)["Windows lever-timer-segment"]
+        self.assertEqual(report["machine"]["model"], "AMD")
+        timer = report["levers"]["timer"]
+        self.assertEqual(len(timer["probe_ms_a_sleep"]), 4, "both executors at both layouts")
+        self.assertTrue(timer["i"], "2.1 ms a sleep, at most 2.5")
+        segment = report["levers"]["segment"]
+        self.assertFalse(report["levers"]["segment"].get("probe_ms_a_sleep"))
+        self.assertIn("i", segment)
+        # The commit rows live in ts.timer's output here: the rule reads rows of a commit command.
+        self.assertFalse(segment["i"])
+        for record in records[1:]:
+            record["command"] = "ts.commit-process-spawn"
+        segment = ps.keep_verdicts(records)["Windows lever-timer-segment"]["levers"]["segment"]
+        self.assertTrue(segment["i"], "the small allocations 40 % faster at both layouts")
 
 
 class CommandLineTests(unittest.TestCase):
