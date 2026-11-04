@@ -2730,6 +2730,10 @@ LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4
                         "1 + σ, the cache at most 64 KiB a worker (its entries, the integrator's ruling)"}
 
 
+# D63's proxies for keep's (ii): a lever of TARGETS_ALONE read on the set's other rows through the
+# lever whose change contains its own (the crate alone in one unit through the whole build in one).
+PROXIES = {"cgu-interp": "cgu-all"}
+
 # The commands whose rows are the heap's target rows (A.2), beside `G.interp…`.
 HEAP_TARGETS = ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers")
 
@@ -2776,7 +2780,10 @@ def keep_verdicts(records: list[dict]) -> dict:
             worse = {row: r for row, r in ratios.items()
                      if "| peak commit" not in row and max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
             verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
-                       "ii_rows_above": sorted(worse), "ii": not worse}
+                       "ii_rows_above": sorted(worse), "ii": not worse,
+                       # The commands (ii) read for this lever: under D63 on the owner's Windows
+                       # machine its target rows and prices alone, the guard rows the candidate's.
+                       "ii_commands": sorted({row.split(" | ")[0] for row in ratios})}
             interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
             if family == "cgu" and interp:
                 mean = mean_row(interp, lever)
@@ -2803,10 +2810,12 @@ def keep_verdicts(records: list[dict]) -> dict:
                              for layout in ("L0", "L1") if t.get((lever, layout))}
                 verdict["probe_ms_a_sleep"] = per_sleep
                 verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
-            if family == "heap" and lever == "heap" and any(b == "zeroed" for b in builds):
+            if family == "heap" and "+" not in lever and any(b == "zeroed" for b in builds):
                 # A.2's target rows of the heap: V4's that survived placement — interp, the reference
-                # suite, the collector's heap rows, commit and D59's rows but the long rollback.
-                v4 = {row: ratio_row(t, "heap", base="zeroed") for row, t in rows.items()
+                # suite, the collector's heap rows, commit and D59's rows but the long rollback —, for
+                # the new path and an extra of its own (B.1 (c) beside (d), D62's question 4, on the
+                # rows it ran); not a configuration under D62's switch (`heap+switch`), which is data.
+                v4 = {row: ratio_row(t, lever, base="zeroed") for row, t in rows.items()
                       if "| peak commit" not in row
                       and (row.split(" | ")[0] in HEAP_TARGETS or row.startswith("G.interp"))}
                 v4 = {row: r for row, r in v4.items() if r is not None}
@@ -2833,6 +2842,19 @@ def keep_verdicts(records: list[dict]) -> dict:
                         prices[row] = {"ratio": ratio, "under_twice": ratio < 2.0}
             verdict["iii_prices"] = prices
             report["levers"][lever] = verdict
+        # D63 on the release machine: a lever of TARGETS_ALONE ran its target rows alone; its (ii)
+        # on the set's other rows is the whole build in one unit's, whose change contains its own.
+        for alone_name, whole_name in PROXIES.items():
+            alone_v, whole_v = report["levers"].get(alone_name), report["levers"].get(whole_name)
+            if not alone_v or not whole_v:
+                continue
+            others = sorted(set(whole_v["rows"]) - set(alone_v["rows"]))
+            if others:
+                above = [row for row in others if row in whole_v["ii_rows_above"]]
+                alone_v["ii_proxy"] = {"by": whole_name, "rows": others, "rows_above": above,
+                                       "commands": sorted({row.split(" | ")[0] for row in others})}
+                alone_v["ii_own"] = alone_v["ii"]
+                alone_v["ii"] = alone_v["ii"] and not above
         if "cgu-all" in report["levers"] and "cgu-interp" in report["levers"]:
             whole, alone = (report["levers"][n].get("interp_mean") for n in ("cgu-all", "cgu-interp"))
             if whole and alone:
@@ -2872,6 +2894,14 @@ def print_verdicts(verdicts: dict) -> None:
             print(f"\n(i) threshold: {v.get('i', 'not computed here')}; (ii) no row above 1 + σ: {v['ii']}"
                   + (f" ({len(v['ii_rows_above'])} rows above)" if v["ii_rows_above"] else "")
                   + "; (iii) prices: " + ("; ".join(prices) if prices else "none read here"))
+            print(f"\n(ii) read on: {', '.join(v.get('ii_commands') or []) or 'no row'}")
+            if v.get("ii_proxy"):
+                proxy = v["ii_proxy"]
+                above = f"{len(proxy['rows_above'])} rows above 1 + σ" if proxy["rows_above"] else "none above 1 + σ"
+                print(f"(ii) on {', '.join(proxy['commands'])} read through {proxy['by']} (D63): {above}; "
+                      f"its own rows: {v['ii_own']}")
+            if v.get("against_zeroed") is not None:
+                print(f"against zeroed-semispaces (A.2's V4 numbers) on {len(v['against_zeroed'])} rows")
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
                   f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
