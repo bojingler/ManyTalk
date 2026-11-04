@@ -49,7 +49,11 @@
 //! readings' median, ADR-026 B.6 item 1, [`clock`] —; and `--clock-peak MHZ`, the hold's peak
 //! clock, which reads the clock so too and below 95 % of which a run's clock marks the run as a
 //! busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
-//! runs as it did before: the same command, the same call, the same output.
+//! runs as it did before: the same command, the same call, the same output. Since slice WS-P4.1
+//! also `--doit-flags "A B"` (ADR-026's owner's addition D62): runtime options of `manytalk` —
+//! the switch of the zeroed semispaces, `--zeroed-semispaces` — appended to every doit's `manytalk
+//! run` ([`doit_flags`]; `run` takes its runtime options in any position), for a lever set's
+//! configuration that runs a build under its switch.
 #![allow(dead_code)]
 
 pub mod clock;
@@ -79,6 +83,15 @@ static CLOCK_PEAK: OnceLock<f64> = OnceLock::new();
 
 /// Whether `--run-clock on` asked for every doit's clock ([`Args::parse`]).
 static RUN_CLOCK: OnceLock<bool> = OnceLock::new();
+
+/// The runtime options `--doit-flags` gives every doit's `manytalk run` ([`Args::parse`]).
+static DOIT_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The runtime options every doit's `manytalk run` gets (`--doit-flags`, space-separated; none by
+/// default).
+pub fn doit_flags() -> &'static [String] {
+    DOIT_FLAGS.get().map_or(&[], Vec::as_slice)
+}
 
 /// The share of the hold's peak below which a run's clock marks it (ADR-025 H.2).
 pub const CLOCK_SHARE: f64 = 0.95;
@@ -212,6 +225,9 @@ impl Args {
         }
         if option("run-clock").is_some_and(|v| v == "on") {
             let _ = RUN_CLOCK.set(true);
+        }
+        if let Some(flags) = option("doit-flags") {
+            let _ = DOIT_FLAGS.set(flags.split_whitespace().map(str::to_string).collect());
         }
         Args {
             quick,
@@ -371,6 +387,12 @@ pub fn header(title: &str, args: &Args) {
         println!(
             "- the hold's peak clock: {peak:.0} MHz; a doit whose clock reads below {:.0} % of it is marked and repeated as a busy run is (`--clock-peak`; ADR-025 H.2)",
             CLOCK_SHARE * 100.0
+        );
+    }
+    if !doit_flags().is_empty() {
+        println!(
+            "- every doit's `manytalk run` also takes `{}` (`--doit-flags`; ADR-026, the owner's decision D62)",
+            doit_flags().join(" ")
         );
     }
     if run_clock() {

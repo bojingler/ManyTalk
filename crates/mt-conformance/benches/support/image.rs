@@ -267,6 +267,9 @@ impl Doit {
     /// Runs the doit: its output, its counts and its clock; `Command::output` alone when neither
     /// is asked for.
     fn run(mut self) -> std::io::Result<DoitRun> {
+        // A configuration's runtime options (`--doit-flags`), after the caller's: `run` takes them
+        // in any position.
+        self.command.args(super::doit_flags());
         if self.perf.is_none() && !super::run_clock() {
             return Ok((self.command.output()?, Vec::new(), None));
         }
