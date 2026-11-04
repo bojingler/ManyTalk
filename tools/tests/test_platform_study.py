@@ -22,6 +22,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from helpers import TOOLS  # noqa: F401  (puts tools/ on sys.path)
@@ -1019,12 +1020,22 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertEqual([h["minutes"] for h in split["holds"]], [21.8, 16.5])
         self.assertEqual(ps.plan_holds(study, records, "macOS", runs=2)["holds"][0]["commands"][1]["rounds"], 2)
         # A command split since the records were made takes its share of the run it came from.
-        split_study = ps.Study("S", "split", (ps.bench("S.bench-1", "platform_costs"), ps.bench("S.bench-2", "platform_costs"),
-                                              ps.suite("S.suite", None)),
-                               configs=study.configs, builds=study.builds, rounds=5)
-        shared = ps.plan_holds(split_study, records, "macOS", shares=shares)
+        saved = dict(ps.SPLIT_FROM)
+        ps.SPLIT_FROM.update({"S.bench-1": ("S.bench", 0.5), "S.bench-2": ("S.bench", 0.5)})
+        try:
+            split_study = ps.Study("S", "split", (ps.bench("S.bench-1", "platform_costs"),
+                                                  ps.bench("S.bench-2", "platform_costs"), ps.suite("S.suite", None)),
+                                   configs=study.configs, builds=study.builds, rounds=5)
+            shared = ps.plan_holds(split_study, records, "macOS", shares=shares)
+            alone = ps.plan_holds(replace(split_study, commands=split_study.commands[1:]), records, "macOS",
+                                  shares=shares)
+        finally:
+            ps.SPLIT_FROM.clear()
+            ps.SPLIT_FROM.update(saved)
         self.assertEqual([(c["id"], c["seconds"]) for h in shared["holds"] for c in h["commands"]],
                          [("S.bench-1", 640.0), ("S.bench-2", 640.0), ("S.suite", 960.0)])
+        self.assertEqual([(c["id"], c["seconds"]) for h in alone["holds"] for c in h["commands"]],
+                         [("S.bench-2", 640.0), ("S.suite", 960.0)], "a sibling's share whatever is left")
         # A set without runs of its own takes the same commands' runs in other sets.
         other = [dict(r, set="O") if r.get("kind") == "run" else r for r in records]
         borrowed = ps.plan_holds(study, other, "macOS", shares=shares)

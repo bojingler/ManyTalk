@@ -2425,6 +2425,13 @@ def invocation_cost(record: dict, reading: float, shares: dict) -> float:
     return cost
 
 
+# The guard rows split since the round's smoke runs (76a94975): each command and the share of its
+# parent's invocation it takes where the records predate the split (an executor of two, a worker
+# count of two).
+SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp", 0.5),
+              "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5)}
+
+
 def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | None = None, shares: dict | None = None,
                split: float = SPLIT_MINUTES, fixed: float | None = None) -> dict:
     """ADR-026 B.6 item 3: ``study``'s holds projected from an earlier run's ``records`` — each
@@ -2464,16 +2471,15 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
         seen = by_command.get(command.id, {})
         if not seen:
             # A command split since the records were made (`G.interp-reference` from `G.interp`): its
-            # share of the run it was split from, the parent's cost over the commands derived from it.
-            parent = command.id.rsplit("-", 1)[0]
-            siblings = [c for c in study.commands if c.id.rsplit("-", 1)[0] == parent and c.id != parent]
-            if parent != command.id and by_command.get(parent):
-                seen = {config: [v / len(siblings) for v in values] for config, values in by_command[parent].items()}
+            # share of the run it was split from (SPLIT_FROM).
+            parent, share = SPLIT_FROM.get(command.id, (None, 1.0))
+            if parent and by_command.get(parent):
+                seen = {config: [v * share for v in values] for config, values in by_command[parent].items()}
             elif elsewhere.get(command.id):
                 seen = {"*": elsewhere[command.id]}
                 borrowed.append(command.id)
-            elif parent != command.id and elsewhere.get(parent):
-                seen = {"*": [v / len(siblings) for v in elsewhere[parent]]}
+            elif parent and elsewhere.get(parent):
+                seen = {"*": [v * share for v in elsewhere[parent]]}
                 borrowed.append(command.id)
         if not seen:
             missing.append(command.id)
