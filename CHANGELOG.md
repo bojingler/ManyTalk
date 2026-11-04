@@ -117,6 +117,16 @@ from 0.1.0 on.
   times slower, V4 at both layouts 0.50 to 0.92 of the default on `interp` and 0.83 to 0.84 on the
   suite —, in RESULTS.md's subsection "The owner's Windows machine". Data, not checks: the default
   build's code is the study's.
+- The placement follow-up's analysis (ADR-025's amendment, H.1, H.8, H.10; slice WS-P3.11),
+  documents only: RESULTS.md's "The three machines compared" under the placement section sets each
+  row's code, data and stack ranges on the three machines side by side (a few per cent each, about
+  as far as the sessions), compares the cores' clocks (6.0 cycles a load in L1 everywhere; the Linux
+  L3 slices and the Windows ranks 6 to 8 % apart), shows the stack band on all three machines (the
+  interpreter's loop entered at certain stack offsets 1.04 to 1.90 times slower) and reads the
+  cross-machine factors and the variants against placement; the comparison section's update re-reads
+  P3.5's decomposition at boost (the Linux ramp 1.16 to 1.32 on the one-core rows) and finds none of
+  its remainders to be placement. ADR-025's notes answer Q1 to Q3, give question 3's data for the
+  owner (by its own rule (d)) and collect the follow-up's open findings. ADR-025 stays Proposed.
 
 ## [0.2.0] - 2026-11-02
 
