@@ -729,7 +729,9 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     base = lever_pair("base")
     default = default_workers(facts)
     out: dict[str, Study] = {}
-    build_time = Command("cgu.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=1,
+    # A.2's price of one codegen unit, a clean build's time at L0 — three rounds: in the smoke runs
+    # the whole build in one unit took 1.99 and 2.15 times the base's, at the price's edge.
+    build_time = Command("cgu.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=3,
                          layouts=("L0",))
     out["lever-cgu"] = lever_study(
         "lever-cgu", "one codegen unit (ADR-026 B.2): the base, the whole build in one unit and the interpreter's "
