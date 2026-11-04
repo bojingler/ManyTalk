@@ -22,7 +22,9 @@ level0-stats = []
 # evictions — fills that replace a valid entry of the current epoch — and the clears that emptied
 # it beside its hits and misses (`send::placement`), per worker, and names the entries' and two hot
 # functions' addresses; `manytalk --features placement` reports them at exit under
-# `MANYTALK_PLACEMENT_REPORT`. The default build compiles none of it.
+# `MANYTALK_PLACEMENT_REPORT`. Since slice WS-P4.1 (ADR-026 B.5, B.6 item 5), under
+# `MT_CACHE_SIMS=on`, every lookup also feeds tag-only simulations of B.5's candidate caches, whose
+# counts the report adds. The default build compiles none of it.
 placement = []
 
 [dependencies]
