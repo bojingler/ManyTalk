@@ -1543,7 +1543,9 @@ def argv_of(command: Command, binaries: Binaries, hold: Hold, results: Path | No
         # --doit-flags; D62's switch of the zeroed semispaces).
         argv += ["--doit-flags", " ".join(config.run_args)]
     if not hold.measurement:
-        argv += ["--tries", "1"]
+        # A smoke run's bench neither repeats a run nor waits to settle (one reading), so that its
+        # times are what plan projects a quiet hold from (ADR-026 B.6 item 3).
+        argv += ["--tries", "1", "--settle-limit", "0"]
     if hold.quick:
         argv.append("--quick")
     return argv
@@ -1968,6 +1970,7 @@ def one_unit_check(args, build: Build, measured: Binaries, base: Binaries | None
     if here["page_offset"] != there["page_offset"]:
         info["outcome"] = "the seed moves step::<Plain>: L1 is the reseeded build"
         measured.info.update(info)
+        say(log, f"build {build.name}: {info['outcome']} (L0 {there['page_offset']}, reseeded {here['page_offset']})")
         return measured
     fn32 = layout_build(build, None, fn32=True)
     tree = Path(args.builds) / tree_name(commit, fn32)
@@ -2315,6 +2318,391 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             signal.signal(sig, handler)
 
 
+# --- the holds' model (ADR-026 B.6 item 3, Found 6; slice WS-P4.1) ------------------------------
+
+# A reading's time where the records name none: 2.05 s, 2.27 s on the release machine (P3.2's model).
+READING_S = {"macOS": 2.27, "Linux": 2.05, "Windows": 2.05}
+# A hold's limit and the projection at which plan splits it: four fifths of the limit (B.6 item 3).
+HOLD_MINUTES = 60.0
+SPLIT_MINUTES = 48.0
+BRACKETS = re.compile(r"(\d+) runs, (\d+) repeated, (\d+) kept marked")
+SECTION_END = re.compile(r"^_.*: CPU usage \(user \+ sys\) .* % before, .* % after.*_$")
+
+
+def read_records(directories) -> list[dict]:
+    """Every record of ``directories``' ``runs.jsonl`` files, in order."""
+    out = []
+    for directory in directories:
+        path = Path(directory) / "runs.jsonl"
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as error:
+            raise RuntimeError(f"no records in {directory}: {error}") from error
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+    return out
+
+
+def bench_name(record: dict) -> str:
+    """The bench a run record ran (``platform_costs``), ``suite`` for a suite, else its kind."""
+    argv = record.get("argv") or []
+    kind = record.get("kind_of_command")
+    if kind in ("build", "probe"):
+        return kind
+    if "test" in argv[1:3] and "--coverage" in argv:
+        return "suite"
+    for word in argv:
+        name = Path(word).name
+        if re.fullmatch(r"[a-z0-9_]+-[0-9a-f]{16}(\.exe)?", name):
+            return name.rsplit("-", 1)[0]
+    return kind or "?"
+
+
+def bracket_counts(stdout: str) -> tuple[int, int]:
+    """The bracketed runs of a bench's output and those repeated, over its summaries."""
+    runs = repeated = 0
+    for found in BRACKETS.finditer(stdout or ""):
+        runs += int(found.group(1))
+        repeated += int(found.group(2))
+    return runs, repeated
+
+
+def repeat_shares(records: list[dict]) -> dict:
+    """What a machine's earlier holds repeated (B.6 item 3, "as that machine's records show them per
+    bench"): per bench the share of its bracketed runs repeated, the share of suite runs the driver
+    repeated, and the settling readings a run waited for before it, on average."""
+    runs: dict[str, list[int]] = {}
+    suites = [0, 0]
+    extra_readings = []
+    for record in records:
+        if record.get("kind") != "run":
+            continue
+        name = bench_name(record)
+        if name == "suite":
+            suites[0] += 1
+            suites[1] += record.get("try", 1) > 1
+        else:
+            counted = runs.setdefault(name, [0, 0])
+            k, r = bracket_counts(record.get("stdout", ""))
+            counted[0] += k
+            counted[1] += r
+        before = (record.get("readings") or {}).get("before") or []
+        extra_readings.append(max(0, len(before) - 1))
+    return {"benches": {n: (r / k if k else 0.0) for n, (k, r) in runs.items()},
+            "suite": suites[1] / suites[0] if suites[0] else 0.0,
+            "settle_readings": statistics.mean(extra_readings) if extra_readings else 0.0}
+
+
+def invocation_cost(record: dict, reading: float, shares: dict) -> float:
+    """One invocation's projected seconds in a hold, from its smoke run (``--runs 1``, no repeats):
+    its execution, the driver's readings before and after it, the settling its machine's holds
+    waited, and the repeats they took — a bracketed run its execution and a reading, its execution
+    estimated as half of what the invocation spent beside its readings (one warm-up a timed run)."""
+    seconds = float(record.get("seconds") or 0.0)
+    times = record.get("reading_s") or {}
+    readings = float(times.get("before", reading)) + float(times.get("after", reading))
+    cost = seconds + readings + shares.get("settle_readings", 0.0) * reading
+    name = bench_name(record)
+    if name == "suite":
+        return cost + shares.get("suite", 0.0) * (seconds + readings)
+    k, _ = bracket_counts(record.get("stdout", ""))
+    if k:
+        sections = sum(1 for line in (record.get("stdout") or "").splitlines() if SECTION_END.match(line))
+        execution = max(0.0, seconds - reading * (1 + 2 * sections + k + 1)) / (2 * k)
+        cost += shares.get("benches", {}).get(name, 0.0) * k * (execution + reading)
+    return cost
+
+
+def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | None = None, shares: dict | None = None,
+               split: float = SPLIT_MINUTES, fixed: float | None = None) -> dict:
+    """ADR-026 B.6 item 3: ``study``'s holds projected from an earlier run's ``records`` — each
+    command under each configuration its smoke run's cost (:func:`invocation_cost`) times its
+    rounds, each part its floor, builds' check, settle and probe as measured (``fixed`` seconds
+    overrides them) — and split by ``--only`` where a hold's projection passes ``split`` minutes."""
+    shares = shares or {"benches": {}, "suite": 0.0, "settle_readings": 0.0}
+    runs_given = runs is not None
+    planned = runs or study.rounds or 5
+    measured = [r for r in records if r.get("kind") == "run" and r.get("set") == study.name and r.get("status") == 0]
+    readings = [float(v) for r in measured for v in (r.get("reading_s") or {}).values()]
+    reading = statistics.median(readings) if readings else READING_S.get(system, 2.05)
+    holds = [r for r in records if r.get("kind") == "hold" and r.get("set") == study.name]
+    if fixed is None:
+        probe = statistics.mean([invocation_cost(r, reading, shares) for r in records
+                                 if r.get("kind") == "run" and r.get("command") == "hold.clock-short"] or [0.0])
+        parts = [h.get("timing") or {} for h in holds]
+        prepared = min((t.get("prepare_s", 0.0) for t in parts), default=0.0)
+        floor = statistics.mean([t.get("floor_s", reading * 10) for t in parts] or [reading * 10])
+        settle = statistics.mean([t.get("settle_s", 0.0) for t in parts] or [0.0])
+        fixed = prepared + floor + settle + probe
+    by_command: dict[str, dict[str, list[float]]] = {}
+    for record in measured:
+        by_command.setdefault(record["command"], {}).setdefault(record["config"], []).append(
+            invocation_cost(record, reading, shares))
+    commands = []
+    missing = []
+    for command in study.commands:
+        seen = by_command.get(command.id, {})
+        if not seen:
+            missing.append(command.id)
+            continue
+        rounds = planned if runs_given or command.rounds is None else min(planned, command.rounds)
+        everyone = [statistics.mean(v) for v in seen.values()]
+        per_round = sum(statistics.mean(seen.get(c.name) or everyone) for c in study.configs_of(command))
+        commands.append({"id": command.id, "rounds": rounds, "seconds": round(per_round * rounds, 1)})
+    out_holds: list[dict] = []
+    current: list[dict] = []
+    for command in commands:
+        total = fixed + sum(c["seconds"] for c in current) + command["seconds"]
+        if current and total > split * 60:
+            out_holds.append(current)
+            current = []
+        current.append(command)
+    if current:
+        out_holds.append(current)
+    holds_out = []
+    for part in out_holds:
+        seconds = fixed + sum(c["seconds"] for c in part)
+        holds_out.append({"only": ",".join(c["id"] for c in part), "minutes": round(seconds / 60, 1),
+                          "over": seconds > split * 60, "commands": part})
+    return {"set": study.name, "system": system, "rounds": planned, "runs_given": runs_given, "reading_s": reading,
+            "fixed_s": round(fixed, 1), "split_minutes": split, "holds": holds_out, "missing": missing,
+            "minutes": round(sum(h["minutes"] for h in holds_out), 1), "shares": shares}
+
+
+# --- the levers' verdicts (ADR-026 A.1, A.2, B.6 item 4; slice WS-P4.1) ----------------------------
+
+# A table's columns that are a row's own time: a unit in the header, nothing derived.
+TIME_UNIT = re.compile(r"(^|[\s,(])(ms|µs|us|ns|s)([\s,)]|$)")
+DERIVED = ("speed-up", "×", "over", "added", "range", "runs (ms)", "%", "−", "per collection", "per allocation of")
+
+
+def time_columns(header: list[str]) -> list[int]:
+    """The columns of a table whose header names a time and nothing derived from others."""
+    out = []
+    for k, cell in enumerate(header):
+        text = cell.lower().replace("`", "")
+        if TIME_UNIT.search(text) and not any(d in text for d in DERIVED):
+            out.append(k)
+    return out
+
+
+def number_of(cell: str) -> float | None:
+    found = re.search(r"-?\d+(?:\.\d+)?", cell.replace("**", "").replace("−", "-").replace(" ", ""))
+    return float(found.group(0)) if found else None
+
+
+def row_values(record: dict) -> dict[str, float]:
+    """A run's rows (ADR-026 A.1): a suite's, a probe's and a clean build's wall seconds and, where
+    read, peak commit in MB (Windows); a bench's every table row's own times — under its section, its
+    label cells and the column — but the per-run and bracket listings."""
+    out: dict[str, float] = {}
+    kind = record.get("kind_of_command")
+    if bench_name(record) in ("suite", "probe", "build") or kind in ("suite", "probe", "build"):
+        out["wall, s"] = float(record.get("seconds") or 0.0)
+        if record.get("peak_bytes"):
+            out["peak commit, MB"] = record["peak_bytes"] / 1048576
+        return out
+    section = ""
+    lines = (record.get("stdout") or "").splitlines()
+    k = 0
+    while k < len(lines):
+        line = lines[k].strip()
+        if line.startswith("## "):
+            section = line[3:].split(":")[0].split(" (")[0].strip()
+        if line.startswith("|") and k + 1 < len(lines) and re.match(r"^\|[-:| ]+\|$", lines[k + 1].strip()):
+            header = [c.strip() for c in line.strip("|").split("|")]
+            k += 2
+            body = []
+            while k < len(lines) and lines[k].strip().startswith("|"):
+                body.append([c.strip() for c in lines[k].strip().strip("|").split("|")])
+                k += 1
+            if header[0].lower() in ("run", "row") and any("bracket" in h.lower() for h in header) or header[0] == "run":
+                continue
+            columns = time_columns(header)
+            for cells in body:
+                if len(cells) != len(header):
+                    continue
+                label = " / ".join(c for j, c in enumerate(cells) if j not in columns and number_of(c) is None)[:120]
+                for j in columns:
+                    value = number_of(cells[j])
+                    if value is not None and value > 0:
+                        out[f"{section} | {label} | {header[j]}"] = value
+            continue
+        k += 1
+    return out
+
+
+def level_of(config: str) -> tuple[str, str]:
+    """A lever configuration's build and layout: ``cgu-all-L1`` → (``cgu-all``, ``L1``)."""
+    found = re.fullmatch(r"(.+)-(L[01])", config)
+    return (found.group(1), found.group(2)) if found else (config, "")
+
+
+def gmean(values) -> float:
+    values = [v for v in values if v and v > 0]
+    return statistics.geometric_mean(values) if values else float("nan")
+
+
+def ratio_row(t: dict, lever: str, base: str = "base") -> dict | None:
+    """A.1's ρ₀, ρ₁ and σ of one row: ``t[(build, layout)]`` its runs' values."""
+    keys = [(base, "L0"), (base, "L1"), (lever, "L0"), (lever, "L1")]
+    if any(not t.get(k) for k in keys):
+        return None
+    med = {k: statistics.median(t[k]) for k in keys}
+    spread = max(abs(med[(base, "L1")] / med[(base, "L0")] - 1), abs(med[(lever, "L1")] / med[(lever, "L0")] - 1),
+                 *[(max(t[k]) - min(t[k])) / med[k] for k in keys])
+    return {"rho0": med[(lever, "L0")] / med[(base, "L0")], "rho1": med[(lever, "L1")] / med[(base, "L1")],
+            "sigma": spread, "medians": {f"{b}-{l}": round(v, 3) for (b, l), v in med.items()},
+            "runs": {f"{b}-{l}": len(t[(b, l)]) for (b, l) in keys}}
+
+
+def mean_row(rows: dict[str, dict], lever: str, base: str = "base") -> dict | None:
+    """The geometric mean of rows (each ``{(build, layout): [values by round]}``) as one row of its
+    own — its values per round the rounds' means —, so that its σ is "the spread of the same mean"."""
+    combined: dict[tuple, list[float]] = {}
+    keys = [(base, "L0"), (base, "L1"), (lever, "L0"), (lever, "L1")]
+    for key in keys:
+        series = [rows[r].get(key) or [] for r in rows]
+        if not series or any(not s for s in series):
+            return None
+        width = min(len(s) for s in series)
+        combined[key] = [gmean(s[i] for s in series) for i in range(width)]
+    return ratio_row(combined, lever, base)
+
+
+LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4 a); the crate-alone form when it "
+                      "recovers 80 % of the whole build's gain (E.4 c); price: a clean build under twice the base's",
+               "heap": "V4's numbers: every target row's time over zeroed-semispaces' at most 1 + σ at both layouts; "
+                       "price: the commit charge within 10 % of the base's",
+               "segment": "at least 10 % on the small allocations, or 2 % on a suite, at both layouts; price: the "
+                          "suites' peak commit within 10 % of the base's",
+               "timer": "N2.1's probe at most 2.5 ms a sleep under each executor; price: the suites at 15 and 63 "
+                        "workers within 1 + σ",
+               "cache": "at least 2 % on the reference suite at both layouts; price: level0_costs --only idle within "
+                        "1 + σ, the cache at most 64 KiB a worker (its entries, the integrator's ruling)"}
+
+
+def lever_family(name: str) -> str | None:
+    """The rules a lever's build follows by its name (``cgu-all`` → ``cgu``, an extra ``cache-addr``
+    → ``cache``)."""
+    for family in LEVER_RULES:
+        if name == family or name.startswith(family + "-") or name.startswith(family + "+"):
+            return family
+    return None
+
+
+def keep_verdicts(records: list[dict]) -> dict:
+    """ADR-026 A.1 on a lever set's records: per machine and set, every row's ρ₀, ρ₁ and σ for each
+    lever build against the base pair (and the heap's new path against zeroed-semispaces), and per
+    lever each rule's verdict on that machine — (i) its threshold at both layouts, every gain below
+    1 − σ, (ii) no ρ above 1 + σ on any row, (iii) its price —; the analysis slice states them."""
+    machines: dict[tuple, dict] = {}
+    holds = {}
+    for record in records:
+        if record.get("kind") == "hold":
+            m = record.get("machine") or {}
+            holds[record.get("set")] = (m.get("system"), m.get("model"))
+    for record in records:
+        if record.get("kind") != "run" or record.get("status") != 0 or not str(record.get("set", "")).startswith("lever-"):
+            continue
+        build, layout = level_of(record.get("config", ""))
+        if not layout:
+            continue
+        machine_key = holds.get(record.get("set"), ("?", "?"))
+        rows = machines.setdefault((machine_key, record["set"]), {})
+        for name, value in row_values(record).items():
+            rows.setdefault(f"{record['command']} | {name}", {}).setdefault((build, layout), []).append(value)
+    out = {}
+    for (machine_key, set_name), rows in machines.items():
+        builds = sorted({b for r in rows.values() for (b, _) in r} - {"base"})
+        report = {"machine": {"system": machine_key[0], "model": machine_key[1]}, "set": set_name, "levers": {}}
+        for lever in builds:
+            family = lever_family(lever)
+            ratios = {row: ratio_row(t, lever) for row, t in rows.items()}
+            ratios = {row: r for row, r in ratios.items() if r is not None}
+            worse = {row: r for row, r in ratios.items() if max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
+            verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
+                       "ii_rows_above": sorted(worse), "ii": not worse}
+            interp = {row: t for row, t in rows.items() if row.startswith("G.interp | ") and "ms, median" in row}
+            if family == "cgu" and interp:
+                mean = mean_row(interp, lever)
+                verdict["interp_mean"] = mean
+                if mean:
+                    verdict["i"] = (mean["rho0"] <= 0.98 and mean["rho1"] <= 0.98
+                                    and max(mean["rho0"], mean["rho1"]) < 1 - mean["sigma"])
+            if family == "cache":
+                suite = next((r for row, r in ratios.items() if row.startswith("G.suite-reference | wall")), None)
+                if suite:
+                    verdict["i"] = max(suite["rho0"], suite["rho1"]) <= 0.98 and max(suite["rho0"], suite["rho1"]) < 1 - suite["sigma"]
+            if family == "segment":
+                small = [r for row, r in ratios.items() if "small" in row.lower() and "commit" in row.split(" | ")[0]]
+                suites = [r for row, r in ratios.items() if "suite" in row and "| wall" in row]
+                ok_small = bool(small) and all(max(r["rho0"], r["rho1"]) <= 0.90 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"]
+                                                for r in small)
+                ok_suite = any(max(r["rho0"], r["rho1"]) <= 0.98 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"] for r in suites)
+                verdict["i"] = ok_small or ok_suite
+            if family == "timer":
+                probe = {row: t for row, t in rows.items() if row.startswith("ts.timer") and "200" in row}
+                per_sleep = {row: statistics.median(t[(lever, layout)]) / 200 for row, t in probe.items()
+                             for layout in ("L0", "L1") if t.get((lever, layout))}
+                verdict["probe_ms_a_sleep"] = per_sleep
+                verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
+            if family == "heap" and lever == "heap" and any(b == "zeroed" for b in builds):
+                v4 = {row: ratio_row(t, "heap", base="zeroed") for row, t in rows.items()}
+                v4 = {row: r for row, r in v4.items() if r is not None}
+                verdict["against_zeroed"] = v4
+                verdict["i"] = bool(v4) and all(max(r["rho0"], r["rho1"]) <= 1 + r["sigma"] for r in v4.values())
+            prices = {}
+            for row, r in ratios.items():
+                if "| peak commit" in row:
+                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"],
+                                   "within_10_percent": max(r["rho0"], r["rho1"]) <= 1.10}
+                if row.startswith("cgu.build"):
+                    prices[row] = {"ratio": r["rho0"], "under_twice": r["rho0"] < 2.0}
+            if family == "cgu":
+                build_rows = {row: t for row, t in rows.items() if row.startswith("cgu.build")}
+                for row, t in build_rows.items():
+                    if t.get(("base", "L0")) and t.get((lever, "L0")):
+                        ratio = statistics.median(t[(lever, "L0")]) / statistics.median(t[("base", "L0")])
+                        prices[row] = {"ratio": ratio, "under_twice": ratio < 2.0}
+            verdict["iii_prices"] = prices
+            report["levers"][lever] = verdict
+        if "cgu-all" in report["levers"] and "cgu-interp" in report["levers"]:
+            whole, alone = (report["levers"][n].get("interp_mean") for n in ("cgu-all", "cgu-interp"))
+            if whole and alone:
+                gains = [(1 - alone[k]) / (1 - whole[k]) if whole[k] < 1 else None for k in ("rho0", "rho1")]
+                report["crate_alone_share"] = gains
+                report["crate_alone_chosen"] = all(g is not None and g >= 0.8 for g in gains)
+        out[f"{machine_key[0]} {set_name}"] = report
+    return out
+
+
+def print_verdicts(verdicts: dict) -> None:
+    for key, report in verdicts.items():
+        print(f"## {key} ({report['machine']['model']})")
+        for lever, v in report["levers"].items():
+            print(f"\n### {lever} — {v['rule'] or 'no rule of its own (a session of rows)'}")
+            print("\n| row | ρ₀ | ρ₁ | σ | above 1 + σ |\n|---|---:|---:|---:|---|")
+            for row, r in sorted(v["rows"].items()):
+                flag = "**yes**" if max(r["rho0"], r["rho1"]) > 1 + r["sigma"] else ""
+                print(f"| {row} | {r['rho0']:.3f} | {r['rho1']:.3f} | {r['sigma']:.3f} | {flag} |")
+            if v.get("interp_mean"):
+                m = v["interp_mean"]
+                print(f"\ninterp's geometric mean: ρ₀ {m['rho0']:.3f}, ρ₁ {m['rho1']:.3f}, σ {m['sigma']:.3f}")
+            if v.get("probe_ms_a_sleep"):
+                print("\nN2.1's probe, ms a sleep: " + ", ".join(f"{k}: {x:.3f}" for k, x in v["probe_ms_a_sleep"].items()))
+            print(f"\n(i) threshold: {v.get('i', 'not computed here')}; (ii) no row above 1 + σ: {v['ii']}"
+                  + (f" ({len(v['ii_rows_above'])} rows above)" if v["ii_rows_above"] else "")
+                  + f"; (iii) prices: {v['iii_prices'] or 'none read here'}")
+        if "crate_alone_share" in report:
+            print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
+                  f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
+        print()
+
+
 # --- the command line ---------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -2379,6 +2767,22 @@ def main(argv: list[str] | None = None) -> int:
                      help="this machine's seed of C.1's second layout: L1 is -C metadata=placement-N")
     run.add_argument("--extra", action="append", metavar="NAME=COMMIT",
                      help="a lever set's optional extra candidate, a build pair of its own at L0 and L1 (repeated)")
+    plan = sub.add_parser("plan", help="the holds of SET projected from an earlier run's records, split by --only "
+                                       "where a hold passes --split-at minutes (ADR-026 B.6 item 3)")
+    plan.add_argument("set")
+    plan.add_argument("--from", dest="source", action="append", required=True, metavar="DIR",
+                      help="the earlier run's records (a smoke run's, --runs 1), repeated")
+    plan.add_argument("--repeats-from", action="append", metavar="DIR",
+                      help="this machine's earlier holds' records: the repeats and settling their runs took")
+    plan.add_argument("--runs", type=int, metavar="N", help="the rounds (default: the set's own, its rows' caps)")
+    plan.add_argument("--split-at", type=float, default=SPLIT_MINUTES, metavar="MIN")
+    plan.add_argument("--fixed", type=float, metavar="S", help="a part's fixed seconds (default: as measured)")
+    plan.add_argument("--extra", action="append", metavar="NAME=COMMIT", help="as run's")
+    plan.add_argument("--json", action="store_true")
+    keep = sub.add_parser("keep", help="A.1's ρ₀, ρ₁ and σ of every row of a lever set's records and each lever's "
+                                       "verdict per rule (ADR-026 B.6 item 4)")
+    keep.add_argument("--records", action="append", required=True, metavar="DIR", help="a hold's records, repeated")
+    keep.add_argument("--json", action="store_true")
     seed = sub.add_parser("seed", help="C.1's seed on this machine: the first N whose -C metadata=placement-N moves "
                                        "step::<Plain> within its page against the base's L0")
     seed.add_argument("--build", action="append", required=True, metavar="base=COMMIT", help="the round's base")
@@ -2391,6 +2795,44 @@ def main(argv: list[str] | None = None) -> int:
     sets.add_argument("--code-from", metavar="DIR", help="the code set's records, for code2's builds")
     args = parser.parse_args(argv)
     facts = machine.facts()
+    if args.what == "keep":
+        try:
+            verdicts = keep_verdicts(read_records(args.records))
+        except RuntimeError as error:
+            print(f"keep: {error}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(verdicts, indent=2, default=str))
+        else:
+            print_verdicts(verdicts)
+        return 0
+    if args.what == "plan":
+        try:
+            records = read_records(args.source)
+            hold = next((r for r in records if r.get("kind") == "hold"), None)
+            plan_facts = machine.Facts(**hold["machine"]) if hold and hold.get("machine") else facts
+            study = studies(plan_facts).get(args.set)
+            if study is None:
+                parser.error(f"no set {args.set!r}")
+            study = with_extras(study, args.extra)
+            shares = repeat_shares(read_records(args.repeats_from)) if args.repeats_from else None
+            projected = plan_holds(study, records, plan_facts.system, runs=args.runs, shares=shares,
+                                   split=args.split_at, fixed=args.fixed)
+        except (RuntimeError, TypeError) as error:
+            print(f"plan: {error}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(projected, indent=2))
+        else:
+            print(f"{projected['set']} on {projected['system']}: {len(projected['holds'])} hold(s), "
+                  f"{projected['minutes']} minutes, {projected['rounds']} rounds, a part's fixed "
+                  f"{projected['fixed_s']} s, a reading {projected['reading_s']:.2f} s")
+            for k, h in enumerate(projected["holds"], 1):
+                print(f"  {k}: run {projected['set']} --only {h['only']}: {h['minutes']} min"
+                      + (" (over the split: one command)" if h["over"] else ""))
+            if projected["missing"]:
+                print(f"  not in the records: {', '.join(projected['missing'])}")
+        return 0
     if args.what == "seed":
         try:
             commits = resolve_commits(ROOT, args.build)

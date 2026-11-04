@@ -428,7 +428,7 @@ class HoldTests(unittest.TestCase):
             runs = [line for line in lines if line["kind"] == "run"]
             self.assertEqual([(r["command"], r["try"], r["readings"]["marked"]) for r in runs],
                              [("T.bench", 1, True), ("T.suite", 1, True)])
-            self.assertEqual(json.loads(runs[0]["stdout"])["argv"][-2:], ["--tries", "1"])
+            self.assertEqual(json.loads(runs[0]["stdout"])["argv"][-4:], ["--tries", "1", "--settle-limit", "0"])
             self.assertEqual(lines[-1]["outcome"], "done")
             self.assertFalse((tmp / "MEASURING").exists())
 
