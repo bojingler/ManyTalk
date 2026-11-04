@@ -953,6 +953,98 @@ class FollowUpTests(unittest.TestCase):
                 ps.stage2_pads(directory / "missing")
 
 
+def interp_table(rows: dict[tuple[str, str], float]) -> str:
+    """An `interp` main table with the given ms per (row, executor)."""
+    lines = ["## one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`", "",
+             "| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | "
+             "ns per operation, over `loop` |", "|---|---|---|---|---:|---:|---:|---:|"]
+    for (row, executor), ms in rows.items():
+        lines.append(f"| {row} | `x` | {executor} | 0 bytes | 1000 | {ms} ({ms}–{ms}) | {ms * 1000} | - |")
+    lines += ["", "| row | brackets |", "|---|---|", "| loop, reference | 1.0/1.0 |", "",
+              "The section's timed runs: 2 runs, 0 repeated, 0 kept marked; readings 1.0 to 1.0 %."]
+    return "\n".join(lines)
+
+
+class PlanAndKeepTests(unittest.TestCase):
+    """ADR-026 B.6 items 3 and 4 (slice WS-P4.1): the holds' model and the levers' verdicts."""
+
+    def test_the_holds_are_projected_and_split(self):
+        study = ps.Study("S", "a stand-in variant", (ps.bench("S.bench", "platform_costs"), ps.suite("S.suite", None)),
+                         configs=(ps.Config("a"), ps.Config("b", 1)), builds=(ps.Build("a"), ps.Build("b")), rounds=5)
+        bench_out = "\n".join(["_x: CPU usage (user + sys) 1.0 % before, 1.0 % after; 2.0 s_"] * 2
+                               + ["The section's timed runs: 4 runs, 0 repeated, 0 kept marked; readings 1.0 to 1.0 %."])
+        records = [{"kind": "hold", "set": "S", "timing": {"prepare_s": 10.0, "floor_s": 20.0}}]
+        for config in ("a", "b"):
+            records.append({"kind": "run", "set": "S", "command": "S.bench", "config": config, "status": 0,
+                            "seconds": 100.0, "reading_s": {"before": 2.0, "after": 2.0}, "stdout": bench_out,
+                            "argv": ["/t/platform_costs-0123456789abcdef", "--bench"]})
+            records.append({"kind": "run", "set": "S", "command": "S.suite", "config": config, "status": 0,
+                            "seconds": 60.0, "reading_s": {"before": 2.0, "after": 2.0}, "stdout": "",
+                            "argv": ["/t/manytalk", "test", "--image", "k", "--coverage", "-o", "r.json"]})
+        shares = {"benches": {"platform_costs": 0.5}, "suite": 0.5, "settle_readings": 0.0}
+        plan = ps.plan_holds(study, records, "macOS", shares=shares)
+        # A bench invocation: 100 s and two readings of 2 s; its four runs' execution (100 − 2 × 10)
+        # / 8 = 10 s each, half of them repeated with a reading: 24 s. A suite: 64 s and half again.
+        self.assertEqual([(c["id"], c["rounds"], c["seconds"]) for h in plan["holds"] for c in h["commands"]],
+                         [("S.bench", 5, 1280.0), ("S.suite", 5, 960.0)])
+        self.assertEqual((plan["fixed_s"], len(plan["holds"]), plan["holds"][0]["minutes"]), (30.0, 1, 37.8))
+        split = ps.plan_holds(study, records, "macOS", shares=shares, split=30.0)
+        self.assertEqual([h["only"] for h in split["holds"]], ["S.bench", "S.suite"])
+        self.assertEqual([h["minutes"] for h in split["holds"]], [21.8, 16.5])
+        self.assertEqual(ps.plan_holds(study, records, "macOS", runs=2)["holds"][0]["commands"][1]["rounds"], 2)
+        self.assertEqual(ps.bench_name(records[1]), "platform_costs")
+        self.assertEqual(ps.bench_name(records[2]), "suite")
+        held = [dict(records[1], stdout="3 runs, 1 repeated, 0 kept marked", readings={"before": [2.0, 0.5]}),
+                dict(records[2], **{"try": 2, "readings": {"before": [0.5]}})]
+        self.assertEqual(ps.repeat_shares(held), {"benches": {"platform_costs": 1 / 3}, "suite": 1.0,
+                                                  "settle_readings": 0.5})
+
+    def test_the_levers_verdicts(self):
+        records = [{"kind": "hold", "set": "lever-cache", "machine": {"system": "macOS", "model": "Mac16,6"}}]
+        # The reference suite: the cache 3 % faster at both layouts, the layouts 0.5 % apart.
+        suite = {("base", "L0"): [100.0, 101.0, 100.0], ("base", "L1"): [100.5, 100.5, 101.0],
+                 ("cache", "L0"): [97.0, 97.0, 97.5], ("cache", "L1"): [97.5, 97.5, 97.0]}
+        # interp's loop 12 % slower under the cache at both layouts, nothing else moving: above 1 + σ
+        # (at one layout alone the lever's own layout move would be σ, A.1).
+        loops = {("base", "L0"): 50.0, ("base", "L1"): 50.0, ("cache", "L0"): 56.0, ("cache", "L1"): 56.0}
+        for (build, layout), values in suite.items():
+            for k, seconds in enumerate(values):
+                records.append({"kind": "run", "set": "lever-cache", "command": "G.suite-reference",
+                                "config": f"{build}-{layout}", "round": k, "status": 0, "seconds": seconds,
+                                "argv": ["/t/manytalk", "test", "--coverage"], "kind_of_command": "suite"})
+                records.append({"kind": "run", "set": "lever-cache", "command": "G.interp", "config": f"{build}-{layout}",
+                                "round": k, "status": 0, "seconds": 9.0, "kind_of_command": "bench",
+                                "argv": ["/t/platform_costs-0123456789abcdef"],
+                                "stdout": interp_table({("loop", "reference"): loops[(build, layout)]})})
+        verdicts = ps.keep_verdicts(records)
+        cache = verdicts["macOS lever-cache"]["levers"]["cache"]
+        row = cache["rows"]["G.suite-reference | wall, s"]
+        self.assertAlmostEqual(row["rho0"], 0.97)
+        self.assertAlmostEqual(row["rho1"], 97.5 / 100.5)
+        self.assertAlmostEqual(row["sigma"], 0.01, msg="the runs' range, 1 % of the base's L0 median")
+        self.assertTrue(cache["i"], "3 % at both layouts, below 1 − σ")
+        loop = cache["rows"]["G.interp | one core's interpreter throughput | loop / `x` / reference / 0 bytes / 1000 | "
+                             "ms, median (range)"]
+        self.assertAlmostEqual(loop["rho1"], 1.12)
+        self.assertEqual(cache["ii_rows_above"], sorted(r for r in cache["rows"] if r.startswith("G.interp")),
+                         "the loop's time columns, ms and ns per iteration")
+        self.assertFalse(cache["ii"])
+        self.assertEqual(ps.lever_family("cache-addr"), "cache")
+        self.assertEqual(ps.lever_family("heap+switch"), "heap")
+        self.assertIsNone(ps.lever_family("candidate"))
+        mean = ps.mean_row({"a": {("base", "L0"): [1.0], ("base", "L1"): [1.0], ("x", "L0"): [0.9], ("x", "L1"): [0.9]},
+                            "b": {("base", "L0"): [4.0], ("base", "L1"): [4.0], ("x", "L0"): [3.6],
+                                  ("x", "L1"): [3.6]}}, "x")
+        self.assertAlmostEqual(mean["rho0"], 0.9)
+        self.assertEqual(ps.time_columns(["row", "ms, median (range)", "ns per operation, over `loop`",
+                                          "speed-up over the inline loop", "elapsed, ms", "runs (ms)"]), [1, 4])
+        plain = {"stdout": "## the `Plain` path (C.1): the loop\n| build | runs (ms) | median, ms |\n|---|---|---:|\n"
+                           "| this build (/a/builds/k1/target/release/manytalk) | 3083, 3056 | 3083 |\n",
+                 "argv": ["/t/tx_costs-0123456789abcdef"], "kind_of_command": "bench"}
+        self.assertEqual(ps.row_values(plain), {"the `Plain` path | this build | median, ms": 3083.0},
+                         "the binary's path is no part of the row's name")
+
+
 class CommandLineTests(unittest.TestCase):
     @staticmethod
     def run_main(*argv: str) -> tuple[int, str]:

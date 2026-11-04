@@ -2476,7 +2476,9 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
 
 # A table's columns that are a row's own time: a unit in the header, nothing derived.
 TIME_UNIT = re.compile(r"(^|[\s,(])(ms|µs|us|ns|s)([\s,)]|$)")
-DERIVED = ("speed-up", "×", "over", "added", "range", "runs (ms)", "%", "−", "per collection", "per allocation of")
+DERIVED = ("speed-up", "×", "over", "added", "runs (ms)", "%", "−", "per collection", "per allocation of")
+# A path in a cell (`this build (/…/target/release/manytalk)`): no part of a row's name.
+PATH_IN_CELL = re.compile(r"\s*\((?:[A-Za-z]:)?[/\\][^)]*\)")
 
 
 def time_columns(header: list[str]) -> list[int]:
@@ -2523,9 +2525,13 @@ def row_values(record: dict) -> dict[str, float]:
                 continue
             columns = time_columns(header)
             for cells in body:
-                if len(cells) != len(header):
+                if len(cells) != len(header) or not columns:
                     continue
-                label = " / ".join(c for j, c in enumerate(cells) if j not in columns and number_of(c) is None)[:120]
+                # A row is named by its cells before the first time column — but those of a run's
+                # data (`runs (ms)`, the brackets, the readings) — its paths left out.
+                named = [PATH_IN_CELL.sub("", c).strip() for j, c in enumerate(cells[:columns[0]])
+                         if not any(w in header[j].lower() for w in ("runs (", "bracket", "readings"))]
+                label = " / ".join(c for c in named if c and c != "-")[:160]
                 for j in columns:
                     value = number_of(cells[j])
                     if value is not None and value > 0:
