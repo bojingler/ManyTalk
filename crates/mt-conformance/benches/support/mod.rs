@@ -44,12 +44,15 @@
 //! b); `--perf EVENTS`, every doit's process counted by `perf stat -x, -e EVENTS` (Linux,
 //! `kernel.perf_event_paranoid` 2: user-space counts of our own processes, the owner's decision
 //! D58); `--run-clock on`, every doit's clock read during it on Linux — the child's CPU and that
-//! CPU's `scaling_cur_freq` every 100 ms ([`image::RunClock`]) —; and `--clock-peak MHZ`, the
-//! hold's peak clock, which reads the clock so too and below 95 % of which a run's clock marks the
-//! run as a busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
+//! CPU's `scaling_cur_freq` every 100 ms ([`image::RunClock`]); since slice WS-P4.1 every thread of
+//! the doit's process that used processor time between two samples, the run's clock their
+//! readings' median, ADR-026 B.6 item 1, [`clock`] —; and `--clock-peak MHZ`, the hold's peak
+//! clock, which reads the clock so too and below 95 % of which a run's clock marks the run as a
+//! busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
 //! runs as it did before: the same command, the same call, the same output.
 #![allow(dead_code)]
 
+pub mod clock;
 pub mod image;
 
 use std::path::Path;
