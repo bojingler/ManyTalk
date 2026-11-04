@@ -1,14 +1,15 @@
 # ADR-026: The platform levers — five changes into the builds, each kept over two code layouts
 
 Status: Proposed (2026-11-04). Written in a design round between M8 and M9 by the owner's decisions
-D60 and D61, documents only; its five questions (G) are the owner's, their defaults applying until
-decided. It decides the round's levers and what each must show to ship, each lever's design, the
-measuring rule (d) and the protocol, the release, the documents and the slices. Date: 2026-11-04.
-Spec: §34.4 (each cost measured separately), §27 (the scheduler, its timers, blocking services),
-§29 (one heap, its collector), §2.2 (identity hashes); ADR-025 (the platform study, its amendment
-"placement" and the decisions at its close), ADR-024 A.4, B.6, B.8, E.1, F and D52, ADR-021 E (the
-§34.4 baseline and E.4's rules), ADR-022 B.1, ADR-007, ADR-001; roadmap decisions D39, D45, D52,
-D55, D57, D60 and D61.
+D60 and D61, documents only; its five questions (G) decided by the owner the same day (D62): as
+recommended, with a run-time switch for the zeroed semispaces on Windows in place of D61's fallback
+("Owner decisions (D62, 2026-11-04)" at the end). It decides the round's levers and what each must
+show to ship, each lever's design, the measuring rule (d) and the protocol, the release, the
+documents and the slices. Date: 2026-11-04. Spec: §34.4 (each cost measured separately), §27 (the
+scheduler, its timers, blocking services), §29 (one heap, its collector), §2.2 (identity hashes);
+ADR-025 (the platform study, its amendment "placement" and the decisions at its close), ADR-024 A.4,
+B.6, B.8, E.1, F and D52, ADR-021 E (the §34.4 baseline and E.4's rules), ADR-022 B.1, ADR-007,
+ADR-001; roadmap decisions D39, D45, D52, D55, D57, D60 and D61.
 
 ## Context
 
@@ -668,5 +669,39 @@ ADR-007 (the note on `mt-platform`), ADR-022 (B.1), ADR-021 (E.2, E.3, E.4 c), A
 
 ## Open questions (defaults apply until decided)
 
-The five questions are G's, their defaults applying until the owner decides them; nothing else
-is left open.
+The five questions are G's, decided by D62 below; nothing else is left open.
+
+## Owner decisions (D62, 2026-11-04)
+
+The owner, on G's five questions: "as recommended, but then install a CLI switch for the Windows VM
+for enabling D61's zeroed semispaces."
+
+1. **The release**: (a), ManyTalk 0.2.1 at the round's end with every kept lever, the baseline on
+   the candidate with its reshuffle beside every row (P4.5, C.2), D39's checks re-taken there and
+   the two release gates (D).
+2. **The machines**: (i) the owner's Windows machine for this round as asked — the N slices' tests
+   and P4.1's smoke runs as data, about thirteen holds in the integrator's windows whose timings
+   are measurements, the release gate and the archive at the tag; (ii) the owner's Linux machine
+   not needed.
+3. **The keep rules**: (i) A.2's thresholds and prices as stated; (ii) D39's checks with their
+   reshuffle beside them reported, never checked.
+4. **D61's fallback**: (b), no zeroed semispaces in the release build. The heap's new access path
+   (B.1 (c), with (d) should (c) miss V4's numbers) ships for what it gains by A.1 against the
+   base, and its remainder against `zeroed-semispaces` is recorded. In the fallback's place, the
+   owner's addition below.
+5. **The timer's foreign functions**: (a), B.4 (b)'s six `kernel32` functions join D52's list.
+
+**The owner's addition: a run-time switch for the zeroed semispaces** (WS-N3.1; ADR-024 B.6 as
+amended). A run-time option of `manytalk`, `--zeroed-semispaces` (the slice may name it otherwise,
+with its reason), accepted where the runtime options are (`cli.rs`, beside `--workers`): on Windows
+the heap's two semispaces are then zeroed allocations (`Words::Plain`, the arm the loader's
+from-space takes) instead of reservations, committing both at once — V4's 4 GiB of commit per
+process, which `--help` and getting-started state —; without it the reservation committed as the
+allocator advances stays the default. On macOS a semispace is a zeroed allocation mapped lazily
+already: the option is accepted and changes nothing, so a script runs on both. A run-time choice is
+untouched by Cargo's feature unification (Found 3): the test binaries keep the reservation unless a
+test asks for the switch. The measuring feature `zeroed-semispaces` stays the kit's V4 build (its
+words without the enum); P4.3 measures the switch beside it on the heap's target rows, as data
+(the switch pays B.1 (c)'s one match per operation). *Tests*: Windows-only — a heap made with the
+switch carves from plain words and commits nothing ahead; the commit charge of `run --eval '3 + 4'`
+with the switch near V4's 4 209 MB, without it near today's 118 MB (data).

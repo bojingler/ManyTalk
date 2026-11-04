@@ -148,6 +148,11 @@ from 0.1.0 on.
   chosen by its counts, and the measuring kit's three findings fixed; each lever kept by its rule
   over two code layouts; ManyTalk 0.2.1 proposed; the slices of streams `WS-P4`, `WS-N3` and
   `WS-A13` and five questions for the owner. Documentation only.
+- ADR-026's five questions decided (the owner's decision D62): as recommended — ManyTalk 0.2.1 at
+  the round's end, the owner's Windows machine for the round, A.2's keep rules, D39's checks with
+  their reshuffle reported and never checked, the timer's six foreign functions —; D61's fallback
+  in the release build dropped for a run-time switch of `manytalk` that gives a process the zeroed
+  semispaces on Windows, at their 4 GiB of commit.
 
 ## [0.2.0] - 2026-11-02
 
