@@ -84,6 +84,9 @@ static CLOCK_PEAK: OnceLock<f64> = OnceLock::new();
 /// Whether `--run-clock on` asked for every doit's clock ([`Args::parse`]).
 static RUN_CLOCK: OnceLock<bool> = OnceLock::new();
 
+/// The cap `--settle-limit S` puts on every settling wait ([`settle`], [`Args::parse`]).
+static SETTLE_LIMIT: OnceLock<u64> = OnceLock::new();
+
 /// The runtime options `--doit-flags` gives every doit's `manytalk run` ([`Args::parse`]).
 static DOIT_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -225,6 +228,9 @@ impl Args {
         }
         if option("run-clock").is_some_and(|v| v == "on") {
             let _ = RUN_CLOCK.set(true);
+        }
+        if let Some(limit) = option("settle-limit").and_then(|v| v.parse::<u64>().ok()) {
+            let _ = SETTLE_LIMIT.set(limit);
         }
         if let Some(flags) = option("doit-flags") {
             let _ = DOIT_FLAGS.set(flags.split_whitespace().map(str::to_string).collect());
@@ -409,12 +415,15 @@ pub fn header(title: &str, args: &Args) {
 
 /// Waits until the CPU usage is below the marking level ([`mark_at`]), reading it again and again
 /// (each reading is a two-second sample, so the wait polls every two seconds), for at most `limit`
-/// seconds;
+/// seconds — or `--settle-limit S`'s, when lower (slice WS-P4.1: the platform study's smoke runs
+/// pass 0, one reading, so that a busy machine's settling does not stretch a run whose times plan
+/// the holds; ADR-026 B.6 item 3) —;
 /// answers the last reading and the seconds waited. A bench's first section otherwise often
 /// reads the bustle its own start leaves — `cargo bench`'s checks of the target directory and what
 /// the system makes of them, an image the bench has just written — and is marked for a repeat
 /// (slice WS-P1.1, `RESULTS.md`'s "The §34.4 baseline, pass 1").
 pub fn settle(limit: u64) -> (f64, u64) {
+    let limit = SETTLE_LIMIT.get().map_or(limit, |&cap| cap.min(limit));
     let started = Instant::now();
     loop {
         let cpu = cpu_usage();
