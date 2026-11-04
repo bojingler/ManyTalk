@@ -2626,6 +2626,10 @@ LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4
                         "1 + σ, the cache at most 64 KiB a worker (its entries, the integrator's ruling)"}
 
 
+# The commands whose rows are the heap's target rows (A.2), beside `G.interp…`.
+HEAP_TARGETS = ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers")
+
+
 def lever_family(name: str) -> str | None:
     """The rules a lever's build follows by its name (``cgu-all`` → ``cgu``, an extra ``cache-addr``
     → ``cache``)."""
@@ -2664,7 +2668,9 @@ def keep_verdicts(records: list[dict]) -> dict:
             family = lever_family(lever)
             ratios = {row: ratio_row(t, lever) for row, t in rows.items()}
             ratios = {row: r for row, r in ratios.items() if r is not None}
-            worse = {row: r for row, r in ratios.items() if max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
+            # (ii) reads the time rows; a peak commit is a price (iii).
+            worse = {row: r for row, r in ratios.items()
+                     if "| peak commit" not in row and max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
             verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
                        "ii_rows_above": sorted(worse), "ii": not worse}
             interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
@@ -2694,7 +2700,11 @@ def keep_verdicts(records: list[dict]) -> dict:
                 verdict["probe_ms_a_sleep"] = per_sleep
                 verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
             if family == "heap" and lever == "heap" and any(b == "zeroed" for b in builds):
-                v4 = {row: ratio_row(t, "heap", base="zeroed") for row, t in rows.items()}
+                # A.2's target rows of the heap: V4's that survived placement — interp, the reference
+                # suite, the collector's heap rows, commit and D59's rows but the long rollback.
+                v4 = {row: ratio_row(t, "heap", base="zeroed") for row, t in rows.items()
+                      if "| peak commit" not in row
+                      and (row.split(" | ")[0] in HEAP_TARGETS or row.startswith("G.interp"))}
                 v4 = {row: r for row, r in v4.items() if r is not None}
                 verdict["against_zeroed"] = v4
                 verdict["i"] = bool(v4) and all(max(r["rho0"], r["rho1"]) <= 1 + r["sigma"] for r in v4.values())
