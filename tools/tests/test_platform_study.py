@@ -1025,8 +1025,8 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertAlmostEqual(row["rho1"], 97.5 / 100.5)
         self.assertAlmostEqual(row["sigma"], 0.01, msg="the runs' range, 1 % of the base's L0 median")
         self.assertTrue(cache["i"], "3 % at both layouts, below 1 − σ")
-        loop = cache["rows"]["G.interp | one core's interpreter throughput | row: loop / `x` / reference / 0 bytes / "
-                             "1000 | ms, median (range)"]
+        loop = cache["rows"]["G.interp | one core's interpreter throughput | row: loop / reference / 0 bytes / 1000 | "
+                             "ms, median (range)"]
         self.assertAlmostEqual(loop["rho1"], 1.12)
         self.assertEqual(cache["ii_rows_above"], sorted(r for r in cache["rows"] if r.startswith("G.interp")),
                          "the loop's time columns, ms and ns per iteration")

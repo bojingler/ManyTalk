@@ -2531,7 +2531,8 @@ def row_values(record: dict) -> dict[str, float]:
                 # data (`runs (ms)`, the brackets, the readings) — its paths left out.
                 named = [PATH_IN_CELL.sub("", c).strip() for j, c in enumerate(cells[:columns[0]])
                          if not any(w in header[j].lower() for w in ("runs (", "bracket", "readings"))]
-                label = " / ".join(c for c in named if c and c != "-")[:160]
+                # A description (a cell that opens with a code span) names no row.
+                label = " / ".join(c for c in named if c and c != "-" and not c.startswith("`"))[:160]
                 for j in columns:
                     value = number_of(cells[j])
                     if value is not None and value > 0:
@@ -2663,17 +2664,23 @@ def keep_verdicts(records: list[dict]) -> dict:
                 v4 = {row: r for row, r in v4.items() if r is not None}
                 verdict["against_zeroed"] = v4
                 verdict["i"] = bool(v4) and all(max(r["rho0"], r["rho1"]) <= 1 + r["sigma"] for r in v4.values())
+            # (iii) A.2's price, by family: a clean build's time (cgu); the commit charge — the probe's
+            # and the suites' peak commit — within 10 % (heap, segment); the suites at 15 and 63
+            # workers within 1 + σ (timer); level0_costs' idle rows within 1 + σ (cache).
             prices = {}
             for row, r in ratios.items():
-                if "| peak commit" in row:
+                peak = "| peak commit" in row and not row.startswith("cgu.build")
+                if peak and family in ("heap", "segment") and (family == "heap" or "suite" in row):
                     prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"],
                                    "within_10_percent": max(r["rho0"], r["rho1"]) <= 1.10}
-                if row.startswith("cgu.build"):
-                    prices[row] = {"ratio": r["rho0"], "under_twice": r["rho0"] < 2.0}
+                within = max(r["rho0"], r["rho1"]) <= 1 + r["sigma"]
+                if family == "timer" and "| wall" in row and ("suite-15" in row or "suite-63" in row):
+                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
+                if family == "cache" and row.startswith("cache.level0-idle"):
+                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
             if family == "cgu":
-                build_rows = {row: t for row, t in rows.items() if row.startswith("cgu.build")}
-                for row, t in build_rows.items():
-                    if t.get(("base", "L0")) and t.get((lever, "L0")):
+                for row, t in rows.items():
+                    if row.startswith("cgu.build") and "| wall" in row and t.get(("base", "L0")) and t.get((lever, "L0")):
                         ratio = statistics.median(t[(lever, "L0")]) / statistics.median(t[("base", "L0")])
                         prices[row] = {"ratio": ratio, "under_twice": ratio < 2.0}
             verdict["iii_prices"] = prices
@@ -2696,15 +2703,27 @@ def print_verdicts(verdicts: dict) -> None:
             print("\n| row | ρ₀ | ρ₁ | σ | above 1 + σ |\n|---|---:|---:|---:|---|")
             for row, r in sorted(v["rows"].items()):
                 flag = "**yes**" if max(r["rho0"], r["rho1"]) > 1 + r["sigma"] else ""
-                print(f"| {row} | {r['rho0']:.3f} | {r['rho1']:.3f} | {r['sigma']:.3f} | {flag} |")
+                shown = row.replace("|", "\\|")  # a row's name holds the cells' separator
+                print(f"| {shown} | {r['rho0']:.3f} | {r['rho1']:.3f} | {r['sigma']:.3f} | {flag} |")
             if v.get("interp_mean"):
                 m = v["interp_mean"]
                 print(f"\ninterp's geometric mean: ρ₀ {m['rho0']:.3f}, ρ₁ {m['rho1']:.3f}, σ {m['sigma']:.3f}")
             if v.get("probe_ms_a_sleep"):
                 print("\nN2.1's probe, ms a sleep: " + ", ".join(f"{k}: {x:.3f}" for k, x in v["probe_ms_a_sleep"].items()))
+            prices = []
+            for row, price in v["iii_prices"].items():
+                if "under_twice" in price:
+                    prices.append(f"{row}: {price['ratio']:.2f} of the base's "
+                                  f"({'under' if price['under_twice'] else 'not under'} twice)")
+                elif "within_10_percent" in price:
+                    prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's "
+                                  f"({'within' if price['within_10_percent'] else 'beyond'} 10 %)")
+                else:
+                    prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's, σ "
+                                  f"{price['sigma']:.3f} ({'within' if price['within'] else 'beyond'} 1 + σ)")
             print(f"\n(i) threshold: {v.get('i', 'not computed here')}; (ii) no row above 1 + σ: {v['ii']}"
                   + (f" ({len(v['ii_rows_above'])} rows above)" if v["ii_rows_above"] else "")
-                  + f"; (iii) prices: {v['iii_prices'] or 'none read here'}")
+                  + "; (iii) prices: " + ("; ".join(prices) if prices else "none read here"))
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
                   f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
