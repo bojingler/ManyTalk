@@ -705,3 +705,82 @@ words without the enum); P4.3 measures the switch beside it on the heap's target
 (the switch pays B.1 (c)'s one match per operation). *Tests*: Windows-only — a heap made with the
 switch carves from plain words and commits nothing ahead; the commit charge of `run --eval '3 + 4'`
 with the switch near V4's 4 209 MB, without it near today's 118 MB (data).
+
+## Implementation notes of slice N3.2 (ADR-026, 2026-11-04)
+
+Slice WS-N3.2 (F.2) built B.4 (b), the owner's decision D62 (question 5, (a)), on its branch from
+main f78360e5, in commits of their own: `mt-platform` (the wrapper, in a module of its own apart
+from WS-N3.1's edits to `windows.rs`), `mt-sched` (the thread, the park's signal, the Windows
+dependency), `manytalk` (the session's scheduler shared; a Windows test), the documents (ADR-024
+B.8's note and D52's list, ADR-011's note on sleeps, ADR-007's note, these notes, the CHANGELOG).
+Every change is an item or an arm under `cfg(windows)` but two, which compile to the same code off
+Windows: `Scheduler::shared`, there `Arc::new`, and `fire_timers`, now `fire_timers_by` of the
+executor's wake, inlined. macOS compiles and runs what it did.
+
+**What was built.**
+
+- `mt_platform::HighResolutionTimer` (`crates/mt-platform/src/windows/timer.rs`). `new()` makes
+  the timer — `CreateWaitableTimerExW`, unnamed, with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` and
+  the two rights its calls need, `TIMER_MODIFY_STATE | SYNCHRONIZE` — and an auto-reset event, not
+  signalled (`CreateEventW`). `wait(due: Option<Duration>) -> io::Result<Woken>` arms the timer
+  for `due` from now (`SetWaitableTimer`: relative, in its 100 ns unit rounded up and at least one,
+  period 0, no completion routine) and waits for the first of the event and the timer
+  (`WaitForMultipleObjects`, `INFINITE`), answering `Woken::Due` or `Woken::Signalled`; `None`
+  waits for the event alone, one handle. `signal()` sets the event (`SetEvent`); the drop closes
+  both handles (`CloseHandle`). Each call in one `unsafe` block with its `// SAFETY:` comment; the
+  type `Send` and `Sync`.
+- `mt-sched` (`scheduler.rs` and its module `scheduler/timer_thread.rs`). `Scheduler::shared(self)
+  -> Arc<Scheduler>` is, on Windows, `Arc::new_cyclic`: the scheduler keeps a `Weak` of itself.
+  `park` registers a `Sleep` deadline as before, reading under the heap's lock whether it comes
+  before every pending one, and on the monotonic clock, once it is counted, tells the thread: the
+  first deadline starts it, an earlier one signals it. The thread's loop: upgrade the `Weak` (gone:
+  end), fire what is due (`fire_timers_by(WokenBy::TimerThread)`), read the time to the earliest
+  deadline left (`until_next_timer`, `None` without one), let the reference go, `wait` for that
+  time or for a signal alone — and again, until the stop flag. `WokenBy::TimerThread`'s moot wake
+  leaves `wake_pending`, as a completion's does (WS-K5). `pending_timers` counts the timers the
+  thread holds (`in_hand`, raised under the heap's lock with the pop, lowered after the wake), and
+  on Windows the deadlock report reads the timers before the run queues. The scheduler's drop ends
+  the thread: its last field's drop sets the stop flag, signals and joins.
+- `manytalk`'s session shares its scheduler through `Scheduler::shared` (`session.rs`), so `run`,
+  `serve`, `--parallel` and the fixpoint's parallel run get the thread; the virtual clock's
+  sessions (`test` under the reference executor, `build`) start none.
+
+**Answered** (B.4, "to be verified by the slice"): the flag's minimum build. Microsoft's page of
+`CreateWaitableTimerExW` says of `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` (0x00000002): "This value
+is supported in Windows 10, version 1803, and later" — build 17134, before every Windows 11 build
+(22000 and later). On an older system the call fails, `new` answers the error and no thread
+starts: the waits are as before. The owner's machine (build 26300) grants it.
+
+**Decisions within B.4, and departures.**
+
+1. *The thread reaches its scheduler through a weak reference, given at `Scheduler::shared`.* B.4
+   starts the thread in `park`, which borrows the scheduler (`&self`), and a thread needs a
+   reference it owns. A strong one would keep the scheduler alive as long as the thread runs, and
+   the thread would end only at an explicit shutdown, which the reference executor's sessions do
+   not have — they are dropped. So the thread holds a `Weak` and upgrades it for one round at a
+   time, and the scheduler learns it when it is shared. Every session's scheduler goes through
+   `shared`; one wrapped by `Arc::new` — the test harnesses of `mt-interp`, `mt-facilities`,
+   `mt-tx` and `mt-conformance` — starts no thread and ends its sleeps as before.
+2. *"The scheduler's shutdown signals it to end, and the executor joins it" is the scheduler's
+   drop.* No shutdown is common to both executors; the scheduler's last reference going away is.
+   When the last one was the thread's own — its round held it while the session let the others go
+   —, the drop runs on the thread itself, which then does not join itself and ends at its next look.
+3. *Found: the thread's handover was a blind spot of the deadlock report.* B.4 did not name it;
+   ADR-011's rule for the pool's completions (WS-K4) applies. A timer the thread pops leaves the
+   heap before its wake has queued the process; between the wake's transition and its push the
+   reference executor, asking whether anything can run, sees the sleeper neither waiting nor queued
+   nor behind a pending timer, skips its `Runnable` slot and reports a process parked beside it as a
+   deadlock — `manytalk run` would exit 1 on a program whose main process waits for a sleeping
+   future. So the timer counts as pending until the wake has queued its process, and the report
+   reads the timers before the run queues (a handover seen by neither read is then impossible, as
+   for the services). The test `a_timer_the_thread_hands_over_is_still_pending` holds the wake there
+   and failed with the count removed (below).
+4. *Six functions, no seventh.* When no deadline is pending the thread waits for the event alone,
+   so no `CancelWaitableTimer` is needed; a due time armed earlier and passed meanwhile may end the
+   next wait at once, which the thread meets by reading its heap again after every wake (Microsoft
+   does not say whether re-arming a synchronization timer resets its signalled state; nothing
+   depends on it).
+5. *The deadline stays a whole millisecond* (`Deadline`, `deadline_in` rounding the current
+   millisecond up): a loop of 1 ms sleeps sleeps 2 ms a turn on every platform, macOS's 200 sleeps
+   taking 400 ms (ADR-024's notes of N2.1). The thread ends each sleep at its deadline; it makes
+   no sleep shorter than the clock's unit allows.

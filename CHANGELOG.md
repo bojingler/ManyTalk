@@ -153,6 +153,14 @@ from 0.1.0 on.
   their reshuffle reported and never checked, the timer's six foreign functions —; D61's fallback
   in the release build dropped for a run-time switch of `manytalk` that gives a process the zeroed
   semispaces on Windows, at their 4 GiB of commit.
+- On Windows, a timer thread for the sleeps on the monotonic clock (ADR-026 B.4, the owner's
+  decision D62; slice WS-N3.2), a lever measured before it ships: one thread per session, started
+  at the first sleep under `run`, `serve` or the parallel executor, waits on a high-resolution
+  waitable timer (`mt_platform::HighResolutionTimer`, whose six `kernel32` functions join D52's
+  list) for the earliest deadline and fires it, so that `SystemClock sleepMillis: 1` lasts about
+  2 ms there in place of the system's 15.6 ms tick — without `timeBeginPeriod` and without waking
+  the idle workers more often; a park with an earlier deadline signals it, and the scheduler's drop
+  ends and joins it (`Scheduler::shared`). macOS changes nothing.
 
 ## [0.2.0] - 2026-11-02
 
