@@ -854,7 +854,18 @@ offset — WS-F4.2's one-off ran `tx_costs`' read loop over 64 environment sizes
 `family_costs`' `reads` section measures over eight; `tx_costs` itself pads nothing); every
 table names the
 commit, the binary, the command and the conditions, in `RESULTS.md`'s form. No fixed `sleep`
-anywhere in the benches; a long run is in the foreground under a time limit.
+anywhere in the benches; a long run is in the foreground under a time limit. *Amendment (ADR-026
+C.1, the owner's decision D61's (d); slice WS-P4.1, 2026-11-04):* every change of the platform
+levers round, and from 0.2.1 on every baseline, is measured over **two code layouts** — L0, the
+commit as Cargo builds it, the bytes that ship, and L1, the same commit with `-C
+metadata=placement-N`, N the machine's seed: the first whose `step::<Plain>` lies at another
+offset within its page than in the base's L0 (1 on the release machine and on the owner's Windows
+machine; `tools/platform_study.py seed`) —, the builds alternating run by run between bench
+invocations, the order reversed every other round; a build whose interpreter is one codegen unit
+takes its `fn-32` (every function on 32 bytes) as L1 where the seed leaves `step::<Plain>` in place
+(ADR-026 B.2). A change is kept by ADR-026 A.1's rule over both layouts (`tools/platform_study.py
+keep`); a measured build contains the measuring kit, since each build's benches are its own
+commit's.
 
 **E.3 Where the numbers go.** `crates/mt-conformance/benches/RESULTS.md` gains the section "ManyTalk
 0.1: the §34.4 baseline" — one table per category of E.1 with its program and conditions, the
@@ -874,7 +885,12 @@ top level in one process, the first discarded and the median of the rest, on 8 a
 and `tools/baseline_check.py` reports a checks table's `warm` column beside each cold number; the
 criterion stays the cold shape's recorded number until the owner decides (D40, question 4). The
 flag-off baseline's pass 1 on the M8.0 base (9e0b819; `RESULTS.md`, 2026-10-30) measured them warm
-at 10.73×, 8.57× and 5.76× beside the cold 9.99×, 8.41× and 5.76×.
+at 10.73×, 8.57× and 5.76× beside the cold 9.99×, 8.41× and 5.76×. *Amendment (ADR-026 C.2, the
+owner's decision D62, question 3; slice WS-P4.1, 2026-11-04):* the next baseline section measures
+the candidate's shipped build (L0, E.2's amendment) with its reshuffle (L1) alternating run by run,
+the at-a-glance table and the checks table writing each number `L0 (L1)`, and the checks table
+gains a column whose header begins with `reshuffle`, which `tools/baseline_check.py` reports
+beside each check and never checks, as it reports the `warm` column; the criteria bind L0.
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the owner is told; a rule's outcome that changes a layout goes through the amendment it names):

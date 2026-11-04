@@ -35,7 +35,10 @@
 //! (`mt_interp::send::placement`), the executor's entries, and at the first entry the stack pointer
 //! (`sp`), where the run loop was entered (`run`), the pad's depth reached and its frames and frame
 //! size, the `Interpreter`'s address and the cache's entries'. Every address is hexadecimal; within
-//! its page it is `address % page`.
+//! its page it is `address % page`. Under `MT_CACHE_SIMS=on` (ADR-026 B.5, B.6 item 5; slice
+//! WS-P4.1) each worker's field `w0.sims` adds B.5's simulated caches, `NAME:HITS/MISSES/EVICTIONS`
+//! each, comma-separated (`mt_interp::send::placement`), and `w0.unhashed` the lookups whose
+//! selector's identity hash was not read; the image's heap is attached for that as it opens.
 //!
 //! # Why the shadows
 //!
@@ -54,7 +57,7 @@ use std::time::Instant;
 use mt_boot::{InspectError, OpenedImage, open_image_bytes};
 use mt_core::Pid;
 use mt_heap::{Heap, HeapConfig};
-use mt_interp::send::placement::{CacheCounts, hot_functions};
+use mt_interp::send::placement::{CacheCounts, SimReport, attach_heap, hot_functions};
 use mt_interp::{Interpreter, Run};
 
 /// The environment variable the options are read from.
@@ -155,6 +158,8 @@ pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
     })?;
     let base = HeapConfig::default().base + 8 * placement.shift;
     let opened = open_image_bytes(&bytes, base)?;
+    // The simulations' identity index reads the selectors' hashes from this heap (ADR-026 B.5).
+    attach_heap(std::sync::Arc::clone(opened.heap.shared()));
     let mut record = lock();
     record.base = Some(base);
     record.spaces = Some(opened.heap.shared().placement_addresses());
@@ -219,12 +224,14 @@ impl<'vm> Executor<'vm> {
         let (result, descent) = padded(pad, || f(inner));
         let worker = self.inner.heap.worker().0;
         let counts = self.inner.interp.placement_cache_counts();
+        let sims = self.inner.interp.placement_cache_sims();
         let collections = self.inner.heap.shared().collections();
         let mut record = lock();
         record.collections = record.collections.max(collections);
         let entry = record.workers.entry(worker).or_default();
         entry.entries += 1;
         entry.counts = counts;
+        entry.sims = sims;
         entry.first.get_or_insert(First { descent, interp });
         result
     }
@@ -333,12 +340,13 @@ struct First {
     interp: usize,
 }
 
-/// A worker's entries: how many, the first's addresses, the latest counts.
-#[derive(Clone, Copy, Debug, Default)]
+/// A worker's entries: how many, the first's addresses, the latest counts and simulations.
+#[derive(Clone, Debug, Default)]
 struct WorkerRecord {
     entries: u64,
     first: Option<First>,
     counts: CacheCounts,
+    sims: Option<SimReport>,
 }
 
 /// What the run found, for the report.
@@ -401,6 +409,13 @@ pub fn report_line(label: &str) -> String {
             "w{worker}.hits={} w{worker}.misses={} w{worker}.evictions={} w{worker}.clears={} w{worker}.entries={} w{worker}.cache={:#x}",
             c.hits, c.misses, c.evictions, c.clears, w.entries, c.entries
         ));
+        if let Some(sims) = &w.sims {
+            fields.push(format!(
+                "w{worker}.sims={} w{worker}.unhashed={}",
+                sims.rendered(),
+                sims.unhashed
+            ));
+        }
         if let Some(first) = w.first {
             let d = first.descent;
             fields.push(format!(

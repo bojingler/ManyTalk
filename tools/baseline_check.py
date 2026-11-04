@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that the §34.4 baseline is present and measured on the tree being released (ADR-021 E.1,
 E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2; the warm numbers beside the checks,
-slice WS-P2.1, ADR-022 J row 2). The release gate's step 5.
+slice WS-P2.1, ADR-022 J row 2; the reshuffle beside them, slice WS-P4.1, ADR-026 C.2). The
+release gate's step 5.
 
 The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 ``crates/mt-conformance/benches/RESULTS.md`` satisfy:
@@ -36,8 +37,13 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
    --only scaling --warm``, three operations in one process, the first discarded) is reported
    beside each check, its first ``N.NN×``, and never checked: the criterion stays the cold
-   number's until the owner decides (D40, question 4). A section without the column reports the
-   cold numbers alone, as before.
+   number's until the owner decides (D40, question 4). A column whose header begins with
+   ``reshuffle`` (slice WS-P4.1; ADR-026 C.2: the candidate's reshuffle, its layout L1 — the same
+   commit built with ``-C metadata=placement-N`` — measured beside the shipped build, L0) is
+   reported the same way, its first ``N.NN×``, and never checked (the owner's decision D62,
+   question 3); the ``measured`` cell may then hold ``L0 (L1)``, its first ``N.NN×`` the shipped
+   build's, which the criterion binds. A section without either column reports the cold numbers
+   alone, as before.
 5. **The machine** the checks bind (D39, the owner's decision of 2026-10-28; ADR-022 J row 10,
    slice WS-D8.1): one paragraph before the section's first ``###`` heading that starts with
    ``**Machine:**`` and names the release machine as the bench reads it from ``sysctl`` —
@@ -417,11 +423,11 @@ def check_recorded(section: Section, report: Report) -> None:
     for header, rows in tables(section.body):
         names = [normalise(h) for h in header]
         if names and names[0] == "check" and "measured" in names:
-            table = (names.index("measured"), warm_column(names), rows)
+            table = (names.index("measured"), warm_column(names), reshuffle_column(names), rows)
     if table is None:
         report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
         return
-    measured_at, warm_at, rows = table
+    measured_at, warm_at, reshuffle_at, rows = table
     for check in CHECKS:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
@@ -433,6 +439,8 @@ def check_recorded(section: Section, report: Report) -> None:
             continue
         beside = warm_beside(row[warm_at] if warm_at is not None and warm_at < len(row) else None,
                              warm_at is not None)
+        beside += reshuffle_beside(row[reshuffle_at] if reshuffle_at is not None and reshuffle_at < len(row)
+                                   else None, reshuffle_at is not None)
         verdict(report, f"recorded check {check.label()}", float(match.group(1)), check, beside)
 
 
@@ -440,6 +448,23 @@ def warm_column(names: list[str]) -> int | None:
     """The index of a checks table's warm column — its header begins with ``warm`` (slice
     WS-P2.1; ADR-022 J row 2) — or ``None``."""
     return next((i for i, name in enumerate(names) if name.startswith("warm")), None)
+
+
+def reshuffle_column(names: list[str]) -> int | None:
+    """The index of a checks table's reshuffle column — its header begins with ``reshuffle`` (slice
+    WS-P4.1; ADR-026 C.2) — or ``None``."""
+    return next((i for i, name in enumerate(names) if name.startswith("reshuffle")), None)
+
+
+def reshuffle_beside(cell: str | None, has_column: bool) -> str:
+    """What a check's line says of its reshuffle: nothing without a reshuffle column, its first
+    ``N.NN×`` otherwise — reported, never checked (D62, question 3)."""
+    if not has_column:
+        return ""
+    match = SPEED_UP.search(cell or "")
+    if match is None:
+        return "; reshuffle: no speed-up recorded"
+    return f"; reshuffle {float(match.group(1)):.2f}× beside it (reported, not a criterion: D62 question 3)"
 
 
 def warm_beside(cell: str | None, has_column: bool) -> str:

@@ -153,6 +153,28 @@ from 0.1.0 on.
   their reshuffle reported and never checked, the timer's six foreign functions —; D61's fallback
   in the release build dropped for a run-time switch of `manytalk` that gives a process the zeroed
   semispaces on Windows, at their 4 GiB of commit.
+- The platform levers' measuring kit (ADR-026 B.6, B.2, B.5's counts, C.1, C.3, C.4; slice
+  WS-P4.1), measuring only: `tools/platform_study.py`'s lever sets — `lever-cgu`, `lever-heap`,
+  `lever-timer-segment`, `lever-cache` and `lever-candidate`, each its levers' target rows and A.1's
+  guard rows over the base pair and each lever's own pair at two code layouts, L0 as Cargo builds
+  the commit and L1 reseeded with `-C metadata=placement-N` (N the machine's seed, 1 on the release
+  machine and on the owner's Windows machine, `platform_study.py seed`; a one-unit build's `fn-32`
+  where the seed leaves its dispatch loop in place), builds from named commits (`--build
+  ROLE=COMMIT`, `--extra NAME=COMMIT`), each Windows build checked by its own commit's
+  `tools/pe_imports.py` —, `plan` (every hold projected from an earlier run's records and split at
+  48 minutes) and `keep` (A.1's ρ₀, ρ₁ and σ for every row and each lever's verdict); the floor
+  after the images (an image written only when its binary changed, three quiet readings after any
+  build, a part refused as not quiet retried once with `--no-build`); the benches' runs' clock
+  judged over a doit's busy threads, `--doit-flags` and `--settle-limit`; the measuring build
+  `placement`'s simulations of B.5's candidate caches (`MT_CACHE_SIMS=on`) and their counts on the
+  release machine — B.5's rule answers 1 024 sets × 2 ways, the selector's identity hash, the least
+  recently used way, the reference suite's misses 4.9 times fewer —; `tools/baseline_check.py`'s
+  `reshuffle` column, reported beside each check and never checked (D62, question 3); ADR-021 E.2's
+  and E.3's notes; the tools' tests passing on the owner's Windows machine (two of the platform
+  study's tests had failed there since ADR-025's kit); and the lever branches `lever-cgu-all` and
+  `lever-cgu-interp` (one codegen unit, the whole build and the interpreter's crate). Nothing
+  ships: the default `manytalk` is main's byte for byte, the image and the suites' counts are
+  main's.
 
 ## [0.2.0] - 2026-11-02
 

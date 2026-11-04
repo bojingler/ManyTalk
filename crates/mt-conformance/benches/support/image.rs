@@ -14,7 +14,10 @@
 //! taken from standard error), and a warm-up ([`warm_doit`]) — and answers its [`RunOutput`]: the
 //! values, the report line, the counts of `perf stat` when `--perf` asked for them, and on Linux
 //! under `--run-clock on` or `--clock-peak` the run's clock ([`RunClock`]), which [`take_clock`]
-//! hands to the bracket of the run. Every other run of this runner, and every doit of the benches
+//! hands to the bracket of the run — since slice WS-P4.1 judged over the doit's busy threads, every
+//! thread that used processor time between two samples, so that a multi-worker doit is judged by
+//! the cores its workers ran on rather than by its parked main thread's (ADR-026 B.6 item 1;
+//! [`super::clock`]). Every other run of this runner, and every doit of the benches
 //! that keep runners of their own (`tx_costs`, `family_costs`: [`Doit`]), takes the process's warm
 //! rule and counts the same way and prints one line `- doit: LABEL …` with the counts and the clock
 //! when either was read, so that no bench's run loses them. Without those options a doit runs as it
@@ -27,6 +30,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+pub use super::clock::RunClock;
+use super::clock::{Samples, Source};
 use super::{Args, inherited_pad, median, perf_events, warm_ms};
 
 /// The release binary's file name: `manytalk`, `manytalk.exe` on Windows (ADR-024 B.14, F.3).
@@ -262,6 +267,9 @@ impl Doit {
     /// Runs the doit: its output, its counts and its clock; `Command::output` alone when neither
     /// is asked for.
     fn run(mut self) -> std::io::Result<DoitRun> {
+        // A configuration's runtime options (`--doit-flags`), after the caller's: `run` takes them
+        // in any position.
+        self.command.args(super::doit_flags());
         if self.perf.is_none() && !super::run_clock() {
             return Ok((self.command.output()?, Vec::new(), None));
         }
@@ -357,37 +365,6 @@ impl RunOutput {
     }
 }
 
-/// A doit's clock (ADR-025 H.2; Linux): its main thread's CPU and that CPU's `scaling_cur_freq`,
-/// sampled every 100 ms while it ran.
-#[derive(Clone, Debug, Default)]
-pub struct RunClock {
-    /// Each sample: the CPU and its frequency in MHz.
-    pub samples: Vec<(i64, f64)>,
-    /// The samples' median, MHz.
-    pub median_mhz: f64,
-    /// Their minimum, MHz.
-    pub min_mhz: f64,
-}
-
-impl RunClock {
-    /// `clock=MEDIAN min=MIN cpus=A,B samples=N`.
-    pub fn shown(&self) -> String {
-        let mut cpus: Vec<i64> = self.samples.iter().map(|s| s.0).collect();
-        cpus.sort_unstable();
-        cpus.dedup();
-        format!(
-            "clock={:.0} min={:.0} cpus={} samples={}",
-            self.median_mhz,
-            self.min_mhz,
-            cpus.iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(","),
-            self.samples.len()
-        )
-    }
-}
-
 thread_local! {
     /// The last doit's clock on this thread (MHz), for the bracket of its run ([`take_clock`]).
     static LAST_CLOCK: Cell<f64> = const { Cell::new(f64::NAN) };
@@ -448,12 +425,39 @@ pub fn read_perf(file: &Path) -> Vec<(String, f64)> {
         .collect()
 }
 
-/// The sampler of a doit's clock on Linux ([`RunClock`]): a thread that reads, every 100 ms, the
-/// CPU the doit's main thread last ran on (`/proc/PID/stat`'s 39th field; under `perf stat` the
-/// doit is perf's child) and that CPU's `scaling_cur_freq`, until stopped.
+/// The sampler of a doit's clock on Linux ([`RunClock`]; ADR-026 B.6 item 1): a thread that
+/// reads, every 100 ms, every thread of the doit's process (under `perf stat` the doit is perf's
+/// child) and the clock of each busy one's CPU ([`super::clock`]), until stopped.
 struct ClockSampler {
     stop: std::sync::Arc<AtomicBool>,
-    thread: std::thread::JoinHandle<Vec<(i64, f64)>>,
+    thread: std::thread::JoinHandle<Option<RunClock>>,
+}
+
+/// `/proc` and `/sys` as [`Source`] reads them.
+struct Proc;
+
+impl Source for Proc {
+    fn threads(&self, pid: u32) -> Vec<u32> {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn stat(&self, pid: u32, tid: u32) -> Option<String> {
+        std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()
+    }
+
+    fn khz(&self, cpu: i64) -> Option<f64> {
+        std::fs::read_to_string(format!(
+            "/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"
+        ))
+        .ok()
+        .and_then(|t| t.trim().parse::<f64>().ok())
+    }
 }
 
 impl ClockSampler {
@@ -465,7 +469,7 @@ impl ClockSampler {
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let flag = std::sync::Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
-            let mut samples = Vec::new();
+            let mut samples = Samples::default();
             let mut target = (!under_perf).then_some(pid);
             let started = Instant::now();
             while !flag.load(Ordering::Acquire) {
@@ -481,25 +485,9 @@ impl ClockSampler {
                     }
                     continue;
                 };
-                let Some(cpu) = std::fs::read_to_string(format!("/proc/{target}/stat"))
-                    .ok()
-                    .and_then(|t| {
-                        let after = &t[t.rfind(')')? + 1..];
-                        after.split_whitespace().nth(36)?.parse::<i64>().ok()
-                    })
-                else {
-                    continue;
-                };
-                let khz = std::fs::read_to_string(format!(
-                    "/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"
-                ))
-                .ok()
-                .and_then(|t| t.trim().parse::<f64>().ok());
-                if let Some(khz) = khz {
-                    samples.push((cpu, khz / 1000.0));
-                }
+                samples.take(&Proc, target);
             }
-            samples
+            samples.clock()
         });
         Some(ClockSampler { stop, thread })
     }
@@ -507,17 +495,7 @@ impl ClockSampler {
     /// Stops sampling; the run's clock, or `None` when nothing was read (a run under 100 ms).
     fn stop(self) -> Option<RunClock> {
         self.stop.store(true, Ordering::Release);
-        let samples = self.thread.join().ok()?;
-        if samples.is_empty() {
-            return None;
-        }
-        let mut mhz: Vec<f64> = samples.iter().map(|s| s.1).collect();
-        let min_mhz = mhz.iter().copied().fold(f64::INFINITY, f64::min);
-        Some(RunClock {
-            median_mhz: median(&mut mhz),
-            min_mhz,
-            samples,
-        })
+        self.thread.join().ok()?
     }
 }
 

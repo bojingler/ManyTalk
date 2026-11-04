@@ -85,13 +85,19 @@ ADR-022 M as the owner's decision D47 amends it):
    **Measuring** (ADR-021 E.2, ADR-022 G.2). A number the release states is measured on a quiet
    machine — total CPU usage below 5 % in the second sample of `top -l 2 -n 0 -s 2` — under the
    measuring lock, the medians of 5 runs; every run is bracketed by CPU readings, and a run read at
-   5 % or more is repeated, kept and marked when its repeat reads so too; two settings — the flag
-   on and off in one binary, or two builds — alternate run by run, two builds compiled from
-   sources at paths of the same length (a binary embeds its sources' paths, which alone moved C.1's
-   loop by 0.5 to 1.4 %, ADR-022's notes of slices L1.3 and P2.2); every table names its commit,
-   binary, command and conditions; and the regression checks bind the release machine, a rerun
-   elsewhere being data (the owner's decision D39). A timing taken outside these rules is data,
-   never a measurement.
+   5 % or more is repeated, kept and marked when its repeat reads so too; two settings — the flag on
+   and off in one binary, or two builds — alternate run by run, two builds compiled from sources at
+   paths of the same length (a binary embeds its sources' paths, which alone moved C.1's loop by 0.5
+   to 1.4 %, ADR-022's notes of slices L1.3 and P2.2); every table names its commit, binary, command
+   and conditions; and the regression checks bind the release machine, a rerun elsewhere being data
+   (the owner's decision D39). Since ADR-026 (C.1; the owner's decision D61) every change a round
+   carries is measured over two code layouts: L0, the commit as Cargo builds it, and L1, the same
+   commit with `-C metadata=placement-N`, N the machine's seed (`tools/platform_study.py seed`: 1 on
+   the release machine and on the owner's Windows machine), the builds alternating run by run; a
+   change is kept by A.1's rule over both layouts (`tools/platform_study.py keep`), and from 0.2.1
+   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). A measured
+   build contains the measuring kit, since each build's benches are its own commit's. A timing taken
+   outside these rules is data, never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
    `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the

@@ -2294,7 +2294,10 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   optimizations revisited when a JIT compiler arrives. Its design first, on the owner's word:
   ADR-026 (Proposed 2026-11-04), its five questions decided the same day as recommended (D62), with
   a run-time switch for the zeroed semispaces on Windows in place of D61's fallback; ManyTalk 0.2.1
-  at the round's end. Slices WS-P4.1 and WS-N3.1 to N3.3 first, WS-A13.1 after P4.1's counts.
+  at the round's end. Slices WS-P4.1 and WS-N3.1 to N3.3 first, WS-A13.1 after P4.1's counts. The
+  measuring kit merged (WS-P4.1, 2026-11-04; B.5's counts answer 1 024 sets × 2 ways, the
+  selector's identity hash, the least recently used way); every lever is measured as its branch
+  merged onto the kit's merge.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

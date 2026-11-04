@@ -44,12 +44,19 @@
 //! b); `--perf EVENTS`, every doit's process counted by `perf stat -x, -e EVENTS` (Linux,
 //! `kernel.perf_event_paranoid` 2: user-space counts of our own processes, the owner's decision
 //! D58); `--run-clock on`, every doit's clock read during it on Linux — the child's CPU and that
-//! CPU's `scaling_cur_freq` every 100 ms ([`image::RunClock`]) —; and `--clock-peak MHZ`, the
-//! hold's peak clock, which reads the clock so too and below 95 % of which a run's clock marks the
-//! run as a busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
-//! runs as it did before: the same command, the same call, the same output.
+//! CPU's `scaling_cur_freq` every 100 ms ([`image::RunClock`]); since slice WS-P4.1 every thread of
+//! the doit's process that used processor time between two samples, the run's clock their
+//! readings' median, ADR-026 B.6 item 1, [`clock`] —; and `--clock-peak MHZ`, the hold's peak
+//! clock, which reads the clock so too and below 95 % of which a run's clock marks the run as a
+//! busy reading does, so that the [`Bracketer`] repeats it once. Without them every doit
+//! runs as it did before: the same command, the same call, the same output. Since slice WS-P4.1
+//! also `--doit-flags "A B"` (ADR-026's owner's addition D62): runtime options of `manytalk` —
+//! the switch of the zeroed semispaces, `--zeroed-semispaces` — appended to every doit's `manytalk
+//! run` ([`doit_flags`]; `run` takes its runtime options in any position), for a lever set's
+//! configuration that runs a build under its switch.
 #![allow(dead_code)]
 
+pub mod clock;
 pub mod image;
 
 use std::path::Path;
@@ -76,6 +83,18 @@ static CLOCK_PEAK: OnceLock<f64> = OnceLock::new();
 
 /// Whether `--run-clock on` asked for every doit's clock ([`Args::parse`]).
 static RUN_CLOCK: OnceLock<bool> = OnceLock::new();
+
+/// The cap `--settle-limit S` puts on every settling wait ([`settle`], [`Args::parse`]).
+static SETTLE_LIMIT: OnceLock<u64> = OnceLock::new();
+
+/// The runtime options `--doit-flags` gives every doit's `manytalk run` ([`Args::parse`]).
+static DOIT_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The runtime options every doit's `manytalk run` gets (`--doit-flags`, space-separated; none by
+/// default).
+pub fn doit_flags() -> &'static [String] {
+    DOIT_FLAGS.get().map_or(&[], Vec::as_slice)
+}
 
 /// The share of the hold's peak below which a run's clock marks it (ADR-025 H.2).
 pub const CLOCK_SHARE: f64 = 0.95;
@@ -209,6 +228,12 @@ impl Args {
         }
         if option("run-clock").is_some_and(|v| v == "on") {
             let _ = RUN_CLOCK.set(true);
+        }
+        if let Some(limit) = option("settle-limit").and_then(|v| v.parse::<u64>().ok()) {
+            let _ = SETTLE_LIMIT.set(limit);
+        }
+        if let Some(flags) = option("doit-flags") {
+            let _ = DOIT_FLAGS.set(flags.split_whitespace().map(str::to_string).collect());
         }
         Args {
             quick,
@@ -370,6 +395,12 @@ pub fn header(title: &str, args: &Args) {
             CLOCK_SHARE * 100.0
         );
     }
+    if !doit_flags().is_empty() {
+        println!(
+            "- every doit's `manytalk run` also takes `{}` (`--doit-flags`; ADR-026, the owner's decision D62)",
+            doit_flags().join(" ")
+        );
+    }
     if run_clock() {
         println!(
             "- the runs' clock: every doit's CPU and that CPU's `scaling_cur_freq` read every 100 ms while it runs (ADR-025 H.2)"
@@ -384,12 +415,15 @@ pub fn header(title: &str, args: &Args) {
 
 /// Waits until the CPU usage is below the marking level ([`mark_at`]), reading it again and again
 /// (each reading is a two-second sample, so the wait polls every two seconds), for at most `limit`
-/// seconds;
+/// seconds — or `--settle-limit S`'s, when lower (slice WS-P4.1: the platform study's smoke runs
+/// pass 0, one reading, so that a busy machine's settling does not stretch a run whose times plan
+/// the holds; ADR-026 B.6 item 3) —;
 /// answers the last reading and the seconds waited. A bench's first section otherwise often
 /// reads the bustle its own start leaves — `cargo bench`'s checks of the target directory and what
 /// the system makes of them, an image the bench has just written — and is marked for a repeat
 /// (slice WS-P1.1, `RESULTS.md`'s "The §34.4 baseline, pass 1").
 pub fn settle(limit: u64) -> (f64, u64) {
+    let limit = SETTLE_LIMIT.get().map_or(limit, |&cap| cap.min(limit));
     let started = Instant::now();
     loop {
         let cpu = cpu_usage();

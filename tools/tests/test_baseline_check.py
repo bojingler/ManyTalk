@@ -56,14 +56,17 @@ OTHER = baseline_check.Machine("Mac15,14", 24, 8)
 
 
 WARM_CELLS = ("10.48× (8 workers: 6.80×)", "8.95×", "5.91×")
+# ADR-026 C.2 (slice WS-P4.1): the candidate's reshuffle, its layout L1, beside each check.
+RESHUFFLE_CELLS = ("10.02×", "7.91× (window 16)", "6.11×")
 
 
 def section(heading: str, commit_line: str | None = None, rows: dict[str, str] | None = None,
             checks: tuple = CHECK_ROWS, fallback: str | None = None,
-            machine_line: str | None = MACHINE_LINE, warm: tuple[str, ...] | None = None) -> str:
+            machine_line: str | None = MACHINE_LINE, warm: tuple[str, ...] | None = None,
+            reshuffle: tuple[str, ...] | None = None) -> str:
     """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3), with P1.4's machine line;
     with ``warm``, its checks table has a warm column after the criterion (slice WS-P2.1's shape),
-    one cell a check."""
+    one cell a check; with ``reshuffle``, a reshuffle column after it (ADR-026 C.2's shape)."""
     rows = dict(CATEGORY_ROWS if rows is None else rows)
     if fallback is not None:
         rows["fallback progress"] = fallback
@@ -81,13 +84,16 @@ def section(heading: str, commit_line: str | None = None, rows: dict[str, str] |
         program = "—" if name == "fallback progress" else "`a_bench`"
         lines.append(f"| {name} | {program} | {measured} | — |")
     lines += ["", "### The two ratified numbers and the owner's target", ""]
-    if warm is None:
-        lines += ["| check | measured | criterion | WS-F4.3 (cf05b81) |", "|---|---:|---:|---:|"]
-    else:
-        lines += ["| check | measured | criterion | warm: operations 2 and 3 of three in one process | WS-F4.3 (cf05b81) |",
-                  "|---|---:|---:|---:|---:|"]
+    header = ["check", "measured", "criterion"]
+    if warm is not None:
+        header.append("warm: operations 2 and 3 of three in one process")
+    if reshuffle is not None:
+        header.append("reshuffle: the candidate at L1 (`-C metadata=placement-1`)")
+    header.append("WS-F4.3 (cf05b81)")
+    lines += ["| " + " | ".join(header) + " |", "|---|" + "---:|" * (len(header) - 1)]
     for index, (name, measured, criterion) in enumerate(checks):
-        cells = [name, measured, criterion] + ([] if warm is None else [warm[index]]) + ["1.00×"]
+        cells = ([name, measured, criterion] + ([] if warm is None else [warm[index]])
+                 + ([] if reshuffle is None else [reshuffle[index]]) + ["1.00×"])
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
     return "\n".join(lines)
@@ -292,6 +298,40 @@ class BaselineCheckTests(unittest.TestCase):
         joined = "\n".join(report.lines)
         self.assertIn("7.86× passes; warm 6.10× beside it", joined)
         self.assertIn("6.04× passes; warm: no speed-up recorded", joined)
+
+    def test_a_reshuffle_column_is_reported_beside_each_check_and_never_checked(self):
+        # ADR-026 C.2, the owner's decision D62 (question 3): the candidate's reshuffle (L1) beside
+        # the shipped build's number (L0), the measured cell written `L0 (L1)`.
+        commit = f"**Commit:** `{self.short}`"
+        l0_l1 = (("G.5's 10 µs bodies outside a transaction", "10.17× (10.02×)", "at least 8×"),
+                 ("Q.2's 100 µs bodies inside one transaction", "7.86× (7.91×)", "at least 7×"),
+                 ("the owner's target: G.5's 10 µs bodies inside one transaction", "6.04× (6.11×)", "at least 5×"))
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, checks=l0_l1,
+                                                 reshuffle=RESHUFFLE_CELLS)))
+        self.assert_passes(report)
+        joined = "\n".join(report.lines)
+        self.assertIn("ADR-018 G.5, ratified): 10.17× passes; reshuffle 10.02× beside it (reported, not a "
+                      "criterion: D62 question 3)", joined)
+        self.assertIn("7.86× passes; reshuffle 7.91× beside it", joined)
+        self.assertIn("6.04× passes; reshuffle 6.11× beside it", joined)
+        # The criterion binds the shipped build (L0): a reshuffle under it fails nothing, an L0 under
+        # it fails whatever the reshuffle.
+        low = ("7.10×", "6.20×", "—")
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, reshuffle=low)))
+        self.assert_passes(report)
+        self.assertIn("6.04× passes; reshuffle: no speed-up recorded", "\n".join(report.lines))
+        under = l0_l1[:2] + (("the owner's target: G.5's 10 µs bodies inside one transaction", "4.80× (5.30×)",
+                              "at least 5×"),)
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, checks=under,
+                                                 reshuffle=RESHUFFLE_CELLS)))
+        self.assert_fails(report, "4.80× is under 5×; reshuffle 6.11× beside it")
+        self.assertEqual(len(report.failures), 1, report.failures)
+        # Beside the warm column: both reported, in that order.
+        report = self.repo.check(results(section("## The §34.4 baseline", commit, warm=WARM_CELLS,
+                                                 reshuffle=RESHUFFLE_CELLS)))
+        self.assert_passes(report)
+        self.assertIn("10.17× passes; warm 10.48× beside it (reported, not a criterion: D40 question 4); reshuffle "
+                      "10.02× beside it", "\n".join(report.lines))
 
     def test_no_section_fails(self):
         report = self.repo.check(results())
