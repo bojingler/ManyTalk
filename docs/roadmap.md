@@ -2267,9 +2267,9 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   decision on builds, the first hints on the hypervisor's influence and the round's open findings
   in its notes) — the round is complete; a follow-up on placement and the clock (ADR-025's amendment
   "placement", Proposed 2026-11-03; the owner's decisions D58 and D59), its kit WS-P3.7 merged
-  2026-11-03, the release machine's runs WS-P3.10 merged 2026-11-04, then the two x86 machines'
-  (WS-P3.8, WS-P3.9) and the analysis (WS-P3.11). ADR-025 stays Proposed (2026-11-02; its two
-  questions decided by D55): its acceptance is the owner's.
+  2026-11-03, the release machine's runs WS-P3.10 and the Linux machine's WS-P3.8 merged
+  2026-11-04, then the Windows machine's (WS-P3.9) and the analysis (WS-P3.11). ADR-025 stays
+  Proposed (2026-11-02; its two questions decided by D55): its acceptance is the owner's.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

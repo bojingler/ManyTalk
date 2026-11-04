@@ -98,6 +98,16 @@ from 0.1.0 on.
   a stack pad of 2 304 bytes makes one row 1.90 times slower in every run —, in RESULTS.md's
   subsection "The release machine" under "The platform study (ADR-025): placement". Data, not
   checks: the default `manytalk` is the study's byte for byte.
+- The placement follow-up on the owner's Linux machine (ADR-025's amendment, H.1 to H.7; slice
+  WS-P3.8), measuring only, at EPP `performance` with `perf stat`'s counts (D58), in nine holds:
+  the clock on every L3 slice, the code set in two sessions, V5 pinned, the stack, the data and
+  randomization, and set A at boost (D59) — the cores' clock differs by L3 slice (5.44 GHz on the
+  first, 5.05 to 5.16 on the others), builds differing only in layout run the `interp` rows at
+  0.905 to 1.06 of the default's time, one codegen unit at 0.72 to 0.82, a stack pad of 2 304 bytes
+  makes every `interp` row 1.22 to 1.52 times slower in every run without more store-to-load
+  conflicts, and set A's benches at boost run at 0.77 to 0.92 of the study's times (each bench's
+  median) —, in RESULTS.md's subsection "The owner's Linux machine". Data, not checks: the default
+  `manytalk` is the study's byte for byte.
 
 ## [0.2.0] - 2026-11-02
 
