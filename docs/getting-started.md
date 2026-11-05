@@ -2,7 +2,7 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.2 (version `0.2.0`, milestone M8), with restricted Level 0
+the browser. It describes ManyTalk 0.2 (version `0.2.1`, milestone M8), with restricted Level 0
 behind `--level0` (section 11); what 0.2 leaves out is listed at the end.
 
 ## 1. Prerequisites
