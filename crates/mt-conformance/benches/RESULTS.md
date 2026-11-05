@@ -18666,7 +18666,312 @@ is its geometry's). The 63-worker suite's peak for the heap comes with the candi
 *A.1's rules over both machines' sections, each lever kept or not, and the combined candidate
 (slice WS-P4.4).*
 
-To be written by slice WS-P4.4.
+ADR-026's levers judged by A.1's rule over the two sections above (slice WS-P4.4; the owner's
+decisions D62 to D65), documents only: no hold ran and no code changed. This is the slice's first
+part, the levers' verdicts and the candidate. Its second part adds the candidate's guard rows on
+the owner's Windows machine and the final verdicts.
+
+**What the verdicts read.** Every ρ₀, ρ₁ and σ here is `tools/platform_study.py keep`'s, run from
+main 8765d89b (WS-P4.1c's `keep`: one try a run, every row named by its parameter cells), over the
+hold records that the sections above name, the set-aside attempts left out:
+- the release machine: `lever-cgu` H01a, H01b, H02a, H02b and H03; `lever-heap` H04, H05 and H12,
+  the reading pre-registered at 13:58, with H06 alone and every finished hold beside it;
+  `lever-cache` H09;
+- the owner's Windows machine: `lever-cgu` H01 to H03, `lever-heap` H04 to H10,
+  `lever-timer-segment` H11 to H13 and `lever-cache` H14 to H17. `keep`'s output over them is,
+  byte for byte, the one that section was made from.
+
+A few figures are not printed by `keep`: `interp`'s geometric mean for the heap's builds, D62's
+switch over `zeroed-semispaces` and the ranges per command. They come from `keep`'s own functions
+over the same records (`read_records`, `last_tries`, `command_rows`, `ratio_row`, `mean_row`).
+
+**The rule** (A.1; A.2's thresholds and prices). A lever is kept when:
+- (i) on at least one machine it ships to, its threshold holds at both layouts, every gain the
+  threshold names below 1 − σ;
+- (ii) on every machine it ships to, no ρ₀ or ρ₁ of a target row or a guard row lies above 1 + σ;
+- (iii) its price holds.
+
+On the owner's Windows machine, (ii) reads a lever's target rows and prices in its own session, and
+the guard rows in the candidate's (D63 item 1). So a lever that ships there and passes is *kept,
+pending the candidate's guard rows*. On the release machine, every lever's set ran the guard rows
+(D63 item 2); the interpreter's crate alone ran its target rows only, and its other guard rows are
+read through the whole build's.
+
+### The verdicts at a glance
+
+| lever, form (measuring branch) | ships to | (i): the release machine; the owner's Windows machine | (ii): the release machine | (ii): the owner's Windows machine, its own rows | (iii) | verdict |
+|---|---|---|---|---|---|---|
+| one codegen unit, the whole build (`measure/cgu-all`) | both | **true**: `interp`'s mean 0.956 / 0.927 (σ 0.033); false: 0.989 / 0.989 (σ 0.012) | true: no row above 1 + σ on the seven guard commands | true; the guard rows come with the candidate's session | the clean build at 2.11 and 2.08 times the base's: recorded, not checked (D64) | **kept, pending the candidate's guard rows** |
+| one codegen unit, the interpreter's crate alone (`measure/cgu-interp`) | both | true: 0.963 / 0.954 (σ 0.033); false: 0.988 / 1.000 (σ 0.016) | true (its own rows; the rest through `cgu-all`) | true | 1.70 and 1.68 times: recorded | not taken: on neither machine does it gain as much as the whole build at both layouts (D64) |
+| the heap's access path, B.1 (d) (`measure/n3.1-d`), the path by D62's question 4 | both | the threshold is Windows': true against the base, `interp`'s mean 0.833 / 0.831 (σ 0.010); V4's numbers missed | **false**: H12's reference suite 1.015 / 1.000 (σ 0.013) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037) | true | the commit charge 118 MB, 1.000 / 1.000 of the base's; the reference suite's peak 0.990 / 0.995 | **not kept** (A.1 (ii); option 1, confirmed by the owner, D65) |
+| B.1 (c) (`measure/n3.1-c`, the extra pair) | both | true against the base, 0.831 / 0.832 (σ 0.012); V4's numbers missed, so not the path | **false**: 63 rows above 1 + σ, `interp` at 1.19 to 1.38 | true on the rows it ran | the reference suite's peak 1.000 / 1.004 | not kept |
+| the segment heap (`measure/n3.3`) | the owner's Windows machine | true: the small allocations 0.775 / 0.764 on one thread, 0.642 / 0.627 on fifteen | — | **false**: the start of `manytalk run --image … --eval '0'` 1.033 / 1.042 (σ 0.034), its minimum 1.038 / 1.046 (σ 0.015) | the suites' peak commit 0.971 to 1.021 of the base's: within 10 % | **not kept** |
+| the timer (`measure/n3.2`) | the owner's Windows machine | true: N2.1's probe 1.995 to 2.000 ms a sleep, against 15.7 to 15.8 | — | true; the guard rows come with the candidate's session | the suites at 15 and 63 workers 1.002 / 1.012 (σ 0.025) and 0.997 / 1.008 (σ 0.015): within 1 + σ | **kept, pending the candidate's guard rows** |
+| the method cache (`measure/a13.1`; on Windows `measure/a13.1-w` over `measure/k-inline`) | both | false: the reference suite 0.985 / 0.984 (σ 0.027); false: 0.962 / 0.990 (σ 0.028) | true on H09's rows; the rest not measured | false on 20 rows, every one a flag-on row of its price, `level0_costs --only idle` | Windows: beyond 1 + σ on those rows; the release machine: not measured | **not kept** |
+
+**The candidate**: `measure/cgu-all` and `measure/n3.2`, one codegen unit in the whole build's
+form and the timer (below).
+
+### One codegen unit (B.2; the owner's decision D64)
+
+The whole build (`[profile.release] codegen-units = 1`) and the interpreter's crate alone
+(`[profile.release.package.mt-interp] codegen-units = 1`), each against the base at L0 and L1. By
+D64, execution time outrules build time for the release build:
+- the whole build's form is kept on (i) and (ii), and the crate alone takes its place only where it
+  gains as much at both layouts;
+- A.2's price, a clean build under twice the base's time, is recorded, not checked;
+- E.4 (c)'s 80 % no longer chooses.
+
+The gain is 1 − `interp`'s geometric mean at each layout: the sixteen rows, the eight loops under
+the reference executor and on one worker, its values the rounds' means.
+
+| | the release machine | the owner's Windows machine |
+|---|---|---|
+| the whole build: `interp`'s mean ρ₀ / ρ₁ (σ); the gain at L0 / L1 | 0.956 / 0.927 (0.033); 4.4 % / 7.3 % | 0.989 / 0.989 (0.012); 1.1 % / 1.1 % |
+| the crate alone: the same | 0.963 / 0.954 (0.033); 3.7 % / 4.6 % | 0.988 / 1.000 (0.016); 1.2 % / 0.0 % |
+| the crate alone's share of the whole build's gain, L0 / L1 | 0.84 / 0.63 | 1.09 / 0.02 |
+| (i): the mean at most 0.98 at both layouts, below 1 − σ | true for both forms (1 − σ = 0.967) | false for both (above 0.98) |
+| the reference suite, ρ₀ / ρ₁ (σ) | the whole build 0.963 / 0.949 (0.022), the crate alone 0.975 / 0.961; at 15 workers, the default, the whole build 0.957 / 0.944 (0.017) | the whole build 0.978 / 0.980 (0.019), the crate alone 0.972 / 1.002 |
+| (ii) | the whole build: no row above 1 + σ on any of the seven guard commands, the nearest `family_costs` on 15 workers, 1 µs inside window 16, elapsed: 1.030 / 0.997 (σ 0.045). The crate alone: none on its rows, none through the whole build on the rest (D63 item 2) | both forms: no row above 1 + σ on the target rows (`interp` under both executors, the reference suite). The guard rows come with the candidate's session (D63 item 1) |
+| (iii), recorded (D64): a clean `cargo build --release -p manytalk` (L0, three rounds) | the base 7.58 s; the whole build 16.0 s (2.11 times), the crate alone 12.9 s (1.70 times) | the base 12.25 s; the whole build 25.48 s (2.08 times), the crate alone 20.51 s (1.68 times) |
+
+**Verdict: the whole build in one codegen unit is kept, pending the candidate's guard rows on the
+owner's Windows machine.**
+- (i) holds on the release machine at both layouts.
+- (ii) holds on the release machine's every guard row and on the Windows machine's target rows.
+- Its price, 2.11 and 2.08 times the base's clean build, is recorded (D64 item 1). `keep`'s (iii)
+  still prints A.2's old price ("not under twice"): data.
+- The crate alone does not take its place. On the release machine it gains less at both layouts,
+  3.7 and 4.6 % against 4.4 and 7.3 %; on the owner's Windows machine it gains less at L1, 0.0
+  against 1.1 %.
+- `keep`'s "chosen: False" applies E.4 (c)'s 80 % to the crate alone's share. D64 retired that
+  rule, and its own reading gives the same answer.
+
+ADR-021 E.4 (c) carries the amendment. The profile lines, the release profile's and D64's for the
+optimised intermediate tests, arrive in `Cargo.toml` with the lever's merge.
+
+### The heap's access path (B.1; the owner's decisions D62, question 4, and D65)
+
+**The path** (D62's question 4, rule 1 as the integrator reads it). B.1 (c) is the path unless it
+misses V4's numbers on the rows it ran: its time over `zeroed-semispaces`' at the same layout above
+1 + σ, at either layout. Then the path is B.1 (d).
+- On the owner's Windows machine (c) ran `interp` under both executors and the reference suite.
+  21 of its 35 rows lie above 1 + σ against `zeroed`: among them the reference suite at 1.101 /
+  1.064 (σ 0.021) and `interp`'s loops at 1.02 to 1.10, `garbage` and its pauses aside (0.89 to
+  0.91). `interp`'s mean reads 1.033 / 1.026 (σ 0.012).
+- So **the path is (d)**. It misses V4's numbers too: 83 of its 143 rows lie above 1 + σ against
+  `zeroed`, among them the reference suite at 1.121 / 1.070 (σ 0.027); `interp`'s mean reads 1.035
+  / 1.024 (σ 0.010).
+
+**(d) by A.1** (rule 2: (i) a target row or `interp`'s mean below 1 − σ at both layouts against the
+base, on the owner's Windows machine; (ii) and (iii) as A.1 and A.2 have them):
+
+| rule | the release machine | the owner's Windows machine |
+|---|---|---|
+| (i) | — (A.2: the threshold is the owner's Windows machine's) | true: `interp`'s mean 0.833 / 0.831 (σ 0.010); the reference suite 0.910 / 0.898 (σ 0.027); the collector's pause per MB live 0.34 to 0.44 |
+| (ii) | **false**, read from H12 alone as pre-registered: the reference suite 1.015 / 1.000 (σ 0.013; the base 28.64 / 29.01 s, (d) 29.07 / 29.01) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037; 384 / 391 against 407 / 402 ms). `interp` and the scaling rows (H04, H05): none above, the nearest `send` on one worker 1.056 / 0.963 (σ 0.070) | true on its target rows (`interp`, the reference suite, `tx_costs`, the collector's heap rows, `platform_costs --only commit`, D59's rows, the commit charge); the guard rows were not read, since the candidate does not carry it |
+| (iii): the commit charge within 10 % of the base's | — (A.2: the owner's Windows machine's) | the peak commit of `manytalk run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the reference suite's 175.0 / 175.2 MB, 0.990 / 0.995. The suites at 15 and 63 workers were not in its set (D63) |
+
+Beside the pre-registered reading, not in its place (WS-P4.2's section has every row):
+
+| the release machine's row | H12 alone (the verdict's) | H06 alone (three rounds) | every finished hold |
+|---|---:|---:|---:|
+| the reference suite | **1.015 / 1.000, σ 0.013** | **1.022 / 1.012, σ 0.017** | **1.019 / 1.002, σ 0.017** |
+| the suite at 15 workers | 1.022 / 1.003, σ 0.022 | **1.023 / 1.003, σ 0.023** | **1.024 / 1.003, σ 0.022** |
+| `tx_costs`' empty transaction inside | **1.060 / 1.028, σ 0.037** | **1.039 / 1.015, σ 0.021** | **1.049 / 1.024, σ 0.037** |
+| `tx_costs`' `Plain` path | 1.011 / 1.001, σ 0.031 | **1.022 / 1.000, σ 0.021** | 1.017 / 1.000, σ 0.031 |
+
+H12 alone puts two rows above 1 + σ, H06 alone four, every finished hold together three: (ii) is
+false in each.
+
+**(c) by A.1**, for the record:
+- (ii) is false on the release machine (H04, H05): 63 rows lie above 1 + σ. `interp` reads 1.19 to
+  1.38 at both layouts, `garbage` and its pauses aside (0.90 to 0.97). The scaling rows read 1.13
+  to 1.34, one row aside (1 µs inside window 16 on 15 workers, elapsed: 0.994 / 0.976).
+- On the owner's Windows machine (i) holds against the base: `interp`'s mean 0.831 / 0.832
+  (σ 0.012), the reference suite 0.893 / 0.892 (σ 0.015). (ii) holds on the rows it ran.
+
+**Verdict: the heap's access path is not kept, by A.1 (ii) on the release machine, confirmed by
+the owner (D65).**
+- B.1 (d)'s (ii) is false on the release machine, where its shared accessors ship. Not keeping it
+  is option 1, the integrator's announced default for the owner's question of 17:49.
+- The owner confirmed it at 22:30 (D65): "I still confirm option 1 of P4.4".
+- (c)'s (ii) is false there too.
+- Both paths' gains on the owner's Windows machine stay data. A Windows-only form, the release
+  machine's heap code unchanged, is a later round's question.
+
+**Data: (d) against the base and against `zeroed-semispaces`, with D62's switch beside it** (the
+owner's Windows machine). The `interp` rows and the reference suite one by one; ρ₀ / ρ₁, with
+σ where a row lies above 1 + σ (▲); `heap+switch` is the new path under `--zeroed-semispaces`:
+
+| row | (d) over the base | (d) over `zeroed` | the switch over the base | the switch over `zeroed` | (c) over the base | (c) over `zeroed` |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop`, reference | 0.915 / 0.919 | 1.021 / 1.027 | 0.930 / 0.923 | 1.038 / 1.031 ▲ (0.034) | 0.932 / 0.924 | 1.040 / 1.033 ▲ (0.024) |
+| `send`, reference | 0.936 / 0.929 | 1.038 / 1.033 ▲ (0.035) | 0.940 / 0.935 | 1.042 / 1.039 | 0.949 / 0.938 | 1.052 / 1.043 ▲ (0.033) |
+| `SmallInteger`, reference | 0.931 / 0.927 | 1.022 / 1.013 | 0.934 / 0.941 | 1.025 / 1.028 | 0.924 / 0.930 | 1.015 / 1.016 |
+| `Float`, reference | 0.935 / 0.909 | 1.032 / 1.039 ▲ (0.026) | 0.949 / 0.907 | 1.046 / 1.037 ▲ (0.045) | 0.944 / 0.908 | 1.041 / 1.038 ▲ (0.024) |
+| `object`, reference | 0.917 / 0.914 | 1.062 / 1.042 ▲ (0.050) | 0.931 / 0.937 | 1.078 / 1.068 ▲ (0.040) | 0.906 / 0.919 | 1.050 / 1.048 |
+| `Array`, reference | 0.803 / 0.797 | 1.060 / 1.027 ▲ (0.030) | 0.804 / 0.808 | 1.061 / 1.041 ▲ (0.030) | 0.795 / 0.797 | 1.050 / 1.027 ▲ (0.030) |
+| `garbage`, reference | 0.459 / 0.461 | 0.904 / 0.915 | 0.477 / 0.462 | 0.939 / 0.918 | 0.463 / 0.446 | 0.911 / 0.886 |
+| `Plain`, reference | 0.951 / 0.947 | 1.157 / 1.102 ▲ (0.051) | 0.931 / 0.956 | 1.133 / 1.112 ▲ (0.054) | 0.904 / 0.939 | 1.101 / 1.093 ▲ (0.050) |
+| `garbage`'s pauses, reference | 0.484 / 0.487 | 0.900 / 0.922 | 0.501 / 0.489 | 0.932 / 0.927 | 0.489 / 0.467 | 0.909 / 0.886 |
+| `loop`, one worker | 0.922 / 0.926 | 1.021 / 1.027 | 0.932 / 0.933 | 1.032 / 1.035 ▲ (0.034) | 0.936 / 0.929 | 1.037 / 1.030 |
+| `send`, one worker | 0.926 / 0.936 | 1.046 / 1.051 ▲ (0.028) | 0.930 / 0.927 | 1.052 / 1.040 | 0.935 / 0.934 | 1.057 / 1.048 ▲ (0.035) |
+| `SmallInteger`, one worker | 0.909 / 0.918 | 1.019 / 1.011 | 0.935 / 0.939 | 1.049 / 1.034 | 0.916 / 0.927 | 1.028 / 1.021 |
+| `Float`, one worker | 0.927 / 0.903 | 1.019 / 1.042 ▲ (0.030) | 0.935 / 0.901 | 1.028 / 1.039 ▲ (0.030) | 0.925 / 0.901 | 1.017 / 1.039 ▲ (0.030) |
+| `object`, one worker | 0.908 / 0.920 | 1.061 / 1.053 ▲ (0.036) | 0.927 / 0.923 | 1.084 / 1.057 ▲ (0.070) | 0.901 / 0.927 | 1.053 / 1.061 ▲ (0.041) |
+| `Array`, one worker | 0.805 / 0.790 | 1.082 / 1.042 ▲ (0.044) | 0.802 / 0.794 | 1.078 / 1.047 ▲ (0.052) | 0.794 / 0.796 | 1.068 / 1.049 ▲ (0.044) |
+| `garbage`, one worker | 0.454 / 0.453 | 0.888 / 0.887 | 0.452 / 0.458 | 0.884 / 0.898 | 0.461 / 0.453 | 0.902 / 0.887 |
+| `Plain`, one worker | 0.929 / 0.938 | 1.149 / 1.105 ▲ (0.032) | 0.936 / 0.945 | 1.157 / 1.114 ▲ (0.046) | 0.892 / 0.929 | 1.103 / 1.096 ▲ (0.027) |
+| `garbage`'s pauses, one worker | 0.478 / 0.483 | 0.888 / 0.896 | 0.476 / 0.480 | 0.883 / 0.891 | 0.486 / 0.478 | 0.901 / 0.887 |
+| `interp`'s mean, the sixteen loops | 0.833 / 0.831 (σ 0.010) | 1.035 / 1.024 ▲ (σ 0.010) | 0.843 / 0.838 (σ 0.012) | 1.047 / 1.034 ▲ (σ 0.012) | 0.831 / 0.832 (σ 0.012) | 1.033 / 1.026 ▲ (σ 0.012) |
+| the reference suite | 0.910 / 0.898 | 1.121 / 1.070 ▲ (0.027) | 0.920 / 0.907 | 1.134 / 1.081 ▲ (0.026) | 0.893 / 0.892 | 1.101 / 1.064 ▲ (0.021) |
+
+A.2's other target rows by command. Each quantity is counted once, a table's `ns per …` and
+`µs per …` twins of its `ms` rows left out; the owner's Windows machine's section gives every row:
+
+| command (rows) | (d) over the base | (d) over `zeroed`: range; rows above 1 + σ | the switch over the base | the switch over `zeroed`: range; rows above 1 + σ |
+|---|---|---|---|---|
+| `tx_costs --only plain,rollback` (9) | 0.86 to 0.97 | 1.02 to 1.16; 8 | 0.86 to 0.98 | 1.03 to 1.15; 9 |
+| `gc_costs --only heap`, ms of pause per MB live (9) | 0.34 to 0.44 | 0.78 to 0.87; none, all 9 below 1 − σ | 0.34 to 0.43 | 0.78 to 0.87; none |
+| `platform_costs --only commit` (9) | 0.16 (the semispaces' warm writes) to 1.08 | 0.57 to 1.11; none | — (in-process: the switch cannot reach it) | — |
+| D59's `sched_costs` rows (37) | 0.83 to 1.02 | 0.92 to 1.17; 24 | 0.84 to 1.08 | 0.92 to 1.22; 29 |
+| `family_costs --only layers` (12) | 0.66 to 0.97 | 1.01 to 1.28; 8 | 0.77 to 0.96 | 0.92 to 1.39; 8 |
+| the commit charge, `manytalk run --eval '3 + 4'`'s peak commit | 118.0 MB, 1.000 / 1.000 | 0.028 of `zeroed`'s 4 209 MB | 4 209 MB, 35.66 times | 1.000 |
+| the reference suite's peak commit | 0.990 / 0.995 | 0.042 | 4 209 MB, 23.8 / 23.9 times | 1.000 |
+
+**(c) and (d) on the rows (c) ran** (the integrator's ruling of 22:25: data).
+- The reference suite: (d) 0.910 / 0.898 (σ 0.027) against (c) 0.893 / 0.892 (σ 0.015), so (d)
+  gains less at both layouts.
+- `interp`'s mean: (d) 0.833 / 0.831 (σ 0.010) against (c) 0.831 / 0.832 (σ 0.012).
+- Row by row it is mixed: (c) is ahead on `Plain` under both executors (reference 0.904 / 0.939
+  against 0.951 / 0.947), (d) on `loop` and `send`.
+
+Every difference lies within the rows' σ, so the data does not rank the two paths. A later round's
+Windows-only form would weigh (c) against (d):
+- (c) needs no second carve, and on the owner's Windows machine it gains as much as (d) within σ.
+- Its loss on the release machine, 20 to 38 % on the guard rows at both layouts, lies in the
+  accessors' shared code, not in an acquire load. Off Windows (c)'s borrow is the zeroed box, and
+  the committed mark's acquire load is the Windows arm's alone (ADR-026's notes of P4.4, finding 1).
+- A form confined to `cfg(windows)` would leave the release machine's code as it is. Nothing was
+  measured for the cause.
+
+### The segment heap (B.3)
+
+The owner's Windows machine alone (the manifest is linked by `.cargo/config.toml`'s Windows tables).
+Its target rows: `platform_costs --only commit`'s small allocations on 1 and 15 threads, `--only
+process,spawn`, and the suites at the reference executor, 15 and 63 workers.
+
+| rule | the owner's Windows machine |
+|---|---|
+| (i): at least 10 % on the small allocations, or 2 % on a suite, at both layouts | true: the small allocations 0.775 / 0.764 on one thread (σ 0.065; 19.67 against 15.25 ns at L0) and 0.642 / 0.627 on fifteen (σ 0.255). The suites: the reference executor 0.996 / 0.999 (σ 0.017), 15 workers 1.010 / 1.003 (σ 0.019), 63 workers 1.000 / 1.002 (σ 0.019) |
+| (ii) on its target rows | **false** (`--only process`): the start of `manytalk run --image … --eval '0'`, its median 1.033 / 1.042 (σ 0.034; 21.32 against 22.03 ms at L0, 21.20 against 22.10 at L1) and its minimum 1.038 / 1.046 (σ 0.015; 20.70 against 21.48, 20.56 against 21.50). The start of `manytalk --version` 0.980 / 0.975 (σ 0.147) and the spawns lie within 1 + σ |
+| (iii): the suites' peak commit within 10 % of the base's | true: 1.001 / 1.005 (the reference executor), 1.017 / 1.021 (15 workers), 0.971 / 0.971 (63) |
+
+As data beside the verdict (the integrator's ruling of 22:25), two commit rows outside A.2's
+target rows, where only the small allocations are targets. They are not (ii)'s rows, but they
+price the segment heap's large allocations:
+- the heap's semispaces' creation: 2.88 / 2.65 (σ 0.81; 20.9 against 60.2 µs at L0, 20.0 against
+  52.9 at L1);
+- a zeroed 256 MiB `Vec`'s creation: 14.8 / 16.9 (σ 0.33; 12.3 against 182.0 µs, 12.0 against
+  202.9).
+
+The first touch per MiB is unchanged (0.99 to 1.00).
+
+**Verdict: the segment heap is not kept.** (ii) is false on its own target rows on the one machine
+it ships to, whatever the candidate's guard rows show. Its small allocations' gain makes it a
+later round's question.
+
+### The timer (B.4)
+
+The owner's Windows machine alone (`cfg(windows)`; macOS changes nothing):
+
+| rule | the owner's Windows machine |
+|---|---|
+| (i): N2.1's probe at most 2.5 ms a sleep under each executor | true: 1.995 ms a sleep under the reference executor at both layouts, 1.995 / 2.000 on one worker. The base reads 15.720 / 15.735 and 15.735 / 15.785 |
+| (ii) on its target rows | true: no row of `platform_costs --only timer` (the probe and the waits) above 1 + σ, nor of its price's suites |
+| (iii): the suites at 15 and 63 workers within 1 + σ | true: 1.002 / 1.012 (σ 0.025) and 0.997 / 1.008 (σ 0.015). V3's loss at 63 workers (1.063) is not there |
+
+**Verdict: the timer is kept, pending the candidate's guard rows.**
+
+### The method cache (B.5)
+
+1 024 sets × 2 ways, the selector's identity hash as the index, the least recently used way. On
+the release machine it is measured over K (`measure/a13.1`); on the owner's Windows machine over
+`measure/k-inline` (`measure/a13.1-w`, the integrator's ruling).
+
+| rule | the release machine | the owner's Windows machine |
+|---|---|---|
+| (i): at least 2 % on the reference suite at both layouts, below 1 − σ | **false**: 0.985 / 0.984 (σ 0.027) against min(0.98, 1 − σ) = 0.973 | **false**: 0.962 / 0.990 (σ 0.028); at L1 above 0.972 |
+| (ii) | true on the rows H09 ran (the reference suite, the suite at 15 workers, `family_costs --only scaling` on 15 workers). `interp`, `tx_costs` and the scaling on one worker are **not measured**: their holds were skipped by the integrator's ruling of 14:24 | false on 20 rows, every one a flag-on row of `level0_costs --only idle` (A.2's price rows), 1.6 to 4.9 % slower at both layouts (ρ 1.016 to 1.049; σ 0.020 to 0.038). Its other target rows lie within 1 + σ (`send` 0.996 / 0.996 under the reference executor, 0.993 / 1.015 on one worker) |
+| (iii): `level0_costs --only idle` within 1 + σ; the cache at most 64 KiB a worker | **not measured** (the same ruling) | false on the flag-on rows above; the flag-off rows lie within 1 + σ (0.94 to 1.03). The entries take 64 KiB a worker (2 048 of 32 bytes), restricted Level 0's arrays 6 KiB beside them (the integrator's ruling) |
+
+The rows as data, the times beside B.5's counts:
+
+| | the release machine | the owner's Windows machine |
+|---|---|---|
+| the suite at 15 workers | 0.974 / 0.967 (σ 0.022) | 0.961 / 0.987 (σ 0.028) |
+| the suite at the default worker count | 15 workers: the row above | 63 workers: 0.965 / 0.993 (σ 0.025) |
+| the reference suite's misses and evictions (B.5's counts; the same on every machine, P4.1's notes) | today's cache: 3.42 to 3.48 million misses, 3.25 to 3.30 million evictions; this cache: 0.70 million misses, 0.46 million evictions (WS-A13.1's measuring build, three runs: 701 864 to 701 918 and 461 397 to 461 427) | the same counts |
+
+**Verdict: the method cache is not kept.** Its (i) is false on both machines: it cuts the
+reference suite's misses 4.9-fold, but the suite's time by 1.5 to 1.6 % on the release machine and
+by 1.0 to 3.8 % on the owner's Windows machine. The contingency `measure/a13.1-addr` did not run:
+ADR-026 B.6 item 4 names it for a guard row that the identity build's dependent load explains, not
+for a missed threshold (the integrator's ruling of 15:59). A later round's question.
+
+### The stack band (C.3)
+
+No build moved by the band's size (ADR-025 H.5: 1.04 to 1.90) at one layout alone on a row where
+the move would decide a rule. No layout was measured again at the next seed on either machine.
+
+**The release machine** (WS-P4.2's band watch at every hold; its finding 6):
+- The base's own layout move reached 7.0 to 7.8 % on two rows. On `send` on one worker it was
+  +7.0 % ((d) 1.056 / 0.963, σ 0.070). On `tx_costs`' empty transaction outside, a coarse row
+  (1 ms is 2 %), it went from 51 to 55 ms ((d)'s ρ₁ 0.909).
+- One row moved by 8 % between its layouts: `family_costs --only scaling` on one worker, 10 µs
+  inside window 0, elapsed, `cgu-all` 0.921 / 0.847. It came from two opposite moderate moves, the
+  base +4.7 % and `cgu-all` −3.7 %.
+- None is the band's signature (a build in the band is slow on every run at one layout), none lies
+  above 1 + σ, and no layout was named for a new seed.
+
+**The owner's Windows machine** (WS-P4.3's departure 5). The integrator's rule, from about 02:00:
+band-sized moves are listed per set, and a message goes before the next hold only when such a move
+lies above 1 + σ on a target row. None did. The integrator's ruling on the first moves (about
+02:00): layout spread, not the band, within σ and the band out of reach at a pad of 0 there
+(ADR-025's notes of P3.9, finding 6); nothing was measured again. The moves listed, all within σ:
+- `lever-cgu`: `cgu-interp`'s `Float`, 1.041 / 0.992 under the reference executor and 1.038 /
+  0.985 on one worker; its `Plain`, 0.951 / 1.016 and 0.955 / 1.001; its `Array` on one worker,
+  0.947 / 0.997. Also the base's own `Plain` move, −4.7 %, the base's L0 the slower (WS-P4.3's
+  finding 3).
+- `lever-heap`: the base's `Plain` and `tx_costs` moves (−4.1 to −4.8 %); D62's switch on the
+  repeated owned write outside, 0.926 / 0.975; `family_costs --only layers`' per-entry rows (σ up
+  to 0.73); `platform_costs --only commit`'s microsecond rows (σ 0.19 to 0.78).
+- `lever-timer-segment`: the segment heap's spawn of a pool of 15, 1.090 / 1.027 (σ 0.182), and
+  the base's moves on the semispaces' creation and the small allocations on 15 threads.
+- `lever-cache`: the cache's `object`, `garbage` and pauses on one worker (1.029 to 1.053 at L1,
+  σ 0.044 to 0.076) and one idle row (0.970 / 1.012).
+
+Of the candidate's levers, `cgu-all` moved by about the band's size only on the release
+machine's `family_costs` row above, and the timer on no row.
+
+### The candidate
+
+**`measure/cgu-all` (5e31e6b3) and `measure/n3.2` (f09c2c09)**, the two levers kept or kept
+pending, one form each:
+- one codegen unit, the whole build's form: `[profile.release] codegen-units = 1`, B.2 (a),
+  `lever-cgu-all` 9deb40ce onto K;
+- the timer: B.4's thread, WS-N3.2's `ws-n3.2` (4eee67b8) onto K.
+
+The heap's access path, the segment heap and the method cache are not in it.
+
+What follows:
+- The integrator builds `measure/candidate`, the kept levers' branches merged onto K.
+- WS-P4.3 runs its session on the owner's Windows machine (`lever-candidate`, D63 item 1). On the
+  release machine the candidate's session is P4.5's baseline (C.3, D63 item 2).
+- This section's second part reads the candidate's guard rows on the owner's Windows machine by
+  (ii). A guard row above 1 + σ names no lever (D63), so the kept levers are then measured apart
+  on it before the final verdicts.
 
 ## Commands
 
