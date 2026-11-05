@@ -1247,7 +1247,7 @@ Slice WS-P4.3 measured the round's levers on the owner's Windows machine, F.2's 
 owner's decision D63 (C.3, and C.4 as D63 amends it): each lever's set on its own target rows and
 prices alone, A.1's guard rows to come once, in the combined candidate's session (a later window).
 Measuring only: no code changed. The numbers are in `crates/mt-conformance/benches/RESULTS.md`'s
-section "The platform levers (ADR-026): the owner's Windows machine", `keep`'s readings beside them;
+section "The platform levers (ADR-026): the owner's Windows machine", main's `keep` beside them;
 the run records — a directory for each hold, every command's output and the suites' results files
 beside them — stay in the slice's scratch directory on the release machine (ADR-025 E), every
 `token=` redacted on the machine. The verdicts are P4.4's.
@@ -1311,18 +1311,18 @@ directory and the share's folder stay until the round's end.
 
 **Findings**, none acted on (the slice measures only):
 
-1. *`keep` does not read some of A.2's target rows* (sent to the integrator at about 01:30; WS-P4.1
-   fixes the row naming, and the section's `keep` readings — the kit's at 774f9929 — are re-read
-   from main after the fix): the collector's heap table (`heap.gc_costs`) never pairs across
-   configurations — a row is named by the cells before its first time column, and the table's only
-   column `keep` takes as a time is "ms of pause per MB live" ("per collection" being among the
-   derived words), so its measured cells (the wall and pause per collection, the live heap after)
-   enter every row's name —; the timer's overshoot table (`ts.timer`) collapses into one row named
-   by the asked wait ("asked, ms", a parameter; "overshoot µs: minimum" does not match the unit's
-   pattern, a colon after the unit); the commit table's "first touch (second semispace)" and
-   "written again (warm)" — V4's warm writes — carry no unit and are not read; the process table's
-   rows are named by their start counts alone. N2.1's probe rows, rule (i)'s for the timer, read
-   correctly. The records keep every number; the section writes those rows from the raw tables.
+1. *`keep` at 774f9929 did not read some of A.2's target rows* (sent to the integrator at about
+   01:30; WS-P4.1 fixed the row naming in ws-p4.1c, merged as main's 24b572fb, and every `keep`
+   reading in the section is that kit's): the collector's heap table (`heap.gc_costs`) never paired
+   across configurations — a row was named by the cells before its first time column, and the
+   table's only column `keep` took as a time was "ms of pause per MB live", so its measured cells
+   entered every row's name —; the timer's overshoot table (`ts.timer`) collapsed into one row
+   named by the asked wait ("asked, ms", a parameter; "overshoot µs: minimum" did not match the
+   unit's pattern); the commit table's "first touch (second semispace)" and "written again (warm)"
+   — V4's warm writes — carried no unit and were not read; the process table's rows were named by
+   their start counts. N2.1's probe rows, rule (i)'s for the timer, read correctly throughout. Read
+   by main's kit, every row of every set pairs under every configuration (no row unpaired, unsplit
+   or named twice; the timer's "asked, ms" read as a parameter).
 2. *The smoke runs under-count `interp` in a hold*: the window ran 1.7 % over the plan (649.8
    minutes against 638.8), but its `interp` holds 8 to 13 % over (H01, H02, H04, H05, H14, H15) and
    its suite holds within or under (H03, H06, H11, H16); the candidate's session re-projected from
@@ -1331,21 +1331,30 @@ directory and the share's folder stay until the round's end.
    `Plain` loop 4.0 to 4.7 % faster than its L0 under both executors (K: 4 285 against 4 083 ns
    under the reference executor), and the cache's base `measure/k-inline` its `Float` loop 6.5 to
    7.5 % faster; a base's layout move enters σ for every lever on its row.
-4. *The segment heap's rule (ii) reads False on three of its own rows at both layouts* (the kit at
-   774f9929, to be re-read): `manytalk run --image … --eval '0'`'s start 1.033 / 1.042 (σ 0.033),
-   the heap's semispaces' creation 2.88 / 2.65 (σ 0.81) and a zeroed 256 MiB `Vec`'s creation 14.8 /
-   16.9 (σ 0.33) — 21 and 13.5 µs at the base —, the first touch per MiB unchanged; its small
-   allocations 0.775 / 0.764 on one thread and 0.642 / 0.627 on fifteen.
-5. *The heap's new path against `zeroed-semispaces`* (the kit at 774f9929, to be re-read): under the
-   reference executor 0.80 to 0.95 of the base's time on `interp`'s loops (`garbage` 0.46) and 1.01
-   to 1.16 of `zeroed`'s on all but `garbage` and the collections' pauses (0.90 to 0.92); the
-   reference suite 0.910 / 0.898 of the base's, 1.121 / 1.070 of `zeroed`'s; `tx_costs`' rows 1.02
-   to 1.16 of `zeroed`'s; B.1 (c) alike; the commit charge of `run --eval '3 + 4'` the base's
+4. *The segment heap's rule (ii) reads False on four of its own rows at both layouts* (main's
+   `keep`): the start of `manytalk run --image … --eval '0'`, its median 1.033 / 1.042 (σ 0.033) and
+   its minimum 1.038 / 1.046 (σ 0.015), the heap's semispaces' creation 2.88 / 2.65 (σ 0.81) and a
+   zeroed 256 MiB `Vec`'s creation 14.8 / 16.9 (σ 0.33) — 21 and 13.5 µs at the base —, the first
+   touch per MiB unchanged; its small allocations 0.775 / 0.764 on one thread and 0.642 / 0.627 on
+   fifteen, rule (i)'s.
+5. *The heap's new path against the base and against `zeroed-semispaces`* (main's `keep`): under the
+   reference executor 0.80 to 0.95 of the base's time on `interp`'s loops (`garbage` 0.46), the
+   reference suite 0.910 / 0.898, the collector's pause per MB live 0.34 to 0.44, the semispaces'
+   warm writes 0.16; against `zeroed` 83 of its 143 rows lie above 1 + σ at both layouts —
+   `interp`'s loops 1.01 to 1.16 under both executors but `garbage` and the collections' pauses
+   (0.89 to 0.92), the reference suite 1.121 / 1.070, `tx_costs`' rows up to 1.16, D59's
+   `sched_costs` rows (41 of them) 1.03 to 1.17 and `family_costs --only layers` 1.09 to 1.13 —,
+   while the collector's rows read 0.78 to 0.87 of `zeroed`'s and the warm writes 0.67 to 0.71; B.1
+   (c) 21 of its 35 rows above (1.04 to 1.10); the commit charge of `run --eval '3 + 4'` the base's
    (118 MB), under D62's switch 4 209 MB.
-6. *`best`'s mask lands in either group* (P3.9's finding 3): the short probe's `best` (`start
+6. *The cache's rule (ii) reads False on 20 rows* (main's `keep`), every one a flag-on row of
+   `level0_costs --only idle`, 1.6 to 4.9 % slower at both layouts — A.2's price rows —; the suites
+   0.962 / 0.990 (the reference executor), 0.961 / 0.987 (15 workers) and 0.965 / 0.993 (63),
+   σ 0.025 to 0.028.
+7. *`best`'s mask lands in either group* (P3.9's finding 3): the short probe's `best` (`start
    /affinity 40`) ran on group 1's processor 6 at about 5.04 GHz in 10 of the 17 holds and on group
    0's at 5.33 GHz in 7; the unpinned load ran on group 0's processors 6 or 7 at 5.33 to 5.48 GHz in
    every hold.
-7. *The uptime counter drifts*: the boot time a poll computed from the machine's uptime counter
+8. *The uptime counter drifts*: the boot time a poll computed from the machine's uptime counter
    moved by 3 s during the window (01:09:16 to 01:09:19) while the system's own boot time stayed
    01:08:46 — a reboot check reads days, not seconds.
