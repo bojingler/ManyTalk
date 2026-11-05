@@ -16664,7 +16664,729 @@ over the base pair K and the lever's own pair at two code layouts, its target ro
 the guard rows at three. Slice WS-P4.2's section. The heading names no baseline, so
 `tools/baseline_check.py` keeps reading the release tree's section.*
 
-To be written by slice WS-P4.2.
+ADR-026's levers on the release machine (C.3, D63), slice WS-P4.2, measuring only: the kit's driver
+(B.6) ran each lever's set over the round's base K and the lever's own builds, each at two code
+layouts (C.1). By D63, every set keeps A.1's guard rows, at three rounds where a row is no target of
+the set's levers, and its target rows at five (C.3's three for the scaling rows and the clean
+build); the interpreter's crate alone runs its target rows alone. The heap's threshold is the
+owner's Windows machine's, so all its rows here are A.1 (ii)'s, at three rounds. This section gives
+numbers and `keep`'s output only; the verdicts are the next section's (slice WS-P4.4). On this
+machine the combined candidate's session is P4.5's baseline. The section reads its records through
+the driver of main as merged with slice WS-P4.1c's `keep`: one try a run, every row named by its
+parameter cells (B.6 item 4).
+
+**The commits.** Each build is a `git archive` of the commit the driver's `--build ROLE=COMMIT`
+names, in a tree of its own. The measuring branches merge each lever's branch onto K, since a
+measured build must contain the kit (P4.1's finding 2); they are never merged into main.
+
+| role | commit | what it is |
+|---|---|---|
+| `base` | K `1ce847dd` | main with the kit merged (WS-P4.1's merge), no shipped code changed: its default build is main's byte for byte (below) |
+| `cgu-all` | `measure/cgu-all` `5e31e6b3` | B.2 (a): `[profile.release] codegen-units = 1`, every crate one unit (`lever-cgu-all` 9deb40ce onto K) |
+| `cgu-interp` | `measure/cgu-interp` `879b8dd9` | B.2 (b): `[profile.release.package.mt-interp] codegen-units = 1`, the interpreter's crate alone (`lever-cgu-interp` 7fc0a6a6 onto K) |
+| `heap` | `measure/n3.1-d` `5b79cb93` | B.1 (d) on (c), with D62's run-time switch (WS-N3.1's `ws-n3.1-d` e981731d onto K) |
+| `heap-c` (extra pair) | `measure/n3.1-c` `7fde533f` | B.1 (c), with D62's switch (WS-N3.1's `ws-n3.1` 0b144b5f onto K); the integrator's ruling: which tip ships is open |
+| `cache` | `measure/a13.1` `011e0b78` | B.5: 1 024 sets × 2 ways, the selector's identity hash as the index, the least recently used way (WS-A13.1's `ws-a13.1` 62a039de onto K) |
+
+The cache's contingency, `measure/a13.1-addr` (the address index at the same geometry), did not run
+this round (the integrator's ruling of 2026-11-05 15:59). Both heap tips change this machine's code
+too, since the accessors are shared (B.1's "macOS"), so here they run the guard rows alone (A.1
+(ii)).
+
+**The machine:** `hw.model` `Mac16,6`, as `tools/machine.py describe` names it: "Apple M4 Max
+(macOS, Mac16,6): 16 cores (12 performance, 4 efficiency), 16 logical processors
+(available_parallelism 16); 128 GiB of memory; caches performance cores: L1i 192 KiB, L1d 128 KiB,
+L2 16 MiB shared by 6, 128-byte lines; efficiency cores: L1i 128 KiB, L1d 64 KiB, L2 4 MiB shared by
+4, 128-byte lines" — the release machine of the sections above. It ran macOS 27.2 (build 26B123,
+Darwin 27.2.0) with 16 KiB pages, the driver's `state` reading the same at every hold, on AC power,
+the battery at 80 % and not charging. macOS's High Power mode was on (`pmset` `powermode 2`), and
+idle sleep was held off by `caffeinate` (the slice's own, gone with each hold).
+
+**The toolchain and the builds.** `rustc 1.99.1 (58cf8f9c3 2026-10-13)` (LLVM 23.1.1) and `cargo
+1.99.1 (5f94df478 2026-08-27)`, checked by the driver at every hold. Every tree was built before the
+first hold, 01:00 to 01:05 on 2026-11-05, by the plan's three `--only no-such-command --no-hold`
+parts without the lock, and every hold found them fresh. Every tree builds main's image
+`469685d6b76299dd…bfe8` (12 810 920 bytes) from its corpus. The base's L0 is main's `manytalk` byte
+for byte, `0f84688a48795cbf…`, 6 070 560 bytes, checked by the driver's `--expect-default
+0f84688a48795cbf` at each prebuild part and every hold. L1 is each commit built with `-C
+metadata=placement-1`, C.1's N = 1 on this machine (P4.1's notes). B.2's check found that the seed
+moves `step::<Plain>` within its page in both one-unit builds, so every L1 is the reseeded build
+(none is `fn-32`). The code sections are `__TEXT`'s `__text`, `__stubs` and `__stub_helper`, the
+latter two 1 740 and 1 764 bytes in every build. The hot functions' addresses come from `nm`, with
+their offsets in a 16 KiB page:
+
+| build | commit | flags | `manytalk` SHA-256, bytes | code sections' SHA-256; `__text`, bytes | `step::<Plain>` (offset in a 16 KiB page) | `send_at::<Plain>` (offset) |
+|---|---|---|---|---|---|---|
+| `base-L0` | `1ce847dd` | none | `0f84688a…`, 6 070 560 | `2e0dcf22…`; 3 669 692 | `0x10010246c` (9 324) | `0x100099ec0` (7 872) |
+| `base-L1` | `1ce847dd` | `-C metadata=placement-1` | `2f154d9d…`, 6 070 448 | `53d3fd56…`; 3 669 500 | `0x100101018` (4 120) | `0x100099e40` (7 744) |
+| `cgu-all-L0` | `5e31e6b3` | none | `09b507bf…`, 5 068 880 | `41825e88…`; 3 250 044 | `0x100090784` (1 924) | `0x100082a80` (10 880) |
+| `cgu-all-L1` | `5e31e6b3` | `-C metadata=placement-1` | `cc2c3084…`, 5 068 752 | `981e7d77…`; 3 250 172 | `0x1000a0044` (68) | `0x100082ac0` (10 944) |
+| `cgu-interp-L0` | `879b8dd9` | none | `d6c6676a…`, 5 756 656 | `74c77910…`; 3 536 636 | `0x1000a9e44` (7 748) | `0x100097700` (14 080) |
+| `cgu-interp-L1` | `879b8dd9` | `-C metadata=placement-1` | `20ae063c…`, 5 756 240 | `25e40fdd…`; 3 536 508 | `0x1000b0268` (616) | `0x100097700` (14 080) |
+| `heap-L0` | `5b79cb93` | none | `25c80435…`, 6 087 328 | `a3871329…`; 3 668 668 | `0x1001038a4` (14 500) | `0x10009a740` (10 048) |
+| `heap-L1` | `5b79cb93` | `-C metadata=placement-1` | `eaba11d2…`, 6 087 216 | `e5688f60…`; 3 668 796 | `0x100102bd0` (11 216) | `0x10009a7c0` (10 176) |
+| `heap-c-L0` | `7fde533f` | none | `aedb94f6…`, 6 096 384 | `3f69169d…`; 3 682 492 | `0x10013ed18` (11 544) | `0x100098140` (320) |
+| `heap-c-L1` | `7fde533f` | `-C metadata=placement-1` | `4b02508b…`, 6 096 256 | `c9d943b7…`; 3 682 428 | `0x10013d410` (5 136) | `0x100098140` (320) |
+| `cache-L0` | `011e0b78` | none | `f83e00da…`, 6 070 320 | `9a92647c…`; 3 670 140 | `0x100123618` (13 848) | `0x10009a180` (8 576) |
+| `cache-L1` | `011e0b78` | `-C metadata=placement-1` | `35f97564…`, 6 070 176 | `3ae6fe06…`; 3 669 884 | `0x1001221c4` (8 644) | `0x10009a140` (8 512) |
+
+**The protocol** (C.3; ADR-025 D.4, D.5 and D.7 as the kit runs them, B.6). Each hold is one
+invocation of `python3 tools/platform_study.py run SET --only IDS --seed 1 --warm-ms 300
+--expect-default 0f84688a48795cbf --build base=K --build ROLE=COMMIT … [--extra heap-c=…] --out DIR
+--lock tmp/locks/MEASURING --builds DIR`, run from the slice's worktree at the kit's D63 commit
+774f9929, whose driver main carries. H12 adds `--runs 5` and drops the `heap-c` pair. The slice's
+scratch wrapper started each one outside the lock, once the lock was free, no `rustc` or `cargo`
+process ran on the Mac, and the Mac read quiet:
+- three readings in a row below 5 % for H01 to H02b;
+- every reading below 5 % for 180 s, from 05:22;
+- 60 s, from 10:30 (the integrator's rulings; a reading every 2.4 s, `top`'s second sample).
+
+A start that waited 45 minutes went to the integrator. The wrapper bounded each hold to 60 minutes
+from the driver's taking of the lock (SIGTERM to the driver's own pid at 3 590 s, never needed). It
+re-projected each hold once, after its first round, from that round's own times, and stopped the
+driver at 57 minutes or more so that the hold could be split by `--only` (P3.4's rule; P3.10 did it
+by hand for its h6).
+
+The driver takes the lock (`O_EXCL`, its pid inside), checks the toolchain, finds the builds fresh
+(no image rewritten: B.6 item 2's stamps) and checks the default build. It then reads the hold's
+floor: ten readings of the total CPU usage, user + sys of `top -l 2 -n 0 -s 2`'s second sample,
+whose median must lie below the release machine's 5 %; a part whose floor is refused retries once
+with `--no-build`. It runs its commands, each from a quiet reading (up to 60 s of settling) as a
+process tree, and records each run as one line of JSON. The builds alternate run by run between
+invocations, their order reversed every other round. There are five rounds, three for the commands
+D63 and C.3 set at three: `cgu.build`, the scaling rows, and every guard row that is none of its
+set's levers' targets. `platform_costs` brackets every timed run with a reading before and after it,
+repeats a run read at 5 % or more once, and keeps it marked when the repeat reads so. `tx_costs` and
+`family_costs` mark a section and repeat nothing. The driver repeats a marked suite run once, both
+tries recorded, and `keep` reads the second. **The warm rule** (ADR-025 H.2): every doit busy-waits
+300 ms before its clock, and every in-process timed run spins as long (`--warm-ms 300`, the release
+machine's, as P3.10 fixed it). The records stay outside the repository (E).
+
+**The holds** (2026-11-05, CET). The lock column runs from the driver's taking of the lock to its
+release. The floor gives the median and range of the hold's ten readings. A command's readings are
+the driver's, before it (the last of its settling) and after it; **marked** means a reading of 5 %
+or more. Bracketed runs are `platform_costs`' timed runs. Suite runs repeated counts the second
+tries; `keep` reads the second.
+
+| hold | set, `--only` | the lock | the floor, % (ten readings) | commands: runs, seconds; the driver's readings before / after, % | bracketed runs: repeated, kept marked | suite runs repeated | exit |
+|---|---|---|---|---|---|---|---:|
+| H01a | `lever-cgu`, `G.interp-reference` | 01:55–02:33 (38.6 min) | 4.75 (2.47–8.50) | `G.interp-reference` 30 runs, 2 102 s, 2.2–4.9 / 2.4–16.4, 14 marked | 240: 152, 134 | — | 0 |
+| H01b | `lever-cgu`, `G.suite-reference,cgu.build` | 02:35–03:05 (30.1 min) | 3.67 (2.57–7.95) | `G.suite-reference` 47 runs, 1 309 s, 2.3–4.9 / 2.6–20.9, 20 marked; `cgu.build` 9 runs, 109 s, 2.2–4.2 / 2.3–16.5, 3 marked | — | 17 of 47 | 0 |
+| H02a | `lever-cgu`, `G.interp-1` | 03:08–03:45 (37.7 min) | 3.97 (2.38–6.04) | `G.interp-1` 30 runs, 1 996 s, 2.1–4.6 / 2.2–15.4, 11 marked | 240: 137, 121 | — | 0 |
+| H02b | `lever-cgu`, `G.suite-15-default,G.family_costs-1` | 03:46–04:14 (27.7 min) | 4.00 (2.47–6.50) | `G.suite-15-default` 19 runs, 536 s, 2.5–4.8 / 2.5–15.4, 9 marked; `G.family_costs-1` 12 runs, 899 s, 2.5–4.9 / 2.2–15.9, 7 marked | — | 7 of 19 | 0 |
+| H03 | `lever-cgu`, `G.tx_costs,G.family_costs-15` | 10:59–11:23 (24.1 min) | 3.58 (2.94–4.33) | `G.tx_costs` 12 runs, 575 s, 3.0–4.5 / 2.9–9.9, 2 marked; `G.family_costs-15` 12 runs, 709 s, 2.4–4.3 / 3.0–8.0, 4 marked | — | — | 0 |
+| H04 | `lever-heap`, `G.interp-reference,G.family_costs-1` | 11:41–12:33 (51.9 min) | 3.56 (2.83–5.46) | `G.interp-reference` 18 runs, 1 295 s, 2.8–24.4 / 2.9–25.7, 9 marked; `G.family_costs-1` 18 runs, 1 479 s, 2.7–5.0 / 2.9–6.4, 3 marked | 144: 61, 53 | — | 0 |
+| H05 | `lever-heap`, `G.interp-1,G.family_costs-15` | 12:36–13:16 (40.1 min) | 3.57 (2.74–25.64) | `G.interp-1` 18 runs, 988 s, 2.4–4.7 / 2.4–5.7, 2 marked; `G.family_costs-15` 18 runs, 1 169 s, 2.0–4.6 / 2.3–15.4, 4 marked | 144: 15, 12 | — | 0 |
+| H06 | `lever-heap`, `G.suite-reference,G.suite-15-default,G.tx_costs`, without the `heap-c` pair | 13:22–13:50 (27.9 min) | 3.22 (2.47–5.35) | `G.suite-reference` 12 runs, 346 s, 2.8–3.9 / 2.7–3.7; `G.suite-15-default` 15 runs, 440 s, 2.3–4.5 / 2.4–13.5, 3 marked; `G.tx_costs` 12 runs, 627 s, 2.5–4.4 / 2.3–6.6, 1 marked | — | 3 of 27 | 0 |
+| H09 | `lever-cache`, `G.suite-reference,G.suite-15-default,G.family_costs-15` | 15:11–15:56 (45.0 min) | 2.85 (2.42–7.79) | `G.suite-reference` 26 runs, 743 s, 2.6–4.8 / 2.4–11.0, 8 marked; `G.suite-15-default` 27 runs, 775 s, 2.5–5.0 / 2.8–14.5, 7 marked; `G.family_costs-15` 12 runs, 747 s, 2.3–4.9 / 2.5–10.1, 2 marked | — | 13 of 53 | 0 |
+| H12 | `lever-heap`, `G.suite-reference,G.suite-15-default,G.tx_costs`, `--runs 5`, base and heap only | 16:53–17:43 (50.1 min) | 2.75 (2.44–4.07) | `G.suite-reference` 25 runs, 722 s, 2.3–4.6 / 2.6–20.9, 7 marked; `G.suite-15-default` 26 runs, 764 s, 2.7–4.8 / 2.8–11.9, 8 marked; `G.tx_costs` 20 runs, 999 s, 2.4–11.6 / 2.8–9.9, 5 marked | — | 11 of 51 | 0 |
+
+Ten holds, 373.2 minutes of the lock (01:55 to 17:43), the longest 51.9 minutes; every command of
+every hold exited 0, and every hold's floor read 2.75 to 4.75 %. Every hold's record names 774f9929
+as the checkout, the same builds and the same image.
+
+The Mac's own background kept it near the limit for much of the window:
+- DEVONthink's fetch service, the owner's application, through the night until the owner quit it at
+  09:40, at 40 to 110 % of a core;
+- Spotlight (`corespotlightd`, `spotlightknowledged`) and macOS's media analysis (`mediaanalysisd`,
+  about 3.2 cores, twice);
+- in the day, the owner's session (WindowServer).
+
+So 63 % of H01a's bracketed runs were repeated and 56 % kept marked, H02a's 57 and 50 %, H04's 42
+and 37 %, H05's 10 and 8 %.
+
+*Changes of the plan* (WS-P4.1's D63 plan: 11 holds, 429 projected minutes; each change in the
+slice's plan and progress files):
+- **The splits** (P3.4's rule). H01 re-projected itself after round 0 at 65.4 minutes, and H07 at
+  58.7; the wrapper stopped each for a split. The plan had costed a one-executor `interp` command at
+  half of the smoke's two-executor run and `level0_costs`' idle rows at 107 s an invocation, where
+  65 to 78 s and 138 to 165 s were measured. H02 and H11, re-projected from those attempts, were
+  split before they started, each command group a hold of its own: H01a and H01b, H02a and H02b ran;
+  H07a, H07b, H11a and H11b were planned and then skipped (below).
+- **H06 without the `heap-c` pair** (the integrator's ruling, 12:41). H04 had settled (c)'s rule
+  (ii) here (below), so H06's (c) rows carried no decision; (c) ran H04's and H05's rows only.
+- **H12 added** (the integrator's ruling, 13:58). H06's three rounds put (d)'s four rows of the
+  suites and `tx_costs` above 1 + σ, at L0 alone, two of them by 0.001 at `tx_costs`' resolution of
+  about 2 %. Three rounds narrow σ by about a third (D63 item 3), and five is the target rows'
+  standard, so these three commands were measured again at five rounds, base and (d) alone. The rule
+  was fixed before the hold ran: (d)'s (ii) on these rows reads from H12 alone, with H06 beside it,
+  not combined, and no further measurement.
+- **The cache's holds skipped** (the integrator's ruling, 14:24). H09, which carries the cache's
+  rule (i) row (the reference suite), ran first of the cache's holds. Its reading missed (i) at both
+  layouts by more than 0.005 (below), and the owner's Windows machine reads 0.962 / 0.990. So no
+  further row could keep the cache, and H07a, H07b, H08, H10, H11a and H11b were skipped. The
+  cache's rule (ii) on `interp`, `tx_costs` and the scaling on one worker, and its price, stay
+  unmeasured on this machine. The cache's contingency did not run this round (15:59).
+
+*The attempts set aside*, not read (their records kept beside the holds'):
+
+| hold, attempt | the lock, or the wait | why |
+|---|---|---|
+| H01, 1 | 01:35:52–01:50:54 (15.0 min) | re-projected at 65.4 min after round 0: stopped for the split (`corespotlightd` about 150 % of a core, DEVONthink about 28 %) |
+| H03, 1 | 04:15:31–04:26:54 (11.4 min) | disturbed: DEVONthink's fetch service at a full core from about 04:23. A 15-worker run took 114.3 s against its L0 sibling's 58.6; stopped |
+| H03, 2 | 05:07:14–05:19:36 (12.4 min) | the floor refused twice (9.76, then 9.59 %), nothing measured |
+| H03, 3 | the wait 05:22–09:22, no lock | four hours without 180 s below 5 % (DEVONthink's fetch service throughout) |
+| H03, 4 | the wait 09:41–10:26, no lock | 45 minutes without 180 s below 5 %, after DEVONthink was quit |
+| H03, 5 | 10:40:18–10:47:58 (7.7 min) | disturbed: `mediaanalysisd` at about 326 % of a core. A 15-worker run took 120.2 s; stopped |
+| H07, 1 | 14:02:36–14:20:06 (17.5 min) | re-projected at 58.7 min after round 0: stopped for the split |
+| H07a, 1 | the wait 14:21–14:22, no lock | stopped in its pre-wait for H09 (the ruling of 14:24) |
+| H09, 1 | 14:39:54–15:06:57 (27.1 min) | disturbed: `mediaanalysisd` at about 321 % of a core, the settle at 23 to 25 % for 60 s; stopped, restarted once |
+| H12, 1 | the wait 15:57–16:42, no lock | 45 minutes without 60 s below 5 % (`corespotlightd` 189 %, `spotlightknowledged` 125 % of a core) |
+
+### `lever-cgu`: one codegen unit (B.2)
+
+Every row's time at L0 and at L1 for every build, its median (its range) over the rounds, ms or s as
+the row names. The `ns per iteration` and `ns per operation` rows repeat the `ms` rows in another
+unit; `keep` reads both, and this section shows the `ms` ones. Holds H01a, H01b, H02a, H02b and H03.
+`cgu-interp` runs its target rows alone (D63).
+
+`G.interp-reference` — 5 rounds:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 | `cgu-interp` L0 | `cgu-interp` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 465 (459–504) | 485 (484–489) | 430 (426–439) | 430 (428–433) | 439 (436–442) | 464 (453–469) |
+| `send` (`x := i yourself`, 4 000 000), ms | 737 (727–745) | 772 (768–779) | 703 (699–707) | 702 (699–703) | 699 (689–713) | 730 (728–742) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 592 (584–602) | 622 (618–653) | 555 (551–574) | 554 (551–691) | 563 (561–572) | 578 (573–588) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 659 (649–661) | 669 (665–672) | 642 (631–650) | 633 (629–634) | 653 (645–681) | 649 (644–660) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 368 (367–372) | 381 (380–383) | 353 (352–356) | 356 (355–356) | 357 (353–358) | 366 (362–367) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 624 (619–635) | 655 (647–704) | 604 (601–640) | 609 (608–614) | 610 (607–622) | 622 (616–627) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 277 (270–279) | 273 (271–281) | 269 (269–272) | 271 (269–272) | 273 (271–288) | 275 (271–278) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 964 (2 915–3 048) | 3 018 (2 991–3 068) | 2 821 (2 795–2 832) | 2 838 (2 813–2 900) | 2 827 (2 801–2 852) | 2 877 (2 818–2 884) |
+| `garbage`'s collections (61): their pauses, ms | 218 (213–221) | 216 (214–219) | 214 (213–214) | 214 (213–215) | 216 (216–223) | 217 (215–217) |
+
+`G.interp-1` — 5 rounds:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 | `cgu-interp` L0 | `cgu-interp` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 457 (454–461) | 483 (480–486) | 424 (421–431) | 425 (423–435) | 435 (433–442) | 451 (449–459) |
+| `send` (`x := i yourself`, 4 000 000), ms | 730 (728–736) | 768 (766–771) | 697 (689–711) | 697 (693–713) | 692 (688–697) | 719 (718–728) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 594 (586–602) | 619 (615–634) | 551 (543–553) | 556 (544–561) | 562 (556–567) | 573 (572–579) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 653 (650–660) | 669 (660–678) | 632 (627–640) | 633 (629–683) | 646 (637–655) | 649 (648–654) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 368 (365–368) | 380 (378–382) | 351 (350–354) | 353 (352–357) | 355 (354–357) | 364 (362–366) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 622 (621–625) | 645 (642–653) | 605 (603–613) | 609 (605–615) | 606 (602–619) | 619 (617–623) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 271 (270–277) | 273 (271–274) | 274 (273–276) | 274 (269–276) | 271 (271–274) | 273 (272–275) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 982 (2 926–3 006) | 3 011 (2 973–3 052) | 2 803 (2 798–2 834) | 2 826 (2 805–2 828) | 2 788 (2 773–2 836) | 2 852 (2 841–2 864) |
+| `garbage`'s collections (61): their pauses, ms | 216 (214–221) | 216 (214–217) | 218 (218–220) | 219 (213–219) | 216 (215–216) | 216 (215–216) |
+
+`G.suite-reference` — 5 rounds; 17 of its 47 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 | `cgu-interp` L0 | `cgu-interp` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 28.3 (28.0–28.4) | 28.9 (28.8–29.2) | 27.2 (27.1–27.4) | 27.4 (27.2–27.5) | 27.6 (27.3–27.8) | 27.8 (27.5–28.0) |
+
+`cgu.build` — 3 rounds:
+
+| row | `base` L0 | `cgu-all` L0 | `cgu-interp` L0 |
+|---|---:|---:|---:|
+| wall, s | 7.58 (7.57–7.62) | 16.0 (15.9–16.0) | 12.9 (12.8–12.9) |
+
+`G.suite-15-default` — 3 rounds; 7 of its 19 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.7 (28.5–28.8) | 29.1 (29.1–29.4) | 27.4 (27.3–27.7) | 27.5 (27.4–27.6) |
+
+`G.family_costs-1` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 |
+|---|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 249 (249) | 261 (260–262) | 221 (220–222) | 220 (218–220) |
+| 1 µs, outside a transaction: elapsed, ms | 344 (344–349) | 349 (348–354) | 310 (310–318) | 315 (312–322) |
+| 1 µs, inside, window 0: inline loop, ms | 250 (244–251) | 258 (258–260) | 219 (217–225) | 221 (219–222) |
+| 1 µs, inside, window 0: elapsed, ms | 456 (455–458) | 474 (473–478) | 422 (422–432) | 426 (422–430) |
+| 1 µs, inside, window 16: inline loop, ms | 249 (248–250) | 251 (250–253) | 220 (218–221) | 223 (220–225) |
+| 1 µs, inside, window 16: elapsed, ms | 457 (456–461) | 481 (481–482) | 436 (432–437) | 431 (428–432) |
+| 10 µs, outside a transaction: inline loop, ms | 961 (937–968) | 996 (969–1 004) | 853 (834–905) | 855 (848–856) |
+| 10 µs, outside a transaction: elapsed, ms | 1 037 (1 028–1 041) | 1 062 (1 057–1 077) | 915 (913–935) | 943 (938–953) |
+| 10 µs, inside, window 0: inline loop, ms | 960 (941–974) | 1 008 (1 004–1 015) | 840 (836–842) | 832 (830–843) |
+| 10 µs, inside, window 0: elapsed, ms | 1 061 (1 050–1 066) | 1 111 (1 110–1 116) | 977 (961–992) | 941 (939–943) |
+| 10 µs, inside, window 16: inline loop, ms | 960 (943–979) | 994 (987–1 002) | 833 (830–846) | 854 (852–861) |
+| 10 µs, inside, window 16: elapsed, ms | 1 067 (1 049–1 067) | 1 113 (1 100–1 137) | 960 (955–977) | 977 (957–978) |
+| 100 µs, outside a transaction: inline loop, ms | 953 (941–957) | 993 (990–995) | 825 (820–832) | 819 (813–820) |
+| 100 µs, outside a transaction: elapsed, ms | 978 (974–992) | 1 013 (990–1 014) | 863 (851–870) | 850 (849–852) |
+| 100 µs, inside, window 0: inline loop, ms | 943 (940–961) | 980 (966–998) | 825 (821–827) | 833 (831–858) |
+| 100 µs, inside, window 0: elapsed, ms | 964 (956–972) | 995 (984–1 000) | 866 (841–872) | 856 (843–858) |
+| 100 µs, inside, window 16: inline loop, ms | 942 (930–958) | 988 (970–1 004) | 834 (823–876) | 858 (840–887) |
+| 100 µs, inside, window 16: elapsed, ms | 990 (987–998) | 1 019 (1 017–1 042) | 873 (869–893) | 897 (862–920) |
+
+`G.tx_costs` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 |
+|---|---:|---:|---:|---:|
+| empty transaction (400 000 × 1): outside, ms | 50.0 (50.0–52.0) | 53.0 (53.0–54.0) | 48.0 (47.0–48.0) | 48.0 (47.0–48.0) |
+| empty transaction (400 000 × 1): inside, ms | 391 (385–391) | 393 (388–396) | 370 (370–376) | 377 (374–381) |
+| owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 895 (893–919) | 939 (922–969) | 822 (818–836) | 824 (824–828) |
+| owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 955 (944–960) | 1 004 (1 000–1 014) | 913 (907–913) | 927 (916–929) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 893 (892–910) | 937 (922–944) | 855 (828–867) | 850 (840–887) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 929 (917–940) | 962 (959–971) | 885 (885–886) | 891 (886–901) |
+| owned read (3 000 × 1 000): outside, ms | 808 (795–811) | 827 (825–837) | 775 (762–783) | 782 (773–783) |
+| owned read (3 000 × 1 000): inside, ms | 824 (824–825) | 864 (861–870) | 799 (797–808) | 800 (791–811) |
+| the `Plain` path: median, ms | 3 061 (3 028–3 082) | 3 110 (3 108–3 110) | 2 890 (2 886–2 894) | 2 896 (2 882–2 898) |
+
+`G.family_costs-15` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `cgu-all` L0 | `cgu-all` L1 |
+|---|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 249 (242–254) | 263 (259–266) | 221 (220–223) | 223 (222–227) |
+| 1 µs, outside a transaction: elapsed, ms | 53.0 (53.0–54.0) | 54.0 (54.0) | 51.0 (51.0–52.0) | 52.0 (52.0–53.0) |
+| 1 µs, inside, window 0: inline loop, ms | 254 (252–254) | 264 (264–267) | 226 (222–226) | 223 (221–223) |
+| 1 µs, inside, window 0: elapsed, ms | 459 (454–467) | 474 (464–474) | 429 (424–430) | 423 (420–426) |
+| 1 µs, inside, window 16: inline loop, ms | 253 (247–254) | 265 (263–267) | 225 (224–233) | 224 (222–234) |
+| 1 µs, inside, window 16: elapsed, ms | 331 (331–332) | 346 (339–346) | 341 (338–345) | 345 (342–347) |
+| 10 µs, outside a transaction: inline loop, ms | 970 (926–998) | 1 014 (994–1 017) | 858 (852–871) | 852 (844–881) |
+| 10 µs, outside a transaction: elapsed, ms | 97.0 (97.0–99.0) | 101 (98.0–101) | 90.0 (89.0–91.0) | 90.0 (89.0–91.0) |
+| 10 µs, inside, window 0: inline loop, ms | 974 (969–976) | 1 005 (1 000–1 008) | 861 (857–864) | 885 (862–889) |
+| 10 µs, inside, window 0: elapsed, ms | 1 077 (1 071–1 084) | 1 119 (1 115–1 132) | 996 (972–1 003) | 965 (959–971) |
+| 10 µs, inside, window 16: inline loop, ms | 986 (980–988) | 1 018 (996–1 030) | 889 (880–903) | 861 (860–879) |
+| 10 µs, inside, window 16: elapsed, ms | 175 (174–179) | 174 (174–179) | 170 (168–171) | 169 (169–173) |
+| 100 µs, outside a transaction: inline loop, ms | 965 (957–967) | 1 017 (1 008–1 017) | 845 (844–900) | 872 (833–883) |
+| 100 µs, outside a transaction: elapsed, ms | 82.0 (82.0) | 84.0 (84.0) | 73.0 (72.0–73.0) | 73.0 (70.0–74.0) |
+| 100 µs, inside, window 0: inline loop, ms | 966 (965–972) | 1 008 (999–1 013) | 838 (836–845) | 845 (827–880) |
+| 100 µs, inside, window 0: elapsed, ms | 1 037 (1 023–1 053) | 1 102 (1 065–1 108) | 924 (923–932) | 935 (930–942) |
+| 100 µs, inside, window 16: inline loop, ms | 968 (964–982) | 966 (954–1 004) | 855 (846–872) | 863 (845–864) |
+| 100 µs, inside, window 16: elapsed, ms | 108 (108–111) | 111 (111–112) | 102 (102) | 101 (101–102) |
+
+### `lever-heap`: the heap's access path on the guard rows (B.1, A.1 (ii))
+
+Holds H04 and H05 ran `interp` under both executors and the scaling on 1 and 15 workers, over the
+base, B.1 (d) (`heap`) and B.1 (c) (`heap-c`, the extra pair). The suites and `tx_costs` ran twice
+over the base and (d) alone. H06 ran them at three rounds, without the `heap-c` pair (the
+integrator's ruling of 12:41). H12 ran them again at five rounds, by the integrator's ruling of
+13:58 (below), as its own hold.
+
+`G.interp-reference` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 | `heap-c` L0 | `heap-c` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 462 (460–467) | 496 (494–498) | 471 (465–480) | 468 (467–471) | 570 (567–585) | 593 (573–597) |
+| `send` (`x := i yourself`, 4 000 000), ms | 740 (730–743) | 778 (774–785) | 771 (765–783) | 759 (755–764) | 985 (985–987) | 996 (991–1 007) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 597 (592–611) | 627 (622–635) | 601 (596–607) | 596 (592–598) | 749 (743–752) | 752 (751–757) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 658 (655–668) | 683 (666–685) | 674 (665–676) | 677 (674–679) | 804 (803–810) | 818 (813–826) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 370 (367–379) | 388 (384–388) | 377 (376–383) | 379 (378–380) | 490 (489–494) | 498 (496–499) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 630 (624–631) | 655 (651–661) | 646 (643–647) | 638 (635–638) | 829 (824–837) | 834 (833–838) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 275 (274–278) | 279 (273–281) | 253 (249–253) | 250 (250–283) | 266 (261–275) | 266 (265–267) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 3 015 (2 976–3 034) | 3 028 (2 997–3 060) | 3 074 (3 014–3 107) | 3 104 (3 101–3 175) | 4 152 (4 145–4 298) | 4 178 (4 155–4 268) |
+| `garbage`'s collections (61): their pauses, ms | 217 (216–219) | 219 (215–219) | 194 (191–194) | 194 (193–215) | 196 (194–202) | 197 (197–198) |
+
+`G.family_costs-1` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 | `heap-c` L0 | `heap-c` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 248 (241–252) | 262 (261–265) | 251 (250–253) | 246 (244–247) | 303 (303–307) | 311 (308–311) |
+| 1 µs, outside a transaction: elapsed, ms | 341 (339–356) | 359 (358–360) | 349 (347–351) | 344 (344–348) | 458 (456–458) | 459 (455–463) |
+| 1 µs, inside, window 0: inline loop, ms | 248 (247–249) | 256 (254–265) | 249 (247–259) | 247 (247) | 305 (303–308) | 316 (315–318) |
+| 1 µs, inside, window 0: elapsed, ms | 456 (450–463) | 482 (474–487) | 462 (454–471) | 463 (454–467) | 580 (578–582) | 582 (577–585) |
+| 1 µs, inside, window 16: inline loop, ms | 248 (244–254) | 260 (256–261) | 251 (250–254) | 247 (245–247) | 306 (303–309) | 314 (312–315) |
+| 1 µs, inside, window 16: elapsed, ms | 461 (460–463) | 486 (485–486) | 463 (460–478) | 469 (469–478) | 583 (580–589) | 583 (579–592) |
+| 10 µs, outside a transaction: inline loop, ms | 968 (958–968) | 1 009 (995–1 013) | 970 (959–975) | 950 (946–952) | 1 175 (1 164–1 182) | 1 194 (1 175–1 196) |
+| 10 µs, outside a transaction: elapsed, ms | 1 041 (1 033–1 043) | 1 086 (1 066–1 094) | 1 032 (1 027–1 056) | 1 029 (1 025–1 034) | 1 371 (1 351–1 386) | 1 341 (1 341–1 379) |
+| 10 µs, inside, window 0: inline loop, ms | 962 (945–967) | 1 004 (989–1 015) | 976 (972–977) | 945 (943–959) | 1 161 (1 158–1 166) | 1 182 (1 181–1 185) |
+| 10 µs, inside, window 0: elapsed, ms | 1 069 (1 064–1 078) | 1 129 (1 115–1 141) | 1 077 (1 060–1 077) | 1 069 (1 065–1 072) | 1 420 (1 406–1 435) | 1 418 (1 408–1 424) |
+| 10 µs, inside, window 16: inline loop, ms | 958 (956–975) | 1 011 (1 009–1 021) | 958 (940–960) | 942 (931–951) | 1 163 (1 163–1 191) | 1 190 (1 184–1 211) |
+| 10 µs, inside, window 16: elapsed, ms | 1 068 (1 054–1 071) | 1 120 (1 105–1 126) | 1 068 (1 057–1 073) | 1 060 (1 059–1 062) | 1 434 (1 402–1 441) | 1 425 (1 421–1 429) |
+| 100 µs, outside a transaction: inline loop, ms | 951 (943–963) | 996 (962–1 011) | 966 (952–969) | 932 (923–939) | 1 198 (1 162–1 209) | 1 211 (1 177–1 214) |
+| 100 µs, outside a transaction: elapsed, ms | 988 (983–996) | 1 012 (981–1 014) | 975 (970–981) | 963 (944–965) | 1 242 (1 225–1 265) | 1 245 (1 245–1 258) |
+| 100 µs, inside, window 0: inline loop, ms | 955 (933–969) | 984 (969–1 006) | 955 (949–961) | 941 (940–944) | 1 161 (1 161–1 202) | 1 185 (1 169–1 197) |
+| 100 µs, inside, window 0: elapsed, ms | 978 (962–979) | 998 (988–1 012) | 972 (956–975) | 968 (961–971) | 1 229 (1 222–1 247) | 1 261 (1 255–1 266) |
+| 100 µs, inside, window 16: inline loop, ms | 941 (930–963) | 1 000 (990–1 003) | 955 (919–962) | 949 (946–949) | 1 169 (1 162–1 184) | 1 181 (1 168–1 213) |
+| 100 µs, inside, window 16: elapsed, ms | 996 (989–1 005) | 1 042 (1 039–1 052) | 989 (983–997) | 1 000 (999–1 004) | 1 262 (1 260–1 269) | 1 293 (1 289–1 295) |
+
+`G.interp-1` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 | `heap-c` L0 | `heap-c` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 460 (457–472) | 486 (484–490) | 465 (465–469) | 462 (461–464) | 562 (562–568) | 578 (571–578) |
+| `send` (`x := i yourself`, 4 000 000), ms | 732 (730–734) | 783 (773–784) | 773 (767–778) | 754 (753–755) | 976 (975–981) | 987 (985–993) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 597 (592–598) | 623 (622–627) | 602 (596–678) | 594 (592–595) | 755 (734–786) | 770 (764–777) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 668 (657–673) | 673 (670–690) | 669 (668–673) | 674 (662–675) | 807 (792–810) | 812 (800–812) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 370 (367–371) | 382 (378–386) | 376 (376–377) | 375 (373–376) | 489 (489–490) | 497 (496–497) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 627 (624–628) | 655 (651–655) | 645 (644–647) | 633 (631–636) | 826 (826–832) | 835 (827–865) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 276 (274–278) | 278 (278) | 250 (248–250) | 251 (250–263) | 263 (261–265) | 267 (262–267) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 997 (2 977–3 073) | 3 046 (3 001–3 061) | 3 067 (3 007–3 115) | 3 067 (3 028–3 095) | 4 122 (4 072–4 186) | 4 171 (4 113–4 174) |
+| `garbage`'s collections (61): their pauses, ms | 217 (217–221) | 218 (218–219) | 193 (192–193) | 194 (194–201) | 197 (194–197) | 199 (196–199) |
+
+`G.family_costs-15` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 | `heap-c` L0 | `heap-c` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 247 (244–250) | 262 (258–264) | 245 (242–252) | 249 (247–251) | 305 (305–311) | 311 (311–315) |
+| 1 µs, outside a transaction: elapsed, ms | 53.0 (53.0–54.0) | 54.0 (54.0–55.0) | 53.0 (53.0) | 53.0 (53.0–54.0) | 62.0 (61.0–62.0) | 61.0 (61.0–62.0) |
+| 1 µs, inside, window 0: inline loop, ms | 246 (245–253) | 256 (255–263) | 253 (249–259) | 250 (249–253) | 306 (305–307) | 312 (310–312) |
+| 1 µs, inside, window 0: elapsed, ms | 455 (453–463) | 474 (461–476) | 465 (463–467) | 462 (458–465) | 580 (579–585) | 587 (581–596) |
+| 1 µs, inside, window 16: inline loop, ms | 252 (245–254) | 262 (256–265) | 253 (253) | 250 (245–252) | 310 (307–310) | 313 (312–313) |
+| 1 µs, inside, window 16: elapsed, ms | 330 (330–332) | 340 (339–342) | 327 (327–330) | 331 (330–340) | 328 (324–331) | 332 (331–333) |
+| 10 µs, outside a transaction: inline loop, ms | 950 (943–979) | 1 009 (963–1 010) | 969 (961–990) | 950 (944–962) | 1 186 (1 171–1 189) | 1 202 (1 200–1 205) |
+| 10 µs, outside a transaction: elapsed, ms | 98.0 (98.0–100) | 99.0 (98.0–101) | 97.0 (97.0–101) | 98.0 (96.0–99.0) | 125 (124–127) | 120 (120–121) |
+| 10 µs, inside, window 0: inline loop, ms | 972 (928–974) | 1 021 (988–1 025) | 971 (954–975) | 948 (945–955) | 1 175 (1 172–1 184) | 1 224 (1 201–1 230) |
+| 10 µs, inside, window 0: elapsed, ms | 1 068 (1 067–1 075) | 1 120 (1 115–1 133) | 1 070 (1 068–1 074) | 1 059 (1 053–1 066) | 1 425 (1 422–1 468) | 1 437 (1 423–1 442) |
+| 10 µs, inside, window 16: inline loop, ms | 963 (963–978) | 997 (988–1 005) | 967 (964–974) | 954 (952–959) | 1 181 (1 180–1 181) | 1 226 (1 206–1 228) |
+| 10 µs, inside, window 16: elapsed, ms | 174 (172–176) | 177 (177–181) | 173 (170–173) | 172 (171–173) | 198 (196–198) | 201 (199–205) |
+| 100 µs, outside a transaction: inline loop, ms | 968 (954–969) | 975 (936–985) | 959 (956–964) | 951 (947–958) | 1 179 (1 178–1 191) | 1 212 (1 182–1 220) |
+| 100 µs, outside a transaction: elapsed, ms | 82.0 (81.0–82.0) | 84.0 (84.0) | 81.0 (81.0) | 80.0 (80.0–81.0) | 104 (104–105) | 103 (103–104) |
+| 100 µs, inside, window 0: inline loop, ms | 957 (939–973) | 978 (958–1 014) | 967 (944–974) | 953 (948–954) | 1 222 (1 178–1 222) | 1 231 (1 184–1 231) |
+| 100 µs, inside, window 0: elapsed, ms | 1 055 (1 034–1 071) | 1 079 (1 052–1 089) | 1 021 (1 015–1 063) | 1 041 (1 023–1 056) | 1 336 (1 333–1 342) | 1 362 (1 359–1 362) |
+| 100 µs, inside, window 16: inline loop, ms | 963 (913–967) | 951 (941–1 017) | 955 (941–958) | 955 (936–957) | 1 200 (1 192–1 218) | 1 187 (1 186–1 189) |
+| 100 µs, inside, window 16: elapsed, ms | 109 (108–110) | 111 (110–113) | 110 (109–111) | 110 (109–110) | 136 (136–137) | 138 (138–139) |
+
+`G.suite-reference` in H06 — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.4 (28.3–28.4) | 28.7 (28.6–29.1) | 29.0 (29.0–29.2) | 29.1 (29.0–29.2) |
+
+`G.suite-15-default` in H06 — 3 rounds; 3 of its 15 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.8 (28.7–28.8) | 29.4 (29.4–29.5) | 29.4 (29.4–29.6) | 29.5 (29.3–29.6) |
+
+`G.tx_costs` in H06 — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| empty transaction (400 000 × 1): outside, ms | 51.0 (51.0–52.0) | 55.0 (54.0–55.0) | 51.0 (51.0–52.0) | 50.0 (50.0–51.0) |
+| empty transaction (400 000 × 1): inside, ms | 388 (384–392) | 391 (388–395) | 403 (403–407) | 397 (395–400) |
+| owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 925 (865–934) | 906 (887–926) | 919 (888–932) | 893 (881–946) |
+| owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 953 (948–960) | 990 (986–1 000) | 981 (979–989) | 969 (968–983) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 879 (876–912) | 900 (900–902) | 915 (888–940) | 916 (905–919) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 921 (919–923) | 966 (963–973) | 945 (939–956) | 954 (950–956) |
+| owned read (3 000 × 1 000): outside, ms | 797 (794–799) | 832 (832–848) | 806 (806–808) | 801 (797–801) |
+| owned read (3 000 × 1 000): inside, ms | 828 (825–829) | 858 (855–862) | 850 (849–853) | 856 (845–857) |
+| the `Plain` path: median, ms | 3 035 (3 011–3 069) | 3 100 (3 062–3 123) | 3 102 (3 077–3 104) | 3 101 (3 073–3 118) |
+
+`G.suite-reference` in H12 — 5 rounds; 5 of its 25 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.6 (28.4–28.7) | 29.0 (28.9–29.1) | 29.1 (29.0–29.2) | 29.0 (29.0–29.2) |
+
+`G.suite-15-default` in H12 — 5 rounds; 6 of its 26 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.9 (28.7–29.2) | 29.4 (29.1–29.5) | 29.5 (29.2–29.9) | 29.5 (29.3–29.8) |
+
+`G.tx_costs` in H12 — 5 rounds:
+
+| row | `base` L0 | `base` L1 | `heap` L0 | `heap` L1 |
+|---|---:|---:|---:|---:|
+| empty transaction (400 000 × 1): outside, ms | 52.0 (51.0–52.0) | 54.0 (53.0–54.0) | 51.0 (51.0) | 51.0 (50.0–52.0) |
+| empty transaction (400 000 × 1): inside, ms | 384 (381–395) | 391 (390–402) | 407 (400–415) | 402 (399–410) |
+| owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 915 (872–928) | 927 (912–949) | 893 (871–959) | 902 (864–923) |
+| owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 952 (949–960) | 1 003 (992–1 006) | 985 (969–986) | 976 (972–979) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 902 (880–915) | 932 (928–939) | 916 (886–930) | 913 (897–917) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 926 (919–933) | 962 (958–967) | 938 (935–944) | 953 (951–964) |
+| owned read (3 000 × 1 000): outside, ms | 799 (797–804) | 830 (827–836) | 809 (807–814) | 797 (795–804) |
+| owned read (3 000 × 1 000): inside, ms | 831 (821–837) | 864 (858–871) | 840 (824–853) | 855 (850–858) |
+| the `Plain` path: median, ms | 3 047 (3 010–3 103) | 3 110 (3 095–3 120) | 3 082 (3 056–3 105) | 3 112 (3 096–3 118) |
+
+### `lever-cache`: the method cache (B.5)
+
+Hold H09 ran the suites at the reference executor and on 15 workers (the guard's, the cache's target
+rows) and the scaling on 15 workers, over the base and the cache. The cache's other holds were
+skipped by the integrator's ruling of 14:24 (above).
+
+`G.suite-reference` — 5 rounds; 6 of its 26 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `cache` L0 | `cache` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.5 (28.4–28.8) | 28.9 (28.8–29.6) | 28.0 (28.0–28.1) | 28.5 (28.3–28.7) |
+
+`G.suite-15-default` — 5 rounds; 7 of its 27 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `cache` L0 | `cache` L1 |
+|---|---:|---:|---:|---:|
+| wall, s | 28.9 (28.5–29.0) | 29.5 (29.2–29.6) | 28.1 (28.0–28.2) | 28.5 (28.5–28.6) |
+
+`G.family_costs-15` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `cache` L0 | `cache` L1 |
+|---|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 248 (242–248) | 260 (255–260) | 250 (238–253) | 257 (256–263) |
+| 1 µs, outside a transaction: elapsed, ms | 53.0 (53.0–55.0) | 55.0 (54.0–55.0) | 54.0 (53.0–54.0) | 55.0 (54.0–55.0) |
+| 1 µs, inside, window 0: inline loop, ms | 255 (245–258) | 262 (256–265) | 248 (247–251) | 257 (255–257) |
+| 1 µs, inside, window 0: elapsed, ms | 457 (449–458) | 475 (474–477) | 467 (465–475) | 474 (471–479) |
+| 1 µs, inside, window 16: inline loop, ms | 243 (239–253) | 263 (260–264) | 250 (249–252) | 262 (258–269) |
+| 1 µs, inside, window 16: elapsed, ms | 331 (329–332) | 341 (339–341) | 336 (334–340) | 339 (337–342) |
+| 10 µs, outside a transaction: inline loop, ms | 967 (967–981) | 1 005 (977–1 012) | 930 (887–954) | 972 (952–1 025) |
+| 10 µs, outside a transaction: elapsed, ms | 98.0 (98.0–99.0) | 103 (101–104) | 94.0 (94.0–96.0) | 100 (99.0–101) |
+| 10 µs, inside, window 0: inline loop, ms | 967 (945–973) | 1 019 (1 003–1 021) | 960 (942–965) | 1 009 (997–1 026) |
+| 10 µs, inside, window 0: elapsed, ms | 1 070 (1 049–1 072) | 1 091 (1 085–1 130) | 1 078 (1 071–1 098) | 1 134 (1 127–1 160) |
+| 10 µs, inside, window 16: inline loop, ms | 969 (949–975) | 1 013 (1 005–1 020) | 958 (950–967) | 1 011 (1 005–1 027) |
+| 10 µs, inside, window 16: elapsed, ms | 174 (173–175) | 177 (176–182) | 177 (174–177) | 179 (178–181) |
+| 100 µs, outside a transaction: inline loop, ms | 968 (920–981) | 984 (972–1 015) | 943 (935–950) | 1 012 (994–1 019) |
+| 100 µs, outside a transaction: elapsed, ms | 81.0 (80.0–81.0) | 85.0 (83.0–85.0) | 80.0 (80.0–82.0) | 84.0 (83.0–85.0) |
+| 100 µs, inside, window 0: inline loop, ms | 973 (968–976) | 992 (986–1 003) | 937 (903–947) | 1 017 (996–1 020) |
+| 100 µs, inside, window 0: elapsed, ms | 1 058 (1 034–1 065) | 1 085 (1 077–1 097) | 1 055 (1 026–1 070) | 1 090 (1 084–1 142) |
+| 100 µs, inside, window 16: inline loop, ms | 961 (946–967) | 1 000 (988–1 007) | 950 (917–957) | 1 012 (996–1 017) |
+| 100 µs, inside, window 16: elapsed, ms | 110 (108–111) | 111 (111–114) | 110 (110) | 113 (111–113) |
+
+### `keep`'s readings (A.1's ρ₀, ρ₁ and σ; `platform_study.py keep`)
+
+ρ₀ and ρ₁ give the lever's median over the base's at L0 and at L1. σ is the largest of the base's
+layout move, the lever's own and the four configurations' run-to-run ranges over their medians. A
+cell in **bold** has ρ₀ or ρ₁ above 1 + σ, rule (ii)'s row. Rule (i) is the lever's threshold (A.2)
+and (iii) its price, each as `keep` computes it on this machine. Rule (ii) on this machine is A.1's
+"on every machine it ships to" for the levers that ship here; the cross-machine verdict is
+WS-P4.4's.
+
+#### `lever-cgu` (holds H01a, H01b, H02a, H02b and H03)
+
+| command | row | `cgu-all`: ρ₀ / ρ₁ / σ | `cgu-interp`: ρ₀ / ρ₁ / σ |
+|---|---|---:|---:|
+| `G.interp-reference` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 0.925 / 0.887 / 0.097 | 0.944 / 0.957 / 0.097 |
+| `G.interp-reference` | `send` (`x := i yourself`, 4 000 000), ms | 0.954 / 0.909 / 0.047 | 0.948 / 0.946 / 0.047 |
+| `G.interp-reference` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 0.938 / 0.891 / 0.253 | 0.951 / 0.929 / 0.056 |
+| `G.interp-reference` | `Float` (`f := f + 1.5`, 2 000 000), ms | 0.974 / 0.946 / 0.030 | 0.991 / 0.970 / 0.055 |
+| `G.interp-reference` | `object` (`x := Message basicNew`, 2 000 000), ms | 0.959 / 0.934 / 0.035 | 0.970 / 0.961 / 0.035 |
+| `G.interp-reference` | `Array` (`x := Array new: 16`, 2 000 000), ms | 0.968 / 0.930 / 0.087 | 0.978 / 0.950 / 0.087 |
+| `G.interp-reference` | `garbage` (`x := Array new: 1000`, 100 000), ms | 0.971 / 0.993 / 0.037 | 0.986 / 1.007 / 0.062 |
+| `G.interp-reference` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 0.952 / 0.940 / 0.045 | 0.954 / 0.953 / 0.045 |
+| `G.interp-reference` | `garbage`'s collections (61): their pauses, ms | 0.982 / 0.991 / 0.037 | 0.991 / 1.005 / 0.037 |
+| `G.interp-1` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 0.928 / 0.880 / 0.057 | 0.952 / 0.934 / 0.057 |
+| `G.interp-1` | `send` (`x := i yourself`, 4 000 000), ms | 0.955 / 0.908 / 0.052 | 0.948 / 0.936 / 0.052 |
+| `G.interp-1` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 0.928 / 0.898 / 0.042 | 0.946 / 0.926 / 0.042 |
+| `G.interp-1` | `Float` (`f := f + 1.5`, 2 000 000), ms | 0.968 / 0.946 / 0.085 | 0.989 / 0.970 / 0.028 |
+| `G.interp-1` | `object` (`x := Message basicNew`, 2 000 000), ms | 0.954 / 0.929 / 0.033 | 0.965 / 0.958 / 0.033 |
+| `G.interp-1` | `Array` (`x := Array new: 16`, 2 000 000), ms | 0.973 / 0.944 / 0.037 | 0.974 / 0.960 / 0.037 |
+| `G.interp-1` | `garbage` (`x := Array new: 1000`, 100 000), ms | 1.011 / 1.004 / 0.026 | 1.000 / 1.000 / 0.026 |
+| `G.interp-1` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 0.940 / 0.939 / 0.027 | 0.935 / 0.947 / 0.027 |
+| `G.interp-1` | `garbage`'s collections (61): their pauses, ms | 1.009 / 1.014 / 0.032 | 1.000 / 1.000 / 0.032 |
+| `G.suite-reference` | wall, s | 0.963 / 0.949 / 0.022 | 0.975 / 0.961 / 0.022 |
+| `G.suite-15-default` | wall, s | 0.957 / 0.944 / 0.017 | – |
+| `G.tx_costs` | empty transaction (400 000 × 1): outside, ms | 0.960 / 0.906 / 0.060 | – |
+| `G.tx_costs` | empty transaction (400 000 × 1): inside, ms | 0.946 / 0.959 / 0.020 | – |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 0.918 / 0.878 / 0.050 | – |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 0.956 / 0.923 / 0.051 | – |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 0.957 / 0.907 / 0.055 | – |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 0.953 / 0.926 / 0.036 | – |
+| `G.tx_costs` | owned read (3 000 × 1 000): outside, ms | 0.959 / 0.946 / 0.027 | – |
+| `G.tx_costs` | owned read (3 000 × 1 000): inside, ms | 0.970 / 0.926 / 0.049 | – |
+| `G.tx_costs` | the `Plain` path: median, ms | 0.944 / 0.931 / 0.018 | – |
+| `G.family_costs-1` | 1 µs, outside a transaction: inline loop, ms | 0.888 / 0.843 / 0.048 | – |
+| `G.family_costs-1` | 1 µs, outside a transaction: elapsed, ms | 0.901 / 0.903 / 0.032 | – |
+| `G.family_costs-1` | 1 µs, inside, window 0: inline loop, ms | 0.876 / 0.857 / 0.037 | – |
+| `G.family_costs-1` | 1 µs, inside, window 0: elapsed, ms | 0.925 / 0.899 / 0.039 | – |
+| `G.family_costs-1` | 1 µs, inside, window 16: inline loop, ms | 0.884 / 0.888 / 0.022 | – |
+| `G.family_costs-1` | 1 µs, inside, window 16: elapsed, ms | 0.954 / 0.896 / 0.053 | – |
+| `G.family_costs-1` | 10 µs, outside a transaction: inline loop, ms | 0.888 / 0.858 / 0.083 | – |
+| `G.family_costs-1` | 10 µs, outside a transaction: elapsed, ms | 0.882 / 0.888 / 0.031 | – |
+| `G.family_costs-1` | 10 µs, inside, window 0: inline loop, ms | 0.875 / 0.825 / 0.050 | – |
+| `G.family_costs-1` | 10 µs, inside, window 0: elapsed, ms | 0.921 / 0.847 / 0.047 | – |
+| `G.family_costs-1` | 10 µs, inside, window 16: inline loop, ms | 0.868 / 0.859 / 0.037 | – |
+| `G.family_costs-1` | 10 µs, inside, window 16: elapsed, ms | 0.900 / 0.878 / 0.043 | – |
+| `G.family_costs-1` | 100 µs, outside a transaction: inline loop, ms | 0.866 / 0.825 / 0.042 | – |
+| `G.family_costs-1` | 100 µs, outside a transaction: elapsed, ms | 0.882 / 0.839 / 0.036 | – |
+| `G.family_costs-1` | 100 µs, inside, window 0: inline loop, ms | 0.875 / 0.850 / 0.039 | – |
+| `G.family_costs-1` | 100 µs, inside, window 0: elapsed, ms | 0.898 / 0.860 / 0.036 | – |
+| `G.family_costs-1` | 100 µs, inside, window 16: inline loop, ms | 0.885 / 0.868 / 0.064 | – |
+| `G.family_costs-1` | 100 µs, inside, window 16: elapsed, ms | 0.882 / 0.880 / 0.065 | – |
+| `G.family_costs-15` | 1 µs, outside a transaction: inline loop, ms | 0.888 / 0.848 / 0.056 | – |
+| `G.family_costs-15` | 1 µs, outside a transaction: elapsed, ms | 0.962 / 0.963 / 0.020 | – |
+| `G.family_costs-15` | 1 µs, inside, window 0: inline loop, ms | 0.890 / 0.845 / 0.039 | – |
+| `G.family_costs-15` | 1 µs, inside, window 0: elapsed, ms | 0.935 / 0.892 / 0.033 | – |
+| `G.family_costs-15` | 1 µs, inside, window 16: inline loop, ms | 0.889 / 0.845 / 0.054 | – |
+| `G.family_costs-15` | 1 µs, inside, window 16: elapsed, ms | 1.030 / 0.997 / 0.045 | – |
+| `G.family_costs-15` | 10 µs, outside a transaction: inline loop, ms | 0.885 / 0.840 / 0.074 | – |
+| `G.family_costs-15` | 10 µs, outside a transaction: elapsed, ms | 0.928 / 0.891 / 0.041 | – |
+| `G.family_costs-15` | 10 µs, inside, window 0: inline loop, ms | 0.884 / 0.881 / 0.032 | – |
+| `G.family_costs-15` | 10 µs, inside, window 0: elapsed, ms | 0.925 / 0.862 / 0.039 | – |
+| `G.family_costs-15` | 10 µs, inside, window 16: inline loop, ms | 0.902 / 0.846 / 0.033 | – |
+| `G.family_costs-15` | 10 µs, inside, window 16: elapsed, ms | 0.971 / 0.971 / 0.029 | – |
+| `G.family_costs-15` | 100 µs, outside a transaction: inline loop, ms | 0.876 / 0.857 / 0.066 | – |
+| `G.family_costs-15` | 100 µs, outside a transaction: elapsed, ms | 0.890 / 0.869 / 0.055 | – |
+| `G.family_costs-15` | 100 µs, inside, window 0: inline loop, ms | 0.867 / 0.838 / 0.063 | – |
+| `G.family_costs-15` | 100 µs, inside, window 0: elapsed, ms | 0.891 / 0.848 / 0.063 | – |
+| `G.family_costs-15` | 100 µs, inside, window 16: inline loop, ms | 0.883 / 0.893 / 0.052 | – |
+| `G.family_costs-15` | 100 µs, inside, window 16: elapsed, ms | 0.944 / 0.910 / 0.028 | – |
+
+- `cgu-all`: `interp`'s geometric mean over its sixteen rows, ρ₀ 0.956, ρ₁ 0.927, σ 0.033. (i) True,
+  (ii) True (no row above 1 + σ; read on every guard command), (iii) its clean build at 2.11 times
+  the base's, not under twice.
+- `cgu-interp`: ρ₀ 0.963, ρ₁ 0.954, σ 0.033. (i) True. (ii) True on its own rows (`interp`, the
+  reference suite), and on the rest read through `cgu-all` (D63), none above 1 + σ. (iii) Its clean
+  build is at 1.70 times the base's.
+- The crate-alone form's share of the whole build's gain on `interp`'s mean: 0.84 at L0 and 0.63 at
+  L1. `keep` still prints E.4 (c)'s 80 % rule, which D64 retired; it reads "chosen: False".
+
+#### `lever-heap`: the pre-registered reading (holds H04, H05 and H12)
+
+By the integrator's ruling of 13:58, fixed before H12 ran, (d)'s rule (ii) on the suites' and
+`tx_costs`' rows reads from H12 alone. H06's three-round reading stays in the records and is given
+beside it, not combined with it. The other rows read from H04 and H05.
+
+| command | row | `heap`: ρ₀ / ρ₁ / σ | `heap-c`: ρ₀ / ρ₁ / σ |
+|---|---|---:|---:|
+| `G.interp-reference` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 1.019 / 0.944 / 0.074 | **1.234 / 1.196 / 0.074** |
+| `G.interp-reference` | `send` (`x := i yourself`, 4 000 000), ms | 1.042 / 0.976 / 0.051 | **1.331 / 1.280 / 0.051** |
+| `G.interp-reference` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 1.007 / 0.951 / 0.050 | **1.255 / 1.199 / 0.050** |
+| `G.interp-reference` | `Float` (`f := f + 1.5`, 2 000 000), ms | 1.024 / 0.991 / 0.038 | **1.222 / 1.198 / 0.038** |
+| `G.interp-reference` | `object` (`x := Message basicNew`, 2 000 000), ms | 1.019 / 0.977 / 0.049 | **1.324 / 1.284 / 0.049** |
+| `G.interp-reference` | `Array` (`x := Array new: 16`, 2 000 000), ms | 1.025 / 0.974 / 0.040 | **1.316 / 1.273 / 0.040** |
+| `G.interp-reference` | `garbage` (`x := Array new: 1000`, 100 000), ms | 0.920 / 0.896 / 0.132 | 0.967 / 0.953 / 0.053 |
+| `G.interp-reference` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 1.020 / 1.025 / 0.030 | **1.377 / 1.380 / 0.037** |
+| `G.interp-reference` | `garbage`'s collections (61): their pauses, ms | 0.894 / 0.886 / 0.113 | 0.903 / 0.900 / 0.041 |
+| `G.interp-1` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 1.011 / 0.951 / 0.057 | **1.222 / 1.189 / 0.057** |
+| `G.interp-1` | `send` (`x := i yourself`, 4 000 000), ms | 1.056 / 0.963 / 0.070 | **1.333 / 1.261 / 0.070** |
+| `G.interp-1` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 1.008 / 0.953 / 0.136 | **1.265 / 1.236 / 0.069** |
+| `G.interp-1` | `Float` (`f := f + 1.5`, 2 000 000), ms | 1.001 / 1.001 / 0.030 | **1.208 / 1.207 / 0.030** |
+| `G.interp-1` | `object` (`x := Message basicNew`, 2 000 000), ms | 1.016 / 0.982 / 0.032 | **1.322 / 1.301 / 0.032** |
+| `G.interp-1` | `Array` (`x := Array new: 16`, 2 000 000), ms | 1.029 / 0.966 / 0.045 | **1.317 / 1.275 / 0.046** |
+| `G.interp-1` | `garbage` (`x := Array new: 1000`, 100 000), ms | 0.906 / 0.903 / 0.052 | 0.953 / 0.960 / 0.019 |
+| `G.interp-1` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 1.023 / 1.007 / 0.035 | **1.375 / 1.369 / 0.032** |
+| `G.interp-1` | `garbage`'s collections (61): their pauses, ms | 0.889 / 0.890 / 0.036 | 0.908 / 0.913 / 0.018 |
+| `G.suite-reference` | wall, s | **1.015 / 1.000 / 0.013** | – |
+| `G.suite-15-default` | wall, s | 1.022 / 1.003 / 0.022 | – |
+| `G.tx_costs` | empty transaction (400 000 × 1): outside, ms | 0.981 / 0.944 / 0.039 | – |
+| `G.tx_costs` | empty transaction (400 000 × 1): inside, ms | **1.060 / 1.028 / 0.037** | – |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 0.976 / 0.973 / 0.099 | – |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 1.035 / 0.973 / 0.054 | – |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 1.016 / 0.980 / 0.048 | – |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 1.013 / 0.991 / 0.039 | – |
+| `G.tx_costs` | owned read (3 000 × 1 000): outside, ms | 1.013 / 0.960 / 0.039 | – |
+| `G.tx_costs` | owned read (3 000 × 1 000): inside, ms | 1.011 / 0.990 / 0.040 | – |
+| `G.tx_costs` | the `Plain` path: median, ms | 1.011 / 1.001 / 0.031 | – |
+| `G.family_costs-1` | 1 µs, outside a transaction: inline loop, ms | 1.012 / 0.939 / 0.056 | **1.222 / 1.187 / 0.056** |
+| `G.family_costs-1` | 1 µs, outside a transaction: elapsed, ms | 1.023 / 0.958 / 0.053 | **1.343 / 1.279 / 0.053** |
+| `G.family_costs-1` | 1 µs, inside, window 0: inline loop, ms | 1.004 / 0.965 / 0.048 | **1.230 / 1.234 / 0.043** |
+| `G.family_costs-1` | 1 µs, inside, window 0: elapsed, ms | 1.013 / 0.961 / 0.057 | **1.272 / 1.207 / 0.057** |
+| `G.family_costs-1` | 1 µs, inside, window 16: inline loop, ms | 1.012 / 0.950 / 0.048 | **1.234 / 1.208 / 0.048** |
+| `G.family_costs-1` | 1 µs, inside, window 16: elapsed, ms | 1.004 / 0.965 / 0.054 | **1.265 / 1.200 / 0.054** |
+| `G.family_costs-1` | 10 µs, outside a transaction: inline loop, ms | 1.002 / 0.942 / 0.042 | **1.214 / 1.183 / 0.042** |
+| `G.family_costs-1` | 10 µs, outside a transaction: elapsed, ms | 0.991 / 0.948 / 0.043 | **1.317 / 1.235 / 0.043** |
+| `G.family_costs-1` | 10 µs, inside, window 0: inline loop, ms | 1.015 / 0.941 / 0.044 | **1.207 / 1.177 / 0.044** |
+| `G.family_costs-1` | 10 µs, inside, window 0: elapsed, ms | 1.007 / 0.947 / 0.056 | **1.328 / 1.256 / 0.056** |
+| `G.family_costs-1` | 10 µs, inside, window 16: inline loop, ms | 1.000 / 0.932 / 0.055 | **1.214 / 1.177 / 0.055** |
+| `G.family_costs-1` | 10 µs, inside, window 16: elapsed, ms | 1.000 / 0.946 / 0.049 | **1.343 / 1.272 / 0.049** |
+| `G.family_costs-1` | 100 µs, outside a transaction: inline loop, ms | 1.016 / 0.936 / 0.049 | **1.260 / 1.216 / 0.049** |
+| `G.family_costs-1` | 100 µs, outside a transaction: elapsed, ms | 0.987 / 0.952 / 0.033 | **1.257 / 1.230 / 0.033** |
+| `G.family_costs-1` | 100 µs, inside, window 0: inline loop, ms | 1.000 / 0.956 / 0.038 | **1.216 / 1.204 / 0.038** |
+| `G.family_costs-1` | 100 µs, inside, window 0: elapsed, ms | 0.994 / 0.970 / 0.024 | **1.257 / 1.264 / 0.026** |
+| `G.family_costs-1` | 100 µs, inside, window 16: inline loop, ms | 1.015 / 0.949 / 0.063 | **1.242 / 1.181 / 0.063** |
+| `G.family_costs-1` | 100 µs, inside, window 16: elapsed, ms | 0.993 / 0.960 / 0.046 | **1.267 / 1.241 / 0.046** |
+| `G.family_costs-15` | 1 µs, outside a transaction: inline loop, ms | 0.992 / 0.950 / 0.061 | **1.235 / 1.187 / 0.061** |
+| `G.family_costs-15` | 1 µs, outside a transaction: elapsed, ms | 1.000 / 0.981 / 0.019 | **1.170 / 1.130 / 0.019** |
+| `G.family_costs-15` | 1 µs, inside, window 0: inline loop, ms | 1.028 / 0.977 / 0.041 | **1.244 / 1.219 / 0.041** |
+| `G.family_costs-15` | 1 µs, inside, window 0: elapsed, ms | 1.022 / 0.975 / 0.042 | **1.275 / 1.238 / 0.042** |
+| `G.family_costs-15` | 1 µs, inside, window 16: inline loop, ms | 1.004 / 0.954 / 0.040 | **1.230 / 1.195 / 0.040** |
+| `G.family_costs-15` | 1 µs, inside, window 16: elapsed, ms | 0.991 / 0.974 / 0.030 | 0.994 / 0.976 / 0.030 |
+| `G.family_costs-15` | 10 µs, outside a transaction: inline loop, ms | 1.020 / 0.942 / 0.062 | **1.248 / 1.191 / 0.062** |
+| `G.family_costs-15` | 10 µs, outside a transaction: elapsed, ms | 0.990 / 0.990 / 0.041 | **1.276 / 1.212 / 0.040** |
+| `G.family_costs-15` | 10 µs, inside, window 0: inline loop, ms | 0.999 / 0.929 / 0.050 | **1.209 / 1.199 / 0.050** |
+| `G.family_costs-15` | 10 µs, inside, window 0: elapsed, ms | 1.002 / 0.946 / 0.049 | **1.334 / 1.283 / 0.049** |
+| `G.family_costs-15` | 10 µs, inside, window 16: inline loop, ms | 1.004 / 0.957 / 0.035 | **1.226 / 1.230 / 0.038** |
+| `G.family_costs-15` | 10 µs, inside, window 16: elapsed, ms | 0.994 / 0.972 / 0.023 | **1.138 / 1.136 / 0.030** |
+| `G.family_costs-15` | 100 µs, outside a transaction: inline loop, ms | 0.991 / 0.975 / 0.050 | **1.218 / 1.243 / 0.050** |
+| `G.family_costs-15` | 100 µs, outside a transaction: elapsed, ms | 0.988 / 0.952 / 0.024 | **1.268 / 1.226 / 0.024** |
+| `G.family_costs-15` | 100 µs, inside, window 0: inline loop, ms | 1.010 / 0.974 / 0.057 | **1.277 / 1.259 / 0.057** |
+| `G.family_costs-15` | 100 µs, inside, window 0: elapsed, ms | 0.968 / 0.965 / 0.047 | **1.266 / 1.262 / 0.035** |
+| `G.family_costs-15` | 100 µs, inside, window 16: inline loop, ms | 0.992 / 1.004 / 0.080 | **1.246 / 1.248 / 0.080** |
+| `G.family_costs-15` | 100 µs, inside, window 16: elapsed, ms | 1.009 / 0.991 / 0.027 | **1.248 / 1.243 / 0.027** |
+
+- `heap`, (d): (i) is the owner's Windows machine's (not computed here). (ii) False: 2 rows above 1
+  + σ, both from H12. They are the reference suite, 1.015 / 1.000, σ 0.013, and `tx_costs`' empty
+  transaction inside, 1.060 / 1.028, σ 0.037. (iii): none read here.
+- `heap-c`, (c): (ii) False, 63 rows above 1 + σ. Its `interp` rows lie at ρ 1.19 to 1.38 at both
+  layouts but `garbage` (0.95 to 0.97), and its scaling rows above 1.1. The suites' and `tx_costs`'
+  rows were not run for it, by the ruling of 12:41.
+- `keep` names no row as unpaired across its part's configurations.
+
+#### `lever-heap`: H06 beside H12, and every finished hold together
+
+H06 (three rounds) and H12 (five rounds) each alone, on the rows the ruling of 13:58 named, for (d).
+Then (d)'s reading over every finished hold of the set (H04, H05, H06 and H12 together), which is
+not the verdict's reading (the ruling). In it, H06's and H12's runs of the same command pool their
+rounds:
+
+| `tx_costs`' and the suites' row | H12 alone, ρ₀ / ρ₁, σ | H06 alone, ρ₀ / ρ₁, σ | every finished hold, ρ₀ / ρ₁, σ |
+|---|---:|---:|---:|
+| the reference suite: wall, s | **1.015 / 1.000, σ 0.013** | **1.022 / 1.012, σ 0.017** | **1.019 / 1.002, σ 0.017** |
+| the suite at 15 workers: wall, s | 1.022 / 1.003, σ 0.022 | **1.023 / 1.003, σ 0.023** | **1.024 / 1.003, σ 0.022** |
+| empty transaction: inside, ms | **1.060 / 1.028, σ 0.037** | **1.039 / 1.015, σ 0.021** | **1.049 / 1.024, σ 0.037** |
+| the `Plain` path: median, ms | 1.011 / 1.001, σ 0.031 | **1.022 / 1.000, σ 0.021** | 1.017 / 1.000, σ 0.031 |
+
+H06 alone: (ii) False, 4 rows above 1 + σ. H12 alone: (ii) False, 2 rows above. Every finished hold
+together: (ii) False, 3 rows above, the suite at 15 workers among them. The other `tx_costs` rows
+lie within 1 + σ in all three readings.
+
+#### `lever-cache` (hold H09)
+
+| command | row | `cache`: ρ₀ / ρ₁ / σ |
+|---|---|---:|
+| `G.suite-reference` | wall, s | 0.985 / 0.984 / 0.027 |
+| `G.suite-15-default` | wall, s | 0.974 / 0.967 / 0.022 |
+| `G.family_costs-15` | 1 µs, outside a transaction: inline loop, ms | 1.008 / 0.988 / 0.060 |
+| `G.family_costs-15` | 1 µs, outside a transaction: elapsed, ms | 1.019 / 1.000 / 0.038 |
+| `G.family_costs-15` | 1 µs, inside, window 0: inline loop, ms | 0.973 / 0.981 / 0.051 |
+| `G.family_costs-15` | 1 µs, inside, window 0: elapsed, ms | 1.022 / 0.998 / 0.039 |
+| `G.family_costs-15` | 1 µs, inside, window 16: inline loop, ms | 1.029 / 0.996 / 0.082 |
+| `G.family_costs-15` | 1 µs, inside, window 16: elapsed, ms | 1.015 / 0.994 / 0.030 |
+| `G.family_costs-15` | 10 µs, outside a transaction: inline loop, ms | 0.962 / 0.967 / 0.075 |
+| `G.family_costs-15` | 10 µs, outside a transaction: elapsed, ms | 0.959 / 0.971 / 0.064 |
+| `G.family_costs-15` | 10 µs, inside, window 0: inline loop, ms | 0.993 / 0.990 / 0.054 |
+| `G.family_costs-15` | 10 µs, inside, window 0: elapsed, ms | 1.007 / 1.039 / 0.052 |
+| `G.family_costs-15` | 10 µs, inside, window 16: inline loop, ms | 0.989 / 0.998 / 0.055 |
+| `G.family_costs-15` | 10 µs, inside, window 16: elapsed, ms | 1.017 / 1.011 / 0.034 |
+| `G.family_costs-15` | 100 µs, outside a transaction: inline loop, ms | 0.974 / 1.028 / 0.073 |
+| `G.family_costs-15` | 100 µs, outside a transaction: elapsed, ms | 0.988 / 0.988 / 0.050 |
+| `G.family_costs-15` | 100 µs, inside, window 0: inline loop, ms | 0.963 / 1.025 / 0.085 |
+| `G.family_costs-15` | 100 µs, inside, window 0: elapsed, ms | 0.997 / 1.005 / 0.053 |
+| `G.family_costs-15` | 100 µs, inside, window 16: inline loop, ms | 0.989 / 1.012 / 0.065 |
+| `G.family_costs-15` | 100 µs, inside, window 16: elapsed, ms | 1.000 / 1.018 / 0.027 |
+
+- `cache`: (i) False. The reference suite reads 0.985 / 0.984, σ 0.027, against A.2's 2 % and 1 − σ
+  at both layouts: min(0.98, 1 − σ) = 0.973. (ii) True on the rows H09 ran. (iii): none read here.
+  The idle rows (`level0_costs --only idle`, the price) were not measured; their holds were skipped.
+
+### The prices
+
+- *One codegen unit's clean build* (`cgu.build`: `cargo build --release -p manytalk` in a fresh
+  target directory, at L0, three rounds in H01b): the base 7.58 s, `cgu-all` 16.0 s (2.11 times the
+  base's), `cgu-interp` 12.9 s (1.70 times). By the owner's decision D64 this price is recorded, not
+  checked: for the release build, execution time decides.
+- *The cache's price* (`level0_costs --only idle`, one command an environment size, and the cache's
+  64 KiB a worker, its geometry's): not measured on this machine. H07b, H11a and H11b were skipped
+  by the integrator's ruling of 14:24, so `keep` reads "(iii) prices: none read here".
+- *The heap's price* (the commit charge) is the owner's Windows machine's: none here.
+
+### WS-P4.3's minutes inside the holds (the integrator's check)
+
+WS-P4.3 ran Python on the Mac through the night, not told of this window: its routine after each of
+its Windows holds took a few seconds of one core, and it ran some scripts by hand. The integrator
+listed the minutes that fall inside the valid holds and asked for each: the runs measuring then,
+whether their brackets read at the limit, and whether their values stand apart from their
+configuration's other rounds. The rows are read as `keep` reads them, one try a run. A run's
+farthest row is the row that lies farthest outside its configuration's other rounds, relative to
+their median; *within* means inside their range on every row. The times are CET; the records' run
+starts are UTC.
+
+| hold | minute (CET) | WS-P4.3's | runs measuring then | bracketed runs repeated / kept marked of the run's; the driver's mark | each run's farthest row outside its configuration's other rounds |
+|---|---|---|---|---|---|
+| H01a | 01:54–02:00 | by hand | `G.interp-reference` base-L0 r0; `G.interp-reference` base-L1 r0; `G.interp-reference` cgu-all-L0 r0; `G.interp-reference` cgu-all-L1 r0; `G.interp-reference` cgu-interp-L0 r0 | 6 / 5 of 8, marked; 5 / 4 of 8, not marked; 4 / 4 of 8, marked; 6 / 4 of 8, not marked; 2 / 2 of 8, marked | 8.4% (`loop`); 0.9% (the pauses); 4.0% (`Array`); 1.4% (`Plain`); 0.8% (`object`) |
+| H01a | 02:27 | routine | `G.interp-reference` base-L0 r4; `G.interp-reference` base-L1 r4 | 7 / 7 of 8, not marked; 5 / 4 of 8, marked | 1.4% (the pauses); 6.8% (`Array`) |
+| H01b | 02:54 | routine | `cgu.build` cgu-interp-L0 r2; `G.suite-reference` cgu-interp-L1 r3; `G.suite-reference` cgu-interp-L1 r3 try 2 | – (section or suite), not marked; – (section or suite), marked; – (section or suite), not marked | 0.0% (wall, s); a first try keep does not read; within |
+| H01b | 02:56 | by hand | `G.suite-reference` cgu-interp-L0 r3; `G.suite-reference` cgu-all-L1 r3; `G.suite-reference` cgu-all-L1 r3 try 2 | – (section or suite), not marked; – (section or suite), marked; – (section or suite), marked | within; a first try keep does not read; 0.4% (wall, s) |
+| H02a | 03:44 | routine | `G.interp-1` cgu-interp-L0 r4; `G.interp-1` cgu-interp-L1 r4 | 3 / 2 of 8, marked; 7 / 7 of 8, marked | 0.3% (`loop`); 0.4% (`garbage`) |
+| H02b | 03:46 | by hand | none | – | – |
+| H03 | 11:16 | routine | `G.tx_costs` base-L0 r2; `G.tx_costs` base-L1 r2 | – (section or suite), not marked; – (section or suite), not marked | 4.0% (empty transaction (400 000 × 1): outside); 3.2% (owned write, first (undo-logged; 3 000 × 1 000): outside) |
+| H03 | 11:17 | by hand | `G.tx_costs` base-L1 r2; `G.tx_costs` cgu-all-L0 r2 | – (section or suite), not marked; – (section or suite), not marked | 3.2% (owned write, first (undo-logged; 3 000 × 1 000): outside); 1.7% (owned read (3 000 × 1 000): outside) |
+| H04 | 11:50 | routine | `G.interp-reference` heap-c-L1 r0; `G.family_costs-1` base-L0 r0 | 6 / 5 of 8, not marked; – (section or suite), not marked | 2.2% (`Plain`); 1.8% (10 µs, inside, window 0: inline loop) |
+| H05 | 12:37 | routine | `G.interp-1` base-L0 r0 | 1 / 1 of 8, not marked | 2.6% (`loop`) |
+| H05 | 12:37–12:43 | by hand | `G.interp-1` base-L0 r0; `G.interp-1` base-L1 r0; `G.interp-1` heap-L0 r0; `G.interp-1` heap-L1 r0; `G.interp-1` heap-c-L0 r0; `G.interp-1` heap-c-L1 r0; `G.family_costs-15` base-L0 r0 | 1 / 1 of 8, not marked; 5 / 3 of 8, not marked; 1 / 0 of 8, not marked; 0 / 0 of 8, not marked; 0 / 0 of 8, marked; 1 / 1 of 8, not marked; – (section or suite), not marked | 2.6% (`loop`); 2.5% (`Float`); 12.7% (`SmallInteger`); 4.8% (`garbage`); 1.6% (`Plain`); 0.6% (`send`); 3.1% (10 µs, outside a transaction: inline loop) |
+
+Eleven runs of these minutes lie more than 2 % outside their configuration's other rounds on some
+row, the farthest by 12.7 % (`SmallInteger` in H05's base L1, round 0). `keep` over each set with
+and without those eleven runs:
+
+| set | with them | without them |
+|---|---|---|
+| `lever-cgu` (5 runs) | `cgu-all` (i) True, (ii) True, `interp`'s mean 0.956 / 0.927, σ 0.033; `cgu-interp` (i) True, (ii) True, 0.963 / 0.954, σ 0.033; the crate alone's share 0.84 / 0.63 | `cgu-all` (i) True, (ii) True, 0.957 / 0.928, σ 0.032; `cgu-interp` (i) True, (ii) True, 0.964 / 0.955, σ 0.032; the share 0.85 / 0.63 |
+| `lever-heap`, the pre-registered reading (H04, H05, H12; 6 runs) | `heap` (ii) False, 2 rows above; `heap-c` (ii) False, 63 rows above | the same rows above |
+| `lever-heap`, every finished hold (6 runs) | `heap` (ii) False, 3 rows above; `heap-c` (ii) False, 63 rows above | the same rows above |
+| `lever-cache` (no run) | — | — |
+
+No rule's outcome moves. No minute of the list fell inside H09 or H12, and none of H02b's had a run
+measuring.
 
 ## The platform levers (ADR-026): the owner's Windows machine
 
