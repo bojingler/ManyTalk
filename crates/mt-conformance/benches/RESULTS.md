@@ -18693,9 +18693,9 @@ over the same records (`read_records`, `last_tries`, `command_rows`, `ratio_row`
 
 On the owner's Windows machine, (ii) reads a lever's target rows and prices in its own session, and
 the guard rows in the candidate's (D63 item 1). So a lever that ships there and passes is *kept,
-pending the candidate's guard rows*. On the release machine, every lever's set ran the guard rows
-(D63 item 2); the interpreter's crate alone ran its target rows only, and its other guard rows are
-read through the whole build's.
+pending the candidate's guard rows*. On the release machine, every lever's set carries the guard
+rows (D63 item 2); the interpreter's crate alone ran its target rows only, and its other guard rows
+are read through the whole build's.
 
 ### The verdicts at a glance
 
@@ -18732,7 +18732,7 @@ the reference executor and on one worker, its values the rounds' means.
 | the crate alone's share of the whole build's gain, L0 / L1 | 0.84 / 0.63 | 1.09 / 0.02 |
 | (i): the mean at most 0.98 at both layouts, below 1 − σ | true for both forms (1 − σ = 0.967) | false for both (above 0.98) |
 | the reference suite, ρ₀ / ρ₁ (σ) | the whole build 0.963 / 0.949 (0.022), the crate alone 0.975 / 0.961; at 15 workers, the default, the whole build 0.957 / 0.944 (0.017) | the whole build 0.978 / 0.980 (0.019), the crate alone 0.972 / 1.002 |
-| (ii) | the whole build: no row above 1 + σ on any of the seven guard commands, the nearest `family_costs` on 15 workers, 1 µs inside window 16, elapsed: 1.030 / 0.997 (σ 0.045). The crate alone: none on its rows, none through the whole build on the rest (D63 item 2) | both forms: no row above 1 + σ on the target rows (`interp` under both executors, the reference suite). The guard rows come with the candidate's session (D63 item 1) |
+| (ii) | the whole build: no row above 1 + σ on any of the seven guard commands; the highest ρ `family_costs` on 15 workers, 1 µs inside window 16, elapsed, 1.030 / 0.997 (σ 0.045), the nearest to 1 + σ `garbage` on one worker, 1.011 / 1.004 (σ 0.026). The crate alone: none on its rows, none through the whole build on the rest (D63 item 2) | both forms: no row above 1 + σ on the target rows (`interp` under both executors, the reference suite). The guard rows come with the candidate's session (D63 item 1) |
 | (iii), recorded (D64): a clean `cargo build --release -p manytalk` (L0, three rounds) | the base 7.58 s; the whole build 16.0 s (2.11 times), the crate alone 12.9 s (1.70 times) | the base 12.25 s; the whole build 25.48 s (2.08 times), the crate alone 20.51 s (1.68 times) |
 
 **Verdict: the whole build in one codegen unit is kept, pending the candidate's guard rows on the
@@ -18769,7 +18769,7 @@ base, on the owner's Windows machine; (ii) and (iii) as A.1 and A.2 have them):
 | rule | the release machine | the owner's Windows machine |
 |---|---|---|
 | (i) | — (A.2: the threshold is the owner's Windows machine's) | true: `interp`'s mean 0.833 / 0.831 (σ 0.010); the reference suite 0.910 / 0.898 (σ 0.027); the collector's pause per MB live 0.34 to 0.44 |
-| (ii) | **false**, read from H12 alone as pre-registered: the reference suite 1.015 / 1.000 (σ 0.013; the base 28.64 / 29.01 s, (d) 29.07 / 29.01) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037; 384 / 391 against 407 / 402 ms). `interp` and the scaling rows (H04, H05): none above, the nearest `send` on one worker 1.056 / 0.963 (σ 0.070) | true on its target rows (`interp`, the reference suite, `tx_costs`, the collector's heap rows, `platform_costs --only commit`, D59's rows, the commit charge); the guard rows were not read, since the candidate does not carry it |
+| (ii) | **false**, read from H12 alone as pre-registered: the reference suite 1.015 / 1.000 (σ 0.013; the base 28.64 / 29.01 s, (d) 29.07 / 29.01) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037; 384 / 391 against 407 / 402 ms). `interp` and the scaling rows (H04, H05): none above; the highest ρ `send` on one worker, 1.056 / 0.963 (σ 0.070), the nearest to 1 + σ `Plain` under the reference executor, 1.020 / 1.025 (σ 0.030) | true on its target rows (`interp`, the reference suite, `tx_costs`, the collector's heap rows, `platform_costs --only commit`, D59's rows, the commit charge); the guard rows were not read, since the candidate does not carry it |
 | (iii): the commit charge within 10 % of the base's | — (A.2: the owner's Windows machine's) | the peak commit of `manytalk run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the reference suite's 175.0 / 175.2 MB, 0.990 / 0.995. The suites at 15 and 63 workers were not in its set (D63) |
 
 Beside the pre-registered reading, not in its place (WS-P4.2's section has every row):
