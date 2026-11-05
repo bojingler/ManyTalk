@@ -1358,3 +1358,128 @@ directory and the share's folder stay until the round's end.
 8. *The uptime counter drifts*: the boot time a poll computed from the machine's uptime counter
    moved by 3 s during the window (01:09:16 to 01:09:19) while the system's own boot time stayed
    01:08:46 — a reboot check reads days, not seconds.
+
+## Implementation notes of slice P4.2 (ADR-026, 2026-11-05)
+
+Slice WS-P4.2 measured the round's levers on the release machine (F.2's row; C.3 under D63),
+measuring only: no code changed. The numbers are in `crates/mt-conformance/benches/RESULTS.md`'s
+section "The platform levers (ADR-026): the release machine". The run records stay in the slice's
+scratch directory on the release machine (E): one `runs.jsonl` a hold, every bench's output and the
+suites' results files beside them.
+
+**What ran.** The base was K `1ce847dd`; the levers were `measure/cgu-all` 5e31e6b3,
+`measure/cgu-interp` 879b8dd9, `measure/n3.1-d` 5b79cb93 (B.1 (d)) with `measure/n3.1-c` 7fde533f
+(B.1 (c)) as the extra pair, and `measure/a13.1` 011e0b78. All twelve trees were built before the
+first hold, 01:00 to 01:05 on 2026-11-05, by the plan's three no-op parts without the lock:
+- the base's L0 is main's `manytalk` byte for byte (`0f84688a48795cbf…`, the driver's
+  `--expect-default` at every part and hold);
+- every image is main's (`469685d6…bfe8`);
+- B.2's check moved `step::<Plain>` at both one-unit builds' L1 (`cgu-all` 1 924 to 68,
+  `cgu-interp` 7 748 to 616), so every L1 is the reseeded build.
+
+At the integrator's request a read-only check confirmed that the `heap-c` trees hold 7fde533f,
+built as the base and `heap` were: the same release profile and flags, and every run's binary is
+the prebuild's. Ten holds then measured under the Mac's lock, 373.2 minutes of it between 01:55
+and 17:43, the longest 51.9 minutes, every command exiting 0, the floors 2.75 to 4.75 %:
+- `lever-cgu`: H01a, H01b, H02a, H02b, H03;
+- `lever-heap`: H04, H05, H06, H12;
+- `lever-cache`: H09.
+
+The worktree stayed at the kit's D63 commit 774f9929 throughout, and its driver is main's. `keep`
+was run afterwards from main with slice WS-P4.1c's `keep` (one try a run, rows named by their
+parameter cells).
+
+**What `keep` reads on this machine** (data for WS-P4.4; RESULTS.md has every row):
+- `cgu-all`: `interp`'s mean ρ₀ 0.956, ρ₁ 0.927, σ 0.033. (i) and (ii) hold; (iii) does not, its
+  clean build at 2.11 times the base's, a price D64 records and does not check.
+- `cgu-interp`: 0.963 and 0.954. (i) and (ii) hold, (ii) through `cgu-all` where D63 ran it alone;
+  its clean build is at 1.70 times. The crate alone's share of the whole build's gain is 0.84 at
+  L0 and 0.63 at L1.
+- (d), read as pre-registered on 13:58: (ii) false, two rows above 1 + σ in H12, the reference suite
+  1.015 / 1.000 (σ 0.013) and `tx_costs`' empty transaction inside 1.060 / 1.028 (σ 0.037). H06's
+  three-round reading put four rows above it, every finished hold together three.
+- (c): (ii) false, 63 rows above 1 + σ, its `interp` rows at 1.20 to 1.38 at both layouts.
+- The cache: (i) false, its reference suite at 0.985 / 0.984 against min(0.98, 1 − σ) = 0.973;
+  (ii) true on the rows H09 ran; its price is not measured.
+
+**Departures**, each the integrator's ruling or the kit's rule, recorded in the slice's plan and
+progress files:
+1. *Four holds split by `--only`* (P3.4's rule, the plan's split as before). The slice's scratch
+   wrapper re-projected each hold once, after its first round, from that round's own times, and
+   stopped the driver at 57 minutes or more. H01 re-projected at 65.4 minutes (the plan's 47.6) and
+   H07 at 58.7 (42.3). From their times, H02 (61) and H11 (about 65) were re-projected and split
+   before they started. H01 and H02 became H01a, H01b, H02a and H02b; H07 and H11 became H07a,
+   H07b, H11a and H11b, which were then skipped (departure 6).
+2. *Attempts set aside, not read*:
+   - H01's (stopped for its split);
+   - three stopped as soon as a disturbance lasted: H03's first (DEVONthink's fetch service at a
+     full core; a 15-worker run at twice its time), H03's fifth and H09's first (`mediaanalysisd`
+     at about 3.2 cores);
+   - one refused by its floor twice (H03's second, 9.76 and 9.59 %, nothing measured);
+   - three waits that ran out without a quiet start: H03's third (four hours) and fourth (45
+     minutes), and H12's first (45 minutes, Spotlight indexing at about three cores).
+
+   H09's was restarted once on the slice's own, by the integrator's standing rule of 10:50.
+3. *The start condition* tightened from P3.10's three quiet readings, by the integrator:
+   - every reading below 5 % for 180 s from 05:22, against DEVONthink's fetch service, which paused
+     for about a minute at a time and came back;
+   - 60 s from 10:30, once the owner had quit DEVONthink (09:40);
+   - a floor refusal set aside and retried by the wrapper;
+   - a start waiting more than 45 minutes taken to the integrator (from 09:42).
+4. *H06 without the `heap-c` pair* (12:41). H04 had settled (c)'s rule (ii) here (30 rows above
+   1 + σ at both layouts then), so (c) ran H04's and H05's rows only.
+5. *H12 added* (13:58): (d)'s rows of the suites and `tx_costs`, measured again at five rounds by
+   `--runs 5`, the base and (d) alone. The wrapper allowed `--runs` for this hold alone. The rule
+   was fixed before the hold: (d)'s (ii) on those rows reads from H12 alone, with H06's three-round
+   reading beside it, not combined, and no further measurement.
+6. *The cache's holds skipped* (14:24). H09, which carries the cache's rule (i) row, ran ahead of
+   the cache's other holds. Its reading (keep as it was then: 0.983 / 0.979 against 0.973) missed
+   (i) at both layouts by more than 0.005, so H07a, H07b, H08, H10, H11a and H11b were skipped. The
+   cache's (ii) on `interp`, `tx_costs` and the scaling on one worker, and its price (`level0_costs
+   --only idle`), are not measured on this machine.
+7. *The cache's contingency* (`measure/a13.1-addr`) did not run this round (15:59), and the
+   window had no other holds.
+
+**Findings**, for the integrator and WS-P4.4:
+1. *The plan under-costs two kinds of command on this machine.* A one-executor `interp` command
+   was costed at P4.1's share of 0.5 of the smoke's two-executor run, 45 to 64 s an invocation,
+   where 65 to 78 s was measured. `level0_costs --only idle` was costed at 107 s an invocation,
+   where 138 to 165 s was measured, its brackets repeating 4 to 8 of 10. The smoke ran without
+   repeats, and a hold repeats what reads at the limit. So most holds ran 10 to 45 % over their
+   projection, and four were split.
+2. *This Mac's background decides the holds.*
+   - DEVONthink's fetch service, the owner's application, held 40 to 110 % of a core through the
+     night: in four hours of readings the Mac stayed below 5 % for at most 12 s in a row.
+   - Spotlight and `mediaanalysisd` (twice at about 3.2 cores) followed in the day.
+   - In H01a and H02a 57 to 63 % of the bracketed runs were repeated (50 to 56 % kept marked), in
+     H05, a quieter hour, 10 %.
+   - Two attempts ran their 15-worker rows at twice their time beside one or three busy cores, and
+     a third met `mediaanalysisd` again; all three were stopped.
+
+   The integrator's start rule of 60 s, the driver's floor and its settle kept the measured holds'
+   floors at 2.75 to 4.75 %.
+3. *keep counted both tries of a repeated suite run*, the marked first try in the medians and the
+   ranges (in H01b ρ moved by at most 0.004). Fixed by slice WS-P4.1c, whose `keep` this record
+   reads. With one try a run σ narrows: the reference suite's in H12 from 0.021 to 0.013, which
+   puts that row above 1 + σ for (d) in H12 (the reading above).
+4. *keep read `level0_costs` idle's summary table under names holding a run's values* (the header
+   `flag off, ms: median…`, an `ms` followed by a colon), so its rows never paired. The verdicts
+   were unaffected, since the per-size table's rows pair. Fixed by WS-P4.1c with the others its
+   notes list.
+5. *B.1 (c) costs this machine 20 to 38 % on the guard rows at both layouts*: `Plain` 1.377 /
+   1.380, `send` 1.331 / 1.280, the scaling rows about 1.2 to 1.3. (d) stays within 1 + σ on
+   `interp` and the scaling, and on the suites and `tx_costs` reads as given above. Since the
+   accessors are shared code (B.1's "macOS"), the tip chosen for Windows ships here too.
+6. *The base's own layout move reaches 7.0 to 7.8 % on two rows* (`send` on one worker, `tx_costs`'
+   empty transaction outside), close to the stack band's size. No build moved by the band's size
+   at one layout alone (C.3's band watch over every hold), so no layout was named for a new seed.
+
+*The integrator's check of WS-P4.3's minutes inside the holds* (that slice ran Python on the Mac
+through the night, not told of the window). Eleven runs of the listed minutes lie more than 2 %
+outside their configuration's other rounds on some row, the farthest by 12.7 % (`SmallInteger`, a
+base run of H05). With and without those runs no rule's outcome moves: `cgu-all`'s mean is 0.956 /
+0.927 against 0.957 / 0.928, and (d)'s and (c)'s rows above 1 + σ are the same. The table is in
+RESULTS.md.
+
+**What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
+This record stays Proposed.

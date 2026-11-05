@@ -195,6 +195,16 @@ from 0.1.0 on.
   named by their commands, and `commit`'s second semispace and warm writes and `level0_costs`'
   idle tables are read; a bracketed run repeated at the quiet limit counts once. Tests on fixtures
   cut from the round's records. Measuring only: nothing ships.
+- The platform levers' measurements on the release machine (ADR-026 C.3, D63; slice WS-P4.2),
+  measuring only: the guard rows at three rounds and the target rows at five, ten holds at two
+  code layouts, in `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers
+  (ADR-026): the release machine". One codegen unit takes the interpreter's loops to 0.956 and
+  0.927 of the base's time (the interpreter's crate alone recovering 0.84 and 0.63 of that gain)
+  and the suites to about 0.95, its clean build 2.11 times the base's; the heap's access path
+  (B.1 (d)) leaves two guard rows above their spread at five rounds (the reference suite, an empty
+  transaction inside), and B.1 (c) costs the guard rows 20 to 38 %; the method cache leaves the
+  reference suite at 0.985 and 0.984, so its other holds were skipped. Data, not checks: D39's
+  checks are untouched, and the verdicts are WS-P4.4's.
 - The platform levers' measurements on the owner's Windows machine (ADR-026 C.3, D63; slice
   WS-P4.3), measuring only: each lever on its own target rows at five rounds, seventeen holds at
   two code layouts with ProBalance off (D57), in `crates/mt-conformance/benches/RESULTS.md`'s
