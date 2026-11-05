@@ -1,0 +1,59 @@
+# run base-L0
+## one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`, under the reference executor and on one worker
+
+| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | ns per operation, over `loop` |
+|---|---|---|---|---:|---:|---:|---:|
+| loop | `1 to: n do: [ :i | x := i ]`: the loop and a store | reference | 0 bytes (inherited) | 4000000 | 504.0 (504–504) | 126.0 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 0 bytes (inherited) | 4000000 | 727.0 (727–727) | 181.8 | 55.8 |
+| SmallInteger | `x := x + i`: SmallInteger addition | reference | 0 bytes (inherited) | 4000000 | 584.0 (584–584) | 146.0 | 20.0 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 0 bytes (inherited) | 2000000 | 649.0 (649–649) | 324.5 | 198.5 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 0 bytes (inherited) | 2000000 | 367.0 (367–367) | 183.5 | 57.5 |
+| Array | `x := Array new: 16`: an Array's allocation | reference | 0 bytes (inherited) | 2000000 | 619.0 (619–619) | 309.5 | 183.5 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 0 bytes (inherited) | 100000 | 270.0 (270–270) | 2700.0 | 2574.0 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 0 bytes (inherited) | 1000000 | 2964.0 (2964–2964) | 2964.0 | - |
+
+| executor | configuration | environment | collections in the garbage loop | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |
+|---|---|---|---:|---:|---:|---:|
+| reference | - | 0 bytes (inherited) | 61.0 | 213.0 | 2700.0 | 4426.2 |
+
+
+| row | brackets |
+|---|---|
+| loop, reference, 0 bytes (inherited) | **5.1/8.1**×2 |
+| send, reference, 0 bytes (inherited) | 2.6/2.6×2 |
+| SmallInteger, reference, 0 bytes (inherited) | 2.6/4.4 |
+| Float, reference, 0 bytes (inherited) | 4.4/2.7 |
+| object, reference, 0 bytes (inherited) | **5.0/2.5**×2 |
+| Array, reference, 0 bytes (inherited) | **5.9/6.4**×2 |
+| garbage, reference, 0 bytes (inherited) | **2.9/5.6**×2 |
+| Plain, reference, 0 bytes (inherited) | **15.7/19.3**×2 |
+
+# run cgu-all-L0
+## one core's interpreter throughput (ADR-025 B.2 `interp`): loops through `manytalk run`, under the reference executor and on one worker
+
+| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | ns per operation, over `loop` |
+|---|---|---|---|---:|---:|---:|---:|
+| loop | `1 to: n do: [ :i | x := i ]`: the loop and a store | reference | 0 bytes (inherited) | 4000000 | 433.0 (433–433) | 108.2 | - |
+| send | `x := i yourself`: a monomorphic send of `Object >> yourself` (`^ self`) | reference | 0 bytes (inherited) | 4000000 | 699.0 (699–699) | 174.8 | 66.5 |
+| SmallInteger | `x := x + i`: SmallInteger addition | reference | 0 bytes (inherited) | 4000000 | 558.0 (558–558) | 139.5 | 31.2 |
+| Float | `f := f + 1.5`: Float addition, a boxed Float allocated | reference | 0 bytes (inherited) | 2000000 | 643.0 (643–643) | 321.5 | 213.2 |
+| object | `x := Message basicNew`: a small object's allocation (two slots) | reference | 0 bytes (inherited) | 2000000 | 356.0 (356–356) | 178.0 | 69.8 |
+| Array | `x := Array new: 16`: an Array's allocation | reference | 0 bytes (inherited) | 2000000 | 640.0 (640–640) | 320.0 | 211.8 |
+| garbage | `x := Array new: 1000` until it has collected many times: allocation with its collections | reference | 0 bytes (inherited) | 100000 | 269.0 (269–269) | 2690.0 | 2581.8 |
+| Plain | `tx_costs`' `Plain` loop verbatim (C.1), one million iterations | reference | 0 bytes (inherited) | 1000000 | 2821.0 (2821–2821) | 2821.0 | - |
+
+| executor | configuration | environment | collections in the garbage loop | their pauses, ms | ns per allocation of 1 000 slots | µs per collection, wall |
+|---|---|---|---:|---:|---:|---:|
+| reference | - | 0 bytes (inherited) | 61.0 | 213.0 | 2690.0 | 4409.8 |
+
+
+| row | brackets |
+|---|---|
+| loop, reference, 0 bytes (inherited) | **6.1/3.0**×2 |
+| send, reference, 0 bytes (inherited) | 3.0/2.7 |
+| SmallInteger, reference, 0 bytes (inherited) | 2.7/4.8 |
+| Float, reference, 0 bytes (inherited) | 4.8/3.8 |
+| object, reference, 0 bytes (inherited) | 3.8/4.3 |
+| Array, reference, 0 bytes (inherited) | **5.2/2.9**×2 |
+| garbage, reference, 0 bytes (inherited) | **7.1/5.6**×2 |
+| Plain, reference, 0 bytes (inherited) | **4.9/9.0**×2 |

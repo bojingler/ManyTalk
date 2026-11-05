@@ -187,6 +187,14 @@ from 0.1.0 on.
   unless the crate alone gains as much at both layouts; intermediate tests build for build time,
   and should a codegen form be kept, the optimised commands of development take a profile with
   Cargo's default codegen units; thin LTO is a later round's question.
+- `tools/platform_study.py keep` reads the benches' tables by their rows' parameters (ADR-026 B.6
+  item 4; slice WS-P4.1, after the holds' first records): a row is named by the cells its
+  command's runs share and paired across every configuration of its part, or named as unpaired,
+  never dropped. `interp`'s `loop` row is read (one codegen unit's mean had stood on seven loops of
+  eight), `gc_costs`' rows pair, the timer's waits stand apart, the process starts and spawns are
+  named by their commands, and `commit`'s second semispace and warm writes and `level0_costs`'
+  idle tables are read; a bracketed run repeated at the quiet limit counts once. Tests on fixtures
+  cut from the round's records. Measuring only: nothing ships.
 
 ## [0.2.0] - 2026-11-02
 

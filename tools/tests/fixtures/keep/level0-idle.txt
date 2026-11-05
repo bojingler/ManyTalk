@@ -1,0 +1,125 @@
+# run base-L0
+## the flag on and no candidate taken (ADR-022 G.1 `idle`, D.6, G.5 rule ii): C.1's `Plain` loop under `--level0` against the flag off, through `manytalk run` (the reference executor)
+
+
+| method | `MAY_SPECULATE` | `NO_RECEIVER_READ` | `HAS_LOOP` | sends | the send, at first |
+|---|---|---|---|---:|---|
+| `Array >> at:put:` | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `Array >> at:` | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `Magnitude >> max:` | yes | no | no | 0 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 0 sends) |
+| `OrderedCollection >> addLast:` | no | no | no | 3 | rejected by the summary (a managed store) |
+| `OrderedCollection >> size` | yes | no | no | 0 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `OrderedCollection >> removeFirst` | no | no | no | 4 | rejected by the summary (a managed store) |
+| `Level0Bench >> rejected:` (`last := n. ^ n`) | no | no | no | 0 | rejected by the summary (a managed store) |
+| `Level0Bench >> pure:` (`^ n`) | yes | yes | no | 0 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 0 sends) |
+| `Level0Bench >> looped:` (a loop of one iteration) | yes | yes | yes | 0 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench >> loopedVia:` (`^ self looped: n`) | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+
+| row | build | environment, bytes | flag off, ms | flag on, ms | on − off, % of the flag-off loop | paired runs, % | candidates | attempts | suppressed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 0 | 3085.0 | 3044.0 | -1.33 % | -1.33 to -1.33 % | 18 | 0 | 12 |
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 1280 | 3045.0 | 3101.0 | 1.84 % | 1.84 to 1.84 % | 18 | 0 | 12 |
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 2560 | 3120.0 | 3060.0 | -1.92 % | -1.92 to -1.92 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 0 | 3254.0 | 3237.0 | -0.52 % | -0.52 to -0.52 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 1280 | 3208.0 | 3402.0 | 6.05 % | 6.05 to 6.05 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 2560 | 3301.0 | 3235.0 | -2.00 % | -2.00 to -2.00 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 0 | 3202.0 | 3174.0 | -0.87 % | -0.87 to -0.87 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 1280 | 3193.0 | 3391.0 | 6.20 % | 6.20 to 6.20 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 2560 | 3222.0 | 3196.0 | -0.81 % | -0.81 to -0.81 % | 18 | 0 | 12 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 0 | 3659.0 | 3708.0 | 1.34 % | 1.34 to 1.34 % | 2108 | 44 | 2058 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 1280 | 3649.0 | 3686.0 | 1.01 % | 1.01 to 1.01 % | 2108 | 44 | 2058 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 2560 | 3692.0 | 3744.0 | 1.41 % | 1.41 to 1.41 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 0 | 3517.0 | 3586.0 | 1.96 % | 1.96 to 1.96 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 1280 | 3529.0 | 3786.0 | 7.28 % | 7.28 to 7.28 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 2560 | 3543.0 | 3576.0 | 0.93 % | 0.93 to 0.93 % | 2108 | 44 | 2058 |
+
+| row | build | flag off, ms: median of the sizes (range) | flag on, ms | **the idle cost**: on − off, % — median of the sizes (range) |
+|---|---|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 3085.0 (3045.0–3120.0) | 3060.0 (3044.0–3101.0) | **-1.33 %** (-1.92 to 1.84 %) |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 3254.0 (3208.0–3301.0) | 3237.0 (3235.0–3402.0) | **-0.52 %** (-2.00 to 6.05 %) |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 3202.0 (3193.0–3222.0) | 3196.0 (3174.0–3391.0) | **-0.81 %** (-0.87 to 6.20 %) |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 3659.0 (3649.0–3692.0) | 3708.0 (3686.0–3744.0) | **1.34 %** (1.01 to 1.41 %) |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 3529.0 (3517.0–3543.0) | 3586.0 (3576.0–3786.0) | **1.96 %** (0.93 to 7.28 %) |
+
+
+
+| row | executor | build | flag off | flag on |
+|---|---|---|---|---|
+| C.1's `Plain` loop, `tx_costs`' verbatim (0 bytes) | reference | this build | 3085 **7.9/4.7** | 3044 **4.7/6.9** |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (0 bytes) | reference | this build | 3254 **6.9/8.2** | 3237 **8.2/10.6** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (0 bytes) | reference | this build | 3202 **10.6/7.3** | 3174 **7.3/4.7** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (0 bytes) | reference | this build | 3659 **4.7/6.5** | 3708 **6.5/4.4** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (0 bytes) | reference | this build | 3517 **4.4/7.0** | 3586 **7.0/5.7** |
+| C.1's `Plain` loop, `tx_costs`' verbatim (1280 bytes) | reference | this build | 3045 **7.2/7.0** | 3101 **7.0/6.5** |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (1280 bytes) | reference | this build | 3208 **6.5/4.3** | 3402 **4.3/7.1** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (1280 bytes) | reference | this build | 3193 **7.1/4.9** | 3391 **4.9/6.8** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (1280 bytes) | reference | this build | 3649 **6.8/8.4** | 3686 **8.4/4.1** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (1280 bytes) | reference | this build | 3529 4.1/4.0 | 3786 **4.0/9.1** |
+| C.1's `Plain` loop, `tx_costs`' verbatim (2560 bytes) | reference | this build | 3120 **8.9/5.3** | 3060 **5.3/11.2** |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (2560 bytes) | reference | this build | 3301 **11.2/5.1** | 3235 **5.1/5.7** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (2560 bytes) | reference | this build | 3222 **5.7/8.2** | 3196 **8.2/6.6** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (2560 bytes) | reference | this build | 3692 **6.6/7.9** | 3744 **7.9/13.7** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (2560 bytes) | reference | this build | 3543 **13.7/11.7** | 3576 **11.7/12.0** |
+
+# run cache-L0
+## the flag on and no candidate taken (ADR-022 G.1 `idle`, D.6, G.5 rule ii): C.1's `Plain` loop under `--level0` against the flag off, through `manytalk run` (the reference executor)
+
+
+| method | `MAY_SPECULATE` | `NO_RECEIVER_READ` | `HAS_LOOP` | sends | the send, at first |
+|---|---|---|---|---:|---|
+| `Array >> at:put:` | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `Array >> at:` | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `Magnitude >> max:` | yes | no | no | 0 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 0 sends) |
+| `OrderedCollection >> addLast:` | no | no | no | 3 | rejected by the summary (a managed store) |
+| `OrderedCollection >> size` | yes | no | no | 0 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+| `OrderedCollection >> removeFirst` | no | no | no | 4 | rejected by the summary (a managed store) |
+| `Level0Bench >> rejected:` (`last := n. ^ n`) | no | no | no | 0 | rejected by the summary (a managed store) |
+| `Level0Bench >> pure:` (`^ n`) | yes | yes | no | 0 | `MAY_SPECULATE`, admitted, under the cost hint (H.2: no loop, 0 sends) |
+| `Level0Bench >> looped:` (a loop of one iteration) | yes | yes | yes | 0 | `MAY_SPECULATE`, admitted, a candidate (H.2: a loop or four sends) |
+| `Level0Bench >> loopedVia:` (`^ self looped: n`) | yes | no | no | 1 | `MAY_SPECULATE`, not admitted: it reads its ordinary receiver (C.1) |
+
+| row | build | environment, bytes | flag off, ms | flag on, ms | on − off, % of the flag-off loop | paired runs, % | candidates | attempts | suppressed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 0 | 3077.0 | 3070.0 | -0.23 % | -0.23 to -0.23 % | 18 | 0 | 12 |
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 1280 | 3081.0 | 3018.0 | -2.04 % | -2.04 to -2.04 % | 18 | 0 | 12 |
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 2560 | 3116.0 | 3046.0 | -2.25 % | -2.25 to -2.25 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 0 | 3210.0 | 3229.0 | 0.59 % | 0.59 to 0.59 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 1280 | 3291.0 | 3385.0 | 2.86 % | 2.86 to 2.86 % | 18 | 0 | 12 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 2560 | 3244.0 | 3207.0 | -1.14 % | -1.14 to -1.14 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 0 | 3242.0 | 3208.0 | -1.05 % | -1.05 to -1.05 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 1280 | 3240.0 | 3402.0 | 5.00 % | 5.00 to 5.00 % | 18 | 0 | 12 |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 2560 | 3187.0 | 3190.0 | 0.09 % | 0.09 to 0.09 % | 18 | 0 | 12 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 0 | 3688.0 | 3703.0 | 0.41 % | 0.41 to 0.41 % | 2108 | 44 | 2058 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 1280 | 3659.0 | 3805.0 | 3.99 % | 3.99 to 3.99 % | 2108 | 44 | 2058 |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 2560 | 3640.0 | 3683.0 | 1.18 % | 1.18 to 1.18 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 0 | 3556.0 | 3524.0 | -0.90 % | -0.90 to -0.90 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 1280 | 3557.0 | 3722.0 | 4.64 % | 4.64 to 4.64 % | 2108 | 44 | 2058 |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 2560 | 3528.0 | 3606.0 | 2.21 % | 2.21 to 2.21 % | 2108 | 44 | 2058 |
+
+| row | build | flag off, ms: median of the sizes (range) | flag on, ms | **the idle cost**: on − off, % — median of the sizes (range) |
+|---|---|---:|---:|---:|
+| C.1's `Plain` loop, `tx_costs`' verbatim | this build | 3081.0 (3077.0–3116.0) | 3046.0 (3018.0–3070.0) | **-2.04 %** (-2.25 to -0.23 %) |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` | this build | 3244.0 (3210.0–3291.0) | 3229.0 (3207.0–3385.0) | **0.59 %** (-1.14 to 2.86 %) |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` | this build | 3240.0 (3187.0–3242.0) | 3208.0 (3190.0–3402.0) | **0.09 %** (-1.05 to 5.00 %) |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` | this build | 3659.0 (3640.0–3688.0) | 3703.0 (3683.0–3805.0) | **1.18 %** (0.41 to 3.99 %) |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` | this build | 3556.0 (3528.0–3557.0) | 3606.0 (3524.0–3722.0) | **2.21 %** (-0.90 to 4.64 %) |
+
+
+
+| row | executor | build | flag off | flag on |
+|---|---|---|---|---|
+| C.1's `Plain` loop, `tx_costs`' verbatim (0 bytes) | reference | this build | 3077 **5.0/4.2** | 3070 4.2/4.4 |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (0 bytes) | reference | this build | 3210 4.4/4.7 | 3229 **4.7/8.7** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (0 bytes) | reference | this build | 3242 **8.7/4.3** | 3208 **4.3/7.3** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (0 bytes) | reference | this build | 3688 **7.3/9.2** | 3703 **9.2/4.2** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (0 bytes) | reference | this build | 3556 **4.2/5.5** | 3524 **5.5/7.4** |
+| C.1's `Plain` loop, `tx_costs`' verbatim (1280 bytes) | reference | this build | 3081 **3.8/10.4** | 3018 **10.4/5.2** |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (1280 bytes) | reference | this build | 3291 **5.2/6.7** | 3385 **6.7/9.2** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (1280 bytes) | reference | this build | 3240 **9.2/4.4** | 3402 **4.4/7.1** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (1280 bytes) | reference | this build | 3659 **7.1/5.8** | 3805 **5.8/4.3** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (1280 bytes) | reference | this build | 3557 **4.3/6.8** | 3722 **6.8/4.4** |
+| C.1's `Plain` loop, `tx_costs`' verbatim (2560 bytes) | reference | this build | 3116 **5.9/25.5** | 3046 **25.5/12.7** |
+| the same loop over a method the summary rejects: `put: (probe rejected: i)` (2560 bytes) | reference | this build | 3244 **12.7/15.8** | 3207 **15.8/6.7** |
+| the same loop over a `MAY_SPECULATE` method under the cost hint: `put: (probe pure: i)` (2560 bytes) | reference | this build | 3187 **6.7/6.1** | 3190 **6.1/4.5** |
+| the same loop over a candidate the predictor suppresses, each send in a frame of its own: `put: (probe loopedVia: i)` (2560 bytes) | reference | this build | 3640 4.5/4.8 | 3683 **4.8/5.7** |
+| the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (2560 bytes) | reference | this build | 3528 **5.7/14.2** | 3606 **14.2/7.2** |

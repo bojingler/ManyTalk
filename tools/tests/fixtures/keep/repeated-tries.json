@@ -1,0 +1,54 @@
+[
+ {
+  "command": "G.suite-reference",
+  "config": "base-L1",
+  "round": 0,
+  "try": 1,
+  "status": 0,
+  "seconds": 28.618,
+  "kind_of_command": "suite",
+  "part": "H01b-lever-cgu",
+  "readings": {
+   "marked": true
+  }
+ },
+ {
+  "command": "G.suite-reference",
+  "config": "base-L1",
+  "round": 0,
+  "try": 2,
+  "status": 0,
+  "seconds": 28.877,
+  "kind_of_command": "suite",
+  "part": "H01b-lever-cgu",
+  "readings": {
+   "marked": false
+  }
+ },
+ {
+  "command": "G.suite-reference",
+  "config": "cgu-all-L0",
+  "round": 1,
+  "try": 1,
+  "status": 0,
+  "seconds": 27.621,
+  "kind_of_command": "suite",
+  "part": "H01b-lever-cgu",
+  "readings": {
+   "marked": true
+  }
+ },
+ {
+  "command": "G.suite-reference",
+  "config": "cgu-all-L0",
+  "round": 1,
+  "try": 2,
+  "status": 0,
+  "seconds": 27.355,
+  "kind_of_command": "suite",
+  "part": "H01b-lever-cgu",
+  "readings": {
+   "marked": false
+  }
+ }
+]

@@ -1196,11 +1196,47 @@ its tests; no measured build needs it, so K stays the base pair:
   and that a hold takes no `--runs`, which would override every command's rounds.
 
 The holds this gives, projected by `plan` from the smoke runs' records, every run line checked by
-the driver's dry run: the release machine 14 holds in 8.6 hours (P4.2); the owner's Windows machine
-21 holds in 12.1 hours for the levers (P4.3) and 7 in 5.1 hours for the candidate's session. That
-is more than the options table's 8 (5.5) and 20 (13.0), for two reasons:
+the driver's dry run: the release machine 11 holds in 7.2 hours (P4.2); the owner's Windows machine
+17 holds in 10.6 hours for the levers (P4.3) and 7 in 5.1 hours for the candidate's session. The
+cache's contingency, the address index beside the identity index, is left to a later session of
+its own, about 8 holds a machine, as first planned (the integrator's ruling). That is more than
+the options table's 8 (5.5) and 20 (13.0), for two reasons:
 - that table's "guard rows at three rounds" options also set the levers' target rows that are
   guard commands to three rounds, where D63 keeps them at five (2 holds on the release machine,
   4 on Windows);
-- the extra pairs the integrator ruled, B.1 (c) and the cache's contingency, were in no option
-  (4 holds on the release machine, 4 on Windows).
+- B.1 (c), the extra pair the integrator ruled, was in no option (1 hold on the release machine,
+  none on Windows).
+
+**keep's reading of the benches' tables** (branch ws-p4.1c, 2026-11-05: WS-P4.3's findings,
+WS-P4.2's findings 3 and 4). The holds' first records showed rows keep read under names that never
+paired, or did not read at all:
+- `gc_costs`' rows were named by the cells before their one time column, measured ones among them
+  (the pause per collection, the live heap): its names paired under no two configurations, so the
+  heap's ρ, σ, rule (ii) and its comparison with zeroed-semispaces left the collector out unseen;
+- the timer's overshoot table read `asked, ms`, a parameter, as its one time column and missed
+  `overshoot µs: minimum` (the colon after the unit); its nine waits, code spans, which named no
+  row, read as one;
+- `level0_costs --only idle`'s summary named its rows by the flag-off time measured (`flag off,
+  ms: median …`, the colon again), so they never paired;
+- `interp`'s `loop` row, whose code `[ :i | x := i ]` holds a `|`, split into one cell too many
+  and was never read: cgu's rule (i), `interp`'s geometric mean, stood on seven loops of eight
+  per executor; and D59's round trips whose code is a code span alone were named by executor and
+  iterations, so that some overwrote others;
+- `platform_costs --only commit`'s second semispace and warm writes (V4's "heap's warm writes")
+  carry no unit of their own and were not read, and the process starts and the spawns were named
+  by their counts alone;
+- a suite run repeated because it read at the quiet limit entered keep with both its tries.
+
+keep now splits a row's cells outside code spans; names a row by its parameter cells, the cells the
+same in every run of its command (a time column among them where every run reads it alike,
+`asked, ms`), a cell that opens with a code span by that code, which says what ran; reads the
+time columns by their unit, also in its colon form, a statistic after a time column sharing its
+unit, and, after a header that opens with its unit, a column whose cells read as measured times
+(`first touch (second semispace)`, `written again (warm)`; `less`, a difference, is not read);
+counts one try a run, the repeat; and names every row a command prints that does not pair
+across every configuration of its part (`unpaired`), beside rows whose cells did not split, names
+a table gave twice and time columns read as parameters — none is dropped unseen. Over the holds'
+records so far the cgu set's `interp` means moved with the `loop` row (on the release machine
+`cgu-all` 0.961 and 0.933 to 0.956 and 0.927, the crate alone's share of its gain 0.90 and 0.68 to
+0.84 and 0.63; on the owner's Windows machine 0.991 and 0.988 to 0.989 and 0.989), and the heap's
+rule (ii) and its comparison with zeroed-semispaces read the collector's rows.
