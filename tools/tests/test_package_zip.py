@@ -20,7 +20,7 @@ from helpers import TOOLS  # noqa: F401  (puts tools/ on sys.path)
 
 import package_zip
 
-NAME = "manytalk-0.2.0-windows-x86_64"
+NAME = "manytalk-0.2.1-windows-x86_64"
 
 
 def run(*argv: str) -> tuple[int, str, str]:
