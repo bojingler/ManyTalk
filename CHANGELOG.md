@@ -227,6 +227,16 @@ from 0.1.0 on.
   cache, which misses its 2 % on both machines. B.7's recipe for an x86-64-v3 build of one's own
   on Windows is in `docs/getting-started.md`.
 
+### Changed
+
+- The release build in one codegen unit (ADR-026 B.2 (a); WS-P4.4's verdicts, the owner's
+  decision D64): `[profile.release]`'s `codegen-units = 1` in place of 16, every crate, for the
+  shipped binary, the gates and the benches. On the release machine the interpreter's loops take
+  0.956 and 0.927 of the round's base at its two code layouts and the suites about 0.95, on the
+  owner's Windows machine 0.99. A clean release build takes about 2.1 times as long on both, which
+  D64 accepts for the release build and the final checks; development's optimised commands build
+  with `--profile optimised`, the release profile with Cargo's 16 units.
+
 ## [0.2.0] - 2026-11-02
 
 ManyTalk 0.2 (milestone M8): the reference language as in 0.1, and restricted Level 0
