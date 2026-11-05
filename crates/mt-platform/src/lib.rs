@@ -1,6 +1,6 @@
 //! Windows' foreign calls behind safe wrappers (ADR-024 B; the owner's decision D52).
 //!
-//! ManyTalk's crates are `std` only (ADR-007), and `std` leaves four things of Windows out of
+//! ManyTalk's crates are `std` only (ADR-007), and `std` leaves five things of Windows out of
 //! reach, which this crate wraps:
 //!
 //! - `fill_random`: operating-system entropy from `ProcessPrng` (§30.4: external entropy is an
@@ -14,6 +14,13 @@
 //! - `Reservation`: address space reserved with `VirtualAlloc(MEM_RESERVE)`, committed from its
 //!   start as it fills and lent as atomic words, released with `VirtualFree` when dropped: the
 //!   heap's semispaces, which on macOS a lazily mapped zeroed allocation gives (B.6).
+//! - `HighResolutionTimer`: a waitable timer made with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`
+//!   and an auto-reset event, waited for together — the timer armed for a due time
+//!   (`SetWaitableTimer`), the first of the two answered (`WaitForMultipleObjects`), the event set
+//!   from another thread (`SetEvent`), both closed when dropped (`CloseHandle`): the wait of the
+//!   scheduler's timer thread, which ends a runtime sleep on time where `park_timeout` and
+//!   `Condvar::wait_timeout` end on the 15.6 ms tick (ADR-026 B.4; the owner's decision D62,
+//!   question 5, added its six `kernel32` functions to D52's list).
 //!
 //! In the measuring build `placement` (ADR-025 H.4; slice WS-P3.7) `Reservation` lends its words
 //! from an offset past a 2 MiB boundary while one is set (`set_reservation_offset`), reserving that
@@ -33,7 +40,7 @@
 //! `kind = "raw-dylib"`, so no import library is needed on either Windows architecture; each call
 //! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
 //! its documentation states, and so does the slice a reservation lends over its committed words.
-//! `mt-net`, `mt-heap` and `manytalk` depend on this crate for Windows alone
+//! `mt-net`, `mt-heap`, `mt-sched` and `manytalk` depend on this crate for Windows alone
 //! (`[target.'cfg(windows)'.dependencies]`) and call the wrappers without `unsafe` of their own.
 //! The crate stays `std` only: no `windows-sys`, no normal dependency.
 //!
@@ -49,6 +56,10 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{FileType, Readiness, file_type, fill_random, wait_readable};
+
+// ADR-026 B.4 (the owner's decision D62): the wait of the scheduler's timer thread.
+#[cfg(windows)]
+pub use windows::{HighResolutionTimer, Woken};
 
 #[cfg(all(windows, not(feature = "placement")))]
 pub use windows::Reservation;

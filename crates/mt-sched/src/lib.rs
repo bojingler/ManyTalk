@@ -23,6 +23,15 @@
 //!   `manytalk test` and the boot phase keep the virtual clock, a test device whose sleeps end
 //!   as soon as nothing else can run and no service operation is pending; `manytalk run` and
 //!   `manytalk serve` sleep in real time, as the parallel executor always does.
+//! - **Windows' timer thread** (ADR-026 B.4; the owner's decision D62): Windows ends the standard
+//!   library's timed waits on its 15.6 ms tick, so there a scheduler shared through
+//!   [`Scheduler::shared`] fires its deadlines on the monotonic clock from a thread of its own,
+//!   which waits on a high-resolution waitable timer (`mt_platform::HighResolutionTimer`) for the
+//!   earliest one: started at the first such deadline a park registers, signalled by a park whose
+//!   deadline comes before every pending one, ended and joined when the scheduler is dropped. Its
+//!   wakes leave `wake_pending`, as a completion's do, and a timer it has taken counts as pending
+//!   until its process is queued. The idle workers' parks and the reference executor's waits stay
+//!   as they are; elsewhere nothing of it exists.
 //! - **Reference mode** (`Mode::Reference { seed }`) draws every scheduling decision from one
 //!   [`Xorshift64Star`]: the band when several have runnable work, the quantum when another
 //!   process is runnable, the order of simultaneous wakes, the yield at an unscripted
@@ -86,9 +95,9 @@
 //!   `park` (`Parked::WokenMeanwhile`); a wake of a `Runnable` or `Terminal` process queues
 //!   nothing, and only the reference worker's own such wake clears the flag again — parallel
 //!   mode's wakes, and under either executor a completion's from the blocking-service pool
-//!   (§27.1, [`Scheduler::service_completed`]; ADR-011 notes "WS-K5"), leave it for the next
-//!   park, at worst a spurious wake; waking never removes entries from a wait list (spurious
-//!   wakes are tolerated, ADR-011 B.2).
+//!   (§27.1, [`Scheduler::service_completed`]; ADR-011 notes "WS-K5") and on Windows the timer
+//!   thread's (ADR-026 B.4), leave it for the next park, at worst a spurious wake; waking never
+//!   removes entries from a wait list (spurious wakes are tolerated, ADR-011 B.2).
 //! - Every process the scheduler holds is a GC root ([`Scheduler::trace_roots`]).
 //! - [`Scheduler::wake_all`] allocates nothing (settlement calls it, §27.6.8); the in-place
 //!   shuffle of simultaneous wakes needs no buffer.

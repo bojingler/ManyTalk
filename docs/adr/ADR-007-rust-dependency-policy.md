@@ -88,6 +88,15 @@ would write ourselves.
   slice's `as_ref`), the box rebuilt once in the drop, and the words' `Send` and `Sync`, each with
   its `// SAFETY:` comment. No default build compiles either; `scripts/check.sh` lints both, the
   Windows arm with `--all-features` for both Windows targets.*
+  *Note 2026-11-04 (ADR-026 B.4, the owner's decision D62, question 5; slice WS-N3.2):* six
+  foreign functions join `mt-platform`'s shipped ones, all of `kernel32`, declared by hand and
+  linked with `kind = "raw-dylib"` as the others are — `CreateWaitableTimerExW`, `CreateEventW`,
+  `SetWaitableTimer`, `SetEvent`, `WaitForMultipleObjects` and `CloseHandle` —, each called in one
+  block of the safe wrapper `HighResolutionTimer` (its module `windows/timer.rs`: `new`, `wait`,
+  `signal` and its drop) with its `// SAFETY:` comment, and the wrapper's `Send` and `Sync` (kernel
+  handles belong to the process, not to a thread): the wait of the scheduler's timer thread on
+  Windows. `mt-sched` joins the crates that depend on `mt-platform` for Windows alone and holds no
+  `unsafe` of its own. No normal dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

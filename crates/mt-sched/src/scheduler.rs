@@ -57,6 +57,10 @@ use mt_process::{Level0Ref, Level0State, Level0Table, Process, WaitReason};
 use crate::Xorshift64Star;
 use crate::schedule::{Arrival, ScheduleProgress, ValidatedScript};
 
+// ADR-026 B.4 (the owner's decision D62): Windows' timer thread for the monotonic clock's sleeps.
+#[cfg(windows)]
+mod timer_thread;
+
 /// The band a process runs in unless a facility says otherwise (1 = normal; 0 low, 2 high).
 pub const DEFAULT_BAND: u8 = 1;
 
@@ -362,6 +366,11 @@ enum WokenBy {
     /// [`Scheduler::service_completed`]): a moot wake leaves the flag for the next park under
     /// either executor.
     ServicePool,
+    /// Windows' timer thread firing a sleep's deadline (ADR-026 B.4): a moot wake leaves the
+    /// flag, as a completion's does — the thread too can meet a process between its park's
+    /// publication of `Waiting` and the park's look at the flag.
+    #[cfg(windows)]
+    TimerThread,
 }
 
 /// A point inside [`Scheduler::park`] or a wake where a test holds its thread ([`pause`]), so that
@@ -1043,6 +1052,11 @@ pub struct Scheduler {
     /// slice WS-E9.2): one record per worker thread — the default pool's, then the secondary
     /// pool's; one in reference mode —, read by the diagnostics only.
     runs: Box<[WorkerRun]>,
+    /// Windows' timer thread (ADR-026 B.4; the owner's decision D62): started at the first
+    /// deadline a park registers on the monotonic clock of a scheduler shared through
+    /// [`Scheduler::shared`], ended and joined when the scheduler is dropped (`timer_thread`).
+    #[cfg(windows)]
+    timer_thread: timer_thread::TimerThread,
 }
 
 /// What a successful claim through a helper entry hands its taker (ADR-022 C.3 H10 step 2;
@@ -1159,9 +1173,29 @@ impl Scheduler {
                 Mode::Reference { .. } => 1,
                 Mode::Parallel { workers } => workers.max(1) as usize,
             }),
+            #[cfg(windows)]
+            timer_thread: timer_thread::TimerThread::new(),
         };
         sched.warm_locks();
         sched
+    }
+
+    /// The scheduler behind an `Arc`, as a session shares it with its workers, hosts and
+    /// executors. On Windows it then knows itself — weakly, its timer thread's way back to the
+    /// timers (ADR-026 B.4) —, so that its sleeps on the monotonic clock end on time: a scheduler
+    /// shared another way starts no timer thread and ends them on the system's tick, as before.
+    /// Elsewhere this is `Arc::new`.
+    pub fn shared(self) -> Arc<Scheduler> {
+        #[cfg(windows)]
+        {
+            let mut scheduler = self;
+            Arc::new_cyclic(move |me| {
+                scheduler.timer_thread.me = me.clone();
+                scheduler
+            })
+        }
+        #[cfg(not(windows))]
+        Arc::new(self)
     }
 
     /// Touches every lock once so that its lazy initialisation (a boxed pthread primitive on
@@ -1946,12 +1980,30 @@ impl Scheduler {
     /// Parks `process` on `reason` (B.2): records the wait edge, flushes the authority caches
     /// (quiescence needs nothing from a parked process), registers a `Sleep` deadline, and
     /// answers `WokenMeanwhile` when a wake arrived while the process ran.
+    ///
+    /// On Windows a deadline on the monotonic clock goes to the timer thread too (ADR-026 B.4):
+    /// the first starts it, and one before every deadline pending until then signals it — after
+    /// the deadline is counted, so that the thread's next look sees it.
     pub fn park(&self, pid: Pid, mut process: Box<Process>, reason: WaitReason) -> Parked {
         process.authority.flush();
         process.wait_edge = Some(reason);
         if let WaitReason::Sleep(deadline) = reason {
+            #[cfg(not(windows))]
             lock(&self.timers).push(Reverse((deadline, pid)));
+            #[cfg(windows)]
+            let earliest = {
+                let mut timers = lock(&self.timers);
+                let earliest = timers
+                    .peek()
+                    .is_none_or(|Reverse((first, _))| deadline < *first);
+                timers.push(Reverse((deadline, pid)));
+                earliest
+            };
             self.timer_count.fetch_add(1, Ordering::AcqRel);
+            #[cfg(windows)]
+            if self.clock == Clock::Monotonic {
+                self.timer_thread.registered(earliest);
+            }
         }
         let Some(slot) = self.slot(pid) else {
             return Parked::Waiting;
@@ -2905,6 +2957,14 @@ impl Scheduler {
     /// Wakes every process whose deadline has passed; answers how many. Without a pending
     /// timer this is one atomic load (the executor asks before every pick).
     pub fn fire_timers(&self) -> usize {
+        self.fire_timers_by(WokenBy::Executor)
+    }
+
+    /// [`fire_timers`](Self::fire_timers) on `by`'s behalf: the executor's, or on Windows the
+    /// timer thread's (ADR-026 B.4), whose timers count as pending from their pop until their
+    /// wake has queued the process ([`pending_timers`](Self::pending_timers)).
+    #[inline]
+    fn fire_timers_by(&self, by: WokenBy) -> usize {
         if self.timer_count.load(Ordering::Acquire) == 0 {
             return 0;
         }
@@ -2916,6 +2976,10 @@ impl Scheduler {
                 match timers.peek() {
                     Some(Reverse((deadline, _))) if deadline.0 <= now => {
                         self.timer_count.fetch_sub(1, Ordering::AcqRel);
+                        #[cfg(windows)]
+                        if by == WokenBy::TimerThread {
+                            self.timer_thread.in_hand.fetch_add(1, Ordering::SeqCst);
+                        }
                         timers.pop()
                     }
                     _ => None,
@@ -2923,7 +2987,11 @@ impl Scheduler {
             };
             match next {
                 Some(Reverse((_, pid))) => {
-                    self.wake(pid);
+                    self.wake_by(pid, by);
+                    #[cfg(windows)]
+                    if by == WokenBy::TimerThread {
+                        self.timer_thread.in_hand.fetch_sub(1, Ordering::SeqCst);
+                    }
                     fired += 1;
                 }
                 None => return fired,
@@ -2961,9 +3029,17 @@ impl Scheduler {
         Some(Duration::from_millis(earliest).saturating_sub(self.origin.elapsed()))
     }
 
-    /// Timers not yet fired.
+    /// Timers not yet fired. On Windows a timer the timer thread has taken from the heap counts
+    /// until the wake has queued its process (ADR-026 B.4), as a completion stays registered until
+    /// then ([`service_completed`](Self::service_completed); ADR-011 notes "WS-K4"); the thread
+    /// raises that count under the heap's lock, where it is read here.
     pub fn pending_timers(&self) -> usize {
-        lock(&self.timers).len()
+        let timers = lock(&self.timers);
+        #[cfg(windows)]
+        let in_hand = self.timer_thread.in_hand.load(Ordering::SeqCst);
+        #[cfg(not(windows))]
+        let in_hand = 0;
+        timers.len() + in_hand
     }
 
     // --- checkpoints (A.1) ---
@@ -3748,9 +3824,20 @@ impl Scheduler {
     /// and the services are read before the run queues, so no handover escapes both reads —
     /// read the other way round, a handover that queued its process after the first read and
     /// left the services before the second was seen by neither (WS-K4; ADR-011 A.1–A.2, notes
-    /// "WS-K4").
+    /// "WS-K4"). On Windows the timer thread hands over fired timers the same way (ADR-026 B.4):
+    /// a timer it has taken stays pending until its process is queued, and the timers are read
+    /// before the run queues too.
     pub fn deadlock_report(&self) -> Option<String> {
-        if self.pending_services() > 0 || self.runnable_count() > 0 || self.pending_timers() > 0 {
+        // On Windows the timer thread hands a fired timer over from a thread of its own, as the
+        // pool's threads hand over completions (ADR-026 B.4): the timer stays pending until its
+        // process is queued (`pending_timers`), so the timers too are read before the run queues.
+        #[cfg(windows)]
+        let pending =
+            self.pending_services() > 0 || self.pending_timers() > 0 || self.runnable_count() > 0;
+        #[cfg(not(windows))]
+        let pending =
+            self.pending_services() > 0 || self.runnable_count() > 0 || self.pending_timers() > 0;
+        if pending {
             return None;
         }
         // A live driver of a structured operation (ADR-018 G.1) is queued or stepping: it may be
@@ -5644,5 +5731,246 @@ mod tests {
             [(1, 1), (0, 0)]
         );
         assert!(!reference.others_running(WorkerId(0)));
+    }
+
+    /// Windows' timer thread (ADR-026 B.4; the owner's decision D62): nothing here fires timers
+    /// but the thread — no executor loop calls `fire_timers` —, so a sleep that ends at all ended
+    /// by the thread.
+    #[cfg(windows)]
+    mod timer_thread {
+        use super::*;
+
+        /// A reference scheduler on the monotonic clock, shared as a session shares it
+        /// (`manytalk run`, `serve`).
+        fn shared_monotonic() -> Arc<Scheduler> {
+            reference(1).with_clock(Clock::Monotonic).shared()
+        }
+
+        /// Spawns a process, picks it and parks it on a sleep of `millis` (`deadline_in`, the
+        /// sleep primitive's deadline).
+        fn sleeper(sched: &Scheduler, millis: u64) -> Pid {
+            let pid = spawn_n(sched, 1, 1)[0];
+            assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+            let p = sched.take(pid).unwrap();
+            let deadline = sched.deadline_in(millis);
+            assert_eq!(
+                sched.park(pid, p, WaitReason::Sleep(deadline)),
+                Parked::Waiting
+            );
+            pid
+        }
+
+        /// Waits, as the reference executor does when idle, until a process is queued; panics
+        /// after `limit`.
+        fn until_runnable(sched: &Scheduler, limit: Duration) {
+            let started = Instant::now();
+            while !sched.wait_for_runnable(limit) {
+                assert!(started.elapsed() < limit, "nothing was queued in {limit:?}");
+            }
+        }
+
+        /// Yields until `done`, at most `limit`.
+        fn until(limit: Duration, what: &str, mut done: impl FnMut() -> bool) {
+            let started = Instant::now();
+            while !done() {
+                assert!(started.elapsed() < limit, "{what}: not in {limit:?}");
+                std::thread::yield_now();
+            }
+        }
+
+        #[test]
+        fn the_timer_thread_ends_a_sleep_without_the_executor() {
+            let sched = shared_monotonic();
+            let started = Instant::now();
+            let pid = sleeper(&sched, 5);
+            until_runnable(&sched, Duration::from_secs(10));
+            let elapsed = started.elapsed();
+            assert!(elapsed >= Duration::from_millis(5), "early: {elapsed:?}");
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "the thread, not the timeout: {elapsed:?}"
+            );
+            assert_eq!(sched.pending_timers(), 0);
+            assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+            assert!(
+                matches!(
+                    sched.with_process(pid, |p| p.last_wait),
+                    Some(Some(WaitReason::Sleep(_)))
+                ),
+                "the re-executed primitive finds its sleep woken"
+            );
+        }
+
+        #[test]
+        fn an_earlier_deadline_registered_during_a_later_wait_ends_first() {
+            let sched = shared_monotonic();
+            let late = sleeper(&sched, 2_000);
+            let waits = &sched.timer_thread.control.waits;
+            until(
+                Duration::from_secs(10),
+                "the thread armed the late deadline",
+                || waits.load(Ordering::SeqCst) > 0,
+            );
+            let started = Instant::now();
+            let early = sleeper(&sched, 10);
+            until_runnable(&sched, Duration::from_secs(10));
+            assert!(
+                started.elapsed() < Duration::from_millis(1_000),
+                "the earlier deadline waited for the later one: {:?}",
+                started.elapsed()
+            );
+            assert_eq!(sched.slot(early).unwrap().state(), SlotState::Runnable);
+            assert_eq!(sched.slot(late).unwrap().state(), SlotState::Waiting);
+            assert!(
+                waits.load(Ordering::SeqCst) >= 2,
+                "the signal re-armed the timer"
+            );
+        }
+
+        #[test]
+        fn the_timer_thread_ends_and_is_joined_with_its_scheduler() {
+            // While it waits for a deadline far off, and while it waits for a signal alone.
+            for millis in [60_000u64, 1] {
+                let sched = shared_monotonic();
+                let pid = sleeper(&sched, millis);
+                let timer = sched
+                    .timer_thread
+                    .timer()
+                    .expect("the first deadline started the thread");
+                let control = &sched.timer_thread.control;
+                if millis == 1 {
+                    until_runnable(&sched, Duration::from_secs(10));
+                    assert_eq!(sched.slot(pid).unwrap().state(), SlotState::Runnable);
+                    until(Duration::from_secs(10), "a wait without a deadline", || {
+                        control.idle_waits.load(Ordering::SeqCst) > 0
+                    });
+                } else {
+                    until(Duration::from_secs(10), "the wait for the deadline", || {
+                        control.waits.load(Ordering::SeqCst) > 0
+                    });
+                }
+                let dropped = Instant::now();
+                drop(sched);
+                assert!(
+                    timer.upgrade().is_none(),
+                    "the drop ended the thread, joined it and closed its timer ({millis} ms)"
+                );
+                assert!(dropped.elapsed() < Duration::from_secs(10));
+            }
+            // A scheduler shared another way, and the virtual clock, start no thread.
+            let plain = Arc::new(reference(1).with_clock(Clock::Monotonic));
+            sleeper(&plain, 1);
+            assert!(plain.timer_thread.timer().is_none(), "not shared");
+            let virtual_clock = reference(1).shared();
+            sleeper(&virtual_clock, 1);
+            assert!(virtual_clock.timer_thread.timer().is_none(), "virtual");
+        }
+
+        #[test]
+        fn a_timer_the_thread_hands_over_is_still_pending() {
+            // ADR-011 notes "WS-K4" for timers: the thread wakes the sleeper while the reference
+            // executor may ask whether anything can run. Held inside that wake — the slot already
+            // `Runnable`, the process not yet queued — the timer must still count as pending,
+            // else the process parked for good beside it is reported as a deadlock.
+            let sched = shared_monotonic();
+            let stuck = spawn_n(&sched, 1, 1)[0];
+            assert_eq!(sched.pick(WorkerId(0)), Some(stuck));
+            let p = sched.take(stuck).unwrap();
+            sched.park(stuck, p, WaitReason::Future(ChildIdx::new(3, 1)));
+            let pid = sleeper(&sched, 20);
+            assert_eq!(sched.deadlock_report(), None, "the sleep is pending");
+            let slot = sched.slot(pid).unwrap();
+            // The wake takes the slot's process lock after its transition and before its push.
+            let held = lock(&slot.process);
+            until(Duration::from_secs(60), "the thread's wake", || {
+                slot.state() == SlotState::Runnable
+            });
+            assert_eq!(sched.runnable_count(), 0, "inside the wake: not yet queued");
+            assert_eq!(
+                sched.deadlock_report(),
+                None,
+                "a timer being handed over is still pending"
+            );
+            assert_eq!(sched.pending_timers(), 1, "the timer the thread holds");
+            drop(held);
+            until(Duration::from_secs(60), "the push", || {
+                sched.runnable_count() == 1 && sched.pending_timers() == 0
+            });
+            assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+            let p = sched.take(pid).unwrap();
+            sched.park(pid, p, WaitReason::Future(ChildIdx::new(5, 1)));
+            assert!(
+                sched.deadlock_report().is_some(),
+                "a real deadlock is still reported"
+            );
+        }
+
+        #[test]
+        fn timers_the_thread_fires_never_look_like_a_deadlock() {
+            // The stress form of the test above: this thread is the reference executor, which
+            // alone picks, parks and asks for the report whenever nothing is runnable; the timer
+            // thread fires each sleep. At least 300 rounds, then more for up to 2 s.
+            let sched = shared_monotonic();
+            let stuck = spawn_n(&sched, 1, 1)[0];
+            assert_eq!(sched.pick(WorkerId(0)), Some(stuck));
+            let p = sched.take(stuck).unwrap();
+            sched.park(stuck, p, WaitReason::Future(ChildIdx::new(3, 1)));
+            let pid = spawn_n(&sched, 1, 1)[0];
+            let started = Instant::now();
+            let (mut rounds, mut checks) = (0u32, 0u64);
+            while rounds < 300 || (rounds < 3_000 && started.elapsed() < Duration::from_secs(2)) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(120),
+                    "only {rounds} rounds in 120 s"
+                );
+                match sched.pick(WorkerId(0)) {
+                    Some(picked) => {
+                        assert_eq!(picked, pid);
+                        let p = sched.take(pid).unwrap();
+                        rounds += 1;
+                        let deadline = sched.deadline_in(0);
+                        sched.park(pid, p, WaitReason::Sleep(deadline));
+                    }
+                    None => {
+                        checks += 1;
+                        if let Some(report) = sched.deadlock_report() {
+                            panic!("round {rounds}, check {checks}: {report}");
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn the_timer_thread_wakes_an_idle_parallel_worker() {
+            // ADR-011 A.2: the thread's push goes to the injection queue and claims an idle
+            // worker, as a completion's from the pool does; the worker's 20 s park ends at the
+            // deadline, not at its timeout.
+            let sched = Scheduler::new(Mode::Parallel { workers: 2 }).shared();
+            let raw = sched.next_pid().expect("a pid");
+            let pid = sched.spawn(process(raw), 1, PoolId::DEFAULT);
+            assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+            let p = sched.take(pid).unwrap();
+            let started = Instant::now();
+            let deadline = sched.deadline_in(200);
+            sched.park(pid, p, WaitReason::Sleep(deadline));
+            let worker = {
+                let sched = Arc::clone(&sched);
+                std::thread::spawn(move || {
+                    sched.enter_worker(WorkerId(1));
+                    while !sched.wait_for_runnable(Duration::from_secs(20)) {
+                        assert!(started.elapsed() < Duration::from_secs(20));
+                    }
+                    let found = sched.pick(WorkerId(1));
+                    (found, started.elapsed())
+                })
+            };
+            let (found, waited) = worker.join().unwrap();
+            assert_eq!(found, Some(pid), "the worker takes the woken sleeper");
+            assert!(
+                waited >= Duration::from_millis(200) && waited < Duration::from_secs(10),
+                "woken at the deadline: {waited:?}"
+            );
+        }
     }
 }

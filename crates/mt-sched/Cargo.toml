@@ -16,3 +16,8 @@ mt-heap = { path = "../mt-heap" }
 mt-process = { path = "../mt-process" }
 mt-authority = { path = "../mt-authority" }
 mt-ledger = { path = "../mt-ledger" }
+
+# ADR-026 B.4 (the owner's decision D62): the timer thread's high-resolution timer through the
+# platform crate's safe wrapper; nothing of it on other platforms.
+[target.'cfg(windows)'.dependencies]
+mt-platform = { path = "../mt-platform" }

@@ -414,6 +414,45 @@ fn sleeps_last_their_duration_in_real_time() {
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
+/// ADR-026 B.4 (the owner's decision D62), Windows alone: Windows ends the standard library's
+/// timed waits on its 15.6 ms tick, so a 1 ms sleep lasted about 15.8 ms under either executor
+/// (ADR-024's notes of slice N2.1); the scheduler's timer thread ends it on a high-resolution
+/// waitable timer. 50 sleeps of 1 ms take at most 150 ms under each executor — each about 2 ms,
+/// its deadline rounded up to a whole millisecond (`Scheduler::deadline_in`) —, where the tick
+/// made them 790 ms; the doit times its sleeps by its own clock. A run that misses the bound,
+/// on a machine busy with other work, is tried twice more.
+#[cfg(windows)]
+#[test]
+fn a_one_millisecond_sleep_ends_within_three_milliseconds_on_windows() {
+    let Some(image) = kernel("timer") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let probe = "| t | t := SystemClock monotonicMillis. 50 timesRepeat: [ SystemClock sleepMillis: 1 ]. SystemClock monotonicMillis - t";
+    for flags in [&[][..], &["--parallel"][..]] {
+        let mut tries = Vec::new();
+        while tries.len() < 3 {
+            let output =
+                manytalk(&[&["run", "--image", image, "--eval", probe][..], flags].concat());
+            assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
+            let slept: u64 = stdout(&output)
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{flags:?}: not a duration: {}", stdout(&output)));
+            assert!(slept >= 50, "{flags:?}: 50 sleeps of 1 ms in {slept} ms");
+            tries.push(slept);
+            if slept <= 150 {
+                break;
+            }
+        }
+        assert!(
+            tries.last().is_some_and(|&slept| slept <= 150),
+            "{flags:?}: 50 sleeps of 1 ms took {tries:?} ms, more than 150"
+        );
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
+}
+
 #[test]
 fn a_read_only_plan_lends_a_collection_wider_than_the_lease_capacity() {
     // ADR-018 B.7 (WS-F3.6; the integrator's decision on WS-A6's first owner question): a

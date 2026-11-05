@@ -466,7 +466,9 @@ impl Session {
         if let Some(workers) = options.secondary_pool {
             scheduler = scheduler.with_secondary_pool(workers);
         }
-        let sched = Arc::new(scheduler);
+        // Shared so that on Windows its sleeps on the monotonic clock end through its timer
+        // thread, not on the system's tick (ADR-026 B.4); elsewhere `Arc::new`.
+        let sched = scheduler.shared();
         let ledger = Arc::new(Ledger::new(options.capacities));
         // A debugging aid (docs/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
         // allocation of each worker, which turns a missed root into a prompt failure.

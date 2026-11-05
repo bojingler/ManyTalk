@@ -2,6 +2,9 @@
 //! wrappers, each call in one `unsafe` block, and a reservation's committed words lent as a slice
 //! (see the crate documentation); in a measuring build with the feature `timer-period` two more,
 //! `timeBeginPeriod` and `timeEndPeriod`, behind [`TimerPeriod`] (ADR-025 V3).
+//!
+//! Its module `timer` holds six more, of `kernel32`, behind [`HighResolutionTimer`]: the wait of
+//! the scheduler's timer thread (ADR-026 B.4; the owner's decision D62).
 
 use std::ffi::c_void;
 use std::io;
@@ -9,6 +12,10 @@ use std::os::windows::io::{AsRawHandle, AsRawSocket, BorrowedHandle, BorrowedSoc
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
+
+mod timer;
+
+pub use timer::{HighResolutionTimer, Woken};
 
 #[link(name = "bcryptprimitives", kind = "raw-dylib")]
 unsafe extern "system" {

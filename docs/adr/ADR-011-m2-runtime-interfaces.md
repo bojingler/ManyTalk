@@ -2892,6 +2892,30 @@ needed: the page is unchanged.
 *Decided at ADR-018's acceptance review (2026-10-19; roadmap D18):* a cancelled sleep will drop
 its timer in a later small fix; `manytalk run` gets no virtual-clock flag.
 
+### Note (2026-11-04; ADR-026 B.4, the owner's decision D62; slice WS-N3.2): sleeps on Windows
+
+Windows ends the standard library's `park_timeout` and `Condvar::wait_timeout` on its 15.6 ms
+tick, so a sleep on the monotonic clock ended up to a tick late there: the parallel executor's idle
+workers park for their 2 ms slice and the reference executor's idle wait for the time to the
+earliest deadline, and both waits ended on the tick (ADR-024 B.8). On Windows a sleep now ends
+through the scheduler's timer thread: a scheduler shared through `Scheduler::shared`, as every
+session's is, starts one thread at the first `Sleep` deadline a park registers on the monotonic
+clock, which waits on a high-resolution waitable timer (`mt_platform::HighResolutionTimer`) for the
+earliest pending deadline and fires the due timers itself; a park whose deadline comes before every
+pending one signals it, and the scheduler's drop ends and joins it. The rule per command above is
+unchanged — the virtual clock starts no thread —, and so are the idle waits, which end on the tick
+as before. Two rules of these notes extend to the thread, which hands its timers over as the
+blocking-service pool hands over its completions:
+
+- *WS-K5*: its wake of a sleeper leaves `wake_pending` (`WokenBy::TimerThread`), as a completion's
+  does, since it too can meet a process between its park's publication of `Waiting` and the park's
+  look at the flag;
+- *WS-K4*: a timer it has taken counts as pending until its process is queued
+  (`Scheduler::pending_timers`), and on Windows the deadlock report reads the timers, like the
+  services, before the run queues; between the wake's transition and its push the reference
+  executor would otherwise see the sleeper neither waiting, nor queued, nor behind a timer, and
+  report a process parked beside it as a deadlock.
+
 ## Amendment (M4 close, 2026-10-19): the handshake's waits yield after spinning
 
 *Accepted with ADR-018 at its acceptance review (2026-10-19; roadmap D18).*

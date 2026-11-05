@@ -387,6 +387,19 @@ raises the timer resolution for the session (`timeBeginPeriod(1)`, one more fore
 `mt_net::windows`), which Windows 11 honours only for a process the user can see. Restricted Level
 0 needs nothing: its floor compares a measured duration, and a helper is woken by an unpark, never
 by a timeout.
+*Note 2026-11-04 (ADR-026 B.4, the owner's decision D62; slice WS-N3.2):* a sleep's deadline on
+the monotonic clock — `run`, `serve`, the parallel executor — ends through a timer thread of the
+scheduler's own, which waits on a high-resolution waitable timer for the earliest pending deadline
+and fires the due ones itself: `mt_platform::HighResolutionTimer`, `CreateWaitableTimerExW` with
+`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, which Microsoft documents from Windows 10 version 1803
+(build 17134), before every Windows 11 build, and its event, signalled by a park whose deadline
+comes before every pending one (D52's list, as D62 extends it). A 1 ms sleep then lasts about
+2 ms, its deadline rounded up to a whole millisecond, in place of the tick's 15.8 ms (data in
+ADR-026's notes of slice N3.2). "No `timeBeginPeriod`" stands: the process asks Windows for no
+finer tick, so the idle workers' 2 ms parks and the reference executor's waits end on the tick as
+before and no worker wakes more often — `timeBeginPeriod(1)` cost the suite at 63 workers 6 %
+(ADR-025 V3). Where the system refuses the flag no thread starts, and the waits are as above. The
+virtual clock of `manytalk test` and the boot phase starts none.
 
 **B.9 The console and the command line** (item 15). One change: `manytalk run`'s Transcript echo
 (`host.rs`, `transcript_write`) writes the image's bytes as they are, and a Windows console refuses
@@ -1119,7 +1132,11 @@ elisions are a path and a host name of the owner's network, kept out of the reco
    - `GetFileType`, standard input's kind (B.2);
    - `WSAPoll`, a socket's readability (B.12);
    - `VirtualAlloc` and `VirtualFree`, the heap's reservation (B.6);
-   - `timeBeginPeriod`, only if WS-N2.1's timer probe asks for it (B.8).
+   - `timeBeginPeriod`, only if WS-N2.1's timer probe asks for it (B.8);
+   - since the owner's decision D62 (2026-11-04; ADR-026 B.4, its question 5, (a)):
+     `CreateWaitableTimerExW`, `CreateEventW`, `SetWaitableTimer`, `SetEvent`,
+     `WaitForMultipleObjects` and `CloseHandle` (`kernel32`), the scheduler's timer thread
+     (`HighResolutionTimer`; B.8's note, slice WS-N3.2).
 
    Off Windows the crate is empty but for its documentation. `mt-net` and `mt-heap` depend on it
    for Windows alone and call its wrappers, so neither gains Windows `unsafe` of its own.

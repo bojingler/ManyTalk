@@ -236,6 +236,14 @@ from 0.1.0 on.
   owner's Windows machine 0.99. A clean release build takes about 2.1 times as long on both, which
   D64 accepts for the release build and the final checks; development's optimised commands build
   with `--profile optimised`, the release profile with Cargo's 16 units.
+- On Windows a sleep on the monotonic clock ends through a timer thread (ADR-026 B.4, the owner's
+  decision D62; slice WS-N3.2; kept by WS-P4.4's verdicts): one thread per session, started at the
+  first sleep under `run`, `serve` or the parallel executor, waits on a high-resolution waitable
+  timer (`mt_platform::HighResolutionTimer`, whose six `kernel32` functions join D52's list) for
+  the earliest deadline and fires it. `SystemClock sleepMillis: 1` lasts about 2 ms there (1.995
+  measured) in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking
+  the idle workers more often; the suites at 15 and 63 workers stay within their spread. macOS
+  changes nothing.
 
 ## [0.2.0] - 2026-11-02
 
