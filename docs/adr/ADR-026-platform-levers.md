@@ -1171,11 +1171,13 @@ its tests; no measured build needs it, so K stays the base pair:
   and that a hold takes no `--runs`, which would override every command's rounds.
 
 The holds this gives, projected by `plan` from the smoke runs' records, every run line checked by
-the driver's dry run: the release machine 14 holds in 8.6 hours (P4.2); the owner's Windows machine
-21 holds in 12.1 hours for the levers (P4.3) and 7 in 5.1 hours for the candidate's session. That
-is more than the options table's 8 (5.5) and 20 (13.0), for two reasons:
+the driver's dry run: the release machine 11 holds in 7.2 hours (P4.2); the owner's Windows machine
+17 holds in 10.6 hours for the levers (P4.3) and 7 in 5.1 hours for the candidate's session. The
+cache's contingency, the address index beside the identity index, is left to a later session of
+its own, about 8 holds a machine, as first planned (the integrator's ruling). That is more than
+the options table's 8 (5.5) and 20 (13.0), for two reasons:
 - that table's "guard rows at three rounds" options also set the levers' target rows that are
   guard commands to three rounds, where D63 keeps them at five (2 holds on the release machine,
   4 on Windows);
-- the extra pairs the integrator ruled, B.1 (c) and the cache's contingency, were in no option
-  (4 holds on the release machine, 4 on Windows).
+- B.1 (c), the extra pair the integrator ruled, was in no option (1 hold on the release machine,
+  none on Windows).
