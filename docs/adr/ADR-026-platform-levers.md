@@ -1143,3 +1143,39 @@ What each costs, beside the holds it saves:
   from any earlier part's records.
 - *The counts of a lever's cache*: `run cache-counts --build counted=measure/cache --no-hold` under
   the release machine's lock (C.4), no quiet wait.
+
+**D63's form of the kit** (the owner's decision D63, 2026-11-05: "Lean guards"; branch ws-p4.1b,
+after the kit's merge K = 1ce847dd). Only the driver changed, each part a commit of its own with
+its tests; no measured build needs it, so K stays the base pair:
+- *`--only` names a command's id exactly* (040592c9): an item that is a command's id selects that
+  command alone, any other every id containing it, as before. `G.family_costs-1` had also
+  selected `G.family_costs-15`, so the release machine's holds above would have run the 15-worker
+  scaling twice.
+- *The lever sets as D63 runs them* (645e0978): `lever_targets` names A.2's target rows and prices
+  of each lever by command, `lean_guards` gives each set but the candidate's its D63 form. On the
+  owner's Windows machine each lever runs on its own target rows and prices alone, a command
+  under the base pair and the levers whose row it is (the heap's references with the heap, the
+  timer and the segment heap apart in their shared set), and the guard rows are read once, in the
+  candidate's session, whose set is unchanged. On the release machine every lever keeps the guard
+  rows, at three rounds where a row is no target of the set's, and its target rows at their own;
+  `cgu-interp` runs on its target rows alone; the heap's rows there are all A.1 (ii)'s (its
+  threshold is the Windows machine's), all at three rounds.
+- *`--extra-only IDS`* (348c28c5): an extra pair on some rows alone, for the integrator's ruling
+  that B.1 (c) runs beside (d) on `interp` under both executors and the reference suite only, on
+  the owner's Windows machine (D62's question 4).
+- *keep* (2857a4cd): every heap-family lever but a configuration under the switch is read against
+  zeroed-semispaces on the target rows it ran, so (c) gets rule (i) as the new path does;
+  `cgu-interp`'s rule (ii) on the rows it did not run is read through `cgu-all`'s, whose change
+  contains its own (D63); each verdict names the commands its (ii) read.
+- *The module's documentation* (53695e51) names the lever sets, D63, `plan`, `keep` and `seed`,
+  and that a hold takes no `--runs`, which would override every command's rounds.
+
+The holds this gives, projected by `plan` from the smoke runs' records, every run line checked by
+the driver's dry run: the release machine 14 holds in 8.6 hours (P4.2); the owner's Windows machine
+21 holds in 12.1 hours for the levers (P4.3) and 7 in 5.1 hours for the candidate's session. That
+is more than the options table's 8 (5.5) and 20 (13.0), for two reasons:
+- that table's "guard rows at three rounds" options also set the levers' target rows that are
+  guard commands to three rounds, where D63 keeps them at five (2 holds on the release machine,
+  4 on Windows);
+- the extra pairs the integrator ruled, B.1 (c) and the cache's contingency, were in no option
+  (4 holds on the release machine, 4 on Windows).

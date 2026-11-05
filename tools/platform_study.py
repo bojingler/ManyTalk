@@ -112,6 +112,22 @@ Windows the power plan, VBS and HVCI, Defender's real-time state; on the Mac the
 the floor and the limit; the last line the hold's end. Every ``token=`` is redacted from what is
 written. The records stay outside the repository (E): ``--out`` names their directory.
 
+**The platform levers** (ADR-026 B.6, C.1 to C.4; slice WS-P4.1): ``lever-cgu``, ``lever-heap``,
+``lever-timer-segment`` (the owner's Windows machine), ``lever-cache`` and ``lever-candidate``, each
+over the base pair and each lever's own pair at two layouts — L0 as Cargo builds the commit, L1
+reseeded with ``-C metadata=placement-N`` (``--seed N``) —, the builds alternating run by run, five
+rounds and C.3's three-round rows; ``--build ROLE=COMMIT`` names each role's commit (``base``,
+``cgu-all``, ``heap``, …: a ``git archive`` of it under ``--builds``), ``--extra NAME=COMMIT`` adds
+an optional pair (``--extra-only IDS`` limits it to some commands). As the owner's decision D63 has
+them (2026-11-05, :func:`lean_guards`): on the owner's Windows machine each lever on its own target
+rows and prices alone, A.1's guard rows read once, in the candidate's session; on the release
+machine every lever beside the guard rows at three rounds, its target rows at their own, the
+interpreter's crate alone on its target rows. ``plan`` projects a set's holds from an earlier run's
+records and packs them into holds of at most 48 projected minutes, each an ``--only`` group (an
+item naming a command's id exactly selects it alone); ``keep`` computes A.1's ρ₀, ρ₁ and σ of every
+row and each lever's rules; ``seed`` finds C.1's N; ``cache-counts`` counts B.5's caches on the
+measuring build. No ``--runs`` in a hold: it would override every command's rounds.
+
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
     tools/platform_study.py state [--json]              the system's state as read
@@ -121,6 +137,12 @@ Usage:
                             [--dry-run] [--no-build] [--perf EVENTS] [--clock-peak MHZ]
                             [--no-clock-probe] [--warm-ms N] [--expect-default HEX]
                             [--stage1 DIR] [--code-from DIR] [--map]
+                            [--build ROLE=COMMIT …] [--seed N] [--extra NAME=COMMIT …]
+                            [--extra-only IDS]
+    tools/platform_study.py plan SET --from DIR [--repeats-from DIR] [--runs N] [--split-at MIN]
+                            [--fixed S] [--extra NAME=COMMIT …] [--extra-only IDS] [--json]
+    tools/platform_study.py keep --records DIR … [--json]
+    tools/platform_study.py seed --build base=COMMIT --builds DIR [--max N] [--json]
 
 ``--no-hold`` is a smoke run's (ADR-025's slice P3.1 ran each set so on each machine, as data): no
 lock, the floor read and recorded but not required below 5 %, no settling before a command and no
@@ -717,13 +739,75 @@ def guard_rows(facts: machine.Facts) -> list[Command]:
     ]
 
 
+def lever_targets(facts: machine.Facts) -> dict[str, tuple[str, ...]]:
+    """ADR-026 A.2's target rows and prices of each lever's role on this machine, by command id —
+    the rows the owner's decision D63 runs a lever on alone on the owner's Windows machine, and at
+    their own rounds beside the guard rows at three on the release machine. The heap's threshold is
+    the Windows machine's (A.2's "ships to"): on the release machine its rows are A.1 (ii)'s alone,
+    none a target there."""
+    default = f"G.suite-{default_workers(facts)}-default"
+    fifteen = default if default_workers(facts) == 15 else "cache.suite-15"
+    interp = ("G.interp-reference", "G.interp-1")
+    cgu = interp + ("G.suite-reference", "cgu.build")
+    heap: tuple[str, ...] = ()
+    if facts.system == "Windows":
+        heap = interp + ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit", "heap.d59-sched",
+                         "heap.d59-layers", "heap.charge")
+    return {"cgu-all": cgu, "cgu-interp": cgu, "heap": heap,
+            "timer": ("ts.timer", "ts.suite-15", default),
+            "segment": ("ts.commit-process-spawn", "G.suite-reference", "ts.suite-15", default),
+            "cache": interp + ("G.suite-reference", fifteen, default)
+            + tuple(f"cache.level0-idle-{pad}" for pad in (0, 1280, 2560))}
+
+
+# D63 on the release machine: the levers on their target rows alone — the interpreter's crate in one
+# unit, its other rows read for the whole build in one unit, whose change contains its own.
+TARGETS_ALONE = ("cgu-interp",)
+# The configurations that measure beside a lever and run where it runs: the heap's references, V4's
+# zeroed semispaces and D62's switch.
+REFERENCES = {"zeroed": "heap", "heap+switch": "heap"}
+
+
+def lean_guards(study: Study, targets: dict[str, tuple[str, ...]], windows: bool) -> Study:
+    """A lever set as the owner's decision D63 runs it (ADR-026 C.3, C.4; 2026-11-05). On the
+    owner's Windows machine each lever on its own target rows and prices alone (A.2), at the set's
+    five rounds and C.3's three-round rows: a command none of the set's levers names is left out,
+    and a command runs under the base pair and the levers whose row it is, their references with
+    them — A.1's guard rows are read once, in the combined candidate's session, whose set this
+    leaves as it is. On the release machine every lever keeps the guard rows, at three rounds where
+    a row is none of the set's levers' targets, its target rows at their own rounds; the levers of
+    :data:`TARGETS_ALONE` on their target rows alone. An ``--extra`` pair runs every row the set
+    keeps (``--extra-only`` limits it)."""
+    def owner(config: Config) -> str:
+        name = level_of(config.name)[0]
+        return REFERENCES.get(name, name)
+
+    commands = []
+    for command in study.commands:
+        owners = {lever for lever in study.levers if command.id in targets.get(lever, ())}
+        if windows:
+            if not owners:
+                continue
+            skip = [c.name for c in study.configs if owner(c) not in owners | {"base"}]
+        else:
+            skip = [c.name for c in study.configs if owner(c) in TARGETS_ALONE and owner(c) not in owners]
+            if not owners:
+                command = replace(command, rounds=min(command.rounds or 3, 3))
+        commands.append(replace(command, skip=command.skip + tuple(n for n in skip if n not in command.skip)))
+    lean = ("D63: each lever on its own target rows and prices alone, the guard rows in the candidate's session"
+            if windows else
+            "D63: the guard rows at three rounds beside the target rows, cgu-interp on its targets alone")
+    return replace(study, what=f"{study.what}; {lean}", commands=tuple(commands))
+
+
 def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     """The lever sets (ADR-026 A.2, B.6 item 4, C.3, C.4), each its levers' target rows and the
     guard rows over the base pair and each lever's own: ``lever-cgu`` (B.2's two forms, both
     machines), ``lever-heap`` (B.1; on the Mac the guard rows alone, A.1 (ii)), ``lever-timer-segment``
     (B.4 and B.3 together, the Windows machine), ``lever-cache`` (B.5, both machines) and
     ``lever-candidate`` (the combined candidate's second session, C.3). The commits come from ``run
-    --build ROLE=COMMIT`` (``base``, and each lever's role), the layouts' seed from ``--seed N``."""
+    --build ROLE=COMMIT`` (``base``, and each lever's role), the layouts' seed from ``--seed N``.
+    Every set but the candidate's runs as the owner's decision D63 has it (:func:`lean_guards`)."""
     windows = facts.system == "Windows"
     systems = ("macOS", "Windows")
     base = lever_pair("base")
@@ -798,13 +882,19 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
         "lever-candidate", "the combined candidate against the base, its second session (ADR-026 C.3): every lever's "
                            "target rows on this machine, the prices and the guard rows",
         base + lever_pair("candidate"), rows, ("candidate",), systems)
+    # The owner's decision D63 (2026-11-05): each lever set's commands and rounds on this machine.
+    targets = lever_targets(facts)
+    for name in ("lever-cgu", "lever-heap", "lever-timer-segment", "lever-cache"):
+        out[name] = lean_guards(out[name], targets, windows)
     return out
 
 
-def with_extras(study: Study, extras) -> Study:
+def with_extras(study: Study, extras, only: str | None = None) -> Study:
     """``study`` with a pair of builds and configurations for each ``--extra NAME=COMMIT`` (a lever
     set's optional candidate: WS-A13.1's contingency ``ws-a13.1-addr``, the integrator's request),
-    which runs every row its siblings run."""
+    which runs every row its siblings run — or, with ``--extra-only IDS`` (``only``, read as
+    ``--only``'s items), those rows alone: B.1 (c) beside (d) on the owner's Windows machine, on
+    ``interp`` and the reference suite (the integrator's ruling for D62's question 4, D63)."""
     names = []
     for item in extras or []:
         name, sep, _ = item.partition("=")
@@ -814,16 +904,39 @@ def with_extras(study: Study, extras) -> Study:
             raise RuntimeError(f"--extra {name}: the set has a build of that role already")
         names.append(name)
     if not names:
+        if only:
+            raise RuntimeError("--extra-only limits --extra's pairs: no --extra given")
         return study
     if not study.levers:
         raise RuntimeError(f"--extra is a lever set's: {study.name} has no levers")
     builds = list(study.builds)
     configs = list(study.configs)
+    added = []
     for name in names:
         for build in lever_pair(name):
             configs.append(Config(build.name, len(builds)))
             builds.append(build)
-    return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names))
+            added.append(build.name)
+    commands = study.commands
+    if only:
+        chosen = {c.id for c in selected(study.commands, only)}
+        if not chosen:
+            raise RuntimeError(f"--extra-only {only}: no command of {study.name}")
+        commands = tuple(c if c.id in chosen else replace(c, skip=c.skip + tuple(added)) for c in study.commands)
+    return replace(study, builds=tuple(builds), configs=tuple(configs), levers=study.levers + tuple(names),
+                   commands=commands)
+
+
+def selected(commands, only: str | None) -> list[Command]:
+    """``--only IDS``'s commands, in their order: an item that names a command's id exactly selects
+    that command alone, any other every command whose id contains it (``interp,suite``), so that
+    ``plan``'s groups run as projected — ``G.family_costs-1`` without ``G.family_costs-15`` (since
+    slice WS-P4.1's D63 work; before it every item matched by containment)."""
+    if not only:
+        return list(commands)
+    items = [o for o in only.split(",") if o]
+    ids = {c.id for c in commands}
+    return [c for c in commands if any(c.id == o if o in ids else o in c.id for o in items)]
 
 
 def run_records(directory: Path, command: str) -> list[dict]:
@@ -2271,7 +2384,8 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "options": {"runs": args.runs, "pad": args.pad, "limit": args.limit, "settle": args.settle,
                         "tries": args.tries, "quick": args.quick, "only": args.only,
                         "quiet_limit": getattr(args, "quiet_limit", None), "seed": getattr(args, "seed", None),
-                        "build": getattr(args, "build", None), "extra": getattr(args, "extra", None)},
+                        "build": getattr(args, "build", None), "extra": getattr(args, "extra", None),
+                        "extra_only": getattr(args, "extra_only", None)},
         }) + "\n")
         records.flush()
         say(log, f"hold: floor {floor if floor is None else round(floor, 2)} %, quiet limit {level:.2f} % "
@@ -2294,7 +2408,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
                 records.write(json.dumps({"kind": "peak", "mhz": hold.clock_peak}) + "\n")
                 records.flush()
                 say(log, f"the hold's peak clock: {hold.clock_peak} MHz (the benches mark a run below 95 % of it)")
-        commands = [c for c in study.commands if not args.only or any(o in c.id for o in args.only.split(","))]
+        commands = selected(study.commands, args.only)
         rounds = hold.runs if (study.variant or any(c.kind == "suite" for c in commands)) else 1
         for round_ in range(rounds):
             for command in commands:
@@ -2638,6 +2752,10 @@ LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4
                         "1 + σ, the cache at most 64 KiB a worker (its entries, the integrator's ruling)"}
 
 
+# D63's proxies for keep's (ii): a lever of TARGETS_ALONE read on the set's other rows through the
+# lever whose change contains its own (the crate alone in one unit through the whole build in one).
+PROXIES = {"cgu-interp": "cgu-all"}
+
 # The commands whose rows are the heap's target rows (A.2), beside `G.interp…`.
 HEAP_TARGETS = ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers")
 
@@ -2684,7 +2802,10 @@ def keep_verdicts(records: list[dict]) -> dict:
             worse = {row: r for row, r in ratios.items()
                      if "| peak commit" not in row and max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
             verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
-                       "ii_rows_above": sorted(worse), "ii": not worse}
+                       "ii_rows_above": sorted(worse), "ii": not worse,
+                       # The commands (ii) read for this lever: under D63 on the owner's Windows
+                       # machine its target rows and prices alone, the guard rows the candidate's.
+                       "ii_commands": sorted({row.split(" | ")[0] for row in ratios})}
             interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
             if family == "cgu" and interp:
                 mean = mean_row(interp, lever)
@@ -2711,10 +2832,12 @@ def keep_verdicts(records: list[dict]) -> dict:
                              for layout in ("L0", "L1") if t.get((lever, layout))}
                 verdict["probe_ms_a_sleep"] = per_sleep
                 verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
-            if family == "heap" and lever == "heap" and any(b == "zeroed" for b in builds):
+            if family == "heap" and "+" not in lever and any(b == "zeroed" for b in builds):
                 # A.2's target rows of the heap: V4's that survived placement — interp, the reference
-                # suite, the collector's heap rows, commit and D59's rows but the long rollback.
-                v4 = {row: ratio_row(t, "heap", base="zeroed") for row, t in rows.items()
+                # suite, the collector's heap rows, commit and D59's rows but the long rollback —, for
+                # the new path and an extra of its own (B.1 (c) beside (d), D62's question 4, on the
+                # rows it ran); not a configuration under D62's switch (`heap+switch`), which is data.
+                v4 = {row: ratio_row(t, lever, base="zeroed") for row, t in rows.items()
                       if "| peak commit" not in row
                       and (row.split(" | ")[0] in HEAP_TARGETS or row.startswith("G.interp"))}
                 v4 = {row: r for row, r in v4.items() if r is not None}
@@ -2741,6 +2864,19 @@ def keep_verdicts(records: list[dict]) -> dict:
                         prices[row] = {"ratio": ratio, "under_twice": ratio < 2.0}
             verdict["iii_prices"] = prices
             report["levers"][lever] = verdict
+        # D63 on the release machine: a lever of TARGETS_ALONE ran its target rows alone; its (ii)
+        # on the set's other rows is the whole build in one unit's, whose change contains its own.
+        for alone_name, whole_name in PROXIES.items():
+            alone_v, whole_v = report["levers"].get(alone_name), report["levers"].get(whole_name)
+            if not alone_v or not whole_v:
+                continue
+            others = sorted(set(whole_v["rows"]) - set(alone_v["rows"]))
+            if others:
+                above = [row for row in others if row in whole_v["ii_rows_above"]]
+                alone_v["ii_proxy"] = {"by": whole_name, "rows": others, "rows_above": above,
+                                       "commands": sorted({row.split(" | ")[0] for row in others})}
+                alone_v["ii_own"] = alone_v["ii"]
+                alone_v["ii"] = alone_v["ii"] and not above
         if "cgu-all" in report["levers"] and "cgu-interp" in report["levers"]:
             whole, alone = (report["levers"][n].get("interp_mean") for n in ("cgu-all", "cgu-interp"))
             if whole and alone:
@@ -2780,6 +2916,14 @@ def print_verdicts(verdicts: dict) -> None:
             print(f"\n(i) threshold: {v.get('i', 'not computed here')}; (ii) no row above 1 + σ: {v['ii']}"
                   + (f" ({len(v['ii_rows_above'])} rows above)" if v["ii_rows_above"] else "")
                   + "; (iii) prices: " + ("; ".join(prices) if prices else "none read here"))
+            print(f"\n(ii) read on: {', '.join(v.get('ii_commands') or []) or 'no row'}")
+            if v.get("ii_proxy"):
+                proxy = v["ii_proxy"]
+                above = f"{len(proxy['rows_above'])} rows above 1 + σ" if proxy["rows_above"] else "none above 1 + σ"
+                print(f"(ii) on {', '.join(proxy['commands'])} read through {proxy['by']} (D63): {above}; "
+                      f"its own rows: {v['ii_own']}")
+            if v.get("against_zeroed") is not None:
+                print(f"against zeroed-semispaces (A.2's V4 numbers) on {len(v['against_zeroed'])} rows")
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
                   f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
@@ -2803,7 +2947,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--lock", default=os.environ.get("MT_MEASURING_LOCK"), metavar="FILE",
                      help="the measuring lock (default $MT_MEASURING_LOCK; none without either)")
     run.add_argument("--builds", metavar="DIR", help="a variant's build trees (git archives of HEAD, D.2)")
-    run.add_argument("--only", metavar="IDS", help="the commands whose ids contain one of these")
+    run.add_argument("--only", metavar="IDS", help="the commands named by these ids, or whose ids contain one of "
+                                                   "them (an item naming an id exactly selects that command alone)")
     run.add_argument("--pad", type=int, default=0, metavar="N", help="MT_PAD's bytes (D.6; default 0)")
     run.add_argument("--limit", type=float, default=7200.0, metavar="S", help="each command's limit (default 7200 s)")
     run.add_argument("--build-limit", type=float, default=3600.0, metavar="S", help="each build step's limit")
@@ -2850,6 +2995,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="this machine's seed of C.1's second layout: L1 is -C metadata=placement-N")
     run.add_argument("--extra", action="append", metavar="NAME=COMMIT",
                      help="a lever set's optional extra candidate, a build pair of its own at L0 and L1 (repeated)")
+    run.add_argument("--extra-only", metavar="IDS",
+                     help="the commands the --extra pairs run, as --only names them (default: every command)")
     plan = sub.add_parser("plan", help="the holds of SET projected from an earlier run's records, split by --only "
                                        "where a hold passes --split-at minutes (ADR-026 B.6 item 3)")
     plan.add_argument("set")
@@ -2861,6 +3008,7 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--split-at", type=float, default=SPLIT_MINUTES, metavar="MIN")
     plan.add_argument("--fixed", type=float, metavar="S", help="a part's fixed seconds (default: as measured)")
     plan.add_argument("--extra", action="append", metavar="NAME=COMMIT", help="as run's")
+    plan.add_argument("--extra-only", metavar="IDS", help="as run's")
     plan.add_argument("--json", action="store_true")
     keep = sub.add_parser("keep", help="A.1's ρ₀, ρ₁ and σ of every row of a lever set's records and each lever's "
                                        "verdict per rule (ADR-026 B.6 item 4)")
@@ -2897,7 +3045,7 @@ def main(argv: list[str] | None = None) -> int:
             study = studies(plan_facts).get(args.set)
             if study is None:
                 parser.error(f"no set {args.set!r}")
-            study = with_extras(study, args.extra)
+            study = with_extras(study, args.extra, args.extra_only)
             shares = repeat_shares(read_records(args.repeats_from)) if args.repeats_from else None
             projected = plan_holds(study, records, plan_facts.system, runs=args.runs, shares=shares,
                                    split=args.split_at, fixed=args.fixed)
@@ -2970,7 +3118,7 @@ def main(argv: list[str] | None = None) -> int:
     if study is None:
         parser.error(f"no set {args.set!r}: {', '.join(all_sets)}")
     try:
-        study = with_extras(study, args.extra)
+        study = with_extras(study, args.extra, args.extra_only)
     except RuntimeError as error:
         parser.error(str(error))
     args.build = (args.build or []) + list(args.extra or [])
@@ -2981,9 +3129,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.set == "code2" and "code2" not in choices:
         parser.error("code2 takes the code set's first session: --code-from DIR (H.6)")
     if args.dry_run:
-        for c in study.commands:
-            if args.only and not any(o in c.id for o in args.only.split(",")):
-                continue
+        for c in selected(study.commands, args.only):
             for config in study.configs_of(c):
                 print(f"{c.id} [{config.name}]: {c.name} {' '.join(c.args)}".rstrip())
         return 0

@@ -694,6 +694,21 @@ class LeversDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "a lever set's"):
             ps.with_extras(ps.studies(RELEASE)["C"], ["x=y"])
 
+    def test_only_names_a_command_exactly_or_by_a_part(self):
+        # plan's groups name ids exactly: `G.family_costs-1` is a part of `G.family_costs-15`'s id,
+        # and a hold given it alone must not run the other (the D63 plan's holds put them apart).
+        cgu = ps.studies(RELEASE)["lever-cgu"]
+
+        def ids(only):
+            return [c.id for c in ps.selected(cgu.commands, only)]
+
+        self.assertEqual(ids("G.family_costs-1"), ["G.family_costs-1"])
+        self.assertEqual(ids("G.tx_costs,G.family_costs-1"), ["G.tx_costs", "G.family_costs-1"])
+        self.assertEqual(ids("G.family_costs"), ["G.family_costs-1", "G.family_costs-15"], "a part: every match")
+        self.assertEqual(ids("interp,cgu"), ["G.interp-reference", "G.interp-1", "cgu.build"])
+        self.assertEqual(ids(None), [c.id for c in cgu.commands])
+        self.assertEqual(ids("no-such-command"), [])
+
     def test_the_seed_is_the_first_that_moves_the_dispatch_loop(self):
         offsets = {None: 1600, "-C metadata=placement-1": 1600, "-C metadata=placement-2": 96,
                    "-C metadata=placement-3": 512}
@@ -1136,6 +1151,132 @@ class TimerAndSegmentRulesTests(unittest.TestCase):
             record["command"] = "ts.commit-process-spawn"
         segment = ps.keep_verdicts(records)["Windows lever-timer-segment"]["levers"]["segment"]
         self.assertTrue(segment["i"], "the small allocations 40 % faster at both layouts")
+
+
+def lever_runs(set_name: str, command: str, values: dict[str, float], rounds: int = 3) -> list[dict]:
+    """Runs of one command in a lever set, ``values`` a configuration's seconds every round: a suite's
+    wall time, or `interp`'s loop under the reference executor for a ``G.interp…`` command."""
+    out = []
+    for config, value in values.items():
+        for k in range(rounds):
+            run = {"kind": "run", "set": set_name, "command": command, "config": config, "round": k, "status": 0}
+            if command.startswith("G.interp"):
+                run.update(seconds=9.0, kind_of_command="bench", argv=["/t/platform_costs-0123456789abcdef"],
+                           stdout=interp_table({("loop", "reference"): value}))
+            else:
+                run.update(seconds=value, kind_of_command="suite", argv=["/t/manytalk", "test", "--coverage"])
+            out.append(run)
+    return out
+
+
+def at_both(**builds: float) -> dict[str, float]:
+    """Each build's value at L0 and L1 alike."""
+    return {f"{b.replace('_', '-')}-{layout}": v for b, v in builds.items() for layout in ("L0", "L1")}
+
+
+class LeanGuardsTests(unittest.TestCase):
+    """The owner's decision D63 (2026-11-05; ADR-026 C.3, C.4): each machine's lever sets, an extra
+    pair on some rows alone, and keep's reading of them."""
+
+    def test_each_machine_s_sets_as_d63_runs_them(self):
+        win, mac = ps.studies(WINDOWS), ps.studies(RELEASE)
+
+        def ids(st):
+            return [c.id for c in st.commands]
+
+        def under(st, cid):
+            return [c.name for c in st.configs_of(next(c for c in st.commands if c.id == cid))]
+
+        def rounds(st, cid):
+            return next(c for c in st.commands if c.id == cid).rounds
+
+        # The owner's Windows machine: each lever on its own target rows and prices alone.
+        self.assertEqual(ids(win["lever-cgu"]), ["G.interp-reference", "G.interp-1", "G.suite-reference", "cgu.build"])
+        heap = win["lever-heap"]
+        self.assertEqual(ids(heap), ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.tx_costs",
+                                     "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers", "heap.charge"])
+        self.assertEqual(under(heap, "heap.charge")[-4:], ["zeroed-L0", "zeroed-L1", "heap+switch-L0", "heap+switch-L1"],
+                         "the references on every target row of the heap")
+        self.assertNotIn("heap+switch-L0", under(heap, "heap.commit"))
+        ts = win["lever-timer-segment"]
+        self.assertEqual(ids(ts), ["G.suite-reference", "G.suite-63-default", "ts.timer", "ts.commit-process-spawn",
+                                   "ts.suite-15"])
+        self.assertEqual(under(ts, "ts.timer"), ["base-L0", "base-L1", "timer-L0", "timer-L1"])
+        self.assertEqual(under(ts, "G.suite-reference"), ["base-L0", "base-L1", "segment-L0", "segment-L1"])
+        self.assertEqual(len(under(ts, "G.suite-63-default")), 6, "the timer's price, the segment heap's target")
+        self.assertEqual(ids(win["lever-cache"]), ["G.interp-reference", "G.interp-1", "G.suite-reference",
+                                                   "cache.suite-15", "G.suite-63-default", "cache.level0-idle-0",
+                                                   "cache.level0-idle-1280", "cache.level0-idle-2560"])
+        candidate = win["lever-candidate"]
+        self.assertIn("G.family_costs-15", ids(candidate), "the guard rows once, in the candidate's session")
+        self.assertEqual((rounds(candidate, "G.family_costs-1"), rounds(candidate, "G.tx_costs")), (3, None))
+        # The release machine: the guard rows at three rounds beside the targets at their own, the
+        # crate alone on its targets; the heap's rows all A.1 (ii)'s there.
+        cgu = mac["lever-cgu"]
+        self.assertEqual(ids(cgu)[:7], ["G.interp-reference", "G.interp-1", "G.suite-reference",
+                                        "G.suite-15-default", "G.tx_costs", "G.family_costs-1", "G.family_costs-15"])
+        self.assertEqual((rounds(cgu, "G.interp-1"), rounds(cgu, "G.tx_costs"), rounds(cgu, "cgu.build")), (None, 3, 3))
+        self.assertEqual(under(cgu, "G.tx_costs"), ["base-L0", "base-L1", "cgu-all-L0", "cgu-all-L1"])
+        self.assertIn("cgu-interp-L1", under(cgu, "G.suite-reference"))
+        self.assertEqual({rounds(mac["lever-heap"], c) for c in ids(mac["lever-heap"])}, {3})
+        cache = mac["lever-cache"]
+        self.assertEqual((rounds(cache, "G.suite-15-default"), rounds(cache, "G.family_costs-15")), (None, 3),
+                         "15 workers, the Mac's default, a target")
+        self.assertEqual(ps.studies(RELEASE)["lever-candidate"].commands, mac["lever-candidate"].commands)
+
+    def test_an_extra_pair_on_some_rows_alone(self):
+        heap = ps.with_extras(ps.studies(WINDOWS)["lever-heap"], ["heap-c=abc123"], "G.interp,G.suite-reference")
+        for cid, runs in (("G.interp-1", True), ("G.suite-reference", True), ("heap.gc_costs", False),
+                          ("G.tx_costs", False)):
+            command = next(c for c in heap.commands if c.id == cid)
+            self.assertEqual("heap-c-L0" in [c.name for c in heap.configs_of(command)], runs, cid)
+        commit = next(c for c in heap.commands if c.id == "heap.commit")
+        self.assertNotIn("heap+switch-L0", [c.name for c in heap.configs_of(commit)], "its own skips kept")
+        everywhere = ps.with_extras(ps.studies(RELEASE)["lever-heap"], ["heap-c=abc123"])
+        self.assertTrue(all("heap-c-L1" in [c.name for c in everywhere.configs_of(c)] for c in everywhere.commands))
+        with self.assertRaisesRegex(RuntimeError, "no --extra given"):
+            ps.with_extras(ps.studies(WINDOWS)["lever-heap"], [], "G.interp")
+        with self.assertRaisesRegex(RuntimeError, "no command"):
+            ps.with_extras(ps.studies(WINDOWS)["lever-heap"], ["heap-c=abc123"], "no-such-command")
+
+    def test_keep_reads_the_heap_s_extra_tip_against_zeroed(self):
+        hold = {"kind": "hold", "set": "lever-heap", "machine": {"system": "Windows", "processor": "AMD"}}
+        # (d) at V4's numbers, (c) 10 % above them on the rows it ran, the collector's row without it.
+        records = ([hold] + lever_runs("lever-heap", "G.suite-reference", at_both(base=100.0, zeroed=80.0, heap=80.0,
+                                                                                    heap_c=88.0))
+                   + lever_runs("lever-heap", "G.interp-reference", at_both(base=50.0, zeroed=40.0, heap=40.0,
+                                                                              heap_c=44.0))
+                   + lever_runs("lever-heap", "heap.gc_costs", at_both(base=10.0, zeroed=8.0, heap=8.0)))
+        levers = ps.keep_verdicts(records)["Windows lever-heap"]["levers"]
+        self.assertTrue(levers["heap"]["i"])
+        self.assertEqual(len(levers["heap"]["against_zeroed"]), 4, "the suite, interp's two times, the collector")
+        tip = levers["heap-c"]
+        self.assertEqual(tip["family"], "heap")
+        self.assertFalse(tip["i"], "B.1 (c) misses V4's numbers here")
+        self.assertEqual({row.split(" | ")[0] for row in tip["against_zeroed"]}, {"G.suite-reference",
+                                                                                    "G.interp-reference"})
+        self.assertEqual(tip["ii_commands"], ["G.interp-reference", "G.suite-reference"])
+        self.assertNotIn("i", levers["zeroed"], "a reference has no rule of its own")
+
+    def test_keep_reads_the_crate_alone_through_the_whole_build_on_its_other_rows(self):
+        hold = {"kind": "hold", "set": "lever-cgu", "machine": {"system": "macOS", "model": "Mac16,6"}}
+
+        def verdicts(tx_whole: float):
+            records = ([hold] + lever_runs("lever-cgu", "G.suite-reference", at_both(base=100.0, cgu_all=97.0,
+                                                                                       cgu_interp=98.0))
+                       + lever_runs("lever-cgu", "G.tx_costs", at_both(base=30.0, cgu_all=tx_whole)))
+            return ps.keep_verdicts(records)["macOS lever-cgu"]["levers"]
+
+        levers = verdicts(33.0)
+        alone = levers["cgu-interp"]
+        self.assertEqual(alone["ii_commands"], ["G.suite-reference"])
+        self.assertTrue(alone["ii_own"])
+        self.assertEqual(alone["ii_proxy"]["commands"], ["G.tx_costs"])
+        self.assertEqual(alone["ii_proxy"]["rows_above"], ["G.tx_costs | wall, s"])
+        self.assertFalse(alone["ii"], "the whole build's loss on a row the crate alone did not run")
+        self.assertFalse(levers["cgu-all"]["ii"])
+        self.assertNotIn("ii_proxy", levers["cgu-all"])
+        self.assertTrue(verdicts(29.9)["cgu-interp"]["ii"])
 
 
 class CommandLineTests(unittest.TestCase):

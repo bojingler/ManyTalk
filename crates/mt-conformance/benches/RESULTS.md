@@ -16657,6 +16657,30 @@ and Q1.
   reference suite's code range (0.980 to 1.000; the code set ran no suite at 15 or 63 workers);
   at 15 workers 1.011 does not.
 
+## The platform levers (ADR-026): the release machine
+
+*ADR-026's levers on the release machine (C.3; the owner's decisions D62 and D63): each lever's set
+over the base pair K and the lever's own pair at two code layouts, its target rows at five rounds,
+the guard rows at three. Slice WS-P4.2's section. The heading names no baseline, so
+`tools/baseline_check.py` keeps reading the release tree's section.*
+
+To be written by slice WS-P4.2.
+
+## The platform levers (ADR-026): the owner's Windows machine
+
+*ADR-026's levers on the owner's Windows machine (C.3; the owner's decisions D62 and D63): each
+lever's set over the base pair and the lever's own pair at two code layouts, its target rows alone,
+the guard rows once, in the combined candidate's session. Slice WS-P4.3's section.*
+
+To be written by slice WS-P4.3.
+
+## The platform levers (ADR-026): the verdicts
+
+*A.1's rules over both machines' sections, each lever kept or not, and the combined candidate
+(slice WS-P4.4).*
+
+To be written by slice WS-P4.4.
+
 ## Commands
 
 ```
