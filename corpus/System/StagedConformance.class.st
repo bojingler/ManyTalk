@@ -13,9 +13,9 @@ language (ADR-022 A.3). My fields, each a Symbol, an Array of Symbols or Integer
 name what 0.2 provides and what it leaves out, each refusal tested by the row named (rows
 R-21.1-01 to R-21.1-08 of the conformance matrix):
 
-- version: the release version, '0.2.0' (ADR-021 G.2; ADR-022 M as the owner's decision D47
-  amends it) — the version manytalk --version prints; no primitive answers the binary's version
-  in the image, so the record states it and crates/manytalk/tests/statement.rs checks the two
+- version: the release version, '0.2.1' (ADR-021 G.2; ADR-026 D (a), the owner's decision
+  D62) — the version manytalk --version prints; no primitive answers the binary's version in
+  the image, so the record states it and crates/manytalk/tests/statement.rs checks the two
   agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
 - levelZero: the session's Level 0 mode (R-21.1-01; ADR-022 A.3) — off by default; one entry
@@ -78,7 +78,7 @@ StagedConformance class >> initialize [
 	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
 	against manytalk --version."
 	Current := self basicNew
-		setVersion: '0.2.0'
+		setVersion: '0.2.1'
 		stages: #(1 2 3 4 5 6)
 		levelZero: #disabled
 		replay: #absent
@@ -208,7 +208,7 @@ StagedConformance >> platforms [
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
-	"'ManyTalk 0.2.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	"'ManyTalk 0.2.1 (the reference language, stages 1 to 6, Level 0 disabled)', or under
 	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3)."
 	aStream
 		nextPutAll: 'ManyTalk ';
