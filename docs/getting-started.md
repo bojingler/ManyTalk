@@ -27,6 +27,26 @@ scripts/check.sh            # every gate: rustfmt, build, tests, clippy, rustdoc
 On Windows a running `manytalk.exe` — a `serve` left running — keeps `cargo build` from replacing it
 (`failed to remove file … (os error 5)`): stop it first (ADR-024 B.14).
 
+A build for the processor at hand is a source build of your own, never an archive or a gate's
+binary (ADR-026 B.7; the owner's decision D61). With `-C target-cpu=x86-64-v3` the compiler may
+use AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT and MOVBE beside x86-64-v2's instructions. Measured
+under Linux on a Zen 5 processor, such a build ran the reference suite in 0.885 of the default
+build's time (0.884 to 0.886 over two code layouts) and the interpreter's loops in 0.87 to 0.98 of
+it (ADR-025 V5); on Windows it is not measured. `RUSTFLAGS` replaces `.cargo/config.toml`'s Windows
+flags — the C runtime linked in, the main thread's 8 MiB stack (ADR-024 A.4) —, so give them with
+it, in Git Bash:
+
+```sh
+RUSTFLAGS="-C target-feature=+crt-static -C link-arg=/STACK:8388608 -C target-cpu=x86-64-v3" \
+    cargo build --release -p manytalk
+python3 tools/pe_imports.py target/release/manytalk.exe --check   # no C runtime DLL, an 8 MiB stack
+```
+
+The binary runs only on a processor with those instructions. They came with Intel's Haswell
+generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (2021), and every
+Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
+`scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
+
 The release archive is the other way in: `manytalk-0.2.0-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
