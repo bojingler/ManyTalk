@@ -195,6 +195,16 @@ from 0.1.0 on.
   named by their commands, and `commit`'s second semispace and warm writes and `level0_costs`'
   idle tables are read; a bracketed run repeated at the quiet limit counts once. Tests on fixtures
   cut from the round's records. Measuring only: nothing ships.
+- The platform levers' measurements on the owner's Windows machine (ADR-026 C.3, D63; slice
+  WS-P4.3), measuring only: each lever on its own target rows at five rounds, seventeen holds at
+  two code layouts with ProBalance off (D57), in `crates/mt-conformance/benches/RESULTS.md`'s
+  section "The platform levers (ADR-026): the owner's Windows machine". One codegen unit leaves
+  the interpreter's loops at 0.99 of the base's time; the heap's access path (B.1 (d)) takes them
+  to 0.80 to 0.95 and the reference suite to 0.91 and 0.90, still up to 16 % above the zeroed
+  semispaces'; the timer's probe sleeps 1.995 ms; the segment heap's small allocations take 0.63
+  to 0.78 of the base's time; the method cache leaves the reference suite at 0.96 and 0.99. The
+  guard rows wait for the candidate's session (D63). Data, not checks: D39's checks are
+  untouched, and the verdicts are WS-P4.4's.
 
 ## [0.2.0] - 2026-11-02
 

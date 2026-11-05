@@ -16672,7 +16672,1272 @@ To be written by slice WS-P4.2.
 lever's set over the base pair and the lever's own pair at two code layouts, its target rows alone,
 the guard rows once, in the combined candidate's session. Slice WS-P4.3's section.*
 
-To be written by slice WS-P4.3.
+The round's levers on the owner's Windows machine, slice WS-P4.3 (ADR-026 C.3, and C.4 as the
+owner's decision D63 amends it): each lever's set on its own target rows and prices (A.2) alone —
+the base pair and each lever's pair, every build at its two layouts (C.1), alternating run by run
+between invocations, the order reversed every other round, five rounds and C.3's three-round rows
+—, A.1's guard rows read once, in the combined candidate's session (a later window). **Numbers and
+`keep`'s output only**: the verdicts and their wording are P4.4's ("The platform levers (ADR-026):
+the verdicts"), and a lever's guard rows on this machine come with the candidate's session.
+Measured on 2026-11-05 in the holds below, every one under the driver `tools/platform_study.py` of
+ws-p4.1b's 774f9929 (the kit's D63 form, merged into main as it is).
+
+**Commits.** The round's base is K = `1ce847dd`, main with the kit merged and no shipped code
+changed; each lever is measured from its measuring branch, a merge of the lever onto K, so that
+every tree carries the kit (ADR-026's notes of P4.1, finding 2). Every commit travelled to the
+machine in one `git bundle` and was cloned there, the clone's `HEAD` checked (774f9929); every
+build is a `git archive` of its commit in a tree of its own, named by what it builds:
+
+| role | commit | what it measures |
+|---|---|---|
+| `base` (`lever-cgu`, `lever-heap`, `lever-timer-segment`) | `1ce847dd` (K) | the round's base pair |
+| `cgu-all` | `5e31e6b3` (measure/cgu-all) | B.2 (a): `[profile.release] codegen-units = 1` |
+| `cgu-interp` | `879b8dd9` (measure/cgu-interp) | B.2 (b): `[profile.release.package.mt-interp] codegen-units = 1` |
+| `heap` | `5b79cb93` (measure/n3.1-d) | B.1 (d) on (c), with D62's switch: the heap's lever |
+| `heap-c` (an extra pair, on `interp` under both executors and the reference suite alone) | `7fde533f` (measure/n3.1-c) | B.1 (c), D62's question 4 (the integrator's ruling) |
+| `zeroed` | `1ce847dd` (K) with the features `manytalk/zeroed-semispaces`, `mt-conformance/zeroed-semispaces` | V4's numbers, A.2's reference for the heap |
+| `heap+switch` | the `heap` builds, run with `--zeroed-semispaces` | D62's addition, data beside `zeroed` |
+| `timer` | `f09c2c09` (measure/n3.2) | B.4: the timer thread |
+| `segment` | `26dec425` (measure/n3.3) | B.3: the segment heap |
+| `base` (`lever-cache`) | `99e8acf5` (measure/k-inline) | K with WS-N3.1's `#[inline]` on `committed_words` alone (the integrator's ruling: the identity index is not charged the call the heap's lever removes) |
+| `cache` | `3de7e187` (measure/a13.1-w) | B.5: 1 024 sets × 2 ways, the identity index, LRU, onto k-inline |
+
+**The builds** (C.1): each commit's release build and its benches (the bench profile), made by the
+driver before the first hold (`run SET --only no-such-command --no-hold`, one part a set), at L0 as
+Cargo builds the commit and at L1 with `-C metadata=placement-1` (C.1's seed on this machine, N = 1,
+P4.1's notes), every `RUSTFLAGS` after the commit's own `.cargo/config.toml` table, every
+`manytalk.exe` checked by its own commit's `tools/pe_imports.py --check` (no C runtime DLL, an 8 MiB
+main stack; the segment heap's two with their manifest's `heapType SegmentHeap`), the hot functions'
+addresses from the linker's map (the image's preferred base 0x140000000; a page offset holds in
+every run). B.2's check of a one-unit build at L1: the seed moves `step::<Plain>` in both (`cgu-all`
+3 872 → 3 696, `cgu-interp` 3 184 → 3 616), so every L1 is the reseeded build. No hold rebuilt a
+build or rewrote an image: every hold's builds are these, their code digests checked against these
+records after each hold.
+
+| set | build | tree | commit | flags, features | `manytalk.exe` SHA-256 | bytes | code sections' SHA-256 | `.text`, bytes | `step::<Plain>`: address, page offset | `send_at::<Plain>` | image |
+|---|---|---|---|---|---|---:|---|---:|---|---|---|
+| `lever-cgu` | `base-L0` | `k485137beb1a` | `1ce847dd` (K) | none | `e41b1535…cc4a` | 5 486 592 | `6cdc79213214ccf4` | 4 426 240 | 0x14019f6c0, 1 728 | 0x1400e0680, 1 664 | `469685d6…bfe8` |
+| `lever-cgu` | `base-L1` | `kc5c2c013555` | `1ce847dd` (K) | `-C metadata=placement-1` | `3ab36005…7214` | 5 486 592 | `f80d9d38c3bce196` | 4 426 240 | 0x1401a0af0, 2 800 | 0x1400e0680, 1 664 | `469685d6…bfe8` |
+| `lever-cgu` | `cgu-all-L0` | `kc8e9e32b8c0` | `5e31e6b3` (measure/cgu-all) | none | `e3291fb8…16f1` | 5 072 896 | `9c5076f8e6f4948f` | 4 155 392 | 0x1400cbf20, 3 872 | 0x1400b6550, 1 360 | `469685d6…bfe8` |
+| `lever-cgu` | `cgu-all-L1` | `k94b01ca8a65` | `5e31e6b3` (measure/cgu-all) | `-C metadata=placement-1` | `a2e968de…3c75` | 5 072 896 | `fb1cb90d79ede66a` | 4 155 392 | 0x1400dae70, 3 696 | 0x1400b6550, 1 360 | `469685d6…bfe8` |
+| `lever-cgu` | `cgu-interp-L0` | `k35356c59b54` | `879b8dd9` (measure/cgu-interp) | none | `9ea64cfb…9d11` | 5 401 600 | `a58ecccac2f1403c` | 4 375 552 | 0x1400e8c70, 3 184 | 0x1400c7ee0, 3 808 | `469685d6…bfe8` |
+| `lever-cgu` | `cgu-interp-L1` | `kcda719fc5ae` | `879b8dd9` (measure/cgu-interp) | `-C metadata=placement-1` | `240b80f6…baf1` | 5 401 600 | `1dea10aed684d78a` | 4 375 552 | 0x1400e2e20, 3 616 | 0x1400c7ee0, 3 808 | `469685d6…bfe8` |
+| `lever-heap` | `heap-L0` | `ka5b11d7c9db` | `5b79cb93` (measure/n3.1-d) | none | `1bacc069…19ad` | 5 464 064 | `883060fe2aed78e5` | 4 398 592 | 0x140197810, 2 064 | 0x1400df130, 304 | `469685d6…bfe8` |
+| `lever-heap` | `heap-L1` | `k34db9315d4d` | `5b79cb93` (measure/n3.1-d) | `-C metadata=placement-1` | `8254e468…cb5d` | 5 464 064 | `d5196a96e7e715dd` | 4 398 592 | 0x1401985b0, 1 456 | 0x1400df130, 304 | `469685d6…bfe8` |
+| `lever-heap` | `zeroed-L0` | `k70aaf10e4ab` | `1ce847dd` (K) | none; `manytalk/zeroed-semispaces`, `mt-conformance/zeroed-semispaces` | `8a54498e…3d7a` | 5 422 592 | `62cea919bbb9d2e9` | 4 363 264 | 0x1401a12d0, 720 | 0x1400dceb0, 3 760 | `469685d6…bfe8` |
+| `lever-heap` | `zeroed-L1` | `ka12212e305c` | `1ce847dd` (K) | `-C metadata=placement-1`; `manytalk/zeroed-semispaces`, `mt-conformance/zeroed-semispaces` | `a23b29b0…3180` | 5 422 592 | `f3cefe68d9e1e731` | 4 363 264 | 0x1401a2a20, 2 592 | 0x1400dceb0, 3 760 | `469685d6…bfe8` |
+| `lever-heap` | `heap-c-L0` | `k0366b8db4b7` | `7fde533f` (measure/n3.1-c) | none | `730372f3…bb84` | 5 478 400 | `262e6493998f2987` | 4 414 976 | 0x140196720, 1 824 | 0x1400deb60, 2 912 | `469685d6…bfe8` |
+| `lever-heap` | `heap-c-L1` | `k894a8a67789` | `7fde533f` (measure/n3.1-c) | `-C metadata=placement-1` | `926e8e2c…1d0a` | 5 477 888 | `dbf7b0c4620de5a0` | 4 414 976 | 0x140197fc0, 4 032 | 0x1400deb60, 2 912 | `469685d6…bfe8` |
+| `lever-timer-segment` | `timer-L0` | `kdc87c9e3db4` | `f09c2c09` (measure/n3.2) | none | `93324a89…204b` | 5 501 952 | `5c79cb4193452ae8` | 4 435 968 | 0x1401e7910, 2 320 | 0x1400dde90, 3 728 | `469685d6…bfe8` |
+| `lever-timer-segment` | `timer-L1` | `k6ad93a2b8d4` | `f09c2c09` (measure/n3.2) | `-C metadata=placement-1` | `820aae01…7c6b` | 5 501 952 | `9634eb1fb8a47508` | 4 435 968 | 0x1401e78f0, 2 288 | 0x1400ddec0, 3 776 | `469685d6…bfe8` |
+| `lever-timer-segment` | `segment-L0` | `kbfc7fd2f629` | `26dec425` (measure/n3.3) | none | `8710bb1f…4f54` | 5 487 616 | `05dbf6ff6432f43b` | 4 426 240 | 0x14019f6c0, 1 728 | 0x1400e0680, 1 664 | `469685d6…bfe8` |
+| `lever-timer-segment` | `segment-L1` | `k7cb73f09e3f` | `26dec425` (measure/n3.3) | `-C metadata=placement-1` | `f81200f5…f7a6` | 5 487 616 | `dcee2245ac4e8ab0` | 4 426 240 | 0x1401a0af0, 2 800 | 0x1400e0680, 1 664 | `469685d6…bfe8` |
+| `lever-cache` | `base-L0` | `k589c15e6076` | `99e8acf5` (measure/k-inline) | none | `ab1956e0…c90a` | 5 488 640 | `fa11271a2b0e6269` | 4 428 800 | 0x14019f470, 1 136 | 0x1400e0160, 352 | `469685d6…bfe8` |
+| `lever-cache` | `base-L1` | `k02a3634f900` | `99e8acf5` (measure/k-inline) | `-C metadata=placement-1` | `c157ac52…7445` | 5 488 640 | `e7465156b7f6838e` | 4 428 800 | 0x1401a0890, 2 192 | 0x1400e0160, 352 | `469685d6…bfe8` |
+| `lever-cache` | `cache-L0` | `k5b0970d4335` | `3de7e187` (measure/a13.1-w) | none | `644e0d72…3bad` | 5 489 664 | `ef6797ddf680d98d` | 4 429 824 | 0x14019f3f0, 1 008 | 0x1400e09f0, 2 544 | `469685d6…bfe8` |
+| `lever-cache` | `cache-L1` | `k24d628f95f8` | `3de7e187` (measure/a13.1-w) | `-C metadata=placement-1` | `4ce894e8…6636` | 5 489 664 | `deb972ea255f0371` | 4 429 824 | 0x1401a0810, 2 064 | 0x1400e09f0, 2 544 | `469685d6…bfe8` |
+
+**The default build is main's** (H.7's D.1): `base-L0`'s code sections hash to
+`6cdc79213214ccf48c4792309bea7c01556319e50954491b2a5855e879278a98` (`.text`, 4 426 240 bytes), the
+driver's `--expect-default 6cdc79213214ccf4` holding in the preparation's three K-based parts and in
+every hold of `lever-cgu`, `lever-heap` and `lever-timer-segment`. The cache's base,
+`measure/k-inline`, is not main's code: its code sections hash to
+`fa11271a2b0e6269a3bd54a540b640c1a44e5c44b3a2154fbfe5db2d4de29d9a` (`.text` 4 428 800 bytes; at L1
+`e7465156b7f6838e…`), the same in every cache hold as in the preparation (no `--expect-default`
+there, the plan's lines). Every image the builds made from their trees' corpus is main's,
+`469685d6…bfe8` (12 810 920 bytes).
+
+**The machine**, as `tools/machine.py describe` names it: AMD Ryzen Threadripper PRO 9985WX 64-Cores
+(Windows): 64 cores, 128 logical processors in 2 processor groups of up to 64 (available_parallelism
+64); 255 GiB of memory; caches L1d 48 KiB 12-way, L1i 32 KiB 8-way and L2 1 MiB 16-way, each shared
+by a core's 2 logical processors, L3 32 MiB 16-way shared by 16, 64-byte lines. **The system** as
+`tools/platform_study.py state` read it at every part, the same each time: Windows 11 Pro, build
+10.0.26300, the power plan High performance (`8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`),
+virtualization-based security running with HVCI, Defender's real-time protection on; 4 KiB pages; a
+standard installation (D55): nothing was changed for the round. **Process Lasso's ProBalance** was
+off throughout: `prolasso.ini`'s `OocOn=false` (written 2026-11-02 18:39:55) read before every hold
+(D57), and its log has no entry in any hold's window (the holds' table).
+
+**The toolchain:** rustc 1.99.1 (58cf8f9c3 2026-10-13, LLVM 23.1.1) and cargo 1.99.1 (5f94df478
+2026-08-27); the work directory carries the override `1.99.1`, but inside the checkout and the build
+trees the repository's `rust-toolchain.toml` (`stable`) is the nearer and wins — the account's
+`stable`, the same compiler (ADR-025's notes of P3.3, finding 1); the driver checked `rustc 1.99.1`
+at the start of every part.
+
+**Method** (C.3; ADR-025 D.4, D.5 as the kit runs them). A hold is one job on the machine, started
+detached through WMI and limited to 3 600 s: one driver invocation, the plan's line — `python
+tools/platform_study.py run SET --out DIR --lock WORKDIR\MEASURING --builds DIR --seed 1
+[--expect-default 6cdc79213214ccf4] --build ROLE=COMMIT … [--extra heap-c=measure/n3.1-c
+--extra-only G.interp-reference,G.interp-1,G.suite-reference] --only IDS --limit 3300` — under
+`tools/proctree.py` (a Job Object stopping the whole tree), its limit what was left of the hold's.
+No `--runs`: each command ran its own rounds, five, and three for C.3's rows (`heap.gc_costs`,
+`heap.d59-sched`, `ts.timer`, the cache's idle rows and the clean build). Each part takes the lock,
+checks the toolchain and its builds (none rebuilt, no image rewritten), reads its idle floor — ten
+readings of the total CPU usage, user + sys over two seconds, `GetSystemTimes` summed over both
+groups — and begins only below the quiet limit, 1 % (D55), a part its floor refuses retrying once
+with `--no-build` (B.6 item 2); it opens with the clock probe's short form (unpinned and on the
+best-ranked processor; H.2) and runs its commands, the configurations alternating run by run, their
+order reversed every other round, each after a reading below 1 % (waited for at most 60 s) and read
+again after it, every bench marking and repeating once a timed run read at 1 % or more and keeping
+it marked when both tries read so, a suite run read so repeated once by the driver. No warm-up (the
+warm rule is the release machine's). Before each hold ProBalance's state was read and the machine
+checked free of the study's processes and locks; after it, Process Lasso's log was counted over the
+hold's window. The machine was not contacted during a hold before its projected end, and then
+polled at most every 2 minutes for the job's end (each poll an `ssh` that starts PowerShell there;
+their times are in the slice's progress file). The holds, back to back from 2026-11-05 01:17:
+
+| hold | `run SET --only IDS` | start–end | floor, % (ten readings) | the commands' readings, % | marked | ProBalance | exit |
+|---|---|---|---|---|---|---|---|
+| H01 | `lever-cgu --only G.interp-reference,cgu.build` | 01:17–01:52 (35 min) | 0.70 (0.51–1.51) | 0.40–1.91 | 5 of 40 commands read at the limit; timed runs: 242, 38 repeated, 31 kept marked; 8 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H02 | `lever-cgu --only G.interp-1` | 01:53–02:24 (31 min) | 0.47 (0.33–1.02) | 0.37–1.31 | 1 of 31 commands read at the limit; timed runs: 242, 36 repeated, 28 kept marked; 5 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H03 | `lever-cgu --only G.suite-reference` | 02:27–02:52 (25 min) | 0.40 (0.33–1.72) | 0.29–1.96 | 3 of 33 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 0 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H04 | `lever-heap --only G.interp-reference,heap.charge` | 02:54–03:43 (50 min) | 0.46 (0.37–1.14) | 0.31–2.07 | 6 of 91 commands read at the limit; timed runs: 402, 42 repeated, 37 kept marked; 8 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H05 | `lever-heap --only G.interp-1` | 03:44–04:31 (46 min) | 0.45 (0.39–0.69) | 0.31–1.85 | 3 of 51 commands read at the limit; timed runs: 402, 38 repeated, 31 kept marked; 12 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H06 | `lever-heap --only G.suite-reference` | 04:33–05:12 (39 min) | 0.41 (0.33–0.56) | 0.28–1.60 | 4 of 55 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 0 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H07 | `lever-heap --only G.tx_costs` | 05:13–05:51 (39 min) | 0.51 (0.42–1.10) | 0.32–2.25 | 6 of 41 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 26 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H08 | `lever-heap --only heap.gc_costs,heap.d59-layers` | 05:54–06:37 (43 min) | 0.47 (0.41–0.78) | 0.31–1.51 | 5 of 65 commands read at the limit; timed runs: 2, 1 repeated, 1 kept marked; 17 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H09 | `lever-heap --only heap.commit` | 06:38–06:56 (17 min) | 0.48 (0.37–0.81) | 0.34–1.61 | 5 of 31 commands read at the limit; timed runs: 122, 22 repeated, 13 kept marked; 10 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H10 | `lever-heap --only heap.d59-sched` | 06:57–07:36 (39 min) | 0.46 (0.34–1.17) | 0.34–1.14 | 2 of 25 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 16 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H11 | `lever-timer-segment --only G.suite-reference,ts.suite-15` | 07:38–08:22 (44 min) | 0.47 (0.36–0.89) | 0.27–1.31 | 5 of 56 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 0 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H12 | `lever-timer-segment --only G.suite-63-default,ts.timer` | 08:23–09:09 (46 min) | 0.55 (0.43–1.55) | 0.30–1.71 | 3 of 44 commands read at the limit; timed runs: 134, 29 repeated, 18 kept marked; 1 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H13 | `lever-timer-segment --only ts.commit-process-spawn` | 09:12–09:38 (26 min) | 0.53 (0.36–0.90) | 0.31–1.33 | 0 of 21 commands read at the limit; timed runs: 202, 46 repeated, 31 kept marked; 13 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H14 | `lever-cache --only G.interp-reference,cache.level0-idle-1280` | 09:39–10:25 (46 min) | 0.40 (0.30–0.91) | 0.30–1.50 | 2 of 33 commands read at the limit; timed runs: 282, 41 repeated, 33 kept marked; 5 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H15 | `lever-cache --only G.interp-1,cache.level0-idle-2560` | 10:27–11:14 (47 min) | 0.48 (0.33–0.76) | 0.33–1.33 | 6 of 33 commands read at the limit; timed runs: 282, 42 repeated, 36 kept marked; 5 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H16 | `lever-cache --only G.suite-reference,cache.suite-15` | 11:16–11:49 (33 min) | 0.46 (0.29–0.79) | 0.28–1.55 | 5 of 46 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 0 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| H17 | `lever-cache --only G.suite-63-default,cache.level0-idle-0` | 11:51–12:34 (43 min) | 0.42 (0.37–0.94) | 0.29–1.55 | 4 of 35 commands read at the limit; timed runs: 122, 13 repeated, 11 kept marked; 2 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+
+17 holds, 10.83 h of them
+
+Seventeen holds from 2026-11-05 01:17 to 12:34, 10 h 50 min of them in 11 h 17 min, each within its
+60 minutes (the longest, H04, 49.7), 649.8 minutes in all against the plan's 638.8; every command
+exited 0. No part was refused at its start: the floors read 0.40 to 0.70 % (single readings 0.29 to
+1.72 %), so the driver's retry never ran, and the commands' readings 0.27 to 2.25 %. Of the 731 runs
+65 read at the limit at their start or end (a suite run so read repeated once by the driver); of the
+bracketed benches' 2 446 timed runs 348 were repeated and 270 kept marked (11.0 %), and 128 of the
+per-section benches' 571 sections read 1 % or more. The tables carry the marked values, as the
+protocol says. Nine runs, each in its hold's last round, ran while a poll reached the machine (an
+`ssh` starting PowerShell there, its time in the slice's progress file): H01's `G.interp-reference`
+under `cgu-all-L0` and `cgu-interp-L0`, H02's `G.interp-1` under `cgu-interp-L1`, H05's under
+`heap-c-L1`, H11's `ts.suite-15` under `timer-L1` and `segment-L1` (that run read 1.19 % at its end
+and ran again, its second try under the next poll), H14's `G.interp-reference` under `cache-L0`,
+H15's `G.interp-1` under `cache-L1` and H17's `G.suite-63-default` under `cache-L1`; three of them
+read 1 % or more at their end (H01's `cgu-all-L0`, H11's `segment-L1`, H15's `cache-L1`). The link
+held throughout, and the machine did not reboot (its boot time lies before the first hold).
+
+**The tables.** Per set, every command a table of its rows, a column per configuration (each build
+at L0 and L1), every cell the row's median over the hold's rounds with its range, `t (lo–hi)`. The
+rows are `keep`'s, read by main's kit at 24b572fb (WS-P4.1's fix of its row naming, ws-p4.1c): one
+try a run (a run repeated at the quiet limit counts its repeat), each command's rows read over all
+its runs, named by their parameter cells, every time column read. Each set's `keep` reading, over
+every part of the set, follows its tables: ρ₀ and ρ₁ the lever's medians over the base's at L0 and
+L1, σ A.1's spread, ▲ where max(ρ₀, ρ₁) > 1 + σ, and each lever's rules (i) to (iii) as `keep`
+computes them; the verdicts are P4.4's.
+
+### `lever-cgu`: one codegen unit (B.2)
+
+The base pair against the whole build in one unit (`cgu-all`) and the interpreter's crate alone
+(`cgu-interp`), each at L0 and L1, on A.2's target rows — `interp` under both executors and the
+reference suite — and the price, a clean `cargo build --release -p manytalk` in a fresh target
+directory at L0 alone (`cgu.build`, three rounds). Holds H01 to H03. Every cell is a row's median
+over the rounds with its range, `t (lo–hi)`; `interp`'s rows are ns per iteration (the loops' ms
+are the same runs').
+
+`G.interp-reference` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `cgu-all-L0` | `cgu-all-L1` | `cgu-interp-L0` | `cgu-interp-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 169.8 (166.8–172.8) | 167.8 (166.2–173.8) | 165.8 (164.5–166.8) | 168.2 (166.8–170.5) | 167.2 (163.0–168.8) | 166.0 (165.0–170.5) |
+| row: send / x := i yourself / reference / 4000000 · ns per iteration | 274.5 (273.5–278.0) | 273.0 (271.2–274.5) | 271.2 (267.0–272.8) | 268.5 (263.5–272.2) | 271.8 (265.5–275.2) | 265.5 (263.0–277.5) |
+| row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 203.0 (202.2–207.8) | 204.8 (202.2–221.0) | 205.8 (203.0–213.5) | 204.2 (201.0–205.2) | 204.0 (202.5–205.2) | 203.8 (201.8–217.2) |
+| row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 640.5 (637.0–646.0) | 656.5 (651.5–662.0) | 639.5 (635.5–648.5) | 639.0 (630.0–649.5) | 667.0 (658.5–695.0) | 651.5 (649.5–653.5) |
+| row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 288.0 (285.5–296.5) | 286.0 (279.0–290.0) | 295.5 (294.0–311.0) | 288.5 (284.5–290.5) | 289.0 (285.0–297.0) | 284.0 (283.0–284.5) |
+| row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 541.0 (539.0–548.5) | 534.5 (529.5–555.0) | 538.0 (521.5–552.5) | 512.0 (507.5–530.0) | 529.0 (513.5–532.5) | 527.0 (523.0–528.0) |
+| row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 5530 (5460–5700) | 5540 (5500–5570) | 5530 (5420–5580) | 5590 (5430–5590) | 5570 (5500–5720) | 5530 (5410–5810) |
+| row: Plain / tx_costs / reference / 1000000 · ns per iteration | 4285 (4242–4321) | 4083 (4046–4116) | 4090 (4008–4156) | 4038 (4004–4118) | 4073 (4029–4325) | 4148 (4137–4189) |
+| executor: reference / 61.0 · their pauses, ms | 407 (402–421) | 407 (405–411) | 409 (399–413) | 415 (403–416) | 411 (407–427) | 411 (399–432) |
+
+`cgu.build` (3 rounds):
+
+| row | `base-L0` | `cgu-all-L0` | `cgu-interp-L0` |
+|---|---:|---:|---:|
+| wall, s | 12.25 (12.15–12.29) | 25.48 (25.42–25.88) | 20.51 (20.47–20.61) |
+| peak commit, MB | 905.9 (899.1–926.5) | 945.2 (882.9–963.7) | 849.2 (848.4–922.5) |
+
+`G.interp-1` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `cgu-all-L0` | `cgu-all-L1` | `cgu-interp-L0` | `cgu-interp-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 165.0 (163.2–166.8) | 165.8 (162.5–167.5) | 164.8 (163.2–165.8) | 164.8 (162.8–166.5) | 164.0 (162.2–167.8) | 166.8 (166.0–170.5) |
+| row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 272.8 (270.0–278.0) | 271.8 (268.5–274.5) | 265.0 (264.0–269.5) | 267.0 (260.2–268.2) | 264.0 (262.5–269.5) | 265.0 (260.8–281.8) |
+| row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 202.8 (199.5–215.2) | 198.5 (197.8–199.5) | 204.5 (201.8–210.2) | 204.5 (202.8–205.8) | 206.5 (204.8–208.8) | 204.8 (203.2–208.2) |
+| row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 639.0 (638.0–643.0) | 657.5 (647.5–689.5) | 634.5 (632.0–639.0) | 634.5 (626.5–637.5) | 663.0 (658.5–665.0) | 647.5 (643.5–661.0) |
+| row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 288.0 (285.0–295.5) | 280.0 (278.0–286.5) | 290.0 (288.5–295.5) | 281.5 (277.0–288.5) | 285.0 (284.0–286.0) | 283.5 (277.0–286.5) |
+| row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 541.5 (539.5–543.5) | 530.5 (528.0–540.0) | 524.0 (522.5–527.5) | 515.0 (507.0–540.0) | 513.0 (510.0–519.0) | 529.0 (522.5–535.0) |
+| row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 5530 (5470–5680) | 5510 (5420–5570) | 5550 (5440–5760) | 5490 (5450–5610) | 5520 (5430–5700) | 5570 (5480–5730) |
+| row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 4249 (4231–4258) | 4084 (4049–4133) | 4052 (4034–4101) | 4023 (3963–4057) | 4057 (3996–4086) | 4087 (4073–4126) |
+| executor: 1 worker / 61.0 · their pauses, ms | 408 (403–421) | 406 (401–410) | 411 (402–430) | 407 (402–416) | 408 (400–426) | 411 (403–428) |
+
+`G.suite-reference` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `cgu-all-L0` | `cgu-all-L1` | `cgu-interp-L0` | `cgu-interp-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 42.26 (42.21–42.45) | 41.45 (41.35–41.50) | 41.33 (41.30–41.49) | 40.62 (40.53–40.69) | 41.06 (40.99–41.20) | 41.52 (41.29–41.75) |
+| peak commit, MB | 177.1 (175.8–177.1) | 177.0 (176.8–177.1) | 177.1 (176.8–177.1) | 177.1 (174.7–177.1) | 176.2 (176.2–176.3) | 176.2 (174.9–176.3) |
+
+`keep` on `lever-cgu` (main's kit, 24b572fb): ρ₀ / ρ₁ (σ), ▲ where max(ρ₀, ρ₁) > 1 + σ
+
+| row | `cgu-all` | `cgu-interp` |
+|---|---|---|
+| G.interp-reference · row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 0.976 / 1.002 (0.045) | 0.985 / 0.989 (0.045) |
+| G.interp-reference · row: send / x := i yourself / reference / 4000000 · ns per iteration | 0.988 / 0.984 (0.032) | 0.990 / 0.973 (0.055) |
+| G.interp-reference · row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 1.014 / 0.997 (0.092) | 1.005 / 0.995 (0.092) |
+| G.interp-reference · row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 0.998 / 0.973 (0.031) | 1.041 / 0.992 (0.055) |
+| G.interp-reference · row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 1.026 / 1.009 (0.058) | 1.003 / 0.993 (0.042) |
+| G.interp-reference · row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 0.994 / 0.958 (0.058) | 0.978 / 0.986 (0.048) |
+| G.interp-reference · row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 1.000 / 1.009 (0.043) | 1.007 / 0.998 (0.072) |
+| G.interp-reference · row: Plain / tx_costs / reference / 1000000 · ns per iteration | 0.954 / 0.989 (0.047) | 0.951 / 1.016 (0.073) |
+| G.interp-reference · executor: reference / 61.0 · their pauses, ms | 1.005 / 1.020 (0.047) | 1.010 / 1.010 (0.080) |
+| G.interp-1 · row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 0.999 / 0.994 (0.030) | 0.994 / 1.006 (0.034) |
+| G.interp-1 · row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 0.971 / 0.982 (0.030) | 0.968 / 0.975 (0.079) |
+| G.interp-1 · row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 1.008 / 1.030 (0.077) | 1.018 / 1.032 (0.077) |
+| G.interp-1 · row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 0.993 / 0.965 (0.064) | 1.038 / 0.985 (0.064) |
+| G.interp-1 · row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 1.007 / 1.005 (0.041) | 0.990 / 1.012 (0.036) |
+| G.interp-1 · row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 0.968 / 0.971 (0.064) | 0.947 / 0.997 (0.031) |
+| G.interp-1 · row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 1.004 / 0.996 (0.058) | 0.998 / 1.011 (0.049) |
+| G.interp-1 · row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 0.954 / 0.985 (0.039) | 0.955 / 1.001 (0.039) |
+| G.interp-1 · executor: 1 worker / 61.0 · their pauses, ms | 1.007 / 1.002 (0.068) | 1.000 / 1.012 (0.064) |
+| G.suite-reference · wall, s | 0.978 / 0.980 (0.019) | 0.972 / 1.002 (0.019) |
+| G.suite-reference · peak commit, MB | 1.000 / 1.000 (0.013) | 0.995 / 0.995 (0.008) |
+
+- `cgu-all` (cgu): interp's geometric mean ρ₀ 0.989, ρ₁ 0.989, σ 0.012; (i) False; (ii) True, read
+  on G.interp-1, G.interp-reference, G.suite-reference; (iii) cgu.build · wall, s 2.08 of the base's
+  (not under twice)
+- `cgu-interp` (cgu): interp's geometric mean ρ₀ 0.988, ρ₁ 1.000, σ 0.016; (i) False; (ii) True,
+  read on G.interp-1, G.interp-reference, G.suite-reference; (iii) cgu.build · wall, s 1.68 of the
+  base's (under twice)
+- the crate-alone form's share of the whole build's gain (L0, L1): 1.09, 0.02; chosen (at least 80 %
+  at both): False
+- keep's reading of the tables: rows unpaired 0, unsplit 0, repeated 0
+
+### `lever-heap`: the heap's access path (B.1)
+
+The base pair against the new path (`heap`: B.1 (d) on (c)) on V4's rows that survived placement
+(A.2) — `interp` under both executors, the reference suite, `tx_costs --only plain,rollback`,
+`gc_costs --only heap` on 1 and 15 workers (three rounds), `platform_costs --only commit`, D59's
+rows but the rollback of 10 001 entries (`sched_costs --only futures-demo,futures-loops,publication
+--workers 1`, three rounds; `family_costs --only layers`) — and the commit charge, `manytalk run
+--eval '3 + 4'`'s peak commit (`heap.charge`); beside them on every one of these rows
+`zeroed-semispaces` (`zeroed`, V4's numbers: A.2's reference) and the new path under D62's switch
+(`heap+switch`, data) — but `heap.commit`, an in-process row the switch cannot reach —, and B.1 (c)
+(`heap-c`) as an extra pair on `interp` under both executors and the reference suite alone (the
+integrator's ruling for D62's question 4). Holds H04 to H10.
+
+`G.interp-reference` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap-c-L0` | `heap-c-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 167.2 (163.8–168.2) | 168.2 (166.5–177.5) | 153.0 (152.8–155.8) | 154.5 (150.5–157.2) | 149.8 (149.5–151.5) | 150.5 (149.5–152.2) | 155.8 (153.8–155.8) | 155.5 (152.0–155.8) | 155.5 (153.8–158.0) | 155.2 (151.2–156.5) |
+| row: send / x := i yourself / reference / 4000000 · ns per iteration | 275.0 (273.0–278.8) | 275.5 (272.5–277.2) | 257.5 (255.5–263.8) | 256.0 (252.0–261.0) | 248.0 (246.2–250.5) | 247.8 (245.2–249.5) | 261.0 (258.5–264.5) | 258.5 (254.2–262.8) | 258.5 (255.8–269.5) | 257.5 (253.0–265.8) |
+| row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 202.5 (200.0–203.2) | 202.0 (199.2–202.2) | 188.5 (185.0–192.0) | 187.2 (185.2–188.8) | 184.5 (180.5–201.2) | 184.8 (182.2–190.2) | 187.2 (186.5–189.2) | 187.8 (187.0–189.5) | 189.2 (188.5–190.2) | 190.0 (185.5–195.2) |
+| row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 641.0 (636.5–644.0) | 655.0 (653.5–665.5) | 599.5 (598.5–612.5) | 595.5 (590.0–605.5) | 581.0 (577.5–591.5) | 573.0 (570.0–582.0) | 605.0 (595.5–607.0) | 594.5 (589.0–600.5) | 608.0 (602.5–613.0) | 594.0 (592.5–619.5) |
+| row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 288.0 (285.5–291.0) | 283.5 (279.0–290.5) | 264.0 (259.5–268.0) | 259.0 (253.0–266.0) | 248.5 (242.5–252.5) | 248.5 (246.0–250.5) | 261.0 (258.0–278.5) | 260.5 (256.5–268.5) | 268.0 (265.0–271.5) | 265.5 (262.0–267.0) |
+| row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 539.5 (534.0–568.0) | 529.5 (529.0–537.0) | 433.0 (431.0–440.0) | 422.0 (417.5–428.0) | 408.5 (402.5–414.5) | 411.0 (403.0–415.5) | 429.0 (425.0–436.0) | 422.0 (418.5–429.5) | 433.5 (431.5–440.0) | 428.0 (419.0–429.0) |
+| row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 5510 (5410–5600) | 5580 (5400–5730) | 2530 (2480–2560) | 2570 (2480–2650) | 2800 (2780–2870) | 2810 (2780–2940) | 2550 (2510–2670) | 2490 (2470–2570) | 2630 (2550–2660) | 2580 (2490–2660) |
+| row: Plain / tx_costs / reference / 1000000 · ns per iteration | 4251 (4230–4305) | 4051 (4035–4100) | 4041 (3944–4113) | 3835 (3816–3911) | 3492 (3432–3576) | 3480 (3410–3585) | 3843 (3785–3917) | 3804 (3773–3920) | 3958 (3933–3991) | 3871 (3839–4048) |
+| executor: reference / 61.0 · their pauses, ms | 407 (398–412) | 415 (397–425) | 197 (194–199) | 202 (194–208) | 219 (215–225) | 219 (215–230) | 199 (198–211) | 194 (194–202) | 204 (199–209) | 203 (195–209) |
+
+`heap.charge` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| wall, s | 0.09 (0.08–0.09) | 0.09 (0.08–0.09) | 0.08 (0.08–0.08) | 0.09 (0.08–0.09) | 0.08 (0.08–0.09) | 0.08 (0.08–0.08) | 0.08 (0.08–0.08) | 0.08 (0.08–0.08) |
+| peak commit, MB | 118.0 (118.0–118.1) | 118.0 (118.0–118.0) | 118.0 (118.0–118.1) | 118.0 (118.0–118.0) | 4209.4 (4209.4–4209.4) | 4209.4 (4209.4–4209.4) | 4209.4 (4209.4–4209.4) | 4209.4 (4209.4–4209.4) |
+
+`G.interp-1` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap-c-L0` | `heap-c-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 165.0 (161.8–169.2) | 165.2 (163.2–170.0) | 152.2 (150.8–155.5) | 153.0 (150.8–153.2) | 149.0 (147.2–152.2) | 149.0 (147.0–152.0) | 154.5 (152.2–160.0) | 153.5 (151.0–163.2) | 153.8 (152.5–156.8) | 154.2 (153.0–156.2) |
+| row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 272.5 (270.2–276.8) | 271.8 (269.5–273.2) | 252.2 (248.5–253.8) | 254.5 (247.8–254.8) | 241.0 (238.0–243.2) | 242.2 (240.2–244.8) | 254.8 (252.0–256.2) | 253.8 (252.8–261.8) | 253.5 (250.5–265.0) | 252.0 (251.0–255.0) |
+| row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 203.0 (201.0–206.0) | 200.5 (199.5–204.0) | 184.5 (183.8–187.8) | 184.0 (183.8–190.2) | 181.0 (179.8–181.2) | 182.0 (180.5–184.0) | 186.0 (184.2–187.2) | 185.8 (185.2–191.5) | 189.8 (182.5–193.5) | 188.2 (183.8–190.8) |
+| row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 641.5 (632.5–643.5) | 652.5 (652.5–655.0) | 594.5 (593.0–600.0) | 589.5 (579.5–591.0) | 583.5 (583.0–592.0) | 566.0 (561.5–569.0) | 593.5 (589.5–601.0) | 588.0 (582.0–594.5) | 600.0 (598.5–602.5) | 588.0 (587.5–605.0) |
+| row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 287.0 (284.0–289.5) | 280.0 (276.5–295.5) | 260.5 (258.0–267.5) | 257.5 (252.5–261.0) | 245.5 (243.5–250.0) | 244.5 (242.5–250.0) | 258.5 (255.0–265.5) | 259.5 (254.5–263.0) | 266.0 (264.0–282.5) | 258.5 (253.5–262.0) |
+| row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 540.0 (536.0–542.5) | 534.0 (532.5–549.0) | 434.5 (426.5–437.5) | 422.0 (415.5–429.0) | 401.5 (399.0–404.0) | 405.0 (395.5–413.5) | 429.0 (422.5–436.5) | 425.0 (424.5–438.0) | 433.0 (429.0–444.5) | 424.0 (420.5–442.5) |
+| row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 5570 (5450–5620) | 5540 (5510–5620) | 2530 (2490–2560) | 2510 (2490–2620) | 2850 (2780–2950) | 2830 (2790–2930) | 2570 (2530–2650) | 2510 (2490–2600) | 2520 (2500–2650) | 2540 (2500–2560) |
+| row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 4240 (4221–4262) | 4067 (4036–4120) | 3940 (3908–4016) | 3813 (3759–3855) | 3428 (3379–3454) | 3450 (3437–3500) | 3782 (3759–3862) | 3780 (3778–3858) | 3967 (3941–4051) | 3845 (3840–4017) |
+| executor: 1 worker / 61.0 · their pauses, ms | 414 (401–415) | 410 (406–417) | 198 (194–201) | 198 (195–206) | 223 (217–233) | 221 (218–230) | 201 (199–208) | 196 (194–204) | 197 (195–208) | 197 (195–202) |
+
+`G.suite-reference` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap-c-L0` | `heap-c-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| wall, s | 42.09 (41.99–42.13) | 41.54 (41.47–41.59) | 38.30 (38.09–38.46) | 37.28 (37.27–37.38) | 34.15 (34.04–34.31) | 34.86 (34.79–35.05) | 37.60 (37.52–38.09) | 37.07 (36.89–37.42) | 38.72 (38.35–38.85) | 37.69 (37.45–38.29) |
+| peak commit, MB | 176.7 (174.5–177.0) | 176.1 (175.0–177.1) | 175.0 (174.5–176.5) | 175.2 (175.2–176.6) | 4209.4 (4209.4–4209.4) | 4209.4 (4209.4–4209.4) | 176.8 (174.7–177.1) | 176.8 (174.7–177.1) | 4209.4 (4209.4–4209.4) | 4209.4 (4209.4–4209.4) |
+
+`G.tx_costs` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ms | 70 (70–74) | 70 (70–76) | 64 (63–66) | 63 (63–70) | 62 (62–64) | 62 (61–63) | 65 (64–67) | 64 (64–65) |
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · inside, ms | 663 (658–673) | 652 (650–658) | 569 (563–574) | 572 (566–578) | 518 (514–518) | 521 (516–536) | 573 (567–579) | 567 (563–578) |
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ns per operation | 175.0 (175.0–185.0) | 175.0 (175.0–190.0) | 160.0 (157.5–165.0) | 157.5 (157.5–175.0) | 155.0 (155.0–160.0) | 155.0 (152.5–157.5) | 162.5 (160.0–167.5) | 160.0 (160.0–162.5) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ms | 1415 (1392–1430) | 1369 (1314–1377) | 1211 (1201–1228) | 1223 (1201–1235) | 1171 (1162–1179) | 1173 (1161–1178) | 1232 (1218–1257) | 1223 (1219–1244) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · inside, ms | 1474 (1446–1478) | 1456 (1422–1482) | 1326 (1324–1359) | 1348 (1320–1370) | 1252 (1213–1315) | 1232 (1204–1268) | 1347 (1340–1362) | 1343 (1335–1358) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ns per operation | 471.67 (464.00–476.67) | 456.33 (438.00–459.00) | 403.67 (400.33–409.33) | 407.67 (400.33–411.67) | 390.33 (387.33–393.00) | 391.00 (387.00–392.67) | 410.67 (406.00–419.00) | 407.67 (406.33–414.67) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ms | 1406 (1385–1411) | 1339 (1331–1376) | 1280 (1263–1291) | 1269 (1257–1285) | 1177 (1159–1217) | 1180 (1148–1208) | 1302 (1278–1307) | 1305 (1280–1310) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · inside, ms | 1423 (1416–1432) | 1402 (1384–1441) | 1343 (1331–1356) | 1362 (1352–1368) | 1244 (1225–1251) | 1248 (1242–1277) | 1360 (1345–1386) | 1380 (1374–1402) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ns per operation | 468.67 (461.67–470.33) | 446.33 (443.67–458.67) | 426.67 (421.00–430.33) | 423.00 (419.00–428.33) | 392.33 (386.33–405.67) | 393.33 (382.67–402.67) | 434.00 (426.00–435.67) | 435.00 (426.67–436.67) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ms | 1227 (1211–1245) | 1206 (1194–1236) | 1136 (1128–1153) | 1138 (1132–1144) | 1057 (1054–1088) | 1084 (1050–1115) | 1159 (1138–1196) | 1148 (1140–1152) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · inside, ms | 1258 (1242–1268) | 1247 (1235–1256) | 1201 (1183–1225) | 1187 (1187–1203) | 1093 (1085–1115) | 1114 (1106–1137) | 1210 (1206–1285) | 1204 (1194–1210) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ns per operation | 409.00 (403.67–415.00) | 402.00 (398.00–412.00) | 378.67 (376.00–384.33) | 379.33 (377.33–381.33) | 352.33 (351.33–362.67) | 361.33 (350.00–371.67) | 386.33 (379.33–398.67) | 382.67 (380.00–384.00) |
+| the Plain path · build: this build · median, ms | 4267 (4241–4308) | 4081 (4070–4111) | 4017 (3985–4032) | 3858 (3822–3888) | 3459 (3455–3465) | 3467 (3459–3492) | 3993 (3960–4007) | 3895 (3872–3914) |
+
+`heap.gc_costs` (3 rounds; garbage collection):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| graph, MB: 10.0 / 73000 / 1 worker / 20 / 23.0 / 2464 · ms of pause per MB live | 0.63 (0.62–0.64) | 0.62 (0.62–0.63) | 0.27 (0.26–0.27) | 0.27 (0.27–0.27) | 0.31 (0.31–0.34) | 0.31 (0.31–0.31) | 0.27 (0.27–0.28) | 0.26 (0.26–0.27) |
+| graph, MB: 10.0 / 73000 / 4 workers / 20 / 23.0 / 2581 · ms of pause per MB live | 0.65 (0.63–0.68) | 0.62 (0.62–0.65) | 0.27 (0.26–0.27) | 0.26 (0.26–0.26) | 0.31 (0.31–0.32) | 0.31 (0.31–0.32) | 0.27 (0.27–0.27) | 0.26 (0.26–0.27) |
+| graph, MB: 10.0 / 73000 / 15 workers / 20 / 23.0 / 3010 · ms of pause per MB live | 0.66 (0.65–0.66) | 0.66 (0.65–0.67) | 0.27 (0.27–0.27) | 0.27 (0.27–0.28) | 0.33 (0.32–0.34) | 0.32 (0.32–0.33) | 0.27 (0.27–0.27) | 0.27 (0.27–0.28) |
+| graph, MB: 100.1 / 729000 / 1 worker / 10 / 118.0 / 2464 · ms of pause per MB live | 0.71 (0.70–0.73) | 0.71 (0.71–0.71) | 0.26 (0.26–0.26) | 0.26 (0.26–0.26) | 0.32 (0.32–0.32) | 0.32 (0.31–0.32) | 0.26 (0.26–0.27) | 0.26 (0.25–0.26) |
+| graph, MB: 100.1 / 729000 / 4 workers / 10 / 118.0 / 2581 · ms of pause per MB live | 0.71 (0.71–0.71) | 0.71 (0.71–0.72) | 0.26 (0.26–0.26) | 0.26 (0.26–0.26) | 0.32 (0.32–0.32) | 0.32 (0.32–0.32) | 0.26 (0.26–0.26) | 0.26 (0.26–0.27) |
+| graph, MB: 100.1 / 729000 / 15 workers / 10 / 118.0 / 3010 · ms of pause per MB live | 0.77 (0.77–0.78) | 0.77 (0.77–0.77) | 0.27 (0.27–0.27) | 0.27 (0.27–0.28) | 0.34 (0.34–0.35) | 0.34 (0.34–0.35) | 0.27 (0.27–0.28) | 0.27 (0.27–0.28) |
+| graph, MB: 1000.0 / 7282000 / 1 worker / 5 / 1069.0 / 2464 · ms of pause per MB live | 0.73 (0.72–0.73) | 0.72 (0.72–0.73) | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) | 0.32 (0.31–0.32) | 0.31 (0.31–0.32) | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) |
+| graph, MB: 1000.0 / 7282000 / 4 workers / 5 / 1069.0 / 2581 · ms of pause per MB live | 0.72 (0.72–0.73) | 0.73 (0.72–0.73) | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) | 0.32 (0.32–0.32) | 0.32 (0.32–0.32) | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) |
+| graph, MB: 1000.0 / 7282000 / 15 workers / 5 / 1069.0 / 3010 · ms of pause per MB live | 0.77 (0.77–0.78) | 0.79 (0.77–0.79) | 0.27 (0.27–0.27) | 0.27 (0.27–0.28) | 0.34 (0.34–0.34) | 0.34 (0.34–0.35) | 0.27 (0.27–0.27) | 0.27 (0.27–0.27) |
+
+`heap.d59-layers` (5 rounds; closed-child bookkeeping):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| operation inside an attempt: an empty atomicNested: (entry, checkpoint, label, reservation, merge) / 2000 × 100 · ms | 317 (315–323) | 319 (316–328) | 274 (272–276) | 274 (271–276) | 257 (248–260) | 249 (249–253) | 279 (275–284) | 278 (273–286) |
+| operation inside an attempt: an empty atomicNested: (entry, checkpoint, label, reservation, merge) / 2000 × 100 · ns per operation | 1585 (1575–1615) | 1595 (1580–1640) | 1370 (1360–1380) | 1370 (1355–1380) | 1285 (1240–1300) | 1245 (1245–1265) | 1395 (1375–1420) | 1390 (1365–1430) |
+| operation inside an attempt: a flattened atomic: inside the attempt / 2000 × 100 · ms | 227 (220–229) | 218 (215–224) | 188 (186–190) | 186 (183–191) | 172 (169–175) | 173 (169–179) | 192 (188–195) | 187 (185–189) |
+| operation inside an attempt: a flattened atomic: inside the attempt / 2000 × 100 · ns per operation | 1135 (1100–1145) | 1090 (1075–1120) | 940 (930–950) | 930 (915–955) | 860 (845–875) | 865 (845–895) | 960 (940–975) | 935 (925–945) |
+| operation inside an attempt: the block alone ([ k ] value) / 2000 × 100 · ms | 38 (38–39) | 38 (38–39) | 35 (35–38) | 35 (35–38) | 34 (34–35) | 34 (34–34) | 35 (35–37) | 35 (34–36) |
+| operation inside an attempt: the block alone ([ k ] value) / 2000 × 100 · ns per operation | 190 (190–195) | 190 (190–195) | 175 (175–190) | 175 (175–190) | 170 (170–175) | 170 (170–170) | 175 (175–185) | 175 (170–180) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · writes, ms | 1100 (1093–1106) | 1100 (1083–1103) | 995 (992–1019) | 990 (988–1025) | 915 (906–923) | 915 (906–930) | 1008 (984–1049) | 1002 (995–1006) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · reads, ms | 932 (921–939) | 929 (914–954) | 868 (853–873) | 869 (841–874) | 790 (781–793) | 787 (784–792) | 872 (854–878) | 860 (847–869) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · ns per entry | 84.0 (77.5–89.0) | 84.0 (64.5–94.0) | 69.5 (61.0–75.5) | 70.0 (60.5–77.5) | 65.5 (56.5–67.0) | 65.5 (57.5–71.0) | 65.0 (53.0–97.5) | 71.0 (66.5–78.5) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · writes, ms | 950 (947–971) | 955 (939–1019) | 907 (880–924) | 903 (894–918) | 832 (819–850) | 835 (829–838) | 896 (890–920) | 907 (888–932) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · reads, ms | 840 (828–853) | 826 (821–840) | 801 (786–820) | 797 (786–805) | 729 (726–748) | 746 (738–794) | 809 (796–836) | 795 (790–814) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · ns per entry | 56.0 (51.5–63.0) | 64.0 (57.5–96.5) | 51.0 (39.5–63.0) | 53.0 (49.0–63.0) | 48.5 (35.5–62.0) | 41.5 (22.0–50.0) | 44.5 (29.5–57.5) | 54.5 (46.5–59.0) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · writes, ms | 1671 (1657–1692) | 1642 (1636–1659) | 1493 (1486–1503) | 1481 (1473–1499) | 1321 (1315–1335) | 1324 (1310–1338) | 1528 (1506–1534) | 1507 (1503–1517) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · reads, ms | 1511 (1499–1526) | 1499 (1492–1519) | 1378 (1359–1429) | 1372 (1360–1380) | 1225 (1208–1243) | 1214 (1208–1234) | 1388 (1381–1418) | 1390 (1375–1453) |
+| per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · ns per entry | 83.0 (73.0–90.0) | 72.0 (61.5–79.0) | 54.5 (32.0–72.0) | 56.5 (50.5–61.0) | 46.0 (45.0–56.5) | 56.0 (38.0–62.0) | 64.0 (56.5–73.0) | 60.5 (25.0–71.0) |
+
+`heap.commit` (5 rounds; commit and first touch):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| path: the heap's semispaces (objects of 1024 words) / 256 · µs to create | 23.7 (17.3–30.3) | 19.3 (18.0–23.2) | 18.4 (17.6–23.1) | 19.7 (17.2–29.5) | 32.5 (30.4–36.5) | 32.5 (31.5–40.0) |
+| path: the heap's semispaces (objects of 1024 words) / 256 · µs per MiB, first touch (first semispace) | 211.2 (210.4–212.8) | 210.6 (210.2–220.7) | 118.2 (113.6–123.8) | 117.6 (116.9–119.5) | 114.1 (111.2–128.2) | 114.5 (111.9–126.2) |
+| path: the heap's semispaces (objects of 1024 words) / 256 · first touch (second semispace) | 210.9 (208.0–213.7) | 209.3 (208.8–210.9) | 117.6 (112.1–122.6) | 117.1 (117.0–117.9) | 118.3 (112.4–131.0) | 114.1 (110.2–127.1) |
+| path: the heap's semispaces (objects of 1024 words) / 256 · written again (warm) | 126.3 (125.8–126.9) | 126.2 (126.1–126.6) | 20.6 (19.7–23.4) | 20.1 (19.9–21.3) | 29.2 (28.8–30.9) | 30.2 (28.8–30.4) |
+| path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs to create | 13.5 (12.4–18.3) | 14.0 (12.5–14.9) | 13.8 (12.1–22.8) | 12.5 (10.7–13.6) | 12.6 (10.9–13.8) | 12.7 (11.6–15.2) |
+| path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs per MiB, first touch (first semispace) | 70.2 (68.4–70.4) | 69.9 (68.7–71.9) | 69.7 (68.6–72.8) | 70.2 (69.0–71.9) | 70.5 (68.7–71.5) | 68.8 (68.5–70.7) |
+| path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · written again (warm) | 1.9 (1.8–2.3) | 1.8 (1.8–1.8) | 1.8 (1.8–3.2) | 1.8 (1.8–1.8) | 1.8 (1.8–1.9) | 1.8 (1.8–3.0) |
+| small allocations (64 bytes, allocated and freed): the system allocator / 1 / 20000000 · ns per allocation and free, median (range) | 19.76 (19.66–20.25) | 19.67 (19.57–20.00) | 19.66 (19.59–19.77) | 19.66 (19.63–19.95) | 20.02 (19.68–20.22) | 19.66 (19.62–20.04) |
+| small allocations (64 bytes, allocated and freed): the system allocator / 15 / 5000000 · ns per allocation and free, median (range) | 162.23 (151.09–175.09) | 168.68 (145.25–169.71) | 175.76 (160.26–181.00) | 164.27 (143.32–174.28) | 157.79 (148.70–170.20) | 170.50 (150.48–183.46) |
+
+`heap.d59-sched` (3 rounds):
+
+| row | `base-L0` | `base-L1` | `heap-L0` | `heap-L1` | `zeroed-L0` | `zeroed-L1` | `heap+switch-L0` | `heap+switch-L1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| explicit scheduling overhead · body: 10 µs / 100000 (10000) / reference · inline loop, ms | 1282 (1269–1297) | 1270 (1269–1282) | 1132 (1122–1132) | 1141 (1119–1153) | 1120 (1112–1135) | 1112 (1112–1114) | 1137 (1126–1153) | 1152 (1152–1153) |
+| explicit scheduling overhead · body: 10 µs / 100000 (10000) / reference · futures, ms | 1885 (1877–1891) | 1886 (1872–1905) | 1669 (1662–1680) | 1645 (1642–1651) | 1581 (1578–1584) | 1593 (1591–1601) | 1681 (1669–1704) | 1675 (1662–1692) |
+| explicit scheduling overhead · body: 10 µs / 100000 (10000) / 1 worker · inline loop, ms | 1269 (1258–1272) | 1257 (1251–1264) | 1109 (1104–1136) | 1117 (1113–1137) | 1086 (1085–1089) | 1089 (1087–1096) | 1127 (1117–1134) | 1128 (1125–1130) |
+| explicit scheduling overhead · body: 10 µs / 100000 (10000) / 1 worker · futures, ms | 1828 (1827–1835) | 1831 (1817–1837) | 1611 (1607–1620) | 1602 (1602–1604) | 1531 (1527–1531) | 1548 (1547–1556) | 1631 (1623–1635) | 1621 (1618–1621) |
+| explicit scheduling overhead · body: 100 µs / 10000 (10000) / reference · inline loop, ms | 1247 (1243–1262) | 1255 (1231–1268) | 1095 (1093–1135) | 1105 (1101–1117) | 1083 (1083–1086) | 1084 (1084–1099) | 1107 (1102–1110) | 1119 (1116–1133) |
+| explicit scheduling overhead · body: 100 µs / 10000 (10000) / reference · futures, ms | 1352 (1341–1356) | 1359 (1346–1373) | 1180 (1177–1197) | 1175 (1172–1186) | 1142 (1141–1150) | 1146 (1144–1154) | 1180 (1180–1190) | 1184 (1179–1212) |
+| explicit scheduling overhead · body: 100 µs / 10000 (10000) / 1 worker · inline loop, ms | 1243 (1239–1247) | 1230 (1227–1245) | 1087 (1085–1102) | 1093 (1091–1112) | 1061 (1061–1078) | 1064 (1063–1065) | 1096 (1091–1105) | 1090 (1085–1096) |
+| explicit scheduling overhead · body: 100 µs / 10000 (10000) / 1 worker · futures, ms | 1330 (1329–1344) | 1327 (1327–1328) | 1160 (1157–1174) | 1150 (1148–1157) | 1120 (1119–1121) | 1133 (1129–1137) | 1168 (1157–1171) | 1159 (1153–1162) |
+| explicit scheduling overhead · body: 1 ms / 1000 (1000) / reference · inline loop, ms | 1261 (1258–1269) | 1252 (1250–1258) | 1096 (1096–1104) | 1093 (1088–1129) | 1071 (1069–1074) | 1076 (1072–1079) | 1106 (1105–1109) | 1108 (1096–1131) |
+| explicit scheduling overhead · body: 1 ms / 1000 (1000) / reference · futures, ms | 1305 (1297–1308) | 1293 (1291–1293) | 1136 (1122–1148) | 1128 (1127–1136) | 1099 (1099–1100) | 1108 (1104–1109) | 1138 (1134–1144) | 1143 (1123–1162) |
+| explicit scheduling overhead · body: 1 ms / 1000 (1000) / 1 worker · inline loop, ms | 1257 (1240–1262) | 1243 (1243–1252) | 1093 (1090–1099) | 1082 (1078–1116) | 1062 (1060–1073) | 1063 (1061–1077) | 1112 (1106–1117) | 1107 (1104–1123) |
+| explicit scheduling overhead · body: 1 ms / 1000 (1000) / 1 worker · futures, ms | 1293 (1287–1300) | 1292 (1287–1296) | 1128 (1114–1135) | 1111 (1108–1118) | 1084 (1084–1093) | 1090 (1087–1096) | 1131 (1128–1132) | 1126 (1119–1126) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / reference / 50000 · ms | 8 (8–8) | 8 (8–8) | 8 (8–8) | 7 (7–8) | 7 (7–7) | 7 (7–7) | 7 (7–8) | 7 (7–8) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / reference / 50000 · µs per iteration | 0.16 (0.16–0.16) | 0.16 (0.16–0.16) | 0.16 (0.16–0.16) | 0.14 (0.14–0.16) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) | 0.14 (0.14–0.16) | 0.14 (0.14–0.16) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / reference / 50000 · ms | 308 (301–311) | 301 (301–304) | 278 (276–286) | 270 (269–276) | 247 (246–255) | 252 (251–252) | 275 (273–276) | 278 (273–279) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / reference / 50000 · µs per iteration | 6.16 (6.02–6.22) | 6.02 (6.02–6.08) | 5.56 (5.52–5.72) | 5.40 (5.38–5.52) | 4.94 (4.92–5.10) | 5.04 (5.02–5.04) | 5.50 (5.46–5.52) | 5.56 (5.46–5.58) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / reference / 50000 · ms | 218 (216–219) | 215 (214–215) | 187 (186–200) | 186 (184–196) | 171 (170–171) | 171 (171–180) | 189 (188–189) | 186 (186–191) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / reference / 50000 · µs per iteration | 4.36 (4.32–4.38) | 4.30 (4.28–4.30) | 3.74 (3.72–4.00) | 3.72 (3.68–3.92) | 3.42 (3.40–3.42) | 3.42 (3.42–3.60) | 3.78 (3.76–3.78) | 3.72 (3.72–3.82) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / reference / 50000 · ms | 179 (178–180) | 177 (176–177) | 158 (157–172) | 156 (156–164) | 147 (144–153) | 149 (148–154) | 166 (158–168) | 158 (157–159) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / reference / 50000 · µs per iteration | 3.58 (3.56–3.60) | 3.54 (3.52–3.54) | 3.16 (3.14–3.44) | 3.12 (3.12–3.28) | 2.94 (2.88–3.06) | 2.98 (2.96–3.08) | 3.32 (3.16–3.36) | 3.16 (3.14–3.18) |
+| explicit scheduling overhead · round trip: TaskScope run: / reference / 50000 · ms | 469 (459–493) | 466 (465–467) | 405 (401–422) | 405 (399–425) | 365 (364–366) | 365 (362–372) | 411 (407–415) | 404 (402–407) |
+| explicit scheduling overhead · round trip: TaskScope run: / reference / 50000 · µs per iteration | 9.38 (9.18–9.86) | 9.32 (9.30–9.34) | 8.10 (8.02–8.44) | 8.10 (7.98–8.50) | 7.30 (7.28–7.32) | 7.30 (7.24–7.44) | 8.22 (8.14–8.30) | 8.08 (8.04–8.14) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / reference / 20000 · ms | 113 (111–116) | 110 (110–111) | 103 (98–103) | 98 (96–102) | 88 (88–96) | 88 (88–88) | 100 (98–105) | 99 (98–105) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / reference / 20000 · µs per iteration | 5.65 (5.55–5.80) | 5.50 (5.50–5.55) | 5.15 (4.90–5.15) | 4.90 (4.80–5.10) | 4.40 (4.40–4.80) | 4.40 (4.40–4.40) | 5.00 (4.90–5.25) | 4.95 (4.90–5.25) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / 1 worker / 50000 · ms | 8 (8–8) | 8 (8–8) | 7 (7–7) | 7 (7–8) | 7 (7–8) | 7 (7–8) | 7 (7–8) | 7 (7–7) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / 1 worker / 50000 · µs per iteration | 0.16 (0.16–0.16) | 0.16 (0.16–0.16) | 0.14 (0.14–0.14) | 0.14 (0.14–0.16) | 0.14 (0.14–0.16) | 0.14 (0.14–0.16) | 0.14 (0.14–0.16) | 0.14 (0.14–0.14) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 1 worker / 50000 · ms | 280 (273–282) | 272 (270–281) | 255 (253–259) | 250 (241–253) | 232 (226–234) | 236 (225–237) | 252 (250–254) | 247 (245–251) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 1 worker / 50000 · µs per iteration | 5.60 (5.46–5.64) | 5.44 (5.40–5.62) | 5.10 (5.06–5.18) | 5.00 (4.82–5.06) | 4.64 (4.52–4.68) | 4.72 (4.50–4.74) | 5.04 (5.00–5.08) | 4.94 (4.90–5.02) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 1 worker / 50000 · ms | 222 (221–228) | 223 (219–225) | 189 (188–198) | 186 (185–187) | 173 (173–175) | 180 (174–182) | 194 (189–200) | 187 (187–188) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 1 worker / 50000 · µs per iteration | 4.44 (4.42–4.56) | 4.46 (4.38–4.50) | 3.78 (3.76–3.96) | 3.72 (3.70–3.74) | 3.46 (3.46–3.50) | 3.60 (3.48–3.64) | 3.88 (3.78–4.00) | 3.74 (3.74–3.76) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / 1 worker / 50000 · ms | 182 (182–190) | 181 (179–183) | 158 (158–159) | 157 (156–166) | 148 (148–152) | 150 (149–151) | 161 (159–166) | 159 (158–160) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / 1 worker / 50000 · µs per iteration | 3.64 (3.64–3.80) | 3.62 (3.58–3.66) | 3.16 (3.16–3.18) | 3.14 (3.12–3.32) | 2.96 (2.96–3.04) | 3.00 (2.98–3.02) | 3.22 (3.18–3.32) | 3.18 (3.16–3.20) |
+| explicit scheduling overhead · round trip: TaskScope run: / 1 worker / 50000 · ms | 462 (458–465) | 456 (454–457) | 404 (400–406) | 399 (394–410) | 364 (362–367) | 363 (361–368) | 402 (400–403) | 407 (398–408) |
+| explicit scheduling overhead · round trip: TaskScope run: / 1 worker / 50000 · µs per iteration | 9.24 (9.16–9.30) | 9.12 (9.08–9.14) | 8.08 (8.00–8.12) | 7.98 (7.88–8.20) | 7.28 (7.24–7.34) | 7.26 (7.22–7.36) | 8.04 (8.00–8.06) | 8.14 (7.96–8.16) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 1 worker / 20000 · ms | 105 (104–106) | 105 (105–105) | 91 (91–92) | 90 (90–91) | 84 (83–84) | 82 (82–84) | 93 (92–94) | 94 (91–99) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 1 worker / 20000 · µs per iteration | 5.25 (5.20–5.30) | 5.25 (5.25–5.25) | 4.55 (4.55–4.60) | 4.50 (4.50–4.55) | 4.20 (4.15–4.20) | 4.10 (4.10–4.20) | 4.65 (4.60–4.70) | 4.70 (4.55–4.95) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / 15 workers / 50000 · ms | 8 (8–8) | 8 (8–8) | 7 (7–7) | 7 (7–7) | 7 (7–7) | 7 (7–7) | 7 (7–7) | 7 (7–7) |
+| explicit scheduling overhead · round trip: the bare block, [ i ] value / 15 workers / 50000 · µs per iteration | 0.16 (0.16–0.16) | 0.16 (0.16–0.16) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) | 0.14 (0.14–0.14) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 15 workers / 50000 · ms | 412 (411–417) | 408 (407–438) | 400 (396–414) | 389 (384–391) | 370 (368–373) | 379 (376–390) | 387 (384–398) | 390 (384–403) |
+| explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 15 workers / 50000 · µs per iteration | 8.24 (8.22–8.34) | 8.16 (8.14–8.76) | 8.00 (7.92–8.28) | 7.78 (7.68–7.82) | 7.40 (7.36–7.46) | 7.58 (7.52–7.80) | 7.74 (7.68–7.96) | 7.80 (7.68–8.06) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 15 workers / 50000 · ms | 255 (254–261) | 260 (254–260) | 261 (257–312) | 246 (245–251) | 270 (257–274) | 260 (259–274) | 247 (246–267) | 258 (245–260) |
+| explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 15 workers / 50000 · µs per iteration | 5.10 (5.08–5.22) | 5.20 (5.08–5.20) | 5.22 (5.14–6.24) | 4.92 (4.90–5.02) | 5.40 (5.14–5.48) | 5.20 (5.18–5.48) | 4.94 (4.92–5.34) | 5.16 (4.90–5.20) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / 15 workers / 50000 · ms | 264 (261–270) | 260 (259–277) | 259 (258–319) | 265 (263–280) | 282 (271–330) | 274 (270–300) | 263 (260–326) | 280 (264–282) |
+| explicit scheduling overhead · round trip: ([ i ] future) value / 15 workers / 50000 · µs per iteration | 5.28 (5.22–5.40) | 5.20 (5.18–5.54) | 5.18 (5.16–6.38) | 5.30 (5.26–5.60) | 5.64 (5.42–6.60) | 5.48 (5.40–6.00) | 5.26 (5.20–6.52) | 5.60 (5.28–5.64) |
+| explicit scheduling overhead · round trip: TaskScope run: / 15 workers / 50000 · ms | 536 (534–543) | 526 (520–540) | 511 (506–655) | 521 (504–555) | 478 (467–478) | 494 (474–495) | 519 (507–567) | 517 (504–521) |
+| explicit scheduling overhead · round trip: TaskScope run: / 15 workers / 50000 · µs per iteration | 10.72 (10.68–10.86) | 10.52 (10.40–10.80) | 10.22 (10.12–13.10) | 10.42 (10.08–11.10) | 9.56 (9.34–9.56) | 9.88 (9.48–9.90) | 10.38 (10.14–11.34) | 10.34 (10.08–10.42) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 15 workers / 20000 · ms | 111 (105–113) | 113 (107–115) | 103 (101–106) | 102 (99–102) | 94 (94–95) | 93 (93–95) | 105 (101–106) | 105 (102–107) |
+| explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 15 workers / 20000 · µs per iteration | 5.55 (5.25–5.65) | 5.65 (5.35–5.75) | 5.15 (5.05–5.30) | 5.10 (4.95–5.10) | 4.70 (4.70–4.75) | 4.65 (4.65–4.75) | 5.25 (5.05–5.30) | 5.25 (5.10–5.35) |
+| result and failure publication · publication (20000 round trips): a SmallInteger result through value, ([ i ] future) value · ms | 70 (70–70) | 69 (69–69) | 62 (62–62) | 61 (60–62) | 58 (57–61) | 58 (58–64) | 63 (62–63) | 62 (61–64) |
+| result and failure publication · publication (20000 round trips): a SmallInteger result through value, ([ i ] future) value · µs per round trip | 3.50 (3.50–3.50) | 3.45 (3.45–3.45) | 3.10 (3.10–3.10) | 3.05 (3.00–3.10) | 2.90 (2.85–3.05) | 2.90 (2.90–3.20) | 3.15 (3.10–3.15) | 3.10 (3.05–3.20) |
+| result and failure publication · publication (20000 round trips): the same through awaitOutcome (an Outcome as data) · ms | 71 (70–72) | 70 (70–71) | 62 (62–66) | 62 (62–63) | 58 (58–59) | 59 (59–60) | 64 (63–64) | 63 (63–65) |
+| result and failure publication · publication (20000 round trips): the same through awaitOutcome (an Outcome as data) · µs per round trip | 3.55 (3.50–3.60) | 3.50 (3.50–3.55) | 3.10 (3.10–3.30) | 3.10 (3.10–3.15) | 2.90 (2.90–2.95) | 2.95 (2.95–3.00) | 3.20 (3.15–3.20) | 3.15 (3.15–3.25) |
+| result and failure publication · publication (20000 round trips): a value result validated for repeated sharing, ([ i -> 2 ] future) value · ms | 108 (107–108) | 107 (105–114) | 95 (95–97) | 96 (94–96) | 90 (89–91) | 90 (90–91) | 96 (96–97) | 96 (96–102) |
+| result and failure publication · publication (20000 round trips): a value result validated for repeated sharing, ([ i -> 2 ] future) value · µs per round trip | 5.40 (5.35–5.40) | 5.35 (5.25–5.70) | 4.75 (4.75–4.85) | 4.80 (4.70–4.80) | 4.50 (4.45–4.55) | 4.50 (4.50–4.55) | 4.80 (4.80–4.85) | 4.80 (4.80–5.10) |
+| result and failure publication · publication (20000 round trips): a transfer result and its claim (TransferResult build:, escrow, claim) · ms | 559 (558–567) | 561 (553–577) | 493 (489–493) | 488 (487–497) | 424 (420–425) | 423 (420–428) | 503 (494–508) | 517 (497–526) |
+| result and failure publication · publication (20000 round trips): a transfer result and its claim (TransferResult build:, escrow, claim) · µs per round trip | 27.95 (27.90–28.35) | 28.05 (27.65–28.85) | 24.65 (24.45–24.65) | 24.40 (24.35–24.85) | 21.20 (21.00–21.25) | 21.15 (21.00–21.40) | 25.15 (24.70–25.40) | 25.85 (24.85–26.30) |
+| result and failure publication · publication (20000 round trips): a failed future's typed reconstruction, Error signal: handled around value · ms | 317 (315–319) | 316 (315–318) | 288 (288–288) | 291 (289–292) | 267 (265–271) | 266 (266–269) | 294 (293–298) | 291 (290–296) |
+| result and failure publication · publication (20000 round trips): a failed future's typed reconstruction, Error signal: handled around value · µs per round trip | 15.85 (15.75–15.95) | 15.80 (15.75–15.90) | 14.40 (14.40–14.40) | 14.55 (14.45–14.60) | 13.35 (13.25–13.55) | 13.30 (13.30–13.45) | 14.70 (14.65–14.90) | 14.55 (14.50–14.80) |
+| result and failure publication · publication (20000 round trips): the same failure as data, awaitOutcome · ms | 267 (267–268) | 265 (265–272) | 244 (244–251) | 245 (244–246) | 226 (225–235) | 234 (228–235) | 247 (246–248) | 248 (245–254) |
+| result and failure publication · publication (20000 round trips): the same failure as data, awaitOutcome · µs per round trip | 13.35 (13.35–13.40) | 13.25 (13.25–13.60) | 12.20 (12.20–12.55) | 12.25 (12.20–12.30) | 11.30 (11.25–11.75) | 11.70 (11.40–11.75) | 12.35 (12.30–12.40) | 12.40 (12.25–12.70) |
+| result and failure publication · publication (20000 round trips): ConformancePayloadFailure · ms | 434 (434–435) | 434 (427–434) | 388 (383–389) | 382 (381–390) | 350 (350–350) | 351 (351–376) | 390 (388–394) | 393 (389–396) |
+| result and failure publication · publication (20000 round trips): ConformancePayloadFailure · µs per round trip | 21.70 (21.70–21.75) | 21.70 (21.35–21.70) | 19.40 (19.15–19.45) | 19.10 (19.05–19.50) | 17.50 (17.50–17.50) | 17.55 (17.55–18.80) | 19.50 (19.40–19.70) | 19.65 (19.45–19.80) |
+
+`keep` on `lever-heap` (main's kit, 24b572fb): ρ₀ / ρ₁ (σ), ▲ where max(ρ₀, ρ₁) > 1 + σ
+
+| row | `heap` | `heap` against `zeroed` | `heap+switch` | `heap-c` | `heap-c` against `zeroed` | `zeroed` |
+|---|---|---|---|---|---|---|
+| G.interp-reference · row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 0.915 / 0.919 (0.065) | 1.021 / 1.027 (0.043) | 0.930 / 0.923 (0.065) | 0.932 / 0.924 (0.065) | 1.040 / 1.033 (0.024) ▲ | 0.896 / 0.895 (0.065) |
+| G.interp-reference · row: send / x := i yourself / reference / 4000000 · ns per iteration | 0.936 / 0.929 (0.035) | 1.038 / 1.033 (0.035) ▲ | 0.940 / 0.935 (0.053) | 0.949 / 0.938 (0.033) | 1.052 / 1.043 (0.033) ▲ | 0.902 / 0.899 (0.021) |
+| G.interp-reference · row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 0.931 / 0.927 (0.037) | 1.022 / 1.013 (0.112) | 0.934 / 0.941 (0.051) | 0.924 / 0.930 (0.016) | 1.015 / 1.016 (0.112) | 0.911 / 0.915 (0.112) |
+| G.interp-reference · row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 0.935 / 0.909 (0.026) | 1.032 / 1.039 (0.026) ▲ | 0.949 / 0.907 (0.045) | 0.944 / 0.908 (0.022) | 1.041 / 1.038 (0.024) ▲ | 0.906 / 0.875 (0.024) |
+| G.interp-reference · row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 0.917 / 0.914 (0.050) | 1.062 / 1.042 (0.050) ▲ | 0.931 / 0.937 (0.041) | 0.906 / 0.919 (0.079) | 1.050 / 1.048 (0.079) | 0.863 / 0.877 (0.041) |
+| G.interp-reference · row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 0.803 / 0.797 (0.063) | 1.060 / 1.027 (0.030) ▲ | 0.804 / 0.808 (0.063) | 0.795 / 0.797 (0.063) | 1.050 / 1.027 (0.030) ▲ | 0.757 / 0.776 (0.063) |
+| G.interp-reference · row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 0.459 / 0.461 (0.066) | 0.904 / 0.915 (0.066) | 0.477 / 0.462 (0.066) | 0.463 / 0.446 (0.063) | 0.911 / 0.886 (0.063) | 0.508 / 0.504 (0.059) |
+| G.interp-reference · row: Plain / tx_costs / reference / 1000000 · ns per iteration | 0.951 / 0.947 (0.051) | 1.157 / 1.102 (0.051) ▲ | 0.931 / 0.956 (0.054) | 0.904 / 0.939 (0.047) | 1.101 / 1.093 (0.050) ▲ | 0.821 / 0.859 (0.050) |
+| G.interp-reference · executor: reference / 61.0 · their pauses, ms | 0.484 / 0.487 (0.069) | 0.900 / 0.922 (0.069) | 0.501 / 0.489 (0.069) | 0.489 / 0.467 (0.067) | 0.909 / 0.886 (0.068) | 0.538 / 0.528 (0.068) |
+| heap.charge · wall, s | 0.976 / 1.012 (0.093) | – | 0.976 / 0.965 (0.082) | – | – | 0.976 / 0.976 (0.082) |
+| heap.charge · peak commit, MB | 1.000 / 1.000 (0.000) | – | 35.660 / 35.661 (0.000) ▲ | – | – | 35.660 / 35.661 (0.000) ▲ |
+| G.interp-1 · row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 0.922 / 0.926 (0.045) | 1.021 / 1.027 (0.034) | 0.932 / 0.933 (0.045) | 0.936 / 0.929 (0.079) | 1.037 / 1.030 (0.079) | 0.903 / 0.902 (0.045) |
+| G.interp-1 · row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 0.926 / 0.936 (0.028) | 1.046 / 1.051 (0.028) ▲ | 0.930 / 0.927 (0.057) | 0.935 / 0.934 (0.035) | 1.057 / 1.048 (0.035) ▲ | 0.884 / 0.891 (0.024) |
+| G.interp-1 · row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 0.909 / 0.918 (0.035) | 1.019 / 1.011 (0.035) | 0.935 / 0.939 (0.058) | 0.916 / 0.927 (0.034) | 1.028 / 1.021 (0.034) | 0.892 / 0.908 (0.025) |
+| G.interp-1 · row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 0.927 / 0.903 (0.020) | 1.019 / 1.042 (0.030) ▲ | 0.935 / 0.901 (0.030) | 0.925 / 0.901 (0.021) | 1.017 / 1.039 (0.030) ▲ | 0.910 / 0.867 (0.030) |
+| G.interp-1 · row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 0.908 / 0.920 (0.068) | 1.061 / 1.053 (0.036) ▲ | 0.927 / 0.923 (0.070) | 0.901 / 0.927 (0.068) | 1.053 / 1.061 (0.041) ▲ | 0.855 / 0.873 (0.068) |
+| G.interp-1 · row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 0.805 / 0.790 (0.032) | 1.082 / 1.042 (0.044) ▲ | 0.802 / 0.794 (0.052) | 0.794 / 0.796 (0.033) | 1.068 / 1.049 (0.044) ▲ | 0.744 / 0.758 (0.044) |
+| G.interp-1 · row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 0.454 / 0.453 (0.052) | 0.888 / 0.887 (0.060) | 0.452 / 0.458 (0.060) | 0.461 / 0.453 (0.047) | 0.902 / 0.887 (0.060) | 0.512 / 0.511 (0.060) |
+| G.interp-1 · row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 0.929 / 0.938 (0.041) | 1.149 / 1.105 (0.032) ▲ | 0.936 / 0.945 (0.046) | 0.892 / 0.929 (0.041) | 1.103 / 1.096 (0.027) ▲ | 0.808 / 0.848 (0.041) |
+| G.interp-1 · executor: 1 worker / 61.0 · their pauses, ms | 0.478 / 0.483 (0.056) | 0.888 / 0.896 (0.072) | 0.476 / 0.480 (0.066) | 0.486 / 0.478 (0.051) | 0.901 / 0.887 (0.072) | 0.539 / 0.539 (0.072) |
+| G.suite-reference · wall, s | 0.910 / 0.898 (0.027) | 1.121 / 1.070 (0.027) ▲ | 0.920 / 0.907 (0.026) | 0.893 / 0.892 (0.015) | 1.101 / 1.064 (0.021) ▲ | 0.811 / 0.839 (0.021) |
+| G.suite-reference · peak commit, MB | 0.990 / 0.995 (0.014) | – | 23.821 / 23.909 (0.014) ▲ | 1.000 / 1.004 (0.014) | – | 23.821 / 23.908 (0.014) ▲ |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ms | 0.914 / 0.900 (0.111) | 1.032 / 1.016 (0.111) | 0.929 / 0.914 (0.086) | – | – | 0.886 / 0.886 (0.086) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · inside, ms | 0.858 / 0.877 (0.023) | 1.098 / 1.098 (0.038) ▲ | 0.864 / 0.870 (0.026) | – | – | 0.781 / 0.799 (0.038) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ns per operation | 0.914 / 0.900 (0.111) | 1.032 / 1.016 (0.111) | 0.929 / 0.914 (0.086) | – | – | 0.886 / 0.886 (0.086) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ms | 0.856 / 0.893 (0.046) | 1.034 / 1.043 (0.028) ▲ | 0.871 / 0.893 (0.046) | – | – | 0.828 / 0.857 (0.046) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · inside, ms | 0.900 / 0.926 (0.041) | 1.059 / 1.094 (0.081) ▲ | 0.914 / 0.922 (0.041) | – | – | 0.849 / 0.846 (0.081) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ns per operation | 0.856 / 0.893 (0.046) | 1.034 / 1.043 (0.028) ▲ | 0.871 / 0.893 (0.046) | – | – | 0.828 / 0.857 (0.046) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ms | 0.910 / 0.948 (0.048) | 1.088 / 1.075 (0.051) ▲ | 0.926 / 0.975 (0.048) | – | – | 0.837 / 0.881 (0.051) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · inside, ms | 0.944 / 0.971 (0.041) | 1.080 / 1.091 (0.028) ▲ | 0.956 / 0.984 (0.041) | – | – | 0.874 / 0.890 (0.041) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ns per operation | 0.910 / 0.948 (0.048) | 1.088 / 1.075 (0.051) ▲ | 0.926 / 0.975 (0.048) | – | – | 0.837 / 0.881 (0.051) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ms | 0.926 / 0.944 (0.035) | 1.075 / 1.050 (0.060) ▲ | 0.945 / 0.952 (0.050) | – | – | 0.861 / 0.899 (0.060) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · inside, ms | 0.955 / 0.952 (0.035) | 1.099 / 1.066 (0.035) ▲ | 0.962 / 0.966 (0.065) | – | – | 0.869 / 0.893 (0.028) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ns per operation | 0.926 / 0.944 (0.035) | 1.075 / 1.050 (0.060) ▲ | 0.945 / 0.952 (0.050) | – | – | 0.861 / 0.899 (0.060) |
+| G.tx_costs · the Plain path · build: this build · median, ms | 0.941 / 0.945 (0.044) | 1.161 / 1.113 (0.040) ▲ | 0.936 / 0.954 (0.044) | – | – | 0.811 / 0.850 (0.044) |
+| heap.gc_costs · garbage collection · graph, MB: 10.0 / 73000 / 1 worker / 20 / 23.0 / 2464 · ms of pause per MB live | 0.429 / 0.435 (0.037) | 0.871 / 0.871 (0.097) | 0.429 / 0.419 (0.038) | – | – | 0.492 / 0.500 (0.097) |
+| heap.gc_costs · garbage collection · graph, MB: 10.0 / 73000 / 4 workers / 20 / 23.0 / 2581 · ms of pause per MB live | 0.415 / 0.419 (0.077) | 0.871 / 0.839 (0.037) | 0.415 / 0.419 (0.077) | – | – | 0.477 / 0.500 (0.077) |
+| heap.gc_costs · garbage collection · graph, MB: 10.0 / 73000 / 15 workers / 20 / 23.0 / 3010 · ms of pause per MB live | 0.409 / 0.409 (0.037) | 0.818 / 0.844 (0.061) | 0.409 / 0.409 (0.037) | – | – | 0.500 / 0.485 (0.061) |
+| heap.gc_costs · garbage collection · graph, MB: 100.1 / 729000 / 1 worker / 10 / 118.0 / 2464 · ms of pause per MB live | 0.366 / 0.366 (0.042) | 0.812 / 0.812 (0.031) | 0.366 / 0.366 (0.042) | – | – | 0.451 / 0.451 (0.042) |
+| heap.gc_costs · garbage collection · graph, MB: 100.1 / 729000 / 4 workers / 10 / 118.0 / 2581 · ms of pause per MB live | 0.366 / 0.366 (0.014) | 0.812 / 0.812 (0.000) | 0.366 / 0.366 (0.038) | – | – | 0.451 / 0.451 (0.014) |
+| heap.gc_costs · garbage collection · graph, MB: 100.1 / 729000 / 15 workers / 10 / 118.0 / 3010 · ms of pause per MB live | 0.351 / 0.351 (0.037) | 0.794 / 0.794 (0.037) | 0.351 / 0.351 (0.037) | – | – | 0.442 / 0.442 (0.029) |
+| heap.gc_costs · garbage collection · graph, MB: 1000.0 / 7282000 / 1 worker / 5 / 1069.0 / 2464 · ms of pause per MB live | 0.342 / 0.347 (0.014) | 0.781 / 0.806 (0.032) | 0.342 / 0.347 (0.014) | – | – | 0.438 / 0.431 (0.032) |
+| heap.gc_costs · garbage collection · graph, MB: 1000.0 / 7282000 / 4 workers / 5 / 1069.0 / 2581 · ms of pause per MB live | 0.347 / 0.342 (0.014) | 0.781 / 0.781 (0.000) | 0.347 / 0.342 (0.014) | – | – | 0.444 / 0.438 (0.014) |
+| heap.gc_costs · garbage collection · graph, MB: 1000.0 / 7282000 / 15 workers / 5 / 1069.0 / 3010 · ms of pause per MB live | 0.351 / 0.342 (0.037) | 0.794 / 0.794 (0.037) | 0.351 / 0.342 (0.026) | – | – | 0.442 / 0.430 (0.029) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: an empty atomicNested: (entry, checkpoint, label, reservation, merge) / 2000 × 100 · ms | 0.864 / 0.859 (0.038) | 1.066 / 1.100 (0.047) ▲ | 0.880 / 0.871 (0.047) | – | – | 0.811 / 0.781 (0.047) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: an empty atomicNested: (entry, checkpoint, label, reservation, merge) / 2000 × 100 · ns per operation | 0.864 / 0.859 (0.038) | 1.066 / 1.100 (0.047) ▲ | 0.880 / 0.871 (0.047) | – | – | 0.811 / 0.781 (0.047) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: a flattened atomic: inside the attempt / 2000 × 100 · ms | 0.828 / 0.853 (0.043) | 1.093 / 1.075 (0.058) ▲ | 0.846 / 0.858 (0.041) | – | – | 0.758 / 0.794 (0.058) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: a flattened atomic: inside the attempt / 2000 × 100 · ns per operation | 0.828 / 0.853 (0.043) | 1.093 / 1.075 (0.058) ▲ | 0.846 / 0.858 (0.041) | – | – | 0.758 / 0.794 (0.058) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: the block alone ([ k ] value) / 2000 × 100 · ms | 0.921 / 0.921 (0.086) | 1.029 / 1.029 (0.086) | 0.921 / 0.921 (0.057) | – | – | 0.895 / 0.895 (0.029) |
+| heap.d59-layers · closed-child bookkeeping · operation inside an attempt: the block alone ([ k ] value) / 2000 × 100 · ns per operation | 0.921 / 0.921 (0.086) | 1.029 / 1.029 (0.086) | 0.921 / 0.921 (0.057) | – | – | 0.895 / 0.895 (0.029) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · writes, ms | 0.905 / 0.900 (0.037) | 1.087 / 1.082 (0.037) ▲ | 0.916 / 0.911 (0.064) | – | – | 0.832 / 0.832 (0.026) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · reads, ms | 0.931 / 0.935 (0.043) | 1.099 / 1.104 (0.038) ▲ | 0.936 / 0.926 (0.043) | – | – | 0.848 / 0.847 (0.043) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a layer's write, undo-logged (the filter cleared at its entry), its merge included · ns per entry | 0.827 / 0.833 (0.351) | 1.061 / 1.069 (0.243) | 0.774 / 0.845 (0.685) | – | – | 0.780 / 0.780 (0.351) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · writes, ms | 0.955 / 0.946 (0.084) | 1.090 / 1.081 (0.049) ▲ | 0.943 / 0.950 (0.084) | – | – | 0.876 / 0.874 (0.084) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · reads, ms | 0.954 / 0.965 (0.042) | 1.099 / 1.068 (0.075) ▲ | 0.963 / 0.962 (0.049) | – | – | 0.868 / 0.903 (0.075) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): the attempt's write without a layer (logged once per attempt, the filter's hit after) · ns per entry | 0.911 / 0.828 (0.609) | 1.052 / 1.277 (0.675) | 0.795 / 0.852 (0.629) | – | – | 0.866 / 0.648 (0.675) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · writes, ms | 0.893 / 0.902 (0.021) | 1.130 / 1.119 (0.021) ▲ | 0.914 / 0.918 (0.021) | – | – | 0.791 / 0.806 (0.021) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · reads, ms | 0.912 / 0.915 (0.051) | 1.125 / 1.130 (0.051) ▲ | 0.919 / 0.927 (0.056) | – | – | 0.811 / 0.810 (0.029) |
+| heap.d59-layers · closed-child bookkeeping · per entry (200 attempts × 100 layers or blocks × 100 slots): a discarded layer's write and its replay · ns per entry | 0.657 / 0.785 (0.734) | 1.185 / 1.009 (0.734) | 0.771 / 0.840 (0.760) | – | – | 0.554 / 0.778 (0.429) |
+| heap.commit · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs to create | 0.776 / 1.021 (0.624) | 0.566 / 0.606 (0.624) | – | – | – | 1.371 / 1.684 (0.549) ▲ |
+| heap.commit · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs per MiB, first touch (first semispace) | 0.560 / 0.558 (0.086) | 1.036 / 1.027 (0.149) | – | – | – | 0.540 / 0.544 (0.149) |
+| heap.commit · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · first touch (second semispace) | 0.558 / 0.559 (0.089) | 0.994 / 1.026 (0.157) | – | – | – | 0.561 / 0.545 (0.157) |
+| heap.commit · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · written again (warm) | 0.163 / 0.159 (0.180) | 0.705 / 0.666 (0.180) | – | – | – | 0.231 / 0.239 (0.072) |
+| heap.commit · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs to create | 1.022 / 0.893 (0.775) | 1.095 / 0.984 (0.775) | – | – | – | 0.933 / 0.907 (0.437) |
+| heap.commit · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs per MiB, first touch (first semispace) | 0.993 / 1.004 (0.060) | 0.989 / 1.020 (0.060) | – | – | – | 1.004 / 0.984 (0.046) |
+| heap.commit · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · written again (warm) | 0.947 / 1.000 (0.778) | 1.000 / 1.000 (0.778) | – | – | – | 0.947 / 1.000 (0.667) |
+| heap.commit · commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 1 / 20000000 · ns per allocation and free, median (range) | 0.995 / 0.999 (0.030) | 0.982 / 1.000 (0.027) | – | – | – | 1.013 / 0.999 (0.030) |
+| heap.commit · commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 15 / 5000000 · ns per allocation and free, median (range) | 1.083 / 0.974 (0.188) | 1.114 / 0.963 (0.193) | – | – | – | 0.973 / 1.011 (0.193) |
+| heap.d59-sched · explicit scheduling overhead · body: 10 µs / 100000 (10000) / reference · inline loop, ms | 0.883 / 0.898 (0.030) | 1.011 / 1.026 (0.030) | 0.887 / 0.907 (0.024) | – | – | 0.874 / 0.876 (0.022) |
+| heap.d59-sched · explicit scheduling overhead · body: 10 µs / 100000 (10000) / reference · futures, ms | 0.885 / 0.872 (0.017) | 1.056 / 1.033 (0.014) ▲ | 0.892 / 0.888 (0.021) | – | – | 0.839 / 0.845 (0.017) |
+| heap.d59-sched · explicit scheduling overhead · body: 10 µs / 100000 (10000) / 1 worker · inline loop, ms | 0.874 / 0.889 (0.029) | 1.021 / 1.026 (0.029) | 0.888 / 0.897 (0.015) | – | – | 0.856 / 0.866 (0.011) |
+| heap.d59-sched · explicit scheduling overhead · body: 10 µs / 100000 (10000) / 1 worker · futures, ms | 0.881 / 0.875 (0.011) | 1.052 / 1.035 (0.011) ▲ | 0.892 / 0.885 (0.011) | – | – | 0.838 / 0.845 (0.011) |
+| heap.d59-sched · explicit scheduling overhead · body: 100 µs / 10000 (10000) / reference · inline loop, ms | 0.878 / 0.880 (0.038) | 1.011 / 1.019 (0.038) | 0.888 / 0.892 (0.029) | – | – | 0.868 / 0.864 (0.029) |
+| heap.d59-sched · explicit scheduling overhead · body: 100 µs / 10000 (10000) / reference · futures, ms | 0.873 / 0.865 (0.020) | 1.033 / 1.025 (0.017) ▲ | 0.873 / 0.871 (0.028) | – | – | 0.845 / 0.843 (0.020) |
+| heap.d59-sched · explicit scheduling overhead · body: 100 µs / 10000 (10000) / 1 worker · inline loop, ms | 0.874 / 0.889 (0.019) | 1.025 / 1.027 (0.019) ▲ | 0.882 / 0.886 (0.015) | – | – | 0.854 / 0.865 (0.016) |
+| heap.d59-sched · explicit scheduling overhead · body: 100 µs / 10000 (10000) / 1 worker · futures, ms | 0.872 / 0.867 (0.015) | 1.036 / 1.015 (0.015) ▲ | 0.878 / 0.873 (0.012) | – | – | 0.842 / 0.854 (0.012) |
+| heap.d59-sched · explicit scheduling overhead · body: 1 ms / 1000 (1000) / reference · inline loop, ms | 0.869 / 0.873 (0.038) | 1.023 / 1.016 (0.038) | 0.877 / 0.885 (0.032) | – | – | 0.849 / 0.859 (0.009) |
+| heap.d59-sched · explicit scheduling overhead · body: 1 ms / 1000 (1000) / reference · futures, ms | 0.870 / 0.872 (0.023) | 1.034 / 1.018 (0.023) ▲ | 0.872 / 0.884 (0.034) | – | – | 0.842 / 0.857 (0.009) |
+| heap.d59-sched · explicit scheduling overhead · body: 1 ms / 1000 (1000) / 1 worker · inline loop, ms | 0.870 / 0.870 (0.035) | 1.029 / 1.018 (0.035) | 0.885 / 0.891 (0.018) | – | – | 0.845 / 0.855 (0.018) |
+| heap.d59-sched · explicit scheduling overhead · body: 1 ms / 1000 (1000) / 1 worker · futures, ms | 0.872 / 0.860 (0.019) | 1.041 / 1.019 (0.019) ▲ | 0.875 / 0.872 (0.010) | – | – | 0.838 / 0.844 (0.010) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / reference / 50000 · ms | 1.000 / 0.875 (0.143) | 1.143 / 1.000 (0.143) | 0.875 / 0.875 (0.143) | – | – | 0.875 / 0.875 (0.000) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / reference / 50000 · µs per iteration | 1.000 / 0.875 (0.143) | 1.143 / 1.000 (0.143) | 0.875 / 0.875 (0.143) | – | – | 0.875 / 0.875 (0.000) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / reference / 50000 · ms | 0.903 / 0.897 (0.036) | 1.126 / 1.071 (0.036) ▲ | 0.893 / 0.924 (0.032) | – | – | 0.802 / 0.837 (0.036) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / reference / 50000 · µs per iteration | 0.903 / 0.897 (0.036) | 1.126 / 1.071 (0.036) ▲ | 0.893 / 0.924 (0.032) | – | – | 0.802 / 0.837 (0.036) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / reference / 50000 · ms | 0.858 / 0.865 (0.075) | 1.094 / 1.088 (0.075) ▲ | 0.867 / 0.865 (0.027) | – | – | 0.784 / 0.795 (0.053) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / reference / 50000 · µs per iteration | 0.858 / 0.865 (0.075) | 1.094 / 1.088 (0.075) ▲ | 0.867 / 0.865 (0.027) | – | – | 0.784 / 0.795 (0.053) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / reference / 50000 · ms | 0.883 / 0.881 (0.095) | 1.075 / 1.047 (0.095) | 0.927 / 0.893 (0.060) | – | – | 0.821 / 0.842 (0.061) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / reference / 50000 · µs per iteration | 0.883 / 0.881 (0.095) | 1.075 / 1.047 (0.095) | 0.927 / 0.893 (0.060) | – | – | 0.821 / 0.842 (0.061) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / reference / 50000 · ms | 0.864 / 0.869 (0.072) | 1.110 / 1.110 (0.064) ▲ | 0.876 / 0.867 (0.072) | – | – | 0.778 / 0.783 (0.072) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / reference / 50000 · µs per iteration | 0.864 / 0.869 (0.072) | 1.110 / 1.110 (0.064) ▲ | 0.876 / 0.867 (0.072) | – | – | 0.778 / 0.783 (0.072) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / reference / 20000 · ms | 0.912 / 0.891 (0.061) | 1.170 / 1.114 (0.091) ▲ | 0.885 / 0.900 (0.071) | – | – | 0.779 / 0.800 (0.091) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / reference / 20000 · µs per iteration | 0.912 / 0.891 (0.061) | 1.170 / 1.114 (0.091) ▲ | 0.885 / 0.900 (0.071) | – | – | 0.779 / 0.800 (0.091) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / 1 worker / 50000 · ms | 0.875 / 0.875 (0.143) | 1.000 / 1.000 (0.143) | 0.875 / 0.875 (0.143) | – | – | 0.875 / 0.875 (0.143) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / 1 worker / 50000 · µs per iteration | 0.875 / 0.875 (0.143) | 1.000 / 1.000 (0.143) | 0.875 / 0.875 (0.143) | – | – | 0.875 / 0.875 (0.143) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 1 worker / 50000 · ms | 0.911 / 0.919 (0.048) | 1.099 / 1.059 (0.051) ▲ | 0.900 / 0.908 (0.040) | – | – | 0.829 / 0.868 (0.051) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 1 worker / 50000 · µs per iteration | 0.911 / 0.919 (0.048) | 1.099 / 1.059 (0.051) ▲ | 0.900 / 0.908 (0.040) | – | – | 0.829 / 0.868 (0.051) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 1 worker / 50000 · ms | 0.851 / 0.834 (0.053) | 1.092 / 1.033 (0.053) ▲ | 0.874 / 0.839 (0.057) | – | – | 0.779 / 0.807 (0.044) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 1 worker / 50000 · µs per iteration | 0.851 / 0.834 (0.053) | 1.092 / 1.033 (0.053) ▲ | 0.874 / 0.839 (0.057) | – | – | 0.779 / 0.807 (0.044) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / 1 worker / 50000 · ms | 0.868 / 0.867 (0.064) | 1.068 / 1.047 (0.064) ▲ | 0.885 / 0.878 (0.044) | – | – | 0.813 / 0.829 (0.044) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / 1 worker / 50000 · µs per iteration | 0.868 / 0.867 (0.064) | 1.068 / 1.047 (0.064) ▲ | 0.885 / 0.878 (0.044) | – | – | 0.813 / 0.829 (0.044) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / 1 worker / 50000 · ms | 0.874 / 0.875 (0.040) | 1.110 / 1.099 (0.040) ▲ | 0.870 / 0.893 (0.025) | – | – | 0.788 / 0.796 (0.019) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / 1 worker / 50000 · µs per iteration | 0.874 / 0.875 (0.040) | 1.110 / 1.099 (0.040) ▲ | 0.870 / 0.893 (0.025) | – | – | 0.788 / 0.796 (0.019) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 1 worker / 20000 · ms | 0.867 / 0.857 (0.019) | 1.083 / 1.098 (0.024) ▲ | 0.886 / 0.895 (0.085) | – | – | 0.800 / 0.781 (0.024) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 1 worker / 20000 · µs per iteration | 0.867 / 0.857 (0.019) | 1.083 / 1.098 (0.024) ▲ | 0.886 / 0.895 (0.085) | – | – | 0.800 / 0.781 (0.024) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / 15 workers / 50000 · ms | 0.875 / 0.875 (0.000) | 1.000 / 1.000 (0.000) | 0.875 / 0.875 (0.000) | – | – | 0.875 / 0.875 (0.000) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the bare block, [ i ] value / 15 workers / 50000 · µs per iteration | 0.875 / 0.875 (0.000) | 1.000 / 1.000 (0.000) | 0.875 / 0.875 (0.000) | – | – | 0.875 / 0.875 (0.000) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 15 workers / 50000 · ms | 0.971 / 0.953 (0.076) | 1.081 / 1.026 (0.045) ▲ | 0.939 / 0.956 (0.076) | – | – | 0.898 / 0.929 (0.076) |
+| heap.d59-sched · explicit scheduling overhead · round trip: an actor request round trip, (ref request: #yourself) value / 15 workers / 50000 · µs per iteration | 0.971 / 0.953 (0.076) | 1.081 / 1.026 (0.045) ▲ | 0.939 / 0.956 (0.076) | – | – | 0.898 / 0.929 (0.076) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 15 workers / 50000 · ms | 1.024 / 0.946 (0.211) | 0.967 / 0.946 (0.211) | 0.969 / 0.992 (0.085) | – | – | 1.059 / 1.000 (0.063) |
+| heap.d59-sched · explicit scheduling overhead · round trip: (Task execute: [ i ]) value / 15 workers / 50000 · µs per iteration | 1.024 / 0.946 (0.211) | 0.967 / 0.946 (0.211) | 0.969 / 0.992 (0.085) | – | – | 1.059 / 1.000 (0.063) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / 15 workers / 50000 · ms | 0.981 / 1.019 (0.236) | 0.918 / 0.967 (0.236) | 0.996 / 1.077 (0.251) | – | – | 1.068 / 1.054 (0.209) |
+| heap.d59-sched · explicit scheduling overhead · round trip: ([ i ] future) value / 15 workers / 50000 · µs per iteration | 0.981 / 1.019 (0.236) | 0.918 / 0.967 (0.236) | 0.996 / 1.077 (0.251) | – | – | 1.068 / 1.054 (0.209) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / 15 workers / 50000 · ms | 0.953 / 0.990 (0.292) | 1.069 / 1.055 (0.292) | 0.968 / 0.983 (0.116) | – | – | 0.892 / 0.939 (0.043) |
+| heap.d59-sched · explicit scheduling overhead · round trip: TaskScope run: / 15 workers / 50000 · µs per iteration | 0.953 / 0.990 (0.292) | 1.069 / 1.055 (0.292) | 0.968 / 0.983 (0.116) | – | – | 0.892 / 0.939 (0.043) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 15 workers / 20000 · ms | 0.928 / 0.903 (0.072) | 1.096 / 1.097 (0.049) ▲ | 0.946 / 0.929 (0.072) | – | – | 0.847 / 0.823 (0.072) |
+| heap.d59-sched · explicit scheduling overhead · round trip: the forks of one scope, scope fork: [ i ], and one join (per fork) / 15 workers / 20000 · µs per iteration | 0.928 / 0.903 (0.072) | 1.096 / 1.097 (0.049) ▲ | 0.946 / 0.929 (0.072) | – | – | 0.847 / 0.823 (0.072) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a SmallInteger result through value, ([ i ] future) value · ms | 0.886 / 0.884 (0.033) | 1.069 / 1.052 (0.103) | 0.900 / 0.899 (0.048) | – | – | 0.829 / 0.841 (0.103) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a SmallInteger result through value, ([ i ] future) value · µs per round trip | 0.886 / 0.884 (0.033) | 1.069 / 1.052 (0.103) | 0.900 / 0.899 (0.048) | – | – | 0.829 / 0.841 (0.103) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): the same through awaitOutcome (an Outcome as data) · ms | 0.873 / 0.886 (0.065) | 1.069 / 1.051 (0.065) ▲ | 0.901 / 0.900 (0.032) | – | – | 0.817 / 0.843 (0.028) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): the same through awaitOutcome (an Outcome as data) · µs per round trip | 0.873 / 0.886 (0.065) | 1.069 / 1.051 (0.065) ▲ | 0.901 / 0.900 (0.032) | – | – | 0.817 / 0.843 (0.028) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a value result validated for repeated sharing, ([ i -> 2 ] future) value · ms | 0.880 / 0.897 (0.084) | 1.056 / 1.067 (0.022) ▲ | 0.889 / 0.897 (0.084) | – | – | 0.833 / 0.841 (0.084) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a value result validated for repeated sharing, ([ i -> 2 ] future) value · µs per round trip | 0.880 / 0.897 (0.084) | 1.056 / 1.067 (0.022) ▲ | 0.889 / 0.897 (0.084) | – | – | 0.833 / 0.841 (0.084) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a transfer result and its claim (TransferResult build:, escrow, claim) · ms | 0.882 / 0.870 (0.043) | 1.163 / 1.154 (0.020) ▲ | 0.900 / 0.922 (0.056) | – | – | 0.758 / 0.754 (0.043) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a transfer result and its claim (TransferResult build:, escrow, claim) · µs per round trip | 0.882 / 0.870 (0.043) | 1.163 / 1.154 (0.020) ▲ | 0.900 / 0.922 (0.056) | – | – | 0.758 / 0.754 (0.043) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a failed future's typed reconstruction, Error signal: handled around value · ms | 0.909 / 0.921 (0.013) | 1.079 / 1.094 (0.022) ▲ | 0.927 / 0.921 (0.021) | – | – | 0.842 / 0.842 (0.022) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): a failed future's typed reconstruction, Error signal: handled around value · µs per round trip | 0.909 / 0.921 (0.013) | 1.079 / 1.094 (0.022) ▲ | 0.927 / 0.921 (0.021) | – | – | 0.842 / 0.842 (0.022) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): the same failure as data, awaitOutcome · ms | 0.914 / 0.925 (0.029) | 1.080 / 1.047 (0.044) ▲ | 0.925 / 0.936 (0.036) | – | – | 0.846 / 0.883 (0.044) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): the same failure as data, awaitOutcome · µs per round trip | 0.914 / 0.925 (0.029) | 1.080 / 1.047 (0.044) ▲ | 0.925 / 0.936 (0.036) | – | – | 0.846 / 0.883 (0.044) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): ConformancePayloadFailure · ms | 0.894 / 0.880 (0.024) | 1.109 / 1.088 (0.071) ▲ | 0.899 / 0.906 (0.018) | – | – | 0.806 / 0.809 (0.071) |
+| heap.d59-sched · result and failure publication · publication (20000 round trips): ConformancePayloadFailure · µs per round trip | 0.894 / 0.880 (0.024) | 1.109 / 1.088 (0.071) ▲ | 0.899 / 0.906 (0.018) | – | – | 0.806 / 0.809 (0.071) |
+
+- `heap` (heap): (i) False; (ii) True, read on G.interp-1, G.interp-reference, G.suite-reference,
+  G.tx_costs, heap.charge, heap.commit, heap.d59-layers, heap.d59-sched, heap.gc_costs; (iii)
+  heap.charge · peak commit, MB 1.000 and 1.000 (within 10 %); G.suite-reference · peak commit, MB
+  0.990 and 0.995 (within 10 %)
+- `heap+switch` (heap): (i) not computed; (ii) True, read on G.interp-1, G.interp-reference,
+  G.suite-reference, G.tx_costs, heap.charge, heap.d59-layers, heap.d59-sched, heap.gc_costs; (iii)
+  heap.charge · peak commit, MB 35.660 and 35.661 (beyond 10 %); G.suite-reference · peak commit, MB
+  23.821 and 23.909 (beyond 10 %)
+- `heap-c` (heap): (i) False; (ii) True, read on G.interp-1, G.interp-reference, G.suite-reference;
+  (iii) G.suite-reference · peak commit, MB 1.000 and 1.004 (within 10 %)
+- `zeroed` (data): (i) not computed; (ii) False (1 rows above 1 + σ), read on G.interp-1,
+  G.interp-reference, G.suite-reference, G.tx_costs, heap.charge, heap.commit, heap.d59-layers,
+  heap.d59-sched, heap.gc_costs; (iii) none read here
+- keep's reading of the tables: rows unpaired 0, unsplit 0, repeated 0
+
+### `lever-timer-segment`: the timer (B.4) and the segment heap (B.3)
+
+The base pair shared by the timer (`timer`) and the segment heap (`segment`), each on its own target
+rows (A.2) alone: the timer on `platform_costs --only timer` — N2.1's probe under both executors —
+(`ts.timer`, three rounds), the segment heap on `platform_costs --only commit,process,spawn` — the
+small allocations on 1 and 15 threads — (`ts.commit-process-spawn`) and the reference suite, both on
+the suites at 15 and 63 workers (`ts.suite-15`, `G.suite-63-default`); their prices are the suites'
+peak commit (the segment heap's) and the suites' times at 15 and 63 workers (the timer's). Holds H11
+to H13.
+
+`G.suite-reference` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `segment-L0` | `segment-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 42.32 (42.18–42.73) | 41.58 (41.48–41.77) | 42.16 (42.05–42.33) | 41.55 (41.51–41.78) |
+| peak commit, MB | 175.9 (174.7–176.9) | 175.9 (175.0–176.7) | 176.1 (175.7–176.8) | 176.8 (176.4–177.0) |
+
+`ts.suite-15` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `timer-L0` | `timer-L1` | `segment-L0` | `segment-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 42.31 (42.22–42.80) | 41.77 (41.69–41.88) | 42.38 (42.06–43.14) | 42.25 (41.89–42.49) | 42.71 (42.16–42.82) | 41.90 (41.75–42.47) |
+| peak commit, MB | 182.3 (181.6–183.5) | 182.2 (173.7–184.7) | 183.2 (174.6–185.2) | 182.3 (174.1–184.9) | 185.5 (178.7–186.6) | 186.1 (185.0–187.8) |
+
+`G.suite-63-default` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `timer-L0` | `timer-L1` | `segment-L0` | `segment-L1` |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 42.77 (42.63–43.03) | 42.33 (42.24–42.78) | 42.63 (42.45–43.09) | 42.65 (42.33–42.94) | 42.76 (42.64–43.44) | 42.40 (42.12–42.79) |
+| peak commit, MB | 196.7 (195.1–198.5) | 197.1 (195.9–197.7) | 197.4 (196.8–198.3) | 196.6 (196.0–198.0) | 191.1 (190.5–207.4) | 191.5 (190.3–207.8) |
+
+`ts.timer` (3 rounds; the timer):
+
+| row | `base-L0` | `base-L1` | `timer-L0` | `timer-L1` |
+|---|---:|---:|---:|---:|
+| wait: thread::sleep / 1 / 200 · overshoot µs: minimum | 16.5 (14.4–27.8) | 15.5 (14.2–27.2) | 15.1 (13.8–21.9) | 35.5 (21.8–142.2) |
+| wait: thread::sleep / 1 / 200 · median (range of the runs' medians) | 520.0 (518.6–520.1) | 518.8 (518.5–521.3) | 520.4 (516.0–521.2) | 519.6 (519.1–520.2) |
+| wait: thread::sleep / 1 / 200 · 90th percentile | 562.2 (547.7–564.6) | 560.0 (553.3–564.4) | 558.2 (555.1–562.3) | 559.2 (552.9–560.8) |
+| wait: thread::sleep / 1 / 200 · 99th percentile | 679.9 (642.3–708.6) | 602.2 (584.1–668.5) | 673.0 (611.0–802.7) | 604.1 (603.3–625.9) |
+| wait: thread::sleep / 1 / 200 · maximum | 951.8 (916.2–1142.4) | 683.9 (619.9–1174.9) | 786.0 (664.9–1061.3) | 760.6 (695.3–779.3) |
+| wait: thread::sleep / 2 / 100 · overshoot µs: minimum | 13.8 (13.4–29.3) | 12.1 (8.6–13.0) | 12.8 (10.7–14.3) | 10.5 (8.9–12.8) |
+| wait: thread::sleep / 2 / 100 · median (range of the runs' medians) | 500.7 (467.7–504.6) | 504.2 (503.9–504.8) | 502.9 (502.7–504.2) | 501.2 (500.7–502.6) |
+| wait: thread::sleep / 2 / 100 · 90th percentile | 513.9 (510.3–515.0) | 516.1 (513.5–527.2) | 519.7 (518.5–527.2) | 516.4 (516.3–522.0) |
+| wait: thread::sleep / 2 / 100 · 99th percentile | 571.8 (562.3–656.9) | 587.0 (551.5–588.0) | 601.5 (571.9–601.7) | 563.5 (560.2–604.4) |
+| wait: thread::sleep / 2 / 100 · maximum | 786.0 (630.5–800.1) | 622.6 (596.9–877.7) | 656.1 (611.1–658.0) | 589.4 (577.2–676.5) |
+| wait: thread::sleep / 10 / 40 · overshoot µs: minimum | 17.9 (15.7–27.0) | 18.1 (12.3–31.1) | 17.2 (13.8–17.4) | 24.2 (18.2–29.8) |
+| wait: thread::sleep / 10 / 40 · median (range of the runs' medians) | 479.9 (326.5–487.8) | 399.6 (316.4–423.1) | 490.3 (458.9–498.2) | 452.2 (427.1–472.0) |
+| wait: thread::sleep / 10 / 40 · 90th percentile | 514.5 (509.6–515.3) | 506.3 (504.0–509.8) | 509.3 (509.3–519.2) | 511.5 (511.4–512.5) |
+| wait: thread::sleep / 10 / 40 · 99th percentile | 550.3 (514.3–856.2) | 619.5 (511.1–1001.1) | 538.8 (514.8–560.1) | 561.1 (546.2–745.1) |
+| wait: thread::sleep / 10 / 40 · maximum | 550.3 (514.3–856.2) | 619.5 (511.1–1001.1) | 538.8 (514.8–560.1) | 561.1 (546.2–745.1) |
+| wait: thread::park_timeout / 1 / 200 · overshoot µs: minimum | 10 800.7 (4924.9–12 608.9) | 5873.6 (3747.2–13 642.6) | 5229.3 (3334.6–6960.9) | 9219.3 (7868.4–11 100.8) |
+| wait: thread::park_timeout / 1 / 200 · median (range of the runs' medians) | 14 836.1 (14 544.2–14 980.5) | 14 928.5 (14 886.0–14 942.6) | 14 963.8 (14 925.1–14 974.1) | 14 969.9 (14 912.9–14 987.1) |
+| wait: thread::park_timeout / 1 / 200 · 90th percentile | 15 032.1 (15 021.8–15 052.4) | 15 033.8 (15 031.1–15 037.0) | 15 040.5 (15 029.7–15 066.7) | 15 027.0 (15 026.7–15 034.2) |
+| wait: thread::park_timeout / 1 / 200 · 99th percentile | 15 103.4 (15 069.5–15 112.6) | 15 114.9 (15 106.6–15 121.5) | 15 123.7 (15 102.6–15 146.5) | 15 141.9 (15 090.0–15 144.7) |
+| wait: thread::park_timeout / 1 / 200 · maximum | 15 182.4 (15 159.1–15 237.9) | 15 176.8 (15 118.8–15 556.7) | 15 409.7 (15 170.9–15 455.8) | 15 145.6 (15 099.8–15 187.5) |
+| wait: thread::park_timeout / 2 / 100 · overshoot µs: minimum | 4765.1 (2786.6–6059.5) | 9431.1 (909.9–12 763.3) | 6519.8 (5385.4–12 880.0) | 12 824.5 (12 470.1–12 943.3) |
+| wait: thread::park_timeout / 2 / 100 · median (range of the runs' medians) | 13 896.4 (13 692.9–13 965.6) | 13 871.3 (13 605.1–13 895.2) | 13 859.4 (13 608.3–13 889.3) | 13 954.8 (13 909.0–13 977.2) |
+| wait: thread::park_timeout / 2 / 100 · 90th percentile | 14 020.2 (14 016.8–14 021.3) | 14 022.2 (14 020.9–14 035.0) | 14 028.3 (14 016.0–14 029.3) | 14 035.6 (14 024.6–14 039.5) |
+| wait: thread::park_timeout / 2 / 100 · 99th percentile | 14 076.6 (14 067.1–14 079.7) | 14 110.6 (14 101.6–14 494.1) | 14 124.7 (14 089.7–14 152.4) | 14 104.1 (14 089.2–14 113.5) |
+| wait: thread::park_timeout / 2 / 100 · maximum | 14 128.1 (14 073.8–14 540.7) | 14 129.1 (14 104.9–14 619.0) | 14 154.2 (14 152.4–14 287.0) | 14 295.6 (14 125.5–14 697.9) |
+| wait: thread::park_timeout / 10 / 40 · overshoot µs: minimum | 4634.3 (687.5–4993.5) | 4935.1 (4919.3–5105.0) | 4979.2 (1825.9–5005.5) | 1958.8 (1188.9–4962.9) |
+| wait: thread::park_timeout / 10 / 40 · median (range of the runs' medians) | 5724.9 (5561.3–5955.7) | 5901.4 (5818.5–5964.9) | 5976.8 (5962.0–5998.6) | 5974.4 (5912.0–5982.3) |
+| wait: thread::park_timeout / 10 / 40 · 90th percentile | 6018.0 (6007.1–6021.5) | 6023.3 (6010.3–6054.0) | 6022.8 (6012.0–6055.9) | 6073.4 (6040.3–6092.6) |
+| wait: thread::park_timeout / 10 / 40 · 99th percentile | 7463.8 (6354.1–9604.7) | 10 958.6 (7696.7–11 322.4) | 6072.2 (6032.1–10 963.0) | 6120.7 (6099.7–12 801.5) |
+| wait: thread::park_timeout / 10 / 40 · maximum | 7463.8 (6354.1–9604.7) | 10 958.6 (7696.7–11 322.4) | 6072.2 (6032.1–10 963.0) | 6120.7 (6099.7–12 801.5) |
+| wait: Condvar::wait_timeout / 1 / 200 · overshoot µs: minimum | 13 513.0 (534.6–13 684.7) | 4920.9 (721.3–8788.6) | 4446.1 (2154.7–11 130.2) | 8643.3 (8015.5–13 846.6) |
+| wait: Condvar::wait_timeout / 1 / 200 · median (range of the runs' medians) | 14 948.3 (14 930.6–14 982.7) | 14 949.2 (14 914.1–14 961.1) | 14 946.5 (14 884.1–14 972.7) | 14 827.3 (14 798.6–14 971.6) |
+| wait: Condvar::wait_timeout / 1 / 200 · 90th percentile | 15 030.9 (15 027.0–15 032.0) | 15 027.1 (15 021.4–15 038.5) | 15 033.8 (15 020.7–15 057.8) | 15 026.8 (15 021.5–15 033.8) |
+| wait: Condvar::wait_timeout / 1 / 200 · 99th percentile | 15 147.0 (15 069.5–15 217.7) | 15 124.5 (15 110.6–15 133.0) | 15 120.4 (15 086.4–15 149.6) | 15 127.1 (15 081.0–15 156.4) |
+| wait: Condvar::wait_timeout / 1 / 200 · maximum | 15 485.9 (15 084.7–15 526.2) | 15 522.6 (15 347.5–15 525.7) | 15 483.4 (15 184.9–15 524.0) | 15 515.9 (15 280.9–15 549.4) |
+| wait: Condvar::wait_timeout / 2 / 100 · overshoot µs: minimum | 6877.3 (6139.5–12 978.8) | 9272.3 (8387.7–10 156.9) | 1563.6 (1406.0–8750.6) | 12 879.5 (2551.4–12 918.0) |
+| wait: Condvar::wait_timeout / 2 / 100 · median (range of the runs' medians) | 13 895.0 (13 865.4–13 947.4) | 13 877.4 (13 843.4–13 993.7) | 13 909.4 (13 900.6–13 933.1) | 13 968.4 (13 938.1–13 969.8) |
+| wait: Condvar::wait_timeout / 2 / 100 · 90th percentile | 14 035.6 (14 021.8–14 049.8) | 14 024.8 (14 018.5–14 049.9) | 14 027.7 (14 020.6–14 028.3) | 14 044.1 (14 027.1–14 064.9) |
+| wait: Condvar::wait_timeout / 2 / 100 · 99th percentile | 14 155.0 (14 077.5–14 155.6) | 14 094.9 (14 042.6–14 103.1) | 14 105.2 (14 100.1–14 130.6) | 14 100.5 (14 098.3–14 141.5) |
+| wait: Condvar::wait_timeout / 2 / 100 · maximum | 14 181.2 (14 161.3–14 409.7) | 14 104.0 (14 049.9–14 119.6) | 14 142.5 (14 109.4–14 546.4) | 14 157.1 (14 133.2–14 849.5) |
+| wait: Condvar::wait_timeout / 10 / 40 · overshoot µs: minimum | 4638.0 (4617.1–4996.2) | 3442.0 (421.1–4893.9) | 4874.8 (4557.2–4940.8) | 4915.8 (4866.9–4980.7) |
+| wait: Condvar::wait_timeout / 10 / 40 · median (range of the runs' medians) | 5824.7 (5516.7–5987.4) | 5903.8 (5806.8–5986.6) | 5969.5 (5881.7–5975.0) | 5965.6 (5842.1–5969.0) |
+| wait: Condvar::wait_timeout / 10 / 40 · 90th percentile | 6022.7 (6022.3–6039.4) | 6021.1 (6013.1–6047.2) | 6046.0 (6021.7–6093.3) | 6021.3 (6018.9–6025.4) |
+| wait: Condvar::wait_timeout / 10 / 40 · 99th percentile | 7825.9 (7109.6–11 127.7) | 6087.1 (6068.0–6122.6) | 13 022.9 (12 470.2–14 158.6) | 7399.3 (6076.7–12 989.5) |
+| wait: Condvar::wait_timeout / 10 / 40 · maximum | 7825.9 (7109.6–11 127.7) | 6087.1 (6068.0–6122.6) | 13 022.9 (12 470.2–14 158.6) | 7399.3 (6076.7–12 989.5) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms, median (range) | 3144 (3143–3150) | 3147 (3129–3150) | 399 (399–400) | 399 (399–399) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms per sleep | 15.720 (15.715–15.750) | 15.735 (15.645–15.750) | 1.995 (1.995–2.000) | 1.995 (1.995–1.995) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · overshoot per sleep, µs | 14 720 (14 715–14 750) | 14 735 (14 645–14 750) | 995 (995–1000) | 995 (995–995) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms, median (range) | 3147 (3145–3160) | 3157 (3134–3158) | 399 (399–399) | 400 (399–400) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms per sleep | 15.735 (15.725–15.800) | 15.785 (15.670–15.790) | 1.995 (1.995–1.995) | 2.000 (1.995–2.000) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · overshoot per sleep, µs | 14 735 (14 725–14 800) | 14 785 (14 670–14 790) | 995 (995–995) | 1000 (995–1000) |
+
+`ts.commit-process-spawn` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `segment-L0` | `segment-L1` |
+|---|---:|---:|---:|---:|
+| thread spawn · one thread spawned and joined: thread::spawn(…).join() / 2000 · µs, median (range) | 40.2 (39.9–42.1) | 40.9 (40.2–41.9) | 41.8 (41.4–45.5) | 41.8 (41.3–42.3) |
+| thread spawn · one thread spawned and joined: thread::spawn(…).join() / 2000 · 90th percentile | 51.1 (50.0–59.2) | 64.0 (51.7–66.0) | 53.4 (50.8–58.6) | 56.3 (49.9–61.3) |
+| thread spawn · a pool of threads: 15 / 20 · µs until every thread runs, median (range) | 364.1 (340.5–365.6) | 360.5 (347.4–389.8) | 387.8 (351.1–457.5) | 376.8 (362.9–402.2) |
+| thread spawn · a pool of threads: 15 / 20 · µs until every one is joined | 501.7 (484.9–504.4) | 506.7 (475.8–532.5) | 546.9 (508.5–608.3) | 520.2 (505.1–572.0) |
+| thread spawn · a pool of threads: 15 / 20 · µs per thread | 33.45 (32.33–33.63) | 33.78 (31.72–35.50) | 36.46 (33.90–40.55) | 34.68 (33.67–38.13) |
+| thread spawn · a pool of threads: 63 / 20 · µs until every thread runs, median (range) | 1480.7 (1454.6–1592.8) | 1478.6 (1416.6–1513.9) | 1487.9 (1462.2–1577.9) | 1546.7 (1450.5–1594.5) |
+| thread spawn · a pool of threads: 63 / 20 · µs until every one is joined | 2197.8 (2163.4–2333.4) | 2169.8 (2124.8–2356.0) | 2234.5 (2157.9–2349.2) | 2266.9 (2182.7–2336.6) |
+| thread spawn · a pool of threads: 63 / 20 · µs per thread | 34.89 (34.34–37.04) | 34.44 (33.73–37.40) | 35.47 (34.25–37.29) | 35.98 (34.65–37.09) |
+| thread spawn · a pool of threads: 127 / 20 · µs until every thread runs, median (range) | 2979.0 (2909.5–3146.0) | 3000.2 (2896.5–3169.9) | 3010.4 (2969.7–3088.0) | 2962.4 (2924.7–3080.6) |
+| thread spawn · a pool of threads: 127 / 20 · µs until every one is joined | 4633.9 (4395.5–4812.9) | 4552.7 (4444.8–4955.5) | 4919.4 (4545.1–4964.8) | 4872.1 (4616.5–4951.5) |
+| thread spawn · a pool of threads: 127 / 20 · µs per thread | 36.49 (34.61–37.90) | 35.85 (35.00–39.02) | 38.74 (35.79–39.09) | 38.36 (36.35–38.99) |
+| process start · command: manytalk --version / 40 · ms per start, median (range) | 3.91 (3.82–4.03) | 3.98 (3.81–4.24) | 3.83 (3.82–3.96) | 3.88 (3.83–4.40) |
+| process start · command: manytalk --version / 40 · 90th percentile | 4.34 (4.11–4.95) | 4.29 (4.24–4.92) | 4.14 (4.03–4.29) | 4.46 (4.06–5.19) |
+| process start · command: manytalk --version / 40 · minimum | 3.67 (3.63–3.75) | 3.68 (3.64–3.74) | 3.64 (3.64–3.76) | 3.69 (3.65–3.82) |
+| process start · command: manytalk run --image … --eval '0' / 20 · ms per start, median (range) | 21.32 (20.95–21.45) | 21.20 (20.86–21.57) | 22.03 (21.84–22.42) | 22.10 (21.91–22.11) |
+| process start · command: manytalk run --image … --eval '0' / 20 · 90th percentile | 21.85 (21.32–22.71) | 21.62 (21.08–23.44) | 22.39 (22.24–24.54) | 22.90 (22.04–24.46) |
+| process start · command: manytalk run --image … --eval '0' / 20 · minimum | 20.70 (20.52–20.77) | 20.56 (20.51–20.75) | 21.48 (21.46–21.79) | 21.50 (21.30–21.62) |
+| commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs to create | 20.9 (20.2–25.2) | 20.0 (19.6–29.2) | 60.2 (53.1–102.1) | 52.9 (49.7–59.7) |
+| commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs per MiB, first touch (first semispace) | 210.6 (209.4–229.1) | 212.6 (204.4–215.9) | 211.4 (206.2–213.6) | 210.6 (207.2–226.3) |
+| commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · first touch (second semispace) | 208.6 (207.5–213.7) | 210.4 (206.1–212.0) | 208.9 (206.0–211.7) | 208.5 (205.7–211.0) |
+| commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · written again (warm) | 125.8 (125.6–126.0) | 126.0 (125.6–126.9) | 126.0 (125.7–138.0) | 125.7 (125.4–127.8) |
+| commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs to create | 12.3 (11.1–13.5) | 12.0 (11.4–15.3) | 182.0 (176.5–199.6) | 202.9 (187.8–233.0) |
+| commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs per MiB, first touch (first semispace) | 69.8 (68.3–71.8) | 69.9 (68.4–70.1) | 70.0 (69.0–70.9) | 69.4 (68.2–76.7) |
+| commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · written again (warm) | 1.8 (1.8–1.9) | 2.0 (1.8–3.0) | 1.8 (1.8–2.0) | 1.8 (1.8–2.3) |
+| commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 1 / 20000000 · ns per allocation and free, median (range) | 19.67 (19.64–19.92) | 19.95 (19.58–20.16) | 15.25 (15.08–16.07) | 15.24 (15.12–15.43) |
+| commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 15 / 5000000 · ns per allocation and free, median (range) | 176.60 (161.87–191.50) | 167.12 (161.66–174.11) | 113.29 (96.75–117.48) | 104.75 (92.37–119.07) |
+
+`keep` on `lever-timer-segment` (main's kit, 24b572fb): ρ₀ / ρ₁ (σ), ▲ where max(ρ₀, ρ₁) > 1 + σ
+
+| row | `segment` | `timer` |
+|---|---|---|
+| G.suite-reference · wall, s | 0.996 / 0.999 (0.017) | – |
+| G.suite-reference · peak commit, MB | 1.001 / 1.005 (0.013) | – |
+| ts.suite-15 · wall, s | 1.010 / 1.003 (0.019) | 1.002 / 1.012 (0.025) |
+| ts.suite-15 · peak commit, MB | 1.017 / 1.021 (0.061) | 1.005 / 1.000 (0.061) |
+| G.suite-63-default · wall, s | 1.000 / 1.002 (0.019) | 0.997 / 1.008 (0.015) |
+| G.suite-63-default · peak commit, MB | 0.971 / 0.971 (0.092) | 1.004 / 0.997 (0.017) |
+| ts.commit-process-spawn · thread spawn · one thread spawned and joined: thread::spawn(…).join() / 2000 · µs, median (range) | 1.040 / 1.022 (0.098) | – |
+| ts.commit-process-spawn · thread spawn · one thread spawned and joined: thread::spawn(…).join() / 2000 · 90th percentile | 1.045 / 0.880 (0.252) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 15 / 20 · µs until every thread runs, median (range) | 1.065 / 1.045 (0.274) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 15 / 20 · µs until every one is joined | 1.090 / 1.027 (0.182) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 15 / 20 · µs per thread | 1.090 / 1.027 (0.182) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 63 / 20 · µs until every thread runs, median (range) | 1.005 / 1.046 (0.093) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 63 / 20 · µs until every one is joined | 1.017 / 1.045 (0.107) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 63 / 20 · µs per thread | 1.017 / 1.045 (0.107) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 127 / 20 · µs until every thread runs, median (range) | 1.011 / 0.987 (0.091) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 127 / 20 · µs until every one is joined | 1.062 / 1.070 (0.112) | – |
+| ts.commit-process-spawn · thread spawn · a pool of threads: 127 / 20 · µs per thread | 1.062 / 1.070 (0.112) | – |
+| ts.commit-process-spawn · process start · command: manytalk --version / 40 · ms per start, median (range) | 0.980 / 0.975 (0.147) | – |
+| ts.commit-process-spawn · process start · command: manytalk --version / 40 · 90th percentile | 0.954 / 1.040 (0.253) | – |
+| ts.commit-process-spawn · process start · command: manytalk --version / 40 · minimum | 0.992 / 1.003 (0.046) | – |
+| ts.commit-process-spawn · process start · command: manytalk run --image … --eval '0' / 20 · ms per start, median (range) | 1.033 / 1.042 (0.033) ▲ | – |
+| ts.commit-process-spawn · process start · command: manytalk run --image … --eval '0' / 20 · 90th percentile | 1.025 / 1.059 (0.109) | – |
+| ts.commit-process-spawn · process start · command: manytalk run --image … --eval '0' / 20 · minimum | 1.038 / 1.046 (0.015) ▲ | – |
+| ts.commit-process-spawn · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs to create | 2.880 / 2.645 (0.814) ▲ | – |
+| ts.commit-process-spawn · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · µs per MiB, first touch (first semispace) | 1.004 / 0.991 (0.094) | – |
+| ts.commit-process-spawn · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · first touch (second semispace) | 1.001 / 0.991 (0.030) | – |
+| ts.commit-process-spawn · commit and first touch · path: the heap's semispaces (objects of 1024 words) / 256 · written again (warm) | 1.002 / 0.998 (0.098) | – |
+| ts.commit-process-spawn · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs to create | 14.797 / 16.908 (0.325) ▲ | – |
+| ts.commit-process-spawn · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · µs per MiB, first touch (first semispace) | 1.003 / 0.993 (0.122) | – |
+| ts.commit-process-spawn · commit and first touch · path: the system allocator (a zeroed Vec, a byte every 4 KiB) / 256 · written again (warm) | 1.000 / 0.900 (0.600) | – |
+| ts.commit-process-spawn · commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 1 / 20000000 · ns per allocation and free, median (range) | 0.775 / 0.764 (0.065) | – |
+| ts.commit-process-spawn · commit and first touch · small allocations (64 bytes, allocated and freed): the system allocator / 15 / 5000000 · ns per allocation and free, median (range) | 0.642 / 0.627 (0.255) | – |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · overshoot µs: minimum | – | 0.915 / 2.290 (3.392) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · median (range of the runs' medians) | – | 1.001 / 1.002 (0.010) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · 90th percentile | – | 0.993 / 0.999 (0.030) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · 99th percentile | – | 0.990 / 1.003 (0.285) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · maximum | – | 0.826 / 1.112 (0.812) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · overshoot µs: minimum | – | 0.928 / 0.868 (1.152) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · median (range of the runs' medians) | – | 1.004 / 0.994 (0.074) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · 90th percentile | – | 1.011 / 1.001 (0.027) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · 99th percentile | – | 1.052 / 0.960 (0.165) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · maximum | – | 0.835 / 0.947 (0.451) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · overshoot µs: minimum | – | 0.961 / 1.337 (1.039) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · median (range of the runs' medians) | – | 1.022 / 1.132 (0.336) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · 90th percentile | – | 0.990 / 1.010 (0.019) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · 99th percentile | – | 0.979 / 0.906 (0.791) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · maximum | – | 0.979 / 0.906 (0.791) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · overshoot µs: minimum | – | 0.484 / 1.570 (1.685) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · median (range of the runs' medians) | – | 1.009 / 1.003 (0.029) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · 90th percentile | – | 1.001 / 1.000 (0.002) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · 99th percentile | – | 1.001 / 1.002 (0.004) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · maximum | – | 1.015 / 0.998 (0.029) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · overshoot µs: minimum | – | 1.368 / 1.360 (1.257) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · median (range of the runs' medians) | – | 0.997 / 1.006 (0.021) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · 90th percentile | – | 1.001 / 1.001 (0.001) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · 99th percentile | – | 1.003 / 1.000 (0.028) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · maximum | – | 1.002 / 1.012 (0.040) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · overshoot µs: minimum | – | 1.074 / 0.397 (1.927) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · median (range of the runs' medians) | – | 1.044 / 1.012 (0.069) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · 90th percentile | – | 1.001 / 1.008 (0.009) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · 99th percentile | – | 0.814 / 0.559 (1.095) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · maximum | – | 0.814 / 0.559 (1.095) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · overshoot µs: minimum | – | 0.329 / 1.756 (2.019) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · median (range of the runs' medians) | – | 1.000 / 0.992 (0.012) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · 90th percentile | – | 1.000 / 1.000 (0.002) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · 99th percentile | – | 0.998 / 1.000 (0.010) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · maximum | – | 1.000 / 1.000 (0.029) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · overshoot µs: minimum | – | 0.227 / 1.389 (7.237) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · median (range of the runs' medians) | – | 1.001 / 1.007 (0.011) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · 90th percentile | – | 0.999 / 1.001 (0.003) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · 99th percentile | – | 0.996 / 1.000 (0.006) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · maximum | – | 0.997 / 1.004 (0.051) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · overshoot µs: minimum | – | 1.051 / 1.428 (1.299) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · median (range of the runs' medians) | – | 1.025 / 1.010 (0.081) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · 90th percentile | – | 1.004 / 1.000 (0.012) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · 99th percentile | – | 1.664 / 1.216 (0.934) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · maximum | – | 1.664 / 1.216 (0.934) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms, median (range) | – | 0.127 / 0.127 (0.007) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms per sleep | – | 0.127 / 0.127 (0.007) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · overshoot per sleep, µs | – | 0.068 / 0.068 (0.007) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms, median (range) | – | 0.127 / 0.127 (0.008) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms per sleep | – | 0.127 / 0.127 (0.008) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · overshoot per sleep, µs | – | 0.068 / 0.068 (0.008) |
+
+- `segment` (segment): (i) True; (ii) False (4 rows above 1 + σ), read on G.suite-63-default,
+  G.suite-reference, ts.commit-process-spawn, ts.suite-15; (iii) G.suite-reference · peak commit, MB
+  1.001 and 1.005 (within 10 %); ts.suite-15 · peak commit, MB 1.017 and 1.021 (within 10 %);
+  G.suite-63-default · peak commit, MB 0.971 and 0.971 (within 10 %)
+- `timer` (timer): N2.1's probe, ms a sleep: reference L0 1.995, reference L1 1.995, 1 worker L0
+  1.995, 1 worker L1 2.000; (i) True; (ii) True, read on G.suite-63-default, ts.suite-15, ts.timer;
+  (iii) ts.suite-15 · wall, s 1.002 and 1.012, σ 0.025 (within 1 + σ); G.suite-63-default · wall, s
+  0.997 and 1.008, σ 0.015 (within 1 + σ)
+- keep's reading of the tables: rows unpaired 0, unsplit 0, repeated 0; time columns read as
+  parameters: ts.timer | the timer | asked, ms
+
+### `lever-cache`: the method cache (B.5)
+
+The cache's base pair, `measure/k-inline` (the integrator's ruling), against the cache
+(`measure/a13.1-w`: 1 024 sets × 2 ways, the identity index, LRU) on A.2's target rows — the suites
+at the reference executor, 15 workers (`cache.suite-15`) and the default (`G.suite-63-default`),
+`interp` under both executors (its `send` row A.2's) — and the price, `level0_costs --only idle`
+under the flag, one command an environment size (`--pads 0`, `1280`, `2560`; three rounds). The
+cache's 64 KiB a worker is its geometry's, stated by WS-A13.1. Holds H14 to H17.
+
+`G.interp-reference` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 158.8 (155.0–162.8) | 157.2 (155.0–159.5) | 160.2 (158.8–161.8) | 159.5 (157.8–160.8) |
+| row: send / x := i yourself / reference / 4000000 · ns per iteration | 264.5 (260.8–266.5) | 263.2 (257.2–267.2) | 263.5 (261.5–268.2) | 262.2 (259.8–270.2) |
+| row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 192.2 (190.8–193.5) | 192.5 (190.5–214.0) | 189.8 (188.8–197.5) | 191.8 (189.8–194.8) |
+| row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 646.5 (640.0–653.0) | 604.5 (601.5–614.0) | 639.5 (627.5–643.5) | 606.5 (601.5–612.5) |
+| row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 269.5 (267.5–276.5) | 266.0 (260.5–267.5) | 267.0 (262.5–275.0) | 271.0 (265.0–274.5) |
+| row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 451.0 (447.0–462.0) | 435.5 (433.0–440.0) | 447.0 (436.0–454.5) | 449.0 (438.5–477.0) |
+| row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 3180 (3160–3230) | 3260 (3160–3310) | 3240 (3210–3360) | 3350 (3230–3370) |
+| row: Plain / tx_costs / reference / 1000000 · ns per iteration | 3972 (3921–3985) | 3807 (3775–3812) | 3927 (3871–3980) | 3811 (3747–3858) |
+| executor: reference / 61.0 · their pauses, ms | 241 (240–246) | 249 (242–253) | 247 (245–257) | 255 (246–259) |
+
+`cache.level0-idle-1280` (3 rounds; the flag on and no candidate taken):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4004 (3977–4017) | 3871 (3862–3909) | 3923 (3898–3950) | 3882 (3817–3915) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag on, ms | 3875 (3808–3929) | 3830 (3813–3869) | 4009 (3957–4015) | 3967 (3926–4046) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4232 (4202–4267) | 4055 (4046–4210) | 4162 (4092–4178) | 4058 (4057–4077) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 4081 (4047–4174) | 4061 (4017–4074) | 4255 (4181–4266) | 4204 (4190–4346) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4198 (4171–4222) | 4009 (4000–4069) | 4074 (4068–4146) | 4030 (3984–4090) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 4046 (4041–4115) | 3941 (3933–4056) | 4189 (4187–4235) | 4136 (4046–4157) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 4807 (4787–4811) | 4568 (4546–4607) | 4665 (4657–4699) | 4621 (4620–4668) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 4657 (4617–4664) | 4628 (4612–4718) | 4803 (4780–4857) | 4763 (4743–4766) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 4589 (4561–4632) | 4402 (4401–4481) | 4508 (4454–4536) | 4402 (4390–4493) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 4493 (4461–4537) | 4551 (4466–4592) | 4631 (4620–4634) | 4644 (4570–4686) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4004 (3977–4017) | 3871 (3862–3909) | 3923 (3898–3950) | 3882 (3817–3915) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3875 (3808–3929) | 3830 (3813–3869) | 4009 (3957–4015) | 3967 (3926–4046) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4232 (4202–4267) | 4055 (4046–4210) | 4162 (4092–4178) | 4058 (4057–4077) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4081 (4047–4174) | 4061 (4017–4074) | 4255 (4181–4266) | 4204 (4190–4346) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4198 (4171–4222) | 4009 (4000–4069) | 4074 (4068–4146) | 4030 (3984–4090) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4046 (4041–4115) | 3941 (3933–4056) | 4189 (4187–4235) | 4136 (4046–4157) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4807 (4787–4811) | 4568 (4546–4607) | 4665 (4657–4699) | 4621 (4620–4668) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4657 (4617–4664) | 4628 (4612–4718) | 4803 (4780–4857) | 4763 (4743–4766) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4589 (4561–4632) | 4402 (4401–4481) | 4508 (4454–4536) | 4402 (4390–4493) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4493 (4461–4537) | 4551 (4466–4592) | 4631 (4620–4634) | 4644 (4570–4686) |
+
+`G.interp-1` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 156.0 (155.8–159.5) | 157.8 (153.8–162.0) | 158.0 (156.2–159.5) | 156.0 (153.8–158.8) |
+| row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 263.5 (258.2–266.2) | 258.2 (255.2–262.0) | 261.8 (259.0–267.8) | 262.0 (259.0–266.8) |
+| row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 192.5 (189.5–195.2) | 191.0 (190.2–196.2) | 195.2 (191.5–201.0) | 192.2 (191.2–193.2) |
+| row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 651.0 (646.0–651.5) | 602.5 (599.0–608.0) | 633.0 (628.0–635.5) | 601.0 (597.5–608.5) |
+| row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 270.0 (266.0–278.0) | 260.0 (258.0–267.5) | 265.0 (263.5–266.5) | 267.5 (264.5–272.5) |
+| row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 450.0 (443.0–471.0) | 441.5 (427.5–450.0) | 441.0 (434.0–447.5) | 449.5 (445.0–453.5) |
+| row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 3290 (3160–3380) | 3190 (3180–3300) | 3280 (3220–3350) | 3360 (3260–3390) |
+| row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 3936 (3908–4010) | 3777 (3750–3827) | 3876 (3820–3989) | 3773 (3713–3823) |
+| executor: 1 worker / 61.0 · their pauses, ms | 250 (239–258) | 243 (243–253) | 251 (248–258) | 256 (248–262) |
+
+`cache.level0-idle-2560` (3 rounds; the flag on and no candidate taken):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4035 (4011–4050) | 3842 (3784–3928) | 4025 (3908–4029) | 3871 (3866–3998) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag on, ms | 3945 (3887–3949) | 3867 (3840–3871) | 4007 (4003–4073) | 3985 (3972–4013) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4272 (4245–4320) | 4138 (4110–4158) | 4182 (4108–4200) | 4078 (4050–4117) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 4095 (3995–4121) | 4050 (4035–4105) | 4147 (4110–4209) | 4159 (4155–4257) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4198 (4167–4200) | 4038 (4032–4072) | 4177 (4131–4203) | 4159 (4143–4360) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 4041 (3986–4140) | 4007 (3975–4015) | 4149 (4134–4153) | 4166 (4153–4250) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 4857 (4762–4943) | 4616 (4577–4693) | 4819 (4628–4849) | 4620 (4576–4633) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 4676 (4633–4679) | 4639 (4591–4647) | 4779 (4740–4793) | 4766 (4746–4839) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 4643 (4604–4810) | 4502 (4417–4581) | 4564 (4481–4622) | 4465 (4459–4496) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 4482 (4460–4508) | 4465 (4449–4641) | 4628 (4604–4851) | 4587 (4576–4610) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4035 (4011–4050) | 3842 (3784–3928) | 4025 (3908–4029) | 3871 (3866–3998) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3945 (3887–3949) | 3867 (3840–3871) | 4007 (4003–4073) | 3985 (3972–4013) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4272 (4245–4320) | 4138 (4110–4158) | 4182 (4108–4200) | 4078 (4050–4117) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4095 (3995–4121) | 4050 (4035–4105) | 4147 (4110–4209) | 4159 (4155–4257) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4198 (4167–4200) | 4038 (4032–4072) | 4177 (4131–4203) | 4159 (4143–4360) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4041 (3986–4140) | 4007 (3975–4015) | 4149 (4134–4153) | 4166 (4153–4250) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4857 (4762–4943) | 4616 (4577–4693) | 4819 (4628–4849) | 4620 (4576–4633) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4676 (4633–4679) | 4639 (4591–4647) | 4779 (4740–4793) | 4766 (4746–4839) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4643 (4604–4810) | 4502 (4417–4581) | 4564 (4481–4622) | 4465 (4459–4496) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4482 (4460–4508) | 4465 (4449–4641) | 4628 (4604–4851) | 4587 (4576–4610) |
+
+`G.suite-reference` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 38.88 (38.78–39.29) | 37.77 (37.48–37.86) | 37.41 (37.31–37.65) | 37.38 (37.26–37.88) |
+| peak commit, MB | 176.7 (174.7–177.1) | 177.1 (174.7–177.1) | 177.0 (174.6–177.1) | 177.0 (174.8–177.1) |
+
+`cache.suite-15` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 39.37 (39.05–39.55) | 38.28 (37.74–38.35) | 37.84 (37.58–37.95) | 37.79 (37.66–38.36) |
+| peak commit, MB | 182.6 (182.3–183.9) | 183.4 (181.6–185.9) | 182.8 (182.6–188.0) | 182.6 (181.8–183.9) |
+
+`G.suite-63-default` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 39.52 (39.36–39.72) | 38.52 (38.34–38.83) | 38.15 (38.10–38.32) | 38.24 (38.09–39.05) |
+| peak commit, MB | 197.7 (196.3–198.2) | 197.5 (195.6–199.4) | 198.4 (197.8–199.9) | 198.2 (197.1–198.4) |
+
+`cache.level0-idle-0` (3 rounds; the flag on and no candidate taken):
+
+| row | `base-L0` | `base-L1` | `cache-L0` | `cache-L1` |
+|---|---:|---:|---:|---:|
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag off, ms | 4018 (3952–4021) | 3847 (3812–3858) | 3968 (3963–4137) | 3924 (3893–3936) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag on, ms | 3853 (3847–3860) | 3796 (3789–4020) | 3993 (3927–4020) | 3958 (3924–4148) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 4221 (4216–4274) | 4094 (4091–4135) | 4133 (4093–4196) | 4086 (4073–4195) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 4050 (4040–4053) | 4063 (3951–4079) | 4198 (4131–4246) | 4186 (4108–4193) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 4192 (4168–4223) | 4012 (3980–4072) | 4108 (4104–4147) | 4056 (4050–4091) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 4040 (4025–4083) | 4013 (4011–4020) | 4151 (4133–4204) | 4166 (4115–4198) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 4899 (4729–4944) | 4664 (4651–4672) | 4614 (4573–4669) | 4583 (4567–4602) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 4721 (4643–4732) | 4662 (4661–4707) | 4733 (4732–4796) | 4789 (4729–4867) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 4607 (4581–4624) | 4436 (4397–4503) | 4505 (4470–4506) | 4462 (4448–4468) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 4497 (4491–4580) | 4497 (4472–4504) | 4616 (4587–4659) | 4555 (4512–4741) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4018 (3952–4021) | 3847 (3812–3858) | 3968 (3963–4137) | 3924 (3893–3936) |
+| row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3853 (3847–3860) | 3796 (3789–4020) | 3993 (3927–4020) | 3958 (3924–4148) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4221 (4216–4274) | 4094 (4091–4135) | 4133 (4093–4196) | 4086 (4073–4195) |
+| row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4050 (4040–4053) | 4063 (3951–4079) | 4198 (4131–4246) | 4186 (4108–4193) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4192 (4168–4223) | 4012 (3980–4072) | 4108 (4104–4147) | 4056 (4050–4091) |
+| row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4040 (4025–4083) | 4013 (4011–4020) | 4151 (4133–4204) | 4166 (4115–4198) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4899 (4729–4944) | 4664 (4651–4672) | 4614 (4573–4669) | 4583 (4567–4602) |
+| row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4721 (4643–4732) | 4662 (4661–4707) | 4733 (4732–4796) | 4789 (4729–4867) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4607 (4581–4624) | 4436 (4397–4503) | 4505 (4470–4506) | 4462 (4448–4468) |
+| row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4497 (4491–4580) | 4497 (4472–4504) | 4616 (4587–4659) | 4555 (4512–4741) |
+
+`keep` on `lever-cache` (main's kit, 24b572fb): ρ₀ / ρ₁ (σ), ▲ where max(ρ₀, ρ₁) > 1 + σ
+
+| row | `cache` |
+|---|---|
+| G.interp-reference · row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 1.009 / 1.015 (0.049) |
+| G.interp-reference · row: send / x := i yourself / reference / 4000000 · ns per iteration | 0.996 / 0.996 (0.040) |
+| G.interp-reference · row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 0.988 / 0.996 (0.122) |
+| G.interp-reference · row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 0.989 / 1.003 (0.065) |
+| G.interp-reference · row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 0.991 / 1.019 (0.047) |
+| G.interp-reference · row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 0.991 / 1.031 (0.086) |
+| G.interp-reference · row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 1.019 / 1.028 (0.046) |
+| G.interp-reference · row: Plain / tx_costs / reference / 1000000 · ns per iteration | 0.989 / 1.001 (0.042) |
+| G.interp-reference · executor: reference / 61.0 · their pauses, ms | 1.025 / 1.024 (0.051) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag off, ms | 0.980 / 1.003 (0.033) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag on, ms | 1.035 / 1.036 (0.031) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 0.983 / 1.001 (0.042) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 1.043 / 1.035 (0.037) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 0.970 / 1.005 (0.045) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 1.035 / 1.049 (0.031) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 0.970 / 1.012 (0.050) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 1.031 / 1.029 (0.023) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 0.982 / 1.000 (0.041) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 1.031 / 1.020 (0.028) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 0.980 / 1.003 (0.033) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 1.035 / 1.036 (0.031) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 0.983 / 1.001 (0.042) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 1.043 / 1.035 (0.037) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 0.970 / 1.005 (0.045) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 1.035 / 1.049 (0.031) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 0.970 / 1.012 (0.050) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 1.031 / 1.029 (0.023) ▲ |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 0.982 / 1.000 (0.041) |
+| cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 1.031 / 1.020 (0.028) ▲ |
+| G.interp-1 · row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 1.013 / 0.989 (0.052) |
+| G.interp-1 · row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 0.994 / 1.015 (0.034) |
+| G.interp-1 · row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 1.014 / 1.006 (0.049) |
+| G.interp-1 · row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 0.972 / 0.998 (0.075) |
+| G.interp-1 · row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 0.981 / 1.029 (0.044) |
+| G.interp-1 · row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 0.980 / 1.018 (0.062) |
+| G.interp-1 · row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 0.997 / 1.053 (0.067) |
+| G.interp-1 · row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 0.985 / 0.999 (0.044) |
+| G.interp-1 · executor: 1 worker / 61.0 · their pauses, ms | 1.004 / 1.053 (0.076) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag off, ms | 0.998 / 1.008 (0.048) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag on, ms | 1.016 / 1.031 (0.020) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 0.979 / 0.986 (0.031) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 1.013 / 1.027 (0.031) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 0.995 / 1.030 (0.052) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 1.027 / 1.040 (0.038) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 0.992 / 1.001 (0.050) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 1.022 / 1.027 (0.020) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 0.983 / 0.992 (0.044) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 1.033 / 1.027 (0.053) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 0.998 / 1.008 (0.048) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 1.016 / 1.031 (0.020) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 0.979 / 0.986 (0.031) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 1.013 / 1.027 (0.031) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 0.995 / 1.030 (0.052) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 1.027 / 1.040 (0.038) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 0.992 / 1.001 (0.050) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 1.022 / 1.027 (0.020) ▲ |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 0.983 / 0.992 (0.044) |
+| cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 1.033 / 1.027 (0.053) |
+| G.suite-reference · wall, s | 0.962 / 0.990 (0.028) |
+| G.suite-reference · peak commit, MB | 1.002 / 1.000 (0.014) |
+| cache.suite-15 · wall, s | 0.961 / 0.987 (0.028) |
+| cache.suite-15 · peak commit, MB | 1.001 / 0.996 (0.029) |
+| G.suite-63-default · wall, s | 0.965 / 0.993 (0.025) |
+| G.suite-63-default · peak commit, MB | 1.004 / 1.003 (0.019) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag off, ms | 0.988 / 1.020 (0.044) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag on, ms | 1.036 / 1.043 (0.061) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 0.979 / 0.998 (0.030) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 1.037 / 1.030 (0.032) ▲ |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 0.980 / 1.011 (0.043) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 1.027 / 1.038 (0.020) ▲ |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 0.942 / 0.983 (0.048) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 1.003 / 1.027 (0.029) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 0.978 / 1.006 (0.037) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 1.026 / 1.013 (0.050) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 0.988 / 1.020 (0.044) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 1.036 / 1.043 (0.061) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 0.979 / 0.998 (0.030) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 1.037 / 1.030 (0.032) ▲ |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 0.980 / 1.011 (0.043) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 1.027 / 1.038 (0.020) ▲ |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 0.942 / 0.983 (0.048) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 1.003 / 1.027 (0.029) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 0.978 / 1.006 (0.037) |
+| cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 1.026 / 1.013 (0.050) |
+
+- `cache` (cache): (i) False; (ii) False (20 rows above 1 + σ), read on G.interp-1,
+  G.interp-reference, G.suite-63-default, G.suite-reference, cache.level0-idle-0,
+  cache.level0-idle-1280, cache.level0-idle-2560, cache.suite-15; (iii) cache.level0-idle-1280 · the
+  flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 /
+  18 / 0 / 12 · flag off, ms 0.980 and 1.003, σ 0.033 (within 1 + σ); cache.level0-idle-1280 · the
+  flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 /
+  18 / 0 / 12 · flag on, ms 1.035 and 1.036, σ 0.031 (beyond 1 + σ); cache.level0-idle-1280 · the
+  flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe
+  rejected: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms 0.983 and 1.001, σ 0.042 (within 1 +
+  σ); cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method
+  the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms
+  1.043 and 1.035, σ 0.037 (beyond 1 + σ); cache.level0-idle-1280 · the flag on and no candidate
+  taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) /
+  this build / 1280 / 18 / 0 / 12 · flag off, ms 0.970 and 1.005, σ 0.045 (within 1 + σ);
+  cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a
+  MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 ·
+  flag on, ms 1.035 and 1.049, σ 0.031 (beyond 1 + σ); cache.level0-idle-1280 · the flag on and no
+  candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a
+  frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms
+  0.970 and 1.012, σ 0.050 (within 1 + σ); cache.level0-idle-1280 · the flag on and no candidate
+  taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its
+  own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms 1.031 and
+  1.029, σ 0.023 (beyond 1 + σ); cache.level0-idle-1280 · the flag on and no candidate taken · row:
+  the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance
+  (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag
+  off, ms 0.982 and 1.000, σ 0.041 (within 1 + σ); cache.level0-idle-1280 · the flag on and no
+  candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot
+  freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 /
+  2108 / 44 / 2058 · flag on, ms 1.031 and 1.020, σ 0.028 (beyond 1 + σ); cache.level0-idle-1280 ·
+  the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag
+  off, ms: median of the sizes (range) 0.980 and 1.003, σ 0.033 (within 1 + σ);
+  cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs'
+  verbatim / this build · flag on, ms 1.035 and 1.036, σ 0.031 (beyond 1 + σ);
+  cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the
+  summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range)
+  0.983 and 1.001, σ 0.042 (within 1 + σ); cache.level0-idle-1280 · the flag on and no candidate
+  taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this
+  build · flag on, ms 1.043 and 1.035, σ 0.037 (beyond 1 + σ); cache.level0-idle-1280 · the flag on
+  and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put:
+  (probe pure: i) / this build · flag off, ms: median of the sizes (range) 0.970 and 1.005, σ 0.045
+  (within 1 + σ); cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop
+  over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms
+  1.035 and 1.049, σ 0.031 (beyond 1 + σ); cache.level0-idle-1280 · the flag on and no candidate
+  taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its
+  own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) 0.970 and
+  1.012, σ 0.050 (within 1 + σ); cache.level0-idle-1280 · the flag on and no candidate taken · row:
+  the same loop over a candidate the predictor suppresses, each send in a frame of its own: put:
+  (probe loopedVia: i) / this build · flag on, ms 1.031 and 1.029, σ 0.023 (beyond 1 + σ);
+  cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate
+  sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put:
+  (probe looped: i) / this build · flag off, ms: median of the sizes (range) 0.982 and 1.000, σ
+  0.041 (within 1 + σ); cache.level0-idle-1280 · the flag on and no candidate taken · row: the same
+  loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice
+  WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms 1.031 and 1.020, σ 0.028
+  (beyond 1 + σ); cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain
+  loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag off, ms 0.998 and 1.008, σ 0.048
+  (within 1 + σ); cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain
+  loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag on, ms 1.016 and 1.031, σ 0.020
+  (beyond 1 + σ); cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop
+  over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 ·
+  flag off, ms 0.979 and 0.986, σ 0.031 (within 1 + σ); cache.level0-idle-2560 · the flag on and no
+  candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) /
+  this build / 2560 / 18 / 0 / 12 · flag on, ms 1.013 and 1.027, σ 0.031 (within 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a
+  MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 ·
+  flag off, ms 0.995 and 1.030, σ 0.052 (within 1 + σ); cache.level0-idle-2560 · the flag on and no
+  candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe
+  pure: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms 1.027 and 1.040, σ 0.038 (beyond 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build
+  / 2560 / 2108 / 44 / 2058 · flag off, ms 0.992 and 1.001, σ 0.050 (within 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build
+  / 2560 / 2108 / 44 / 2058 · flag on, ms 1.022 and 1.027, σ 0.020 (beyond 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put:
+  (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms 0.983 and 0.992, σ 0.044
+  (within 1 + σ); cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop
+  over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice
+  WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms
+  1.033 and 1.027, σ 0.053 (within 1 + σ); cache.level0-idle-2560 · the flag on and no candidate
+  taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes
+  (range) 0.998 and 1.008, σ 0.048 (within 1 + σ); cache.level0-idle-2560 · the flag on and no
+  candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms 1.016 and
+  1.031, σ 0.020 (beyond 1 + σ); cache.level0-idle-2560 · the flag on and no candidate taken · row:
+  the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off,
+  ms: median of the sizes (range) 0.979 and 0.986, σ 0.031 (within 1 + σ); cache.level0-idle-2560 ·
+  the flag on and no candidate taken · row: the same loop over a method the summary rejects: put:
+  (probe rejected: i) / this build · flag on, ms 1.013 and 1.027, σ 0.031 (within 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a
+  MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median
+  of the sizes (range) 0.995 and 1.030, σ 0.052 (within 1 + σ); cache.level0-idle-2560 · the flag on
+  and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put:
+  (probe pure: i) / this build · flag on, ms 1.027 and 1.040, σ 0.038 (beyond 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build
+  · flag off, ms: median of the sizes (range) 0.992 and 1.001, σ 0.050 (within 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build
+  · flag on, ms 1.022 and 1.027, σ 0.020 (beyond 1 + σ); cache.level0-idle-2560 · the flag on and no
+  candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot
+  freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag
+  off, ms: median of the sizes (range) 0.983 and 0.992, σ 0.044 (within 1 + σ);
+  cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate
+  sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put:
+  (probe looped: i) / this build · flag on, ms 1.033 and 1.027, σ 0.053 (within 1 + σ);
+  cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs'
+  verbatim / this build / 0 / 18 / 0 / 12 · flag off, ms 0.988 and 1.020, σ 0.044 (within 1 + σ);
+  cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs'
+  verbatim / this build / 0 / 18 / 0 / 12 · flag on, ms 1.036 and 1.043, σ 0.061 (within 1 + σ);
+  cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the
+  summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag off, ms 0.979 and
+  0.998, σ 0.030 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the
+  same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 /
+  12 · flag on, ms 1.037 and 1.030, σ 0.032 (beyond 1 + σ); cache.level0-idle-0 · the flag on and no
+  candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe
+  pure: i) / this build / 0 / 18 / 0 / 12 · flag off, ms 0.980 and 1.011, σ 0.043 (within 1 + σ);
+  cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE
+  method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag on, ms
+  1.027 and 1.038, σ 0.020 (beyond 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken
+  · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own:
+  put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms 0.942 and 0.983, σ
+  0.048 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same
+  loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe
+  loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms 1.003 and 1.027, σ 0.029 (within 1
+  + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a
+  candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever
+  2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms 0.978 and 1.006, σ
+  0.037 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same
+  loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice
+  WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms 1.026
+  and 1.013, σ 0.050 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row:
+  C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range)
+  0.988 and 1.020, σ 0.044 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken
+  · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms 1.036 and 1.043, σ 0.061
+  (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over
+  a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the
+  sizes (range) 0.979 and 0.998, σ 0.030 (within 1 + σ); cache.level0-idle-0 · the flag on and no
+  candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) /
+  this build · flag on, ms 1.037 and 1.030, σ 0.032 (beyond 1 + σ); cache.level0-idle-0 · the flag
+  on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint:
+  put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) 0.980 and 1.011, σ
+  0.043 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same
+  loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on,
+  ms 1.027 and 1.038, σ 0.020 (beyond 1 + σ); cache.level0-idle-0 · the flag on and no candidate
+  taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its
+  own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) 0.942 and
+  0.983, σ 0.048 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the
+  same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe
+  loopedVia: i) / this build · flag on, ms 1.003 and 1.027, σ 0.029 (within 1 + σ);
+  cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate
+  sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put:
+  (probe looped: i) / this build · flag off, ms: median of the sizes (range) 0.978 and 1.006, σ
+  0.037 (within 1 + σ); cache.level0-idle-0 · the flag on and no candidate taken · row: the same
+  loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice
+  WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms 1.026 and 1.013, σ 0.050
+  (within 1 + σ)
+- keep's reading of the tables: rows unpaired 0, unsplit 0, repeated 0
+
+### The prices (A.2)
+
+Each lever's price as `keep` reads it (rule (iii)): one codegen unit's clean `cargo build --release
+-p manytalk` in a fresh target directory against the base's (at L0, three rounds; its times are in
+`lever-cgu`'s table), the peak committed memory of `manytalk run --eval '3 + 4'` and of the suites
+(`tools/proctree.py`'s Job Object) for the heap's access path and the segment heap, the suites at 15
+and 63 workers for the timer, `level0_costs --only idle` for the cache (the cache's 64 KiB a worker
+is its geometry's). The 63-worker suite's peak for the heap comes with the candidate's session.
+
+| lever | price (A.2) | the base, L0 / L1 | the lever, L0 / L1 | ratio, L0 / L1 | keep's reading |
+|---|---|---|---|---|---|
+| `cgu-all` | cgu.build · wall, s (L0 alone) | – | – | 2.08 | not under twice the base's |
+| `cgu-interp` | cgu.build · wall, s (L0 alone) | – | – | 1.68 | under twice the base's |
+| `heap` | heap.charge · peak commit, MB | 118.0 / 118.0 | 118.0 / 118.0 | 1.000 / 1.000 | within 10 % |
+| `heap` | G.suite-reference · peak commit, MB | 176.7 / 176.1 | 175.0 / 175.2 | 0.990 / 0.995 | within 10 % |
+| `heap+switch` | heap.charge · peak commit, MB | 118.0 / 118.0 | 4 209.4 / 4 209.4 | 35.660 / 35.661 | beyond 10 % |
+| `heap+switch` | G.suite-reference · peak commit, MB | 176.7 / 176.1 | 4 209.4 / 4 209.4 | 23.821 / 23.909 | beyond 10 % |
+| `heap-c` | G.suite-reference · peak commit, MB | 176.7 / 176.1 | 176.8 / 176.8 | 1.000 / 1.004 | within 10 % |
+| `segment` | G.suite-reference · peak commit, MB | 175.9 / 175.9 | 176.1 / 176.8 | 1.001 / 1.005 | within 10 % |
+| `segment` | ts.suite-15 · peak commit, MB | 182.3 / 182.2 | 185.5 / 186.1 | 1.017 / 1.021 | within 10 % |
+| `segment` | G.suite-63-default · peak commit, MB | 196.7 / 197.1 | 191.1 / 191.5 | 0.971 / 0.971 | within 10 % |
+| `timer` | ts.suite-15 · wall, s | 42.31 / 41.77 | 42.38 / 42.25 | 1.002 / 1.012 | within 1 + σ (σ 0.025) |
+| `timer` | G.suite-63-default · wall, s | 42.77 / 42.33 | 42.63 / 42.65 | 0.997 / 1.008 | within 1 + σ (σ 0.015) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4 004.0 / 3 871.0 | 3 923.0 / 3 882.0 | 0.980 / 1.003 | within 1 + σ (σ 0.033) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 1280 / 18 / 0 / 12 · flag on, ms | 3 875.0 / 3 830.0 | 4 009.0 / 3 967.0 | 1.035 / 1.036 | beyond 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4 232.0 / 4 055.0 | 4 162.0 / 4 058.0 | 0.983 / 1.001 | within 1 + σ (σ 0.042) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 4 081.0 / 4 061.0 | 4 255.0 / 4 204.0 | 1.043 / 1.035 | beyond 1 + σ (σ 0.037) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag off, ms | 4 198.0 / 4 009.0 | 4 074.0 / 4 030.0 | 0.970 / 1.005 | within 1 + σ (σ 0.045) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 1280 / 18 / 0 / 12 · flag on, ms | 4 046.0 / 3 941.0 | 4 189.0 / 4 136.0 | 1.035 / 1.049 | beyond 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 4 807.0 / 4 568.0 | 4 665.0 / 4 621.0 | 0.970 / 1.012 | within 1 + σ (σ 0.050) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 4 657.0 / 4 628.0 | 4 803.0 / 4 763.0 | 1.031 / 1.029 | beyond 1 + σ (σ 0.023) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag off, ms | 4 589.0 / 4 402.0 | 4 508.0 / 4 402.0 | 0.982 / 1.000 | within 1 + σ (σ 0.041) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 1280 / 2108 / 44 / 2058 · flag on, ms | 4 493.0 / 4 551.0 | 4 631.0 / 4 644.0 | 1.031 / 1.020 | beyond 1 + σ (σ 0.028) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4 004.0 / 3 871.0 | 3 923.0 / 3 882.0 | 0.980 / 1.003 | within 1 + σ (σ 0.033) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3 875.0 / 3 830.0 | 4 009.0 / 3 967.0 | 1.035 / 1.036 | beyond 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4 232.0 / 4 055.0 | 4 162.0 / 4 058.0 | 0.983 / 1.001 | within 1 + σ (σ 0.042) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4 081.0 / 4 061.0 | 4 255.0 / 4 204.0 | 1.043 / 1.035 | beyond 1 + σ (σ 0.037) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4 198.0 / 4 009.0 | 4 074.0 / 4 030.0 | 0.970 / 1.005 | within 1 + σ (σ 0.045) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4 046.0 / 3 941.0 | 4 189.0 / 4 136.0 | 1.035 / 1.049 | beyond 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4 807.0 / 4 568.0 | 4 665.0 / 4 621.0 | 0.970 / 1.012 | within 1 + σ (σ 0.050) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4 657.0 / 4 628.0 | 4 803.0 / 4 763.0 | 1.031 / 1.029 | beyond 1 + σ (σ 0.023) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4 589.0 / 4 402.0 | 4 508.0 / 4 402.0 | 0.982 / 1.000 | within 1 + σ (σ 0.041) |
+| `cache` | cache.level0-idle-1280 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4 493.0 / 4 551.0 | 4 631.0 / 4 644.0 | 1.031 / 1.020 | beyond 1 + σ (σ 0.028) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4 035.0 / 3 842.0 | 4 025.0 / 3 871.0 | 0.998 / 1.008 | within 1 + σ (σ 0.048) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 2560 / 18 / 0 / 12 · flag on, ms | 3 945.0 / 3 867.0 | 4 007.0 / 3 985.0 | 1.016 / 1.031 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4 272.0 / 4 138.0 | 4 182.0 / 4 078.0 | 0.979 / 0.986 | within 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 4 095.0 / 4 050.0 | 4 147.0 / 4 159.0 | 1.013 / 1.027 | within 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag off, ms | 4 198.0 / 4 038.0 | 4 177.0 / 4 159.0 | 0.995 / 1.030 | within 1 + σ (σ 0.052) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 2560 / 18 / 0 / 12 · flag on, ms | 4 041.0 / 4 007.0 | 4 149.0 / 4 166.0 | 1.027 / 1.040 | beyond 1 + σ (σ 0.038) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 4 857.0 / 4 616.0 | 4 819.0 / 4 620.0 | 0.992 / 1.001 | within 1 + σ (σ 0.050) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 4 676.0 / 4 639.0 | 4 779.0 / 4 766.0 | 1.022 / 1.027 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag off, ms | 4 643.0 / 4 502.0 | 4 564.0 / 4 465.0 | 0.983 / 0.992 | within 1 + σ (σ 0.044) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 2560 / 2108 / 44 / 2058 · flag on, ms | 4 482.0 / 4 465.0 | 4 628.0 / 4 587.0 | 1.033 / 1.027 | within 1 + σ (σ 0.053) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4 035.0 / 3 842.0 | 4 025.0 / 3 871.0 | 0.998 / 1.008 | within 1 + σ (σ 0.048) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3 945.0 / 3 867.0 | 4 007.0 / 3 985.0 | 1.016 / 1.031 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4 272.0 / 4 138.0 | 4 182.0 / 4 078.0 | 0.979 / 0.986 | within 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4 095.0 / 4 050.0 | 4 147.0 / 4 159.0 | 1.013 / 1.027 | within 1 + σ (σ 0.031) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4 198.0 / 4 038.0 | 4 177.0 / 4 159.0 | 0.995 / 1.030 | within 1 + σ (σ 0.052) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4 041.0 / 4 007.0 | 4 149.0 / 4 166.0 | 1.027 / 1.040 | beyond 1 + σ (σ 0.038) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4 857.0 / 4 616.0 | 4 819.0 / 4 620.0 | 0.992 / 1.001 | within 1 + σ (σ 0.050) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4 676.0 / 4 639.0 | 4 779.0 / 4 766.0 | 1.022 / 1.027 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4 643.0 / 4 502.0 | 4 564.0 / 4 465.0 | 0.983 / 0.992 | within 1 + σ (σ 0.044) |
+| `cache` | cache.level0-idle-2560 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4 482.0 / 4 465.0 | 4 628.0 / 4 587.0 | 1.033 / 1.027 | within 1 + σ (σ 0.053) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag off, ms | 4 018.0 / 3 847.0 | 3 968.0 / 3 924.0 | 0.988 / 1.020 | within 1 + σ (σ 0.044) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build / 0 / 18 / 0 / 12 · flag on, ms | 3 853.0 / 3 796.0 | 3 993.0 / 3 958.0 | 1.036 / 1.043 | within 1 + σ (σ 0.061) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 4 221.0 / 4 094.0 | 4 133.0 / 4 086.0 | 0.979 / 0.998 | within 1 + σ (σ 0.030) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 4 050.0 / 4 063.0 | 4 198.0 / 4 186.0 | 1.037 / 1.030 | beyond 1 + σ (σ 0.032) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag off, ms | 4 192.0 / 4 012.0 | 4 108.0 / 4 056.0 | 0.980 / 1.011 | within 1 + σ (σ 0.043) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build / 0 / 18 / 0 / 12 · flag on, ms | 4 040.0 / 4 013.0 | 4 151.0 / 4 166.0 | 1.027 / 1.038 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 4 899.0 / 4 664.0 | 4 614.0 / 4 583.0 | 0.942 / 0.983 | within 1 + σ (σ 0.048) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 4 721.0 / 4 662.0 | 4 733.0 / 4 789.0 | 1.003 / 1.027 | within 1 + σ (σ 0.029) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag off, ms | 4 607.0 / 4 436.0 | 4 505.0 / 4 462.0 | 0.978 / 1.006 | within 1 + σ (σ 0.037) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build / 0 / 2108 / 44 / 2058 · flag on, ms | 4 497.0 / 4 497.0 | 4 616.0 / 4 555.0 | 1.026 / 1.013 | within 1 + σ (σ 0.050) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag off, ms: median of the sizes (range) | 4 018.0 / 3 847.0 | 3 968.0 / 3 924.0 | 0.988 / 1.020 | within 1 + σ (σ 0.044) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: C.1's Plain loop, tx_costs' verbatim / this build · flag on, ms | 3 853.0 / 3 796.0 | 3 993.0 / 3 958.0 | 1.036 / 1.043 | within 1 + σ (σ 0.061) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag off, ms: median of the sizes (range) | 4 221.0 / 4 094.0 | 4 133.0 / 4 086.0 | 0.979 / 0.998 | within 1 + σ (σ 0.030) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a method the summary rejects: put: (probe rejected: i) / this build · flag on, ms | 4 050.0 / 4 063.0 | 4 198.0 / 4 186.0 | 1.037 / 1.030 | beyond 1 + σ (σ 0.032) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag off, ms: median of the sizes (range) | 4 192.0 / 4 012.0 | 4 108.0 / 4 056.0 | 0.980 / 1.011 | within 1 + σ (σ 0.043) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a MAY_SPECULATE method under the cost hint: put: (probe pure: i) / this build · flag on, ms | 4 040.0 / 4 013.0 | 4 151.0 / 4 166.0 | 1.027 / 1.038 | beyond 1 + σ (σ 0.020) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag off, ms: median of the sizes (range) | 4 899.0 / 4 664.0 | 4 614.0 / 4 583.0 | 0.942 / 0.983 | within 1 + σ (σ 0.048) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4 721.0 / 4 662.0 | 4 733.0 / 4 789.0 | 1.003 / 1.027 | within 1 + σ (σ 0.029) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4 607.0 / 4 436.0 | 4 505.0 / 4 462.0 | 0.978 / 1.006 | within 1 + σ (σ 0.037) |
+| `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4 497.0 / 4 497.0 | 4 616.0 / 4 555.0 | 1.026 / 1.013 | within 1 + σ (σ 0.050) |
 
 ## The platform levers (ADR-026): the verdicts
 

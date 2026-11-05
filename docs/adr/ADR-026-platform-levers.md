@@ -1240,3 +1240,121 @@ records so far the cgu set's `interp` means moved with the `loop` row (on the re
 `cgu-all` 0.961 and 0.933 to 0.956 and 0.927, the crate alone's share of its gain 0.90 and 0.68 to
 0.84 and 0.63; on the owner's Windows machine 0.991 and 0.988 to 0.989 and 0.989), and the heap's
 rule (ii) and its comparison with zeroed-semispaces read the collector's rows.
+
+## Implementation notes of slice P4.3 (ADR-026, 2026-11-05)
+
+Slice WS-P4.3 measured the round's levers on the owner's Windows machine, F.2's row, under the
+owner's decision D63 (C.3, and C.4 as D63 amends it): each lever's set on its own target rows and
+prices alone, A.1's guard rows to come once, in the combined candidate's session (a later window).
+Measuring only: no code changed. The numbers are in `crates/mt-conformance/benches/RESULTS.md`'s
+section "The platform levers (ADR-026): the owner's Windows machine", main's `keep` beside them;
+the run records — a directory for each hold, every command's output and the suites' results files
+beside them — stay in the slice's scratch directory on the release machine (ADR-025 E), every
+`token=` redacted on the machine. The verdicts are P4.4's.
+
+**The preparation** (2026-11-05, 00:59 to 01:15, data, no hold). One `git bundle` — main, ws-p4.1b
+and every measuring branch the holds name (K an ancestor of each; the cache's contingency
+`measure/a13.1-addr-w` with them, unused) — went to the machine over the ssh link (departure 1) and
+was cloned in the slice's work directory, the clone's `HEAD` ws-p4.1b's 774f9929, the kit's D63
+driver (main's merge of it, 0b883ad2, changes no tool), its toolchain rustc 1.99.1. The plan's four
+no-op parts (`run SET --only no-such-command --no-hold`) built the round's 20 trees in ten minutes
+and checked them: the default build's code sections `6cdc7921…8a98`, main's, in the three K-based
+sets (`--expect-default`); every image main's, `469685d6…bfe8`; every `manytalk.exe` through its own
+commit's `tools/pe_imports.py --check`, the segment heap's two reading their manifest's `heapType
+SegmentHeap`; B.2's check moving `step::<Plain>` in both one-unit builds, so every L1 is the
+reseeded build. The 17 hold lines' dry runs on the machine selected exactly the plan's commands and
+configurations.
+
+**What ran.** Seventeen holds back to back on 2026-11-05 from 01:17 to 12:34, 10 h 50 min of them
+in 11 h 17 min, one at a time under the work directory's lock, each one job started detached
+through WMI and one driver invocation — the plan's line verbatim with `--limit 3300`, the tree
+limited to what was left of 3 600 s —: `lever-cgu` (H01 to H03), `lever-heap` (H04 to H10),
+`lever-timer-segment` (H11 to H13) and `lever-cache` (H14 to H17), 649.8 minutes against the plan's
+638.8. Every command exited 0 and every hold ended within its 60 minutes (H04, the longest, 49.7);
+no part was refused at its start (floors 0.40 to 0.70 %), so the driver's retry never ran; every
+build was the prepared one in every hold (each hold's code digests checked against the
+preparation's, k-inline's `fa11271a…` in the cache's four), and no hold rebuilt a build or rewrote
+an image. Of the bracketed benches' 2 446 timed runs 348 were repeated and 270 kept marked
+(11.0 %). ProBalance was off before every hold (`OocOn=false`) and its log names nothing in any
+hold's window; the link held and the machine did not reboot. After H01 and after each later hold
+the remaining holds were re-projected from the slice's own records (WS-P4.1's point for the
+window): the total moved by −0.13 to +0.20 hours and no hold reached 57 minutes (H04 at most 54.3),
+so nothing was split. Nothing of the slice runs on the machine and no lock of it is left; the work
+directory and the share's folder stay until the round's end.
+
+**Departures**, each recorded in the slice's plan and progress files:
+
+1. *The transfer over the ssh link* (the integrator's ruling, 2026-11-05): the machine's share was
+   not mounted on the release machine, so the bundle, the jobs and the records went by `scp` to and
+   from the share's folder on the machine itself, every `token=` redacted there before anything came
+   back; no other folder was touched.
+2. *The prebuild parts without the short clock probe* (`--no-clock-probe`, as P3.9's preparation):
+   a part that runs no command needs no probe; its builds and checks are the plan's.
+3. *A hold followed without contact until its projected end* (the integrator's ruling): then a poll
+   at most every 2 minutes — an `ssh` that starts PowerShell on the machine and reads the job's
+   marker and the machine's uptime — until the marker showed the hold's end. A projected end was the
+   plan's, or where the slice's own earlier holds had run the same commands, theirs (H02 by H01's
+   `interp` runs, H05 by H04's, H06 by H03's suites, H11 by its re-projection, H14 to H16 by the
+   earlier cache and suite holds). Nine runs, each in its hold's last round, ran while a poll
+   reached the machine (the section names them); three of them read 1 % or more at their end.
+4. *The clone's checkout kept at 774f9929 for the whole window* (the integrator's ruling), not
+   fast-forwarded to main's merge of it: the driver is the same.
+5. *C.3's band read per set* (the integrator's ruling, 2026-11-05): a guard or target row moving by
+   the band's size (1.04 or more) at one layout alone is listed per set in the progress file and
+   sent at the set's end, and a message goes before the next hold only when such a move's ρ lies
+   above 1 + σ on a target row. None did: no layout was measured again.
+6. *Python on the release machine during its hold window*: after each hold the slice's routine read
+   the hold's records there (a summary, the builds' check, `keep` and the band's check, a few
+   seconds of one core), and analysis scripts ran beside them, while WS-P4.2 held that machine — a
+   window the slice did not know of (the integrator's word, 12:47); the minutes went to the
+   integrator for WS-P4.2's check of its runs.
+
+**Findings**, none acted on (the slice measures only):
+
+1. *`keep` at 774f9929 did not read some of A.2's target rows* (sent to the integrator at about
+   01:30; WS-P4.1 fixed the row naming in ws-p4.1c, merged as main's 24b572fb, and every `keep`
+   reading in the section is that kit's): the collector's heap table (`heap.gc_costs`) never paired
+   across configurations — a row was named by the cells before its first time column, and the
+   table's only column `keep` took as a time was "ms of pause per MB live", so its measured cells
+   entered every row's name —; the timer's overshoot table (`ts.timer`) collapsed into one row
+   named by the asked wait ("asked, ms", a parameter; "overshoot µs: minimum" did not match the
+   unit's pattern); the commit table's "first touch (second semispace)" and "written again (warm)"
+   — V4's warm writes — carried no unit and were not read; the process table's rows were named by
+   their start counts. N2.1's probe rows, rule (i)'s for the timer, read correctly throughout. Read
+   by main's kit, every row of every set pairs under every configuration (no row unpaired, unsplit
+   or named twice; the timer's "asked, ms" read as a parameter).
+2. *The smoke runs under-count `interp` in a hold*: the window ran 1.7 % over the plan (649.8
+   minutes against 638.8), but its `interp` holds 8 to 13 % over (H01, H02, H04, H05, H14, H15) and
+   its suite holds within or under (H03, H06, H11, H16); the candidate's session re-projected from
+   this window's own records keeps its 306.5 minutes (306.9; C01 47.4, the largest).
+3. *The bases' L0 the slower on `Plain`*, as P3.9's finding 10: in every set the base's L1 runs the
+   `Plain` loop 4.0 to 4.7 % faster than its L0 under both executors (K: 4 285 against 4 083 ns
+   under the reference executor), and the cache's base `measure/k-inline` its `Float` loop 6.5 to
+   7.5 % faster; a base's layout move enters σ for every lever on its row.
+4. *The segment heap's rule (ii) reads False on four of its own rows at both layouts* (main's
+   `keep`): the start of `manytalk run --image … --eval '0'`, its median 1.033 / 1.042 (σ 0.033) and
+   its minimum 1.038 / 1.046 (σ 0.015), the heap's semispaces' creation 2.88 / 2.65 (σ 0.81) and a
+   zeroed 256 MiB `Vec`'s creation 14.8 / 16.9 (σ 0.33) — 21 and 13.5 µs at the base —, the first
+   touch per MiB unchanged; its small allocations 0.775 / 0.764 on one thread and 0.642 / 0.627 on
+   fifteen, rule (i)'s.
+5. *The heap's new path against the base and against `zeroed-semispaces`* (main's `keep`): under the
+   reference executor 0.80 to 0.95 of the base's time on `interp`'s loops (`garbage` 0.46), the
+   reference suite 0.910 / 0.898, the collector's pause per MB live 0.34 to 0.44, the semispaces'
+   warm writes 0.16; against `zeroed` 83 of its 143 rows lie above 1 + σ at both layouts —
+   `interp`'s loops 1.01 to 1.16 under both executors but `garbage` and the collections' pauses
+   (0.89 to 0.92), the reference suite 1.121 / 1.070, `tx_costs`' rows up to 1.16, D59's
+   `sched_costs` rows (41 of them) 1.03 to 1.17 and `family_costs --only layers` 1.09 to 1.13 —,
+   while the collector's rows read 0.78 to 0.87 of `zeroed`'s and the warm writes 0.67 to 0.71; B.1
+   (c) 21 of its 35 rows above (1.04 to 1.10); the commit charge of `run --eval '3 + 4'` the base's
+   (118 MB), under D62's switch 4 209 MB.
+6. *The cache's rule (ii) reads False on 20 rows* (main's `keep`), every one a flag-on row of
+   `level0_costs --only idle`, 1.6 to 4.9 % slower at both layouts — A.2's price rows —; the suites
+   0.962 / 0.990 (the reference executor), 0.961 / 0.987 (15 workers) and 0.965 / 0.993 (63),
+   σ 0.025 to 0.028.
+7. *`best`'s mask lands in either group* (P3.9's finding 3): the short probe's `best` (`start
+   /affinity 40`) ran on group 1's processor 6 at about 5.04 GHz in 10 of the 17 holds and on group
+   0's at 5.33 GHz in 7; the unpinned load ran on group 0's processors 6 or 7 at 5.33 to 5.48 GHz in
+   every hold.
+8. *The uptime counter drifts*: the boot time a poll computed from the machine's uptime counter
+   moved by 3 s during the window (01:09:16 to 01:09:19) while the system's own boot time stayed
+   01:08:46 — a reboot check reads days, not seconds.
