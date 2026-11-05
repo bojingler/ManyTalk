@@ -30,3 +30,11 @@ debug = false
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+# The release profile with Cargo's default 16 codegen units, for development's optimised commands
+# (the Pharo sources' tests, the model checks and the stress tests: `cargo test --profile
+# optimised …`, into `target/optimised/`): their build time decides, where the release build and
+# the final checks are decided on execution time (the owner's decision D64; ADR-026 B.2).
+[profile.optimised]
+inherits = "release"
+codegen-units = 16
