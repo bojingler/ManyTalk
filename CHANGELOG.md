@@ -187,6 +187,10 @@ from 0.1.0 on.
   unless the crate alone gains as much at both layouts; intermediate tests build for build time,
   and should a codegen form be kept, the optimised commands of development take a profile with
   Cargo's default codegen units; thin LTO is a later round's question.
+- The heap's access path not kept (the owner's decision D65): B.1 (d)'s rule (ii) read false on
+  the release machine in five rounds, so neither B.1 path ships in 0.2.1, D62's run-time switch
+  remains Windows' way to the zeroed semispaces, and a Windows-only form is a later round's
+  question (ADR-026 "Owner decisions (D65, 2026-11-05)").
 - `tools/platform_study.py keep` reads the benches' tables by their rows' parameters (ADR-026 B.6
   item 4; slice WS-P4.1, after the holds' first records): a row is named by the cells its
   command's runs share and paired across every configuration of its part, or named as unpaired,

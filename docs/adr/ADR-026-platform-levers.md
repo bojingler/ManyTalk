@@ -761,6 +761,22 @@ approach, at least if they are unlikely affected by the build mode." As the inte
    LTO's gain, thin LTO only under twice the build time. The same reading now applies to it for
    the release build. It is a question for a later round; this round does not measure it.
 
+## Owner decisions (D65, 2026-11-05)
+
+After the release machine's holds, B.1 (d)'s rule (ii) read false there in H12's five rounds, the
+pre-registered reading (the integrator's ruling of 13:58): the reference suite at 1.015 / 1.000
+(σ 0.013) and `tx_costs`' empty transaction inside at 1.060 / 1.028 (σ 0.037) lay above 1 + σ.
+B.1 (c)'s rule (ii) was false there on 63 rows. The integrator asked the owner whether to (1) apply
+A.1, so that neither path is kept, (2) build the path for Windows alone, leaving the release
+machine's heap code unchanged, or (3) waive (ii) for the release machine's rows. The owner: "I
+still confirm option 1 of P4.4". So:
+
+1. Neither path ships in 0.2.1. The heap's access on Windows stays as WS-N1.3 built it, and D62's
+   run-time switch remains the way to the zeroed semispaces there, at their commit charge.
+2. B.1 (d)'s gains against the base on Windows (the `interp` loops at 0.80 to 0.95 of its time,
+   the reference suite at 0.91 and 0.90) and its remainder against `zeroed-semispaces` are data
+   in WS-P4.4's verdicts. A Windows-only form is a later round's question.
+
 ## Implementation notes of slice P4.1 (ADR-026, 2026-11-04)
 
 Slice WS-P4.1 built the round's measuring kit, F.2's row, on main f78360e5 (D62), measuring only:
