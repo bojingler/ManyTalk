@@ -536,9 +536,10 @@ $ target/release/manytalk run --eval "| t | t := SystemClock monotonicMillis. Sy
 true
 ```
 
-On Windows a sleep ends on the system's timer tick, about 15.6 ms: 200 sleeps of 1 ms take about 3.2
-s there under either executor, against 0.4 s on macOS. A sleep never ends early; a short one lasts
-up to a tick longer (ADR-024 B.8).
+On Windows a sleep ends through a timer thread of the scheduler's own, which waits on a
+high-resolution timer, not on the system's tick of about 15.6 ms: a sleep of 1 ms lasts about 2 ms
+there, its deadline rounded up to a whole millisecond, so 200 sleeps of 1 ms take about 0.4 s under
+either executor, as on macOS (ADR-024 B.8's note, ADR-026 B.4). A sleep never ends early.
 
 ## 9. Structured concurrency
 
