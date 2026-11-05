@@ -45,18 +45,23 @@ web tools with their server (§9).
 
 The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
 difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS
-compiles and runs what it did. Windows' foreign calls live in one crate, `mt-platform`, behind four
+compiles and runs what it did. Windows' foreign calls live in one crate, `mt-platform`, behind five
 safe wrappers — the entropy (`ProcessPrng`), a handle's file type (`GetFileType`), a socket's
-readability (`WSAPoll`) and a reservation of address space (`VirtualAlloc`, `VirtualFree`) —, so
-`mt-net`, `mt-heap` and the CLI hold no Windows `unsafe` (ADR-007, D52). The arms: `serve` watches
-standard input when it is a console, a pipe or a socket, and `--open` runs `cmd`'s `start` on the
-corpus's URL alone; the host turns the image's `/` paths into `\` under its canonical roots, and the
-sources writer refuses Windows' device names; the blocking-service pool waits for a read with
-`WSAPoll` and never lets a receive time out, and a write takes one timeout of at most 30 s, failing
-the connection when a send times out (Windows does not say how many of its bytes left); the heap's
-semispaces are reserved and committed ahead of use, since Windows' process heap would charge a
-heap's whole reservation at once (ADR-011 A.2's note). ARM64 is kept compiling by `scripts/check.sh`
-and pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4).
+readability (`WSAPoll`), a reservation of address space (`VirtualAlloc`, `VirtualFree`) and a
+high-resolution timer (`HighResolutionTimer`, a waitable timer and an event; ADR-026 B.4) —, so
+`mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52). The arms:
+`serve` watches standard input when it is a console, a pipe or a socket, and `--open` runs `cmd`'s
+`start` on the corpus's URL alone; the host turns the image's `/` paths into `\` under its canonical
+roots, and the sources writer refuses Windows' device names; the blocking-service pool waits for a
+read with `WSAPoll` and never lets a receive time out, and a write takes one timeout of at most
+30 s, failing the connection when a send times out (Windows does not say how many of its bytes
+left); the heap's semispaces are reserved and committed ahead of use, since Windows' process heap
+would charge a heap's whole reservation at once (ADR-011 A.2's note); a sleep's deadline on the
+monotonic clock ends through a timer thread of the scheduler's own, which waits on that timer for
+the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts about 2 ms in place
+of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the idle workers more
+often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and pinned to the ARMv8.1
+atomics the macOS suites run (ADR-024 A.4, D.4).
 
 ## 2. Object header (ADR-001)
 
