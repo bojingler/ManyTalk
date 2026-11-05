@@ -161,7 +161,10 @@ the carves stays as WS-N1.3 built it; what changes is how an operation reaches t
   the scan, the weak and ephemeron passes, the census, `raw_words` and the image's save and load
   borrow once per pass. Per word nothing is left but the bounds check both arms make; per object one
   acquire load of the committed mark beside `locate`'s load of the bump pointer, which every system
-  pays — a plain load on x86-64. No `unsafe` and no record change.
+  pays — a plain load on x86-64. No `unsafe` and no record change. (As WS-N3.1 built it, that
+  acquire load is the Windows arm's alone: off Windows the borrow is the zeroed box, and the
+  release machine's loss under (c) lies elsewhere in the shared accessors; slice P4.4's notes,
+  finding 1.)
 - (d) **(c), the reservation lending its carved prefix**: the bump pointer and the carve
   (`Space::acquire`'s commit and compare-and-swap) move into `mt_platform::Reservation` on Windows,
   which lends the words below its bump pointer, so the one atomic load per operation is the load of
@@ -1498,4 +1501,149 @@ base run of H05). With and without those runs no rule's outcome moves: `cgu-all`
 RESULTS.md.
 
 **What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
+This record stays Proposed.
+
+## Implementation notes of slice P4.4 (ADR-026, 2026-11-05)
+
+Slice WS-P4.4 stated the round's verdicts (F.2's row; A.1, A.2; the owner's decisions D62 to D65),
+documents only: no hold ran on either machine and no code changed. These notes cover its first
+part, the levers' verdicts from both machines' records and the candidate. The second part comes
+after the candidate's session on the owner's Windows machine: it reads the candidate's guard rows
+there (D63 item 1) and gives the final verdicts. The verdicts are in
+`crates/mt-conformance/benches/RESULTS.md`, section "The platform levers (ADR-026): the verdicts".
+
+**What was read.**
+- This record whole: its decisions D62 to D64 and the notes of P4.1, P4.2 and P4.3.
+- Both machines' sections of RESULTS.md, and the two measuring slices' progress files for C.3's
+  band watch.
+- `tools/platform_study.py`'s module documentation and `keep`'s code.
+- `keep` itself, run from main 8765d89b over each reading's hold records, the attempts set aside
+  left out:
+  - the release machine: `lever-cgu` H01a, H01b, H02a, H02b and H03; `lever-heap` H04, H05 and
+    H12 as pre-registered, then H06 alone, H12 alone and every finished hold; `lever-cache` H09;
+  - the owner's Windows machine: `lever-cgu` H01 to H03, `lever-heap` H04 to H10,
+    `lever-timer-segment` H11 to H13 and `lever-cache` H14 to H17. These outputs equal, byte for
+    byte, the ones WS-P4.3's section was made from.
+- Where a ruling asks for a figure `keep` does not print, the slice computed it with `keep`'s own
+  functions over the same records, in its scratch directory: `interp`'s geometric mean of the
+  heap's builds against the base and against `zeroed-semispaces`, D62's switch against
+  `zeroed-semispaces`, and the ranges per command.
+
+**The rulings applied**, each recorded in the slice's progress file:
+1. *D64 for the codegen unit* (the brief). (i) and (ii) were read for both forms and the clean
+   build recorded, not checked. The whole build's form is kept; the crate alone does not take its
+   place, since on neither machine does it gain as much at both layouts. The gain is read as 1 −
+   `interp`'s mean, and both shares are stated: 0.84 / 0.63 on the release machine, 1.09 / 0.02 on
+   the owner's Windows machine. `cgu-interp`'s (ii) on the release machine's other guard rows is
+   read through `cgu-all`'s (D63 item 2, `keep`'s proxy).
+2. *D62's question 4 as the integrator reads it.* (c) missed V4's numbers on the rows it ran, 21 of
+   its 35 above 1 + σ against `zeroed-semispaces`, so the path is (d). (d) missed them too, 83 of
+   143. (d) also gained less than (c) against the base on the reference suite (0.910 / 0.898
+   against 0.893 / 0.892), the brief's case for a message; the slice asked. The integrator's
+   ruling of 22:25: the reading stands. Neither path is kept, so the case changes nothing, and the
+   two paths' comparison is given as data: every difference lies within σ, so it ranks neither.
+3. *The heap's verdict by option 1*, the integrator's announced default after the owner's question
+   of 17:49: not kept, (d)'s (ii) false on the release machine. The owner confirmed it at 22:30,
+   the decision D65: "I still confirm option 1 of P4.4". D65's section in this record is the
+   integrator's.
+4. *The pre-registered reading of 13:58.* (d)'s (ii) on the suites' and `tx_costs`' rows is read
+   from H12 alone. H06 alone, with four rows above 1 + σ, and every finished hold, with three, are
+   reported beside it.
+5. *The cache* (14:24, 15:59). On the release machine its (ii) beyond H09's rows and its price
+   were not measured, and the section says so; its contingency did not run.
+6. *The stack band* (C.3). The moves the slices named are listed with WS-P4.2's finding 6 and the
+   integrator's ruling of about 02:00 on the owner's Windows machine (layout spread, not the band).
+   None was measured again.
+7. *The segment heap* (22:25): not kept, (ii) false on its target rows (departure 1).
+8. *(c)'s cause* (22:33). The sentence the integrator first gave for it was replaced by the slice's
+   (finding 1), at the integrator's word.
+
+**Verified** (B.7's "to be verified by the slice": which processors carry `x86-64-v3`'s
+instructions):
+- *The instructions.* `rustc --print cfg --target x86_64-pc-windows-msvc -C
+  target-cpu=x86-64-v3` (rustc 1.99.1), against the target's default, adds the target features
+  `avx`, `avx2`, `bmi1`, `bmi2`, `f16c`, `fma`, `lzcnt` and `movbe`, and x86-64-v2's `popcnt`,
+  `sse4.1`, `sse4.2`, `ssse3` and `xsave`. That is B.7's list (AVX2, BMI1, BMI2, FMA, MOVBE), with
+  AVX, F16C and LZCNT beside it.
+- *The processors.* The level came first with Intel's Haswell generation (2013) and AMD's
+  Excavator microarchitecture (2015), and to Intel's Atom line with Gracemont (2021). Intel has
+  gone on releasing Atom processors without AVX since: Parker Ridge (2022) and an Elkhart Lake
+  variant (2023). Source: F. Weimer, "Exploring x86-64-v3 for Red Hat Enterprise Linux 10", Red Hat
+  Developer, 2 January 2024,
+  https://developers.redhat.com/articles/2024/01/02/exploring-x86-64-v3-red-hat-enterprise-linux-10.
+- *Every Zen generation* carries the level: Wikipedia's "X86-64", its table of the
+  microarchitecture levels, puts Zen to Zen 3 at v3 and Zen 4 on at v4, which contains v3
+  (https://en.wikipedia.org/wiki/X86-64). getting-started's "every Ryzen" rests on it.
+
+**Departures**:
+1. *The segment heap's (ii)*, read on its own target rows in this part by the integrator's ruling
+   of 22:25. The brief had it "pending the candidate's guard rows", written before these rows were
+   read. Its `--only process` rows lie above 1 + σ, so it is not kept whatever the guard rows
+   show. `keep`'s (ii) also counts the commit table's two creation rows, but they are not (ii)'s
+   rows, since A.2 names only the small allocations there; the section gives them as data.
+2. *The heap's remainder against `zeroed-semispaces`.* The `interp` rows and the reference suite
+   are given row by row, the other target commands as ranges, each quantity once (a table's
+   `ns per …` twins left out); the owner's Windows machine's section has every row. D62's switch
+   against `zeroed-semispaces`, which `keep` does not print, comes from `keep`'s own `ratio_row`.
+3. *Documents written for levers kept pending.* WS-H's sentences (getting-started's Windows sleep,
+   architecture's platform paragraph) and ADR-021 E.4 (c)'s amendment are written in this part,
+   for levers kept pending the candidate's guard rows. Each is a commit of its own, to be merged
+   with its lever. The second part reverts one should its lever not be kept in the end.
+4. *B.7's recipe without B.3's manifest arguments*: the segment heap is not kept.
+5. *No CHANGELOG line*: round-rules asks for one, but this slice's brief makes `README.md`,
+   `docs/roadmap.md` and `CHANGELOG.md` the integrator's.
+
+**Findings**:
+1. *(c)'s loss on the release machine is not an acquire load.*
+   - B.1 (c)'s text has every system pay one acquire load of the committed mark per object, "which
+     every system pays — a plain load on x86-64". The brief's sentence ("B.1 has every system pay
+     one acquire load per object for (c)") rested on that text.
+   - N3.1's code does not bear it out. At `measure/n3.1-c`, 7fde533f, the diff from K (1ce847dd)
+     adds no acquire, release or sequentially consistent access to `mt-heap`: its `SeqCst` lines
+     are K's own accesses, pointed at the borrow. Off Windows `Words` is the zeroed box
+     (`crates/mt-heap/src/space.rs`, `#[cfg(any(not(windows), feature = "zeroed-semispaces"))] mod
+     words`, `type Words = Box<[AtomicU64]>`). `Space::words()` answers `&self.words`, and
+     `position` reads the bump pointer `Relaxed`. The committed mark's acquire load is the Windows
+     arm's alone (`mt-platform`'s `committed_words`).
+   - So (c)'s 20 to 38 % on the release machine's guard rows (H04 and H05: 63 rows above 1 + σ)
+     lies elsewhere in the accessors' shared code, which (c) reshaped to borrow once per operation.
+     Nothing was measured for the cause.
+   - A form of either path confined to `cfg(windows)` would leave the release machine's code as it
+     is. B.1's text is the integrator's to amend.
+2. *D62's switch leaves V4's remainder in place.* Under `--zeroed-semispaces`, (d)'s words are
+   zeroed allocations, as V4's are. Yet `interp`'s mean reads 1.047 / 1.034 of V4's (σ 0.012) and
+   the reference suite 1.134 / 1.081 (σ 0.026), about (d)'s own remainder (1.035 / 1.024; 1.121 /
+   1.070). So the remainder does not come from the commit ahead of the carves. It lies on the
+   access path, which the switch keeps, the arm's match per operation included (D62). Not traced.
+3. *(d) beats V4 on the collector.* Its pause per MB live reads 0.78 to 0.87 of
+   `zeroed-semispaces`' (every row below 1 − σ), `garbage` and its pauses 0.89 to 0.92. The
+   remainder is in the mutator's loops and the suites.
+4. *The segment heap prices its large allocations.* A zeroed 256 MiB `Vec`'s creation takes 14.8 /
+   16.9 times the base's (12.3 against 182.0 µs at L0), the semispaces' creation 2.88 / 2.65
+   times. The start of `manytalk run --image … --eval '0'` takes 3.3 to 4.6 % more (0.7 to 0.9 ms),
+   while `manytalk --version`'s is unchanged. The image's load allocates large blocks: a likely
+   cause, not traced.
+5. *The cache's misses fall 4.9-fold, the suite's time 1.5 to 3.8 %.*
+   - The reference suite's misses go from 3.42 to 3.48 million to 0.70 million, its evictions from
+     3.25 to 3.30 million to 0.46 million (P4.1's counts; WS-A13.1's measuring build).
+   - Its time falls only to 0.985 / 0.984 on the release machine and 0.962 / 0.990 on the owner's
+     Windows machine.
+   - Under the flag, the idle rows lose 1.6 to 4.9 % at both layouts, while the flag-off rows lie
+     within 1 + σ. Not traced.
+6. *`keep` prints two rules D64 retired* (for the kit). Its (iii) for the codegen unit still prints
+   A.2's twice the clean build ("not under twice"), and its "chosen" line E.4 (c)'s 80 % share.
+   D64 retired both for the release build, and the section reports them as data.
+7. *The candidate's session as defined.* `lever-candidate` runs every target row of the machine
+   once and each price, beside the guard rows. It would also run the heap's, the segment heap's and
+   the cache's target rows, which read nothing for this candidate. This is for the integrator's
+   plan of that session.
+
+**What the slice changed** (part one):
+- RESULTS.md's verdicts section and these notes;
+- ADR-021 E.4 (c)'s amendment;
+- B.7's recipe in getting-started (a commit of its own);
+- WS-H's sentences for the timer, a commit each: getting-started's Windows sleep and architecture's
+  platform paragraph.
+
+No code changed, and `Cargo.toml` is untouched: the profile line arrives with the lever's merge.
 This record stays Proposed.

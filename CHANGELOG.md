@@ -219,6 +219,13 @@ from 0.1.0 on.
   to 0.78 of the base's time; the method cache leaves the reference suite at 0.96 and 0.99. The
   guard rows wait for the candidate's session (D63). Data, not checks: D39's checks are
   untouched, and the verdicts are WS-P4.4's.
+- The platform levers' verdicts, part one (ADR-026 A.1, A.2; slice WS-P4.4), documents only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers (ADR-026): the
+  verdicts". One codegen unit in the whole build's form and the timer are kept, pending the
+  candidate's guard rows on the owner's Windows machine (D63). The heap's access path is not kept
+  (D65), nor the segment heap, whose process start is slower on its own target rows, nor the method
+  cache, which misses its 2 % on both machines. B.7's recipe for an x86-64-v3 build of one's own
+  on Windows is in `docs/getting-started.md`.
 
 ## [0.2.0] - 2026-11-02
 
