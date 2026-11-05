@@ -115,7 +115,7 @@ default worker count, `tx_costs --only plain,rollback` (C.1's loop, an empty tra
 | lever (slice) | ships to | target rows | threshold | price |
 |---|---|---|---|---|
 | the heap's access path (WS-N3.1) | both machines, its accessors being shared code: the owner's Windows machine for its threshold, the release machine for A.1 (ii) | V4's rows that survived placement (P3.11's Q2): `interp` under both executors, the reference suite, `gc_costs --only heap` on 1 and 15 workers, `platform_costs --only commit`, D59's rows but the rollback of 10 001 undo entries (bimodal by process, P3.9's finding 8) | **V4's numbers**: on every target row the new path's time over `zeroed-semispaces`' at the same layout at most 1 + σ, at both layouts | the commit charge of `run --eval '3 + 4'` and of the suites (their peak committed memory) within 10 % of the base's |
-| one codegen unit (P4) | both machines | `interp` under both executors, the reference suite | the `interp` rows' geometric mean at most 0.98 at both layouts (ADR-021 E.4 a's 2 % on dispatch-bound code); the crate-alone form chosen when it recovers at least 80 % of the whole build's gain (E.4 c) | a clean `cargo build --release -p manytalk` under twice the base's time on each machine (E.4 c) |
+| one codegen unit (P4) | both machines | `interp` under both executors, the reference suite | the `interp` rows' geometric mean at most 0.98 at both layouts (ADR-021 E.4 a's 2 % on dispatch-bound code); the crate-alone form chosen when it recovers at least 80 % of the whole build's gain (E.4 c; since D64 the whole build's form unless the crate alone gains as much at both layouts) | a clean `cargo build --release -p manytalk` under twice the base's time on each machine (E.4 c; since D64 recorded, not checked: execution time decides for the release build) |
 | the segment heap (WS-N3.3) | the owner's Windows machine | `platform_costs --only commit`'s small allocations on 1 and 15 threads, `--only process,spawn`, the suites at the reference executor, 15 and 63 workers | at least 10 % on the small allocations, or 2 % on a suite, at both layouts | the suites' peak committed memory within 10 % of the base's |
 | the timer (WS-N3.2) | the owner's Windows machine | N2.1's probe (200 sleeps of 1 ms) under both executors, `platform_costs --only timer` | the probe at most 2.5 ms a sleep under each executor (V3's 2.465) | the suites at 15 and 63 workers within 1 + σ: V3's 1.063 is the loss this lever must not have |
 | the method cache (WS-A13.1) | both machines | the suites at the reference executor, 15 workers and the default; `interp`'s `send`; the counts | at least 2 % on the reference suite at both layouts | `level0_costs --only idle` within 1 + σ (a send under the flag tests the entry's byte, ADR-022 G.1); the cache at most 64 KiB a worker |
@@ -735,6 +735,31 @@ the integrator's recommendation, "Lean guards":
 3. Three rounds in place of five narrow σ by about a third — the run-to-run range sees less of the
    spread, not less spread —, so the guard rows are read the stricter for it; the target rows, which
    decide A.2's thresholds, keep five rounds.
+
+## Owner decisions (D64, 2026-11-05)
+
+The integrator's preliminary readings put the codegen unit's whole build at 2.1 times the base's
+clean build on both machines, against A.2's price of twice. The owner, on them: "Please note (on
+the intermediate sideline) that execution time alsways outrules build time. However, we may apply
+this only on finaly checks and release builds. Intermediate tests should actually have the inverse
+approach, at least if they are unlikely affected by the build mode." As the integrator applies it:
+
+1. *The release build and the final checks*: the release gates, D39's checks, the baseline and the
+   measuring kit's builds, all of the release profile. Execution time decides. The codegen unit's
+   price (A.2: a clean build under twice the base's time on each machine) is recorded, not
+   checked. ADR-021 E.4 (c) chose the crate alone when it recovered at least 80 % of the whole
+   build's gain, a trade of gain for build time; that rule no longer chooses. The whole build's
+   form is kept on (i) and (ii), and the crate alone takes its place only where it gains as much
+   at both layouts.
+2. *Intermediate tests* build for build time where the build mode is unlikely to change what they
+   show. `scripts/check.sh` builds debug already. Should a codegen form be kept, the optimised
+   commands of development take a profile that inherits the release profile with Cargo's default
+   codegen units, written beside it at the lever's merge. Those commands are the Pharo sources'
+   tests, the model checks and the stress tests of `docs/development.md`. The benches and the
+   measuring binaries keep the release profile, since what they show is execution time.
+3. Thin LTO was kept out of 0.1's profile by E.4 (c)'s rule: `#[inline]` adopted at 80 % of thin
+   LTO's gain, thin LTO only under twice the build time. The same reading now applies to it for
+   the release build. It is a question for a later round; this round does not measure it.
 
 ## Implementation notes of slice P4.1 (ADR-026, 2026-11-04)
 
