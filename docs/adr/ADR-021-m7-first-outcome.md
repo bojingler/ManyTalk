@@ -937,6 +937,27 @@ the owner is told; a rule's outcome that changes a layout goes through the amend
   code-generation hypothesis) is measured on the same rows under the same builds: if `#[inline]`
   does not recover it, the slice bisects the merges of M6's round 1 on the `rollback` rows and
   records the cause; a fix is a stream default when it is local.
+  *Amendment (ADR-026 B.2, A.1, A.2; the owner's decision D64; slice WS-P4.4, 2026-11-05):* the
+  release profile builds the whole workspace in one codegen unit (ADR-026 B.2 (a)):
+  `[profile.release] codegen-units = 1` in place of 16. It is kept by ADR-026 A.1 on the release
+  machine, where `interp`'s geometric mean reads 0.956 and 0.927 of the base's time at the two code
+  layouts (σ 0.033), the reference suite 0.963 and 0.949, and no guard row lies above 1 + σ. On the
+  owner's Windows machine `interp`'s mean reads 0.989 and 0.989 (σ 0.012): no gain there beyond the
+  spread, and no loss on its target rows. That machine's guard rows are read in the candidate's
+  session (D63); ADR-026's notes of P4.4 give the final reading. Its clean build takes 2.11 times
+  the base's on the release machine (16.0 s against 7.58) and 2.08 times on the owner's Windows
+  machine (25.5 s against 12.25). D64 reads this rule anew for the release build and the final
+  checks, where execution time decides:
+  - twice the build time no longer bars a form: the price is recorded, not checked;
+  - the 80 % share no longer chooses the cheaper form. ADR-026 B.2 had applied it to the
+    interpreter's crate alone, which recovered 0.84 and 0.63 of the whole build's gain on the
+    release machine. Now the whole build's form is kept unless the crate alone gains as much at
+    both layouts.
+  - Thin LTO, which this rule kept out of 0.1, is a later round's question by the same reading
+    (D64 item 3).
+
+  The line arrives in `Cargo.toml` with the lever's merge. D64's profile for the optimised
+  intermediate tests comes with it: it inherits the release profile with Cargo's default units.
 - (d) **Q.2's levers and WS-F4.3's bottlenecks** (ADR-020; D35 question 7: "levers to M7", no target
   for finer bodies). *Experiment:* `family_costs --only scaling,conflict` rerun on the M7.0 base.
   *Decision:* the owner set no target for 1 and 10 µs bodies, so the structural levers (a head
