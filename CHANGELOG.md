@@ -180,6 +180,13 @@ from 0.1.0 on.
   rounds, in the combined candidate's session (about 20 holds in 13 hours, the sets as built needing
   37 in 22.2); on the release machine every lever with the guard rows at three rounds (about 8 holds
   in 5.5 hours).
+- Execution time over build time for the release build (the owner's decision D64): the release
+  build and the final checks (the release gates, D39's checks, the baseline and the measuring
+  kit's builds) are decided on execution time, so one codegen unit's clean build against the
+  base's is recorded, not checked (ADR-026 A.2 as amended), and its whole build's form is kept
+  unless the crate alone gains as much at both layouts; intermediate tests build for build time,
+  and should a codegen form be kept, the optimised commands of development take a profile with
+  Cargo's default codegen units; thin LTO is a later round's question.
 
 ## [0.2.0] - 2026-11-02
 
