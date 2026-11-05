@@ -125,8 +125,13 @@ machine every lever beside the guard rows at three rounds, its target rows at th
 interpreter's crate alone on its target rows. ``plan`` projects a set's holds from an earlier run's
 records and packs them into holds of at most 48 projected minutes, each an ``--only`` group (an
 item naming a command's id exactly selects it alone); ``keep`` computes A.1's ρ₀, ρ₁ and σ of every
-row and each lever's rules; ``seed`` finds C.1's N; ``cache-counts`` counts B.5's caches on the
-measuring build. No ``--runs`` in a hold: it would override every command's rounds.
+row and each lever's rules — a command's rows read over all its runs, one try a run, each row named
+by its parameter cells (those the same in every run; a cell that opens with a code span by that
+code), its time columns by their unit (also in its colon form, ``overshoot µs: minimum``, and the
+columns that share it), a row not paired across every configuration of its part named in the
+output, never dropped (:func:`command_rows`) —; ``seed`` finds C.1's N; ``cache-counts`` counts
+B.5's caches on the measuring build. No ``--runs`` in a hold: it would override every command's
+rounds.
 
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
@@ -2458,7 +2463,9 @@ SECTION_END = re.compile(r"^_.*: CPU usage \(user \+ sys\) .* % before, .* % aft
 
 
 def read_records(directories) -> list[dict]:
-    """Every record of ``directories``' ``runs.jsonl`` files, in order."""
+    """Every record of ``directories``' ``runs.jsonl`` files, in order, each with its part's name
+    (``_part``: the directory's, or its parent's where it is a hold's ``records``), which keep pairs
+    a command's rows within."""
     out = []
     for directory in directories:
         path = Path(directory) / "runs.jsonl"
@@ -2466,11 +2473,16 @@ def read_records(directories) -> list[dict]:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError as error:
             raise RuntimeError(f"no records in {directory}: {error}") from error
+        folder = Path(directory).resolve()
+        part = folder.parent.name if folder.name == "records" else folder.name
         for line in lines:
             try:
-                out.append(json.loads(line))
+                record = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(record, dict):
+                record["_part"] = part
+                out.append(record)
     return out
 
 
@@ -2634,20 +2646,113 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
 
 # --- the levers' verdicts (ADR-026 A.1, A.2, B.6 item 4; slice WS-P4.1) ----------------------------
 
-# A table's columns that are a row's own time: a unit in the header, nothing derived.
-TIME_UNIT = re.compile(r"(^|[\s,(])(ms|µs|us|ns|s)([\s,)]|$)")
-DERIVED = ("speed-up", "×", "over", "added", "runs (ms)", "%", "−", "per collection", "per allocation of")
+# A table's columns that are a row's own time (ADR-026 A.1 as keep reads a bench's tables): a unit
+# of time in the header — also in its colon form, `overshoot µs: minimum` —, and the columns after
+# it that share its unit (:func:`time_columns`), nothing derived from other columns (a speed-up, a
+# difference — `added`, `less`, `−` —, a share, a rate per collection or allocation).
+TIME_UNIT = re.compile(r"(^|[\s,(])(ms|µs|us|ns|s)([\s,):]|$)")
+STATISTIC = re.compile(r"(median|mean|minimum|maximum|\d+(st|nd|rd|th) percentile)\b")
+DERIVED = re.compile(r"speed-up|×|\bover\b|\badded\b|\bless\b|%|−|per collection|per allocation of")
+# A run's own data in a table (its runs' times, its brackets, its readings): no row's name or time.
+RUN_DATA = ("runs (", "bracket", "readings")
 # A path in a cell (`this build (/…/target/release/manytalk)`): no part of a row's name.
 PATH_IN_CELL = re.compile(r"\s*\((?:[A-Za-z]:)?[/\\][^)]*\)")
 
 
-def time_columns(header: list[str]) -> list[int]:
-    """The columns of a table whose header names a time and nothing derived from others."""
+def clean_cell(cell: str) -> str:
+    """A cell as a row's name reads it: code spans' and bold's marks stripped, a path in
+    parentheses left out, and a ``|`` inside it read ``¦`` (a row's name joins its parts with
+    ``|``)."""
+    return PATH_IN_CELL.sub("", cell.replace("**", "").replace("`", "")).replace("|", "¦").strip()
+
+
+def table_cells(line: str) -> list[str]:
+    """A Markdown table row's cells, split at each ``|`` outside a code span (``[ :i | x := i ]``)
+    and not escaped (``\\|``)."""
+    text = line.strip()
+    if text.startswith("|"):
+        text = text[1:]
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    cells: list[str] = []
+    cell: list[str] = []
+    code = False
+    k = 0
+    while k < len(text):
+        ch = text[k]
+        if ch == "\\" and text[k + 1:k + 2] == "|":
+            cell.append("|")
+            k += 2
+            continue
+        if ch == "`":
+            code = not code
+        if ch == "|" and not code:
+            cells.append("".join(cell).strip())
+            cell = []
+        else:
+            cell.append(ch)
+        k += 1
+    cells.append("".join(cell).strip())
+    return cells
+
+
+def bench_tables(stdout: str | None) -> list[tuple[str, list[str], list[list[str]]]]:
+    """A bench's tables, each its section, its header's cells and its rows' — but a run's own
+    listings (the per-run and bracket tables)."""
     out = []
+    section = ""
+    lines = (stdout or "").splitlines()
+    k = 0
+    while k < len(lines):
+        line = lines[k].strip()
+        if line.startswith("## "):
+            section = clean_cell(line[3:].split(":")[0].split(" (")[0])
+        if line.startswith("|") and k + 1 < len(lines) and re.match(r"^\|[-:| ]+\|$", lines[k + 1].strip()):
+            header = table_cells(line)
+            k += 2
+            body = []
+            while k < len(lines) and lines[k].strip().startswith("|"):
+                body.append(table_cells(lines[k]))
+                k += 1
+            first = header[0].lower()
+            if not (first == "run" or (first == "row" and any("bracket" in h.lower() for h in header))):
+                out.append((section, header, body))
+            continue
+        k += 1
+    return out
+
+
+def measured_time(cell: str) -> bool:
+    """Whether a cell reads as a measured time does: a number with decimals or a range (``210.4
+    (210.4–210.4)``), not a count (``0``)."""
+    return bool(re.search(r"\d\.\d|\(\s*-?\d[^)]*–", cell))
+
+
+def time_columns(header: list[str], body=()) -> list[int]:
+    """The columns of a table whose header names a time and nothing derived from others: a unit of
+    time (``ms, median (range)``), also in its colon form (``overshoot µs: minimum``). A column
+    without a unit after one shares its unit when it names a statistic (``median …``, ``90th
+    percentile``, ``maximum``) or — after a header that opens with its unit (``µs per MiB, first
+    touch (first semispace)``) — when its cells (``body``, the table's rows) read as measured times
+    do: ``first touch (second semispace)`` and ``written again (warm)``, not ``early returns``."""
+    out = []
+    # "statistics" after a time column; "parallel" after one whose header opens with its unit.
+    shared = ""
     for k, cell in enumerate(header):
-        text = cell.lower().replace("`", "")
-        if TIME_UNIT.search(text) and not any(d in text for d in DERIVED):
+        text = clean_cell(cell).lower()
+        derived = bool(DERIVED.search(text)) or any(w in text for w in RUN_DATA)
+        unit = TIME_UNIT.search(text)
+        if unit and not derived:
             out.append(k)
+            opens = unit.group(3) == ":" or bool(TIME_UNIT.search(text.split(",")[0]))
+            shared = "parallel" if opens else "statistics"
+            continue
+        if shared and not unit and not derived:
+            cells = [row[k] for row in body if len(row) == len(header) and clean_cell(row[k]) not in ("", "-")]
+            if STATISTIC.match(text) or (shared == "parallel" and cells and all(measured_time(c) for c in cells)):
+                out.append(k)
+                continue
+        shared = ""
     return out
 
 
@@ -2656,50 +2761,113 @@ def number_of(cell: str) -> float | None:
     return float(found.group(0)) if found else None
 
 
-def row_values(record: dict) -> dict[str, float]:
-    """A run's rows (ADR-026 A.1): a suite's, a probe's and a clean build's wall seconds and, where
-    read, peak commit in MB (Windows); a bench's every table row's own times — under its section, its
-    label cells and the column — but the per-run and bracket listings."""
-    out: dict[str, float] = {}
-    kind = record.get("kind_of_command")
-    if bench_name(record) in ("suite", "probe", "build") or kind in ("suite", "probe", "build"):
-        out["wall, s"] = float(record.get("seconds") or 0.0)
-        if record.get("peak_bytes"):
-            out["peak commit, MB"] = record["peak_bytes"] / 1048576
-        return out
-    section = ""
-    lines = (record.get("stdout") or "").splitlines()
-    k = 0
-    while k < len(lines):
-        line = lines[k].strip()
-        if line.startswith("## "):
-            section = line[3:].split(":")[0].split(" (")[0].strip()
-        if line.startswith("|") and k + 1 < len(lines) and re.match(r"^\|[-:| ]+\|$", lines[k + 1].strip()):
-            header = [c.strip() for c in line.strip("|").split("|")]
-            k += 2
-            body = []
-            while k < len(lines) and lines[k].strip().startswith("|"):
-                body.append([c.strip() for c in lines[k].strip().strip("|").split("|")])
-                k += 1
-            if header[0].lower() in ("run", "row") and any("bracket" in h.lower() for h in header) or header[0] == "run":
-                continue
-            columns = time_columns(header)
-            for cells in body:
-                if len(cells) != len(header) or not columns:
+def name_cell(cell: str) -> str:
+    """A parameter cell as a row's name reads it (:func:`clean_cell`): a cell that opens with a code
+    span by that code alone — what ran (``manytalk run --image … --eval '0'``, ``thread::sleep``,
+    interp's loop) —, the words after it describing it; any other by its text."""
+    text = cell.strip()
+    if text.startswith("`"):
+        close = text.find("`", 1)
+        if close > 0:
+            return clean_cell(text[:close + 1])
+    return clean_cell(text)
+
+
+def last_tries(records: list[dict]) -> list[dict]:
+    """One try a run (C.3's rule as the driver keeps it): of a run repeated because it read at the
+    quiet limit, the repeat — kept marked when it read so again —, the first try left out."""
+    chosen: dict[tuple, dict] = {}
+    for record in records:
+        key = (record.get("_part"), record.get("set"), record.get("command"), record.get("config"),
+               record.get("round") if record.get("round") is not None else id(record))
+        if key not in chosen or (record.get("try") or 1) >= (chosen[key].get("try") or 1):
+            chosen[key] = record
+    kept = {id(r) for r in chosen.values()}
+    return [r for r in records if id(r) in kept]
+
+
+def command_rows(runs: list[dict]) -> dict:
+    """The rows of one command's runs (ADR-026 A.1 as keep reads them): ``rows``, each ``{name:
+    {(build, layout): [values]}}`` — a suite's, a probe's and a clean build's wall seconds and,
+    where read, peak commit in MB; a bench's every table row, a time column each
+    (:func:`time_columns`), named by its section, its table's first header and its parameter
+    cells, the cells that read the same in every run of the command (a loop, an executor, ``asked,
+    ms``: a column whose every cell is the same in every run is a parameter even with a unit), a
+    cell that opens with a code span by that code (:func:`name_cell`), a run's data left out; with
+    one run a parameter is a cell outside the time columns —; ``present``, per part the
+    configurations each row has values under, and ``configs`` the part's; ``unsplit``, rows whose
+    cells did not split as their header (none read); ``repeated``, names a table gave twice (each
+    numbered); ``constant_times``, time columns read as parameters."""
+    rows: dict[str, dict[tuple, list[float]]] = {}
+    present: dict[str, dict[str, set]] = {}
+    configs: dict[str, set] = {}
+    unsplit: list[str] = []
+    repeated: list[str] = []
+    constant_times: set = set()
+    tables: dict[tuple, list[tuple[str, tuple, list[list[str]]]]] = {}
+
+    def add(part, key, name, value):
+        rows.setdefault(name, {}).setdefault(key, []).append(value)
+        present.setdefault(part, {}).setdefault(name, set()).add(key)
+
+    for run in runs:
+        key = level_of(run.get("config", ""))
+        part = run.get("_part") or "-"
+        configs.setdefault(part, set()).add(key)
+        kind = run.get("kind_of_command")
+        if bench_name(run) in ("suite", "probe", "build") or kind in ("suite", "probe", "build"):
+            add(part, key, "wall, s", float(run.get("seconds") or 0.0))
+            if run.get("peak_bytes"):
+                add(part, key, "peak commit, MB", run["peak_bytes"] / 1048576)
+            continue
+        seen: dict[tuple, int] = {}
+        for section, header, body in bench_tables(run.get("stdout")):
+            ident = (section, tuple(header))
+            seen[ident] = seen.get(ident, -1) + 1
+            tables.setdefault(ident + (seen[ident],), []).append((part, key, body))
+    for (section, header_t, _nth), entries in tables.items():
+        header = list(header_t)
+        width = len(header)
+        times = time_columns(header, [row for _, _, body in entries for row in body])
+        data = [j for j, h in enumerate(header) if not any(w in h.lower() for w in RUN_DATA)]
+        constant = set(data)
+        if len(entries) > 1:
+            depth = max(len(body) for _, _, body in entries)
+            for j in data:
+                for i in range(depth):
+                    cells = {clean_cell(body[i][j]) for _, _, body in entries if i < len(body) and len(body[i]) == width}
+                    if len(cells) > 1:
+                        constant.discard(j)
+                        break
+        else:
+            constant -= set(times)
+        values = [j for j in times if j not in constant]
+        names = [j for j in data if j in constant]
+        constant_times.update(f"{section} | {clean_cell(header[j])}" for j in times if j in constant)
+        if not values:
+            continue
+        for part, key, body in entries:
+            given: dict[str, int] = {}
+            for i, cells in enumerate(body):
+                if len(cells) != width:
+                    unsplit.append(f"{section} | {clean_cell(header[0])}: row {i + 1}")
                     continue
-                # A row is named by its cells before the first time column — but those of a run's
-                # data (`runs (ms)`, the brackets, the readings) — its paths left out.
-                named = [PATH_IN_CELL.sub("", c).strip() for j, c in enumerate(cells[:columns[0]])
-                         if not any(w in header[j].lower() for w in ("runs (", "bracket", "readings"))]
-                # A description (a cell that opens with a code span) names no row.
-                label = " / ".join(c for c in named if c and c != "-" and not c.startswith("`"))[:160]
-                for j in columns:
+                label = " / ".join(c for c in (name_cell(cells[j]) for j in names) if c and c != "-") or f"row {i + 1}"
+                given[label] = given.get(label, 0) + 1
+                if given[label] > 1:
+                    repeated.append(f"{section} | {clean_cell(header[0])}: {label}")
+                    label = f"{label} #{given[label]}"
+                for j in values:
                     value = number_of(cells[j])
                     if value is not None and value > 0:
-                        out[f"{section} | {header[0]}: {label} | {header[j]}"] = value
-            continue
-        k += 1
-    return out
+                        add(part, key, f"{section} | {clean_cell(header[0])}: {label} | {clean_cell(header[j])}", value)
+    return {"rows": rows, "present": present, "configs": configs, "unsplit": sorted(set(unsplit)),
+            "repeated": sorted(set(repeated)), "constant_times": sorted(constant_times)}
+
+
+def row_values(record: dict) -> dict[str, float]:
+    """One run's rows (:func:`command_rows` of it alone): each row's value by name."""
+    return {name: values[0] for name, by in command_rows([record])["rows"].items() for values in by.values()}
 
 
 def level_of(config: str) -> tuple[str, str]:
@@ -2773,27 +2941,48 @@ def keep_verdicts(records: list[dict]) -> dict:
     """ADR-026 A.1 on a lever set's records: per machine and set, every row's ρ₀, ρ₁ and σ for each
     lever build against the base pair (and the heap's new path against zeroed-semispaces), and per
     lever each rule's verdict on that machine — (i) its threshold at both layouts, every gain below
-    1 − σ, (ii) no ρ above 1 + σ on any row, (iii) its price —; the analysis slice states them."""
+    1 − σ, (ii) no ρ above 1 + σ on any row, (iii) its price —; the analysis slice states them. One
+    try a run (:func:`last_tries`); each command's rows read over all its runs
+    (:func:`command_rows`); beside the verdicts the rows not paired across every configuration of
+    their part (``unpaired``), rows whose cells did not split (``unsplit``), names a table gave
+    twice (``repeated``) and the time columns read as parameters (``constant_times``)."""
     machines: dict[tuple, dict] = {}
     holds = {}
     for record in records:
         if record.get("kind") == "hold":
             m = record.get("machine") or {}
             holds[record.get("set")] = (m.get("system"), m.get("model") or m.get("processor"))
-    for record in records:
-        if record.get("kind") != "run" or record.get("status") != 0 or not str(record.get("set", "")).startswith("lever-"):
+    runs: dict[tuple, list[dict]] = {}
+    for record in last_tries([r for r in records if r.get("kind") == "run"]):
+        if record.get("status") != 0 or not str(record.get("set", "")).startswith("lever-"):
             continue
-        build, layout = level_of(record.get("config", ""))
-        if not layout:
+        if not level_of(record.get("config", ""))[1]:
             continue
         machine_key = holds.get(record.get("set"), ("?", "?"))
-        rows = machines.setdefault((machine_key, record["set"]), {})
-        for name, value in row_values(record).items():
-            rows.setdefault(f"{record['command']} | {name}", {}).setdefault((build, layout), []).append(value)
+        runs.setdefault((machine_key, record["set"], record["command"]), []).append(record)
+    reading: dict[tuple, dict] = {}
+    for (machine_key, set_name, command), group in runs.items():
+        read = command_rows(group)
+        rows = machines.setdefault((machine_key, set_name), {})
+        notes = reading.setdefault((machine_key, set_name), {"unpaired": [], "unsplit": [], "repeated": [],
+                                                             "constant_times": []})
+        for name, by in read["rows"].items():
+            rows[f"{command} | {name}"] = by
+        # Every row a command prints pairs across every configuration of its part, or is named here.
+        for part, names in read["present"].items():
+            everyone = read["configs"][part]
+            for name, have in sorted(names.items()):
+                if have != everyone:
+                    notes["unpaired"].append({"command": command, "part": part, "row": name,
+                                              "missing": sorted(f"{b}-{l}" for b, l in everyone - have)})
+        notes["unsplit"] += [f"{command} | {r}" for r in read["unsplit"]]
+        notes["repeated"] += [f"{command} | {r}" for r in read["repeated"]]
+        notes["constant_times"] += [f"{command} | {r}" for r in read["constant_times"]]
     out = {}
     for (machine_key, set_name), rows in machines.items():
         builds = sorted({b for r in rows.values() for (b, _) in r} - {"base"})
-        report = {"machine": {"system": machine_key[0], "model": machine_key[1]}, "set": set_name, "levers": {}}
+        report = {"machine": {"system": machine_key[0], "model": machine_key[1]}, "set": set_name, "levers": {},
+                  **reading.get((machine_key, set_name), {})}
         for lever in builds:
             family = lever_family(lever)
             ratios = {row: ratio_row(t, lever) for row, t in rows.items()}
@@ -2927,6 +3116,18 @@ def print_verdicts(verdicts: dict) -> None:
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
                   f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
+        unpaired = report.get("unpaired") or []
+        print(f"\nrows not paired across every configuration of their part: {len(unpaired) or 'none'}")
+        if unpaired:
+            print("\n| command | part | row | missing under |\n|---|---|---|---|")
+            for u in unpaired:
+                print(f"| {u['command']} | {u['part']} | {u['row'].replace('|', chr(92) + '|')} | "
+                      f"{', '.join(u['missing'])} |")
+        for field, what in (("unsplit", "rows whose cells did not split as their header (not read)"),
+                            ("repeated", "names a table gave twice (numbered)"),
+                            ("constant_times", "time columns the same in every run (read as parameters)")):
+            if report.get(field):
+                print(f"\n{what}: " + "; ".join(report[field]))
         print()
 
 

@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -1001,7 +1002,7 @@ def interp_table(rows: dict[tuple[str, str], float]) -> str:
              "| row | what | executor | environment | iterations | ms, median (range) | ns per iteration | "
              "ns per operation, over `loop` |", "|---|---|---|---|---:|---:|---:|---:|"]
     for (row, executor), ms in rows.items():
-        lines.append(f"| {row} | `x` | {executor} | 0 bytes | 1000 | {ms} ({ms}–{ms}) | {ms * 1000} | - |")
+        lines.append(f"| {row} | `x := i`: a store | {executor} | 0 bytes | 1000 | {ms} ({ms}–{ms}) | {ms * 1000} | - |")
     lines += ["", "| row | brackets |", "|---|---|", "| loop, reference | 1.0/1.0 |", "",
               "The section's timed runs: 2 runs, 0 repeated, 0 kept marked; readings 1.0 to 1.0 %."]
     return "\n".join(lines)
@@ -1088,8 +1089,8 @@ class PlanAndKeepTests(unittest.TestCase):
         self.assertAlmostEqual(row["rho1"], 97.5 / 100.5)
         self.assertAlmostEqual(row["sigma"], 0.01, msg="the runs' range, 1 % of the base's L0 median")
         self.assertTrue(cache["i"], "3 % at both layouts, below 1 − σ")
-        loop = cache["rows"]["G.interp | one core's interpreter throughput | row: loop / reference / 0 bytes / 1000 | "
-                             "ms, median (range)"]
+        loop = cache["rows"]["G.interp | one core's interpreter throughput | row: loop / x := i / reference / 0 bytes / "
+                             "1000 | ms, median (range)"]
         self.assertAlmostEqual(loop["rho1"], 1.12)
         self.assertEqual(cache["ii_rows_above"], sorted(r for r in cache["rows"] if r.startswith("G.interp")),
                          "the loop's time columns, ms and ns per iteration")
@@ -1106,7 +1107,7 @@ class PlanAndKeepTests(unittest.TestCase):
         plain = {"stdout": "## the `Plain` path (C.1): the loop\n| build | runs (ms) | median, ms |\n|---|---|---:|\n"
                            "| this build (/a/builds/k1/target/release/manytalk) | 3083, 3056 | 3083 |\n",
                  "argv": ["/t/tx_costs-0123456789abcdef"], "kind_of_command": "bench"}
-        self.assertEqual(ps.row_values(plain), {"the `Plain` path | build: this build | median, ms": 3083.0},
+        self.assertEqual(ps.row_values(plain), {"the Plain path | build: this build | median, ms": 3083.0},
                          "the binary's path is no part of the row's name")
 
 
@@ -1278,6 +1279,142 @@ class LeanGuardsTests(unittest.TestCase):
         self.assertNotIn("ii_proxy", levers["cgu-all"])
         self.assertTrue(verdicts(29.9)["cgu-interp"]["ii"])
 
+
+KEEP_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "keep"
+
+
+def fixture_runs(name: str, command: str, set_name: str = "lever-heap", layouts=("L0",)) -> list[dict]:
+    """A fixture's runs, cut from the round's records (`# run CONFIG` blocks of a run's output, the
+    tables keep reads; no path, no account), one record each — at L0, or also as L1's stand-in."""
+    text = (KEEP_FIXTURES / f"{name}.txt").read_text(encoding="utf-8")
+    blocks = re.split(r"^# run (\S+)\n", text, flags=re.M)[1:]
+    out = []
+    for config, stdout in zip(blocks[::2], blocks[1::2]):
+        build = ps.level_of(config)[0]
+        for layout in layouts:
+            out.append({"kind": "run", "set": set_name, "command": command, "config": f"{build}-{layout}",
+                        "round": 0, "status": 0, "kind_of_command": "bench",
+                        "argv": ["/t/platform_costs-0123456789abcdef"], "stdout": stdout, "_part": "H"})
+    return out
+
+
+def paired(read: dict) -> bool:
+    """Whether every row of a command's reading has values under every configuration of its part."""
+    return all(have == read["configs"][part] for part, names in read["present"].items() for have in names.values())
+
+
+class KeepReadingTests(unittest.TestCase):
+    """keep's reading of the benches' tables (ADR-026 B.6 item 4, A.1), on fixtures cut from the
+    round's records: a row named by its parameter cells alone (WS-P4.3's findings on `gc_costs`, the
+    timer, the process starts and the spawns), the time columns' colon form and the columns that share
+    a unit (`commit`'s second semispace and warm writes), code spans stripped, a cell split outside
+    them, one try a run (WS-P4.2's finding 3), level0_costs' idle rows (its finding 4), the unpaired
+    rows named."""
+
+    def test_gc_costs_rows_are_named_by_their_parameters_and_pair(self):
+        # The pause per collection and the live heap are measured, not a row's name: every row of
+        # the three configurations pairs (before, each run named its own rows).
+        read = ps.command_rows(fixture_runs("gc-costs", "heap.gc_costs"))
+        self.assertTrue(paired(read))
+        self.assertEqual(len(read["rows"]), 9, "nine heaps, one time column (the pause per MB live)")
+        name = next(n for n in read["rows"] if "1000.0 / 7282000 / 15 workers / 5" in n)
+        self.assertTrue(name.startswith("garbage collection | graph, MB: 1000.0 / 7282000 / 15 workers / 5"), name)
+        self.assertTrue(name.endswith("| ms of pause per MB live"))
+        self.assertFalse(any("835.80" in n or "14.45" in n for n in read["rows"]), "no measured cell in a name")
+
+    def test_the_timer_s_waits_by_their_asked_time_and_statistics(self):
+        # `asked, ms` is a parameter (the same in every run), `overshoot µs: minimum` a time column in
+        # its colon form with its statistics after it; the waits' code spans name their rows.
+        read = ps.command_rows(fixture_runs("timer", "ts.timer", "lever-timer-segment"))
+        self.assertTrue(paired(read))
+        overshoot = [n for n in read["rows"] if n.startswith("the timer | wait:")]
+        self.assertEqual(len(overshoot), 9 * 5, "nine waits, the minimum, median, two percentiles, maximum")
+        self.assertIn("the timer | wait: thread::park_timeout / 2 / 100 / 0 | 90th percentile", read["rows"])
+        self.assertFalse(any(n.endswith("| asked, ms") for n in read["rows"]))
+        self.assertIn("the timer | asked, ms", read["constant_times"])
+        probe = [n for n in read["rows"] if "N2.1" in n]
+        self.assertIn("the timer | SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker | ms per sleep", probe)
+        self.assertIn("the timer | SystemClock sleepMillis: 1 × 200: N2.1's probe / reference | overshoot per sleep, µs",
+                      probe, "`over` a word: overshoot is no derived column")
+        self.assertEqual(ps.time_columns(["wait", "asked, ms", "waits", "overshoot µs: minimum", "median (range)",
+                                          "90th percentile", "maximum", "early returns"]), [1, 3, 4, 5, 6])
+
+    def test_the_interp_loop_row_with_a_block_in_its_code(self):
+        # `[ :i | x := i ]` holds a `|`: the row splits outside its code span and is read (before,
+        # it split into one cell too many and the `loop` row was left out unseen).
+        self.assertEqual(ps.table_cells("| loop | `[ :i | x := i ]`: a store | reference | 1.0 |"),
+                         ["loop", "`[ :i | x := i ]`: a store", "reference", "1.0"])
+        read = ps.command_rows(fixture_runs("interp", "G.interp-reference", "lever-cgu"))
+        self.assertTrue(paired(read))
+        self.assertIn("one core's interpreter throughput | row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / "
+                      "0 bytes (inherited) / 4000000 | ms, median (range)", read["rows"], "the loop by its code")
+        loops = {n.split(": ")[1].split(" / ")[0] for n in read["rows"] if "| row:" in n}
+        self.assertEqual(loops, {"loop", "send", "SmallInteger", "Float", "object", "Array", "garbage", "Plain"})
+        self.assertEqual(read["unsplit"], [])
+
+    def test_level0_idle_summary_rows_pair_and_the_cache_reads_them_as_its_price(self):
+        # `flag off, ms: median of the sizes (range)` is a time column in its colon form: the summary
+        # rows are named by their loop and build (before, by the flag-off time measured).
+        runs = fixture_runs("level0-idle", "cache.level0-idle", "lever-cache", layouts=("L0", "L1"))
+        read = ps.command_rows(runs)
+        self.assertTrue(paired(read))
+        summary = sorted(n for n in read["rows"] if "median of the sizes" in n)
+        self.assertEqual(len(summary), 5, "five loops' flag-off medians")
+        self.assertTrue(all("| row: " in n and " / this build | " in n for n in summary), summary)
+        hold = {"kind": "hold", "set": "lever-cache", "machine": {"system": "macOS", "model": "Mac16,6"}}
+        cache = ps.keep_verdicts([hold] + runs)["macOS lever-cache"]["levers"]["cache"]
+        columns = {row.rsplit(" | ", 1)[1] for row in cache["iii_prices"]}
+        self.assertEqual(columns, {"flag off, ms", "flag on, ms", "flag off, ms: median of the sizes (range)"})
+
+    def test_commit_s_columns_that_share_a_unit_and_what_ran_names_the_starts_and_spawns(self):
+        # WS-P4.3's finding: `first touch (second semispace)` and `written again (warm)` (V4's warm
+        # writes, D62's question 4) share the unit of `µs per MiB, first touch (first semispace)` and
+        # are read; `first touch less warm`, a difference, is not. A process start is named by its
+        # command, a spawn by its code or its pool's size (before, by their counts alone).
+        read = ps.command_rows(fixture_runs("commit-process-spawn", "ts.commit-process-spawn", "lever-timer-segment"))
+        self.assertTrue(paired(read))
+        heap = [n for n in read["rows"] if n.startswith("commit and first touch | path: the heap's semispaces")]
+        self.assertEqual(sorted(n.rsplit(" | ", 1)[1] for n in heap),
+                         ["first touch (second semispace)", "written again (warm)",
+                          "µs per MiB, first touch (first semispace)", "µs to create"])
+        self.assertIn("process start | command: manytalk --version / 40 | ms per start, median (range)", read["rows"])
+        self.assertIn("process start | command: manytalk run --image … --eval '0' / 20 | minimum", read["rows"])
+        self.assertIn("thread spawn | one thread spawned and joined: thread::spawn(…).join() / 2000 | 90th percentile",
+                      read["rows"])
+        self.assertIn("thread spawn | a pool of threads: 63 / 20 | µs per thread", read["rows"])
+        header = ["path", "MiB", "µs to create", "µs per MiB, first touch (first semispace)",
+                  "first touch (second semispace)", "written again (warm)", "first touch less warm"]
+        body = [["a", "256", "1.0 (1.0–1.0)", "2.0 (2.0–2.0)", "2.1 (2.1–2.1)", "1.2 (1.2–1.2)", "0.8"],
+                ["b", "256", "1.0 (1.0–1.0)", "2.0 (2.0–2.0)", "-", "0.1 (0.1–0.1)", "1.9"]]
+        self.assertEqual(ps.time_columns(header, body), [2, 3, 4, 5])
+        self.assertEqual(ps.time_columns(header), [2, 3], "without the cells, no unit is shared but a statistic's")
+
+    def test_one_try_a_run(self):
+        # A suite run read at the limit and repeated once (WS-P4.2's H01b): the repeat is the run.
+        tries = json.loads((KEEP_FIXTURES / "repeated-tries.json").read_text(encoding="utf-8"))
+        records = [dict(t, kind="run", set="lever-cgu", _part=t["part"]) for t in tries]
+        kept = ps.last_tries(records)
+        self.assertEqual([(r["config"], r["round"], r["try"]) for r in kept], [("base-L1", 0, 2), ("cgu-all-L0", 1, 2)])
+        read = ps.command_rows(kept)
+        self.assertEqual(read["rows"]["wall, s"], {("base", "L1"): [28.877], ("cgu-all", "L0"): [27.355]})
+        self.assertEqual(len(ps.last_tries([dict(r, round=None) for r in records])), 4, "no round, no repeat known")
+
+    def test_an_unpaired_row_is_named_not_dropped(self):
+        runs = fixture_runs("timer", "ts.timer", "lever-timer-segment", layouts=("L0", "L1"))
+        cut = next(r for r in runs if r["config"] == "timer-L1")
+        cut["stdout"] = "\n".join(line for line in cut["stdout"].splitlines()
+                                  if not line.startswith("| `Condvar::wait_timeout` | 10 |"))
+        hold = {"kind": "hold", "set": "lever-timer-segment", "machine": {"system": "Windows", "processor": "AMD"}}
+        report = ps.keep_verdicts([hold] + runs)["Windows lever-timer-segment"]
+        missing = [u for u in report["unpaired"] if "Condvar::wait_timeout / 10" in u["row"]]
+        self.assertEqual(len(missing), 5, "its five statistics")
+        self.assertEqual({tuple(u["missing"]) for u in missing}, {("timer-L1",)})
+        self.assertEqual(len(report["unpaired"]), 5)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts({"Windows lever-timer-segment": report})
+        self.assertIn("rows not paired across every configuration of their part: 5", out.getvalue())
+        self.assertIn("Condvar::wait_timeout / 10 / 40 / 0", out.getvalue())
 
 class CommandLineTests(unittest.TestCase):
     @staticmethod

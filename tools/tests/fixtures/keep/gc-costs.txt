@@ -1,0 +1,44 @@
+# run base-L0
+## garbage collection (§29.1): pauses over live heaps of small objects held by the invoker, through `manytalk run`
+
+| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 10.0 | 73000 | 1 worker | 20 | 14.45 | 14.44 | 23.0 | 0.63 | 2464 |
+| 10.0 | 73000 | 4 workers | 20 | 15.70 | 15.73 | 23.0 | 0.68 | 2581 |
+| 10.0 | 73000 | 15 workers | 20 | 14.95 | 14.95 | 23.0 | 0.65 | 3010 |
+| 100.1 | 729000 | 1 worker | 10 | 83.90 | 83.90 | 118.0 | 0.71 | 2464 |
+| 100.1 | 729000 | 4 workers | 10 | 83.40 | 83.41 | 118.0 | 0.71 | 2581 |
+| 100.1 | 729000 | 15 workers | 10 | 91.50 | 91.56 | 118.0 | 0.78 | 3010 |
+| 1000.0 | 7282000 | 1 worker | 5 | 778.00 | 778.03 | 1069.0 | 0.73 | 2464 |
+| 1000.0 | 7282000 | 4 workers | 5 | 776.20 | 776.32 | 1069.0 | 0.73 | 2581 |
+| 1000.0 | 7282000 | 15 workers | 5 | 835.80 | 835.79 | 1069.0 | 0.78 | 3010 |
+
+# run heap-L0
+## garbage collection (§29.1): pauses over live heaps of small objects held by the invoker, through `manytalk run`
+
+| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 10.0 | 73000 | 1 worker | 20 | 6.10 | 6.12 | 23.0 | 0.27 | 2464 |
+| 10.0 | 73000 | 4 workers | 20 | 6.10 | 6.10 | 23.0 | 0.27 | 2581 |
+| 10.0 | 73000 | 15 workers | 20 | 6.10 | 6.11 | 23.0 | 0.27 | 3010 |
+| 100.1 | 729000 | 1 worker | 10 | 31.00 | 31.09 | 118.0 | 0.26 | 2464 |
+| 100.1 | 729000 | 4 workers | 10 | 30.20 | 30.19 | 118.0 | 0.26 | 2581 |
+| 100.1 | 729000 | 15 workers | 10 | 32.10 | 32.11 | 118.0 | 0.27 | 3010 |
+| 1000.0 | 7282000 | 1 worker | 5 | 268.00 | 268.13 | 1069.0 | 0.25 | 2464 |
+| 1000.0 | 7282000 | 4 workers | 5 | 268.20 | 268.26 | 1069.0 | 0.25 | 2581 |
+| 1000.0 | 7282000 | 15 workers | 5 | 291.40 | 291.49 | 1069.0 | 0.27 | 3010 |
+
+# run zeroed-L0
+## garbage collection (§29.1): pauses over live heaps of small objects held by the invoker, through `manytalk run`
+
+| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 10.0 | 73000 | 1 worker | 20 | 7.10 | 7.10 | 23.0 | 0.31 | 2464 |
+| 10.0 | 73000 | 4 workers | 20 | 7.10 | 7.12 | 23.0 | 0.31 | 2581 |
+| 10.0 | 73000 | 15 workers | 20 | 7.40 | 7.40 | 23.0 | 0.32 | 3010 |
+| 100.1 | 729000 | 1 worker | 10 | 38.00 | 38.04 | 118.0 | 0.32 | 2464 |
+| 100.1 | 729000 | 4 workers | 10 | 38.20 | 38.23 | 118.0 | 0.32 | 2581 |
+| 100.1 | 729000 | 15 workers | 10 | 40.00 | 40.01 | 118.0 | 0.34 | 3010 |
+| 1000.0 | 7282000 | 1 worker | 5 | 336.00 | 336.12 | 1069.0 | 0.31 | 2464 |
+| 1000.0 | 7282000 | 4 workers | 5 | 337.00 | 337.07 | 1069.0 | 0.32 | 2581 |
+| 1000.0 | 7282000 | 15 workers | 5 | 365.80 | 365.73 | 1069.0 | 0.34 | 3010 |
