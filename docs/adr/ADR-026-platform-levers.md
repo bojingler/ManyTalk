@@ -1834,3 +1834,128 @@ instructions):
 
 No code changed, and `Cargo.toml` is untouched: the profile line arrives with the lever's merge.
 This record stays Proposed.
+
+## Implementation notes of slice P4.5 (ADR-026, 2026-11-06)
+
+Slice WS-P4.5 measured ManyTalk 0.2.1's §34.4 baseline on the release machine (F.2's row; C.2, C.3
+and D (a); the owner's decisions D62 to D65), measuring only: no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.1: the §34.4 baseline (release
+candidate 997a25b1)", the section `tools/baseline_check.py` reads from now on. The run records stay
+in the slice's scratch directory on the release machine (E): a JSON line a try, every output beside
+it.
+
+**What ran.** The candidate was main 997a25b1, pushed at 02:01 on 2026-11-06: the version 0.2.1 and
+the kept levers, one codegen unit for the whole build (48f80873; the optimised profile 153b8a9b) and
+the Windows timer (7a1f8e59), which changes nothing on macOS.
+- *The builds* (02:13 to 02:15, under the lock): `tools/platform_study.py seed --build base=997a25b1
+  --max 1`, then in its two trees the benches, the image and the fault-injection build at each
+  layout's flags, L0's measuring build `barrier-stats` beside them, and e4b4bfb as C.1's base.
+  B.2's check: the seed moves `step::<Plain>` from page offset 8 636 to 5 772 (`send_at::<Plain>`
+  stays at 2 880), so L1 is the reseeded build `-C metadata=placement-1`, not `fn-32`. L0's
+  `manytalk` is `096a6a30…` (5 063 408 bytes), L1's `49349ff0…` (5 062 992); both build the image
+  `d9f88bba…fe724`.
+- *A smoke run* (02:19 to 02:43, `--quick`, data only) of every command under the lock, the last
+  hold's reduced to its L0 commands and the counts: every command exited 0.
+- *The plan* went to the integrator at 02:40 (four holds, 132.6 projected minutes) and was approved
+  at 02:42, with the departure below as its condition.
+- *The holds*, each run by the slice's scratch `hold.py` under the Mac's lock: 60 s of readings
+  below 5 % before the lock, the floor of ten readings, a 60 s settle guard before each command, a
+  marked command run again once. Every command of every hold exited 0.
+  - H1, 02:48:18 to 03:11:26 (23.1 minutes, projected 32.7; floor 2.65 %): the checks' doits, C.1's
+    `Plain` loop at three sizes, `tx_costs`, `tm_costs`, `commit_clock`.
+  - H2, 03:16:34 to 03:41:50 (25.3, projected 35.0; 2.64 %): `family_costs` with `scaling --warm`,
+    the futures demo.
+  - H3, 03:43:28 to 04:22:36 (39.1, projected 29.2; 2.69 %): `sched_costs`. The horizon took
+    607.6 s at L1 and 992.5 s at L0 against 330 projected, where the smoke's one pass had taken
+    238 s.
+  - H4, 04:39:35 to 05:07:23 (27.8, projected 35.7; 2.93 %): `gc_costs`, the soak's wall time, E.4
+    (a)'s counts. Its first attempt was void (departure 7).
+  - Kept marked after their two tries: `commit_clock@L1` in H1 (its cells' sections, closing
+    readings of 8.4 and 7.7 %, then an opening reading of 8.0 % and a closing one of 8.1 %) and
+    `gc-serial@L1` in H4 (closing readings of 12.8 and 6.1 %). Both read their L0 siblings' numbers
+    within a few per cent.
+
+**The checks** (D39, D46; C.2: `L0 (L1)`, the `reshuffle` column reported, never checked), as
+`baseline_check.py` reads them: G.5's 10 µs bodies outside a transaction **9.76×** (9.42×) against
+8×, Q.2's 100 µs bodies inside one transaction **8.72×** (8.94×) against 7×, D38's row **5.52×**
+(5.50×) against 5×; warm 10.85× (10.58×), 8.85× (9.04×) and 5.77× (5.59×). At 1 280 and 2 560
+bytes of environment every check holds at both layouts. `tools/baseline_check.py` is green against
+the section, with and without `--with-benches` (its rerun of `family_costs --only scaling` from a
+quiet machine at 05:18: 9.55×, 8.72× and 5.28×).
+
+**Departures**, each the integrator's ruling or this slice's, recorded in its plan and progress
+files:
+1. *L0 and L1 alternate run by run only where a bench alternates builds itself*, and in the checks'
+   doits: `tx_costs`' `plain`, `rollback,detection,failures` and `g5`, `sched_costs`' `strings`
+   and `subdivisions`. Every other command ran one invocation per layout at P2.3's own `--runs`,
+   back to back, the pair's order reversed from one command to the next (the integrator's ruling
+   of 02:42), where C.2 and ADR-021 E.3's amendment ask for L0 and L1 alternating run by run. The
+   reason: P2.3's commands and the gate's re-measure run one invocation each, so L0 stays
+   comparable with 0.2.0's section. On those rows the reshuffle is a back-to-back pair's, not a
+   run-by-run alternation's: the session's drift between the two invocations enters it.
+2. *No warm rule* (ADR-025 H.2's `--warm-ms`), as P2.3 and the gate's step 5 measure; the checks'
+   `warm` column is `family_costs --only scaling --warm`'s, as before (the integrator, 02:42).
+3. *No 0.2.0 binary beside the candidate*: 0.2.0's numbers are the recorded ones, P2.3's section and
+   its re-checks; WS-P4.2's section has the levers' controlled comparison (the integrator, 02:42).
+4. *Beside P2.3's list*, `tx_costs --only failures` once more over L1's own fault-injection build,
+   for the reserved failure's row at L1. *Left out of it*, P2.1's separate `members` alternation.
+5. *E.4 (a)'s counts at L0 alone*: a code layout changes no count.
+6. *The flag-on sibling section* (`level0_costs`, P2.3's pass 3) not run, by the integrator's ruling
+   of 02:42. At one layout it took three holds, about 121 minutes of the lock; at two layouts, the
+   bench alternating both builds, it would take about five holds, some four hours.
+7. *A void hold, the quiet rule's one restart on the slice's own* (the brief's rule): H4's first
+   attempt, 04:23:43 to 04:35:17 (11.6 minutes). A burst at about 25 % (`corespotlightd`, `deleted`,
+   `duetexpertd`, the file provider) ran `gc-serial@L1`'s settle guard out at 04:32. Then
+   `knowledgeconstructiond` at a full core (8.1 %) ran `gc-serial@L0`'s out at 04:35. Two in a row
+   are the wrapper's rule for a lasting disturbance. The attempt's records were set aside and appear
+   in no table; the hold ran again whole from 04:39:35, after 4.3 minutes of readings.
+8. *A diagnostic run after the holds* (data, under the lock, 05:10): the soak selection's
+   WeakReferencesTest alone, composed as `gc_costs --only soak` composes it, on three builds
+   (finding 5).
+
+**Findings**, for the integrator and the release's documents:
+1. *One codegen unit's gain on the interpreter, in the baseline*. C.1's `Plain` loop runs 15.4 to
+   16.6 % below e4b4bfb at L0 (15.8 to 15.9 % at L1), where 0.2.0's candidate read 10.9 to 11.8 %.
+   Through e4b4bfb (each session's candidate over its own e4b4bfb), L0 takes 0.936 to 0.955 of
+   0.2.0's candidate's time. The image-level loops of every category run 4 to 7 % faster, and the
+   binary is a megabyte smaller (5 063 408 against 6 070 560 bytes).
+2. *The checks, like with like*. The G.5 row reads 9.76× against 0.2.0's 10.28× in the scaling
+   bench, whose figure the check reads; the same doit reads 9.89× against 9.67× in the checks'
+   runner. The runner's inline loop reads 890 ms against P2.3's 938 (−5.1 %), the bench's 888
+   against 987 (−10.0 %). In P2.3's session the bench's inline loop ran 5 % slower than the
+   runner's; in this one they read alike. That much of the bench's drop is the bench's. Why the gap
+   closed, the records do not show. D38's row stays 0.52 above its check.
+3. *Some in-process bookkeeping rows moved both ways*, at both layouts alike: an establishment's 256
+   verdict entries 434 ns against 258, its 256 reads 1 785 against 1 608, a relabel 45 against 33
+   ns; its 256 redo entries 962 against 1 092. Nanoseconds an entry at the TM's level; no
+   image-level row moved with them. Not traced.
+4. *An attempt's begin and read-only commit* (`tm_costs`) reads 6.96 / 6.06 / 5.15 ns on a cell, a
+   binding and a stripe at L0 (5.77 / 6.13 / 5.17 at L1) against 0.2.0's 5.26 / 5.09 / 5.06, while
+   an empty transaction at the image level costs 0.81 µs against 0.85. Not located.
+5. *A kit finding for a later round, data only: the soak selection composed one run a class.*
+   `manytalk run` gives a run 200 000 000 interpreter steps (`session::STEP_BUDGET`). The horizon's
+   composition runs a class's tests three passes in one run, `gc_costs`' soak one pass. Against
+   P2.3's, where its records have them:
+   - ActorDiagnosticsTest (the 2nd class) answered at L0 and ended at an unhandled `TestFailure` at
+     L1, as 0.2.0's candidate's run ended;
+   - TaskSchedulingTest (the 107th) spent the budget at both layouts, as in every pass since pass 1;
+   - WeakReferencesTest (the 119th) answered at L0 and spent the budget at L1, where 0.2.0's
+     candidate's run counted it. The horizon's passes took 116.9 s of tests at L0 against 9.5 at
+     L1, where it went uncounted. `gc_costs`' soak pass took 23.75 / 24.07 s of tests against
+     0.2.0's 6.13, its pauses' share 4.3 % against 10.8 %, not comparable.
+   - The diagnostic run (departure 8) spent the budget on the candidate's L0 in 11.1 s, on the
+     round's base K's L0 (16 units, WS-P4.2's tree) in 9.1 s and on K's `cgu-all` in 4.9 s: 0.2.0's
+     runtime does it too, and the corpus is 0.2.0's but for the version's two files.
+   - `scripts/stage6-gate.sh`'s soak selection selects the class: its filters open with `--filter
+     Conformance-`, and the class lives in `Conformance-Execution`. So the release gate's soak meets
+     it; the soak runs each test seed by seed and passes it (here 993 tests, 902 passing and 91
+     skipped over 100 seeds at each layout).
+6. *The plan's estimates*. H1, H2 and H4 ran under their projections, H3 over it by the horizon
+   (above). No hold came near the 60-minute bound.
+7. *This Mac's background at night*: Spotlight (`corespotlightd`, `spotlightknowledged`), the
+   address book's sync, `searchpartyd`, the file provider, `deleted` and, from 04:34,
+   `knowledgeconstructiond` at a full core came and went; DEVONthink stayed off. The 60 s start rule
+   took 5.2, 5.1, 1.6 and 4.3 minutes of readings for H1 to H4 (1.1 for H4's void first attempt).
+
+**What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
+This record stays Proposed.
