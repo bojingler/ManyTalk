@@ -109,6 +109,17 @@ Runtime options (before or after the command; ADR-011 A):
 "
 );
 
+/// The Windows build's runtime option `--zeroed-semispaces` in the general help, printed after
+/// [`USAGE`]'s runtime options (ADR-027 B.2, the owner's decision D62): the option is in the
+/// Windows build's grammar and help alone (D69 question 3 (a)), so the Mac's text stays as it is.
+#[cfg(windows)]
+pub const ZEROED_SEMISPACES_USAGE: &str = concat!(
+    "  --zeroed-semispaces       the heap's two semispaces as zeroed allocations, which Windows\n",
+    "                            commits at once: about 4 GiB of commit per process from its start,\n",
+    "                            where by default the heap commits as it fills (ADR-027 B.2, D62;\n",
+    "                            `run`, `test`, `serve`, `verify --fixpoint`; not `build`)\n",
+);
+
 /// Help of `manytalk build`.
 pub const BUILD_USAGE: &str = "\
 Usage: manytalk build <corpus-dir> -o <image> [options]
@@ -494,6 +505,10 @@ fn parse_runtime_flag(
         // explicit form; any other value (`broad`, M9's) is not built, and `--level-0` stays an
         // unknown option. Handed to the session's `World` (`Session::over_with`).
         "--level0" | "--level0=restricted" => runtime.level0 = true,
+        // ADR-027 B.2, D62: the session's heap on zeroed semispaces, the Windows build's option
+        // alone (D69 question 3 (a)). Handed to the image's load (`Session::open_with`).
+        #[cfg(windows)]
+        "--zeroed-semispaces" => runtime.zeroed_semispaces = true,
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not built: restricted Level 0 is the only form (`--level0`, \
@@ -757,6 +772,8 @@ pub fn run(command: Command) -> ExitCode {
     match command {
         Command::Help(None) => {
             out!("{USAGE}");
+            #[cfg(windows)]
+            out!("{ZEROED_SEMISPACES_USAGE}");
             ExitCode::SUCCESS
         }
         Command::Help(Some(name)) => match name.as_str() {
@@ -799,6 +816,8 @@ pub fn run(command: Command) -> ExitCode {
             other => {
                 errln!("manytalk: unknown command `{other}`\n");
                 out!("{USAGE}");
+                #[cfg(windows)]
+                out!("{ZEROED_SEMISPACES_USAGE}");
                 ExitCode::from(2)
             }
         },
@@ -1596,6 +1615,87 @@ mod tests {
             assert!(text.contains("--level0"), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--level0"));
+    }
+
+    /// ADR-027 B.2, the owner's decision D62 (Windows only, D69 question 3 (a)):
+    /// `--zeroed-semispaces`, off by default, before the command and after it for every command
+    /// that loads an image to run Smalltalk, carried into the session's heap; `build` takes no
+    /// runtime option after the command; the help names the charge.
+    #[cfg(windows)]
+    #[test]
+    fn the_zeroed_semispaces_switch_is_parsed_for_run_test_serve_and_verify() {
+        assert!(!RuntimeOptions::default().zeroed_semispaces);
+        assert!(!RuntimeOptions::default().heap_config().zeroed_semispaces);
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            let after = [command, &["--zeroed-semispaces"]].concat();
+            let before = [&["--zeroed-semispaces"], command].concat();
+            for words in [after, before] {
+                let runtime = runtime_of(&words);
+                assert!(runtime.zeroed_semispaces, "{words:?}");
+                assert_eq!(
+                    runtime.heap_config(),
+                    mt_heap::HeapConfig {
+                        zeroed_semispaces: true,
+                        ..mt_heap::HeapConfig::default()
+                    },
+                    "{words:?}"
+                );
+            }
+            assert!(!runtime_of(command).zeroed_semispaces, "{command:?}");
+        }
+        assert_eq!(
+            parse(&args(&[
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage",
+                "--zeroed-semispaces"
+            ]))
+            .unwrap_err(),
+            "unknown build option `--zeroed-semispaces`"
+        );
+        assert!(!USAGE.contains("--zeroed-semispaces"));
+        assert!(
+            ZEROED_SEMISPACES_USAGE.starts_with("  --zeroed-semispaces ")
+                && ZEROED_SEMISPACES_USAGE.contains("about 4 GiB of commit")
+        );
+        assert!(
+            ZEROED_SEMISPACES_USAGE
+                .lines()
+                .all(|line| line.chars().count() <= 100),
+            "{ZEROED_SEMISPACES_USAGE}"
+        );
+    }
+
+    /// ADR-027 B.2, D69 question 3 (a): off Windows `--zeroed-semispaces` is an unknown option —
+    /// a usage error, exit 2 — before the command as after it, and the help does not name it, so
+    /// that the Mac's binary stays main's (C.7).
+    #[cfg(not(windows))]
+    #[test]
+    fn the_zeroed_semispaces_switch_is_unknown_off_windows() {
+        assert_eq!(
+            parse(&args(&["--zeroed-semispaces", "run", "--eval", "3"])).unwrap_err(),
+            "unknown global option `--zeroed-semispaces`"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--zeroed-semispaces"])).unwrap_err(),
+            "unknown run option `--zeroed-semispaces`"
+        );
+        assert!(!USAGE.contains("--zeroed-semispaces"));
     }
 
     #[test]
