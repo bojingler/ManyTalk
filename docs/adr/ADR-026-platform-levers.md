@@ -1928,7 +1928,7 @@ No code changed, and `Cargo.toml` is untouched: the profile line arrives with th
 This record stays Proposed.
 
 **Part two (2026-11-06): the candidate's guard rows and the final verdicts.** The integrator
-resumed the slice at 02:05, after the candidate's session on the owner's Windows machine: slice
+resumed the slice at 02:02, after the candidate's session on the owner's Windows machine: slice
 WS-P4.3b's holds C01 to C04, 23:05 to 01:57, in the owner's Windows machine's section of RESULTS.md
 as "The candidate's session". Part one's seven commits were on main 997a25b1 (`git cherry` marked
 all seven), so the slice's branch was rebased onto main and began there. The Mac was in WS-P4.5's

@@ -19412,7 +19412,7 @@ it as `measure/candidate` (8d0eb3b7): `lever-cgu-all`, then `ws-n3.2`, merged on
 **Its session on the owner's Windows machine** (D63 item 1; slice WS-P4.3b, the owner's Windows
 machine's section, "The candidate's session"):
 - four holds, C01 to C04, from 23:05 on 2026-11-05 to 01:57 on 2026-11-06, every exit 0;
-- the floors 0.50 to 0.57 %, ProBalance off with no entry in their windows, and in every hold the
+- the floors 0.50 to 0.56 %, ProBalance off with no entry in their windows, and in every hold the
   base's L0 K's default build (`6cdc7921…`), as in the levers' sets;
 - the seven guard commands, the timer's section (`ts.timer`) and its suite at 15 workers
   (`ts.suite-15`), over the base K and the candidate at both layouts;
