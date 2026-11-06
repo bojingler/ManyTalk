@@ -548,7 +548,9 @@ stream's files apart:
   and ADR-011 29798942, the CHANGELOG's line cccf66e9, and these notes;
 - a fix of the switch, after them (fixes are new commits once the commits were named, departure
   7): 12eafe2d, `load_configured`'s documentation without its link to a private item, which
-  `scripts/check.sh`'s rustdoc for Windows refuses. Merged alone, the switch takes it too.
+  `scripts/check.sh`'s rustdoc for Windows refuses. Merged alone, the switch takes it too;
+- a fix of the path after WS-P5.1's smoke on the owner's Windows machine: 9f287e44, the accessors'
+  chain always inlined on the reservation's arm (finding 6, and the section after the findings).
 
 **The switch as built** (B.2; D69 question 3 (a)). WS-N3.1's four commits ported onto WS-N1.3's
 path, every item under `cfg(windows)`, off by default: `HeapConfig::zeroed_semispaces`;
@@ -717,3 +719,52 @@ the integrator to remove):
    (clippy) but runs none, so the help's misalignment showed only on the owner's machine.
 5. WS-N3.1's finding 2 (`copy_bound` a bound of the usual case, not of every copy) stands; the copy
    past it is now a test on every platform.
+6. *A view of three words broke the accessors' inlining at one codegen unit*: out of line,
+   `SharedHeap::object`'s answer went through memory at nearly every heap operation, and the path
+   ran the interpreter's loops at 1.28 of the base's time on the owner's Windows machine — the
+   section below, with its fix. The assembly of the fill, the copy and `class_index_of` above was
+   right and missed it: it read functions, not which of them the interpreter calls out of line.
+
+**After the hand-back: the slowdown on the owner's Windows machine and its cause** (2026-11-06).
+WS-P5.1's smoke there (data, one round a configuration) read the path at 29798942 slower than the
+base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48, the reference
+suite 1.43 — and as slow under `--zeroed-semispaces`, where the words are plain: so the cost lay in
+what both arms share, not in the reservation's carved words. The Windows target's assembly gave the
+cause. `SharedHeap::object` (`locate`, the view and the shape) was no longer inlined:
+`mt-interp` called it out of line 1 314 times and `mt-authority` 99 times, its answer `(View,
+usize, Shape)`, nine words, written to memory and read back at nearly every heap operation. On
+main, and in the measuring build `zeroed-semispaces`, the pieces out of line are `oop_body` (578
+and 560 calls) and `locate`, whose `(&Space, usize)` comes back in two registers. The view is three
+words where `&Space` is one, which took the chain past what the inliner keeps at one codegen unit.
+The fix (9f287e44): on the reservation's arm alone `locate`, `object`, `body` and `oop_body` are
+`#[inline(always)]` (a `cfg_attr` pair, main's `#[inline]` off the arm), and so are the arm's
+`Space::view`, `words::carved` and `View`'s `top`, `load`, `store` and `shape_at`. The chain
+collapses into each public accessor, whose answer is a word in a register: no call to `object`,
+`oop_body`, `locate` or `shape_at` is left in `mt-interp` or `mt-authority`; out of line stay
+`slot` (683 calls), `header1` (367) and `set_slot` (260), each self-contained. The proof holds
+(`same-code`: 9f287e44 has main's code).
+
+*The data* (the owner's Windows machine; `platform_costs --only interp`, three timed runs a build
+after a warm-up, the builds alternating over two rounds in reverse orders, the machine at 1 to 2 %;
+data, not measurements), the geometric means over the eight loops against the base 59fdbe2d,
+reference executor / one worker:
+
+| build | first session | second session |
+|---|---:|---:|
+| d3ef7901 alone (`mt-platform`'s `#[inline]`s on WS-N1.3's path) | 0.772 / 0.767 | 0.777 / 0.769 |
+| 29798942, the path before the fix | 1.284 / 1.287 | — |
+| 9f287e44, the fix | — | 0.717 / 0.720 |
+
+With the fix every loop runs faster than the base: `loop` 0.748 / 0.752, `send` 0.775 / 0.780,
+`SmallInteger` 0.707 / 0.702, `Float` 0.827 / 0.837, `object` 0.795 / 0.793, `Array` 0.716 / 0.714,
+`garbage` 0.455 / 0.460, `Plain` 0.796 / 0.804 — about the measuring build `zeroed-semispaces`'
+level (0.702 / 0.733 of the base in WS-P5.1's smoke). WS-P5.3's holds measure it.
+
+*The tests again, at 9f287e44* (the owner's Windows machine, data): `mt-heap`'s and `mt-platform`'s
+tests in every form as before (debug 42, 1, 35 and 9; `placement` 43, 1, 35 and 10;
+`zeroed-semispaces` 38, 1 and 35; release 39, 1 and 35), the CLI's 47 and the corpus test; the
+negative control failing as it must; both suites under both executors with and without the switch,
+1 726 passed and 91 skipped each time (33.5 s, 34.2 s; with the switch 33.7 s, 34.4 s — WS-P5.1's
+smoke read the base's reference suite at 41.3 s); `MANYTALK_GC_STRESS=7` over the six packages and
+the switch's and 63 workers' three, all passing; `Conformance-LevelZero` at 97 under `--level0`, 47
+and 47; the commit charge 118 MB, 118 MB and 4 209 MB with the switch, as before.
