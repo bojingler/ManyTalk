@@ -169,7 +169,7 @@ Usage:
                             [--dry-run] [--no-build] [--perf EVENTS] [--clock-peak MHZ]
                             [--no-clock-probe] [--warm-ms N] [--expect-default HEX]
                             [--stage1 DIR] [--code-from DIR] [--map]
-                            [--build ROLE=COMMIT …] [--seed N] [--extra NAME=COMMIT …]
+                            [--build ROLE[:LEVER+LEVER]=COMMIT …] [--seed N] [--extra NAME=COMMIT …]
                             [--extra-only IDS]
     tools/platform_study.py plan SET --from DIR [--repeats-from DIR] [--runs N] [--split-at MIN]
                             [--fixed S] [--extra NAME=COMMIT …] [--extra-only IDS] [--json]
@@ -3692,7 +3692,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="on Windows the linker's map of every build (/MAP), for its hot functions' offsets")
     # The platform levers (ADR-026 B.6, C.1; slice WS-P4.1).
     run.add_argument("--build", action="append", metavar="ROLE=COMMIT",
-                     help="the commit a lever set's role builds from (base, cgu-all, heap, …; repeated)")
+                     help="the commit a lever set's role builds from (base, cgu-all, heap, …; repeated); "
+                          "ROLE:LEVER+LEVER=COMMIT names the levers a candidate combines (ADR-027 C.4)")
     run.add_argument("--seed", type=int, metavar="N",
                      help="this machine's seed of C.1's second layout: L1 is -C metadata=placement-N")
     run.add_argument("--extra", action="append", metavar="NAME=COMMIT",
