@@ -32,6 +32,16 @@ from 0.1.0 on.
   it fills — for `run`, `test`, `serve` and `verify --fixpoint`; off by default, and unknown to the
   macOS build, whose code stays as it was.
 
+### Changed
+
+- On Windows the heap's access path (ADR-027 B.1 (ii); the owner's decision D69; slice WS-N4.1): a
+  semispace's reservation carves its chunks off a bump pointer of its own and lends the words below
+  it, which every heap operation borrows once through a view, so that a word access is no longer a
+  call into the platform crate (the Windows build's assembly: 1 327 such calls in three crates, none
+  left; the allocator's fill and the collector's copy now plain stores and load/store pairs);
+  `mt-heap` gains no `unsafe`, `mt-platform` one lent slice. On macOS the heap's code is unchanged,
+  shown by the measuring kit's `same-code`.
+
 ## [0.2.1] - 2026-11-06
 
 ManyTalk 0.2.1, a patch release of ManyTalk 0.2 at the end of the round "the platform levers"
