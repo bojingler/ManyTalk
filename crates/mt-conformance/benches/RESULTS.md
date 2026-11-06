@@ -17398,11 +17398,12 @@ The round's levers on the owner's Windows machine, slice WS-P4.3 (ADR-026 C.3, a
 owner's decision D63 amends it): each lever's set on its own target rows and prices (A.2) alone —
 the base pair and each lever's pair, every build at its two layouts (C.1), alternating run by run
 between invocations, the order reversed every other round, five rounds and C.3's three-round rows
-—, A.1's guard rows read once, in the combined candidate's session (a later window). **Numbers and
-`keep`'s output only**: the verdicts and their wording are P4.4's ("The platform levers (ADR-026):
-the verdicts"), and a lever's guard rows on this machine come with the candidate's session.
-Measured on 2026-11-05 in the holds below, every one under the driver `tools/platform_study.py` of
-ws-p4.1b's 774f9929 (the kit's D63 form, merged into main as it is).
+—, A.1's guard rows read once, in the combined candidate's session (the last subsection, "The
+candidate's session"). **Numbers and `keep`'s output only**: the verdicts and their wording are
+P4.4's ("The platform levers (ADR-026): the verdicts"), and the guard rows on this machine are the
+candidate's session's. Measured on 2026-11-05 and 2026-11-06 in the holds below, every one under
+the driver `tools/platform_study.py` of ws-p4.1b's 774f9929 (the kit's D63 form, merged into main
+as it is).
 
 **Commits.** The round's base is K = `1ce847dd`, main with the kit merged and no shipped code
 changed; each lever is measured from its measuring branch, a merge of the lever onto K, so that
@@ -18584,7 +18585,8 @@ Each lever's price as `keep` reads it (rule (iii)): one codegen unit's clean `ca
 `lever-cgu`'s table), the peak committed memory of `manytalk run --eval '3 + 4'` and of the suites
 (`tools/proctree.py`'s Job Object) for the heap's access path and the segment heap, the suites at 15
 and 63 workers for the timer, `level0_costs --only idle` for the cache (the cache's 64 KiB a worker
-is its geometry's). The 63-worker suite's peak for the heap comes with the candidate's session.
+is its geometry's). The heap's peak on the 63-worker suite was left to the candidate's session,
+which does not carry the heap (D65).
 
 | lever | price (A.2) | the base, L0 / L1 | the lever, L0 / L1 | ratio, L0 / L1 | keep's reading |
 |---|---|---|---|---|---|
@@ -18660,6 +18662,436 @@ is its geometry's). The 63-worker suite's peak for the heap comes with the candi
 | `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate the predictor suppresses, each send in a frame of its own: put: (probe loopedVia: i) / this build · flag on, ms | 4 721.0 / 4 662.0 | 4 733.0 / 4 789.0 | 1.003 / 1.027 | within 1 + σ (σ 0.029) |
 | `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag off, ms: median of the sizes (range) | 4 607.0 / 4 436.0 | 4 505.0 / 4 462.0 | 0.978 / 1.006 | within 1 + σ (σ 0.037) |
 | `cache` | cache.level0-idle-0 · the flag on and no candidate taken · row: the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): put: (probe looped: i) / this build · flag on, ms | 4 497.0 / 4 497.0 | 4 616.0 / 4 555.0 | 1.026 / 1.013 | within 1 + σ (σ 0.050) |
+
+### The candidate's session
+
+The combined candidate against the base, C.3's second session on this machine (the owner's decision
+D63, item 1: A.1's guard rows read here once, beside the kept levers' rows), slice WS-P4.3's second
+window. **Numbers and `keep`'s output only**: the verdicts are P4.4's. Measured on 2026-11-05 and
+2026-11-06 in the holds below, under the driver of ws-p4.1b's 774f9929, as the levers' holds were.
+
+**Commits.** The candidate is the kept levers on K, a measuring commit as the levers' are:
+
+| role | commit | what it measures |
+|---|---|---|
+| `base` | `1ce847dd` (K) | the round's base pair |
+| `candidate` | `8d0eb3b7` (measure/candidate) | `612e39b4` merges measure/cgu-all onto K (B.2 (a): `[profile.release] codegen-units = 1`), `8d0eb3b7` measure/n3.2 onto that (B.4: the timer thread) |
+
+Not in it, as not kept: the heap's access path (A.1 (ii) false on the release machine, the owner's
+decision D65), the segment heap (its rule (ii) false on its own target rows on this machine) and
+the method cache (its rule (i) false on both machines). The candidate travelled to the machine as
+an incremental `git bundle` on the measuring branches its clone held, fetched there as a branch of
+its own; the clone's `HEAD` stayed at 774f9929.
+
+**The builds** (C.1), made by the set's no-op part before the first hold (`run lever-candidate
+--only no-such-command --no-hold`, 2026-11-05 23:02 to 23:04): the base's two trees are the first
+window's, unchanged (nothing rebuilt, no image written); the candidate's two were built there, at L0
+as Cargo builds its commit and at L1 with `-C metadata=placement-1`; every `manytalk.exe` passed its
+own commit's `tools/pe_imports.py --check` (no C runtime DLL, an 8 MiB main stack; the candidate's
+imports are the base's).
+
+| build | tree | commit | flags | `manytalk.exe` SHA-256 | bytes | code sections' SHA-256 | `.text`, bytes | `step::<Plain>`: address, page offset | `send_at::<Plain>` | image | built here |
+|---|---|---|---|---|---:|---|---:|---|---|---|---|
+| `base-L0` | `k485137beb1a` | `1ce847dd` (K) | none | `e41b1535…cc4a` | 5 486 592 | `6cdc79213214ccf4` | 4 426 240 | 0x14019f6c0, 1 728 | 0x1400e0680, 1 664 | `469685d6…bfe8` | no (the first window's tree) |
+| `base-L1` | `kc5c2c013555` | `1ce847dd` (K) | `-C metadata=placement-1` | `3ab36005…7214` | 5 486 592 | `f80d9d38c3bce196` | 4 426 240 | 0x1401a0af0, 2 800 | 0x1400e0680, 1 664 | `469685d6…bfe8` | no (the first window's tree) |
+| `candidate-L0` | `kdf509ce753b` | `8d0eb3b7` (measure/candidate) | none | `ef5635d5…7de4` | 5 085 696 | `d0f39cab1868f60c` | 4 163 584 | 0x1400da540, 1 344 | 0x1400b45a0, 1 440 | `469685d6…bfe8` | yes |
+| `candidate-L1` | `k4dfd1363788` | `8d0eb3b7` (measure/candidate) | `-C metadata=placement-1` | `73f4473f…6aab` | 5 085 696 | `07f315dc2386df3a` | 4 163 584 | 0x1400cf080, 128 | 0x1400b45a0, 1 440 | `469685d6…bfe8` | yes |
+
+The seed moves the candidate's `step::<Plain>` (page offset 1 344 to 128), so its L1 is the
+reseeded build. B.2's check, which takes a one-unit build's `fn-32` where the seed leaves
+`step::<Plain>` in place, belongs to the kit's `cgu-*` pairs and does not run for the candidate's;
+it would have kept this L1. The default build is main's: `base-L0`'s code sections hash to
+`6cdc7921…8a98`, the driver's `--expect-default 6cdc79213214ccf4` holding at the preparation and in
+every hold. Every image is main's, `469685d6…bfe8`. In one codegen unit the candidate's
+`manytalk.exe` is 400 896 bytes smaller than the base's, its `.text` 262 656 bytes.
+
+**Method**: as the levers' holds' (above). The set `lever-candidate` holds every target row of this
+machine, the prices and the guard rows over the base pair and the candidate's. `--only` narrows it
+to the kept levers' needs (the integrator's ruling):
+- A.1's guard rows: `G.interp-reference`, `G.interp-1`, `G.suite-reference`, `G.suite-63-default`,
+  `G.tx_costs`, `G.family_costs-1` and `G.family_costs-15`;
+- the timer's rows: `ts.timer` and `ts.suite-15`.
+
+The dropped levers' rows (`heap.*`, the idle rows, `ts.commit-process-spawn`) and the clean build
+(`cgu.build`: D64 records it, and H01 has it) were left out. No `--runs`: each command ran at its
+own rounds as the set gives them, five on `interp`, the suites and `tx_costs`, three on the scaling
+rows and `ts.timer`. Rule (ii) on this machine reads the session at these rounds, as the integrator
+pre-registered before any reading. The holds were planned by the kit's `plan` code over these rows
+from the first window's records (the scaling rows, which the first window did not run, from
+WS-P4.1's smoke runs): four holds, 163.3 projected minutes.
+
+| hold | `run SET --only IDS` | start–end | floor, % (ten readings) | the commands' readings, % | marked | ProBalance | exit |
+|---|---|---|---|---|---|---|---|
+| C01 | `lever-candidate --only G.interp-reference,ts.timer` | 23:05–23:46 (41 min) | 0.54 (0.37–0.91) | 0.33–1.20 | 2 of 33 commands read at the limit; timed runs: 294, 62 repeated, 38 kept marked; 7 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| C02 | `lever-candidate --only G.interp-1,G.tx_costs` | 23:48–00:29 (41 min) | 0.50 (0.39–1.23) | 0.34–1.79 | 6 of 41 commands read at the limit; timed runs: 162, 31 repeated, 28 kept marked; 15 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| C03 | `lever-candidate --only G.suite-reference,G.family_costs-1,G.family_costs-15` | 00:31–01:21 (50 min) | 0.51 (0.41–1.03) | 0.34–3.63 | 6 of 47 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 0 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+| C04 | `lever-candidate --only G.suite-63-default,ts.suite-15` | 01:23–01:57 (34 min) | 0.56 (0.38–1.69) | 0.34–2.97 | 2 of 43 commands read at the limit; timed runs: 2, 0 repeated, 0 kept marked; 1 sections read at the limit | off, 0 of ours (0 in all) | 0 |
+
+Four holds from 2026-11-05 23:05 to 2026-11-06 01:57, 2 h 45 min of them in 2 h 52 min, each
+within its 60 minutes (the longest, C03, 50.0), 165.2 minutes in all against the plan's 163.3;
+every command exited 0. C03 ran 4.1 minutes over its projection: the scaling's halves took 85.9 s
+(one worker) and 64.9 s (15 workers) an invocation, where the kit's even split of the smoke runs'
+`G.family_costs` gave 72 s each. No part was refused at its start: the floors read 0.50 to 0.56 %
+(single readings 0.37 to 1.69 %), so the driver's retry never ran, and the commands' readings 0.33
+to 3.63 %. Of the 164 runs 16 read at the limit at their start or end:
+- four of the base's suite runs (three under `base-L1`, one under `base-L0`), which the driver
+  repeated once, each clean on its second try;
+- eight `interp` and `tx_costs` invocations, kept marked: these benches repeat their own bracketed
+  timed runs;
+- four of the candidate's scaling runs in C03, kept marked, since that bench brackets nothing:
+  `G.family_costs-1` under `candidate-L1` in round 0 read 3.63 % after it, the others 1.06 to
+  1.30 %.
+
+Of the bracketed benches' 460 timed runs 93 were repeated and 66 kept marked (14.3 %), and 23 of
+the per-section benches' 120 sections read 1 % or more. The tables carry the marked values, as the
+protocol says. Three runs, each in its hold's last rounds, ran while a poll reached the machine (an
+`ssh` starting PowerShell there, its time in the slice's progress file): C02's `G.tx_costs` under
+`candidate-L1` in round 4 and C03's `G.suite-reference` under `base-L1` in rounds 3 and 4. Each
+read below 1 % at its end (0.56, 0.44 and 0.46 %). ProBalance was off before every hold, and its
+log has no entry in any hold's window. The link held throughout, and the machine did not reboot
+(its boot time lies before the first hold).
+
+**The tables.** Per command a table of its rows, a column per configuration (each build at L0 and
+L1), every cell the row's median over the hold's rounds with its range, `t (lo–hi)`. The rows are
+`keep`'s, read by main's kit (aa6e7aaf, whose `keep` is 8765d89b's, WS-P4.1c's): one try a run,
+each command's rows read over all its runs, named by their parameter cells, every time column read.
+`keep`'s reading over the four holds follows the tables: ρ₀ and ρ₁ the candidate's medians over
+the base's at L0 and L1, σ A.1's spread, ▲ where max(ρ₀, ρ₁) > 1 + σ. `keep` has no rule of its own
+for the candidate, a session of rows, and reads (ii) alone. The readings after its table are
+computed with `keep`'s own functions over the same records, as WS-P4.4's notes did: `interp`'s
+geometric mean (cgu's rule (i)), N2.1's probe a sleep (the timer's rule (i)) and the suites at 15
+and 63 workers (the timer's price).
+
+`G.interp-reference` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 165.5 (163.2–167.8) | 167.5 (165.2–168.5) | 167.0 (166.0–170.2) | 165.5 (164.5–168.2) |
+| row: send / x := i yourself / reference / 4000000 · ns per iteration | 273.5 (271.8–276.2) | 275.0 (270.2–277.0) | 269.0 (264.8–270.8) | 269.5 (264.5–272.5) |
+| row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 203.5 (200.8–205.5) | 204.5 (201.5–209.8) | 204.5 (202.5–207.2) | 203.8 (202.2–211.5) |
+| row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 641.5 (639.5–646.5) | 664.0 (652.0–673.5) | 623.5 (617.0–630.5) | 631.5 (627.5–633.0) |
+| row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 291.0 (285.0–294.0) | 287.0 (281.5–292.5) | 289.5 (284.0–299.0) | 287.5 (280.0–295.0) |
+| row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 551.5 (549.5–557.0) | 532.0 (529.5–562.0) | 530.5 (518.5–542.5) | 514.5 (512.5–523.0) |
+| row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 5530 (5450–5750) | 5460 (5390–5480) | 5560 (5430–5690) | 5570 (5490–5750) |
+| row: Plain / tx_costs / reference / 1000000 · ns per iteration | 4244 (4232–4307) | 4092 (4048–4189) | 4102 (4069–4158) | 4134 (4089–4197) |
+| executor: reference / 61.0 · their pauses, ms | 407 (402–427) | 400 (397–403) | 410 (401–422) | 413 (406–426) |
+
+`ts.timer` (3 rounds; the timer):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| wait: thread::sleep / 1 / 200 · overshoot µs: minimum | 37.7 (35.9–438.1) | 36.8 (22.6–54.7) | 175.5 (44.9–301.5) | 45.5 (26.1–468.5) |
+| wait: thread::sleep / 1 / 200 · median (range of the runs' medians) | 529.8 (529.0–530.3) | 528.7 (528.1–529.7) | 530.7 (527.0–531.7) | 527.9 (527.6–534.3) |
+| wait: thread::sleep / 1 / 200 · 90th percentile | 549.6 (547.5–556.8) | 558.6 (547.5–559.2) | 551.3 (550.0–554.1) | 546.7 (542.2–571.4) |
+| wait: thread::sleep / 1 / 200 · 99th percentile | 593.3 (572.9–608.7) | 587.5 (582.8–644.1) | 619.4 (600.3–628.0) | 581.9 (572.6–662.5) |
+| wait: thread::sleep / 1 / 200 · maximum | 668.8 (610.2–688.9) | 785.8 (675.1–1023.5) | 653.7 (610.7–669.6) | 642.4 (589.5–884.8) |
+| wait: thread::sleep / 2 / 100 · overshoot µs: minimum | 18.2 (9.4–98.8) | 27.2 (17.1–27.8) | 30.0 (18.1–33.4) | 21.4 (14.5–406.3) |
+| wait: thread::sleep / 2 / 100 · median (range of the runs' medians) | 505.8 (505.5–506.2) | 504.2 (497.9–505.3) | 505.7 (505.2–506.2) | 506.7 (505.1–507.7) |
+| wait: thread::sleep / 2 / 100 · 90th percentile | 516.3 (515.5–521.2) | 510.0 (509.1–517.9) | 514.4 (513.4–525.4) | 520.2 (513.7–522.3) |
+| wait: thread::sleep / 2 / 100 · 99th percentile | 560.3 (550.8–567.7) | 547.7 (534.7–568.6) | 553.6 (546.7–604.4) | 571.1 (544.9–692.1) |
+| wait: thread::sleep / 2 / 100 · maximum | 570.6 (563.3–773.0) | 548.8 (540.0–796.8) | 595.5 (557.4–762.3) | 621.4 (548.0–914.6) |
+| wait: thread::sleep / 10 / 40 · overshoot µs: minimum | 26.6 (20.4–30.5) | 20.4 (19.8–23.5) | 28.0 (22.0–31.8) | 24.2 (13.0–24.5) |
+| wait: thread::sleep / 10 / 40 · median (range of the runs' medians) | 503.5 (86.5–505.0) | 351.3 (80.2–415.4) | 492.4 (342.7–504.3) | 209.2 (175.9–435.9) |
+| wait: thread::sleep / 10 / 40 · 90th percentile | 516.0 (498.7–569.4) | 514.2 (513.5–524.7) | 515.5 (515.0–522.6) | 515.6 (511.0–524.5) |
+| wait: thread::sleep / 10 / 40 · 99th percentile | 619.7 (522.4–737.3) | 548.4 (536.7–610.3) | 568.9 (522.7–575.1) | 531.1 (524.1–568.8) |
+| wait: thread::sleep / 10 / 40 · maximum | 619.7 (522.4–737.3) | 548.4 (536.7–610.3) | 568.9 (522.7–575.1) | 531.1 (524.1–568.8) |
+| wait: thread::park_timeout / 1 / 200 · median (range of the runs' medians) | 14 998.1 (14 993.6–15 000.0) | 14 993.5 (14 991.9–15 001.9) | 14 998.0 (14 995.3–14 998.8) | 15 001.0 (14 997.6–15 001.1) |
+| wait: thread::park_timeout / 1 / 200 · 90th percentile | 15 037.7 (15 036.1–15 041.6) | 15 039.3 (15 034.3–15 046.0) | 15 041.7 (15 036.9–15 049.2) | 15 041.9 (15 032.5–15 042.0) |
+| wait: thread::park_timeout / 1 / 200 · 99th percentile | 15 086.6 (15 085.4–15 090.4) | 15 179.8 (15 069.3–15 518.5) | 15 109.6 (15 080.6–15 247.5) | 15 089.8 (15 082.8–15 093.9) |
+| wait: thread::park_timeout / 1 / 200 · maximum | 15 153.2 (15 102.1–15 506.6) | 15 481.4 (15 118.5–15 544.5) | 15 130.9 (15 102.3–15 537.8) | 15 487.1 (15 105.2–15 553.9) |
+| wait: thread::park_timeout / 2 / 100 · overshoot µs: minimum | 6614.0 (2463.9–12 988.3) | 7203.4 (6749.9–10 550.0) | 9850.0 (3359.1–10 831.5) | 12 989.5 (7435.4–12 993.2) |
+| wait: thread::park_timeout / 2 / 100 · median (range of the runs' medians) | 14 000.8 (14 000.5–14 003.2) | 13 993.3 (13 985.9–13 999.6) | 13 995.7 (13 992.8–13 996.2) | 13 997.0 (13 991.8–13 997.6) |
+| wait: thread::park_timeout / 2 / 100 · 90th percentile | 14 031.1 (14 029.4–14 047.1) | 14 035.6 (14 030.9–14 035.7) | 14 037.9 (14 036.8–14 042.2) | 14 031.0 (14 021.8–14 035.3) |
+| wait: thread::park_timeout / 2 / 100 · 99th percentile | 14 106.2 (14 079.6–14 110.3) | 14 072.5 (14 058.3–14 086.5) | 14 091.2 (14 066.7–14 094.7) | 14 071.0 (14 066.8–14 229.8) |
+| wait: thread::park_timeout / 2 / 100 · maximum | 14 520.0 (14 115.7–14 662.9) | 14 102.4 (14 080.3–14 112.1) | 14 232.5 (14 116.3–14 516.6) | 14 572.4 (14 085.8–14 995.1) |
+| wait: thread::park_timeout / 10 / 40 · overshoot µs: minimum | 2131.5 (107.2–4979.6) | 3162.4 (468.6–4996.7) | 1737.1 (111.8–3362.3) | 5002.7 (4993.1–5003.7) |
+| wait: thread::park_timeout / 10 / 40 · median (range of the runs' medians) | 5999.2 (5993.3–6001.9) | 5995.9 (5992.0–6008.8) | 5999.9 (5997.3–6002.1) | 6002.8 (5999.0–6006.8) |
+| wait: thread::park_timeout / 10 / 40 · 90th percentile | 6027.2 (6027.0–6039.1) | 6036.8 (6027.6–6040.5) | 6034.4 (6023.0–6042.9) | 6031.6 (6023.9–6060.7) |
+| wait: thread::park_timeout / 10 / 40 · 99th percentile | 6519.2 (6048.7–12 620.9) | 6103.2 (6045.8–8804.4) | 6145.9 (6107.5–6167.3) | 8137.4 (6060.0–10 124.7) |
+| wait: thread::park_timeout / 10 / 40 · maximum | 6519.2 (6048.7–12 620.9) | 6103.2 (6045.8–8804.4) | 6145.9 (6107.5–6167.3) | 8137.4 (6060.0–10 124.7) |
+| wait: Condvar::wait_timeout / 1 / 200 · overshoot µs: minimum | 12 783.4 (10 524.7–13 963.3) | 5389.5 (3794.5–12 622.6) | 8813.1 (1852.5–11 348.1) | 6141.9 (4534.6–13 954.5) |
+| wait: Condvar::wait_timeout / 1 / 200 · median (range of the runs' medians) | 14 998.8 (14 996.1–14 999.2) | 14 998.3 (14 997.0–14 998.4) | 15 000.2 (14 997.5–15 001.1) | 14 999.2 (14 994.1–14 999.7) |
+| wait: Condvar::wait_timeout / 1 / 200 · 90th percentile | 15 039.4 (15 039.3–15 044.4) | 15 037.5 (15 037.3–15 039.0) | 15 039.1 (15 033.6–15 039.4) | 15 039.9 (15 034.2–15 047.3) |
+| wait: Condvar::wait_timeout / 1 / 200 · 99th percentile | 15 093.4 (15 083.1–15 509.8) | 15 098.7 (15 083.0–15 117.0) | 15 106.0 (15 087.8–15 114.0) | 15 100.7 (15 065.5–15 223.2) |
+| wait: Condvar::wait_timeout / 1 / 200 · maximum | 15 499.3 (15 117.1–15 748.7) | 15 516.9 (15 144.9–15 946.0) | 15 506.0 (15 157.4–15 541.0) | 15 127.7 (15 089.7–15 648.8) |
+| wait: Condvar::wait_timeout / 2 / 100 · overshoot µs: minimum | 11 491.3 (4983.1–12 992.3) | 6451.3 (3428.8–12 957.3) | 11 054.1 (8458.7–12 958.0) | 10 440.7 (4209.2–12 812.7) |
+| wait: Condvar::wait_timeout / 2 / 100 · median (range of the runs' medians) | 13 993.6 (13 991.2–13 998.7) | 13 997.2 (13 995.7–13 997.8) | 13 998.5 (13 992.9–13 999.1) | 13 999.7 (13 999.2–13 999.7) |
+| wait: Condvar::wait_timeout / 2 / 100 · 90th percentile | 14 038.5 (14 031.2–14 038.9) | 14 043.0 (14 036.7–14 045.6) | 14 038.9 (14 037.7–14 041.4) | 14 032.6 (14 032.5–14 045.0) |
+| wait: Condvar::wait_timeout / 2 / 100 · 99th percentile | 14 087.2 (14 086.0–14 135.1) | 14 092.2 (14 070.2–14 103.6) | 14 076.1 (14 060.7–14 089.7) | 14 100.4 (14 094.2–14 155.5) |
+| wait: Condvar::wait_timeout / 2 / 100 · maximum | 14 515.7 (14 399.8–14 674.3) | 14 485.5 (14 098.7–14 510.1) | 14 088.2 (14 065.9–14 504.7) | 14 161.5 (14 115.4–14 522.3) |
+| wait: Condvar::wait_timeout / 10 / 40 · overshoot µs: minimum | 4982.6 (4003.5–4990.6) | 4990.7 (681.8–4997.0) | 4986.9 (4982.8–4993.5) | 2850.5 (538.7–3395.7) |
+| wait: Condvar::wait_timeout / 10 / 40 · median (range of the runs' medians) | 5996.3 (5991.5–6000.1) | 6001.9 (5999.3–6002.5) | 5997.9 (5994.4–6004.5) | 6002.2 (5996.4–6004.5) |
+| wait: Condvar::wait_timeout / 10 / 40 · 90th percentile | 6031.6 (6022.1–6052.0) | 6028.7 (6028.1–6054.5) | 6047.7 (6024.1–6071.9) | 6034.4 (6008.7–6041.5) |
+| wait: Condvar::wait_timeout / 10 / 40 · 99th percentile | 13 279.5 (6073.0–14 574.0) | 10 259.8 (6493.2–11 671.6) | 6436.3 (6104.2–6516.3) | 6096.1 (6043.8–6104.3) |
+| wait: Condvar::wait_timeout / 10 / 40 · maximum | 13 279.5 (6073.0–14 574.0) | 10 259.8 (6493.2–11 671.6) | 6436.3 (6104.2–6516.3) | 6096.1 (6043.8–6104.3) |
+| wait: thread::park_timeout / 1 / 200 · overshoot µs: minimum | 5892.3 (4637.8–7146.8) | 7299.8 (6241.3–12 388.3) | 7421.9 (2433.6–12 676.9) | 3019.1 (2220.3–6355.8) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms, median (range) | 3158 (3158–3165) | 3155 (3154–3165) | 399 (399–400) | 399 (399–400) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms per sleep | 15.790 (15.790–15.825) | 15.775 (15.770–15.825) | 1.995 (1.995–2.000) | 1.995 (1.995–2.000) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · overshoot per sleep, µs | 14 790 (14 790–14 825) | 14 775 (14 770–14 825) | 995 (995–1000) | 995 (995–1000) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms, median (range) | 3167 (3159–3167) | 3166 (3162–3168) | 400 (399–400) | 400 (399–400) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms per sleep | 15.835 (15.795–15.835) | 15.830 (15.810–15.840) | 2.000 (1.995–2.000) | 2.000 (1.995–2.000) |
+| SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · overshoot per sleep, µs | 14 835 (14 795–14 835) | 14 830 (14 810–14 840) | 1000 (995–1000) | 1000 (995–1000) |
+
+`G.interp-1` (5 rounds; one core's interpreter throughput):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 166.0 (161.8–166.5) | 167.0 (164.2–169.0) | 166.0 (164.2–181.0) | 166.5 (164.8–167.0) |
+| row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 273.0 (267.8–283.8) | 273.0 (269.8–276.0) | 267.0 (261.2–268.8) | 265.0 (262.0–270.2) |
+| row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 204.2 (197.2–210.5) | 202.0 (199.5–204.0) | 207.2 (200.0–220.8) | 202.0 (200.2–207.0) |
+| row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 642.5 (637.0–651.5) | 653.0 (647.5–658.5) | 623.5 (618.5–633.5) | 626.0 (620.5–631.0) |
+| row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 286.5 (283.0–290.0) | 282.0 (276.0–287.0) | 286.5 (282.5–294.0) | 288.0 (281.0–293.0) |
+| row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 538.5 (536.5–549.5) | 527.0 (522.0–535.0) | 529.5 (514.0–531.0) | 515.0 (504.5–520.0) |
+| row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 5530 (5430–5720) | 5470 (5440–5720) | 5540 (5470–5660) | 5540 (5430–5810) |
+| row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 4237 (4230–4306) | 4107 (4086–4121) | 4044 (4007–4115) | 4126 (4078–4203) |
+| executor: 1 worker / 61.0 · their pauses, ms | 408 (398–423) | 405 (401–426) | 410 (406–418) | 410 (402–436) |
+
+`G.tx_costs` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ms | 70 (70–74) | 73 (71–74) | 70 (69–71) | 70 (70–73) |
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · inside, ms | 665 (657–680) | 657 (651–661) | 648 (642–653) | 647 (633–652) |
+| rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ns per operation | 175.0 (175.0–185.0) | 182.5 (177.5–185.0) | 175.0 (172.5–177.5) | 175.0 (175.0–182.5) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ms | 1405 (1394–1419) | 1362 (1344–1385) | 1343 (1313–1355) | 1350 (1332–1437) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · inside, ms | 1479 (1458–1502) | 1458 (1430–1484) | 1427 (1419–1461) | 1447 (1422–1527) |
+| rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ns per operation | 468.33 (464.67–473.00) | 454.00 (448.00–461.67) | 447.67 (437.67–451.67) | 450.00 (444.00–479.00) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ms | 1408 (1390–1423) | 1346 (1330–1355) | 1369 (1357–1385) | 1360 (1318–1399) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · inside, ms | 1414 (1413–1438) | 1402 (1394–1428) | 1400 (1386–1412) | 1396 (1381–1420) |
+| rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ns per operation | 469.33 (463.33–474.33) | 448.67 (443.33–451.67) | 456.33 (452.33–461.67) | 453.33 (439.33–466.33) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ms | 1223 (1218–1246) | 1214 (1204–1255) | 1213 (1180–1244) | 1213 (1197–1221) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · inside, ms | 1264 (1243–1273) | 1241 (1236–1244) | 1240 (1224–1243) | 1263 (1232–1334) |
+| rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ns per operation | 407.67 (406.00–415.33) | 404.67 (401.33–418.33) | 404.33 (393.33–414.67) | 404.33 (399.00–407.00) |
+| the Plain path · build: this build · median, ms | 4286 (4261–4304) | 4125 (4083–4148) | 4062 (4039–4068) | 4146 (4125–4194) |
+
+`G.suite-reference` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 42.36 (42.08–42.73) | 41.54 (41.47–41.81) | 40.88 (40.77–41.26) | 41.34 (41.11–41.70) |
+| peak commit, MB | 176.2 (174.8–176.2) | 176.2 (174.6–176.3) | 174.9 (174.7–174.9) | 174.9 (174.9–176.7) |
+
+`G.family_costs-1` (3 rounds; scaling):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| body: 1 µs / 1 / outside a transaction (M4) · inline loop, ms | 327 (326–330) | 330 (327–336) | 336 (325–340) | 329 (322–329) |
+| body: 1 µs / 1 / outside a transaction (M4) · elapsed, ms | 528 (526–535) | 528 (526–533) | 519 (515–523) | 523 (518–523) |
+| body: 1 µs / 1 / inside, window 0 · inline loop, ms | 331 (331–336) | 336 (334–337) | 333 (332–333) | 335 (331–335) |
+| body: 1 µs / 1 / inside, window 0 · elapsed, ms | 693 (686–697) | 690 (685–693) | 682 (682–694) | 690 (689–701) |
+| body: 1 µs / 1 / inside, window 16 · inline loop, ms | 330 (329–336) | 337 (326–338) | 335 (334–337) | 336 (327–337) |
+| body: 1 µs / 1 / inside, window 16 · elapsed, ms | 697 (697–698) | 697 (692–699) | 688 (682–697) | 693 (689–694) |
+| body: 10 µs / 1 / outside a transaction (M4) · inline loop, ms | 1268 (1265–1271) | 1262 (1255–1293) | 1264 (1255–1272) | 1261 (1260–1261) |
+| body: 10 µs / 1 / outside a transaction (M4) · elapsed, ms | 1391 (1383–1401) | 1399 (1396–1402) | 1378 (1366–1384) | 1379 (1368–1381) |
+| body: 10 µs / 1 / inside, window 0 · inline loop, ms | 1276 (1266–1286) | 1274 (1263–1274) | 1281 (1277–1289) | 1285 (1281–1291) |
+| body: 10 µs / 1 / inside, window 0 · elapsed, ms | 1459 (1457–1474) | 1477 (1463–1485) | 1462 (1453–1469) | 1460 (1453–1470) |
+| body: 10 µs / 1 / inside, window 16 · inline loop, ms | 1272 (1270–1283) | 1266 (1263–1276) | 1294 (1277–1302) | 1279 (1271–1294) |
+| body: 10 µs / 1 / inside, window 16 · elapsed, ms | 1462 (1459–1469) | 1466 (1465–1472) | 1455 (1442–1457) | 1443 (1442–1445) |
+| body: 100 µs / 1 / outside a transaction (M4) · inline loop, ms | 1255 (1245–1260) | 1246 (1237–1247) | 1226 (1220–1241) | 1245 (1229–1249) |
+| body: 100 µs / 1 / outside a transaction (M4) · elapsed, ms | 1294 (1287–1302) | 1298 (1281–1302) | 1286 (1273–1313) | 1278 (1270–1283) |
+| body: 100 µs / 1 / inside, window 0 · inline loop, ms | 1250 (1246–1257) | 1242 (1241–1252) | 1246 (1245–1280) | 1249 (1235–1275) |
+| body: 100 µs / 1 / inside, window 0 · elapsed, ms | 1288 (1287–1293) | 1284 (1282–1298) | 1276 (1270–1283) | 1294 (1271–1306) |
+| body: 100 µs / 1 / inside, window 16 · inline loop, ms | 1262 (1245–1271) | 1251 (1241–1252) | 1244 (1243–1253) | 1248 (1235–1250) |
+| body: 100 µs / 1 / inside, window 16 · elapsed, ms | 1303 (1302–1317) | 1309 (1306–1329) | 1300 (1295–1312) | 1306 (1302–1312) |
+
+`G.family_costs-15` (3 rounds; scaling):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| body: 1 µs / 15 / outside a transaction (M4) · inline loop, ms | 335 (334–339) | 333 (327–339) | 333 (328–340) | 340 (327–342) |
+| body: 1 µs / 15 / outside a transaction (M4) · elapsed, ms | 69 (68–70) | 68 (67–69) | 68 (68–68) | 68 (67–69) |
+| body: 1 µs / 15 / inside, window 0 · inline loop, ms | 338 (332–343) | 331 (330–333) | 333 (333–338) | 336 (330–337) |
+| body: 1 µs / 15 / inside, window 0 · elapsed, ms | 705 (701–707) | 700 (699–705) | 694 (689–700) | 694 (692–699) |
+| body: 1 µs / 15 / inside, window 16 · inline loop, ms | 336 (328–336) | 330 (329–339) | 332 (331–346) | 338 (337–340) |
+| body: 1 µs / 15 / inside, window 16 · elapsed, ms | 504 (503–543) | 508 (501–535) | 526 (484–543) | 533 (509–545) |
+| body: 10 µs / 15 / outside a transaction (M4) · inline loop, ms | 1283 (1277–1290) | 1274 (1263–1281) | 1265 (1259–1307) | 1282 (1270–1287) |
+| body: 10 µs / 15 / outside a transaction (M4) · elapsed, ms | 123 (122–123) | 123 (122–129) | 123 (122–123) | 121 (120–123) |
+| body: 10 µs / 15 / inside, window 0 · inline loop, ms | 1275 (1272–1289) | 1281 (1276–1285) | 1282 (1281–1297) | 1287 (1274–1306) |
+| body: 10 µs / 15 / inside, window 0 · elapsed, ms | 1481 (1465–1488) | 1486 (1453–1498) | 1475 (1449–1480) | 1501 (1464–1520) |
+| body: 10 µs / 15 / inside, window 16 · inline loop, ms | 1283 (1279–1286) | 1274 (1274–1275) | 1268 (1261–1284) | 1276 (1254–1288) |
+| body: 10 µs / 15 / inside, window 16 · elapsed, ms | 318 (305–319) | 308 (292–315) | 296 (292–311) | 316 (316–322) |
+| body: 100 µs / 15 / outside a transaction (M4) · inline loop, ms | 1254 (1250–1257) | 1249 (1246–1250) | 1250 (1234–1251) | 1251 (1242–1264) |
+| body: 100 µs / 15 / outside a transaction (M4) · elapsed, ms | 100 (100–100) | 101 (100–102) | 100 (100–102) | 101 (100–105) |
+| body: 100 µs / 15 / inside, window 0 · inline loop, ms | 1256 (1247–1266) | 1253 (1249–1293) | 1261 (1238–1280) | 1258 (1239–1277) |
+| body: 100 µs / 15 / inside, window 0 · elapsed, ms | 1323 (1323–1333) | 1329 (1328–1334) | 1314 (1311–1318) | 1318 (1312–1328) |
+| body: 100 µs / 15 / inside, window 16 · inline loop, ms | 1251 (1245–1262) | 1244 (1237–1256) | 1251 (1236–1254) | 1257 (1256–1265) |
+| body: 100 µs / 15 / inside, window 16 · elapsed, ms | 119 (117–130) | 116 (115–122) | 122 (121–123) | 121 (120–122) |
+
+`G.suite-63-default` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 42.89 (42.61–43.46) | 42.45 (42.14–42.57) | 42.00 (41.42–42.33) | 42.02 (41.56–42.83) |
+| peak commit, MB | 196.7 (195.1–196.8) | 196.2 (194.3–196.8) | 196.1 (194.9–197.5) | 195.6 (195.3–197.8) |
+
+`ts.suite-15` (5 rounds):
+
+| row | `base-L0` | `base-L1` | `candidate-L0` | `candidate-L1` |
+|---|---:|---:|---:|---:|
+| wall, s | 42.50 (42.32–42.86) | 41.96 (41.86–42.15) | 41.17 (40.86–41.29) | 41.27 (41.22–41.48) |
+| peak commit, MB | 182.3 (180.3–182.8) | 183.2 (182.1–183.6) | 183.5 (183.3–187.4) | 182.0 (172.7–183.2) |
+
+`keep` on `lever-candidate` (main's kit, aa6e7aaf): ρ₀ / ρ₁ (σ), ▲ where max(ρ₀, ρ₁) > 1 + σ
+
+| row | `candidate` |
+|---|---|
+| G.interp-reference · row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ns per iteration | 1.009 / 0.988 (0.028) |
+| G.interp-reference · row: send / x := i yourself / reference / 4000000 · ns per iteration | 0.984 / 0.980 (0.030) |
+| G.interp-reference · row: SmallInteger / x := x + i / reference / 4000000 · ns per iteration | 1.005 / 0.997 (0.046) |
+| G.interp-reference · row: Float / f := f + 1.5 / reference / 2000000 · ns per iteration | 0.972 / 0.951 (0.035) |
+| G.interp-reference · row: object / x := Message basicNew / reference / 2000000 · ns per iteration | 0.995 / 1.002 (0.052) |
+| G.interp-reference · row: Array / x := Array new: 16 / reference / 2000000 · ns per iteration | 0.962 / 0.967 (0.061) |
+| G.interp-reference · row: garbage / x := Array new: 1000 / reference / 100000 · ns per iteration | 1.005 / 1.020 (0.054) |
+| G.interp-reference · row: Plain / tx_costs / reference / 1000000 · ns per iteration | 0.967 / 1.010 (0.036) |
+| G.interp-reference · executor: reference / 61.0 · their pauses, ms | 1.007 / 1.032 (0.061) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · overshoot µs: minimum | 4.655 / 1.236 (10.668) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · median (range of the runs' medians) | 1.002 / 0.998 (0.013) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · 90th percentile | 1.003 / 0.979 (0.053) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · 99th percentile | 1.044 / 0.990 (0.154) |
+| ts.timer · the timer · wait: thread::sleep / 1 / 200 · maximum | 0.977 / 0.818 (0.460) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · overshoot µs: minimum | 1.648 / 0.787 (18.308) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · median (range of the runs' medians) | 1.000 / 1.005 (0.015) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · 90th percentile | 0.996 / 1.020 (0.023) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · 99th percentile | 0.988 / 1.043 (0.258) |
+| ts.timer · the timer · wait: thread::sleep / 2 / 100 · maximum | 1.044 / 1.132 (0.590) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · overshoot µs: minimum | 1.053 / 1.186 (0.475) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · median (range of the runs' medians) | 0.978 / 0.596 (1.243) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · 90th percentile | 0.999 / 1.003 (0.137) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · 99th percentile | 0.918 / 0.968 (0.347) |
+| ts.timer · the timer · wait: thread::sleep / 10 / 40 · maximum | 0.918 / 0.968 (0.347) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · median (range of the runs' medians) | 1.000 / 1.001 (0.001) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · 90th percentile | 1.000 / 1.000 (0.001) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · 99th percentile | 1.002 / 0.994 (0.030) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · maximum | 0.999 / 1.000 (0.029) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · overshoot µs: minimum | 1.489 / 1.803 (1.591) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · median (range of the runs' medians) | 1.000 / 1.000 (0.001) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · 90th percentile | 1.000 / 1.000 (0.001) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · 99th percentile | 0.999 / 1.000 (0.012) |
+| ts.timer · the timer · wait: thread::park_timeout / 2 / 100 · maximum | 0.980 / 1.033 (0.062) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · overshoot µs: minimum | 0.815 / 1.582 (2.286) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · median (range of the runs' medians) | 1.000 / 1.001 (0.003) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · 90th percentile | 1.001 / 0.999 (0.006) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · 99th percentile | 0.943 / 1.333 (1.008) |
+| ts.timer · the timer · wait: thread::park_timeout / 10 / 40 · maximum | 0.943 / 1.333 (1.008) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · overshoot µs: minimum | 0.689 / 1.140 (1.638) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · median (range of the runs' medians) | 1.000 / 1.000 (0.000) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · 90th percentile | 1.000 / 1.000 (0.001) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · 99th percentile | 1.001 / 1.000 (0.028) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 1 / 200 · maximum | 1.000 / 0.975 (0.052) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · overshoot µs: minimum | 0.962 / 1.618 (1.477) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · median (range of the runs' medians) | 1.000 / 1.000 (0.001) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · 90th percentile | 1.000 / 0.999 (0.001) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · 99th percentile | 0.999 / 1.001 (0.004) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 2 / 100 · maximum | 0.971 / 0.978 (0.031) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · overshoot µs: minimum | 1.001 / 0.571 (1.002) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · median (range of the runs' medians) | 1.000 / 1.000 (0.002) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · 90th percentile | 1.003 / 1.001 (0.008) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · 99th percentile | 0.485 / 0.594 (0.640) |
+| ts.timer · the timer · wait: Condvar::wait_timeout / 10 / 40 · maximum | 0.485 / 0.594 (0.640) |
+| ts.timer · the timer · wait: thread::park_timeout / 1 / 200 · overshoot µs: minimum | 1.260 / 0.414 (1.380) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms, median (range) | 0.126 / 0.126 (0.003) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · ms per sleep | 0.126 / 0.126 (0.003) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / reference · overshoot per sleep, µs | 0.067 / 0.067 (0.005) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms, median (range) | 0.126 / 0.126 (0.003) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · ms per sleep | 0.126 / 0.126 (0.003) |
+| ts.timer · the timer · SystemClock sleepMillis: 1 × 200: N2.1's probe / 1 worker · overshoot per sleep, µs | 0.067 / 0.067 (0.005) |
+| G.interp-1 · row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ns per iteration | 1.000 / 0.997 (0.101) |
+| G.interp-1 · row: send / x := i yourself / 1 worker / 4000000 · ns per iteration | 0.978 / 0.971 (0.059) |
+| G.interp-1 · row: SmallInteger / x := x + i / 1 worker / 4000000 · ns per iteration | 1.015 / 1.000 (0.100) |
+| G.interp-1 · row: Float / f := f + 1.5 / 1 worker / 2000000 · ns per iteration | 0.970 / 0.959 (0.024) |
+| G.interp-1 · row: object / x := Message basicNew / 1 worker / 2000000 · ns per iteration | 1.000 / 1.021 (0.042) |
+| G.interp-1 · row: Array / x := Array new: 16 / 1 worker / 2000000 · ns per iteration | 0.983 / 0.977 (0.032) |
+| G.interp-1 · row: garbage / x := Array new: 1000 / 1 worker / 100000 · ns per iteration | 1.002 / 1.013 (0.069) |
+| G.interp-1 · row: Plain / tx_costs / 1 worker / 1000000 · ns per iteration | 0.954 / 1.005 (0.031) |
+| G.interp-1 · executor: 1 worker / 61.0 · their pauses, ms | 1.005 / 1.012 (0.083) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ms | 1.000 / 0.959 (0.057) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · inside, ms | 0.974 / 0.985 (0.035) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ns per operation | 1.000 / 0.959 (0.057) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ms | 0.956 / 0.991 (0.078) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · inside, ms | 0.965 / 0.992 (0.073) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ns per operation | 0.956 / 0.991 (0.078) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ms | 0.972 / 1.010 (0.060) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · inside, ms | 0.990 / 0.996 (0.028) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ns per operation | 0.972 / 1.010 (0.060) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ms | 0.992 / 0.999 (0.053) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · inside, ms | 0.981 / 1.018 (0.081) |
+| G.tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ns per operation | 0.992 / 0.999 (0.053) |
+| G.tx_costs · the Plain path · build: this build · median, ms | 0.948 / 1.005 (0.038) |
+| G.suite-reference · wall, s | 0.965 / 0.995 (0.019) |
+| G.suite-reference · peak commit, MB | 0.993 / 0.993 (0.010) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / outside a transaction (M4) · inline loop, ms | 1.028 / 0.997 (0.045) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / outside a transaction (M4) · elapsed, ms | 0.983 / 0.991 (0.017) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / inside, window 0 · inline loop, ms | 1.006 / 0.997 (0.015) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / inside, window 0 · elapsed, ms | 0.984 / 1.000 (0.018) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / inside, window 16 · inline loop, ms | 1.015 / 0.997 (0.036) |
+| G.family_costs-1 · scaling · body: 1 µs / 1 / inside, window 16 · elapsed, ms | 0.987 / 0.994 (0.022) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / outside a transaction (M4) · inline loop, ms | 0.997 / 0.999 (0.030) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / outside a transaction (M4) · elapsed, ms | 0.991 / 0.986 (0.013) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / inside, window 0 · inline loop, ms | 1.004 / 1.009 (0.016) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / inside, window 0 · elapsed, ms | 1.002 / 0.988 (0.015) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / inside, window 16 · inline loop, ms | 1.017 / 1.010 (0.019) |
+| G.family_costs-1 · scaling · body: 10 µs / 1 / inside, window 16 · elapsed, ms | 0.995 / 0.984 (0.010) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / outside a transaction (M4) · inline loop, ms | 0.977 / 0.999 (0.017) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / outside a transaction (M4) · elapsed, ms | 0.994 / 0.985 (0.031) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / inside, window 0 · inline loop, ms | 0.997 / 1.006 (0.032) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / inside, window 0 · elapsed, ms | 0.991 / 1.008 (0.027) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / inside, window 16 · inline loop, ms | 0.986 / 0.998 (0.021) |
+| G.family_costs-1 · scaling · body: 100 µs / 1 / inside, window 16 · elapsed, ms | 0.998 / 0.998 (0.018) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / outside a transaction (M4) · inline loop, ms | 0.994 / 1.021 (0.044) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / outside a transaction (M4) · elapsed, ms | 0.986 / 1.000 (0.029) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / inside, window 0 · inline loop, ms | 0.985 / 1.015 (0.033) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / inside, window 0 · elapsed, ms | 0.984 / 0.991 (0.016) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / inside, window 16 · inline loop, ms | 0.988 / 1.024 (0.045) |
+| G.family_costs-15 · scaling · body: 1 µs / 15 / inside, window 16 · elapsed, ms | 1.044 / 1.049 (0.112) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / outside a transaction (M4) · inline loop, ms | 0.986 / 1.006 (0.038) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / outside a transaction (M4) · elapsed, ms | 1.000 / 0.984 (0.057) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / inside, window 0 · inline loop, ms | 1.005 / 1.005 (0.025) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / inside, window 0 · elapsed, ms | 0.996 / 1.010 (0.037) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / inside, window 16 · inline loop, ms | 0.988 / 1.002 (0.027) |
+| G.family_costs-15 · scaling · body: 10 µs / 15 / inside, window 16 · elapsed, ms | 0.931 / 1.026 (0.075) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / outside a transaction (M4) · inline loop, ms | 0.997 / 1.002 (0.018) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / outside a transaction (M4) · elapsed, ms | 1.000 / 1.000 (0.050) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / inside, window 0 · inline loop, ms | 1.004 / 1.004 (0.035) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / inside, window 0 · elapsed, ms | 0.993 / 0.992 (0.012) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / inside, window 16 · inline loop, ms | 1.000 / 1.010 (0.015) |
+| G.family_costs-15 · scaling · body: 100 µs / 15 / inside, window 16 · elapsed, ms | 1.025 / 1.043 (0.109) |
+| G.suite-63-default · wall, s | 0.979 / 0.990 (0.030) |
+| G.suite-63-default · peak commit, MB | 0.997 / 0.997 (0.013) |
+| ts.suite-15 · wall, s | 0.969 / 0.984 (0.013) |
+| ts.suite-15 · peak commit, MB | 1.006 / 0.993 (0.058) |
+
+- `candidate` (data): (i) not computed; (ii) True, read on G.family_costs-1, G.family_costs-15,
+  G.interp-1, G.interp-reference, G.suite-63-default, G.suite-reference, G.tx_costs, ts.suite-15,
+  ts.timer; (iii) none read here
+- keep's reading of the tables: rows unpaired 0, unsplit 0, repeated 0; time columns read as
+  parameters: ts.timer | the timer | asked, ms
+
+**The candidate's readings** (main's `keep` over C01 to C04; numbers only, the verdicts are
+P4.4's):
+- *Rule (ii)'s reading*: 140 rows, every one paired across the four configurations, none unsplit
+  or named twice. **No row lies above 1 + σ** on any of the nine commands, A.1's guard rows and
+  the timer's rows, read at the rounds as run (the integrator's pre-registration).
+- *`interp`'s geometric mean* (the eight loops' `ms, median` rows, as `keep` reads cgu's rule (i)):
+  over both executors ρ₀ 0.990, ρ₁ 0.991 (σ 0.012); under the reference executor 0.988 / 0.987
+  (σ 0.021), on one worker 0.994 / 0.992 (σ 0.017).
+- *N2.1's probe, ms a sleep* (the timer's rule (i) row): the candidate 1.995 at L0 and at L1 under
+  the reference executor and 2.000 at both on one worker, the base 15.790 / 15.775 and 15.835 /
+  15.830.
+- *The suites at 15 and 63 workers* (the timer's price): `ts.suite-15` 0.969 / 0.984 (σ 0.013),
+  `G.suite-63-default` 0.979 / 0.990 (σ 0.030), both within 1 + σ. The reference suite reads
+  0.965 / 0.995 (σ 0.019), and the suites' peak commit 0.993 to 1.006 of the base's.
+- *C.3's band*: no row moved by the band's size at one layout alone above 1 + σ, so no layout was
+  named for a new seed. The moves of about that size all lie within σ:
+  - `interp`'s `Plain` loop, 0.967 / 1.010 under the reference executor and 0.954 / 1.005 on one
+    worker, and `tx_costs`' Plain path, 0.948 / 1.005, each from the base's L0, the slower one
+    (4 244 against 4 092 ns under the reference executor; the first window's finding 3 in
+    ADR-026's notes of P4.3);
+  - `tx_costs`' empty transaction outside, 1.000 / 0.959 (σ 0.057), from the base's L1 (73 against
+    70 ms);
+  - `G.family_costs-15`'s 10 µs body inside window 16, 0.931 / 1.026 (σ 0.075);
+  - nine of `ts.timer`'s wait rows (σ 0.06 to 1.48);
+  - and the base's own layout moves on two of `tx_costs`' rows (+4.3 % and −4.4 %) and on 15 of
+    `ts.timer`'s.
 
 ## The platform levers (ADR-026): the verdicts
 
