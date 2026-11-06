@@ -173,22 +173,32 @@ pub fn wait_readable(socket: BorrowedSocket<'_>, timeout: Duration) -> io::Resul
 }
 
 /// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)` whose pages are committed
-/// from its start as it fills ([`Reservation::commit_to`]) and released with `VirtualFree` when
-/// dropped (ADR-024 B.6): a semispace of the heap.
+/// from its start as it fills and released with `VirtualFree` when dropped (ADR-024 B.6): a
+/// semispace of the heap, whose chunks are carved off the reservation's own bump pointer
+/// ([`Reservation::carve`]; ADR-027 B.1 (ii), the form ADR-026 B.1 (d) designed).
 ///
 /// Reserving charges nothing against the system's commit limit; committing charges the committed
 /// pages, which Windows hands out zeroed and backs with memory only once they are touched. The
-/// committed part is a prefix that only grows, and [`Reservation::committed_words`] lends it as
-/// atomic words: no word beyond it is reachable, and every access is atomic, so a user of the type
+/// committed part is a prefix that only grows; the carved part, below the bump pointer, lies inside
+/// it, since a carve commits its words before it moves the pointer. [`Reservation::carved_words`]
+/// lends the carved part as atomic words and [`Reservation::committed_words`] the committed one: no
+/// word beyond the committed prefix is reachable, and every access is atomic, so a user of the type
 /// needs no `unsafe` of its own (D52). A committed page stays committed until the drop.
 #[derive(Debug)]
 pub struct Reservation {
     base: NonNull<u8>,
     bytes: usize,
+    /// Bytes past which a commit is refused as the system refuses one at its commit limit: the
+    /// reservation's, fewer for the tests of a refused commit ([`Reservation::with_commit_limit`]).
+    commit_limit: usize,
     /// Bytes committed from the base. Every value it ever holds names a prefix a commit has made
     /// readable and writable — the committing thread stores it after its `VirtualAlloc` returned,
     /// on top of the prefix it loaded —, and nothing is decommitted before the drop.
     committed: AtomicUsize,
+    /// Words carved from the base: the bump pointer. Every value it holds lies within the
+    /// committed prefix: a carve stores it by a compare-and-swap made after the carve's words were
+    /// committed ([`Reservation::carve`]), and a [reset](Reservation::reset) stores zero.
+    carved: AtomicUsize,
 }
 
 // SAFETY: a reservation is a range of the process's address space, owned by this value; nothing
@@ -196,14 +206,24 @@ pub struct Reservation {
 // so the value may move between threads.
 unsafe impl Send for Reservation {}
 // SAFETY: every method takes `&self` and is safe to run on several threads at once: commits of
-// overlapping ranges are allowed (committing a committed page changes nothing), the prefix only
-// grows through an atomic maximum, and the lent words are atomics.
+// overlapping ranges are allowed (committing a committed page changes nothing), the committed
+// prefix only grows through an atomic maximum, the bump pointer moves by a compare-and-swap made
+// after its words were committed or back to zero, and the lent words are atomics.
 unsafe impl Sync for Reservation {}
+
+/// Bytes of a word of the lent slices.
+const WORD: usize = size_of::<AtomicU64>();
 
 impl Reservation {
     /// Reserves `bytes` of address space (Windows rounds the range out to whole pages), committing
     /// none of it. Zero bytes, or more than the address space has free, is the system's error.
     pub fn new(bytes: usize) -> io::Result<Reservation> {
+        Reservation::with_commit_limit(bytes, bytes)
+    }
+
+    /// Reserves `bytes` as [`Reservation::new`] does, refusing every commit past `commit_limit`
+    /// bytes as the system refuses one at its commit limit: the tests of a refused commit.
+    pub fn with_commit_limit(bytes: usize, commit_limit: usize) -> io::Result<Reservation> {
         // SAFETY: a null address asks the system to choose the range; reserving touches no memory
         // and the result is either null (handled below) or the base of a fresh reservation of at
         // least `bytes` bytes, which this value owns from here on.
@@ -214,7 +234,9 @@ impl Reservation {
         let reservation = Reservation {
             base,
             bytes,
+            commit_limit: commit_limit.min(bytes),
             committed: AtomicUsize::new(0),
+            carved: AtomicUsize::new(0),
         };
         // A reservation starts at a multiple of the allocation granularity (64 KiB); the lent
         // words rely on the alignment, so it is checked rather than assumed (the drop releases).
@@ -236,7 +258,9 @@ impl Reservation {
         self.bytes == 0
     }
 
-    /// The number of bytes committed from the start.
+    /// The number of bytes committed from the start. Inlined into its callers' crates, as
+    /// [`Reservation::committed_words`] is (ADR-026 B.1 (c)).
+    #[inline]
     pub fn committed(&self) -> usize {
         self.committed.load(Ordering::Acquire)
     }
@@ -244,7 +268,8 @@ impl Reservation {
     /// Commits the reservation's first `bytes`: the pages past the committed prefix are committed
     /// zeroed, and the prefix grows to `bytes`; a prefix that holds them already is left as it is.
     /// More bytes than the reservation holds are refused ([`io::ErrorKind::InvalidInput`]); a
-    /// commit the system refuses — its commit limit reached — is the system's error and leaves the
+    /// commit the system refuses — its commit limit reached, or the one
+    /// [`with_commit_limit`](Reservation::with_commit_limit) sets — is an error and leaves the
     /// prefix as it was. Two threads may commit at once.
     pub fn commit_to(&self, bytes: usize) -> io::Result<()> {
         if bytes > self.bytes {
@@ -256,6 +281,12 @@ impl Reservation {
         let from = self.committed.load(Ordering::Acquire);
         if bytes <= from {
             return Ok(());
+        }
+        if bytes > self.commit_limit {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "the reservation's commit limit",
+            ));
         }
         // SAFETY: `from < bytes <= self.bytes`, so the range lies inside the reservation this value
         // keeps until it is dropped; committing makes its pages readable and writable — zeroed
@@ -280,16 +311,103 @@ impl Reservation {
     /// The committed prefix as atomic words: every whole word below [`Reservation::committed`],
     /// zero until something is stored. The slice is the prefix at the call; a later commit lends
     /// more words to a later call.
+    ///
+    /// Inlined into its callers' crates (ADR-026 B.1 (c), ADR-027 B.1 (ii)): the release profile
+    /// builds without LTO (ADR-021 E.4 c) — one codegen unit a crate changes no call into another
+    /// (ADR-027 Found 3) —, and without the attribute every word access of the heap's semispaces
+    /// was a call into this crate — an acquire load, a shift and the slice, then the caller's
+    /// bounds check —, which kept the compiler from hoisting either out of the heap's loops. The
+    /// heap's operations borrow [`Reservation::carved_words`] since ADR-027 B.1 (ii); this prefix
+    /// serves the commits ahead of a copy, the tests and the measuring build `placement`.
+    #[inline]
     pub fn committed_words(&self) -> &[AtomicU64] {
-        let words = self.committed.load(Ordering::Acquire) / size_of::<AtomicU64>();
+        let words = self.committed.load(Ordering::Acquire) / WORD;
         // SAFETY: the base is aligned for `AtomicU64` (checked in `new`); the first `words` words
         // lie inside the committed prefix the counter names — its every value does (see the
         // field), and the acquire load sees the commit that stored it —, and committed pages stay
         // readable and writable until the drop, which the returned borrow of `self` cannot
         // outlive. The pages hold zeroes or what was stored through these atomics, and every bit
-        // pattern is a valid `AtomicU64`; the memory is reached through this method alone, as
-        // atomics (an `UnsafeCell`), so no access races and no `&mut` aliases it. The length
-        // fits `isize`, since the address space holds the reservation.
+        // pattern is a valid `AtomicU64`; the memory is reached through this value's slices
+        // alone, as atomics (an `UnsafeCell`), so no access races and no `&mut` aliases it. The
+        // length fits `isize`, since the address space holds the reservation.
+        unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast::<AtomicU64>(), words) }
+    }
+
+    /// The words carved off the reservation so far: its bump pointer (ADR-027 B.1 (ii)).
+    /// Inlined into its callers' crates, as the lent slices are.
+    #[inline]
+    pub fn carved(&self) -> usize {
+        self.carved.load(Ordering::Acquire)
+    }
+
+    /// Carves `words` words off the bump pointer, below `limit` words and the reservation's own,
+    /// committing them first — the pages up to the carve's end and `step` words beyond, within the
+    /// reservation, or the carve's own words alone when the system refuses the step —, and answers
+    /// the carve's first word (ADR-027 B.1 (ii); the carve of ADR-024 B.6). `None`, with nothing
+    /// carved, when the words do not fit below the limit or the system refuses to commit even the
+    /// carve's own. Several threads may carve at once: each carve is one compare-and-swap of the
+    /// bump pointer, made after its words were committed, so every word below the pointer lies in
+    /// the committed prefix.
+    pub fn carve(&self, words: usize, limit: usize, step: usize) -> Option<usize> {
+        let limit = limit.min(self.bytes / WORD);
+        let mut start = self.carved.load(Ordering::Relaxed);
+        loop {
+            let end = start.checked_add(words)?;
+            if end > limit || !self.commit_below(end, step) {
+                return None;
+            }
+            match self
+                .carved
+                .compare_exchange_weak(start, end, Ordering::AcqRel, Ordering::Relaxed)
+            {
+                Ok(_) => return Some(start),
+                Err(seen) => start = seen,
+            }
+        }
+    }
+
+    /// Whether the words below `end` (at most the reservation's) are committed, committing them
+    /// and `step` words beyond first unless the prefix holds them.
+    #[inline]
+    fn commit_below(&self, end: usize, step: usize) -> bool {
+        end * WORD <= self.committed.load(Ordering::Acquire) || self.commit_ahead(end, step)
+    }
+
+    /// Commits the words below `end` and `step` words beyond within the reservation, or the words
+    /// below `end` alone when the system refuses the step; whether the words below `end` are
+    /// committed.
+    #[cold]
+    fn commit_ahead(&self, end: usize, step: usize) -> bool {
+        let stepped = end.saturating_add(step).min(self.bytes / WORD);
+        self.commit_to(stepped * WORD).is_ok()
+            || (stepped > end && self.commit_to(end * WORD).is_ok())
+    }
+
+    /// Empties the carved part: the bump pointer back to the base (the heap's to-space before a
+    /// collection). The pages stay committed, so a borrow of the carved words made before stays
+    /// one of committed words.
+    pub fn reset(&self) {
+        self.carved.store(0, Ordering::Release);
+    }
+
+    /// The carved part as atomic words: every word below the bump pointer
+    /// ([`Reservation::carved`]), each inside the committed prefix (ADR-027 B.1 (ii)): what every
+    /// operation of the heap borrows once on Windows, inlined into its callers' crates. The slice
+    /// is the carved part at the call; a later carve lends more words to a later call.
+    #[inline]
+    pub fn carved_words(&self) -> &[AtomicU64] {
+        let words = self.carved.load(Ordering::Acquire);
+        // SAFETY: the base is aligned for `AtomicU64` (checked in `new`). The first `words` words
+        // lie inside the committed prefix: every value the bump pointer holds was stored either by
+        // a reset — zero — or by a carve's compare-and-swap after the carve's words had been
+        // committed, by its own `commit_to` or by a commit whose release store of the prefix the
+        // carve's acquire load saw (`commit_below`), and nothing is decommitted before the drop;
+        // the acquire load here sees the compare-and-swap that stored the value, and with it that
+        // commit. Committed pages stay readable and writable until the drop, which the returned
+        // borrow of `self` cannot outlive. The pages hold zeroes or what was stored through these
+        // atomics, every bit pattern is a valid `AtomicU64`, and the memory is reached through this
+        // value's slices alone, as atomics (an `UnsafeCell`), so no access races and no `&mut`
+        // aliases it. The length fits `isize`, since the address space holds the reservation.
         unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast::<AtomicU64>(), words) }
     }
 }
@@ -383,29 +501,45 @@ pub(crate) mod placement {
 
     /// A range of address space reserved with `VirtualAlloc(MEM_RESERVE)`, lending its words from
     /// `lent` — its base, or past the first 2 MiB boundary inside it by the offset —, whose pages
-    /// are committed from there as it fills and which is released with `VirtualFree` when dropped:
-    /// the contract of the default build's `Reservation`, the lent start moved.
+    /// are committed from there as it fills, whose chunks are carved off its own bump pointer, and
+    /// which is released with `VirtualFree` when dropped: the contract of the default build's
+    /// `Reservation`, the lent start moved.
     #[derive(Debug)]
     pub struct Reservation {
         base: NonNull<u8>,
         lent: NonNull<u8>,
         bytes: usize,
+        /// The default's field: bytes from `lent` past which a commit is refused.
+        commit_limit: usize,
         /// Bytes committed from `lent`; the default's field, counted from the lent start.
         committed: AtomicUsize,
+        /// Words carved from `lent`: the default's bump pointer, inside the committed prefix.
+        carved: AtomicUsize,
     }
 
     // SAFETY: as for the default build's `Reservation`: a range of the process's address space,
     // owned by this value, which `VirtualAlloc` and `VirtualFree` may serve from any thread.
     unsafe impl Send for Reservation {}
     // SAFETY: as for the default build's: every method takes `&self`, commits of overlapping ranges
-    // are allowed, the prefix only grows through an atomic maximum, and the lent words are atomics.
+    // are allowed, the prefix only grows through an atomic maximum, the bump pointer moves by a
+    // compare-and-swap made after its words were committed or back to zero, and the lent words are
+    // atomics.
     unsafe impl Sync for Reservation {}
+
+    /// Bytes of a word of the lent slices.
+    const WORD: usize = size_of::<AtomicU64>();
 
     impl Reservation {
         /// Reserves `bytes` of address space to lend — 2 MiB and the offset more while one is set
         /// —, committing none of it. Zero bytes, or more than the address space has free, is an
         /// error, as the default's is.
         pub fn new(bytes: usize) -> io::Result<Reservation> {
+            Reservation::with_commit_limit(bytes, bytes)
+        }
+
+        /// Reserves `bytes` as [`Reservation::new`] does, refusing every commit past
+        /// `commit_limit` bytes from the lent start, as the default's does.
+        pub fn with_commit_limit(bytes: usize, commit_limit: usize) -> io::Result<Reservation> {
             if bytes == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -442,7 +576,9 @@ pub(crate) mod placement {
                 base,
                 lent,
                 bytes,
+                commit_limit: commit_limit.min(bytes),
                 committed: AtomicUsize::new(0),
+                carved: AtomicUsize::new(0),
             };
             if lent.as_ptr().align_offset(align_of::<AtomicU64>()) != 0 {
                 return Err(io::Error::other(
@@ -462,7 +598,9 @@ pub(crate) mod placement {
             self.bytes == 0
         }
 
-        /// The number of bytes committed from the lent start.
+        /// The number of bytes committed from the lent start; inlined as the default's is
+        /// (ADR-026 B.1 (c)), so that the measuring build's access path stays the default's.
+        #[inline]
         pub fn committed(&self) -> usize {
             self.committed.load(Ordering::Acquire)
         }
@@ -480,6 +618,12 @@ pub(crate) mod placement {
             let from = self.committed.load(Ordering::Acquire);
             if bytes <= from {
                 return Ok(());
+            }
+            if bytes > self.commit_limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::OutOfMemory,
+                    "the reservation's commit limit",
+                ));
             }
             // SAFETY: `from < bytes <= self.bytes`, and the lent bytes lie inside the reservation
             // this value keeps until its drop; committing makes the pages readable and writable
@@ -499,13 +643,74 @@ pub(crate) mod placement {
             Ok(())
         }
 
-        /// The committed prefix from the lent start as atomic words.
+        /// The committed prefix from the lent start as atomic words; inlined as the default's is
+        /// (ADR-026 B.1 (c); H.4: the offset adds nothing to a word access).
+        #[inline]
         pub fn committed_words(&self) -> &[AtomicU64] {
             let words = self.committed.load(Ordering::Acquire) / size_of::<AtomicU64>();
             // SAFETY: as in the default's `committed_words`, from the lent start: aligned for a
             // word (checked in `new`), the first `words` words inside the committed prefix, which
             // stays readable and writable until the drop the borrow cannot outlive, and reached as
             // atomics alone.
+            unsafe { std::slice::from_raw_parts(self.lent.as_ptr().cast::<AtomicU64>(), words) }
+        }
+
+        /// The words carved off so far, from the lent start (the default's `carved`).
+        #[inline]
+        pub fn carved(&self) -> usize {
+            self.carved.load(Ordering::Acquire)
+        }
+
+        /// Carves `words` words off the bump pointer below `limit`, committing ahead first, as
+        /// the default's `carve` does from its base.
+        pub fn carve(&self, words: usize, limit: usize, step: usize) -> Option<usize> {
+            let limit = limit.min(self.bytes / WORD);
+            let mut start = self.carved.load(Ordering::Relaxed);
+            loop {
+                let end = start.checked_add(words)?;
+                if end > limit || !self.commit_below(end, step) {
+                    return None;
+                }
+                match self.carved.compare_exchange_weak(
+                    start,
+                    end,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => return Some(start),
+                    Err(seen) => start = seen,
+                }
+            }
+        }
+
+        /// The default's `commit_below`.
+        #[inline]
+        fn commit_below(&self, end: usize, step: usize) -> bool {
+            end * WORD <= self.committed.load(Ordering::Acquire) || self.commit_ahead(end, step)
+        }
+
+        /// The default's `commit_ahead`.
+        #[cold]
+        fn commit_ahead(&self, end: usize, step: usize) -> bool {
+            let stepped = end.saturating_add(step).min(self.bytes / WORD);
+            self.commit_to(stepped * WORD).is_ok()
+                || (stepped > end && self.commit_to(end * WORD).is_ok())
+        }
+
+        /// The bump pointer back to the lent start; the pages stay committed.
+        pub fn reset(&self) {
+            self.carved.store(0, Ordering::Release);
+        }
+
+        /// The carved part from the lent start as atomic words (the default's `carved_words`).
+        #[inline]
+        pub fn carved_words(&self) -> &[AtomicU64] {
+            let words = self.carved.load(Ordering::Acquire);
+            // SAFETY: as in the default's `carved_words`, from the lent start: aligned for a word
+            // (checked in `new`), the first `words` words inside the committed prefix — the bump
+            // pointer moves only by a carve's compare-and-swap after its words were committed, or
+            // back to zero —, which stays readable and writable until the drop the borrow cannot
+            // outlive, and reached as atomics alone.
             unsafe { std::slice::from_raw_parts(self.lent.as_ptr().cast::<AtomicU64>(), words) }
         }
     }
@@ -710,6 +915,126 @@ mod tests {
         let words = reservation.committed_words();
         for i in 1..=8 {
             assert_eq!(words[i * MIB / 8 - 1].load(Ordering::Relaxed), i as u64);
+        }
+    }
+
+    /// ADR-027 B.1 (ii): a carve commits its words and a step beyond before it moves the bump
+    /// pointer, and the carved words are lent below it; a carve past the limit, or whose words the
+    /// commit limit refuses, carves nothing; a refused step leaves the carve its own words; a reset
+    /// empties the carved part and keeps the pages, so an earlier borrow stays readable.
+    #[test]
+    fn a_reservation_carves_after_committing_and_lends_its_carved_words() {
+        const MIB: usize = 1 << 20;
+        let step = MIB / 8;
+        let reservation = Reservation::new(16 * MIB).unwrap();
+        assert_eq!((reservation.carved(), reservation.committed()), (0, 0));
+        assert!(reservation.carved_words().is_empty());
+        assert_eq!(reservation.carve(100, usize::MAX, step), Some(0));
+        assert_eq!(reservation.carved(), 100);
+        assert_eq!(
+            reservation.committed(),
+            (100 + step) * 8,
+            "the carve and a step beyond"
+        );
+        let first = reservation.carved_words();
+        assert_eq!(first.len(), 100);
+        first[99].store(7, Ordering::Relaxed);
+        assert_eq!(reservation.carve(50, usize::MAX, step), Some(100));
+        assert_eq!(
+            reservation.committed(),
+            (100 + step) * 8,
+            "inside the prefix: no commit"
+        );
+        assert_eq!(reservation.carve(1, 150, step), None, "past the limit");
+        assert_eq!(
+            reservation.carve(2 * MIB, usize::MAX, step),
+            None,
+            "past the reservation"
+        );
+        assert_eq!(reservation.carved(), 150, "nothing carved");
+        reservation.reset();
+        assert_eq!(reservation.carved(), 0);
+        assert!(reservation.carved_words().is_empty());
+        assert_eq!(
+            first[99].load(Ordering::Relaxed),
+            7,
+            "an earlier borrow stays readable"
+        );
+        assert_eq!(
+            reservation.committed(),
+            (100 + step) * 8,
+            "the pages stay committed"
+        );
+        assert_eq!(reservation.carve(100, usize::MAX, step), Some(0));
+        assert_eq!(reservation.carved_words()[99].load(Ordering::Relaxed), 7);
+        // A commit limit of 5000 words: the step refused, the carve's own words committed, then
+        // the carve past the limit refused before anything is carved.
+        let limited = Reservation::with_commit_limit(16 * MIB, 5000 * 8).unwrap();
+        assert_eq!(limited.carve(1000, usize::MAX, step), Some(0));
+        assert_eq!(
+            limited.committed(),
+            1000 * 8,
+            "the step refused, the carve's words kept"
+        );
+        assert_eq!(limited.carve(4000, usize::MAX, step), Some(1000));
+        assert_eq!(
+            limited.carve(1, usize::MAX, step),
+            None,
+            "the commit refused"
+        );
+        assert_eq!((limited.carved(), limited.committed()), (5000, 5000 * 8));
+        assert!(limited.commit_to(5001 * 8).is_err());
+    }
+
+    /// ADR-027 B.1 (ii): eight threads carve chunks off one reservation at once, each carve
+    /// committing ahead of its compare-and-swap; every chunk lies in the carved part lent after
+    /// its carve, the carved part never passes the committed one, the chunks are disjoint and
+    /// cover the carved part, and every word keeps what its thread stored.
+    #[test]
+    fn a_reservation_is_carved_by_eight_threads_at_once() {
+        const MIB: usize = 1 << 20;
+        let reservation = std::sync::Arc::new(Reservation::new(256 * MIB).unwrap());
+        let workers: Vec<_> = (0..8u64)
+            .map(|t| {
+                let reservation = std::sync::Arc::clone(&reservation);
+                std::thread::spawn(move || {
+                    let mut chunks = Vec::new();
+                    for k in 0..400u64 {
+                        let words = 64 + ((t * 31 + k * 17) % 4000) as usize;
+                        let start = reservation
+                            .carve(words, usize::MAX, MIB / 8)
+                            .expect("the chunks fit the reservation");
+                        let lent = reservation.carved_words();
+                        assert!(lent.len() >= start + words, "the chunk lies in the borrow");
+                        assert!(reservation.carved() * 8 <= reservation.committed());
+                        let mark = (t << 32) | k;
+                        for word in &lent[start..start + words] {
+                            word.store(mark, Ordering::Relaxed);
+                        }
+                        chunks.push((start, words, mark));
+                    }
+                    chunks
+                })
+            })
+            .collect();
+        let mut chunks: Vec<(usize, usize, u64)> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect();
+        chunks.sort_unstable();
+        let mut next = 0;
+        for &(start, words, _) in &chunks {
+            assert_eq!(start, next, "disjoint chunks that leave no gap");
+            next = start + words;
+        }
+        assert_eq!(reservation.carved(), next, "every word carved once");
+        let lent = reservation.carved_words();
+        for &(start, words, mark) in &chunks {
+            assert!(
+                lent[start..start + words]
+                    .iter()
+                    .all(|word| word.load(Ordering::Relaxed) == mark)
+            );
         }
     }
 
