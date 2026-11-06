@@ -531,3 +531,20 @@ The owner, on H's five questions: "All as recommended". So:
    base's; (iv) should C.7's proof fail and the leak stay, the form measured on the release machine
    by A.1 (ii), about three holds (A).
 5. **Fat LTO**: (a), named, its smoke reading as data (B.3).
+
+## Owner decisions (D70, 2026-11-06)
+
+WS-P5.1's smoke runs (data, one round a configuration) read fat LTO ahead of thin on both machines:
+on the owner's Windows machine `interp`'s geometric mean at 0.752 / 0.747 of the base's time against
+thin's 0.834 / 0.815, its clean build 1.67 times the base's against thin's 1.09; on the release
+machine 0.946 / 0.945 against thin's 0.987 / 0.952. The integrator asked whether to measure fat LTO
+beside thin, D69's question 5 having left it named. The owner: "Measure fat beside thin". So:
+
+1. `lto = "fat"` is a lever pair of its own beside thin in both sets (`lever-lto` on the release
+   machine, `lever-p5` on the owner's Windows machine, where the heap's form with fat LTO runs
+   beside its form with thin, so that whichever LTO is kept is read with the heap in the same
+   session, A.1).
+2. Of thin and fat, the one kept is the better by A.2's LTO row (2 % on `interp`'s mean or a suite
+   at both layouts on one machine it ships to); should both pass, the faster at both layouts. The
+   build's time, the binary's size and the gates' build steps are recorded, not checked (D64).
+3. D69 item 5 is replaced; the budget (D.4) grows by the fat pairs, `plan`'s count WS-P5.1 reports.

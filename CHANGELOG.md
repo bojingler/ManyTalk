@@ -26,6 +26,8 @@ from 0.1.0 on.
   a lever be kept; the owner's Windows machine needed again; D62's switch for Windows alone and off
   by default, shipping alone should the heap's form not be kept; 2 % at both layouts for each lever
   and the commit charge within 10 %; fat LTO named, not measured.
+- Fat LTO measured beside thin (the owner's decision D70, replacing D69's item 5), on the smoke
+  runs' data: of the two the better is kept by ADR-027 A.2's LTO row, the build's time recorded.
 
 ## [0.2.1] - 2026-11-06
 
