@@ -1688,50 +1688,40 @@ class FollowUpsKeepTests(unittest.TestCase):
         self.assertEqual([b["levers"] for b in lines[0]["builds"]], [None, None, ["heap", "lto"], ["heap", "lto"]])
 
     def test_the_rounds_sets(self):
+        """ADR-027 C.8 as the owner's decisions D70 (fat LTO beside thin) and D71 (the integrator's
+        variant E5) have it."""
         p5 = ps.studies(WINDOWS)["lever-p5"]
         self.assertEqual([c.name for c in p5.configs],
                          ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0",
                           "candidate-L1", "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1",
-                          "zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1", "heap+switch-L0", "heap+switch-L1"])
+                          "zeroed-L0", "switch-L0", "heap+switch-L0"], "the data configurations at L0 alone")
         self.assertEqual(dict(p5.combines), {"candidate": ("heap", "lto"), "candidate-fat": ("heap", "lto-fat")})
         configs = {c.name: c for c in p5.configs}
-        self.assertEqual(configs["switch-L1"].run_args, ("--zeroed-semispaces",))
-        self.assertEqual(p5.builds[configs["heap+switch-L0"].build].role, "heap")
+        self.assertEqual(configs["switch-L0"].run_args, ("--zeroed-semispaces",))
+        self.assertEqual(p5.builds[configs["heap+switch-L0"].build].name, "heap-L0")
         self.assertEqual(p5.builds[configs["zeroed-L0"].build].features, ps.ZEROED_FEATURES)
         under = {c.id: [x.name for x in p5.configs_of(c)] for c in p5.commands}
-        pairs = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1",
-                 "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1"]
-        scaling = [c.id for c in ps.scaling_rows()]
-        # Twelve builds on every target and guard row (D70): interp a half of its loops a command,
-        # tx_costs a section, all twelve alternating; the suites and D59's futures demo a command a
-        # group of eight, the base and the heap in both (every hold at most 48 projected minutes).
-        for row in ["G.interp-reference-a", "G.interp-reference-b", "G.interp-1-a", "G.interp-1-b",
-                    "G.tx_costs-rollback", "G.tx_costs-plain", "heap.gc_costs", "heap.commit",
-                    "heap.d59-sched-loops-publication", "heap.d59-layers"] + scaling:
-            self.assertEqual(under[row], pairs, row)
+        rounds = {c.id: c.rounds for c in p5.commands}
         thin = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1"]
-        fat = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0",
-               "candidate-fat-L1"]
-        for row in ("G.suite-reference", "G.suite-63-default", "heap.d59-sched-demo"):
-            self.assertEqual((under[f"{row}-thin"], under[f"{row}-fat"]), (thin, fat), row)
-        parts = {c.id: c.args for c in p5.commands}
-        self.assertEqual(parts["G.interp-1-b"][-2:], ("--rows", "object,Array,garbage,Plain"))
-        self.assertEqual(parts["G.tx_costs-plain"], ("--only", "plain"))
-        self.assertEqual(ps.split_source("G.interp-reference-a", "Windows"), ("G.interp-reference", 0.579))
+        pairs = thin + ["lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1"]
+        guards = ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-63-default", "G.tx_costs"] + [
+            c.id for c in ps.scaling_rows()]
+        for row in guards:
+            self.assertEqual((under[row], rounds[row]), (pairs, 3), row)
+        for row in ("heap.gc_costs", "heap.d59-sched-demo", "heap.d59-sched-loops-publication", "heap.d59-layers"):
+            self.assertEqual((under[row], rounds[row]), (thin, 3), row)
+        self.assertEqual((under["heap.commit"], rounds["heap.commit"]), (thin, None), "commit at the set's five")
         self.assertEqual(under["heap.charge"], [c.name for c in p5.configs], "the charge under every one")
         self.assertEqual(under["lto.build"], ["base-L0", "lto-L0", "lto-fat-L0"])
-        self.assertEqual(under["data.suite-reference"][4:], ["zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1",
-                                                             "heap+switch-L0", "heap+switch-L1"])
-        rounds = {c.id: c.rounds for c in p5.commands}
-        self.assertEqual({k for k, v in rounds.items() if v == 3},
-                         set(scaling) | {"heap.gc_costs", "heap.d59-sched-demo-thin", "heap.d59-sched-demo-fat",
-                                         "heap.d59-sched-loops-publication", "lto.build", "data.interp-reference",
-                                         "data.suite-reference"})
+        self.assertEqual(under["data.suite-reference"], ["base-L0", "base-L1", "heap-L0", "heap-L1", "zeroed-L0",
+                                                         "switch-L0", "heap+switch-L0"])
+        self.assertEqual(ps.split_source("heap.d59-sched-demo", "Windows"), ("heap.d59-sched", 0.87))
         lto = ps.studies(RELEASE)["lever-lto"]
         self.assertEqual(lto.systems, ("macOS",))
         rounds = {c.id: c.rounds for c in lto.commands}
-        self.assertEqual(rounds["G.tx_costs"], 3, "a guard row alone at three (D63 item 2)")
-        self.assertIsNone(rounds["G.interp-1"], "a target at the set's five")
+        self.assertEqual({rounds[c] for c in ("G.interp-reference", "G.interp-1", "G.suite-reference",
+                                              "G.suite-15-default", "G.tx_costs")}, {3}, "the guard rows at three (D71)")
+        self.assertEqual([c.together for c in lto.commands if c.id.startswith("diag.")], ["diag.inline-gap"] * 2)
         self.assertEqual([x.name for x in lto.configs_of(next(c for c in lto.commands
                                                              if c.id == "diag.inline-gap.doit"))],
                          ["base-L0", "v0.2.0-L0"])
@@ -1804,6 +1794,52 @@ class BodySplitTests(unittest.TestCase):
             ps.print_verdicts({"macOS lever-lto": report})
         self.assertIn("the LTO forms (D70): lto: (i) True, interp's mean 0.960 / 0.960; lto-fat: (i) True", out.getvalue())
         self.assertIn("fat over thin: interp's mean 0.979 / 0.979", out.getvalue())
+
+
+class RoundHoldsTests(unittest.TestCase):
+    """The owner's decision D71 (2026-11-06): from WS-P5.1's smoke runs — the fixture
+    ``fixtures/plan/p5.1-smoke.json``, the records reduced to what plan reads, with each machine's
+    repeat shares from its earlier holds — plan projects lever-p5 at 15 holds on the owner's Windows
+    machine and lever-lto at 5 on the release machine, each at most 48 minutes; the inline gap's two
+    programs in one hold; the data configurations read at L0."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fixture = json.loads((Path(__file__).parent / "fixtures" / "plan" / "p5.1-smoke.json").read_text())
+
+    def plan(self, system: str, name: str) -> dict:
+        records = self.fixture[system]
+        facts = machine.Facts(**next(r for r in records if r.get("kind") == "hold")["machine"])
+        return ps.plan_holds(ps.studies(facts)[name], records, system, shares=self.fixture["shares"][system])
+
+    def test_plan_projects_d71s_holds(self):
+        windows, release = self.plan("Windows", "lever-p5"), self.plan("macOS", "lever-lto")
+        self.assertEqual((len(windows["holds"]), len(release["holds"])), (15, 5))
+        for plan in (windows, release):
+            self.assertLessEqual(max(h["minutes"] for h in plan["holds"]), 48.0)
+            self.assertEqual((plan["missing"], plan["borrowed"]), ([], []))
+        self.assertAlmostEqual(windows["minutes"], 588.2, delta=0.5)
+        self.assertAlmostEqual(release["minutes"], 198.8, delta=0.5)
+        gap = [h["only"] for h in release["holds"] if "diag." in h["only"]]
+        self.assertEqual(len(gap), 1, "the inline gap's two programs alternate in one hold")
+        self.assertIn("diag.inline-gap.bench,diag.inline-gap.doit", gap[0])
+
+    def test_the_data_configurations_are_read_at_l0(self):
+        hold = {"kind": "hold", "set": "lever-p5", "machine": {"system": "Windows", "processor": "AMD"}}
+        runs = lever_runs("lever-p5", "data.suite-reference",
+                          {"base-L0": 40.0, "base-L1": 40.0, "heap-L0": 30.0, "heap-L1": 30.0, "zeroed-L0": 30.0,
+                           "switch-L0": 36.0, "heap+switch-L0": 30.0})
+        levers = ps.keep_verdicts([hold] + runs)["Windows lever-p5"]["levers"]
+        self.assertEqual(levers["switch"]["rows"], {}, "no ratio of two layouts")
+        switch = levers["switch"]["data_l0"]
+        self.assertAlmostEqual(switch["base"]["rows"]["data.suite-reference | wall, s"], 0.9)
+        self.assertAlmostEqual(switch["zeroed"]["rows"]["data.suite-reference | wall, s"], 1.2)
+        self.assertAlmostEqual(levers["heap+switch"]["data_l0"]["heap"]["rows"]["data.suite-reference | wall, s"], 1.0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts(ps.keep_verdicts([hold] + runs))
+        self.assertIn("at L0 over zeroed's (data, D71): 1 rows; interp's mean not read, the reference suite 1.200",
+                      out.getvalue())
 
 
 class SameCodeTests(unittest.TestCase):
