@@ -26,6 +26,11 @@ from 0.1.0 on.
   a lever be kept; the owner's Windows machine needed again; D62's switch for Windows alone and off
   by default, shipping alone should the heap's form not be kept; 2 % at both layouts for each lever
   and the commit charge within 10 %; fat LTO named, not measured.
+- The runtime option `--zeroed-semispaces` of the Windows build (ADR-027 B.2; the owner's
+  decisions D62 and D69; slice WS-N4.1): a process's two semispaces as zeroed allocations committed
+  at once — about 4 GiB of commit per process from its start, where by default the heap commits as
+  it fills — for `run`, `test`, `serve` and `verify --fixpoint`; off by default, and unknown to the
+  macOS build, whose code stays as it was.
 
 ## [0.2.1] - 2026-11-06
 
