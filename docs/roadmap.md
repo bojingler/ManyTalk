@@ -2318,8 +2318,8 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   for the zeroed semispaces and a form of the heap's access path for Windows alone, the release
   machine's heap code unchanged (D65, D66; WS-N3.1's branches hold both); thin LTO for the release
   build, where execution time decides and the build's time is recorded (D64, item 3); and the
-  measuring kit's findings of WS-P4.3 and WS-P4.5 fixed or answered. Its design (an ADR) first, on
-  the owner's word.
+  measuring kit's findings of WS-P4.3 and WS-P4.5 fixed or answered. Its design first, on the
+  owner's word: ADR-027 (Proposed 2026-11-06), its five questions for the owner.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
