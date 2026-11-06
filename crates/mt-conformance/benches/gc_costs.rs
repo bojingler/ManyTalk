@@ -42,7 +42,11 @@
 //! - `soak` (`manytalk run`; slice WS-P1.2, E.4 g): the pauses' share of the stage-6 soak's
 //!   selection — `scripts/stage6-gate.sh`'s soak filters, one `manytalk run --workers 15` per test
 //!   class, every selected test once as a `Task` of its own (as `sched_costs`' horizon composes
-//!   it), `RuntimeDiagnostics collections` read around each class's tests.
+//!   it), `RuntimeDiagnostics collections` read around each class's tests. Since slice WS-P5.1
+//!   (ADR-027 C.5) a class's run that spends the step budget — the worker's 200 million steps,
+//!   which a class's tests share, where `manytalk test` gives each test its own — is followed by
+//!   its tests, each in a run of its own, so that the pass counts every selected test; the table
+//!   names how many ran apart.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak`; `--sizes 10,100,1000`;
@@ -58,7 +62,8 @@ use std::time::Instant;
 
 use mt_core::Oop;
 use support::image::{
-    Cli, executor, flags, rounds, selection_statements, soak_filters, worker_counts,
+    Cli, SoakRun, executor, flags, rounds, selection_statements, soak_filters, soak_pass,
+    worker_counts,
 };
 use support::{Args, Section, f1, f2, f3, median};
 use tm_support::{ExecSession, Executors};
@@ -692,11 +697,31 @@ fn burst(cli: &Cli, args: &Args, has: bool) {
 /// test in a process of its own), the collections' counters read around them; answers `{ tests.
 /// not succeeded. ms. collections. pause µs }`.
 fn soak_class_doit(filters: &[String], index: usize) -> String {
+    soak_doit(filters, index, "(pair at: 2)")
+}
+
+/// The class doit's composition over one of its tests in a run of its own (ADR-027 C.5): its
+/// `test`-th selected selector alone, as `manytalk test` would run it.
+fn soak_test_doit(filters: &[String], index: usize, test: usize) -> String {
+    soak_doit(filters, index, &format!("{{ (pair at: 2) at: {test} }}"))
+}
+
+/// How many tests the selection selects of its `index`-th class: `{ count }`.
+fn soak_count_doit(filters: &[String], index: usize) -> String {
+    format!(
+        "| filters selection | {} {{ ((selection at: {index}) at: 2) size }}",
+        selection_statements(filters)
+    )
+}
+
+/// The soak's doit over `selectors`, an expression of the class's selectors (`pair at: 2`, or one
+/// of them).
+fn soak_doit(filters: &[String], index: usize, selectors: &str) -> String {
     format!(
         "| filters selection pair cls c0 c1 t0 var runs var bad | {} \
          pair := selection at: {index}. cls := pair at: 1. runs := 0. bad := 0. \
          c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
-         (pair at: 2) do: [ :s | \
+         {selectors} do: [ :s | \
              ((Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome) isSucceeded \
                  ifFalse: [ bad := bad + 1 ]. \
              runs := runs + 1 ]. \
@@ -729,42 +754,52 @@ fn soak(cli: &Cli, args: &Args, has: bool) {
     )[0] as usize;
     let passes = if args.quick { 1 } else { args.runs.min(3) };
     let mut per_pass = Vec::new();
-    let mut failed = Vec::new();
     for _ in 0..passes {
-        let (mut tests, mut bad, mut ms, mut collections, mut pause_us) = (0.0, 0.0, 0.0, 0.0, 0.0);
-        for index in 1..=classes {
-            match cli.try_run(&fl, &soak_class_doit(&filters, index)) {
-                Ok(v) => {
-                    tests += v[0];
-                    bad += v[1];
-                    ms += v[2];
-                    collections += v[3];
-                    pause_us += v[4];
-                }
-                Err(report) => failed.push(format!(
-                    "class {index}: {}",
-                    report.lines().next().unwrap_or("")
-                )),
-            }
-        }
-        per_pass.push((tests, bad, ms, collections, pause_us));
+        // ADR-027 C.5: a class's run that spends the step budget is followed by its tests, each in
+        // a run of its own (support::image::soak_pass).
+        per_pass.push(soak_pass(classes, |run| {
+            let doit = match run {
+                SoakRun::Class(index) => soak_class_doit(&filters, index),
+                SoakRun::Count(index) => soak_count_doit(&filters, index),
+                SoakRun::Test(index, test) => soak_test_doit(&filters, index, test),
+            };
+            cli.try_run(&fl, &doit)
+        }));
     }
     println!(
-        "| pass | test classes | tests | not succeeding here | the tests' time, s | collections | pauses, ms | pause per collection, ms | pauses' share of the tests' time |"
+        "| pass | test classes | tests | not succeeding here | the tests' time, s | collections | pauses, ms | pause per collection, ms | pauses' share of the tests' time | tests run apart |"
     );
-    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
-    for (p, &(tests, bad, ms, collections, pause_us)) in per_pass.iter().enumerate() {
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (p, pass) in per_pass.iter().enumerate() {
         println!(
-            "| {} | {classes} | {tests} | {bad} | {} | {collections} | {} | {} | {} % |",
+            "| {} | {classes} | {} | {} | {} | {} | {} | {} | {} % | {} |",
             p + 1,
-            f2(ms / 1e3),
-            f1(pause_us / 1e3),
-            f2(pause_us / 1e3 / collections.max(1.0)),
-            f2(pause_us / 1e3 / ms * 100.0)
+            pass.tests,
+            pass.bad,
+            f2(pass.ms / 1e3),
+            pass.collections,
+            f1(pass.pause_us / 1e3),
+            f2(pass.pause_us / 1e3 / pass.collections.max(1.0)),
+            f2(pass.pause_us / 1e3 / pass.ms * 100.0),
+            pass.apart
         );
     }
-    for line in &failed {
-        println!("- _not counted: {line}_");
+    for (p, pass) in per_pass.iter().enumerate() {
+        if !pass.apart_classes.is_empty() {
+            println!(
+                "- _pass {}: the run of class {} spent the step budget (200 million steps of the worker that runs it, every process it runs counted); its {} tests each ran in a run of their own, as `manytalk test` gives them (ADR-027 C.5)_",
+                p + 1,
+                pass.apart_classes
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", class "),
+                pass.apart
+            );
+        }
+        for line in &pass.failed {
+            println!("- _pass {}, not counted: {line}_", p + 1);
+        }
     }
     println!(
         "\nThe {} filters of scripts/stage6-gate.sh's soak, one `manytalk run --workers 15` per test class, every selected test once as a `Task` of its own, one after the other; `RuntimeDiagnostics collections` read around the class's tests. The soak itself (`manytalk test --parallel --seeds 1..N`) runs the same tests in one process per seed with its own clock and time limits; the share is of the tests' own time.",
