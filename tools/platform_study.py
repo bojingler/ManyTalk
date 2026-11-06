@@ -143,7 +143,22 @@ unchanged (B.1). ``plan`` (C.1) projects a command split from another by its own
 of its own set, then of any set the records hold — and only then by its machine's measured share
 of the command it was split from (:data:`SPLIT_SHARES`: the scaling's one-worker half 0.597 of the
 whole command on the owner's Windows machine, 0.608 on the release machine), the driver's readings
-paid whole.
+paid whole. B.2's check runs at every one-unit build's L1 (C.3), one unit read from what the build
+builds — its Cargo variables or its tree's ``Cargo.toml`` —, not from its role. The round's sets
+(C.8): ``lever-p5`` on the owner's Windows machine, one factorial session — the base, ``heap``,
+``lto`` and ``candidate`` (both levers: ``--build candidate:heap+lto=COMMIT``) at L0 and L1 on every
+target and guard row, the clean build at L0, and as data ``zeroed``, ``switch`` (the switch's
+commits alone, run with ``--zeroed-semispaces``) and ``heap+switch`` on ``interp`` under the
+reference executor, the reference suite and the commit charge —; ``lever-lto`` on the release
+machine — the base and ``lto``, thin LTO's targets at five rounds and the guard rows at three, the
+clean build at L0, and ``diag.inline-gap`` (C.6: the scaling bench on 15 workers unbracketed and
+G.5's cold doit, on the tag v0.2.0's tree and the base's, three rounds), which a hold runs only
+where ``--build v0.2.0=v0.2.0`` names that tree. ``--build ROLE:LEVERS=COMMIT`` names the levers a
+candidate combines (C.4), recorded in every run's record; ``keep`` then prints beside the
+candidate's (ii) each named family's (i) and (iii) on its rows, reads each lever of a candidate
+over the other lever's pair as well (A.1's factorial), the heap and thin LTO against the base with
+zeroed-semispaces beside it as data, and the codegen unit's twice the build and 80 % share as
+recorded (D64).
 
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
@@ -292,7 +307,11 @@ class Study:
     WS-P4.1 whether its builds need their hot functions on Windows (``map``: the linker's map, as
     ``--map`` gives every set), and for a lever set (ADR-026 B.6 item 4) its levers' roles, each a
     build pair at L0 and L1 beside the base's (``levers``), to which ``--extra NAME=COMMIT`` adds a
-    pair of its own."""
+    pair of its own. Since slice WS-P5.1 (ADR-027 C.4, C.8) also the levers a role combines
+    (``combines``: ``lever-p5``'s ``candidate`` is ``heap`` and ``lto``; ``--build
+    ROLE:LEVERS=COMMIT`` names them for any set) and the roles a hold leaves out with their
+    configurations unless ``--build`` names them (``optional``: ``lever-lto``'s ``v0.2.0``, the
+    inline gap's tree)."""
     name: str
     what: str
     commands: tuple[Command, ...]
@@ -302,6 +321,8 @@ class Study:
     rounds: int | None = None
     map: bool = False
     levers: tuple[str, ...] = ()
+    combines: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    optional: tuple[str, ...] = ()
 
     @property
     def variant(self) -> bool:
@@ -906,6 +927,102 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     targets = lever_targets(facts)
     for name in ("lever-cgu", "lever-heap", "lever-timer-segment", "lever-cache"):
         out[name] = lean_guards(out[name], targets, windows)
+    out.update(follow_ups_sets(facts))
+    return out
+
+
+def g5_doit(l: int, k: int) -> str:
+    """G.5's cold doit outside a transaction as `family_costs`' ``g5(l, k, false, false)`` writes it
+    (``benches/family_costs.rs``), character for character: the inline loop, then the operation
+    over ``(1 to: k)``, each timed; answers ``{ inline. elapsed }`` — P2.3's checks' runner's doit."""
+    op = "(1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. acc ]"
+    return (f"| k l t0 inline t1 results elapsed var total c | k := {k}. l := {l}. "
+            "c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. total := 0. "
+            "1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. "
+            "inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. "
+            f"results := {op}. elapsed := SystemClock monotonicMillis - t1. "
+            "(total = (results inject: 0 into: [ :a :b | a + b ])) ifFalse: [ Error signal: 'G.5 check' ]. "
+            "{ inline. elapsed }")
+
+
+# ADR-027 C.6: the tree of the tag v0.2.0, the inline gap's other build (`--build v0.2.0=v0.2.0`).
+GAP_ROLE = "v0.2.0"
+
+
+def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
+    """The levers' follow-ups' sets (ADR-027 A.2, C.6, C.8, D.3): ``lever-p5`` on the owner's
+    Windows machine — the factorial session of the heap's form and thin LTO, the base, ``heap``,
+    ``lto`` and their ``candidate`` (both levers) at L0 and L1 on every target and guard row, and
+    as data ``zeroed`` (the base with the feature ``zeroed-semispaces``), the heap under D62's
+    switch (``heap+switch``) and the switch alone (``switch``, run with the switch) on ``interp``
+    under the reference executor, the reference suite and the commit charge —; and ``lever-lto``
+    on the release machine — the base and ``lto`` on thin LTO's target rows at five rounds, the
+    guard rows at three (D63 item 2), the clean build at L0, and ``diag.inline-gap`` (C.6): the
+    scaling bench on 15 workers (unbracketed, as P2.3 and P4.5 ran it) and P2.3's cold doit of
+    G.5's 10 µs bodies, alternating, on the tag v0.2.0's tree and on the base's, three rounds, only
+    where ``--build v0.2.0=v0.2.0`` names that tree."""
+    out: dict[str, Study] = {}
+    guards = guard_rows(facts)
+    default = default_workers(facts)
+    build_time = Command("lto.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=3,
+                         layouts=("L0",), configs=("base-L0", "lto-L0"))
+
+    # lever-p5: four pairs over every target and guard row; the data configurations on three rows.
+    builds = (lever_pair("base") + lever_pair("heap") + lever_pair("lto") + lever_pair("candidate")
+              + lever_pair("base", "zeroed", ZEROED_FEATURES) + lever_pair("switch"))
+    configs = [Config(b.name, k, run_args=(ZEROED_SWITCH,) if b.role == "switch" else ())
+               for k, b in enumerate(builds)]
+    configs += [Config(f"heap+switch-{layout}", 2 + k, run_args=(ZEROED_SWITCH,))
+                for k, layout in enumerate(("L0", "L1"))]
+    data = tuple(c.name for c in configs if level_of(c.name)[0] in ("zeroed", "heap+switch", "switch"))
+    pairs = ("base", "heap")
+    data_rows = tuple(c.name for c in configs if level_of(c.name)[0] in pairs) + data
+    rows = [replace(c, skip=c.skip + data) for c in guards]
+    rows += [
+        bench("heap.gc_costs", "gc_costs", "--only", "heap", "--workers", "1,15", workers="1,15", rounds=3,
+              skip=data),
+        bench("heap.commit", "platform_costs", "--only", "commit", workers="in-process", skip=data),
+        bench("heap.d59-sched", "sched_costs", "--only", "futures-demo,futures-loops,publication", "--workers",
+              "1", workers="1", rounds=3, skip=data),
+        bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference", skip=data),
+        Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
+        build_time,
+        # The data configurations' own rows, beside the pairs they are read against (zeroed and the
+        # switch alone over the base, the heap under the switch over the heap), at three rounds.
+        bench("data.interp-reference", "platform_costs", "--only", "interp", "--executors", "reference",
+              workers="reference", configs=data_rows, rounds=3),
+        replace(suite("data.suite-reference", None), configs=data_rows, rounds=3),
+    ]
+    out["lever-p5"] = replace(
+        lever_study("lever-p5", "the levers' follow-ups on the owner's Windows machine (ADR-027 A.1, A.2, D.3): the "
+                                "base, the heap's form for Windows alone, thin LTO and both (the candidate) at L0 and "
+                                "L1 on every target and guard row, one factorial session; zeroed-semispaces, the "
+                                "heap under D62's switch and the switch alone as data on interp, the reference suite "
+                                "and the commit charge",
+                    list(builds), rows, ("heap", "lto", "candidate"), ("Windows",)),
+        configs=tuple(configs), combines=(("candidate", ("heap", "lto")),))
+
+    # lever-lto: the release machine, thin LTO's targets at five rounds, the guard rows at three.
+    targets = ("G.interp-reference", "G.interp-1", "G.suite-reference", f"G.suite-{default}-default",
+               "G.family_costs-1", "G.family_costs-15")
+    gap_configs = ("base-L0", f"{GAP_ROLE}-L0")
+    rows = [c if c.id in targets else replace(c, rounds=min(c.rounds or 3, 3)) for c in guards]
+    rows = [replace(c, skip=c.skip + (f"{GAP_ROLE}-L0",)) for c in rows]
+    rows += [
+        build_time,
+        bench("diag.inline-gap.bench", "family_costs", "--only", "scaling", "--workers", "15", "--brackets", "off",
+              workers="15", configs=gap_configs, rounds=3),
+        Command("diag.inline-gap.doit", "probe", "manytalk run --workers 15 (G.5's cold doit)",
+                ("--workers", "15", "--eval", g5_doit(50, 100_000)), "15", configs=gap_configs, rounds=3),
+    ]
+    builds = lever_pair("base") + lever_pair("lto") + [Build(f"{GAP_ROLE}-L0", role=GAP_ROLE, layout="L0")]
+    out["lever-lto"] = replace(
+        lever_study("lever-lto", "thin LTO on the release machine (ADR-027 A.2, B.3, D.3): the base and thin LTO at "
+                                 "L0 and L1, its target rows at five rounds and the guard rows at three, the clean "
+                                 "build at L0; diag.inline-gap (C.6) on the tag v0.2.0's tree and the base's, three "
+                                 "rounds (--build v0.2.0=v0.2.0)",
+                    builds, rows, ("lto",), ("macOS",)),
+        optional=(GAP_ROLE,))
     return out
 
 
@@ -1631,6 +1748,7 @@ class Hold:
     clock_peak: float | None = None
     warm_ms: int = 0
     runs_given: bool = True
+    levers: dict = field(default_factory=dict)
 
     def reading(self) -> float | None:
         return self.read_cpu()
@@ -1798,7 +1916,8 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
             "kind_of_command": command.kind,
             "build": {"name": build.name, "role": build.role, "layout": build.layout,
                       "commit": binaries.info.get("commit", hold.commit),
-                      "rustflags": (binaries.effective or build).rustflags, "run_args": list(config.run_args)},
+                      "rustflags": (binaries.effective or build).rustflags, "run_args": list(config.run_args),
+                      "levers": hold.levers.get(build.role)},
             "status": status,
             "timed_out": timed_out,
             "readings": {
@@ -2068,6 +2187,7 @@ def resolve_commits(repo: Path, items) -> dict[str, str]:
     out = {}
     for item in items or []:
         role, sep, name = item.partition("=")
+        role = role.partition(":")[0]
         if not sep or not role or not name:
             raise RuntimeError(f"--build takes ROLE=COMMIT, not {item!r}")
         full = git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
@@ -2075,6 +2195,44 @@ def resolve_commits(repo: Path, items) -> dict[str, str]:
             raise RuntimeError(f"--build {item}: no commit {name!r} in {repo}")
         out[role] = full
     return out
+
+
+def build_levers(items, study: Study | None = None) -> dict[str, list[str]]:
+    """The levers each role combines (ADR-027 C.4): the set's own (``Study.combines``), and those
+    ``--build ROLE:LEVERS=COMMIT`` names, ``LEVERS`` joined by ``+`` (``candidate:heap+lto``) — a
+    role spelled ``heap+lto`` would read as one of the heap's configurations (:func:`lever_family`).
+    A malformed item stops the run."""
+    out = {role: list(levers) for role, levers in (study.combines if study else ())}
+    for item in items or []:
+        role, sep, levers = item.partition("=")[0].partition(":")
+        if not sep:
+            continue
+        names = [n for n in levers.split("+") if n]
+        if not role or not names or any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", n) for n in names):
+            raise RuntimeError(f"--build takes ROLE:LEVER+LEVER=COMMIT, not {item!r}")
+        out[role] = names
+    return out
+
+
+def without_unnamed(study: Study, roles) -> Study:
+    """``study`` without the builds of its optional roles that ``roles`` (the ``--build`` items'
+    roles) do not name, their configurations and the commands left without one (ADR-027 C.8:
+    ``lever-lto``'s inline gap runs only when ``--build v0.2.0=v0.2.0`` names its tree)."""
+    named = {item.partition("=")[0].partition(":")[0] for item in roles or []}
+    dropped = {k for k, b in enumerate(study.builds) if b.role in study.optional and b.role not in named}
+    if not dropped:
+        return study
+    index = {}
+    builds = []
+    for k, build in enumerate(study.builds):
+        if k not in dropped:
+            index[k] = len(builds)
+            builds.append(build)
+    configs = tuple(replace(c, build=index[c.build]) for c in study.configs if c.build not in dropped)
+    gone = {c.name for c in study.configs if c.build in dropped}
+    kept = replace(study, builds=tuple(builds), configs=configs)
+    commands = tuple(c for c in study.commands if kept.configs_of(c) and not set(c.configs) & gone)
+    return replace(kept, commands=commands)
 
 
 def is_default_build(build: Build) -> bool:
@@ -2466,8 +2624,10 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             outcome = "the toolchain moved"
             return 1
         commit = git(repo, "rev-parse", "HEAD")
-        # ADR-026 B.6 item 4: the commits the set's roles build (--build ROLE=COMMIT).
+        # ADR-026 B.6 item 4: the commits the set's roles build (--build ROLE=COMMIT); ADR-027 C.4:
+        # the levers a role combines (--build ROLE:LEVERS=COMMIT, the set's own).
         args.commits = resolve_commits(repo, getattr(args, "build", None))
+        levers = build_levers(getattr(args, "build", None), study)
         if facts.system not in study.systems:
             say(log, f"note: {study.name} is planned for {', '.join(study.systems)}, not {facts.system}")
         if lock is not None:
@@ -2556,7 +2716,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
                     args.tries if hold_run else 1, args.limit, args.pad, args.runs or study.rounds or 5, args.quick,
                     out, log, commit, version, measurement=hold_run, perf=perf,
                     clock_peak=getattr(args, "clock_peak", None), warm_ms=getattr(args, "warm_ms", None) or 0,
-                    runs_given=args.runs is not None)
+                    runs_given=args.runs is not None, levers=levers)
         records.write(json.dumps({
             "kind": "hold",
             "set": study.name,
@@ -2579,6 +2739,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             "lock": str(lock) if lock else None,
             "builds": [{"name": b.name, "features": list(b.features), "rustflags": b.rustflags,
                         "cargo_env": dict(b.cargo_env), "tree": str(bin_.tree), "role": b.role,
+                        "levers": levers.get(b.role),
                         "layout": b.layout, "info": bin_.info,
                         "built": bin_.built, "wrote_image": bin_.wrote_image,
                         "manytalk": describe_file(bin_.manytalk), "code": digest,
@@ -3152,16 +3313,24 @@ def mean_row(rows: dict[str, dict], lever: str, base: str = "base") -> dict | No
     return ratio_row(combined, lever, base)
 
 
-LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4 a); the crate-alone form when it "
-                      "recovers 80 % of the whole build's gain (E.4 c); price: a clean build under twice the base's",
-               "heap": "V4's numbers: every target row's time over zeroed-semispaces' at most 1 + σ at both layouts; "
-                       "price: the commit charge within 10 % of the base's",
+LEVER_RULES = {"cgu": "interp's geometric mean at most 0.98 at both layouts (E.4 a); the crate-alone form's share of "
+                      "the whole build's gain and the clean build's time recorded (D64)",
+               "heap": "the reference suite or interp's geometric mean at most 0.98 of the base's at both layouts "
+                       "(ADR-027 A.2, D62 item 4); price: the commit charge and the suites' peak commit within 10 % "
+                       "of the base's; the remainder against zeroed-semispaces recorded, not checked",
+               "lto": "interp's geometric mean or a suite at most 0.98 at both layouts on one machine (ADR-027 A.2; "
+                      "ADR-021 E.4 a's 2 %); price: none checked (D64), the clean build's time and the binary's size "
+                      "recorded",
                "segment": "at least 10 % on the small allocations, or 2 % on a suite, at both layouts; price: the "
                           "suites' peak commit within 10 % of the base's",
                "timer": "N2.1's probe at most 2.5 ms a sleep under each executor; price: the suites at 15 and 63 "
                         "workers within 1 + σ",
                "cache": "at least 2 % on the reference suite at both layouts; price: level0_costs --only idle within "
                         "1 + σ, the cache at most 64 KiB a worker (its entries, the integrator's ruling)"}
+
+# Builds read beside a lever as data, with no rule of their own (ADR-027 A.2: zeroed-semispaces and
+# D62's switch, alone and under the heap's form).
+DATA_BUILDS = ("zeroed", "switch", "heap+switch")
 
 
 # D63's proxies for keep's (ii): a lever of TARGETS_ALONE read on the set's other rows through the
@@ -3174,22 +3343,104 @@ HEAP_TARGETS = ("G.suite-reference", "G.tx_costs", "heap.gc_costs", "heap.commit
 
 def lever_family(name: str) -> str | None:
     """The rules a lever's build follows by its name (``cgu-all`` → ``cgu``, an extra ``cache-addr``
-    → ``cache``)."""
+    → ``cache``); a build read as data (:data:`DATA_BUILDS`) has none."""
+    if name in DATA_BUILDS:
+        return None
     for family in LEVER_RULES:
         if name == family or name.startswith(family + "-") or name.startswith(family + "+"):
             return family
     return None
 
 
+def gains(r: dict, threshold: float = 0.98) -> bool:
+    """A.1's rule (i) on one row or mean: at most ``threshold`` at both layouts, the gain below 1 − σ."""
+    return r["rho0"] <= threshold and r["rho1"] <= threshold and max(r["rho0"], r["rho1"]) < 1 - r["sigma"]
+
+
+def family_rules(family: str | None, rows: dict, lever: str, base: str = "base", sizes: dict | None = None) -> dict:
+    """A lever family's rules (i) and (iii) for ``lever`` over ``base`` on a set's ``rows`` (each ``{(build,
+    layout): [values]}``): what each rule computes — ``interp``'s mean, a suite, the probe, the
+    small allocations — and its verdict ``i``, and the prices (iii) checked or recorded. Since
+    slice WS-P5.1 (ADR-027 C.4) the same for any pair: a candidate read under each family it names,
+    the factorial's pair of both levers over the other lever's."""
+    out: dict = {}
+    ratios = {row: r for row, r in ((row, ratio_row(t, lever, base)) for row, t in rows.items()) if r is not None}
+    interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
+    if family in ("cgu", "heap", "lto") and interp:
+        out["interp_mean"] = mean_row(interp, lever, base)
+    mean = out.get("interp_mean")
+    if family == "cgu" and mean:
+        out["i"] = gains(mean)
+    if family in ("heap", "lto"):
+        suites = {row: r for row, r in ratios.items() if row.startswith("G.suite") and "| wall" in row
+                  and (family == "lto" or row.startswith("G.suite-reference"))}
+        out["suites"] = suites
+        out["i"] = bool(mean and gains(mean)) or any(gains(r) for r in suites.values())
+    if family == "cache":
+        suite = next((r for row, r in ratios.items() if row.startswith("G.suite-reference | wall")), None)
+        if suite:
+            out["i"] = max(suite["rho0"], suite["rho1"]) <= 0.98 and max(suite["rho0"], suite["rho1"]) < 1 - suite["sigma"]
+    if family == "segment":
+        small = [r for row, r in ratios.items() if "small" in row.lower() and "commit" in row.split(" | ")[0]]
+        suites = [r for row, r in ratios.items() if "suite" in row and "| wall" in row]
+        ok_small = bool(small) and all(max(r["rho0"], r["rho1"]) <= 0.90 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"]
+                                        for r in small)
+        out["i"] = ok_small or any(gains(r) for r in suites)
+    if family == "timer":
+        # N2.1's probe, 200 sleeps of 1 ms under each executor: its column `ms per sleep`.
+        probe = {row: t for row, t in rows.items()
+                 if row.startswith("ts.timer") and "N2.1" in row and row.endswith("| ms per sleep")}
+        per_sleep = {f"{row} ({layout})": statistics.median(t[(lever, layout)]) for row, t in probe.items()
+                     for layout in ("L0", "L1") if t.get((lever, layout))}
+        out["probe_ms_a_sleep"] = per_sleep
+        out["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
+    if family == "heap" and any(b == "zeroed" for (b, _) in (k for t in rows.values() for k in t)):
+        # The heap's remainder against zeroed-semispaces (A.2, D62 item 4): recorded, not checked —
+        # on every time row both ran.
+        v4 = {row: ratio_row(t, lever, base="zeroed") for row, t in rows.items() if "| peak commit" not in row}
+        out["against_zeroed"] = {row: r for row, r in v4.items() if r is not None}
+    # (iii) A.2's price, by family: the commit charge — the probe's and the suites' peak commit —
+    # within 10 % (heap, segment); the suites at 15 and 63 workers within 1 + σ (timer);
+    # level0_costs' idle rows within 1 + σ (cache); the clean build's time and the binary's size,
+    # recorded (cgu, lto: D64).
+    prices = {}
+    for row, r in ratios.items():
+        peak = "| peak commit" in row and not row.split(" | ")[0].endswith(".build")
+        if peak and family in ("heap", "segment") and (family == "heap" or "suite" in row):
+            prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"],
+                           "within_10_percent": max(r["rho0"], r["rho1"]) <= 1.10}
+        within = max(r["rho0"], r["rho1"]) <= 1 + r["sigma"]
+        if family == "timer" and "| wall" in row and ("suite-15" in row or "suite-63" in row):
+            prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
+        if family == "cache" and row.startswith("cache.level0-idle"):
+            prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
+    if family in ("cgu", "lto"):
+        for row, t in rows.items():
+            if row.split(" | ")[0].endswith(".build") and "| wall" in row and t.get((base, "L0")) and t.get((lever, "L0")):
+                ratio = statistics.median(t[(lever, "L0")]) / statistics.median(t[(base, "L0")])
+                prices[row] = {"ratio": ratio, "recorded": "D64"}
+        here, there = (sizes or {}).get((lever, "L0")), (sizes or {}).get((base, "L0"))
+        if family == "lto" and here and there:
+            prices["the binary's size at L0"] = {"ratio": here / there, "bytes": here, "base_bytes": there,
+                                                 "recorded": "D64"}
+    out["iii_prices"] = prices
+    return out
+
+
 def keep_verdicts(records: list[dict]) -> dict:
     """ADR-026 A.1 on a lever set's records: per machine and set, every row's ρ₀, ρ₁ and σ for each
-    lever build against the base pair (and the heap's new path against zeroed-semispaces), and per
-    lever each rule's verdict on that machine — (i) its threshold at both layouts, every gain below
-    1 − σ, (ii) no ρ above 1 + σ on any row, (iii) its price —; the analysis slice states them. One
-    try a run (:func:`last_tries`); each command's rows read over all its runs
-    (:func:`command_rows`); beside the verdicts the rows not paired across every configuration of
-    their part (``unpaired``), rows whose cells did not split (``unsplit``), names a table gave
-    twice (``repeated``) and the time columns read as parameters (``constant_times``)."""
+    lever build against the base pair, and per lever each rule's verdict on that machine — (i) its
+    threshold at both layouts, every gain below 1 − σ, (ii) no ρ above 1 + σ on any row, (iii) its
+    price —; the analysis slice states them. One try a run (:func:`last_tries`); each command's
+    rows read over all its runs (:func:`command_rows`); beside the verdicts the rows not paired
+    across every configuration of their part (``unpaired``), rows whose cells did not split
+    (``unsplit``), names a table gave twice (``repeated``) and the time columns read as parameters
+    (``constant_times``). Since slice WS-P5.1 (ADR-027 C.4): a candidate whose ``--build
+    ROLE:LEVERS`` named its levers gets each named family's (i) and (iii) on its rows beside its
+    (ii) (``families``); a lever one of whose candidates combines it with another lever present in
+    the set gets its rules read over that lever's pair too (``factorial``: the pair of both over the
+    other's, A.1); the heap reads against the base, zeroed-semispaces beside it as data; the
+    builds of :data:`DATA_BUILDS` are data; the diagnostics' commands (``diag.``) are not read."""
     machines: dict[tuple, dict] = {}
     holds = {}
     for record in records:
@@ -3197,13 +3448,22 @@ def keep_verdicts(records: list[dict]) -> dict:
             m = record.get("machine") or {}
             holds[record.get("set")] = (m.get("system"), m.get("model") or m.get("processor"))
     runs: dict[tuple, list[dict]] = {}
+    combined: dict[tuple, dict[str, list[str]]] = {}
+    sizes: dict[tuple, dict[tuple, int]] = {}
     for record in last_tries([r for r in records if r.get("kind") == "run"]):
         if record.get("status") != 0 or not str(record.get("set", "")).startswith("lever-"):
             continue
-        if not level_of(record.get("config", ""))[1]:
+        name, layout = level_of(record.get("config", ""))
+        if not layout or str(record.get("command", "")).startswith("diag."):
             continue
         machine_key = holds.get(record.get("set"), ("?", "?"))
         runs.setdefault((machine_key, record["set"], record["command"]), []).append(record)
+        levers = (record.get("build") or {}).get("levers")
+        if levers:
+            combined.setdefault((machine_key, record["set"]), {})[name] = list(levers)
+        size = (record.get("binary") or {}).get("size")
+        if size:
+            sizes.setdefault((machine_key, record["set"]), {})[(name, layout)] = size
     reading: dict[tuple, dict] = {}
     for (machine_key, set_name, command), group in runs.items():
         read = command_rows(group)
@@ -3227,75 +3487,42 @@ def keep_verdicts(records: list[dict]) -> dict:
         builds = sorted({b for r in rows.values() for (b, _) in r} - {"base"})
         report = {"machine": {"system": machine_key[0], "model": machine_key[1]}, "set": set_name, "levers": {},
                   **reading.get((machine_key, set_name), {})}
-        for lever in builds:
-            family = lever_family(lever)
-            ratios = {row: ratio_row(t, lever) for row, t in rows.items()}
+        combines = combined.get((machine_key, set_name), {})
+        set_sizes = sizes.get((machine_key, set_name), {})
+
+        def above(lever: str, base: str = "base") -> tuple[dict, list[str]]:
+            ratios = {row: ratio_row(t, lever, base) for row, t in rows.items()}
             ratios = {row: r for row, r in ratios.items() if r is not None}
             # (ii) reads the time rows; a peak commit is a price (iii).
-            worse = {row: r for row, r in ratios.items()
-                     if "| peak commit" not in row and max(r["rho0"], r["rho1"]) > 1 + r["sigma"]}
-            verdict = {"family": family, "rule": LEVER_RULES.get(family), "rows": ratios,
-                       "ii_rows_above": sorted(worse), "ii": not worse,
+            worse = sorted(row for row, r in ratios.items()
+                           if "| peak commit" not in row and max(r["rho0"], r["rho1"]) > 1 + r["sigma"])
+            return ratios, worse
+
+        for lever in builds:
+            family = lever_family(lever)
+            ratios, worse = above(lever)
+            named = combines.get(lever)
+            rule = LEVER_RULES.get(family)
+            if named:
+                rule = f"a candidate of {' and '.join(named)}: each family's (i) and (iii) on its rows beside (ii)"
+            elif lever in DATA_BUILDS:
+                rule = "data (ADR-027 A.2): no rule of its own"
+            verdict = {"family": family, "rule": rule, "rows": ratios, "ii_rows_above": worse, "ii": not worse,
                        # The commands (ii) read for this lever: under D63 on the owner's Windows
                        # machine its target rows and prices alone, the guard rows the candidate's.
                        "ii_commands": sorted({row.split(" | ")[0] for row in ratios})}
-            interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
-            if family == "cgu" and interp:
-                mean = mean_row(interp, lever)
-                verdict["interp_mean"] = mean
-                if mean:
-                    verdict["i"] = (mean["rho0"] <= 0.98 and mean["rho1"] <= 0.98
-                                    and max(mean["rho0"], mean["rho1"]) < 1 - mean["sigma"])
-            if family == "cache":
-                suite = next((r for row, r in ratios.items() if row.startswith("G.suite-reference | wall")), None)
-                if suite:
-                    verdict["i"] = max(suite["rho0"], suite["rho1"]) <= 0.98 and max(suite["rho0"], suite["rho1"]) < 1 - suite["sigma"]
-            if family == "segment":
-                small = [r for row, r in ratios.items() if "small" in row.lower() and "commit" in row.split(" | ")[0]]
-                suites = [r for row, r in ratios.items() if "suite" in row and "| wall" in row]
-                ok_small = bool(small) and all(max(r["rho0"], r["rho1"]) <= 0.90 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"]
-                                                for r in small)
-                ok_suite = any(max(r["rho0"], r["rho1"]) <= 0.98 and max(r["rho0"], r["rho1"]) < 1 - r["sigma"] for r in suites)
-                verdict["i"] = ok_small or ok_suite
-            if family == "timer":
-                # N2.1's probe, 200 sleeps of 1 ms under each executor: its column `ms per sleep`.
-                probe = {row: t for row, t in rows.items()
-                         if row.startswith("ts.timer") and "N2.1" in row and row.endswith("| ms per sleep")}
-                per_sleep = {f"{row} ({layout})": statistics.median(t[(lever, layout)]) for row, t in probe.items()
-                             for layout in ("L0", "L1") if t.get((lever, layout))}
-                verdict["probe_ms_a_sleep"] = per_sleep
-                verdict["i"] = bool(per_sleep) and all(v <= 2.5 for v in per_sleep.values())
-            if family == "heap" and "+" not in lever and any(b == "zeroed" for b in builds):
-                # A.2's target rows of the heap: V4's that survived placement — interp, the reference
-                # suite, the collector's heap rows, commit and D59's rows but the long rollback —, for
-                # the new path and an extra of its own (B.1 (c) beside (d), D62's question 4, on the
-                # rows it ran); not a configuration under D62's switch (`heap+switch`), which is data.
-                v4 = {row: ratio_row(t, lever, base="zeroed") for row, t in rows.items()
-                      if "| peak commit" not in row
-                      and (row.split(" | ")[0] in HEAP_TARGETS or row.startswith("G.interp"))}
-                v4 = {row: r for row, r in v4.items() if r is not None}
-                verdict["against_zeroed"] = v4
-                verdict["i"] = bool(v4) and all(max(r["rho0"], r["rho1"]) <= 1 + r["sigma"] for r in v4.values())
-            # (iii) A.2's price, by family: a clean build's time (cgu); the commit charge — the probe's
-            # and the suites' peak commit — within 10 % (heap, segment); the suites at 15 and 63
-            # workers within 1 + σ (timer); level0_costs' idle rows within 1 + σ (cache).
-            prices = {}
-            for row, r in ratios.items():
-                peak = "| peak commit" in row and not row.startswith("cgu.build")
-                if peak and family in ("heap", "segment") and (family == "heap" or "suite" in row):
-                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"],
-                                   "within_10_percent": max(r["rho0"], r["rho1"]) <= 1.10}
-                within = max(r["rho0"], r["rho1"]) <= 1 + r["sigma"]
-                if family == "timer" and "| wall" in row and ("suite-15" in row or "suite-63" in row):
-                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
-                if family == "cache" and row.startswith("cache.level0-idle"):
-                    prices[row] = {"ratio_l0": r["rho0"], "ratio_l1": r["rho1"], "sigma": r["sigma"], "within": within}
-            if family == "cgu":
-                for row, t in rows.items():
-                    if row.startswith("cgu.build") and "| wall" in row and t.get(("base", "L0")) and t.get((lever, "L0")):
-                        ratio = statistics.median(t[(lever, "L0")]) / statistics.median(t[("base", "L0")])
-                        prices[row] = {"ratio": ratio, "under_twice": ratio < 2.0}
-            verdict["iii_prices"] = prices
+            verdict.update(family_rules(family, rows, lever, sizes=set_sizes))
+            if named:
+                verdict["families"] = {f: family_rules(lever_family(f), rows, lever, sizes=set_sizes) for f in named}
+            # A.1's factorial: a lever a candidate combines with another lever of the set is read over
+            # that lever's pair as well — the pair of both over the other's, what ships where it is kept.
+            for candidate, levers in combines.items():
+                if lever in levers and candidate in builds:
+                    for other in (o for o in levers if o != lever and o in builds):
+                        pair_ratios, pair_worse = above(candidate, other)
+                        verdict.setdefault("factorial", {})[other] = {
+                            "pair": candidate, "over": other, "rows": pair_ratios, "ii_rows_above": pair_worse,
+                            "ii": not pair_worse, **family_rules(family, rows, candidate, other, set_sizes)}
             report["levers"][lever] = verdict
         # D63 on the release machine: a lever of TARGETS_ALONE ran its target rows alone; its (ii)
         # on the set's other rows is the whole build in one unit's, whose change contains its own.
@@ -3305,19 +3532,51 @@ def keep_verdicts(records: list[dict]) -> dict:
                 continue
             others = sorted(set(whole_v["rows"]) - set(alone_v["rows"]))
             if others:
-                above = [row for row in others if row in whole_v["ii_rows_above"]]
-                alone_v["ii_proxy"] = {"by": whole_name, "rows": others, "rows_above": above,
+                hit = [row for row in others if row in whole_v["ii_rows_above"]]
+                alone_v["ii_proxy"] = {"by": whole_name, "rows": others, "rows_above": hit,
                                        "commands": sorted({row.split(" | ")[0] for row in others})}
                 alone_v["ii_own"] = alone_v["ii"]
-                alone_v["ii"] = alone_v["ii"] and not above
+                alone_v["ii"] = alone_v["ii"] and not hit
         if "cgu-all" in report["levers"] and "cgu-interp" in report["levers"]:
             whole, alone = (report["levers"][n].get("interp_mean") for n in ("cgu-all", "cgu-interp"))
             if whole and alone:
-                gains = [(1 - alone[k]) / (1 - whole[k]) if whole[k] < 1 else None for k in ("rho0", "rho1")]
-                report["crate_alone_share"] = gains
-                report["crate_alone_chosen"] = all(g is not None and g >= 0.8 for g in gains)
+                shares = [(1 - alone[k]) / (1 - whole[k]) if whole[k] < 1 else None for k in ("rho0", "rho1")]
+                report["crate_alone_share"] = shares
+                report["crate_alone_recorded"] = "D64"
         out[f"{machine_key[0]} {set_name}"] = report
     return out
+
+
+def rules_text(v: dict) -> list[str]:
+    """The lines of one reading of a family's rules (:func:`family_rules`): ``interp``'s mean, the
+    suites and the probe it computed, (i), and the prices (iii) checked or recorded."""
+    lines = []
+    if v.get("interp_mean"):
+        m = v["interp_mean"]
+        lines.append(f"interp's geometric mean: ρ₀ {m['rho0']:.3f}, ρ₁ {m['rho1']:.3f}, σ {m['sigma']:.3f}")
+    for row, r in sorted((v.get("suites") or {}).items()):
+        lines.append(f"{row}: ρ₀ {r['rho0']:.3f}, ρ₁ {r['rho1']:.3f}, σ {r['sigma']:.3f}")
+    if v.get("probe_ms_a_sleep"):
+        lines.append("N2.1's probe, ms a sleep: " + ", ".join(f"{k}: {x:.3f}" for k, x in v["probe_ms_a_sleep"].items()))
+    prices = []
+    for row, price in (v.get("iii_prices") or {}).items():
+        if "bytes" in price:
+            prices.append(f"{row}: {price['bytes']} bytes, {price['ratio']:.3f} of the base's (recorded, D64)")
+        elif "recorded" in price:
+            prices.append(f"{row}: {price['ratio']:.2f} of the base's (recorded, D64)")
+        elif "within_10_percent" in price:
+            prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's "
+                          f"({'within' if price['within_10_percent'] else 'beyond'} 10 %)")
+        else:
+            prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's, σ "
+                          f"{price['sigma']:.3f} ({'within' if price['within'] else 'beyond'} 1 + σ)")
+    lines.append(f"(i) threshold: {v.get('i', 'not computed here')}; (iii) prices: "
+                 + ("; ".join(prices) if prices else "none read here"))
+    if v.get("against_zeroed") is not None:
+        hit = sum(1 for r in v["against_zeroed"].values() if max(r["rho0"], r["rho1"]) > 1 + r["sigma"])
+        lines.append(f"against zeroed-semispaces (recorded, not checked; D62 item 4): {len(v['against_zeroed'])} rows, "
+                     f"{hit} above 1 + σ")
+    return lines
 
 
 def print_verdicts(verdicts: dict) -> None:
@@ -3330,36 +3589,27 @@ def print_verdicts(verdicts: dict) -> None:
                 flag = "**yes**" if max(r["rho0"], r["rho1"]) > 1 + r["sigma"] else ""
                 shown = row.replace("|", "\\|")  # a row's name holds the cells' separator
                 print(f"| {shown} | {r['rho0']:.3f} | {r['rho1']:.3f} | {r['sigma']:.3f} | {flag} |")
-            if v.get("interp_mean"):
-                m = v["interp_mean"]
-                print(f"\ninterp's geometric mean: ρ₀ {m['rho0']:.3f}, ρ₁ {m['rho1']:.3f}, σ {m['sigma']:.3f}")
-            if v.get("probe_ms_a_sleep"):
-                print("\nN2.1's probe, ms a sleep: " + ", ".join(f"{k}: {x:.3f}" for k, x in v["probe_ms_a_sleep"].items()))
-            prices = []
-            for row, price in v["iii_prices"].items():
-                if "under_twice" in price:
-                    prices.append(f"{row}: {price['ratio']:.2f} of the base's "
-                                  f"({'under' if price['under_twice'] else 'not under'} twice)")
-                elif "within_10_percent" in price:
-                    prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's "
-                                  f"({'within' if price['within_10_percent'] else 'beyond'} 10 %)")
-                else:
-                    prices.append(f"{row}: {price['ratio_l0']:.3f} and {price['ratio_l1']:.3f} of the base's, σ "
-                                  f"{price['sigma']:.3f} ({'within' if price['within'] else 'beyond'} 1 + σ)")
-            print(f"\n(i) threshold: {v.get('i', 'not computed here')}; (ii) no row above 1 + σ: {v['ii']}"
+            print()
+            print(f"(ii) no row above 1 + σ: {v['ii']}"
                   + (f" ({len(v['ii_rows_above'])} rows above)" if v["ii_rows_above"] else "")
-                  + "; (iii) prices: " + ("; ".join(prices) if prices else "none read here"))
-            print(f"\n(ii) read on: {', '.join(v.get('ii_commands') or []) or 'no row'}")
+                  + f"; read on: {', '.join(v.get('ii_commands') or []) or 'no row'}")
+            if v.get("family"):
+                for line in rules_text(v):
+                    print(line)
+            for family, rules in (v.get("families") or {}).items():
+                print(f"\nas {family} (ADR-027 C.4): " + "; ".join(rules_text(rules)))
+            for other, f in (v.get("factorial") or {}).items():
+                print(f"\nthe factorial (ADR-027 A.1): {f['pair']} over {other}'s pair — (ii) no row above 1 + σ: "
+                      f"{f['ii']}" + (f" ({len(f['ii_rows_above'])} rows above)" if f["ii_rows_above"] else "")
+                      + "; " + "; ".join(rules_text(f)))
             if v.get("ii_proxy"):
                 proxy = v["ii_proxy"]
-                above = f"{len(proxy['rows_above'])} rows above 1 + σ" if proxy["rows_above"] else "none above 1 + σ"
-                print(f"(ii) on {', '.join(proxy['commands'])} read through {proxy['by']} (D63): {above}; "
+                hit = f"{len(proxy['rows_above'])} rows above 1 + σ" if proxy["rows_above"] else "none above 1 + σ"
+                print(f"(ii) on {', '.join(proxy['commands'])} read through {proxy['by']} (D63): {hit}; "
                       f"its own rows: {v['ii_own']}")
-            if v.get("against_zeroed") is not None:
-                print(f"against zeroed-semispaces (A.2's V4 numbers) on {len(v['against_zeroed'])} rows")
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
-                  f"chosen (at least 80 % at both): {report['crate_alone_chosen']}")
+                  "recorded (D64)")
         unpaired = report.get("unpaired") or []
         print(f"\nrows not paired across every configuration of their part: {len(unpaired) or 'none'}")
         if unpaired:
@@ -3367,11 +3617,11 @@ def print_verdicts(verdicts: dict) -> None:
             for u in unpaired:
                 print(f"| {u['command']} | {u['part']} | {u['row'].replace('|', chr(92) + '|')} | "
                       f"{', '.join(u['missing'])} |")
-        for field, what in (("unsplit", "rows whose cells did not split as their header (not read)"),
-                            ("repeated", "names a table gave twice (numbered)"),
-                            ("constant_times", "time columns the same in every run (read as parameters)")):
-            if report.get(field):
-                print(f"\n{what}: " + "; ".join(report[field]))
+        for field_name, what in (("unsplit", "rows whose cells did not split as their header (not read)"),
+                                 ("repeated", "names a table gave twice (numbered)"),
+                                 ("constant_times", "time columns the same in every run (read as parameters)")):
+            if report.get(field_name):
+                print(f"\n{what}: " + "; ".join(report[field_name]))
         print()
 
 
@@ -3599,6 +3849,12 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimeError as error:
         parser.error(str(error))
     args.build = (args.build or []) + list(args.extra or [])
+    try:
+        build_levers(args.build, study)
+    except RuntimeError as error:
+        parser.error(str(error))
+    # ADR-027 C.8: an optional role's builds and rows only where --build names it.
+    study = without_unnamed(study, args.build)
     if (args.runs is not None and args.runs < 1) or args.tries < 1:
         parser.error("--runs and --tries take 1 or more")
     if args.set == "stack2" and "stage2" not in choices:

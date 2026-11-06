@@ -1165,7 +1165,8 @@ class PlanAndKeepTests(unittest.TestCase):
                          "the loop's time columns, ms and ns per iteration")
         self.assertFalse(cache["ii"])
         self.assertEqual(ps.lever_family("cache-addr"), "cache")
-        self.assertEqual(ps.lever_family("heap+switch"), "heap")
+        self.assertEqual(ps.lever_family("heap+lto"), "heap", "a bare heap+lto reads as the heap's (C.4)")
+        self.assertIsNone(ps.lever_family("heap+switch"), "D62's switch is data (ADR-027 A.2)")
         self.assertIsNone(ps.lever_family("candidate"))
         mean = ps.mean_row({"a": {("base", "L0"): [1.0], ("base", "L1"): [1.0], ("x", "L0"): [0.9], ("x", "L1"): [0.9]},
                             "b": {("base", "L0"): [4.0], ("base", "L1"): [4.0], ("x", "L0"): [3.6],
@@ -1322,9 +1323,12 @@ class LeanGuardsTests(unittest.TestCase):
         self.assertEqual(len(levers["heap"]["against_zeroed"]), 4, "the suite, interp's two times, the collector")
         tip = levers["heap-c"]
         self.assertEqual(tip["family"], "heap")
-        self.assertFalse(tip["i"], "B.1 (c) misses V4's numbers here")
+        # Since ADR-027 C.4 the heap reads against the base (D62 item 4): (c) at 0.88 of it passes,
+        # its remainder against zeroed-semispaces, 1.10, recorded beside it.
+        self.assertTrue(tip["i"], "the suite and interp at 0.88 of the base's")
         self.assertEqual({row.split(" | ")[0] for row in tip["against_zeroed"]}, {"G.suite-reference",
                                                                                     "G.interp-reference"})
+        self.assertTrue(all(abs(r["rho0"] - 1.1) < 1e-9 for r in tip["against_zeroed"].values()))
         self.assertEqual(tip["ii_commands"], ["G.interp-reference", "G.suite-reference"])
         self.assertNotIn("i", levers["zeroed"], "a reference has no rule of its own")
 
@@ -1545,6 +1549,168 @@ class PlanSplitTests(unittest.TestCase):
         self.assertEqual(ps.split_source("G.family_costs-1", "macOS"), ("G.family_costs", 0.608))
         self.assertEqual(ps.split_source("G.interp-1", "Linux"), ("G.interp", 0.5))
         self.assertEqual(ps.split_source("G.tx_costs", "Windows"), (None, 1.0))
+
+
+def with_levers(runs: list[dict], **levers: list[str]) -> list[dict]:
+    """``runs`` with each build's levers in its record, as ``--build ROLE:LEVERS=COMMIT`` (or the
+    set's own) gives them (ADR-027 C.4)."""
+    for run in runs:
+        name = ps.level_of(run["config"])[0]
+        run["build"] = {"levers": levers.get(name)}
+    return runs
+
+
+class FollowUpsKeepTests(unittest.TestCase):
+    """ADR-027 C.4 and C.8 (slice WS-P5.1): a candidate names its levers and keep prints each named
+    family's (i) and (iii) beside its (ii); the factorial reads each lever over the other lever's
+    pair as well; the heap and thin LTO against the base, zeroed-semispaces beside it as data; the
+    codegen unit's twice the build and 80 % share recorded (D64); the round's two sets."""
+
+    def test_a_candidate_is_read_under_each_lever_it_names(self):
+        hold = {"kind": "hold", "set": "lever-candidate", "machine": {"system": "Windows", "processor": "AMD"}}
+        interp = lever_runs("lever-candidate", "G.interp-reference", at_both(base=50.0, candidate=48.5))
+        timer = []
+        for config, per_sleep in at_both(base=15.6, candidate=2.0).items():
+            for k in range(3):
+                timer.append({"kind": "run", "set": "lever-candidate", "command": "ts.timer", "config": config,
+                              "round": k, "status": 0, "seconds": 9.0, "kind_of_command": "bench",
+                              "argv": ["/t/platform_costs-0123456789abcdef"],
+                              "stdout": timer_and_allocations(per_sleep, 50.0)})
+        suites = lever_runs("lever-candidate", "ts.suite-15", at_both(base=40.0, candidate=39.5))
+        records = [hold] + with_levers(interp + timer + suites, candidate=["cgu", "timer"])
+        candidate = ps.keep_verdicts(records)["Windows lever-candidate"]["levers"]["candidate"]
+        self.assertIsNone(candidate["family"])
+        self.assertIn("a candidate of cgu and timer", candidate["rule"])
+        self.assertEqual(sorted(candidate["families"]), ["cgu", "timer"])
+        self.assertAlmostEqual(candidate["families"]["cgu"]["interp_mean"]["rho0"], 0.97)
+        self.assertTrue(candidate["families"]["cgu"]["i"])
+        self.assertTrue(candidate["families"]["timer"]["i"], "N2.1's probe at 2.0 ms a sleep")
+        self.assertTrue(all(p["within"] for p in candidate["families"]["timer"]["iii_prices"].values()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts(ps.keep_verdicts(records))
+        self.assertIn("as cgu (ADR-027 C.4): interp's geometric mean: ρ₀ 0.970", out.getvalue())
+        self.assertIn("as timer (ADR-027 C.4): N2.1's probe", out.getvalue())
+
+    def test_the_factorial_session_reads_each_lever_over_the_others_pair(self):
+        hold = {"kind": "hold", "set": "lever-p5", "machine": {"system": "Windows", "processor": "AMD"}}
+        # The heap 4 % on interp alone and on top of thin LTO; thin LTO 3 % on its own, 1 % on top
+        # of the heap (what ships with both is the candidate over the heap: below the 2 %).
+        interp = lever_runs("lever-p5", "G.interp-reference",
+                            at_both(base=50.0, heap=48.0, lto=48.5, candidate=47.5))
+        suite = lever_runs("lever-p5", "G.suite-reference",
+                           at_both(base=40.0, heap=39.0, lto=39.6, candidate=38.6, zeroed=36.0))
+        records = [hold] + with_levers(interp + suite, candidate=["heap", "lto"])
+        levers = ps.keep_verdicts(records)["Windows lever-p5"]["levers"]
+        heap, lto = levers["heap"], levers["lto"]
+        self.assertTrue(heap["i"], "interp at 0.96 of the base's")
+        self.assertTrue(lto["i"], "interp at 0.97 of the base's")
+        self.assertEqual(sorted(heap["factorial"]), ["lto"])
+        over_lto = heap["factorial"]["lto"]
+        self.assertEqual((over_lto["pair"], over_lto["over"]), ("candidate", "lto"))
+        self.assertAlmostEqual(over_lto["interp_mean"]["rho0"], 47.5 / 48.5)
+        self.assertTrue(over_lto["i"], "the heap over thin LTO: 0.979")
+        over_heap = lto["factorial"]["heap"]
+        self.assertAlmostEqual(over_heap["interp_mean"]["rho0"], 47.5 / 48.0)
+        self.assertFalse(over_heap["i"], "thin LTO over the heap: 0.990, under the 2 %")
+        # The heap against zeroed-semispaces beside it, data; zeroed itself has no rule.
+        self.assertIn("G.suite-reference | wall, s", heap["against_zeroed"])
+        self.assertNotIn("i", levers["zeroed"])
+        self.assertIn("data", levers["zeroed"]["rule"])
+        self.assertEqual(sorted(levers["candidate"]["families"]), ["heap", "lto"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts(ps.keep_verdicts(records))
+        self.assertIn("the factorial (ADR-027 A.1): candidate over lto's pair", out.getvalue())
+
+    def test_the_prices_d64_retired_are_recorded_and_thin_ltos_size(self):
+        hold = {"kind": "hold", "set": "lever-lto", "machine": {"system": "macOS", "model": "Mac16,6"}}
+        interp = lever_runs("lever-lto", "G.interp-reference", at_both(base=50.0, lto=49.5))
+        build = lever_runs("lever-lto", "lto.build", {"base-L0": 20.0, "lto-L0": 45.0})
+        for run in interp:
+            run["binary"] = {"size": 5063408 if run["config"].startswith("base") else 5200000}
+        cgu = lever_runs("lever-cgu", "cgu.build", {"base-L0": 8.0, "cgu-all-L0": 17.0})
+        cgu_hold = {"kind": "hold", "set": "lever-cgu", "machine": {"system": "macOS", "model": "Mac16,6"}}
+        verdicts = ps.keep_verdicts([hold, cgu_hold] + interp + build + cgu
+                                    + lever_runs("lever-cgu", "G.interp-reference", at_both(base=50.0, cgu_all=48.0)))
+        lto = verdicts["macOS lever-lto"]["levers"]["lto"]
+        self.assertEqual(lto["family"], "lto")
+        self.assertFalse(lto["i"], "0.99 of the base's: under A.2's 2 %")
+        prices = lto["iii_prices"]
+        self.assertAlmostEqual(prices["lto.build | wall, s"]["ratio"], 2.25)
+        self.assertEqual(prices["the binary's size at L0"]["bytes"], 5200000)
+        cgu_prices = verdicts["macOS lever-cgu"]["levers"]["cgu-all"]["iii_prices"]
+        self.assertEqual(cgu_prices["cgu.build | wall, s"], {"ratio": 17.0 / 8.0, "recorded": "D64"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts(verdicts)
+        self.assertIn("cgu.build | wall, s: 2.12 of the base's (recorded, D64)", out.getvalue())
+        self.assertIn("the binary's size at L0: 5200000 bytes, 1.027 of the base's (recorded, D64)", out.getvalue())
+        self.assertNotIn("twice", out.getvalue())
+
+    def test_a_hold_records_the_levers_a_candidate_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            binaries = HoldTests.stand_ins(None, tmp)
+            study = ps.lever_study("lever-x", "stub", ps.lever_pair("base") + ps.lever_pair("candidate"),
+                                   [ps.bench("T.bench", "stub")], ("candidate",), ("Linux",))
+            args = HoldTests.args(None, tmp, build=["base=HEAD", "candidate:heap+lto=HEAD"], runs=None)
+            code, lines, _ = HoldTests.run_hold(None, study, args, binaries, [0.5] * 200)
+        self.assertEqual(code, 0)
+        runs = [line for line in lines if line.get("kind") == "run"]
+        self.assertEqual({r["config"]: r["build"]["levers"] for r in runs},
+                         {"base-L0": None, "base-L1": None, "candidate-L0": ["heap", "lto"],
+                          "candidate-L1": ["heap", "lto"]})
+        self.assertEqual([b["levers"] for b in lines[0]["builds"]], [None, None, ["heap", "lto"], ["heap", "lto"]])
+
+    def test_the_rounds_sets(self):
+        p5 = ps.studies(WINDOWS)["lever-p5"]
+        self.assertEqual([c.name for c in p5.configs],
+                         ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0",
+                          "candidate-L1", "zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1", "heap+switch-L0",
+                          "heap+switch-L1"])
+        self.assertEqual(dict(p5.combines), {"candidate": ("heap", "lto")})
+        configs = {c.name: c for c in p5.configs}
+        self.assertEqual(configs["switch-L1"].run_args, ("--zeroed-semispaces",))
+        self.assertEqual(p5.builds[configs["heap+switch-L0"].build].role, "heap")
+        self.assertEqual(p5.builds[configs["zeroed-L0"].build].features, ps.ZEROED_FEATURES)
+        under = {c.id: [x.name for x in p5.configs_of(c)] for c in p5.commands}
+        pairs = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1"]
+        for row in ("G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-63-default", "G.tx_costs",
+                    "G.family_costs-1", "G.family_costs-15", "heap.gc_costs", "heap.commit", "heap.d59-sched",
+                    "heap.d59-layers"):
+            self.assertEqual(under[row], pairs, row)
+        self.assertEqual(under["heap.charge"], [c.name for c in p5.configs], "the charge under every one")
+        self.assertEqual(under["lto.build"], ["base-L0", "lto-L0"])
+        self.assertEqual(under["data.suite-reference"][4:], ["zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1",
+                                                             "heap+switch-L0", "heap+switch-L1"])
+        rounds = {c.id: c.rounds for c in p5.commands}
+        self.assertEqual({k for k, v in rounds.items() if v == 3},
+                         {"G.family_costs-1", "G.family_costs-15", "heap.gc_costs", "heap.d59-sched", "lto.build",
+                          "data.interp-reference", "data.suite-reference"})
+        lto = ps.studies(RELEASE)["lever-lto"]
+        self.assertEqual(lto.systems, ("macOS",))
+        rounds = {c.id: c.rounds for c in lto.commands}
+        self.assertEqual(rounds["G.tx_costs"], 3, "a guard row alone at three (D63 item 2)")
+        self.assertIsNone(rounds["G.interp-1"], "a target at the set's five")
+        self.assertEqual([x.name for x in lto.configs_of(next(c for c in lto.commands
+                                                             if c.id == "diag.inline-gap.doit"))],
+                         ["base-L0", "v0.2.0-L0"])
+        doit = next(c for c in lto.commands if c.id == "diag.inline-gap.doit")
+        self.assertEqual(doit.kind, "probe")
+        self.assertEqual(doit.args[:3], ("--workers", "15", "--eval"))
+        self.assertIn("k := 100000. l := 50.", doit.args[3])
+        bench = next(c for c in lto.commands if c.id == "diag.inline-gap.bench")
+        self.assertIn("--brackets", bench.args, "unbracketed, as P2.3 and P4.5 ran the scaling")
+        # Without --build v0.2.0=… the hold leaves the inline gap's tree and rows out.
+        bare = ps.without_unnamed(lto, ["base=K", "lto=measure/lto"])
+        self.assertEqual([b.name for b in bare.builds], ["base-L0", "base-L1", "lto-L0", "lto-L1"])
+        self.assertFalse([c.id for c in bare.commands if c.id.startswith("diag.")])
+        self.assertIs(ps.without_unnamed(lto, ["base=K", "v0.2.0=v0.2.0"]), lto)
+        self.assertEqual(ps.build_levers(["candidate:heap+lto=abc", "base=K"]), {"candidate": ["heap", "lto"]})
+        self.assertEqual(ps.build_levers([], p5), {"candidate": ["heap", "lto"]})
+        with self.assertRaisesRegex(RuntimeError, "ROLE:LEVER"):
+            ps.build_levers(["candidate:=abc"])
 
 
 class SameCodeTests(unittest.TestCase):
