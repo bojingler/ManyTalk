@@ -133,6 +133,14 @@ output, never dropped (:func:`command_rows`) —; ``seed`` finds C.1's N; ``cach
 B.5's caches on the measuring build. No ``--runs`` in a hold: it would override every command's
 rounds.
 
+**The levers' follow-ups** (ADR-027 C; slice WS-P5.1): ``same-code --build base=COMMIT --build
+lever=COMMIT --builds DIR`` (C.7) builds each commit's release ``manytalk`` and image in the tree a
+lever set builds its L0 in and compares their code sections' digest, their symbols' names and
+sizes (``nm -n``; on Windows the linker's map), the hot functions' addresses and offsets and the
+images, printing the files' SHA-256s beside them, never deciding: exit 0 when all four are the
+same, 1 on a difference — how a change confined to Windows shows the release machine's code
+unchanged (B.1).
+
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
     tools/platform_study.py state [--json]              the system's state as read
@@ -148,6 +156,7 @@ Usage:
                             [--fixed S] [--extra NAME=COMMIT …] [--extra-only IDS] [--json]
     tools/platform_study.py keep --records DIR … [--json]
     tools/platform_study.py seed --build base=COMMIT --builds DIR [--max N] [--json]
+    tools/platform_study.py same-code --build base=COMMIT --build lever=COMMIT --builds DIR [--json]
 
 ``--no-hold`` is a smoke run's (ADR-025's slice P3.1 ran each set so on each machine, as data): no
 lock, the floor read and recorded but not required below 5 %, no settling before a command and no
@@ -2220,6 +2229,168 @@ def find_seed(repo: Path, builds: Path, commit: str, top: int, limit: float, log
     return {"commit": commit, "seed": None, "l0": found, "tried": tried, "page": page_size()}
 
 
+# --- same-code: a change confined to Windows proves the Mac's code unchanged (ADR-027 B.1, C.7) ---
+
+def symbols_from_nm(text: str) -> dict[str, list]:
+    """The defined symbols of ``nm -n``'s output (sorted by address, names as linked), each ``[type,
+    size]``: the size the gap to the next defined symbol's address — a Mach-O's symbol table holds
+    no sizes (``nm -S`` does not apply to it) —, the last symbol's ``None``."""
+    entries = []
+    for line in text.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and re.fullmatch(r"[0-9a-fA-F]+", parts[0]) and parts[1] not in "Uw":
+            entries.append((int(parts[0], 16), parts[1], parts[2].strip()))
+    out: dict[str, list] = {}
+    for k, (address, kind, name) in enumerate(entries):
+        size = entries[k + 1][0] - address if k + 1 < len(entries) else None
+        out[name if name not in out else f"{name} @{address:#x}"] = [kind, size]
+    return out
+
+
+def symbols_from_map(text: str) -> dict[str, list]:
+    """The publics of an MSVC linker map (``Address Publics by Value Rva+Base``), each ``[section,
+    size]``, the size the gap to the next public's address, as :func:`symbols_from_nm` reads ``nm``."""
+    entries = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{8}", parts[0]):
+            try:
+                entries.append((int(parts[2], 16), parts[0].split(":")[0], parts[1]))
+            except ValueError:
+                continue
+    entries.sort()
+    out: dict[str, list] = {}
+    for k, (address, section, name) in enumerate(entries):
+        size = entries[k + 1][0] - address if k + 1 < len(entries) else None
+        out[name if name not in out else f"{name} @{address:#x}"] = [section, size]
+    return out
+
+
+def read_symbols(binary: Path) -> dict[str, list]:
+    """A build's symbol table, names and sizes: ``nm -n`` off Windows, the linker's map on Windows
+    (``/MAP``); empty where neither is read."""
+    if WINDOWS:
+        for m in sorted(binary.parent.glob("deps/manytalk*.map")) + sorted(binary.parent.glob("manytalk*.map")):
+            try:
+                return symbols_from_map(m.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+        return {}
+    return symbols_from_nm(_run(["nm", "-n", str(binary)], timeout=120) or "")
+
+
+def code_facts(binary: Path, image: Path | None, *, symbols=None, hot=None) -> dict:
+    """What C.7 compares of one build: the file's SHA-256 (printed, not compared), its code
+    sections' digest, its symbols' names and sizes, its hot functions' offsets and its image."""
+    symbols = symbols or read_symbols
+    hot = hot or hot_functions
+    return {"manytalk": describe_file(binary), "code": code_digest(binary), "symbols": symbols(binary),
+            "hot": hot(binary), "image": describe_file(image)}
+
+
+def compare_code(base: dict, lever: dict, *, listed: int = 20) -> dict:
+    """ADR-027 C.7's verdict on two builds' :func:`code_facts`: the code digests, the symbol tables
+    (names and sizes), the hot functions' offsets and the images, each the same or not — a fact not
+    read on either side is not the same, since nothing is proved —; the files' SHA-256s beside
+    them, never deciding (a moved line in a shared file may change the panic locations' data
+    alone: the files may differ while the code may not, B.1)."""
+    checks = {}
+    a, b = (base.get("code") or {}).get("sha256"), (lever.get("code") or {}).get("sha256")
+    checks["code"] = {"same": bool(a and b and a == b), "base": a, "lever": b}
+    sa, sb = base.get("symbols") or {}, lever.get("symbols") or {}
+    only_base = sorted(set(sa) - set(sb))
+    only_lever = sorted(set(sb) - set(sa))
+    sized = sorted(n for n in set(sa) & set(sb) if sa[n] != sb[n])
+    checks["symbols"] = {"same": bool(sa and sb) and not (only_base or only_lever or sized),
+                         "base": len(sa), "lever": len(sb), "only_base": only_base[:listed],
+                         "only_lever": only_lever[:listed],
+                         "sized": [{"name": n, "base": sa[n], "lever": sb[n]} for n in sized[:listed]],
+                         "differ": len(only_base) + len(only_lever) + len(sized)}
+    ha, hb = base.get("hot") or {}, lever.get("hot") or {}
+    read = all(k in ha and k in hb for k in HOT)
+    checks["hot"] = {"same": read and all(ha[k]["address"] == hb[k]["address"]
+                                          and ha[k]["page_offset"] == hb[k]["page_offset"] for k in HOT),
+                     "base": ha, "lever": hb}
+    ia, ib = (base.get("image") or {}).get("sha256"), (lever.get("image") or {}).get("sha256")
+    checks["image"] = {"same": bool(ia and ib and ia == ib), "base": ia, "lever": ib}
+    fa, fb = (base.get("manytalk") or {}).get("sha256"), (lever.get("manytalk") or {}).get("sha256")
+    return {"same": all(c["same"] for c in checks.values()), "checks": checks,
+            "files": {"base": fa, "lever": fb, "same": bool(fa and fb and fa == fb),
+                      "sizes": {"base": (base.get("manytalk") or {}).get("size"),
+                                "lever": (lever.get("manytalk") or {}).get("size")}}}
+
+
+SAME_CODE_ROLES = ("base", "lever")
+
+
+def same_code(repo: Path, builds: Path, commits: dict[str, str], limit: float, log, *, make=None,
+              symbols=None, hot=None) -> dict:
+    """ADR-027 C.7: the release ``manytalk`` and the image of each of ``commits``' two trees
+    (``base`` and ``lever``), built as the lever sets build them — a ``git archive`` of the commit
+    in the tree :func:`tree_name` names, so that a base pair's L0 tree serves both, ``cargo build
+    --release -p manytalk``, on Windows checked by the tree's own ``tools/pe_imports.py`` and with
+    the linker's map; the image from the tree's corpus by its own binary — and compared
+    (:func:`compare_code`). ``make`` stands in for the builds in the tests."""
+    def build(role: str) -> tuple[Path, Path]:
+        spec = Build(f"{role}-L0", role=role, layout="L0")
+        binary = build_manytalk(repo, builds, commits[role], spec, limit, log, WINDOWS)
+        tree = builds / tree_name(commits[role], spec)
+        image = tree / "target" / "study-kernel.mtimage"
+        ensure_image(binary, tree, image, limit, log)
+        return binary, image
+
+    make = make or build
+    facts = {}
+    for role in SAME_CODE_ROLES:
+        binary, image = make(role)
+        facts[role] = code_facts(binary, image, symbols=symbols, hot=hot)
+    report = compare_code(facts["base"], facts["lever"])
+    report.update({"commits": dict(commits), "facts": {r: {k: v for k, v in f.items() if k != "symbols"}
+                                                        for r, f in facts.items()}})
+    return report
+
+
+def print_same_code(report: dict) -> None:
+    def short(value) -> str:
+        return f"`{value[:16]}…`" if isinstance(value, str) and value else "not read"
+
+    def mark(same: bool) -> str:
+        return "the same" if same else "**DIFFERENT**"
+
+    checks, files = report["checks"], report["files"]
+    commits = report.get("commits", {})
+    print(f"same-code (ADR-027 C.7): the release manytalk and image of base {commits.get('base', '?')[:12]} "
+          f"and lever {commits.get('lever', '?')[:12]}\n")
+    print("| what | base | lever | verdict |\n|---|---|---|---|")
+    print(f"| the file manytalk, SHA-256 (bytes) | {short(files['base'])} ({files['sizes']['base']}) | "
+          f"{short(files['lever'])} ({files['sizes']['lever']}) | "
+          f"{'the same' if files['same'] else 'differs'} (printed, not checked) |")
+    print(f"| code sections, SHA-256 | {short(checks['code']['base'])} | {short(checks['code']['lever'])} | "
+          f"{mark(checks['code']['same'])} |")
+    symbols = checks["symbols"]
+    print(f"| symbols, names and sizes | {symbols['base']} | {symbols['lever']} | {mark(symbols['same'])}"
+          + (f": {symbols['differ']} differ" if symbols["differ"] else "") + " |")
+    for key, name in (("step", "step::<Plain>"), ("send_at", "send_at::<Plain>")):
+        here = [checks["hot"][side].get(key) for side in ("base", "lever")]
+        shown = [f"{h['address']}, offset {h['page_offset']}" if h else "not read" for h in here]
+        same = bool(here[0] and here[1] and here[0]["address"] == here[1]["address"]
+                    and here[0]["page_offset"] == here[1]["page_offset"])
+        print(f"| {name} | {shown[0]} | {shown[1]} | {mark(same)} |")
+    print(f"| image, SHA-256 | {short(checks['image']['base'])} | {short(checks['image']['lever'])} | "
+          f"{mark(checks['image']['same'])} |")
+    if symbols["differ"]:
+        print("\nsymbols that differ (the first of each kind):")
+        for name in symbols["only_base"]:
+            print(f"- only in base: {name}")
+        for name in symbols["only_lever"]:
+            print(f"- only in lever: {name}")
+        for entry in symbols["sized"]:
+            print(f"- {entry['name']}: {entry['base']} against {entry['lever']}")
+    differ = [name for name, check in checks.items() if not check["same"]]
+    print("\n" + ("the same code: equal code sections, symbols, hot offsets and images (exit 0)" if report["same"]
+                  else f"DIFFERENT: {', '.join(differ)} (exit 1)"))
+
+
 def rustc_version() -> str | None:
     return _run(["rustc", "--version"])
 
@@ -3223,6 +3394,14 @@ def main(argv: list[str] | None = None) -> int:
     seed.add_argument("--build-limit", type=float, default=3600.0, metavar="S")
     seed.add_argument("--map", action="store_true", help="on Windows the linker's map (implied there)")
     seed.add_argument("--json", action="store_true")
+    same = sub.add_parser("same-code", help="ADR-027 C.7: the release manytalk and image of two commits' trees "
+                                            "compared — code sections, symbols, hot offsets, images; exit 1 on a "
+                                            "difference")
+    same.add_argument("--build", action="append", required=True, metavar="ROLE=COMMIT",
+                      help="base=COMMIT and lever=COMMIT (a branch, a tag or a hash)")
+    same.add_argument("--builds", required=True, metavar="DIR", help="the build trees (shared with the lever sets)")
+    same.add_argument("--build-limit", type=float, default=3600.0, metavar="S")
+    same.add_argument("--json", action="store_true")
     sets.add_argument("--stage1", metavar="DIR", help="stage 1's records, for stack2's four pads")
     sets.add_argument("--code-from", metavar="DIR", help="the code set's records, for code2's builds")
     args = parser.parse_args(argv)
@@ -3284,6 +3463,27 @@ def main(argv: list[str] | None = None) -> int:
               f"seed {found['seed']} (the base's step::<Plain> at page offset {found['l0']['step']['page_offset']}; "
               + ", ".join(f"N={t['seed']}: {t['hot'].get('step', {}).get('page_offset')}" for t in found["tried"]) + ")")
         return 0 if found["seed"] is not None else 1
+    if args.what == "same-code":
+        try:
+            commits = resolve_commits(ROOT, args.build)
+        except RuntimeError as error:
+            print(f"same-code: {error}", file=sys.stderr)
+            return 2
+        if sorted(commits) != sorted(SAME_CODE_ROLES):
+            parser.error("same-code takes --build base=COMMIT and --build lever=COMMIT")
+        try:
+            import contextlib
+
+            with contextlib.redirect_stdout(sys.stderr):  # the log beside the answer
+                report = same_code(ROOT, Path(args.builds), commits, args.build_limit, None)
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            print(f"same-code: {error}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print_same_code(report)
+        return 0 if report["same"] else 1
     choices = {}
     try:
         if getattr(args, "stage1", None):

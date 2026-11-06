@@ -776,6 +776,22 @@ def macho_binary(code: bytes) -> bytes:
     return header + segment + section + code
 
 
+def macho_with_data(code: bytes, data: bytes) -> bytes:
+    """A thin 64-bit Mach-O with two segments: ``__TEXT`` holding ``__text`` (instructions, ``code``)
+    and ``__DATA`` holding ``__data`` (no instructions, ``data``) — ADR-027 C.7's fixtures."""
+    commands = 2 * (72 + 80)
+    code_at = 32 + commands
+    data_at = code_at + len(code)
+    header = struct.pack("<IiiIIII4x", 0xFEEDFACF, 0x0100000C, 0, 2, 2, commands, 0)
+    text_segment = struct.pack("<II16sQQQQiiII", 0x19, 72 + 80, b"__TEXT", 0, 0, 0, data_at, 7, 5, 1, 0)
+    text = struct.pack("<16s16sQQIIIIIIII", b"__text", b"__TEXT", 0, len(code), code_at, 2, 0, 0, 0x80000400,
+                       0, 0, 0)
+    data_segment = struct.pack("<II16sQQQQiiII", 0x19, 72 + 80, b"__DATA", 0, 0, data_at, len(data), 3, 3, 1, 0)
+    data_section = struct.pack("<16s16sQQIIIIIIII", b"__data", b"__DATA", 0, len(data), data_at, 3, 0, 0, 0,
+                               0, 0, 0)
+    return header + text_segment + text + data_segment + data_section + code + data
+
+
 def elf_binary(code: bytes) -> bytes:
     """An ELF64 with a null section, ``.text`` (executable) holding ``code`` and ``.shstrtab``."""
     names = b"\0.text\0.shstrtab\0"
@@ -1415,6 +1431,100 @@ class KeepReadingTests(unittest.TestCase):
             ps.print_verdicts({"Windows lever-timer-segment": report})
         self.assertIn("rows not paired across every configuration of their part: 5", out.getvalue())
         self.assertIn("Condvar::wait_timeout / 10 / 40 / 0", out.getvalue())
+
+
+class SameCodeTests(unittest.TestCase):
+    """ADR-027 C.7 (slice WS-P5.1): ``same-code`` compares two builds' code sections, symbols, hot
+    offsets and images, the files' SHA-256s beside them; Mach-O fixtures that differ in a data
+    section pass, in ``__text`` fail."""
+
+    HOT = {"step": {"address": "0x100004120", "page_offset": 4128},
+           "send_at": {"address": "0x100007e40", "page_offset": 7744}}
+    SYMBOLS = {"_main": ["T", 64], "__ZN9mt_interp4exec4step": ["t", 4096]}
+
+    def run_same(self, tmp: Path, base: bytes, lever: bytes, image_base=b"image", image_lever=b"image",
+                 hot_lever=None) -> tuple[dict, str]:
+        files = {}
+        for role, binary, image in (("base", base, image_base), ("lever", lever, image_lever)):
+            (tmp / role).mkdir()
+            (tmp / role / "manytalk").write_bytes(binary)
+            (tmp / role / "kernel.mtimage").write_bytes(image)
+            files[role] = (tmp / role / "manytalk", tmp / role / "kernel.mtimage")
+        hot = {files["base"][0]: self.HOT, files["lever"][0]: hot_lever or self.HOT}
+        report = ps.same_code(tmp, tmp / "builds", {"base": "a" * 40, "lever": "b" * 40}, 60.0, None,
+                              make=lambda role: files[role], symbols=lambda path: dict(self.SYMBOLS),
+                              hot=lambda path: hot[path])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_same_code(report)
+        return report, out.getvalue()
+
+    def test_a_data_section_that_differs_leaves_the_code_the_same(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report, out = self.run_same(Path(tmp), macho_with_data(b"\x1f\x20\x03\xd5" * 8, b"line 12"),
+                                        macho_with_data(b"\x1f\x20\x03\xd5" * 8, b"line 14"))
+        self.assertTrue(report["same"], out)
+        self.assertFalse(report["files"]["same"], "the files differ: printed, not checked")
+        self.assertEqual(report["checks"]["code"]["base"], report["checks"]["code"]["lever"])
+        self.assertIn("differs (printed, not checked)", out)
+        self.assertIn("the same code", out)
+
+    def test_a_text_section_that_differs_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report, out = self.run_same(Path(tmp), macho_with_data(b"\x1f\x20\x03\xd5" * 8, b"line 12"),
+                                        macho_with_data(b"\x1f\x20\x03\xd5" * 7 + b"\xc0\x03\x5f\xd6", b"line 12"))
+        self.assertFalse(report["same"])
+        self.assertFalse(report["checks"]["code"]["same"])
+        self.assertTrue(report["checks"]["symbols"]["same"])
+        self.assertIn("DIFFERENT: code (exit 1)", out)
+
+    def test_hot_offsets_images_and_symbols_each_decide(self):
+        binary = macho_with_data(b"\x1f\x20\x03\xd5" * 8, b"")
+        moved = {"step": {"address": "0x100004140", "page_offset": 4160}, "send_at": self.HOT["send_at"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            report, out = self.run_same(Path(tmp), binary, binary, hot_lever=moved)
+        self.assertEqual([k for k, c in report["checks"].items() if not c["same"]], ["hot"])
+        with tempfile.TemporaryDirectory() as tmp:
+            report, _ = self.run_same(Path(tmp), binary, binary, image_lever=b"another image")
+        self.assertEqual([k for k, c in report["checks"].items() if not c["same"]], ["image"])
+        # A symbol whose size moved, and one only one side has.
+        base = {"_main": ["T", 64], "_f": ["t", 32]}
+        lever = {"_main": ["T", 64], "_f": ["t", 48], "_g": ["t", 16]}
+        verdict = ps.compare_code({"code": {"sha256": "c"}, "symbols": base, "hot": self.HOT, "image": {"sha256": "i"}},
+                                  {"code": {"sha256": "c"}, "symbols": lever, "hot": self.HOT, "image": {"sha256": "i"}})
+        self.assertFalse(verdict["same"])
+        self.assertEqual(verdict["checks"]["symbols"]["only_lever"], ["_g"])
+        self.assertEqual(verdict["checks"]["symbols"]["sized"], [{"name": "_f", "base": ["t", 32], "lever": ["t", 48]}])
+        # Nothing read proves nothing.
+        empty = {"code": None, "symbols": {}, "hot": {}, "image": None}
+        self.assertFalse(any(c["same"] for c in ps.compare_code(empty, empty)["checks"].values()))
+
+    def test_symbols_and_sizes_from_nm_and_from_a_map(self):
+        nm = textwrap.dedent("""\
+                             U _abort
+            0000000100000460 T _main
+            00000001000004a0 t __ZN9mt_interp4exec4step17h0123456789abcdefE
+            00000001000014a0 t ltmp1
+            0000000100008000 S __ZN4core9panicking5panic19LOCATION
+        """)
+        self.assertEqual(ps.symbols_from_nm(nm), {
+            "_main": ["T", 0x40], "__ZN9mt_interp4exec4step17h0123456789abcdefE": ["t", 0x1000],
+            "ltmp1": ["t", 0x8000 - 0x14a0], "__ZN4core9panicking5panic19LOCATION": ["S", None]})
+        mapped = textwrap.dedent("""\
+              Address         Publics by Value              Rva+Base               Lib:Object
+
+             0001:00000000       main                       0000000140001000 f   manytalk.o
+             0001:00000100       _RNvNtCs1_9mt_interp4exec4step  0000000140001100 f   mt_interp.o
+             0002:00000000       __real_constant            0000000140200000     mt_core.o
+        """)
+        self.assertEqual(ps.symbols_from_map(mapped), {"main": ["0001", 0x100],
+                                                       "_RNvNtCs1_9mt_interp4exec4step": ["0001", 0x1FEF00],
+                                                       "__real_constant": ["0002", None]})
+
+    def test_the_command_line_takes_base_and_lever(self):
+        code, _ = CommandLineTests.run_main("same-code", "--build", "base=HEAD", "--builds", "/nonexistent")
+        self.assertEqual(code, 2)
+
 
 class CommandLineTests(unittest.TestCase):
     @staticmethod
