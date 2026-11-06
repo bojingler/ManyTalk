@@ -317,6 +317,13 @@ mod words {
         super::zeroed_words(n)
     }
 
+    /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) in the
+    /// measuring build `zeroed-semispaces` on Windows: the zeroed allocation [`reserve`] makes.
+    #[cfg(windows)]
+    pub(super) fn zeroed(n: usize) -> Words {
+        reserve(n)
+    }
+
     /// Words allocated already (the loader's from-space).
     pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
         words
@@ -400,6 +407,13 @@ mod words {
         }
     }
 
+    /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, the owner's
+    /// decision D62): a zeroed allocation, which the process heap commits when it makes it, in the
+    /// arm the loader's from-space takes — no commit ahead of a carve, the whole charge at once.
+    pub(super) fn zeroed(n: usize) -> Words {
+        Words::Plain(super::zeroed_words(n))
+    }
+
     /// Words allocated already (the loader's from-space).
     pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
         Words::Plain(words)
@@ -473,6 +487,23 @@ impl Space {
         );
         Space {
             words: words::reserve(max_words),
+            base,
+            bump: AtomicUsize::new(0),
+        }
+    }
+
+    /// A space whose words are a zeroed allocation: the switch `HeapConfig::zeroed_semispaces`
+    /// (ADR-027 B.2, the owner's decision D62; Windows only). The process heap commits the
+    /// allocation when it makes it, the arm the loader's from-space takes, whose carves commit
+    /// nothing ahead.
+    #[cfg(windows)]
+    pub(crate) fn zeroed(base: u64, max_words: usize) -> Space {
+        assert!(
+            base != 0 && base & 7 == 0,
+            "a space base is a non-zero multiple of 8"
+        );
+        Space {
+            words: words::zeroed(max_words),
             base,
             bump: AtomicUsize::new(0),
         }

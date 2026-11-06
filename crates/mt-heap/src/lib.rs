@@ -193,6 +193,16 @@ pub struct HeapConfig {
     pub hash_salt: u64,
     /// Collect at every allocation (stress mode; a full handshake per allocation).
     pub gc_stress: bool,
+    /// Both semispaces zeroed allocations, committed at once, instead of address space committed
+    /// as the heap fills (ADR-027 B.2; the owner's decision D62; `manytalk --zeroed-semispaces`,
+    /// the Windows build's option alone): the arm the loader's from-space takes, whose carves
+    /// commit nothing ahead, at a commit charge of both semispaces from the heap's creation on —
+    /// 4 GiB at the default [`max_words`](Self::max_words), ADR-024 Context item 7's price. A
+    /// run-time choice, unlike the measuring feature `zeroed-semispaces` (ADR-025 V4): the test
+    /// binaries keep the reservation unless a test asks. Windows' alone (D69 question 3 (a)):
+    /// elsewhere a semispace is a zeroed allocation mapped lazily already.
+    #[cfg(windows)]
+    pub zeroed_semispaces: bool,
 }
 
 impl Default for HeapConfig {
@@ -208,6 +218,8 @@ impl Default for HeapConfig {
             id_key: 0x4D54_6865_6170_4B31,
             hash_salt: 0x4D54_5361_6C74_3031,
             gc_stress: false,
+            #[cfg(windows)]
+            zeroed_semispaces: false,
         }
     }
 }
@@ -321,11 +333,23 @@ impl SharedHeap {
             "a semispace must fit below SPACE_STRIDE"
         );
         assert!(config.workers > 0, "at least one worker");
+        // ADR-027 B.2, D62: on Windows the switch's zeroed semispaces, or the reservation.
+        #[cfg(windows)]
+        let space = |base| {
+            if config.zeroed_semispaces {
+                Space::zeroed(base, config.max_words)
+            } else {
+                Space::new(base, config.max_words)
+            }
+        };
         let heap = SharedHeap {
+            #[cfg(not(windows))]
             spaces: [
                 Space::new(config.base, config.max_words),
                 Space::new(config.base + SPACE_STRIDE, config.max_words),
             ],
+            #[cfg(windows)]
+            spaces: [space(config.base), space(config.base + SPACE_STRIDE)],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
             chunks: Mutex::new(ChunkTable::default()),
@@ -1707,6 +1731,88 @@ mod tests {
         for (i, &o) in roots.iter().enumerate() {
             assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
         }
+    }
+
+    /// ADR-027 B.2, the owner's decision D62 (Windows only, D69 question 3 (a)): a heap made with
+    /// the switch `zeroed_semispaces` runs — allocates, collects, saves and loads — as one without
+    /// it; both semispaces are then zeroed allocations (`Words::Plain` on the reservation's arm),
+    /// whole from the heap's creation, which no carve and no copy commits ahead, where the default
+    /// reservation commits nothing before its first carve. The switch reaches a loaded image's heap
+    /// too (`Heap::load_configured`). The default is off.
+    #[cfg(windows)]
+    #[test]
+    fn the_switch_makes_both_semispaces_zeroed_allocations() {
+        assert!(!HeapConfig::default().zeroed_semispaces);
+        let config = HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 20,
+            zeroed_semispaces: true,
+            ..HeapConfig::default()
+        };
+        let whole = |heap: &Heap| {
+            heap.shared
+                .spaces
+                .iter()
+                .all(|space| space.words.len() == config.max_words && is_plain(space))
+        };
+        let mut heap = Heap::new(config);
+        assert!(
+            whole(&heap),
+            "both semispaces whole from the heap's creation"
+        );
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for i in 0..1000 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+            roots.push(o);
+        }
+        heap.collect(&mut [&mut roots]);
+        assert!(whole(&heap), "carves and the copy committed nothing more");
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
+        }
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_configured(&image, config).unwrap();
+        assert!(
+            whole(&loaded.heap),
+            "the loaded image's heap takes the switch"
+        );
+        assert!(loaded.heap.config().zeroed_semispaces);
+        for (i, &o) in loaded.roots.iter().enumerate() {
+            assert_eq!(
+                loaded.heap.slot(o, 0),
+                Oop::small_integer(i as i64).unwrap()
+            );
+        }
+        let default = Heap::load_with(&image, config.base, config.max_words).unwrap();
+        assert!(!default.heap.config().zeroed_semispaces);
+        #[cfg(not(feature = "zeroed-semispaces"))]
+        for space in &Heap::new(HeapConfig {
+            zeroed_semispaces: false,
+            ..config
+        })
+        .shared
+        .spaces
+        {
+            assert!(
+                !is_plain(space) && space.words.is_empty(),
+                "the reservation, nothing committed"
+            );
+        }
+    }
+
+    /// Whether a semispace's words are the zeroed allocation's arm (`Words::Plain`) on the
+    /// reservation's arm of Windows.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn is_plain(space: &Space) -> bool {
+        matches!(space.words, space::Words::Plain(_))
+    }
+
+    /// In the measuring build `zeroed-semispaces` a semispace's words are a zeroed allocation always.
+    #[cfg(all(windows, feature = "zeroed-semispaces"))]
+    fn is_plain(_space: &Space) -> bool {
+        true
     }
 
     #[test]
