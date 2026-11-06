@@ -440,7 +440,7 @@ mod words {
 
     /// The words below the bump pointer — the reservation's carved part, lent by it (ADR-027 B.1
     /// (ii)), or the plain words below the space's own —: what an operation borrows.
-    #[inline]
+    #[inline(always)]
     pub(super) fn carved<'w>(words: &'w Words, bump: &AtomicUsize) -> &'w [AtomicU64] {
         match words {
             Words::Reserved(reservation) => reservation.carved_words(),
@@ -538,7 +538,7 @@ pub(crate) struct View<'a> {
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 impl View<'_> {
     /// The words carved when the view was made: the length of its borrow.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn top(&self) -> usize {
         self.words.len()
     }
@@ -572,19 +572,20 @@ impl View<'_> {
         Oop::from_address(self.base + (index as u64) * 8)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn load(&self, i: usize) -> u64 {
         self.words[i].load(Ordering::Relaxed)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn store(&self, i: usize, w: u64) {
         self.words[i].store(w, Ordering::Relaxed);
     }
 
     /// [`Space::shape_at`] over the borrow (inlined across crates: every slot accessor of
-    /// `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c). `None` past the borrow.
-    #[inline]
+    /// `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c), always: out of line its
+    /// answer would go through memory (WS-N4.1's finding 6). `None` past the borrow.
+    #[inline(always)]
     pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
         let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
         let format = header.live_format()?;
@@ -683,7 +684,7 @@ impl Space {
     /// word of it committed, since its carve commits before it moves the pointer — or the plain
     /// words below the space's own pointer. A view covers what was carved when it was made.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-    #[inline]
+    #[inline(always)]
     pub(crate) fn view(&self) -> View<'_> {
         View {
             words: words::carved(&self.words, &self.bump),

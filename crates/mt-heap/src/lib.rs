@@ -673,8 +673,13 @@ impl SharedHeap {
 
     /// The space holding `oop` and its word index: on the reservation's arm a view of its words
     /// below the bump pointer, borrowed once for the operation, the index checked once against
-    /// the borrow's length (ADR-027 B.1 (ii)); off it the space itself.
-    #[inline]
+    /// the borrow's length (ADR-027 B.1 (ii)); off it the space itself. On the arm this function
+    /// and `object`, `body` and `oop_body` are always inlined into the accessor that calls them, so
+    /// that the view — three words where `&Space` is one — never crosses a call: out of line,
+    /// `object`'s answer went through memory at every heap operation of the interpreter (WS-N4.1's
+    /// finding 6).
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
     fn locate(&self, oop: Oop) -> (View<'_>, usize) {
         let addr = oop.raw();
         let base = self.spaces[0].base;
@@ -705,7 +710,8 @@ impl SharedHeap {
         self.locate(oop).1
     }
 
-    #[inline]
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
     fn object(&self, oop: Oop) -> (View<'_>, usize, Shape) {
         let (space, i) = self.locate(oop);
         let shape = space
@@ -893,7 +899,8 @@ impl SharedHeap {
         }
     }
 
-    #[inline]
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
     fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
@@ -912,7 +919,8 @@ impl SharedHeap {
     /// The body of an object of one of the four oop formats — pointers, compiled code, weak and,
     /// since slice WS-W2.2, ephemeron ([`Format::holds_oops`]; ADR-023 D.1) —, decided by one test
     /// of the decoded format, as many oop formats as there are.
-    #[inline]
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
     fn oop_body(&self, oop: Oop, index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
