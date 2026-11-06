@@ -149,7 +149,7 @@ use mt_core::{
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
-use crate::space::{ChunkTable, Shape, Space};
+use crate::space::{ChunkTable, Shape, Space, View};
 
 #[cfg(target_endian = "big")]
 compile_error!(
@@ -657,6 +657,9 @@ impl SharedHeap {
     /// and tests (image comparisons); never for interpreter code.
     pub fn raw_words(&self) -> Vec<u64> {
         let space = self.active_space();
+        // ADR-027 B.1 (ii): on the reservation's arm one view of the carved words for the walk.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         (0..space.top()).map(|i| space.load(i)).collect()
     }
 
@@ -668,9 +671,11 @@ impl SharedHeap {
             && (((oop.raw() - space.base) >> 3) as usize) < space.top()
     }
 
-    /// The space holding `oop` and its word index.
+    /// The space holding `oop` and its word index: on the reservation's arm a view of its words
+    /// below the bump pointer, borrowed once for the operation, the index checked once against
+    /// the borrow's length (ADR-027 B.1 (ii)); off it the space itself.
     #[inline]
-    fn locate(&self, oop: Oop) -> (&Space, usize) {
+    fn locate(&self, oop: Oop) -> (View<'_>, usize) {
         let addr = oop.raw();
         let base = self.spaces[0].base;
         assert!(
@@ -686,6 +691,8 @@ impl SharedHeap {
         );
         let space = &self.spaces[which];
         let i = ((off & (SPACE_STRIDE - 1)) >> 3) as usize;
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         assert!(
             i < space.top(),
             "{oop:?} lies above the allocated part of the space"
@@ -699,7 +706,7 @@ impl SharedHeap {
     }
 
     #[inline]
-    fn object(&self, oop: Oop) -> (&Space, usize, Shape) {
+    fn object(&self, oop: Oop) -> (View<'_>, usize, Shape) {
         let (space, i) = self.locate(oop);
         let shape = space
             .shape_at(i)
@@ -887,7 +894,7 @@ impl SharedHeap {
     }
 
     #[inline]
-    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (&Space, usize) {
+    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
             wants.contains(&shape.format),
@@ -906,7 +913,7 @@ impl SharedHeap {
     /// since slice WS-W2.2, ephemeron ([`Format::holds_oops`]; ADR-023 D.1) —, decided by one test
     /// of the decoded format, as many oop formats as there are.
     #[inline]
-    fn oop_body(&self, oop: Oop, index: usize) -> (&Space, usize) {
+    fn oop_body(&self, oop: Oop, index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
             shape.format.holds_oops(),
@@ -1102,7 +1109,7 @@ impl SharedHeap {
 
     /// The space, the word index and the mask of the bits within the object of unit `unit` of a
     /// byte or word object.
-    fn unit_word(&self, oop: Oop, unit: usize) -> (&Space, usize, u64) {
+    fn unit_word(&self, oop: Oop, unit: usize) -> (View<'_>, usize, u64) {
         let (space, i, shape) = self.object(oop);
         let (units, valid) = match shape.format {
             Format::Bytes => {
@@ -1136,7 +1143,7 @@ impl SharedHeap {
     }
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
-    fn byte_view<'s>(space: &'s Space, i: usize, shape: &Shape) -> &'s [u8] {
+    fn byte_view<'s>(space: View<'s>, i: usize, shape: &Shape) -> &'s [u8] {
         let words = &space.words[i + shape.body_offset..i + shape.total_words()];
         // SAFETY: `AtomicU64` has the layout of `u64`; `u8` has alignment 1 and no invalid bit
         // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
@@ -1813,6 +1820,57 @@ mod tests {
     #[cfg(all(windows, feature = "zeroed-semispaces"))]
     fn is_plain(_space: &Space) -> bool {
         true
+    }
+
+    /// ADR-027 B.1 (ii), ADR-024 B.6 (every platform): a copy that carves past its to-space's
+    /// bound (`copy_bound`) — on Windows committing on demand — needs the copier's view of its
+    /// to-space taken again after each carve (`Copier::open`), so that the chunks carved past the
+    /// first view are reachable. Pairs of a 24-word and a 40-word object fill the mutator's
+    /// 64-word chunks without a tail; copied with every large object first, each leaves a tail in
+    /// its copy chunk, so the copy carves more words than the from-space holds and the bound
+    /// counts. Without the second view on the reservation's arm the copy panics at its subslice
+    /// (the negative control, ADR-027 B.1 "Tests").
+    #[test]
+    fn a_copy_past_its_to_space_bound_borrows_again_after_each_carve() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 12,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let (mut small, mut large) = (Vec::new(), Vec::new());
+        for i in 0..10 {
+            for (slots, list) in [(22, &mut small), (38, &mut large)] {
+                let request = AllocRequest::pointers(class, slots);
+                let o = heap.alloc(heap.worker(), &mut roots, request).unwrap();
+                heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+                list.push(o);
+                roots.push(o);
+            }
+        }
+        let carved = heap.used_words();
+        assert_eq!(
+            (heap.collections(), carved),
+            (0, 20 * 32),
+            "packed, no tail"
+        );
+        roots.oops = large.iter().chain(&small).copied().collect();
+        heap.collect(&mut [&mut roots]);
+        let to = heap.shared().active_space();
+        let bound = carved + space::copy_chunk_words_for(heap.config().max_words);
+        assert!(
+            to.top() > bound,
+            "the copy carved past its bound: {}",
+            to.top()
+        );
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        assert!(to.words.len() >= to.top(), "committed on demand");
+        for (k, &o) in roots.iter().enumerate() {
+            let expected = Oop::small_integer((k % 10) as i64).unwrap();
+            assert_eq!(heap.slot(o, 0), expected, "root {k}");
+            assert_eq!(heap.len(o), if k < 10 { 38 } else { 22 });
+        }
     }
 
     #[test]

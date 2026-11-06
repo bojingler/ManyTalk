@@ -252,6 +252,10 @@ impl Heap {
             hp.u64(c.start as u64);
             hp.u64(c.top as u64);
         }
+        // ADR-027 B.1 (ii): on the reservation's arm one view of the active space's carved words
+        // for the walk; every chunk lies below its bump pointer and the world stays stopped.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         for c in &chunks {
             for k in c.start..c.top {
                 hp.u64(space.load(k));

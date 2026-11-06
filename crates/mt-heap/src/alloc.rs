@@ -535,8 +535,11 @@ impl Heap {
             )
         };
         let space = self.shared.active_space();
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         space.store(start, h0.raw());
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         space.store(start + 1, Header1::new(hash, request.tag).raw());
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         if header > HEADER_WORDS {
             space.store(start + 2, request.len as u64);
         }
@@ -545,8 +548,24 @@ impl Heap {
         } else {
             0
         };
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         for k in start + header..start + total {
             space.store(k, fill);
+        }
+        // ADR-027 B.1 (ii) (N3.1's departure 3): on the reservation's arm the space's words viewed
+        // once, after the carve — which committed them before it moved the bump pointer —, and the
+        // object's words one subslice of the view, checked once, so that the fill indexes nothing.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            let object = &space.view().words[start..start + total];
+            object[0].store(h0.raw(), Ordering::Relaxed);
+            object[1].store(Header1::new(hash, request.tag).raw(), Ordering::Relaxed);
+            if header > HEADER_WORDS {
+                object[2].store(request.len as u64, Ordering::Relaxed);
+            }
+            for word in &object[header..] {
+                word.store(fill, Ordering::Relaxed);
+            }
         }
         let k = request.alloc_class.index();
         self.alloc_stats.count[k] += 1;

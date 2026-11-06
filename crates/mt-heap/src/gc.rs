@@ -30,7 +30,7 @@ use crate::census::{CollectionHooks, TagCensus};
 use crate::ephemeron::{self, EphemeronIndex, EphemeronRootTable, Waiter};
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
-use crate::space::{Chunk, Shape, Space, chunk_of, copy_chunk_words_for};
+use crate::space::{Chunk, Shape, Space, View, chunk_of, copy_chunk_words_for};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
 /// Something outside the heap that holds references: process stacks, ledgers, caches, and later
@@ -181,9 +181,9 @@ impl SymbolTable {
     /// The symbol table under `root`, the image root, in `space` (from-space before the copy:
     /// no header is a forwarding one yet but a discarded chunk's, which fails the check), or
     /// `None` when `root` is no special-objects array as `mt-boot` lays it out.
-    pub(crate) fn find(space: &Space, root: Oop) -> Option<SymbolTable> {
+    pub(crate) fn find(space: View<'_>, root: Oop) -> Option<SymbolTable> {
         /// The index and shape of a pointer object of `space` referenced by `oop`.
-        fn pointers(space: &Space, oop: Oop) -> Option<(usize, crate::space::Shape)> {
+        fn pointers(space: View<'_>, oop: Oop) -> Option<(usize, crate::space::Shape)> {
             if !oop.is_reference() || !space.covers(oop.raw()) {
                 return None;
             }
@@ -220,10 +220,16 @@ impl SymbolTable {
     }
 }
 
-/// The copier: from-space and to-space are two spaces at disjoint virtual bases.
+/// The copier: from-space and to-space are two spaces at disjoint virtual bases, each read through a
+/// view (ADR-027 B.1 (ii); off the reservation's arm the space itself): the from-space's taken once,
+/// since nothing is carved off it while the world is stopped, the to-space's again after each carve
+/// ([`Copier::open`]), so that every to-space access reads the field as it stands.
 pub(crate) struct Copier<'a> {
-    from: &'a Space,
-    to: &'a Space,
+    from: View<'a>,
+    to: View<'a>,
+    /// The to-space itself on the reservation's arm, which the copy chunks are carved off.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    to_space: &'a Space,
     from_chunks: &'a [Chunk],
     has_attempts: bool,
     chunk_words: usize,
@@ -307,10 +313,23 @@ fn copy_bound(from: &Space, from_chunks: &[Chunk], chunk_words: usize) -> usize 
 
 impl Copier<'_> {
     fn open(&mut self, attempt: Option<AttemptId>, words: usize) -> usize {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         let start = self
             .to
             .acquire(words, usize::MAX)
             .expect("to-space holds at most the live data plus chunk tails");
+        // ADR-027 B.1 (ii): on the reservation's arm the carve commits its words before it moves
+        // the bump pointer (should a copy pass the bound `commit_for_copy` committed, on demand),
+        // and the to-space is viewed again to cover them.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let start = self
+            .to_space
+            .acquire(words, usize::MAX)
+            .expect("to-space holds at most the live data plus chunk tails");
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            self.to = self.to_space.view();
+        }
         self.chunks.push(Chunk {
             start,
             end: start + words,
@@ -393,8 +412,18 @@ impl Copier<'_> {
         };
         self.to.store(dst + 1, h1);
         self.census.note((h1 >> 32) as u32);
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         for k in 2..n {
             self.to.store(dst + k, self.from.load(i + k));
+        }
+        // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each view,
+        // checked once, so that the copy indexes nothing.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        for (to, from) in self.to.words[dst + 2..dst + n]
+            .iter()
+            .zip(&self.from.words[i + 2..i + n])
+        {
+            to.store(from.load(Ordering::Relaxed), Ordering::Relaxed);
         }
         self.to.store(dst, h0.without_gc_bits().raw());
         let nref = self.to.address(dst);
@@ -811,6 +840,12 @@ impl SharedHeap {
             from_chunks,
             copy_chunk_words_for(self.config.max_words),
         ));
+        // ADR-027 B.1 (ii): on the reservation's arm the from-space viewed once for the collection,
+        // the to-space after the commit (empty, since it was reset) and again after each carve.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let (from, to_space) = (from.view(), to);
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let to = to_space.view();
         for c in from_chunks.iter().filter(|c| c.discarded) {
             let mut i = c.start;
             while i < c.top {
@@ -841,6 +876,8 @@ impl SharedHeap {
         let mut cp = Copier {
             from,
             to,
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            to_space,
             has_attempts: from_chunks
                 .iter()
                 .any(|c| c.attempt.is_some() && !c.discarded),
