@@ -964,8 +964,11 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
     out: dict[str, Study] = {}
     guards = guard_rows(facts)
     default = default_workers(facts)
-    build_time = Command("lto.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=3,
-                         layouts=("L0",), configs=("base-L0", "lto-L0"))
+    # Thin LTO's price, recorded (D64): a clean build's time at L0, the base's and the lever's — an
+    # extra pair (`--extra lto-fat=COMMIT`, fat LTO's smoke reading, D69 question 5) joins it.
+    def build_time(skip: tuple[str, ...]) -> Command:
+        return Command("lto.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=3,
+                       layouts=("L0",), skip=skip)
 
     # lever-p5: four pairs over every target and guard row; the data configurations on three rows.
     builds = (lever_pair("base") + lever_pair("heap") + lever_pair("lto") + lever_pair("candidate")
@@ -986,7 +989,7 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
               "1", workers="1", rounds=3, skip=data),
         bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference", skip=data),
         Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
-        build_time,
+        build_time(("heap-L0", "candidate-L0") + data),
         # The data configurations' own rows, beside the pairs they are read against (zeroed and the
         # switch alone over the base, the heap under the switch over the heap), at three rounds.
         bench("data.interp-reference", "platform_costs", "--only", "interp", "--executors", "reference",
@@ -1009,7 +1012,7 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
     rows = [c if c.id in targets else replace(c, rounds=min(c.rounds or 3, 3)) for c in guards]
     rows = [replace(c, skip=c.skip + (f"{GAP_ROLE}-L0",)) for c in rows]
     rows += [
-        build_time,
+        build_time((f"{GAP_ROLE}-L0",)),
         bench("diag.inline-gap.bench", "family_costs", "--only", "scaling", "--workers", "15", "--brackets", "off",
               workers="15", configs=gap_configs, rounds=3),
         Command("diag.inline-gap.doit", "probe", "manytalk run --workers 15 (G.5's cold doit)",
