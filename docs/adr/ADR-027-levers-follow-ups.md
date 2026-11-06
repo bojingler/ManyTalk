@@ -933,3 +933,101 @@ file:
    cost lies in what both arms share in that form. WS-N3.1's (d) read 0.80 to 0.95 of the base's.
    WS-N4.1's fix is its commit 9f287e44 (the accessor chain `#[inline(always)]` on the reservation
    arm alone; `same-code` the same, the integrator's word), its final head WS-P5.3's builds take.
+
+## Implementation notes of slice P5.2 (ADR-027, 2026-11-07)
+
+Slice WS-P5.2 measured the round's LTO levers and C.6's gap on the release machine (D.3, G.2's
+row; the owner's decisions D70 and D71), measuring only: no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "The levers' follow-ups (ADR-027): the release
+machine". The run records stay in the slice's scratch directory on the release machine (D.3): one
+`runs.jsonl` a hold, every command's output beside it.
+
+**What ran.** The base was K′ `e20529ff` (main with WS-P5.1 merged); the levers `measure/lto`
+4caec676 (`lever-lto-thin` d35594d6 onto K′) and `measure/lto-fat` dc1adb71 (`lever-lto-fat`
+0f569fa9 onto K′); C.6's tree the tag v0.2.0 (7f80d796). The plan was `plan lever-lto` from
+WS-P5.1's smoke and no-op records, the repeats from WS-P4.2's ten holds: 5 holds, 198.8 projected
+minutes, D71's. Before the first hold, outside the holds:
+- every tree built by one `--only no-such-command --no-hold` part, 18:50 to 18:54 on 2026-11-06,
+  without the lock; every hold found the trees fresh, so no build ran during a hold;
+- the default build main's `manytalk` byte for byte (`096a6a305cb31cab…`, the driver's
+  `--expect-default` at that part and every hold); every image of K′ and both LTO forms main's,
+  `d9f88bba…6fe724`, v0.2.0's its own (`469685d6…`);
+- B.2's check at every one-unit L1 (C.3): the seed (N = 1, D.2) moves `step::<Plain>` in all three
+  (the base 8 636 to 5 772, thin 1 480 to 15 136, fat 13 424 to 5 304), so every L1 is the reseeded
+  build; every binary is the one WS-P5.1's smoke built (the same SHA-256s);
+- one `family_costs --bodies` command end to end (P5.1's "Not done"): `G.family_costs-1-10us`
+  through the driver over all six builds (`--no-hold --runs 1`, 18:54 to 19:01 under the lock,
+  data), the bench printing the 10 µs rows alone and `keep` pairing every row.
+
+Five holds then measured under the Mac's lock, 214.0 minutes of it between 20:13 on 2026-11-06 and
+00:50 on 2026-11-07, the longest 48.4 minutes, every one of the 227 runs exiting 0, the floors 2.39
+to 3.50 % (H1's first floor 5.81 % refused, its one retry with `--no-build` at 3.50 %): H1
+`G.interp-reference,G.interp-1,lto.build` (48.4 minutes), H2 the suites (23.9), H3 `G.tx_costs` and
+the scaling's 1 µs rows (47.6), H4 the scaling's 10 and 100 µs rows on one worker and
+`diag.inline-gap` with `--build v0.2.0=v0.2.0` (46.1), H5 the 15-worker 10 and 100 µs rows (48.0).
+Each re-projected itself after its first round at 57 minutes or less (39.6 to 53.2): none was split.
+
+**What `keep` reads on this machine** (data for WS-P5.4; RESULTS.md has every row):
+- thin LTO: `interp`'s mean ρ₀ 0.965, ρ₁ 0.969, σ 0.012; the reference suite 0.965 / 0.965 and the
+  suite on 15 workers 0.970 / 0.969; (i) True; (ii) False, 7 rows above 1 + σ; its clean build 1.08
+  times the base's, its binary 0.996 of the base's (recorded, D64);
+- fat LTO: 0.966 / 0.959, σ 0.013; the suites 0.974 / 0.956 and 0.984 / 0.959; (i) True; (ii)
+  False, 3 rows above 1 + σ; its clean build 1.75 times, its binary 0.912;
+- `lto_forms` (D70): fat over thin, `interp`'s mean 1.001 / 0.990, σ 0.013;
+- C.6: the bench's inline loop of G.5's 10 µs bodies on 15 workers over G.5's cold doit's, 1.032
+  (1.001 to 1.041 by round) on v0.2.0's tree, 0.925 (0.922 to 0.974) on K′'s.
+
+**Departures**, each the integrator's ruling or the kit's rule, recorded in the slice's progress
+file:
+1. *The start condition's waiting.* The slice's scratch wrapper is WS-P4.2's (D.3's start rule of
+   60 s below 5 %, its 60-minute bound, its re-projection after round 0 at 57 minutes). Its first
+   wait ran 45 minutes without a quiet start (19:01 to 19:46: the owner's session, readings at a
+   median of 6.0 %) and went to the integrator, who ruled: wait, the start rule unchanged, the own
+   polling light. From 19:47 the wrapper read once every 90 s while the Mac read 5 % or more (back
+   to back from a reading below it, for the 60 s), and waited up to three hours a hold.
+2. *Seven runs a lasting disturbance touched are kept in the readings*, not voided: a settle of ten
+   readings or more before the run (the slice's watch rule), two in H1's second round, one in H3's
+   first, four in H5's last. Each came after its hold had measured for 11 to 39 minutes; the benches
+   marked and repeated the runs read at the limit, as the protocol has it; and voiding a hold would
+   have cost the window a hold. `keep` read without them moves no rule's outcome: the means by
+   0.0002 at most, the suites not at all, thin LTO's rows above 1 + σ from 7 to 8 (one row's σ
+   narrowing), fat LTO's the same 3 (RESULTS.md gives both readings).
+3. *H1's first two pre-waits stopped by the slice*, no lock taken: at 19:01 to start the wrapper
+   detached from the session's tool, whose time limit could have ended a hold, and at 19:47 for the
+   light polling of departure 1.
+
+**Findings**, for the integrator and WS-P5.4:
+1. *Every row above 1 + σ is a transaction's*, for both forms: the scaling's elapsed times inside
+   `Transaction atomic:` on 10 and 100 µs bodies (thin 1.037 to 1.083, on 1 and 15 workers; fat
+   1.008 to 1.059) and, for thin LTO, `tx_costs`' owned read inside one (1.023 / 1.018, σ 0.018).
+   The same commands' inline loops, the rows outside a transaction, `interp` and the suites read
+   faster at both layouts; the scaling's 1 µs rows lie within 1 + σ. P5.1's smoke, one round, read
+   those rows above 1 + σ as well.
+2. *The inline loop's gap follows the binary* (C.6): measured alternately in one hold, the bench's
+   inline loop reads 3.2 % above the doit's on v0.2.0's tree (P2.3's 5 %) and 7.5 % below it on K′'s
+   (P4.5 read them alike), every round on its side. The doit itself reads 960 ms on v0.2.0's tree
+   and 905 on K′'s. Whether this answers C.6 as "0.2.0's code" is WS-P5.4's reading.
+3. *On this machine every row of `lever-lto` has three rounds*: thin LTO's target rows (A.2) are
+   A.1's guard rows here, and D71 item 2 puts the guard rows at three (the set as WS-P5.1 built it,
+   1613f268; its departure 5 for the scaling). D71 item 3's "the levers' target rows keep five
+   rounds" so reaches no row of this set.
+4. *The plan under-costs H5*: projected at 34.8 minutes, re-projected at 42.4 after its first
+   round, held 48.0. The 15-worker scaling's 10 and 100 µs invocations took 69 s on average with
+   their brackets (49 % of H5's bracketed runs repeated, beside `mediaanalysisd`), where `plan`
+   costs a body's command by its share of the 15-worker command (`SPLIT_SHARES`) and no earlier
+   hold's repeats of the scaling (P5.1's finding 2). All five held 214.0 minutes against 198.8.
+5. *The Mac's background decided the starts.* The window opened at 19:01 and the first hold began
+   at 20:13: the owner's session (WindowServer, `coreaudiod`, `avconferenced`, Terminal), the
+   session of the agents driving the round (about 17 % of a core) and `top`'s own readings kept the
+   Mac at 5 to 7 %; `mediaanalysisd` (about 3.2 cores), an XProtect scan and Spotlight's knowledge
+   updater followed, H2's start waiting 54 minutes. Inside the holds `runningboardd` and `homed`
+   (H1), `corespotlightd` (H3) and `mediaanalysisd` with WindowServer (H5) touched the runs of
+   departure 2.
+6. *The stack band* (ADR-026 C.3): no lever's row above 1 + σ moves by the band's size at one layout
+   alone; the moves flagged are gains at one layout (thin LTO's and fat LTO's inline loops on 15
+   workers, fat LTO's `tx_costs` owned write repeated outside) and the base's own layout move of
+   +0.040 on one scaling row. No layout was measured again.
+
+**What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
+`tools/baseline_check.py` reads the release tree's section as before (its output unchanged, the
+"re-measure" main's since the kit's merge).
