@@ -272,7 +272,9 @@ class Build:
     checkout's ``HEAD``), its ``layout`` — ``L0`` as Cargo builds it, ``L1`` the same commit with
     ``-C metadata=placement-N``, N the machine's seed (``--seed``) — and whether its interpreter is
     one codegen unit (``one_unit``: B.2's check, its L1 the build's ``fn-32`` where the seed leaves
-    ``step::<Plain>`` in place); its tree is then named by what it builds (:func:`tree_name`)."""
+    ``step::<Plain>`` in place); its tree is then named by what it builds (:func:`tree_name`).
+    Since slice WS-P5.1 (ADR-027 C.3) a build is one unit also when its tree says so
+    (:func:`tree_one_unit`), whatever ``one_unit`` declares."""
     name: str
     features: tuple[str, ...] = ()
     rustflags: str | None = None
@@ -2097,6 +2099,30 @@ def obtain(args, build: Build, tree: Path, image: Path, log, map_file: bool) -> 
                     effective=build)
 
 
+def tree_one_unit(tree: Path, build: Build) -> dict:
+    """ADR-027 C.3: whether ``build``'s interpreter is one codegen unit, read from what it builds —
+    its Cargo variables (``CARGO_PROFILE_RELEASE_CODEGEN_UNITS``, which override the manifest's
+    profile, or the interpreter's crate's ``…_PACKAGE_MT_INTERP_CODEGEN_UNITS``), else its tree's
+    ``Cargo.toml``: the release profile's ``codegen-units`` or the interpreter's crate's override
+    (B.2 (b)) — not from its role, so that every one-unit build of main's profile, the base and the
+    candidate among them, gets B.2's check at L1. Answers ``{"one_unit": …, "from": …}``."""
+    import tomllib
+
+    env = dict(build.cargo_env)
+    for key in ("CARGO_PROFILE_RELEASE_PACKAGE_MT_INTERP_CODEGEN_UNITS", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS"):
+        if key in env:
+            return {"one_unit": env[key].strip() == "1", "from": key}
+    try:
+        data = tomllib.loads((tree / "Cargo.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"one_unit": build.one_unit, "from": "the build's role (no Cargo.toml read)"}
+    release = data.get("profile", {}).get("release", {})
+    interp = release.get("package", {}).get("mt-interp", {}).get("codegen-units")
+    if interp is not None:
+        return {"one_unit": interp == 1, "from": "Cargo.toml's [profile.release.package.mt-interp]"}
+    return {"one_unit": release.get("codegen-units") == 1, "from": "Cargo.toml's [profile.release]"}
+
+
 def one_unit_check(args, build: Build, measured: Binaries, base: Binaries | None, commit: str, repo: Path,
                    log, map_file: bool) -> Binaries:
     """ADR-026 B.2's check of a one-unit build at L1: when ``-C metadata=placement-N`` leaves
@@ -2184,10 +2210,12 @@ def prepare_builds(args, study: Study, repo: Path, out: Path, commit: str | None
         key = (build.role, build.features, build.cargo_env, build.rustflags)
         if build.layout == "L0":
             at_l0[key] = binaries
-        if build.one_unit and build.layout == "L1":
+        # ADR-027 C.3: one codegen unit as the build's tree has it, whatever its role.
+        units = tree_one_unit(tree, build)
+        if (build.one_unit or units["one_unit"]) and build.layout == "L1":
             binaries = one_unit_check(args, build, binaries, at_l0.get(key), source, repo, log, map_file)
         binaries.info.update({"commit": source, "layout": build.layout, "role": build.role,
-                              "rustflags": (binaries.effective or effective).rustflags})
+                              "rustflags": (binaries.effective or effective).rustflags, "units": units})
         say(log, f"build {build.name}: manytalk {describe_file(binaries.manytalk)}; image "
                  f"{describe_file(binaries.image)}; code {code_digest(binaries.manytalk)}")
         builds.append(binaries)

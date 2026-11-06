@@ -663,6 +663,57 @@ class LeversDriverTests(unittest.TestCase):
         finally:
             ps.hot_functions, ps.obtain, ps.archive_tree = saved
 
+    def test_one_unit_is_read_from_the_builds_tree(self):
+        """ADR-027 C.3: two stub trees, one and sixteen units; a base and a candidate of the first
+        are one-unit, of the second not; a stub whose seed leaves step in place takes fn-32."""
+        trees = {"a" * 40: "[profile.release]\nopt-level = 3\ncodegen-units = 1\n",
+                 "b" * 40: "[profile.release]\nopt-level = 3\ncodegen-units = 16\n",
+                 "c" * 40: "[profile.release]\ncodegen-units = 16\n\n[profile.release.package.mt-interp]\n"
+                           "codegen-units = 1\n"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for k, (commit, text) in enumerate(trees.items()):
+                (Path(tmp) / str(k)).mkdir()
+                (Path(tmp) / str(k) / "Cargo.toml").write_text(text)
+            one, sixteen, crate = (Path(tmp) / str(k) for k in range(3))
+            for build in (ps.Build("base-L1", role="base", layout="L1"),
+                          ps.Build("candidate-L1", role="candidate", layout="L1")):
+                self.assertEqual(ps.tree_one_unit(one, build), {"one_unit": True,
+                                                                "from": "Cargo.toml's [profile.release]"})
+                self.assertFalse(ps.tree_one_unit(sixteen, build)["one_unit"])
+                self.assertTrue(ps.tree_one_unit(crate, build)["one_unit"], "the interpreter's crate alone")
+            variable = ps.Build("cgu-1", cargo_env=(("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),))
+            self.assertEqual(ps.tree_one_unit(sixteen, variable)["from"], "CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+            self.assertTrue(ps.tree_one_unit(sixteen, variable)["one_unit"])
+            # prepare_builds over stub trees: the candidate of the one-unit tree, whose seed leaves
+            # step::<Plain> in place, takes fn-32; the sixteen-unit base's L1 stands as reseeded.
+            study = ps.lever_study("lever-x", "stub", ps.lever_pair("base") + ps.lever_pair("candidate"),
+                                   [ps.bench("G.x", "stub")], ("candidate",))
+            made = []
+
+            def archive(repo, commit, tree):
+                tree.mkdir(parents=True, exist_ok=True)
+                (tree / "Cargo.toml").write_text(trees[commit])
+
+            def obtain(args, build, tree, image, log, map_file):
+                made.append((build.name, build.rustflags))
+                return ps.Binaries(tree, tree / "manytalk", image, effective=build)
+
+            saved = (ps.hot_functions, ps.obtain, ps.archive_tree)
+            ps.hot_functions = lambda binary: {"step": {"page_offset": 1600}}  # the seed moves nothing
+            ps.obtain, ps.archive_tree = obtain, archive
+            try:
+                args = argparse.Namespace(builds=tmp, seed=1, commits={"base": "b" * 40, "candidate": "a" * 40},
+                                          no_build=False, map=False, build_limit=60)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    built = ps.prepare_builds(args, study, Path("."), Path(tmp), None, None)
+            finally:
+                ps.hot_functions, ps.obtain, ps.archive_tree = saved
+            self.assertEqual([b.info["units"]["one_unit"] for b in built], [False, False, True, True])
+            self.assertEqual(built[1].effective.rustflags, "-C metadata=placement-1", "sixteen units: reseeded")
+            self.assertEqual(built[3].effective.rustflags, "-C llvm-args=-align-all-functions=5",
+                             "one unit, the seed moving nothing: fn-32 (B.2)")
+            self.assertIn("fn-32", built[3].info["outcome"])
+
     def test_the_lever_sets_and_an_extra_pair(self):
         cgu = ps.studies(RELEASE)["lever-cgu"]
         self.assertEqual([c.name for c in cgu.configs],
