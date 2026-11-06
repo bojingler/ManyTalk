@@ -1926,3 +1926,55 @@ instructions):
 
 No code changed, and `Cargo.toml` is untouched: the profile line arrives with the lever's merge.
 This record stays Proposed.
+
+**Part two (2026-11-06): the candidate's guard rows and the final verdicts.** The integrator
+resumed the slice at 02:05, after the candidate's session on the owner's Windows machine: slice
+WS-P4.3b's holds C01 to C04, 23:05 to 01:57, in the owner's Windows machine's section of RESULTS.md
+as "The candidate's session". Part one's seven commits were on main 997a25b1 (`git cherry` marked
+all seven), so the slice's branch was rebased onto main and began there. The Mac was in WS-P4.5's
+overnight baseline window, so no build, test or check.sh ran. Python read the records twice, at
+02:04 with the measuring lock free: `keep` once over C01 to C04, and once the slice's scratch
+reading with `keep`'s own functions.
+
+- *What was read.* `keep` from main 997a25b1, whose `tools/platform_study.py` is 8765d89b's, over
+  C01 to C04. All 140 rows pair across the four configurations, and none lies above 1 + σ on the
+  nine commands. The slice's numbers are WS-P4.3b's: `interp`'s mean 0.990 / 0.991 (σ 0.012), the
+  reference suite 0.965 / 0.995 (σ 0.019), the timer's price 0.969 / 0.984 and 0.979 / 0.990, and
+  the probe at 1.995 / 1.995 and 2.000 / 2.000 ms a sleep. WS-P4.3's `band.py` over the slice's own
+  `keep` output lists the band-sized moves WS-P4.3b named, the same rows.
+- *The rulings applied.* D63 item 1: the guard rows are read in the candidate's session. None lies
+  above 1 + σ, so no lever was named and none measured apart. The integrator's pre-registered
+  reading of 23:07: (ii) reads the session at the rounds as run, five for `interp`, the suites and
+  `tx_costs`, three for the scaling rows and the timer's section.
+- *The final verdicts.*
+  - One codegen unit in the whole build's form is kept: (i) on the release machine; (ii) on both
+    machines, the owner's Windows machine's guard rows in the candidate's session; its price
+    recorded (D64).
+  - The timer is kept: (i), (ii) and (iii) on the owner's Windows machine, the one machine it
+    ships to.
+  - The heap's access path (D65), the segment heap and the method cache stay not kept, as in part
+    one.
+- *The kept levers' sentences on main* (getting-started's Windows sleep, architecture's platform
+  paragraph, ADR-021 E.4 (c)'s amendment) were checked against the final numbers. None is
+  contradicted: a 1 ms sleep lasted 1.995 to 2.000 ms in the candidate's session, and `interp`'s
+  mean read 0.990 / 0.991 there beside the lever's own 0.989 / 0.989. So none changed. In the
+  verdicts section the profile lines' sentence now reads in the past tense: they came with the
+  lever's merge.
+- *Departures*: none from the brief's second part.
+
+**Findings, part two**:
+
+8. *`keep` reads the candidate as a session of rows* (for the kit). The name `candidate` belongs to
+   no lever family, so `keep` gives it (ii) alone: no `interp` mean, no price and no probe. The
+   slice computed those three with `keep`'s own functions (`mean_row`, `ratio_row`), as P4.3b did.
+9. *The candidate's rows agree with the levers' own sessions*:
+   - `interp`'s mean reads 0.990 / 0.991 against the whole build's 0.989 / 0.989.
+   - The reference suite reads 0.965 / 0.995 against 0.978 / 0.980. The timer does not run under
+     `manytalk test`'s virtual clock, so this is the codegen unit alone. Over the two layouts the
+     mean is the same, 0.980 against 0.979, and the split between them lies within σ.
+   - The probe reads the timer's own 1.995 to 2.000 ms.
+   - The pair shows nothing that its parts did not show apart (data).
+
+**What the slice changed** (part two): the verdicts section of RESULTS.md (the candidate's guard
+rows, the final verdicts, the candidate's part) and this addendum; no code and no other document.
+This record stays Proposed.
