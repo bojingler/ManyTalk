@@ -545,7 +545,10 @@ stream's files apart:
   with `main.rs` f87de854 (the integrator's file), getting-started e6f1cb20 (WS-H's), ADR-024 B.6's
   note fad68c05 and the CHANGELOG's line 8efd643c — the switch's last commit;
 - the path (B.1 (ii)): `mt-platform` d3ef7901, `mt-heap` bcde2b58, the notes of ADR-024 B.6, ADR-007
-  and ADR-011 29798942, the CHANGELOG's line cccf66e9, and these notes.
+  and ADR-011 29798942, the CHANGELOG's line cccf66e9, and these notes;
+- a fix of the switch, after them (fixes are new commits once the commits were named, departure
+  7): 12eafe2d, `load_configured`'s documentation without its link to a private item, which
+  `scripts/check.sh`'s rustdoc for Windows refuses. Merged alone, the switch takes it too.
 
 **The switch as built** (B.2; D69 question 3 (a)). WS-N3.1's four commits ported onto WS-N1.3's
 path, every item under `cfg(windows)`, off by default: `HeapConfig::zeroed_semispaces`;
