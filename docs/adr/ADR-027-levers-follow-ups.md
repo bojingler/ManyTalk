@@ -531,3 +531,357 @@ The owner, on H's five questions: "All as recommended". So:
    base's; (iv) should C.7's proof fail and the leak stay, the form measured on the release machine
    by A.1 (ii), about three holds (A).
 5. **Fat LTO**: (a), named, its smoke reading as data (B.3).
+
+## Implementation notes of slice P5.1 (ADR-027, 2026-11-06)
+
+Slice WS-P5.1 built C's kit fixes and answers and B.3's lever branches on main 59fdbe2d (D69),
+measuring only: each part a commit of its own with its tests — C.7's `same-code` (3e5173fb, sent
+to the integrator for WS-N4.1 at about 13:56), C.1's split (8e395dde), C.3's one-unit check
+(6456fc80), C.4's families with C.8's sets (5bbe4a8a, a2d53897), the benches' C.2, C.5 and C.6
+(7e21c5b1), `keep`'s reading of a table between doits' lines (d132a824), and after the smoke
+runs, by the integrator's ruling and the owner's decision D70, the scaling a body a command and
+fat LTO's pairs in both sets (55aedfa2) and `lever-p5`'s long commands in parts (c4c5843b) — and
+the lever branches `lever-lto-thin` (d35594d6) and `lever-lto-fat` (0f569fa9), one commit each
+from 59fdbe2d. Nothing ships: the release `manytalk` built from the slice's tree is main's
+byte for byte. Every timing below is data, never a measurement: the slice's runs were smoke runs
+and diagnostics, without holds.
+
+**What landed, by part.**
+- *C.7 `same-code`* (`tools/platform_study.py same-code --build base=COMMIT --build lever=COMMIT
+  --builds DIR [--json]`): each commit's release `manytalk` and image built in the tree a lever
+  set builds its L0 in (`tree_name`, so that a base pair's L0 serves both), on Windows with the
+  linker's map and its own commit's `tools/pe_imports.py --check`; compared: the code sections'
+  digest (`code_digest`), the symbol tables — names and sizes, the sizes the gaps between `nm -n`'s
+  addresses, since a Mach-O's symbol table holds none (on Windows the map's publics) —, the hot
+  functions' addresses and page offsets, and the images; the files' SHA-256s printed beside them,
+  never deciding. A fact not read on either side is not the same: nothing is proved by it. Exit 0
+  when all four are the same, 1 on a difference. Tested on Mach-O fixtures that differ in a data
+  section (the same code) and in `__text` (different), each fact deciding alone, and `nm`'s and a
+  map's reading. End to end on the release machine (main 59fdbe2d against 3e5173fb): the same —
+  the file `096a6a305cb31cab…`, the code sections `decaf01bef4f0b03…`, 7 944 symbols,
+  `step::<Plain>` at 0x10009a1bc (page offset 8 636), the image `d9f88bba…`; 36 s for both builds.
+- *C.1 `plan`'s split*: a command's own records first — of its own set, then of any set the
+  records hold — and only then its machine's measured share of the command it was split from
+  (`SPLIT_SHARES`, `split_source`: on the owner's Windows machine the scaling's one-worker half
+  0.597 and its 15-worker half 0.451 of P4.1's smoke's `G.family_costs`, `interp`'s executors
+  0.595 and 0.593; on the release machine 0.608 and 0.487, `interp` 0.699 on one worker and 0.766
+  under the reference executor; the even split elsewhere), the share taking the bench's part and
+  each half paying the driver's readings and settle whole (departure 1). Re-projected from
+  P4.3's records, its candidate session's C03 commands move from 45.9 to 48.1 minutes against the
+  50.0 it ran (−3.8 %); the test is modelled on those records, and `plan` prints the commands it
+  took a share for.
+- *C.2 the scaling's brackets* (`benches/family_costs.rs`, `support::bracketed_rounds`,
+  `support::print_brackets`): every timed run of `scaling` and of its warm table goes through the
+  support's `Bracketer` — a run read at the marking level repeated (`--tries N`), the last try kept
+  marked when every try was —, the section's brackets listed after its table with the summary
+  `plan` reads; `--brackets off` (and `--quick`) runs them back to back as before. The `Bracketer`
+  takes its reading as a function, the machine's in the benches and a script's in the test
+  (`tests/bench_support.rs`, the support included by its path: a busy first try repeated and the
+  second kept unmarked; two doits alternating, a run kept marked when both tries read so).
+- *C.3 B.2's check over every one-unit build* (`tree_one_unit`): one unit read from what a build
+  builds — its Cargo variables (`CARGO_PROFILE_RELEASE_CODEGEN_UNITS`, the interpreter's crate's
+  `…_PACKAGE_MT_INTERP_CODEGEN_UNITS`), else its tree's `Cargo.toml` (the release profile's
+  `codegen-units`, or the interpreter's crate's override) —, whatever its role, so that the base,
+  the candidate and the LTO builds of main's profile get the check at L1; the outcome is each
+  build's record's `units`. Tested on stub trees of one and sixteen units, a base and a candidate
+  of each, and a one-unit candidate whose seed leaves `step::<Plain>` in place taking `fn-32`.
+- *C.4 `keep`'s families*: `--build ROLE:LEVERS=COMMIT` (`candidate:heap+lto`; a set may declare
+  them, `Study.combines`) names the levers a role combines, recorded in every run's and hold's
+  record; `keep` prints beside a candidate's (ii) each named family's (i) and (iii) on its rows
+  (`family_rules`: `interp`'s mean, the suites, the probe, the prices); a lever that a candidate
+  combines with another lever of the set is read over that lever's pair as well (A.1's factorial:
+  the pair of both over the other's, its (ii) and its rules); the family `lto` (A.2: `interp`'s
+  mean or a suite at most 0.98 at both layouts, the clean build's time and the binary's size
+  recorded); the heap read against the base (D62 item 4: the reference suite or `interp`'s mean,
+  the commit charge and the suites' peaks within 10 %), its remainder against zeroed-semispaces
+  recorded beside it; `zeroed`, `switch` and `heap+switch` data with no rule of their own; the
+  codegen unit's twice the build and 80 % share printed as "recorded (D64)"; the diagnostics'
+  commands (`diag.`) not read. Tested on a candidate's records (the codegen unit and the timer:
+  P4.3b's and P4.4's case), a factorial session's (each lever over the other's pair) and the
+  recorded prices.
+- *C.5 the soak's budget* (`gc_costs`, `support::image::soak_pass`): verified first (below); a
+  class's run that spends the step budget is followed by its tests, each in a run of its own, as
+  `manytalk test` gives them, every selected test counted and the table's last column naming how
+  many ran apart (departure 2); a run that fails otherwise is not counted, as before. Tested over a
+  stub runner whose second class ends at the budget.
+- *C.6 every doit's line* (`support::image::doit_line`, `invocation_size`): every doit through the
+  support prints one `- doit: LABEL argv=N env=M …` line — N its command line's bytes, each
+  argument with its NUL, M its environment's `KEY=VALUE`s with theirs, as the process starts with
+  them —, the counts and the clock after them where read (before, the line came only with counts
+  or a clock). Tested: the line's format and the sizes of a command with a set and a removed
+  variable.
+- *C.8 the sets*: `lever-p5` (the owner's Windows machine) — the base, `heap`, `lto` and
+  `candidate` (both levers) at L0 and L1 on every target and guard row (A.1's guard rows, the
+  heap's `heap.gc_costs`, `heap.commit`, `heap.d59-sched` and `heap.d59-layers`), five rounds and
+  three for the scaling rows, the collector's heap rows and the longest bench; the commit charge
+  (`heap.charge`) under every configuration; the clean build at L0 (`lto.build`, the base's and
+  thin LTO's, three rounds); and as data `zeroed` (the base with the feature), `switch` (the
+  switch's commits alone, run with `--zeroed-semispaces`) and `heap+switch` (the heap's builds
+  under the switch) on `data.interp-reference` and `data.suite-reference` beside the base and heap
+  pairs, three rounds (departure 4); `lever-lto` (the release machine) — the base and `lto`, the
+  targets at five rounds, the guard row `G.tx_costs` at three and the scaling at its own three
+  (departure 5), the clean build at L0, and `diag.inline-gap` (C.6: `diag.inline-gap.bench`, the
+  scaling bench on 15 workers with `--brackets off`, and `diag.inline-gap.doit`, G.5's cold doit
+  of 10 µs bodies through `manytalk run --workers 15`, `family_costs`' `g5` text character for
+  character, on the tag v0.2.0's tree and the base's, three rounds), which a hold runs only where
+  `--build v0.2.0=v0.2.0` names that tree (`Study.optional`, `without_unnamed`; departure 6).
+- *After the smoke runs* (the integrator's ruling of about 17:30 and the owner's decision D70 of
+  17:12, fat LTO measured beside thin): `family_costs`' scaling takes `--bodies 1,10,100`
+  (`support::wants_body`) and A.1's scaling guard rows are one command a worker count and body
+  (`G.family_costs-1-10us`, `scaling_rows`), each projected where it has no records of its own by
+  its body's measured share of its worker count's command (0.27 to 0.42, `SPLIT_SHARES`), a chain
+  of splits compounded (`split_chain`); `lto-fat` is a lever pair of `lever-lto` and of `lever-p5`,
+  and `candidate-fat` (the heap with fat LTO, `Study.combines`) beside `candidate` in `lever-p5`, so
+  that whichever LTO is kept has its combination with the heap in the session; `keep` reads both
+  under the family `lto` and prints them side by side (`lto_forms`: each one's (i) and `interp`'s
+  mean, and fat over thin); and on `lever-p5`, twelve builds on every row, `interp` is a command a
+  half of its loops and executor (`--rows`), `tx_costs` a command a section — all twelve
+  alternating in each, so that thin and fat LTO share their holds on `interp` —, and the suites and
+  D59's futures demo, which nothing splits, a command a group of eight (`-thin`, `-fat`: the base,
+  the heap, one LTO and its combination), each part's share of its command measured from the
+  smoke there.
+- *B.3's lever branches*: `lever-lto-thin` — `[profile.release] lto = "thin"` and
+  `[profile.optimised] lto = false` — and `lever-lto-fat` — `lto = "fat"`, the same `optimised`
+  line —, one commit each from 59fdbe2d.
+
+**Verification** (the brief's, and B.3's and C's "to be verified").
+- *The default build is main's*: the release `manytalk` built from the slice's tree is main's
+  byte for byte on the release machine (`096a6a305cb31cab…`, WS-P4.5's L0; `same-code` and every
+  smoke part's `--expect-default`), and on the owner's Windows machine its code sections are
+  main's (`a914afa36ec1d799…`: `same-code` there, 26 766 symbols and the hot offsets the same),
+  where the files differ (`80bf57f3…` against `cf4b8217…`, which `same-code` prints and does not
+  check: a PE file carries more than its code); every image built from the slice's trees and the
+  levers' is main's, `d9f88bba…6fe724`. The suites count main's 1 817 tests, 1 726 passed and
+  91 skipped, under both executors at every layout of the release machine's smoke.
+- *What `profiling`, `bench` and `optimised` inherit* (Found 4, B.3), read from `cargo build -v`
+  on `lever-lto-thin`: `-C lto=thin` reaches the final artifact of `release` (`manytalk`),
+  `profiling` (with `-C debuginfo=line-tables-only`), `bench` (every bench binary: `bench`
+  inherits `release`) and `cargo test --release` (every test binary), the libraries built with
+  `-C linker-plugin-lto` (bitcode only); `optimised` with the branch's `lto = false` gets `-C
+  embed-bitcode=no` at sixteen units, and without that line it would inherit `-C lto=thin` at
+  sixteen (checked with the line removed, not committed) — so the line is needed, as B.3 says.
+- *What thin LTO inlines across the crates that one unit does not* (B.3), from the assembly the
+  Mac emits for `x86_64-pc-windows-msvc` (`--emit=asm`, a no-op linker; at one unit a crate each
+  crate's own, under thin LTO every module of the final link after LTO, the standard library's
+  among them): main's build calls `Reservation::committed_words` at 1 819 sites in eight crates —
+  `mt_interp` 1 083, `mt_facilities` 190, `mt_boot` 171, `mt_authority` 137, `mt_heap` 107,
+  `mt_values` 94, `manytalk` 21, `mt_tx` 16 —, rustc's own cross-crate inlining taking none of
+  them; after thin LTO none is left. Every call or jump from one crate's code into another's
+  falls from 42 593 sites to 27 650 (the `.llvm.N` suffixes of ThinLTO's promoted symbols read
+  as their originals); among those removed entirely: `SharedHeap::oop_body` (876 sites),
+  `class_index_of` (314) and `locate` (124), `Space::shape_at` (97) and `Space::load` (65), the
+  barrier's `slot_ok` (546) and `write_slot_trusted` (433), the standard library's futex
+  `Mutex::wake` (638), `Formatter::write_str` (211), the allocator's shims `__rust_alloc`
+  (1 552) and `__rust_dealloc` (9 102 to 64), and `Arc`'s `drop_slow` of the scheduler's and
+  the ledger's tables. On Windows the two levers overlap as Found 3 says: thin LTO alone removes
+  the calls B.1 (c) removes.
+- *C.5's answer* (the composition, not the test nor the runtime), on K′'s tree — main's binary,
+  the slice's tree building it byte for byte —, its L0 and L1 (seed 1), each class composed as
+  `gc_costs --only soak` composes it and each of its tests in a run of its own, `manytalk run
+  --workers 15` (2026-11-06 14:13 to 14:22 under the Mac's measuring lock; data):
+  - `WeakReferencesTest` (the selection's 119th class, ten tests): composed, the run answered at
+    L0 after 19.8 s (18.1 s of tests, 83 collections) and spent the step budget at L1 after 5.5 s;
+    each test in a run of its own answered at both layouts — the two retried attempts' tests
+    (R-28.4-01, -04: their spins) 8.9 to 14.2 s of tests' time each, the other eight 4 to 36 ms;
+    four of the ten not succeeding here at both layouts, alone as composed.
+  - `ActorDiagnosticsTest` (the 2nd, three tests), "read the same way": composed one pass and each
+    test alone, every run answered at both layouts, all three succeeding (5 to 129 ms); composed
+    three passes in one run as `sched_costs`' horizon composes it (three runs a layout), 53 to 57 s
+    a run with 2 of its 9 tests not succeeding and 434 collections at both layouts, and once at L0
+    the step budget spent — WS-P4.5's failure at L1 was that composition, its outcome varying run
+    by run, not by layout.
+  So a class's tests share one run's budget of the worker that runs it, which `manytalk test`
+  gives each test alone; every test fits a run of its own. The fix is the bench's (C.5 above).
+- *C.1's seed on K′* (the slice's tree, `platform_study.py seed`): 1 on both machines — on the
+  release machine `-C metadata=placement-1` moves `step::<Plain>` from page offset 8 636 to 5 772
+  in its 16 KiB page (`send_at::<Plain>` kept at 2 880), on the owner's Windows machine from 736 to
+  1 344 in its 4 KiB page.
+- *B.2's check at every one-unit build* (C.3) in the smoke runs' preparation: the seed moved
+  `step::<Plain>` in every one-unit build's L1 but one — on the owner's Windows machine the
+  zeroed-semispaces build's (2 736 at L0 and reseeded), whose L1 was so its `fn-32` (1 632): the
+  first build of the kit to need B.2's fallback.
+
+**The smoke runs** (data, never measurements: `run SET --runs 1 --no-hold --seed 1`, end to end,
+the builds of departure 10).
+- *The release machine*, `lever-lto` (2026-11-06 14:24 to 15:08 under the Mac's measuring lock,
+  taken by the slice's own wrapper, no quiet waits; `--warm-ms 300`, as WS-P4.2's holds; fat LTO
+  beside thin as `--extra lto-fat=… --extra-only G.interp-reference,G.interp-1,lto.build`): 39 runs,
+  every one exit 0; the default build's check held (`096a6a30…`), every image main's but v0.2.0's
+  own (`469685d6…`), the seed moved `step::<Plain>` at every one-unit L1 (the base's 8 636 to
+  5 772, thin LTO's 1 480 to 15 136, fat's 13 424 to 5 304). Readings of 3 to 24 % beside other
+  slices' work on the Mac. Read by `keep` over its records, one round a configuration: thin LTO's
+  `interp` mean 0.987 / 0.952 (σ 0.035), the reference suite 0.908 / 0.939 and the suite on 15
+  workers 0.963 / 1.020 (σ 0.053 to 0.060); the scaling's rows 0.91 to 1.09; the clean build 1.07
+  times the base's; the binary 5 043 904 bytes against 5 063 408 (its code sections 2.5 % larger,
+  3 327 740 against 3 245 420 bytes). The inline gap's two programs, one round: on K′ the bench's
+  inline loop 844 ms and the driver's doit's 884, on v0.2.0's tree 997 and 1 008 (the bench's doit
+  starts with a command line of 972 bytes, the driver's of 840; the doit is the bench's,
+  `015c12ac26fe3073`, its `- doit:` label).
+- *The owner's Windows machine*, `lever-p5` (2026-11-06 14:49 to 17:07, one job started detached
+  through WMI on the integrator's go, a `Wait-Process` waiter; the preparation's two no-op parts,
+  14:25 to 14:45, built and checked its sixteen trees): 130 runs, the hold's short clock probe and
+  129 commands, every one exit 0; the default build's check held (`a914afa3…`), every image main's,
+  every `manytalk.exe` through its own commit's `tools/pe_imports.py --check`. Read by `keep`, one
+  round a configuration: thin LTO's `interp` mean 0.834 / 0.815 (σ 0.014), the reference suite 0.876
+  / 0.872 and the suite on 63 workers 0.875 / 0.883, its clean build 1.09 times the base's (29.4 s),
+  its binary 5 280 768 bytes against 5 085 696 (its code sections 4 379 648 against 4 163 584), and
+  over the heap's pair (A.1's factorial) 0.970 / 0.969; the heap's stand-in, WS-N4.1's 29798942,
+  slower than the base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48,
+  the reference suite 1.43 / 1.44 —, its commit charge the base's (finding 8); the candidate 1.24 /
+  1.22. As data: zeroed-semispaces `interp` 0.702 / 0.733 and the reference suite 0.743 / 0.795 of
+  the base's; the switch alone (on WS-N1.3's path, under the switch) 0.886 / 0.881 and 0.918 /
+  0.920, 1.26 / 1.20 of zeroed's; the heap under the switch 0.99 / 1.00 of the heap's; every
+  switched configuration's commit charge 4 209 MB against the base's 118.
+
+**Fat LTO's one smoke reading** (D69 question 5 (a), data): on the release machine its `interp`
+mean 0.946 / 0.945 of the base's (σ 0.001 over one run a configuration), its clean build 1.76
+times the base's, its binary 4 615 696 bytes (0.912 of the base's; its code sections 3 198 468
+bytes); on the owner's Windows machine its `interp` mean 0.752 / 0.747 (σ 0.014), its clean
+build 1.67 times the base's, its binary 5 117 440 bytes (1.006 of the base's; its code sections
+4 296 192 bytes).
+
+**The holds** (`plan SET --from` the smoke's records `--repeats-from` the machine's earlier holds:
+WS-P4.2's on the release machine, WS-P4.3's on the owner's Windows machine; at most 48 projected
+minutes each; a part's fixed cost from a no-op part on the release machine, 23.6 s, and the
+smoke's own on the owner's Windows machine, 72.9 s with the hold's short clock probe; the sets as
+the slice leaves them, D70's fat pairs and the parts above included — their configurations without
+records of their own costed as their command's other configurations):
+
+| machine | set | holds: `--only` groups (projected minutes) | minutes |
+|---|---|---|---:|
+| the release machine (WS-P5.2) | `lever-lto` (6) | `G.interp-reference` (34.2); `G.interp-1,lto.build,diag.inline-gap.bench,diag.inline-gap.doit` (45.4); `G.suite-reference,G.suite-15-default` (44.7); `G.tx_costs,G.family_costs-1-1us,G.family_costs-15-1us` (46.2); `G.family_costs-1-10us,G.family_costs-1-100us` (38.7); `G.family_costs-15-10us,G.family_costs-15-100us` (34.8) | 244.0 |
+| the owner's Windows machine (WS-P5.3) | `lever-p5` (24) | `G.interp-reference-a` (37.7); `G.interp-reference-b` (43.2); `G.interp-1-a` (37.5); `G.interp-1-b` (43.1); `G.suite-reference-thin` (38.9); `G.suite-reference-fat` (39.6); `G.suite-63-default-thin` (39.3); `G.suite-63-default-fat,heap.charge` (46.5); `G.tx_costs-rollback` (38.6); `G.tx_costs-plain` (47.1); `G.family_costs-1-1us` (30.3); `G.family_costs-1-10us` (45.9); `G.family_costs-1-100us` (44.6); `G.family_costs-15-1us` (28.9); `G.family_costs-15-10us` (39.5); `G.family_costs-15-100us` (38.1); `heap.gc_costs` (43.3); `heap.commit` (33.9); `heap.d59-sched-demo-thin,lto.build` (47.9); `heap.d59-sched-demo-fat` (42.8); `heap.d59-sched-loops-publication` (23.3); `heap.d59-layers` (31.4); `data.interp-reference` (31.5); `data.suite-reference` (28.3) | 921.2 |
+
+No earlier hold bracketed the scaling, so `plan` costs its repeats at zero; at `platform_costs`'
+share of each machine's earlier holds the release machine takes 7 holds in 274.1 minutes and the
+owner's Windows machine 24 in 942.0 (one hold at 50.1). Against D.4's budget (about 3 holds, 2.5
+hours, and about 10, 8 hours) the difference is the three changes after it: C.2's brackets (a
+reading of about 2 s a scaling run), D70's fat pairs (twelve builds on the owner's Windows
+machine, six on the release machine) and the hold rule's parts. Projected with the same model on
+the owner's Windows machine (for the integrator, not built): the heap's own target rows over the
+thin group alone, 21 holds in 833.7 minutes; and the scaling at two rounds beside it, 18 in 756.7.
+
+**What WS-P5.2 and WS-P5.3 need.**
+- *The commits*: K′ (main with this slice merged) the base pair; `measure/lto` (`lever-lto-thin`
+  merged onto K′), `measure/lto-fat` (`lever-lto-fat` onto K′), on the owner's Windows machine
+  `measure/heap` (WS-N4.1's form onto K′, once its slowdown is found: finding 8), and the
+  combinations `measure/heap+lto` and `measure/heap+lto-fat`, `measure/switch` (its switch's
+  commits alone). The seed is 1 on both machines.
+- *A hold on the release machine*: `python3 tools/platform_study.py run lever-lto --out DIR --lock
+  FILE --builds DIR --seed 1 --warm-ms 300 --expect-default 096a6a305cb31cab --build base=K′
+  --build lto=measure/lto --build lto-fat=measure/lto-fat [--build v0.2.0=v0.2.0] --only IDS`, the
+  `v0.2.0` tree named in the hold that runs `diag.inline-gap`; a first `--only no-such-command
+  --no-hold` part builds every tree.
+- *A hold on the owner's Windows machine*: `… run lever-p5 … --seed 1 --expect-default
+  a914afa36ec1d799 --build base=K′ --build heap=measure/heap --build lto=measure/lto --build
+  candidate:heap+lto=measure/heap+lto --build lto-fat=measure/lto-fat --build
+  candidate-fat:heap+lto-fat=measure/heap+lto-fat --build switch=measure/switch --only IDS`, the
+  default's expectation the code sections' digest, as long as K′ changes no shipped code.
+- *The verdicts*: `keep --records DIR …` over a set's parts on one machine; the heap and both LTO
+  forms by their rules, the factorial's pairs and `lto_forms` beside them.
+
+**Departures**, each the kit's choice or the integrator's ruling, recorded in the slice's progress
+file:
+1. *C.1's shares are a half's invocation over its parent's*, not the halves' split of their sum
+   (0.57 and 0.43 on the owner's Windows machine, 0.555 and 0.445 on the release machine, as C.1
+   gives them): shares that sum to one leave a parent's total as it was, and so P4.3's C03 at the
+   45.9 minutes the even split gave it; each half pays the bench's own start as well (its header's
+   settle, the image, its warm-ups), so the halves sum above their parent (85.9 + 64.9 s against
+   143.9). And a half pays the driver's readings before and after it and its settle whole, the
+   share taking the bench's part alone. With both C03's commands project at 48.1 minutes against
+   the 50.0 they ran, the test's 5 %; either alone leaves them outside it (47.3 and 47.8).
+2. *C.5's "unfinished tests" are every test of the class*: a class's run that ends at the budget
+   answers nothing, so which of its tests had finished the bench cannot read without changing the
+   class's doit — a progress line a test would make the rows of every class's run differ from the
+   earlier sections', which C.5 keeps comparable. The class's partial run is dropped and each of
+   its selected tests runs apart, so every test is counted once. A run that fails otherwise (an
+   unhandled exception, as the horizon's composition met) stays "not counted", as before: C.5
+   names the budget alone.
+3. *Every doit prints its `- doit:` line* (C.6), not only the doits that read counts or a clock:
+   "every doit's line" names the sizes, so a run's record holds one line a doit.
+4. *The data configurations on rows of their own* (C.8, D.3's "on three rows"): `data.interp-
+   reference` and `data.suite-reference`, the base and heap pairs beside the six data builds, at
+   three rounds, and `heap.charge` under all fourteen configurations: with fourteen
+   configurations `G.interp-reference` at five rounds would take about 65 minutes on the owner's
+   Windows machine, past a hold, which `plan` cannot split within a command.
+5. *The release machine's scaling rows at their own three rounds* (D.3 reads "the targets at five
+   rounds"): every invocation of the scaling is itself three runs' medians (G.5's method), and three
+   is the kit's rule for the scaling rows since P4.1 (departure 11) and D.3's for the owner's
+   Windows machine; the scaling's commands a body each (the integrator's ruling) keep it.
+6. *`diag.inline-gap` is two commands, `diag.inline-gap.bench` and `diag.inline-gap.doit`*, which
+   `--only diag.inline-gap` selects together and the driver alternates as it does every
+   configuration, the bench unbracketed (`--brackets off`) so that K′'s bench runs as v0.2.0's,
+   which predates C.2, and as P2.3 and P4.5 ran it; and the tag v0.2.0's tree is an optional role
+   of `lever-lto`, built and run only where `--build v0.2.0=v0.2.0` names it, so that the set's
+   other holds build nothing of it.
+7. *`lto.build` the base's and thin LTO's alone*, at L0 (A.2's price of thin LTO; an extra pair
+   joins it, fat LTO's smoke reading), not the heap's or the candidate's on `lever-p5`: the heap's
+   price is its commit charge.
+8. *`keep`'s heap reads every set against the base now*, ADR-026's `lever-heap` records among them
+   (their V4 reading against zeroed-semispaces stays printed, as data): one rule a family.
+9. *`same-code`'s symbols' sizes are the gaps between `nm -n`'s addresses*: a Mach-O's symbol table
+   holds no sizes; two builds whose code sections are equal have equal gaps, and a symbol whose
+   size moved shows where code did.
+10. *`lever-p5`'s parts* (after D70, the integrator's rule of at most 48 projected minutes a hold):
+    `interp`'s loops and `tx_costs`' sections a command each, and the suites and D59's futures demo
+    in two groups of eight builds, the base and the heap measured in both, so that thin and fat LTO
+    are read in different holds on those rows; `heap.charge` runs under all eighteen
+    configurations.
+11. *The smoke runs' builds are throw-away merges onto the slice's branch* (refs
+    `refs/p5.1-smoke/*`, removed at the end; ADR-026's notes of P4.1, departure 8): the base the
+    slice's branch at a2d53897 (its default build main's), thin and fat LTO the lever branches
+    merged onto it, and on the owner's Windows machine, by the integrator's rulings during the
+    preparation, the heap WS-N4.1's 29798942 (its form, code-complete), the switch its 8efd643c (the
+    switch's commits alone) and the candidate the heap's merge with `lever-lto-thin` — stand-ins,
+    none of it a lever's measurement; the first preparation part built the trees of the stand-ins
+    the brief named before (`measure/n3.1-d`'s heap, WS-N4.1's earlier 012a3d48), unused.
+
+**Findings**, for the integrator:
+1. *Every doit's line broke `keep`'s reading of tables printed row by row* (C.6, found in the
+   release machine's smoke and fixed, d132a824): `family_costs`' scaling prints its header first
+   and its rows as they come, so the doits' lines fell between its rows, where `keep` ended the
+   table — no scaling row was read. A `- doit:` line no longer ends a table's body. (Before C.6 the
+   lines came only with `--perf` or a run clock, on the owner's Linux machine.)
+2. *C.2's brackets nearly double the scaling's invocation*: every timed run adds a reading of about
+   2.3 s on the release machine (2.05 s on the owner's Windows machine) — 27 runs on one worker,
+   27 more on fifteen —, so an invocation of `G.family_costs-1` took 139 s in the release
+   machine's smoke against 79 s in WS-P4.1's. No earlier hold repeated a scaling run, so `plan`
+   reads its share of repeats as zero; at `platform_costs`' (0.47 on the release machine in
+   WS-P4.2's holds) `lever-lto` takes 274.1 projected minutes against 244.0 (the holds above).
+   Over twelve builds on the owner's Windows machine one command a worker count passed a hold
+   (69 minutes on one worker), which the scaling a body a command answers. The release gate's
+   step 5 reruns `family_costs --only scaling` and so lengthens too (`--brackets off` restores the
+   earlier timing, the gate's choice to make).
+3. *The budget's end in the soak follows the wait's wall time* (C.5, Found 5): of three passes
+   at L1 on the release machine (`gc_costs --only soak`, K′'s L1 binary, the slice's bench; 15:32
+   to 15:44 under the lock) `WeakReferencesTest`'s run spent the budget in two and
+   its tests each ran in a run of their own — in the first its second test, a retried attempt's
+   spin, spent the budget even alone and stayed "not counted" (986 tests counted of 987) —, and in
+   the third no class ran apart; one pass before them ran none apart either. A test that spins
+   until another process writes its flag can so spend the budget alone, on a slow moment: the
+   bench now counts every test it can, and names the rest.
+4. *A moved line in a shared file changes the file, not the code* (B.1's "to be verified" for
+   `same-code`, the release machine, data): one comment line added at the top of `mt-heap`'s
+   `space.rs` (a throw-away commit) leaves the code sections, the 7 944 symbols, the hot offsets
+   and the image as they were, `same-code` exit 0, while 329 bytes of the file differ — 26 in
+   `__DATA_CONST,__const` (the panic locations' line numbers) and 303 outside the sections (the ad
+   hoc signature's page hashes). On the owner's Windows machine main's and the slice's
+   `manytalk.exe` differ as files with equal code sections, as P4.1 found.
+5. *Thin LTO removes every call `committed_words` costs the shipped heap on Windows* (B.3 above),
+   1 819 sites at one unit a crate: on Windows thin LTO and B.1 (c) overlap entirely on the calls,
+   and the heap's form (B.1 (ii)) and thin LTO share part of their gain there — the factorial's
+   readings (A.1) read it.
+6. *Fat LTO the smaller and the faster in the smoke*, data (D69 question 5 (a)): `interp`'s mean
+   0.946 of the base's against thin LTO's 0.987 / 0.952 on the release machine, a binary 9 %
+   smaller, its clean build 1.76 times the base's against thin's 1.07; one run a configuration.
+   Measuring its pair is the owner's word (question 5 (b)).
+7. *Thin LTO's code sections grow on both machines*, 2.5 % on the release machine and 5.2 % on the
+   owner's Windows machine (where its file grows 3.8 %, while it shrinks 0.4 % on the release
+   machine): LTO inlines across the crates — on Windows the 1 819 calls of `committed_words`, B.3
+   above — and drops the dead code of the bitcode it imports.
+8. *WS-N4.1's heap form slower than the base on Windows* (the smoke's stand-in 29798942; data,
+   one round a configuration; sent to the integrator at about 17:15): `interp`'s mean 1.281 /
+   1.256 and the reference suite 1.43, at both layouts, with thin LTO too (the candidate 1.24 /
+   1.22), the collector's `garbage` loop alone faster (0.48), its commit charge the base's; under
+   D62's switch, with plain words and no reservation, as slow (0.99 / 1.00 of the heap's), so the
+   cost lies in what both arms share in that form. WS-N3.1's (d) read 0.80 to 0.95 of the base's.
