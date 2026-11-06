@@ -1,8 +1,8 @@
 # ADR-027: The levers' follow-ups — a Windows-only heap path and its switch, thin LTO, the kit
 
 Status: Proposed (2026-11-06), written in a design round after ManyTalk 0.2.1's release by the
-owner's decision D68, documents only; its five questions (H) wait for the owner, their defaults
-applying until decided. Date: 2026-11-06. Spec: §34.4 (each cost measured separately), §29 (one
+owner's decision D68, documents only; its five questions (H) decided as recommended (D69,
+2026-11-06). Date: 2026-11-06. Spec: §34.4 (each cost measured separately), §29 (one
 heap, its collector), §28.4 (weak references); ADR-026 (A.1, B.1, B.2, C, D, the decisions D62 to
 D67, its slices' notes and "Verification at the release"), WS-N3.1's notes on its branch, ADR-024
 (Context item 7, B.6, D.4), ADR-021 E.4 (c), ADR-007, ADR-025 H.3; roadmap decisions D39, D45, D55,
@@ -508,4 +508,26 @@ ADR-021 (E.4 (c)), ADR-007 (the note on `mt-platform`), ADR-011 (A.2's note of 2
 
 ## Open questions (defaults apply until decided)
 
-The five questions are H's; nothing else is left open.
+The five questions are H's, decided by D69 below; nothing else is left open.
+
+## Owner decisions (D69, 2026-11-06)
+
+The owner, on H's five questions: "All as recommended". So:
+
+1. **The release**: (a), ManyTalk 0.2.2 at the round's end should a lever be kept — the baseline
+   re-taken on the candidate with its reshuffle beside every row, ADR-024 D.4's run if the release
+   profile changed, the release gate over 1000 seeds on the release machine and, from a `git
+   clone`, on the owner's Windows machine —; no release when none is kept (E).
+2. **The machines**: (i) the owner's Windows machine as asked — WS-N4.1's tests and WS-P5.1's smoke
+   as data, then about ten holds of at most 60 minutes in one window, their timings measurements,
+   and with a release the gate and the archive at the tag, a second visit; (ii) the owner's Linux
+   machine not needed (D.4).
+3. **The switch**: (i) (a), every item under `cfg(windows)`, off by default, macOS refusing the
+   option as unknown, so that the Mac's binary stays main's; (ii) should the heap's form not be
+   kept, the switch ships alone on WS-N1.3's path (B.2).
+4. **The keep rules**: (i) the heap's form at 2 % on the reference suite or `interp`'s geometric
+   mean at both layouts on the owner's Windows machine; (ii) thin LTO at 2 % on `interp`'s mean or a
+   suite at both layouts on one machine it ships to; (iii) the commit charge within 10 % of the
+   base's; (iv) should C.7's proof fail and the leak stay, the form measured on the release machine
+   by A.1 (ii), about three holds (A).
+5. **Fat LTO**: (a), named, its smoke reading as data (B.3).

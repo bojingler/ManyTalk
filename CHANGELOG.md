@@ -22,6 +22,10 @@ from 0.1.0 on.
   (the step budget of `gc_costs`' soak a property of its composition, not a regression); ManyTalk
   0.2.2 proposed should a lever be kept; the slices of streams `WS-P5`, `WS-N4` and `WS-H4` and five
   questions for the owner. Documentation only.
+- ADR-027's five questions decided as recommended (the owner's decision D69): ManyTalk 0.2.2 should
+  a lever be kept; the owner's Windows machine needed again; D62's switch for Windows alone and off
+  by default, shipping alone should the heap's form not be kept; 2 % at both layouts for each lever
+  and the commit charge within 10 %; fat LTO named, not measured.
 
 ## [0.2.1] - 2026-11-06
 
