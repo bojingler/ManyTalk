@@ -1702,16 +1702,30 @@ class FollowUpsKeepTests(unittest.TestCase):
         pairs = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1",
                  "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1"]
         scaling = [c.id for c in ps.scaling_rows()]
-        for row in ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-63-default", "G.tx_costs",
-                    "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers"] + scaling:
+        # Twelve builds on every target and guard row (D70): interp a half of its loops a command,
+        # tx_costs a section, all twelve alternating; the suites and D59's futures demo a command a
+        # group of eight, the base and the heap in both (every hold at most 48 projected minutes).
+        for row in ["G.interp-reference-a", "G.interp-reference-b", "G.interp-1-a", "G.interp-1-b",
+                    "G.tx_costs-rollback", "G.tx_costs-plain", "heap.gc_costs", "heap.commit",
+                    "heap.d59-sched-loops-publication", "heap.d59-layers"] + scaling:
             self.assertEqual(under[row], pairs, row)
+        thin = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1"]
+        fat = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0",
+               "candidate-fat-L1"]
+        for row in ("G.suite-reference", "G.suite-63-default", "heap.d59-sched-demo"):
+            self.assertEqual((under[f"{row}-thin"], under[f"{row}-fat"]), (thin, fat), row)
+        parts = {c.id: c.args for c in p5.commands}
+        self.assertEqual(parts["G.interp-1-b"][-2:], ("--rows", "object,Array,garbage,Plain"))
+        self.assertEqual(parts["G.tx_costs-plain"], ("--only", "plain"))
+        self.assertEqual(ps.split_source("G.interp-reference-a", "Windows"), ("G.interp-reference", 0.579))
         self.assertEqual(under["heap.charge"], [c.name for c in p5.configs], "the charge under every one")
         self.assertEqual(under["lto.build"], ["base-L0", "lto-L0", "lto-fat-L0"])
         self.assertEqual(under["data.suite-reference"][4:], ["zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1",
                                                              "heap+switch-L0", "heap+switch-L1"])
         rounds = {c.id: c.rounds for c in p5.commands}
         self.assertEqual({k for k, v in rounds.items() if v == 3},
-                         set(scaling) | {"heap.gc_costs", "heap.d59-sched", "lto.build", "data.interp-reference",
+                         set(scaling) | {"heap.gc_costs", "heap.d59-sched-demo-thin", "heap.d59-sched-demo-fat",
+                                         "heap.d59-sched-loops-publication", "lto.build", "data.interp-reference",
                                          "data.suite-reference"})
         lto = ps.studies(RELEASE)["lever-lto"]
         self.assertEqual(lto.systems, ("macOS",))

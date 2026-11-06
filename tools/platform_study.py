@@ -158,7 +158,11 @@ which a hold runs only where ``--build v0.2.0=v0.2.0`` names that tree. The scal
 are one command a worker count and body (``G.family_costs-1-10us``: ``--bodies 10``; the
 integrator's ruling, since bracketed over a set's builds one command a worker count passed a
 hold), projected where no records of their own exist by each body's measured share of its worker
-count's command (``split_chain``: a chain of splits compounded). ``--build ROLE:LEVERS=COMMIT`` names the levers a
+count's command (``split_chain``: a chain of splits compounded). With twelve builds ``lever-p5``
+runs ``interp`` a command a half of its loops and executor (``--rows``), ``tx_costs`` a command a
+section, all twelve alternating in each, and the suites and D59's futures demo a command a group
+of eight (``-thin``, ``-fat``: the base, the heap, one LTO and its combination with the heap), so
+that every hold projects at most 48 minutes. ``--build ROLE:LEVERS=COMMIT`` names the levers a
 candidate combines (C.4), recorded in every run's record; ``keep`` then prints beside the
 candidate's (ii) each named family's (i) and (iii) on its rows, reads each lever of a candidate
 over the other lever's pair as well (A.1's factorial), the heap and thin LTO against the base with
@@ -965,6 +969,9 @@ def g5_doit(l: int, k: int) -> str:
             "{ inline. elapsed }")
 
 
+# lever-p5's halves of interp's loops (`platform_costs --only interp --rows …`), a command each.
+INTERP_PARTS = (("a", "loop,send,SmallInteger,Float"), ("b", "object,Array,garbage,Plain"))
+
 # ADR-027 C.6: the tree of the tag v0.2.0, the inline gap's other build (`--build v0.2.0=v0.2.0`).
 GAP_ROLE = "v0.2.0"
 
@@ -1004,12 +1011,32 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
     data = tuple(c.name for c in configs if level_of(c.name)[0] in ("zeroed", "heap+switch", "switch"))
     pairs = ("base", "heap")
     data_rows = tuple(c.name for c in configs if level_of(c.name)[0] in pairs) + data
-    rows = [replace(c, skip=c.skip + data) for c in guards]
+    # The integrator's rule after D70, every hold at most 48 projected minutes: with twelve builds
+    # the commands that passed a hold alone are split — interp by its loops (`--rows`) and tx_costs
+    # by its sections, all twelve alternating in each, so that thin and fat LTO share their holds on
+    # interp; the suites and D59's futures demo, which nothing splits, a command a group of eight
+    # (the base, the heap and one LTO with its combination: `-thin`, `-fat`).
+    groups = {"thin": tuple(f"{r}-{l}" for r in ("base", "heap", "lto", "candidate") for l in ("L0", "L1")),
+              "fat": tuple(f"{r}-{l}" for r in ("base", "heap", "lto-fat", "candidate-fat") for l in ("L0", "L1"))}
+    rows = []
+    for c in guards:
+        if c.id.startswith("G.interp"):
+            rows += [replace(c, id=f"{c.id}-{part}", args=c.args + ("--rows", loops), skip=c.skip + data)
+                     for part, loops in INTERP_PARTS]
+        elif c.id.startswith("G.suite"):
+            rows += [replace(c, id=f"{c.id}-{g}", configs=names) for g, names in groups.items()]
+        elif c.id == "G.tx_costs":
+            rows += [replace(c, id=f"G.tx_costs-{s}", args=("--only", s), skip=c.skip + data)
+                     for s in ("rollback", "plain")]
+        else:
+            rows.append(replace(c, skip=c.skip + data))
     rows += [
         bench("heap.gc_costs", "gc_costs", "--only", "heap", "--workers", "1,15", workers="1,15", rounds=3,
               skip=data),
         bench("heap.commit", "platform_costs", "--only", "commit", workers="in-process", skip=data),
-        bench("heap.d59-sched", "sched_costs", "--only", "futures-demo,futures-loops,publication", "--workers",
+        *(replace(bench(f"heap.d59-sched-demo-{g}", "sched_costs", "--only", "futures-demo", "--workers", "1",
+                        workers="1", rounds=3), configs=names) for g, names in groups.items()),
+        bench("heap.d59-sched-loops-publication", "sched_costs", "--only", "futures-loops,publication", "--workers",
               "1", workers="1", rounds=3, skip=data),
         bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference", skip=data),
         Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
@@ -2954,7 +2981,15 @@ def invocation_cost(record: dict, reading: float, shares: dict) -> float:
 SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp", 0.5),
               "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5),
               **{f"cache.level0-idle-{pad}": ("cache.level0-idle", 1 / 3) for pad in (0, 1280, 2560)},
-              **{f"G.family_costs-{w}-{b}us": (f"G.family_costs-{w}", 1 / 3) for w in (1, 15) for b in (1, 10, 100)}}
+              **{f"G.family_costs-{w}-{b}us": (f"G.family_costs-{w}", 1 / 3) for w in (1, 15) for b in (1, 10, 100)},
+              # lever-p5's parts since D70: interp's halves, tx_costs' sections, D59's futures demo and
+              # the rest; the suites' and the demo's groups each the whole command for its builds.
+              **{f"G.interp-{e}-{part}": (f"G.interp-{e}", 0.5) for e in ("reference", "1") for part in "ab"},
+              "G.tx_costs-rollback": ("G.tx_costs", 0.5), "G.tx_costs-plain": ("G.tx_costs", 0.5),
+              **{f"heap.d59-sched-demo-{g}": ("heap.d59-sched", 0.5) for g in ("thin", "fat")},
+              "heap.d59-sched-loops-publication": ("heap.d59-sched", 0.5),
+              **{f"G.suite-{s}-{g}": (f"G.suite-{s}", 1.0) for s in ("reference", "15-default", "63-default",
+                                                                     "127-default") for g in ("thin", "fat")}}
 # ADR-027 C.1 (P4.3's finding 1, P4.2's finding 1): each machine's measured share of a split
 # command — its invocation over its parent's, so that the halves sum above one (each pays the
 # bench's own start: the header's settle, the image, its warm-ups). The owner's Windows machine:
@@ -2973,6 +3008,13 @@ SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp"
 SPLIT_SHARES = {
     "Windows": {"G.family_costs-1": 0.597, "G.family_costs-15": 0.451,
                 "G.interp-1": 0.595, "G.interp-reference": 0.593,
+                # lever-p5's parts (the slice's smoke there): interp's loops a and b of an executor's
+                # command, each from its rows' times, a warm-up and a reading each; tx_costs' and the
+                # D59 rows' sections from their durations, the bench's start paid by each.
+                "G.interp-reference-a": 0.579, "G.interp-reference-b": 0.679, "G.interp-1-a": 0.578,
+                "G.interp-1-b": 0.680, "G.tx_costs-rollback": 0.524, "G.tx_costs-plain": 0.659,
+                "heap.d59-sched-demo-thin": 0.870, "heap.d59-sched-demo-fat": 0.870,
+                "heap.d59-sched-loops-publication": 0.289,
                 "G.family_costs-1-1us": 0.267, "G.family_costs-1-10us": 0.424, "G.family_costs-1-100us": 0.411,
                 "G.family_costs-15-1us": 0.296, "G.family_costs-15-10us": 0.420, "G.family_costs-15-100us": 0.404},
     "macOS": {"G.family_costs-1": 0.608, "G.family_costs-15": 0.487,
