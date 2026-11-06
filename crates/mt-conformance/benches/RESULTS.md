@@ -19087,10 +19087,10 @@ at 80 % and not charging; macOS's High Power mode on (`pmset` `powermode 2`). Me
 2026-11-06 from 02:48 to 05:07, in the window the owner granted for the night ("The Mac baseline can
 run tonight.", 00:10), the Mac otherwise idle and DEVONthink off. The owner's monitors
 (`powermetrics`, iStat Menus) and Little Snitch ran throughout; Spotlight (`corespotlightd`,
-`spotlightknowledged`), `contactsd`, `searchpartyd` and OneDrive's file provider came and went, and
-two other slices of the round wrote documents beside the holds (light commands only, by the
-integrator's rule for the night). Each hold's quiet start, its floor and its commands; **bold**
-marks 5 % or more:
+`spotlightknowledged`), `contactsd`, `searchpartyd` and OneDrive's file provider came and went;
+nothing else of the round ran beside the holds (its two other slices had handed back by 02:12,
+before the builds). Each hold's quiet start, its floor and its commands; **bold** marks 5 % or
+more:
 
 | hold | the quiet start (60 s below 5 %) | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
 |---|---|---|---|---|---|
@@ -19750,9 +19750,11 @@ and against WS-P4.2's controlled comparison of the levers with the round's base 
 1. **The interpreter runs faster: one codegen unit for the whole build** (48f80873; ADR-026 B.2 (a),
    kept by WS-P4.4's verdicts under D64). C.1's `Plain` loop runs 15.4 to 16.6 % below e4b4bfb
    (0.2.0's candidate 10.9 to 11.8 %): through e4b4bfb, 0.936 to 0.955 of 0.2.0's candidate's time;
-   the checks' inline loops, the owned loops and every image-level loop run 4 to 7 % faster; the
-   binary is a megabyte smaller. WS-P4.2 measured the same lever against the round's base at both
-   layouts: `interp`'s geometric mean 0.956 / 0.927 of the base's time.
+   the checks' inline loops and the owned loops run 4 to 7 % faster and most image-level rows a
+   few per cent; the rows the runtime's own scans bound, the non-ASCII strings' `at:` and `size`,
+   read 0.2.0's within a few per cent but `size` over 1 024 characters, 930.8 ns at L0 (854.5 at
+   L1) against 839.2. The binary is a megabyte smaller. WS-P4.2 measured the same lever against the
+   round's base at both layouts: `interp`'s geometric mean 0.956 / 0.927 of the base's time.
 2. **The checks hold, with their margins**: 9.76×, 8.72× and D38's row 5.52× at L0 (9.42×, 8.94×,
    5.50× at L1), the numbers `baseline_check.py` reads, against 0.2.0's candidate's 10.28×, 8.80×
    and 5.60× (8336b21f: 10.07×, 9.20×, 5.73×). Like with like, the G.5 row's doits read 9.89×
@@ -19778,7 +19780,12 @@ and against WS-P4.2's controlled comparison of the levers with the round's base 
    closed children's recovery and full conflict, the witness, the read path, every round trip, an
    exported failure and the publications, the ASCII kind (E.4 b), the subdivisions' batch (E.4 f),
    the class-side forms (F.4), the collector's pauses, the horizon's tags and the soak's wall time;
-   the two layouts read within a few per cent of each other on every row but the ones named above.
+   the image-level rows read within a few per cent of each other at the two layouts, but the
+   non-ASCII strings' `size` over 1 024 characters (item 1). The in-process rows of a few ns spread
+   more between the layouts, up to some 20 % (an establishment's 16 reads, 189.6 against 161.1 ns),
+   and the cell's read-version extension at a read set of 64 the most: 269.3 ns at L0 and 193.1 at
+   L1 against 0.2.0's candidate's 125.4, a row that has read 125 to 309 ns across the sections
+   above, 0.2.0's candidate's the lowest.
 6. **The soak's selection composed one run a class** (the horizon's three passes, `gc_costs`' soak
    pass): WeakReferencesTest runs for many seconds there or spends `run`'s step budget, at both
    layouts and on the round's base K alike — a kit finding for a later round, data only ("The tag

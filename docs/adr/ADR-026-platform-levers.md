@@ -1917,8 +1917,10 @@ files:
 1. *One codegen unit's gain on the interpreter, in the baseline*. C.1's `Plain` loop runs 15.4 to
    16.6 % below e4b4bfb at L0 (15.8 to 15.9 % at L1), where 0.2.0's candidate read 10.9 to 11.8 %.
    Through e4b4bfb (each session's candidate over its own e4b4bfb), L0 takes 0.936 to 0.955 of
-   0.2.0's candidate's time. The image-level loops of every category run 4 to 7 % faster, and the
-   binary is a megabyte smaller (5 063 408 against 6 070 560 bytes).
+   0.2.0's candidate's time. The checks' inline loops and the owned loops run 4 to 7 % faster and
+   most image-level rows a few per cent; the non-ASCII strings' scans read 0.2.0's but one row
+   (`size` over 1 024 characters, 11 % dearer at L0, 2 % at L1). The binary is a megabyte smaller
+   (5 063 408 against 6 070 560 bytes).
 2. *The checks, like with like*. The G.5 row reads 9.76× against 0.2.0's 10.28× in the scaling
    bench, whose figure the check reads; the same doit reads 9.89× against 9.67× in the checks'
    runner. The runner's inline loop reads 890 ms against P2.3's 938 (−5.1 %), the bench's 888
@@ -1931,7 +1933,9 @@ files:
    image-level row moved with them. Not traced.
 4. *An attempt's begin and read-only commit* (`tm_costs`) reads 6.96 / 6.06 / 5.15 ns on a cell, a
    binding and a stripe at L0 (5.77 / 6.13 / 5.17 at L1) against 0.2.0's 5.26 / 5.09 / 5.06, while
-   an empty transaction at the image level costs 0.81 µs against 0.85. Not located.
+   an empty transaction at the image level costs 0.81 µs against 0.85. Not located. The cell's
+   read-version extension at a read set of 64 reads 269.3 ns at L0 (193.1 at L1) against 0.2.0's
+   candidate's 125.4, within the 125 to 309 ns the row has read across RESULTS.md's sections.
 5. *A kit finding for a later round, data only: the soak selection composed one run a class.*
    `manytalk run` gives a run 200 000 000 interpreter steps (`session::STEP_BUDGET`). The horizon's
    composition runs a class's tests three passes in one run, `gc_costs`' soak one pass. Against
