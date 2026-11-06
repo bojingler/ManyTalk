@@ -1566,7 +1566,7 @@ directory and the share's folder stay until the round's end.
    01:08:46 — a reboot check reads days, not seconds.
 
 **The candidate's session** (the slice's second window, 2026-11-05 to 2026-11-06; the integrator's
-brief of 22:55, which carried the slice on from these notes and the slice's files after the
+brief of 22:52, which carried the slice on from these notes and the slice's files after the
 session's restart). C.3's second session on this machine: the combined candidate against the base,
 A.1's guard rows read once (D63, item 1). Measuring only: no code changed. The numbers are in
 RESULTS.md's subsection "The candidate's session", at the end of this machine's section, main's
@@ -1630,7 +1630,7 @@ directory and the share's folder stay until the round's end.
 4. *Each hold followed without contact until its projected end* (the first window's departure 3).
    Three runs in their holds' last rounds ran while a poll reached the machine: C02's last
    `tx_costs` run and two reference-suite runs in C03. Each read below 1 % at its end.
-5. *No `check.sh` on the release machine* (the integrator, 02:03). WS-P4.5's baseline held that
+5. *No `check.sh` on the release machine* (the integrator, 02:01). WS-P4.5's baseline held that
    machine overnight, so the slice ran no build or test there: `docs_check` ran, and the
    integrator runs `check.sh` at the merge.
 
