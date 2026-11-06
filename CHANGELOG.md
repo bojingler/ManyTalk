@@ -6,6 +6,14 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+### Added
+
+- The next round (the owner's decision D68): the follow-ups of the platform levers' release
+  (ADR-026, "Verification at the release") — D62's run-time switch and a form of the heap's access
+  path for Windows alone, from WS-N3.1's branches (D65, D66); thin LTO for the release build,
+  execution time deciding (D64, item 3); the measuring kit's findings of WS-P4.3 and WS-P4.5 fixed
+  or answered. Its design first.
+
 ## [0.2.1] - 2026-11-06
 
 ManyTalk 0.2.1, a patch release of ManyTalk 0.2 at the end of the round "the platform levers"
