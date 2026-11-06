@@ -18,7 +18,8 @@
 //! was 5 % or more: such a run is repeated or reported as marked. Since slice WS-P2.2 a bench may
 //! bracket **every run** the same way ([`Bracketer`], ADR-022 G.2): a reading before and after each
 //! timed run, a run read at 5 % or more repeated (`--tries N`, default 2) and, when every try was,
-//! kept and reported as marked ([`Bracket`], [`brackets_summary`]).
+//! kept and reported as marked ([`Bracket`], [`brackets_summary`]); since slice WS-P5.1 (ADR-027
+//! C.2) also the runs of `family_costs`' scaling ([`bracketed_rounds`], [`print_brackets`]).
 //!
 //! **On every system but macOS** the Mac's `top -l` and `sysctl` keys are not there: the CPU usage
 //! and the machine are read through `tools/machine.py` — the usage as `top`'s second sample is,
@@ -593,6 +594,8 @@ pub struct Bracketer {
     /// The tries a run may take (`--tries N`, at least 1).
     pub tries: usize,
     last: Option<f64>,
+    /// The reading: [`cpu_usage`], or a script's in the support's tests ([`Bracketer::scripted`]).
+    read: fn() -> f64,
 }
 
 impl Bracketer {
@@ -607,6 +610,18 @@ impl Bracketer {
                 .unwrap_or(2usize)
                 .max(1),
             last: None,
+            read: cpu_usage,
+        }
+    }
+
+    /// An enabled bracketer of `tries` tries whose readings `read` answers (the support's tests:
+    /// scripted readings in place of the machine's).
+    pub fn scripted(tries: usize, read: fn() -> f64) -> Bracketer {
+        Bracketer {
+            enabled: true,
+            tries: tries.max(1),
+            last: None,
+            read,
         }
     }
 
@@ -635,11 +650,11 @@ impl Bracketer {
         let mut tries = 0;
         loop {
             tries += 1;
-            let before = self.last.take().unwrap_or_else(cpu_usage);
+            let before = self.last.take().unwrap_or_else(self.read);
             image::take_clock();
             let value = f();
             let clock = image::take_clock();
-            let after = cpu_usage();
+            let after = (self.read)();
             self.last = Some(after);
             let bracket = Bracket {
                 before,
@@ -652,6 +667,63 @@ impl Bracketer {
             }
         }
     }
+}
+
+/// Whether `family_costs`' scaling measures the body named `name` (`"10 µs"`): `--bodies 1,10,100`
+/// names the bodies a run measures by their µs, every one without it (ADR-027 C.2 as the integrator
+/// ruled for slice WS-P5.1: the scaling split by body, so that a lever set's command of it fits a
+/// hold).
+pub fn wants_body(args: &Args, name: &str) -> bool {
+    args.option("bodies")
+        .is_none_or(|list| list.split(',').any(|b| name == format!("{} µs", b.trim())))
+}
+
+/// One warm-up run of every doit, then `runs` rounds that run each once in turn (so that they share
+/// the machine's state), every timed run through `br` (ADR-027 C.2; slice WS-P5.1: before it the
+/// scaling section repeated nothing, P4.3's finding 2): a run read at the marking level is
+/// repeated, the last try kept marked when every try was. Answers per doit, per value it answers,
+/// the median over the rounds, and every doit's brackets in run order. `run` runs one doit.
+pub fn bracketed_rounds<D>(
+    br: &mut Bracketer,
+    runs: usize,
+    doits: &[D],
+    mut run: impl FnMut(&D) -> Vec<f64>,
+) -> (Vec<Vec<f64>>, Vec<Vec<Bracket>>) {
+    for doit in doits {
+        let _ = run(doit);
+    }
+    br.forget();
+    let mut samples: Vec<Vec<Vec<f64>>> = vec![Vec::new(); doits.len()];
+    let mut brackets: Vec<Vec<Bracket>> = vec![Vec::new(); doits.len()];
+    for _ in 0..runs {
+        for (k, doit) in doits.iter().enumerate() {
+            let (values, bracket) = br.run(|| run(doit));
+            samples[k].push(values);
+            brackets[k].push(bracket);
+        }
+    }
+    (image::medians(&samples), brackets)
+}
+
+/// Prints the brackets of a section's timed runs, every row's in run order, then the summary
+/// ([`brackets_summary`]); or that the runs were not bracketed.
+pub fn print_brackets(rows: &[(String, Vec<Bracket>)], br: &Bracketer) {
+    if !br.enabled {
+        println!("\nThe runs were not bracketed (`--brackets off` or `--quick`).");
+        return;
+    }
+    println!(
+        "\nEvery timed run's CPU bracket in run order: the total CPU usage (user + sys, a two-second sample) before / after it, %; `×n` a run that took n tries after a reading at the marking level ({} %) or more, **bold** a run kept marked:\n",
+        f2(mark_at())
+    );
+    println!("| row | brackets |");
+    println!("|---|---|");
+    for (label, brackets) in rows {
+        let shown: Vec<String> = brackets.iter().map(Bracket::shown).collect();
+        println!("| {label} | {} |", shown.join(", "));
+    }
+    let all: Vec<Bracket> = rows.iter().flat_map(|(_, b)| b.iter().copied()).collect();
+    println!("\nThe section's timed runs: {}.", brackets_summary(&all));
 }
 
 /// A summary of `brackets`: the runs, how many were repeated, how many were kept marked, and the

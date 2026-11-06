@@ -21,7 +21,10 @@
 //! that keep runners of their own (`tx_costs`, `family_costs`: [`Doit`]), takes the process's warm
 //! rule and counts the same way and prints one line `- doit: LABEL …` with the counts and the clock
 //! when either was read, so that no bench's run loses them. Without those options a doit runs as it
-//! did: the same command, `Command::output`, the same output.
+//! did: the same command, `Command::output`, the same output. Since slice WS-P5.1 (ADR-027 C.6)
+//! every doit prints its `- doit:` line, which names its command line's length and its
+//! environment's size (`argv=N env=M`, [`doit_line`], [`invocation_size`]) before the counts and
+//! the clock, so that later sections compare their invocations.
 #![allow(dead_code)]
 
 use std::cell::Cell;
@@ -129,9 +132,6 @@ impl Cli {
             ..RunOptions::default()
         };
         let out = self.run_with(flags, doit, &options)?;
-        if !out.perf.is_empty() || out.clock.is_some() {
-            println!("- doit: {} {}", label_of(doit), out.extras());
-        }
         Ok(out.values)
     }
 
@@ -248,28 +248,35 @@ impl Doit {
         &mut self.command
     }
 
-    /// Runs the doit ([`Doit`]): its output, and the `- doit:` line when counts or a clock were read.
+    /// Runs the doit ([`Doit`]): its output; its `- doit:` line printed ([`Doit::run`]).
     pub fn output(self) -> std::io::Result<std::process::Output> {
+        let (out, _, _) = self.run()?;
+        Ok(out)
+    }
+
+    /// Runs the doit: its output, its counts and its clock; `Command::output` alone when neither
+    /// is asked for. Prints the doit's one `- doit:` line ([`doit_line`]): its label, its command
+    /// line's length and its environment's size ([`invocation_size`]; ADR-027 C.6, since slice
+    /// WS-P5.1 on every doit) and the counts and the clock where read.
+    fn run(mut self) -> std::io::Result<DoitRun> {
+        // A configuration's runtime options (`--doit-flags`), after the caller's: `run` takes them
+        // in any position.
+        self.command.args(super::doit_flags());
+        let (argv, env) = invocation_size(&self.command);
         let label = self.label.clone();
-        let (out, perf, clock) = self.run()?;
+        let (out, perf, clock) = self.spawn()?;
         let extras = RunOutput {
             values: Vec::new(),
             report: None,
             perf,
             clock,
         };
-        if !extras.perf.is_empty() || extras.clock.is_some() {
-            println!("- doit: {label} {}", extras.extras());
-        }
-        Ok(out)
+        println!("{}", doit_line(&label, argv, env, &extras.extras()));
+        Ok((out, extras.perf, extras.clock))
     }
 
-    /// Runs the doit: its output, its counts and its clock; `Command::output` alone when neither
-    /// is asked for.
-    fn run(mut self) -> std::io::Result<DoitRun> {
-        // A configuration's runtime options (`--doit-flags`), after the caller's: `run` takes them
-        // in any position.
-        self.command.args(super::doit_flags());
+    /// Runs the command: `Command::output` alone unless `--perf` or the runs' clock asks for more.
+    fn spawn(mut self) -> std::io::Result<DoitRun> {
         if self.perf.is_none() && !super::run_clock() {
             return Ok((self.command.output()?, Vec::new(), None));
         }
@@ -297,8 +304,46 @@ impl Doit {
 /// What a doit's run answers: its output, its counts by event and its clock.
 type DoitRun = (std::process::Output, Vec<(String, f64)>, Option<RunClock>);
 
+/// A doit's `- doit:` line (ADR-027 C.6): `- doit: LABEL argv=N env=M` and the counts and the
+/// clock where read (`extras`, [`RunOutput::extras`]) — `N` the command line's bytes, `M` the
+/// environment's ([`invocation_size`]), so that later sections compare their invocations: a
+/// process's stack is placed by both (ADR-025 H.5, D.6).
+pub fn doit_line(label: &str, argv: usize, env: usize, extras: &str) -> String {
+    let mut line = format!("- doit: {label} argv={argv} env={env}");
+    if !extras.is_empty() {
+        line.push(' ');
+        line.push_str(extras);
+    }
+    line
+}
+
+/// The bytes `command`'s process starts with as its command line and its environment, as an
+/// `execve` lays them out: every argument (the program first) with its terminating NUL, and
+/// every `KEY=VALUE` of the environment it runs in — this process's, with what the command sets
+/// or removes — with its NUL. On Windows the same measure of the strings as Rust holds them.
+pub fn invocation_size(command: &Command) -> (usize, usize) {
+    let argv = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|a| a.len() + 1)
+        .sum();
+    let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
+        std::env::vars_os().collect();
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => {
+                env.insert(key.to_os_string(), value.to_os_string());
+            }
+            None => {
+                env.remove(key);
+            }
+        }
+    }
+    let env = env.iter().map(|(k, v)| k.len() + 1 + v.len() + 1).sum();
+    (argv, env)
+}
+
 /// A doit's label in the `- doit:` lines: its FNV-1a hash, sixteen hexadecimal digits.
-fn label_of(doit: &str) -> String {
+pub fn label_of(doit: &str) -> String {
     let hash = doit.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -595,6 +640,105 @@ pub fn soak_filters() -> Vec<String> {
         }
     }
     filters
+}
+
+/// One `manytalk run` of [`soak_pass`]'s composition: a class's selected tests (its index among
+/// the selection's classes, from 1), the number of them, or one of them (its index, from 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoakRun {
+    /// Every selected test of the class, one after the other, in one run.
+    Class(usize),
+    /// How many tests of the class the selection selects.
+    Count(usize),
+    /// One test of the class, in a run of its own.
+    Test(usize, usize),
+}
+
+/// What [`soak_pass`] counted: the tests, those not succeeding, the tests' time in ms, the
+/// collections and their pauses in µs — each run's `{ tests. not succeeded. ms. collections.
+/// pause µs }` summed —, the tests run apart and the classes whose run was followed by them, and
+/// what was not counted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoakPass {
+    /// The tests the counted runs ran.
+    pub tests: f64,
+    /// Those of them not succeeding here.
+    pub bad: f64,
+    /// The tests' own time, ms.
+    pub ms: f64,
+    /// The collections around the tests.
+    pub collections: f64,
+    /// Their pauses, µs.
+    pub pause_us: f64,
+    /// The tests counted from runs of their own.
+    pub apart: usize,
+    /// The classes whose run spent the step budget, each followed by its tests apart.
+    pub apart_classes: Vec<usize>,
+    /// What was not counted: a class's or a test's run that failed otherwise.
+    pub failed: Vec<String>,
+}
+
+impl SoakPass {
+    fn add(&mut self, v: &[f64]) {
+        self.tests += v[0];
+        self.bad += v[1];
+        self.ms += v[2];
+        self.collections += v[3];
+        self.pause_us += v[4];
+    }
+}
+
+/// What `manytalk run` prints when a run's interpreter steps reach `session::STEP_BUDGET`.
+pub const STEP_BUDGET_EXHAUSTED: &str = "step budget exhausted";
+
+/// One pass of the soak's selection, one run a class (`gc_costs`' soak; ADR-027 C.5, since slice
+/// WS-P5.1): `run` runs one [`SoakRun`] and answers the doit's values or what it printed. A class's
+/// run that ends at the step budget — 200 million steps of the worker that runs the doit, which
+/// counts every process it runs, so that a class's tests share one budget where `manytalk test`
+/// gives each its own, and tests that spin while they wait spend it by their wait's wall time
+/// (Found 5) — answers nothing, so none of its tests is counted: its tests are each run in a run of
+/// their own, as `manytalk test` would give them, and counted from those, the pass counting every
+/// selected test and naming how many ran apart. A run that fails otherwise is not counted, as
+/// before; the rows of a pass where no class ran apart are the earlier sections'.
+pub fn soak_pass(
+    classes: usize,
+    mut run: impl FnMut(SoakRun) -> Result<Vec<f64>, String>,
+) -> SoakPass {
+    let mut pass = SoakPass::default();
+    let first = |report: &str| report.lines().next().unwrap_or("").to_string();
+    for index in 1..=classes {
+        match run(SoakRun::Class(index)) {
+            Ok(v) => pass.add(&v),
+            Err(report) if report.contains(STEP_BUDGET_EXHAUSTED) => {
+                let count = match run(SoakRun::Count(index)) {
+                    Ok(v) => v.first().copied().unwrap_or(0.0) as usize,
+                    Err(report) => {
+                        pass.failed.push(format!(
+                            "class {index}: its tests not counted: {}",
+                            first(&report)
+                        ));
+                        continue;
+                    }
+                };
+                pass.apart_classes.push(index);
+                for test in 1..=count {
+                    match run(SoakRun::Test(index, test)) {
+                        Ok(v) => {
+                            pass.add(&v);
+                            pass.apart += 1;
+                        }
+                        Err(report) => pass
+                            .failed
+                            .push(format!("class {index}, test {test}: {}", first(&report))),
+                    }
+                }
+            }
+            Err(report) => pass
+                .failed
+                .push(format!("class {index}: {}", first(&report))),
+        }
+    }
+    pass
 }
 
 /// The statements that bind `selection`: the selection's test classes, sorted by name, each with

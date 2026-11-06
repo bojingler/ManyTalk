@@ -28,6 +28,22 @@ from 0.1.0 on.
   and the commit charge within 10 %; fat LTO named, not measured.
 - Fat LTO measured beside thin (the owner's decision D70, replacing D69's item 5), on the smoke
   runs' data: of the two the better is kept by ADR-027 A.2's LTO row, the build's time recorded.
+- The measuring kit's follow-ups and the thin-LTO lever's branches (ADR-027 C.1 to C.8, B.3; slice
+  WS-P5.1; measuring only, the release build main's byte for byte): `tools/platform_study.py
+  same-code`, which shows a change confined to Windows leaves the release machine's code as it was
+  (the code sections, the symbols, the hot functions' offsets and the image compared); the sets
+  `lever-p5` (the owner's Windows machine: the heap's form, thin LTO and both over one factorial
+  session, zeroed-semispaces and D62's switch as data) and `lever-lto` (the release machine, with
+  `diag.inline-gap`); `plan` projecting a split command by its own records first; B.2's layout
+  check at every one-unit build; `keep` reading a candidate under each lever it names (`--build
+  candidate:heap+lto=COMMIT`), the factorial's pairs, and the heap and thin LTO against the base;
+  `family_costs`' scaling bracketed; `gc_costs`' soak counting every test, a class whose run spends
+  the step budget followed by its tests one run each; every doit's `- doit:` line naming its
+  command line's length and its environment's size; the branches `lever-lto-thin` and
+  `lever-lto-fat`.
+- The holds' plan of the levers' follow-ups (the owner's decision D71): 15 holds on the owner's
+  Windows machine and 5 on the release machine, the guard rows at three rounds, the heap's own rows
+  read with thin LTO alone, the data configurations at one layout.
 
 ## [0.2.1] - 2026-11-06
 

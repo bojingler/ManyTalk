@@ -47,13 +47,18 @@
 //!   `--warm` (slice WS-P2.1; ADR-022 J row 2) the release gate's three checks are measured warm
 //!   too, beside the cold rows: the doit's inline loop, then three operations in one process at
 //!   its top level, the first discarded and the median of the rest, on the section's worker
-//!   counts from 8 up — reported, never checked (D40 question 4).
+//!   counts from 8 up — reported, never checked (D40 question 4). Since slice WS-P5.1 (ADR-027
+//!   C.2) every timed run of the section is bracketed by CPU readings as the bracketed benches'
+//!   are (`support::Bracketer`: a run read at the marking level repeated, `--tries N`, kept marked
+//!   when every try was), its brackets listed after each table; `--brackets off` runs them back
+//!   to back as before; `--bodies 1,10,100` measures those bodies alone (each a body's µs; all
+//!   by default), so that a lever set can run the section a body a command.
 //! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
 //!   (full conflict, serial by construction), 50 000 bodies of 10 µs.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
 //! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
-//! `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
+//! `--bodies 1,10,100` and `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
 
 mod support;
 #[path = "../tests/tm_support/mod.rs"]
@@ -609,7 +614,15 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
     println!("|---|---:|---|---:|---:|---:|---:|");
     // Every row's speed-up, for the warm table's cold column (`--warm`).
     let mut cold: Vec<(&str, u32, &str, f64)> = Vec::new();
+    // ADR-027 C.2 (slice WS-P5.1): every timed run bracketed, a run read at the marking level
+    // repeated (`--tries N`), the last try kept marked when every try was; `--brackets off` (or
+    // `--quick`) runs them as before, back to back.
+    let mut br = support::Bracketer::from_args(args);
+    let mut bracket_rows: Vec<(String, Vec<support::Bracket>)> = Vec::new();
     for &(name, l, k) in bodies {
+        if !conflict && !support::wants_body(args, name) {
+            continue;
+        }
         let k = args.scaled(k);
         for &n in &worker_counts(args) {
             let mut doits = Vec::new();
@@ -627,11 +640,15 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
                 "inside, window 16",
                 (flags(Some(n), Some(16)), g5(l, k, true, conflict)),
             ));
-            let t = rounds(
-                cli,
+            let (t, brackets) = support::bracketed_rounds(
+                &mut br,
                 runs,
                 &doits.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(),
+                |(flags, doit)| cli.run(flags, doit),
             );
+            for ((op, _), b) in doits.iter().zip(brackets) {
+                bracket_rows.push((format!("{name}, {n} workers, {op}"), b));
+            }
             for ((op, _), r) in doits.iter().zip(&t) {
                 println!(
                     "| {name} | {n} | {op} | {} | {} | {}× | {} |",
@@ -651,8 +668,9 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
     println!(
         "\nMedians of {runs}, the operations alternating run by run; L = 5, 50 and 500 iterations per body, K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs)."
     );
+    support::print_brackets(&bracket_rows, &br);
     if args.warm && !conflict {
-        warm_checks(cli, args, &cold);
+        warm_checks(cli, args, &cold, &mut br);
     }
     s.end();
 }
@@ -747,7 +765,12 @@ fn middle(values: &mut [f64]) -> f64 {
 /// the rest, beside the cold rows of the table above, on every worker count of the section from 8
 /// up (15 and 8 by default). The criterion stays the cold shape's (D40 question 4): this table is
 /// reported, never checked.
-fn warm_checks(cli: &Cli, args: &Args, cold: &[(&str, u32, &str, f64)]) {
+fn warm_checks(
+    cli: &Cli,
+    args: &Args,
+    cold: &[(&str, u32, &str, f64)],
+    br: &mut support::Bracketer,
+) {
     let runs = if args.quick { 1 } else { 3 };
     let counts = worker_counts(args);
     let mut warm_counts: Vec<u32> = counts.iter().copied().filter(|&n| n >= 8).collect();
@@ -758,6 +781,7 @@ fn warm_checks(cli: &Cli, args: &Args, cold: &[(&str, u32, &str, f64)]) {
         "\n### The checks warm: three operations in one process, the first discarded\n\n| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the row above |"
     );
     println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    let mut bracket_rows: Vec<(String, Vec<support::Bracket>)> = Vec::new();
     for &n in &warm_counts {
         let doits: Vec<(Vec<String>, String)> = WARM_CHECKS
             .iter()
@@ -772,12 +796,15 @@ fn warm_checks(cli: &Cli, args: &Args, cold: &[(&str, u32, &str, f64)]) {
         for (flags, doit) in &doits {
             let _ = cli.run(flags, doit);
         }
-        // Per check: the inline loops, the first operations and the later ones of every run.
+        br.forget();
+        // Per check: the inline loops, the first operations and the later ones of every run, each
+        // run bracketed as the cold rows' are (ADR-027 C.2).
         let mut samples: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> =
             vec![(Vec::new(), Vec::new(), Vec::new()); doits.len()];
         for _ in 0..runs {
             for ((flags, doit), (inline, first, later)) in doits.iter().zip(samples.iter_mut()) {
-                let v = cli.run(flags, doit);
+                let (v, bracket) = br.run(|| cli.run(flags, doit));
+                bracket_rows.push((format!("warm, {n} workers"), vec![bracket]));
                 inline.push(v[0]);
                 first.push(v[1]);
                 later.extend([v[2], v[3]]);
@@ -804,6 +831,7 @@ fn warm_checks(cli: &Cli, args: &Args, cold: &[(&str, u32, &str, f64)]) {
         "\nMedians of {runs} runs, the three doits alternating run by run after a warm-up of each: the inline loop and the first operation of each run, and of operations 2 and 3 of every run pooled ({} values a row); each doit runs the cold doit's inline loop and then three operations at its top level, the first of them the cold shape. Reported beside the cold rows, never checked: the gate's criterion stays the cold shape's until the owner decides (D40 question 4).",
         runs * 2
     );
+    support::print_brackets(&bracket_rows, br);
 }
 
 // ------------------------------------------------------------------------------------------

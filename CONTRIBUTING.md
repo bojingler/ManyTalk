@@ -97,9 +97,14 @@ ADR-026 D (a) as the owner's decision D62 chose it):
    commit with `-C metadata=placement-N`, N the machine's seed (`tools/platform_study.py seed`: 1 on
    the release machine and on the owner's Windows machine), the builds alternating run by run; a
    change is kept by A.1's rule over both layouts (`tools/platform_study.py keep`), and from 0.2.1
-   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). A measured
-   build contains the measuring kit, since each build's benches are its own commit's. A timing taken
-   outside these rules is data, never a measurement.
+   on every baseline row carries its reshuffle beside it, the checks unchanged (C.2). A change
+   confined to Windows is not measured on the release machine: `tools/platform_study.py same-code
+   --build base=MAIN --build lever=BRANCH --builds DIR` shows that the release `manytalk` built from
+   the branch has main's code there — the same code sections, symbols, hot offsets and image
+   (ADR-027 A.1, C.7) —, and should any of them differ the change is not Windows-only: the leak is
+   removed, or the release machine's rows are measured. A measured build contains the measuring kit,
+   since each build's benches are its own commit's. A timing taken outside these rules is data,
+   never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
    `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
