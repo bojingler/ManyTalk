@@ -1565,6 +1565,98 @@ directory and the share's folder stay until the round's end.
    moved by 3 s during the window (01:09:16 to 01:09:19) while the system's own boot time stayed
    01:08:46 — a reboot check reads days, not seconds.
 
+**The candidate's session** (the slice's second window, 2026-11-05 to 2026-11-06; the integrator's
+brief of 22:55, which carried the slice on from these notes and the slice's files after the
+session's restart). C.3's second session on this machine: the combined candidate against the base,
+A.1's guard rows read once (D63, item 1). Measuring only: no code changed. The numbers are in
+RESULTS.md's subsection "The candidate's session", at the end of this machine's section, main's
+`keep` beside them. The run records stay in the slice's scratch directory on the release machine, as
+the levers' holds' do.
+
+*What ran.* The candidate is `measure/candidate` `8d0eb3b7`, the kept levers on K:
+- `612e39b4` merges measure/cgu-all onto K (B.2 (a), the release profile's `codegen-units` 16 to 1);
+- `8d0eb3b7` merges measure/n3.2 onto that (B.4, the timer thread).
+
+The heap's access path (D65), the segment heap and the method cache are not in it, as not kept.
+
+The candidate went to the machine as an incremental `git bundle` over the ssh link (the first
+window's departure 1) and was fetched into the slice's clone as a branch of its own; the clone's
+`HEAD`, the driver, stayed at 774f9929. The set's no-op part (2026-11-05 23:02 to 23:04) reused the
+base's two trees of the first window and built the candidate's two:
+- the default build's code sections are main's (`6cdc7921…8a98`, `--expect-default`);
+- every image is main's (`469685d6…bfe8`);
+- every `manytalk.exe` passed its own commit's `tools/pe_imports.py --check`;
+- the seed moves the candidate's `step::<Plain>` from page offset 1 344 to 128.
+
+Four holds ran back to back from 2026-11-05 23:05 to 2026-11-06 01:57, one at a time under the
+work directory's lock, each one job started detached through WMI and one driver invocation, as the
+first window's were:
+- C01, `G.interp-reference,ts.timer`;
+- C02, `G.interp-1,G.tx_costs`;
+- C03, `G.suite-reference,G.family_costs-1,G.family_costs-15`;
+- C04, `G.suite-63-default,ts.suite-15`.
+
+They took 165.2 minutes against the plan's 163.3, the longest C03 at 50.0. Every command exited 0,
+and no part was refused at its start (floors 0.50 to 0.56 %). Every build was the prepared one in
+every hold, and the default build's check held in each. ProBalance was off before every hold, and
+its log names nothing in any hold's window; the link held, and the machine did not reboot.
+
+`keep` from main (aa6e7aaf, whose `keep` is 8765d89b's) reads 140 rows over the four holds, every
+one paired and none above 1 + σ: rule (ii) holds on all nine commands at the rounds as run. The
+readings are in the subsection: `interp`'s geometric mean 0.990 / 0.991 (σ 0.012), N2.1's probe
+1.995 to 2.000 ms a sleep, the suites at 15 and 63 workers 0.969 / 0.984 and 0.979 / 0.990.
+Nothing of the slice runs on the machine and no lock of it is left (read at 01:58); the work
+directory and the share's folder stay until the round's end.
+
+*Departures*, each recorded in the slice's plan and progress files:
+
+1. *The rows* (the integrator's ruling of 22:52): `--only` narrowed `lever-candidate` to the kept
+   levers' needs, A.1's seven guard commands and the timer's two (`ts.timer`, `ts.suite-15`). The
+   dropped levers' rows (`heap.*`, `level0_costs --only idle`, `ts.commit-process-spawn`) and the
+   clean build (`cgu.build`: D64 records it, and the first window's H01 has it) were left out.
+2. *The rounds as the set gives them*, a departure from D63 item 1's "at three rounds", which the
+   integrator pre-registered at 23:07, before any reading: rule (ii) on this machine reads the
+   session at the rounds as run. The kit's candidate set keeps each command's own rounds (the notes
+   of P4.1: "whose set is unchanged"), so it ran five rounds on `interp`, the suites, `tx_costs` and
+   `ts.suite-15` and three on the scaling rows and `ts.timer`. `interp`, the reference suite and
+   the suites at 15 and 63 workers are the kept levers' target rows or price, which D63 keeps at
+   five; `tx_costs` is the one guard-only row read at five.
+3. *The holds planned by the kit's `plan` code over the narrowed set* (`plan_holds`; the command
+   takes no `--only`). They were projected from the first window's 17 holds; the scaling rows,
+   which that window did not run, came from WS-P4.1's Windows smoke runs, their `G.family_costs`
+   split evenly by the kit's `SPLIT_FROM`. On the release machine the scaling's halves took 76.4 s
+   (1 worker) and 61.2 s (15 workers) an invocation, so C03 was noted at about 48 to 51 minutes:
+   under 57, no split (the integrator).
+4. *Each hold followed without contact until its projected end* (the first window's departure 3).
+   Three runs in their holds' last rounds ran while a poll reached the machine: C02's last
+   `tx_costs` run and two reference-suite runs in C03. Each read below 1 % at its end.
+5. *No `check.sh` on the release machine* (the integrator, 02:03). WS-P4.5's baseline held that
+   machine overnight, so the slice ran no build or test there: `docs_check` ran, and the
+   integrator runs `check.sh` at the merge.
+
+*Findings*, none acted on (the slice measures only):
+
+1. *The kit's even split of the scaling under-costs its one-worker half on this machine*
+   (`plan`'s `SPLIT_FROM`). An invocation took 85.9 s on one worker and 64.9 s on 15, where the
+   smoke's `G.family_costs` split evenly gave 72 s each; on the release machine the halves took
+   76.4 and 61.2 s. C03 ran 50.0 minutes against 45.9 projected.
+2. *The scaling bench repeats nothing*: a run of it read at the limit is kept marked, not repeated.
+   The driver repeats only suite runs, and the bracketed benches their own timed runs. Four of the
+   candidate's scaling runs in C03 were so kept, one reading 3.63 % after it. None of the scaling's
+   rows lies near 1 + σ (0.93 to 1.05, σ 0.010 to 0.112).
+3. *B.2's check does not cover the candidate's pair* (for the kit). The kit marks `cgu-all` and
+   `cgu-interp` as one-unit pairs, not `candidate`, which is one unit too: its release profile is
+   `cgu-all`'s. Here the seed moved `step::<Plain>` (1 344 to 128), so nothing changed. On a machine
+   where the seed left it in place, the candidate's L1 would not be the `fn-32` build B.2 asks for.
+4. *`keep` reads the candidate as a session of rows*. It has no family, so `keep` prints rule (ii)
+   alone, "(i) not computed", and no probe or price. The slice computed `interp`'s mean, the probe
+   and the suites' price with `keep`'s own functions, as WS-P4.4 did.
+5. *The session's band-sized moves are the base's* (the first window's finding 3): `interp`'s
+   `Plain` loop under both executors and `tx_costs`' Plain path from the base's L0, the slower one,
+   and `tx_costs`' empty transaction outside from its L1. All lie within σ.
+6. *`best`'s mask in group 1 once* (finding 7): the short probe's best-ranked processor ran in
+   group 0 in C01 to C03 and in group 1 in C04 (5.04 GHz).
+
 ## Implementation notes of slice P4.2 (ADR-026, 2026-11-05)
 
 Slice WS-P4.2 measured the round's levers on the release machine (F.2's row; C.3 under D63),
