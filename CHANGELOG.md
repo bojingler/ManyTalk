@@ -26,6 +26,19 @@ from 0.1.0 on.
   a lever be kept; the owner's Windows machine needed again; D62's switch for Windows alone and off
   by default, shipping alone should the heap's form not be kept; 2 % at both layouts for each lever
   and the commit charge within 10 %; fat LTO named, not measured.
+- The measuring kit's follow-ups and the thin-LTO lever's branches (ADR-027 C.1 to C.8, B.3; slice
+  WS-P5.1; measuring only, the release build main's byte for byte): `tools/platform_study.py
+  same-code`, which shows a change confined to Windows leaves the release machine's code as it was
+  (the code sections, the symbols, the hot functions' offsets and the image compared); the sets
+  `lever-p5` (the owner's Windows machine: the heap's form, thin LTO and both over one factorial
+  session, zeroed-semispaces and D62's switch as data) and `lever-lto` (the release machine, with
+  `diag.inline-gap`); `plan` projecting a split command by its own records first; B.2's layout
+  check at every one-unit build; `keep` reading a candidate under each lever it names (`--build
+  candidate:heap+lto=COMMIT`), the factorial's pairs, and the heap and thin LTO against the base;
+  `family_costs`' scaling bracketed; `gc_costs`' soak counting every test, a class whose run spends
+  the step budget followed by its tests one run each; every doit's `- doit:` line naming its
+  command line's length and its environment's size; the branches `lever-lto-thin` and
+  `lever-lto-fat`.
 
 ## [0.2.1] - 2026-11-06
 
