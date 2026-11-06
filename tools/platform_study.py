@@ -139,7 +139,11 @@ lever set builds its L0 in and compares their code sections' digest, their symbo
 sizes (``nm -n``; on Windows the linker's map), the hot functions' addresses and offsets and the
 images, printing the files' SHA-256s beside them, never deciding: exit 0 when all four are the
 same, 1 on a difference — how a change confined to Windows shows the release machine's code
-unchanged (B.1).
+unchanged (B.1). ``plan`` (C.1) projects a command split from another by its own records first —
+of its own set, then of any set the records hold — and only then by its machine's measured share
+of the command it was split from (:data:`SPLIT_SHARES`: the scaling's one-worker half 0.597 of the
+whole command on the owner's Windows machine, 0.608 on the release machine), the driver's readings
+paid whole.
 
 Usage:
     tools/platform_study.py sets [--json]               the sets and their commands on this machine
@@ -2733,6 +2737,28 @@ def invocation_cost(record: dict, reading: float, shares: dict) -> float:
 SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp", 0.5),
               "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5),
               **{f"cache.level0-idle-{pad}": ("cache.level0-idle", 1 / 3) for pad in (0, 1280, 2560)}}
+# ADR-027 C.1 (P4.3's finding 1, P4.2's finding 1): each machine's measured share of a split
+# command — its invocation over its parent's, so that the halves sum above one (each pays the
+# bench's own start: the header's settle, the image, its warm-ups). The owner's Windows machine:
+# the scaling's halves 85.9 and 64.9 s in P4.3's candidate session (C03) over 143.9 s, P4.1's
+# smoke's `G.family_costs`; `interp`'s executors 52.0 and 51.8 s in P4.3's holds over 87.4 s. The
+# release machine: the scaling's 76.4 and 61.2 s in P4.2's holds over 125.6 s, P4.1's smoke's
+# `G.family_costs`; `interp`'s one-executor invocations in P4.2's holds, 62.2 s on one worker and
+# 68.2 s under the reference executor (their medians; 65 to 78 s a hold), over 89.0 s.
+SPLIT_SHARES = {
+    "Windows": {"G.family_costs-1": 0.597, "G.family_costs-15": 0.451,
+                "G.interp-1": 0.595, "G.interp-reference": 0.593},
+    "macOS": {"G.family_costs-1": 0.608, "G.family_costs-15": 0.487,
+              "G.interp-1": 0.699, "G.interp-reference": 0.766},
+}
+
+
+def split_source(command: str, system: str) -> tuple[str | None, float]:
+    """The command ``command`` was split from and its share of that command's invocation on
+    ``system``: the machine's measured share (:data:`SPLIT_SHARES`), else :data:`SPLIT_FROM`'s even
+    one; ``(None, 1.0)`` for a command never split."""
+    parent, share = SPLIT_FROM.get(command, (None, 1.0))
+    return parent, SPLIT_SHARES.get(system, {}).get(command, share)
 
 
 def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | None = None, shares: dict | None = None,
@@ -2740,7 +2766,10 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
     """ADR-026 B.6 item 3: ``study``'s holds projected from an earlier run's ``records`` — each
     command under each configuration its smoke run's cost (:func:`invocation_cost`) times its
     rounds, each part its floor, builds' check, settle and probe as measured (``fixed`` seconds
-    overrides them) — and split by ``--only`` where a hold's projection passes ``split`` minutes."""
+    overrides them) — and split by ``--only`` where a hold's projection passes ``split`` minutes.
+    Since slice WS-P5.1 (ADR-027 C.1) a command's own records come first, from its own set and then
+    from any set of the records; only a command with none takes its machine's measured share of the
+    command it was split from (:func:`split_source`), the driver's readings paid whole."""
     shares = shares or {"benches": {}, "suite": 0.0, "settle_readings": 0.0}
     runs_given = runs is not None
     planned = runs or study.rounds or 5
@@ -2756,34 +2785,50 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
         floor = statistics.mean([t.get("floor_s", reading * 10) for t in parts] or [reading * 10])
         settle = statistics.mean([t.get("settle_s", 0.0) for t in parts] or [0.0])
         fixed = prepared + floor + settle + probe
-    by_command: dict[str, dict[str, list[float]]] = {}
+    # Each invocation's cost and the driver's own part of it — its readings before and after and
+    # the settling —, which a command split from it pays whole (ADR-027 C.1).
+    def costed(record: dict) -> tuple[float, float]:
+        times = record.get("reading_s") or {}
+        part = (float(times.get("before", reading)) + float(times.get("after", reading))
+                + shares.get("settle_readings", 0.0) * reading)
+        return invocation_cost(record, reading, shares), part
+
+    def scaled(pairs, share: float = 1.0) -> list[float]:
+        return [cost if share == 1.0 else share * (cost - part) + part for cost, part in pairs]
+
+    by_command: dict[str, dict[str, list[tuple[float, float]]]] = {}
     for record in measured:
-        by_command.setdefault(record["command"], {}).setdefault(record["config"], []).append(
-            invocation_cost(record, reading, shares))
+        by_command.setdefault(record["command"], {}).setdefault(record["config"], []).append(costed(record))
     # A command another set ran (a set projected from its siblings' records: the owner's Windows
     # machine's lever-candidate, the integrator's ruling): that set's invocations, every
     # configuration's alike.
-    elsewhere: dict[str, list[float]] = {}
+    elsewhere: dict[str, list[tuple[float, float]]] = {}
     for record in records:
         if record.get("kind") == "run" and record.get("status") == 0 and record.get("set") != study.name:
-            elsewhere.setdefault(record["command"], []).append(invocation_cost(record, reading, shares))
+            elsewhere.setdefault(record["command"], []).append(costed(record))
     commands = []
     missing = []
     borrowed: list[str] = []
+    split_from: dict[str, dict] = {}
     for command in study.commands:
-        seen = by_command.get(command.id, {})
+        seen = {config: scaled(pairs) for config, pairs in by_command.get(command.id, {}).items()}
+        if not seen and elsewhere.get(command.id):
+            # ADR-027 C.1: a command's own records come before its parent's share — from its own set
+            # (above), then from any set of the records (a sibling set's runs of it).
+            seen = {"*": scaled(elsewhere[command.id])}
+            borrowed.append(command.id)
         if not seen:
-            # A command split since the records were made (`G.interp-reference` from `G.interp`): its
-            # share of the run it was split from (SPLIT_FROM).
-            parent, share = SPLIT_FROM.get(command.id, (None, 1.0))
+            # A command split since the records were made (`G.interp-reference` from `G.interp`):
+            # its machine's measured share of the run it was split from (split_source), the
+            # driver's readings and settling paid whole.
+            parent, share = split_source(command.id, system)
             if parent and by_command.get(parent):
-                seen = {config: [v * share for v in values] for config, values in by_command[parent].items()}
-            elif elsewhere.get(command.id):
-                seen = {"*": elsewhere[command.id]}
-                borrowed.append(command.id)
+                seen = {config: scaled(pairs, share) for config, pairs in by_command[parent].items()}
             elif parent and elsewhere.get(parent):
-                seen = {"*": [v * share for v in elsewhere[parent]]}
+                seen = {"*": scaled(elsewhere[parent], share)}
                 borrowed.append(command.id)
+            if seen:
+                split_from[command.id] = {"parent": parent, "share": share}
         if not seen:
             missing.append(command.id)
             continue
@@ -2811,7 +2856,7 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
                           "over": seconds > split * 60, "commands": part})
     return {"set": study.name, "system": system, "rounds": planned, "runs_given": runs_given, "reading_s": reading,
             "fixed_s": round(fixed, 1), "split_minutes": split, "holds": holds_out, "missing": missing,
-            "borrowed": borrowed,
+            "borrowed": borrowed, "split_from": split_from,
             "minutes": round(sum(h["minutes"] for h in holds_out), 1), "shares": shares}
 
 
@@ -3443,6 +3488,9 @@ def main(argv: list[str] | None = None) -> int:
                       + (" (over the split: one command)" if h["over"] else ""))
             if projected["borrowed"]:
                 print(f"  from other sets' records: {', '.join(projected['borrowed'])}")
+            if projected["split_from"]:
+                print("  a share of the command they were split from (no records of their own): "
+                      + ", ".join(f"{c} ({s['share']:.3f} of {s['parent']})" for c, s in projected["split_from"].items()))
             if projected["missing"]:
                 print(f"  not in the records: {', '.join(projected['missing'])}")
         return 0

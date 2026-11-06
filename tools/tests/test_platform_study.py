@@ -1064,10 +1064,12 @@ class PlanAndKeepTests(unittest.TestCase):
         finally:
             ps.SPLIT_FROM.clear()
             ps.SPLIT_FROM.update(saved)
+        # Since ADR-027 C.1 the share takes the bench's part and each half pays the driver's two
+        # readings whole: 0.5 × (128 − 4) + 4 = 66 s an invocation.
         self.assertEqual([(c["id"], c["seconds"]) for h in shared["holds"] for c in h["commands"]],
-                         [("S.bench-1", 640.0), ("S.bench-2", 640.0), ("S.suite", 960.0)])
+                         [("S.bench-1", 660.0), ("S.bench-2", 660.0), ("S.suite", 960.0)])
         self.assertEqual([(c["id"], c["seconds"]) for h in alone["holds"] for c in h["commands"]],
-                         [("S.bench-2", 640.0), ("S.suite", 960.0)], "a sibling's share whatever is left")
+                         [("S.bench-2", 660.0), ("S.suite", 960.0)], "a sibling's share whatever is left")
         # A set without runs of its own takes the same commands' runs in other sets.
         other = [dict(r, set="O") if r.get("kind") == "run" else r for r in records]
         borrowed = ps.plan_holds(study, other, "macOS", shares=shares)
@@ -1431,6 +1433,67 @@ class KeepReadingTests(unittest.TestCase):
             ps.print_verdicts({"Windows lever-timer-segment": report})
         self.assertIn("rows not paired across every configuration of their part: 5", out.getvalue())
         self.assertIn("Condvar::wait_timeout / 10 / 40 / 0", out.getvalue())
+
+
+class PlanSplitTests(unittest.TestCase):
+    """ADR-027 C.1 (slice WS-P5.1; P4.3's finding 1, P4.2's finding 1): a split command's own
+    records come before its parent's share — from its own set, then from any set — and a parent
+    alone gives each machine's measured share, the driver's readings paid whole. The fixtures are
+    modelled on P4.3's candidate session on the owner's Windows machine: C03 ran the reference suite
+    (40.5 s an invocation) and the scaling on 1 and 15 workers (85.9 and 64.9 s) in 50.0 minutes,
+    where P4.1's smoke had run the scaling as one command (143.9 s)."""
+
+    SHARES = {"benches": {}, "suite": 0.08, "settle_readings": 0.085}
+    CONFIGS = ("base-L0", "base-L1", "candidate-L0", "candidate-L1")
+
+    @staticmethod
+    def runs(set_name: str, command: str, seconds: float, argv: list[str], configs=CONFIGS, count: int = 1):
+        return [{"kind": "run", "set": set_name, "command": command, "config": config, "status": 0, "round": k,
+                 "seconds": seconds, "reading_s": {"before": 2.0, "after": 2.0}, "stdout": "", "argv": argv}
+                for config in configs for k in range(count)]
+
+    def c03(self) -> ps.Study:
+        rows = {c.id: c for c in ps.guard_rows(WINDOWS)}
+        builds = ps.lever_pair("base") + ps.lever_pair("candidate")
+        return ps.lever_study("lever-candidate", "C03's commands", builds,
+                              [rows["G.suite-reference"], rows["G.family_costs-1"], rows["G.family_costs-15"]],
+                              ("candidate",), ("Windows",))
+
+    def suite_runs(self) -> list[dict]:
+        return self.runs("lever-cgu", "G.suite-reference", 40.5, ["C:\\k\\manytalk.exe", "test", "--coverage"])
+
+    def test_a_split_command_run_in_a_sibling_set_is_projected_from_it(self):
+        family = ["C:\\k\\deps\\family_costs-0123456789abcdef.exe", "--bench"]
+        records = (self.suite_runs() + self.runs("lever-heap", "G.family_costs", 143.9, family)
+                   + self.runs("lever-cache", "G.family_costs-1", 85.9, family))
+        plan = ps.plan_holds(self.c03(), records, "Windows", shares=self.SHARES, fixed=75.0)
+        seconds = {c["id"]: c["seconds"] for h in plan["holds"] for c in h["commands"]}
+        # Its own runs in the sibling set: 85.9 s and two readings of 2 s and the settle, 12 times.
+        self.assertAlmostEqual(seconds["G.family_costs-1"], 12 * (85.9 + 4.0 + 0.085 * 2.0), delta=0.2)
+        self.assertEqual(sorted(plan["split_from"]), ["G.family_costs-15"], "only the half without runs")
+        self.assertIn("G.family_costs-1", plan["borrowed"])
+
+    def test_a_parent_alone_gives_the_machines_measured_share(self):
+        family = ["C:\\k\\deps\\family_costs-0123456789abcdef.exe", "--bench"]
+        records = self.suite_runs() + self.runs("lever-heap", "G.family_costs", 143.9, family)
+        plan = ps.plan_holds(self.c03(), records, "Windows", shares=self.SHARES, fixed=75.0)
+        self.assertEqual(plan["split_from"], {"G.family_costs-1": {"parent": "G.family_costs", "share": 0.597},
+                                              "G.family_costs-15": {"parent": "G.family_costs", "share": 0.451}})
+        self.assertLess(abs(plan["minutes"] - 50.0) / 50.0, 0.05, plan["minutes"])
+        seconds = {c["id"]: c["seconds"] for h in plan["holds"] for c in h["commands"]}
+        self.assertAlmostEqual(seconds["G.family_costs-1"], 12 * (0.597 * 143.9 + 4.0 + 0.085 * 2.0), delta=0.2)
+        # The even split it replaces projects C03 farther from its 50.0 minutes.
+        saved = dict(ps.SPLIT_SHARES)
+        ps.SPLIT_SHARES.clear()
+        try:
+            even = ps.plan_holds(self.c03(), records, "Windows", shares=self.SHARES, fixed=75.0)
+        finally:
+            ps.SPLIT_SHARES.update(saved)
+        self.assertLess(abs(plan["minutes"] - 50.0), abs(even["minutes"] - 50.0), (plan["minutes"], even["minutes"]))
+        # Each machine its own shares; a machine without measured ones the even split.
+        self.assertEqual(ps.split_source("G.family_costs-1", "macOS"), ("G.family_costs", 0.608))
+        self.assertEqual(ps.split_source("G.interp-1", "Linux"), ("G.interp", 0.5))
+        self.assertEqual(ps.split_source("G.tx_costs", "Windows"), (None, 1.0))
 
 
 class SameCodeTests(unittest.TestCase):
