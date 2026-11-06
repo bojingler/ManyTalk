@@ -226,6 +226,15 @@ from 0.1.0 on.
   (D65), nor the segment heap, whose process start is slower on its own target rows, nor the method
   cache, which misses its 2 % on both machines. B.7's recipe for an x86-64-v3 build of one's own
   on Windows is in `docs/getting-started.md`.
+- The platform levers' candidate on the owner's Windows machine (ADR-026 C.3, A.1 (ii), D63;
+  slice WS-P4.3, its second window), measuring only: the kept levers together, one codegen unit
+  and the timer, against the round's base on A.1's seven guard rows and the timer's two, four
+  holds at two code layouts with ProBalance off (D57), in the subsection "The candidate's
+  session" of `crates/mt-conformance/benches/RESULTS.md`'s section for that machine. None of its
+  140 rows lies above its spread: the interpreter's loops at 0.990 and 0.991 of the base's time,
+  the reference suite at 0.965 and 0.995, the suites at 15 and 63 workers at 0.97 to 0.99, and the
+  probe's sleep 1.995 to 2.000 ms against the base's 15.8. Data, not checks: D39's checks are
+  untouched, and the verdicts are WS-P4.4's.
 
 ### Changed
 
