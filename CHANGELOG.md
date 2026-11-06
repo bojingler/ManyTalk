@@ -6,6 +6,21 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-06
+
+ManyTalk 0.2.1, a patch release of ManyTalk 0.2 at the end of the round "the platform levers"
+(ADR-026 D (a); the owner's decision D62): the language and the tools as in 0.2.0, with image
+format 1, bytecode 2 and runtime layout 10 unchanged. Two of the round's levers are kept: the
+release build in one codegen unit, which takes the interpreter's loops to 0.956 and 0.927 of
+0.2.0's time at the release machine's two code layouts, and on Windows a timer thread for the
+monotonic clock's sleeps, so that `SystemClock sleepMillis: 1` lasts about 2 ms in place of the
+system's 15.6 ms tick. The §34.4 baseline is re-taken on the release candidate over two code
+layouts: D39's three checks at 9.76×, 8.72× and 5.52× cold. Built with rustc 1.99.1 (58cf8f9c3
+2026-10-13) on both platforms; the archives `manytalk-0.2.1-macos-arm64.tar.gz` and
+`manytalk-0.2.1-windows-x86_64.zip`, which replace 0.2.0's as the supported series' (D45), hold
+`manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`, `corpus/`, `spec/` and the documents,
+each with its SHA-256 beside it.
+
 ### Added
 
 - ADR-025 (Proposed, 2026-11-02), the design of the platform performance study by the owner's
@@ -219,13 +234,6 @@ from 0.1.0 on.
   to 0.78 of the base's time; the method cache leaves the reference suite at 0.96 and 0.99. The
   guard rows wait for the candidate's session (D63). Data, not checks: D39's checks are
   untouched, and the verdicts are WS-P4.4's.
-- The platform levers' verdicts, part one (ADR-026 A.1, A.2; slice WS-P4.4), documents only, in
-  `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers (ADR-026): the
-  verdicts". One codegen unit in the whole build's form and the timer are kept, pending the
-  candidate's guard rows on the owner's Windows machine (D63). The heap's access path is not kept
-  (D65), nor the segment heap, whose process start is slower on its own target rows, nor the method
-  cache, which misses its 2 % on both machines. B.7's recipe for an x86-64-v3 build of one's own
-  on Windows is in `docs/getting-started.md`.
 - The platform levers' candidate on the owner's Windows machine (ADR-026 C.3, A.1 (ii), D63;
   slice WS-P4.3, its second window), measuring only: the kept levers together, one codegen unit
   and the timer, against the round's base on A.1's seven guard rows and the timer's two, four
@@ -235,12 +243,27 @@ from 0.1.0 on.
   the reference suite at 0.965 and 0.995, the suites at 15 and 63 workers at 0.97 to 0.99, and the
   probe's sleep 1.995 to 2.000 ms against the base's 15.8. Data, not checks: D39's checks are
   untouched, and the verdicts are WS-P4.4's.
-- The platform levers' final verdicts (ADR-026 A.1, D63; slice WS-P4.4, its second part),
-  documents only, in `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers
-  (ADR-026): the verdicts". The candidate's session on the owner's Windows machine leaves none of
-  its 140 rows, A.1's guard rows and the timer's, above their spread (D63), so one codegen unit in
-  the whole build's form and the timer are kept, and no lever was measured apart. The heap's
-  access path (D65), the segment heap and the method cache stay not kept.
+- The platform levers' verdicts (ADR-026 A.1, A.2, D63; slice WS-P4.4), documents only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers (ADR-026): the
+  verdicts". One codegen unit in the whole build's form and the timer are kept: the candidate's
+  session on the owner's Windows machine leaves none of its 140 rows, A.1's guard rows and the
+  timer's, above their spread (D63), and no lever was measured apart. The heap's access path is
+  not kept (D65), nor the segment heap, whose process start is slower on its own target rows, nor
+  the method cache, which misses its 2 % on both machines. B.7's recipe for an x86-64-v3 build of
+  one's own on Windows is in `docs/getting-started.md`.
+- The §34.4 baseline of 0.2.1 (ADR-026 C.2, D (a); slice WS-P4.5), measuring only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.1: the §34.4 baseline
+  (release candidate 997a25b1)", the one `tools/baseline_check.py` reads: every category measured
+  with the flag off on the release candidate, for the first time over two code layouts, every
+  number written L0 (L1), the criteria binding L0 and the reshuffle reported, never checked. The
+  release gate's three checks hold cold at L0: 9.76× for 10 µs bodies on 15 workers, 8.72× for
+  100 µs bodies inside one transaction and 5.52× for 10 µs bodies inside one transaction, against
+  8×, 7× and 5× (9.42×, 8.94× and 5.50× at L1); 10.85×, 8.85× and 5.77× warm. The first reads below
+  0.2.0's candidate's 10.28× by its bench's inline loop, which ran 5 % slower than the same doit's
+  in 0.2.0's session and alike in this one (the doit itself 9.89× against 9.67×). C.1's
+  dispatch-bound `Plain` loop takes 0.936 to 0.955 of 0.2.0's candidate's time at L0, one codegen
+  unit's gain; a few of the transaction manager's in-process rows moved by nanoseconds either way,
+  no image-level row with them.
 
 ### Changed
 

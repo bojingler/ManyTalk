@@ -61,9 +61,11 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 ## The release
 
-A release is a milestone's close turned into a tag and an archive (ADR-021 G and J; the first was
-ManyTalk 0.1, version `0.1.0`, decided by the owner, D37; the second ManyTalk 0.2, version `0.2.0`,
-ADR-022 M as the owner's decision D47 amends it):
+A release is a milestone's close, or a round's end that the owner names one, turned into a tag and
+an archive (ADR-021 G and J; the first was ManyTalk 0.1, version `0.1.0`, decided by the owner,
+D37; the second ManyTalk 0.2, version `0.2.0`, ADR-022 M as the owner's decision D47 amends it;
+the third ManyTalk 0.2.1, version `0.2.1`, at the end of the round "the platform levers",
+ADR-026 D (a) as the owner's decision D62 chose it):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8; ADR-021 J.1, ADR-022 K.4)
    passes on the release candidate with every step green: the stage-6 conformance gate over both
@@ -102,9 +104,9 @@ ADR-022 M as the owner's decision D47 amends it):
    Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
    `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
    series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
-   `docs/adr/README.md` records the milestone's ADR as accepted (ADR-021 for 0.1, ADR-022 for
-   0.2), and the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG
-   section and the baseline (G.3).
+   `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
+   ADR-022 for 0.2, ADR-026 for 0.2.1), and the toolchain of the release build (`rustc --version`)
+   is recorded in the CHANGELOG section and the baseline (G.3).
    `[workspace.package] version` is the version `manytalk --version` prints with the image
    format, bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
@@ -116,7 +118,7 @@ ADR-022 M as the owner's decision D47 amends it):
    next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step 9;
    `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
-4. **The tag.** After the owner accepts the milestone's record as built, the integrator tags the
+4. **The tag.** After the owner accepts the release's record as built, the integrator tags the
    release commit `v<version>` and attaches the archive and its `.sha256` to it in the repository,
    which stays private past 0.1 (D37, question 7): the release is the tag and the archive, with no
    publication step. `SECURITY.md` names the security contact (D41; G.7 as amended).
