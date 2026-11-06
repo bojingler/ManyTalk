@@ -13,6 +13,15 @@ from 0.1.0 on.
   path for Windows alone, from WS-N3.1's branches (D65, D66); thin LTO for the release build,
   execution time deciding (D64, item 3); the measuring kit's findings of WS-P4.3 and WS-P4.5 fixed
   or answered. Its design first.
+- ADR-027 (Proposed, 2026-11-06), the design of the levers' follow-ups by the owner's decision D68
+  ([ADR-027](docs/adr/ADR-027-levers-follow-ups.md)): the heap's access path for Windows alone (B.1
+  (d) behind a view that is today's `&Space` off the reservation's arm, the release machine's code
+  shown unchanged by a new kit command, `same-code`), D62's switch `--zeroed-semispaces` for Windows
+  alone and off by default, thin LTO for the release build kept by execution time (D64), both
+  Windows levers read over one session of four build pairs; the kit's findings fixed or answered
+  (the step budget of `gc_costs`' soak a property of its composition, not a regression); ManyTalk
+  0.2.2 proposed should a lever be kept; the slices of streams `WS-P5`, `WS-N4` and `WS-H4` and five
+  questions for the owner. Documentation only.
 
 ## [0.2.1] - 2026-11-06
 
