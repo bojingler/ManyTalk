@@ -540,11 +540,11 @@ to the integrator for WS-N4.1 at about 13:56), C.1's split (8e395dde), C.3's one
 (6456fc80), C.4's families with C.8's sets (5bbe4a8a, a2d53897), the benches' C.2, C.5 and C.6
 (7e21c5b1), `keep`'s reading of a table between doits' lines (d132a824), and after the smoke
 runs, by the integrator's ruling and the owner's decision D70, the scaling a body a command and
-fat LTO's pairs in both sets (55aedfa2) and `lever-p5`'s long commands in parts (c4c5843b) — and
-the lever branches `lever-lto-thin` (d35594d6) and `lever-lto-fat` (0f569fa9), one commit each
-from 59fdbe2d. Nothing ships: the release `manytalk` built from the slice's tree is main's
-byte for byte. Every timing below is data, never a measurement: the slice's runs were smoke runs
-and diagnostics, without holds.
+fat LTO's pairs in both sets (55aedfa2), `lever-p5`'s long commands in parts (c4c5843b) and the
+sets as the owner's decision D71 has them (1613f268) — and the lever branches `lever-lto-thin`
+(d35594d6) and `lever-lto-fat` (0f569fa9), one commit each from 59fdbe2d. Nothing ships: the
+release `manytalk` built from the slice's tree is main's byte for byte. Every timing below is
+data, never a measurement: the slice's runs were smoke runs and diagnostics, without holds.
 
 **What landed, by part.**
 - *C.7 `same-code`* (`tools/platform_study.py same-code --build base=COMMIT --build lever=COMMIT
@@ -634,12 +634,18 @@ and diagnostics, without holds.
   and `candidate-fat` (the heap with fat LTO, `Study.combines`) beside `candidate` in `lever-p5`, so
   that whichever LTO is kept has its combination with the heap in the session; `keep` reads both
   under the family `lto` and prints them side by side (`lto_forms`: each one's (i) and `interp`'s
-  mean, and fat over thin); and on `lever-p5`, twelve builds on every row, `interp` is a command a
-  half of its loops and executor (`--rows`), `tx_costs` a command a section — all twelve
-  alternating in each, so that thin and fat LTO share their holds on `interp` —, and the suites and
-  D59's futures demo, which nothing splits, a command a group of eight (`-thin`, `-fat`: the base,
-  the heap, one LTO and its combination), each part's share of its command measured from the
-  smoke there.
+  mean, and fat over thin). Twelve builds on every row of `lever-p5` took 24 holds in 921 projected
+  minutes (15.4 hours, with its long commands split to fit a hold: c4c5843b), about twice D69's
+  approval, and the owner chose among the integrator's projected variants (D71, 17:40): **the sets
+  as built at the slice's end** (1613f268) — `lever-p5` A.1's guard commands whole at three rounds
+  over all six pairs, the heap's own target rows (`heap.gc_costs`, `heap.commit`, D59's sched rows,
+  its futures demo a command of its own, and its layers, D59's at three) over the thin group alone
+  (the base, the heap, thin LTO and their combination; heap with fat LTO read on the guard rows),
+  the commit charge and the clean build as A.2's prices, and the data configurations at L0 alone;
+  `lever-lto` A.1's guard commands at three rounds. Commands of one `together` key go into one
+  hold (the inline gap's two programs alternate), and `keep` reads a data configuration at L0 over
+  the base and its reference (`data_l0`: the heap under the switch over the heap, the switch alone
+  over zeroed). A test projects D71's holds from the smoke runs' records, reduced to a fixture.
 - *B.3's lever branches*: `lever-lto-thin` — `[profile.release] lto = "thin"` and
   `[profile.optimised] lto = false` — and `lever-lto-fat` — `lto = "fat"`, the same `optimised`
   line —, one commit each from 59fdbe2d.
@@ -744,22 +750,26 @@ build 1.67 times the base's, its binary 5 117 440 bytes (1.006 of the base's; it
 WS-P4.2's on the release machine, WS-P4.3's on the owner's Windows machine; at most 48 projected
 minutes each; a part's fixed cost from a no-op part on the release machine, 23.6 s, and the
 smoke's own on the owner's Windows machine, 72.9 s with the hold's short clock probe; the sets as
-the slice leaves them, D70's fat pairs and the parts above included — their configurations without
-records of their own costed as their command's other configurations):
+D71 has them — their configurations without records of their own costed as their command's other
+configurations):
 
 | machine | set | holds: `--only` groups (projected minutes) | minutes |
 |---|---|---|---:|
-| the release machine (WS-P5.2) | `lever-lto` (6) | `G.interp-reference` (34.2); `G.interp-1,lto.build,diag.inline-gap.bench,diag.inline-gap.doit` (45.4); `G.suite-reference,G.suite-15-default` (44.7); `G.tx_costs,G.family_costs-1-1us,G.family_costs-15-1us` (46.2); `G.family_costs-1-10us,G.family_costs-1-100us` (38.7); `G.family_costs-15-10us,G.family_costs-15-100us` (34.8) | 244.0 |
-| the owner's Windows machine (WS-P5.3) | `lever-p5` (24) | `G.interp-reference-a` (37.7); `G.interp-reference-b` (43.2); `G.interp-1-a` (37.5); `G.interp-1-b` (43.1); `G.suite-reference-thin` (38.9); `G.suite-reference-fat` (39.6); `G.suite-63-default-thin` (39.3); `G.suite-63-default-fat,heap.charge` (46.5); `G.tx_costs-rollback` (38.6); `G.tx_costs-plain` (47.1); `G.family_costs-1-1us` (30.3); `G.family_costs-1-10us` (45.9); `G.family_costs-1-100us` (44.6); `G.family_costs-15-1us` (28.9); `G.family_costs-15-10us` (39.5); `G.family_costs-15-100us` (38.1); `heap.gc_costs` (43.3); `heap.commit` (33.9); `heap.d59-sched-demo-thin,lto.build` (47.9); `heap.d59-sched-demo-fat` (42.8); `heap.d59-sched-loops-publication` (23.3); `heap.d59-layers` (31.4); `data.interp-reference` (31.5); `data.suite-reference` (28.3) | 921.2 |
+| the release machine (WS-P5.2) | `lever-lto` (5) | `G.interp-reference,G.interp-1,lto.build` (45.1); `G.suite-reference,G.suite-15-default` (27.0); `G.tx_costs,G.family_costs-1-1us,G.family_costs-15-1us` (46.2); `G.family_costs-1-10us,G.family_costs-1-100us,diag.inline-gap.bench,diag.inline-gap.doit` (45.7; `--build v0.2.0=v0.2.0`); `G.family_costs-15-10us,G.family_costs-15-100us` (34.8) | 198.8 |
+| the owner's Windows machine (WS-P5.3) | `lever-p5` (15) | `G.interp-reference` (37.2); `G.interp-1` (37.0); `G.suite-reference` (35.1); `G.suite-63-default,heap.d59-layers` (47.6); `G.tx_costs,heap.charge` (47.1); `G.family_costs-1-1us,heap.d59-sched-loops-publication` (45.0); `G.family_costs-1-10us` (45.9); `G.family_costs-1-100us` (44.6); `G.family_costs-15-1us` (28.9); `G.family_costs-15-10us` (39.5); `G.family_costs-15-100us` (38.1); `heap.gc_costs` (29.3); `heap.commit,data.interp-reference` (44.4); `heap.d59-sched-demo,lto.build` (47.9); `data.suite-reference` (20.6) | 588.2 |
 
 No earlier hold bracketed the scaling, so `plan` costs its repeats at zero; at `platform_costs`'
-share of each machine's earlier holds the release machine takes 7 holds in 274.1 minutes and the
-owner's Windows machine 24 in 942.0 (one hold at 50.1). Against D.4's budget (about 3 holds, 2.5
-hours, and about 10, 8 hours) the difference is the three changes after it: C.2's brackets (a
-reading of about 2 s a scaling run), D70's fat pairs (twelve builds on the owner's Windows
-machine, six on the release machine) and the hold rule's parts. Projected with the same model on
-the owner's Windows machine (for the integrator, not built): the heap's own target rows over the
-thin group alone, 21 holds in 833.7 minutes; and the scaling at two rounds beside it, 18 in 756.7.
+share of each machine's earlier holds they cost more. Against D.4's budget (about 3 holds, 2.5
+hours, and about 10, 8 hours) the difference is C.2's brackets (a reading of about 2 s a scaling
+run) and D70's fat pairs (twelve builds on the owner's Windows machine, six on the release
+machine). The variants the owner chose from, projected by the same model on the owner's Windows
+machine (holds, minutes, the largest hold): (A) the sets after D70, 24, 921.2, 47.9; (B) the guard
+rows at three, 20, 759.0; (B′) B with `interp`, the suites and `tx_costs` whole again, 19, 702.6;
+(C′) B′ with the heap's own rows over the thin group, 16, 615.1; (D′) C′ with D59's rows at three,
+16, 607.0; (E5) D′ with the data configurations at L0 alone, 15, 588.2, D71's; cuts that give up
+what a rule needs — the data rows dropped (14, 561.5), the scaling on one worker dropped (13,
+500.5), fat's pairs off `tx_costs` and the scaling (12, 526.7) — not proposed. The release
+machine: 6 holds in 244.0 minutes after D70, 5 in 198.8 under B, D71's.
 
 **What WS-P5.2 and WS-P5.3 need.**
 - *The commits*: K′ (main with this slice merged) the base pair; `measure/lto` (`lever-lto-thin`
@@ -822,11 +832,12 @@ file:
 9. *`same-code`'s symbols' sizes are the gaps between `nm -n`'s addresses*: a Mach-O's symbol table
    holds no sizes; two builds whose code sections are equal have equal gaps, and a symbol whose
    size moved shows where code did.
-10. *`lever-p5`'s parts* (after D70, the integrator's rule of at most 48 projected minutes a hold):
-    `interp`'s loops and `tx_costs`' sections a command each, and the suites and D59's futures demo
-    in two groups of eight builds, the base and the heap measured in both, so that thin and fat LTO
-    are read in different holds on those rows; `heap.charge` runs under all eighteen
-    configurations.
+10. *The sets' rounds and rows are D71's, not D.3's*: A.1's guard rows at three rounds on both
+    machines (D.3: the targets at five), the heap's own target rows over the thin group alone on
+    the owner's Windows machine (heap with fat LTO read on the guard rows) and the data
+    configurations at L0 alone — the owner's choice of the integrator's variant E5 (above), every
+    hold at most 48 projected minutes with D70's twelve builds; D59's futures demo a command of its
+    own, since the heap's D59 sched rows over eight builds project at 48.1 minutes.
 11. *The smoke runs' builds are throw-away merges onto the slice's branch* (refs
     `refs/p5.1-smoke/*`, removed at the end; ADR-026's notes of P4.1, departure 8): the base the
     slice's branch at a2d53897 (its default build main's), thin and fat LTO the lever branches
@@ -847,9 +858,9 @@ file:
    27 more on fifteen —, so an invocation of `G.family_costs-1` took 139 s in the release
    machine's smoke against 79 s in WS-P4.1's. No earlier hold repeated a scaling run, so `plan`
    reads its share of repeats as zero; at `platform_costs`' (0.47 on the release machine in
-   WS-P4.2's holds) `lever-lto` takes 274.1 projected minutes against 244.0 (the holds above).
-   Over twelve builds on the owner's Windows machine one command a worker count passed a hold
-   (69 minutes on one worker), which the scaling a body a command answers. The release gate's
+   WS-P4.2's holds) `lever-lto` after D70 took 274.1 projected minutes against 244.0. Over twelve
+   builds on the owner's Windows machine one command a worker count passed a hold (69 minutes on
+   one worker), which the scaling a body a command answers. The release gate's
    step 5 reruns `family_costs --only scaling` and so lengthens too (`--brackets off` restores the
    earlier timing, the gate's choice to make).
 3. *The budget's end in the soak follows the wait's wall time* (C.5, Found 5): of three passes
@@ -885,3 +896,5 @@ file:
    1.22), the collector's `garbage` loop alone faster (0.48), its commit charge the base's; under
    D62's switch, with plain words and no reservation, as slow (0.99 / 1.00 of the heap's), so the
    cost lies in what both arms share in that form. WS-N3.1's (d) read 0.80 to 0.95 of the base's.
+   WS-N4.1's fix is its commit 9f287e44 (the accessor chain `#[inline(always)]` on the reservation
+   arm alone; `same-code` the same, the integrator's word), its final head WS-P5.3's builds take.
