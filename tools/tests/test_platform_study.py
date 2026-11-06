@@ -724,7 +724,7 @@ class LeversDriverTests(unittest.TestCase):
         self.assertEqual([c.name for c in cgu.configs_of(build)], ["base-L0", "cgu-all-L0", "cgu-interp-L0"])
         guard = [c.id for c in cgu.commands][:7]
         self.assertEqual(guard, ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-15-default",
-                                 "G.tx_costs", "G.family_costs-1", "G.family_costs-15"])
+                                 "G.tx_costs", "G.family_costs-1-1us", "G.family_costs-1-10us"])
         heap = ps.studies(WINDOWS)["lever-heap"]
         self.assertEqual([c.name for c in heap.configs][-4:], ["zeroed-L0", "zeroed-L1", "heap+switch-L0",
                                                                 "heap+switch-L1"])
@@ -754,9 +754,10 @@ class LeversDriverTests(unittest.TestCase):
         def ids(only):
             return [c.id for c in ps.selected(cgu.commands, only)]
 
-        self.assertEqual(ids("G.family_costs-1"), ["G.family_costs-1"])
-        self.assertEqual(ids("G.tx_costs,G.family_costs-1"), ["G.tx_costs", "G.family_costs-1"])
-        self.assertEqual(ids("G.family_costs"), ["G.family_costs-1", "G.family_costs-15"], "a part: every match")
+        self.assertEqual(ids("G.family_costs-1-1us"), ["G.family_costs-1-1us"])
+        self.assertEqual(ids("G.tx_costs,G.family_costs-1-10us"), ["G.tx_costs", "G.family_costs-1-10us"])
+        self.assertEqual(ids("G.family_costs-1-"), ["G.family_costs-1-1us", "G.family_costs-1-10us",
+                                                    "G.family_costs-1-100us"], "a part: every match")
         self.assertEqual(ids("interp,cgu"), ["G.interp-reference", "G.interp-1", "cgu.build"])
         self.assertEqual(ids(None), [c.id for c in cgu.commands])
         self.assertEqual(ids("no-such-command"), [])
@@ -1279,19 +1280,20 @@ class LeanGuardsTests(unittest.TestCase):
                                                    "cache.suite-15", "G.suite-63-default", "cache.level0-idle-0",
                                                    "cache.level0-idle-1280", "cache.level0-idle-2560"])
         candidate = win["lever-candidate"]
-        self.assertIn("G.family_costs-15", ids(candidate), "the guard rows once, in the candidate's session")
-        self.assertEqual((rounds(candidate, "G.family_costs-1"), rounds(candidate, "G.tx_costs")), (3, None))
+        self.assertIn("G.family_costs-15-100us", ids(candidate), "the guard rows once, in the candidate's session")
+        self.assertEqual((rounds(candidate, "G.family_costs-1-1us"), rounds(candidate, "G.tx_costs")), (3, None))
         # The release machine: the guard rows at three rounds beside the targets at their own, the
         # crate alone on its targets; the heap's rows all A.1 (ii)'s there.
         cgu = mac["lever-cgu"]
         self.assertEqual(ids(cgu)[:7], ["G.interp-reference", "G.interp-1", "G.suite-reference",
-                                        "G.suite-15-default", "G.tx_costs", "G.family_costs-1", "G.family_costs-15"])
+                                        "G.suite-15-default", "G.tx_costs", "G.family_costs-1-1us",
+                                        "G.family_costs-1-10us"])
         self.assertEqual((rounds(cgu, "G.interp-1"), rounds(cgu, "G.tx_costs"), rounds(cgu, "cgu.build")), (None, 3, 3))
         self.assertEqual(under(cgu, "G.tx_costs"), ["base-L0", "base-L1", "cgu-all-L0", "cgu-all-L1"])
         self.assertIn("cgu-interp-L1", under(cgu, "G.suite-reference"))
         self.assertEqual({rounds(mac["lever-heap"], c) for c in ids(mac["lever-heap"])}, {3})
         cache = mac["lever-cache"]
-        self.assertEqual((rounds(cache, "G.suite-15-default"), rounds(cache, "G.family_costs-15")), (None, 3),
+        self.assertEqual((rounds(cache, "G.suite-15-default"), rounds(cache, "G.family_costs-15-10us")), (None, 3),
                          "15 workers, the Mac's default, a target")
         self.assertEqual(ps.studies(RELEASE)["lever-candidate"].commands, mac["lever-candidate"].commands)
 
@@ -1511,7 +1513,12 @@ class PlanSplitTests(unittest.TestCase):
         rows = {c.id: c for c in ps.guard_rows(WINDOWS)}
         builds = ps.lever_pair("base") + ps.lever_pair("candidate")
         return ps.lever_study("lever-candidate", "C03's commands", builds,
-                              [rows["G.suite-reference"], rows["G.family_costs-1"], rows["G.family_costs-15"]],
+                              [rows["G.suite-reference"],
+                               # C03's scaling as P4.3 ran it, a command a worker count (before the body split)
+                               ps.bench("G.family_costs-1", "family_costs", "--only", "scaling", "--workers", "1",
+                                        workers="1", rounds=3),
+                               ps.bench("G.family_costs-15", "family_costs", "--only", "scaling", "--workers", "15",
+                                        workers="15", rounds=3)],
                               ("candidate",), ("Windows",))
 
     def suite_runs(self) -> list[dict]:
@@ -1684,27 +1691,28 @@ class FollowUpsKeepTests(unittest.TestCase):
         p5 = ps.studies(WINDOWS)["lever-p5"]
         self.assertEqual([c.name for c in p5.configs],
                          ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0",
-                          "candidate-L1", "zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1", "heap+switch-L0",
-                          "heap+switch-L1"])
-        self.assertEqual(dict(p5.combines), {"candidate": ("heap", "lto")})
+                          "candidate-L1", "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1",
+                          "zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1", "heap+switch-L0", "heap+switch-L1"])
+        self.assertEqual(dict(p5.combines), {"candidate": ("heap", "lto"), "candidate-fat": ("heap", "lto-fat")})
         configs = {c.name: c for c in p5.configs}
         self.assertEqual(configs["switch-L1"].run_args, ("--zeroed-semispaces",))
         self.assertEqual(p5.builds[configs["heap+switch-L0"].build].role, "heap")
         self.assertEqual(p5.builds[configs["zeroed-L0"].build].features, ps.ZEROED_FEATURES)
         under = {c.id: [x.name for x in p5.configs_of(c)] for c in p5.commands}
-        pairs = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1"]
-        for row in ("G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-63-default", "G.tx_costs",
-                    "G.family_costs-1", "G.family_costs-15", "heap.gc_costs", "heap.commit", "heap.d59-sched",
-                    "heap.d59-layers"):
+        pairs = ["base-L0", "base-L1", "heap-L0", "heap-L1", "lto-L0", "lto-L1", "candidate-L0", "candidate-L1",
+                 "lto-fat-L0", "lto-fat-L1", "candidate-fat-L0", "candidate-fat-L1"]
+        scaling = [c.id for c in ps.scaling_rows()]
+        for row in ["G.interp-reference", "G.interp-1", "G.suite-reference", "G.suite-63-default", "G.tx_costs",
+                    "heap.gc_costs", "heap.commit", "heap.d59-sched", "heap.d59-layers"] + scaling:
             self.assertEqual(under[row], pairs, row)
         self.assertEqual(under["heap.charge"], [c.name for c in p5.configs], "the charge under every one")
-        self.assertEqual(under["lto.build"], ["base-L0", "lto-L0"])
+        self.assertEqual(under["lto.build"], ["base-L0", "lto-L0", "lto-fat-L0"])
         self.assertEqual(under["data.suite-reference"][4:], ["zeroed-L0", "zeroed-L1", "switch-L0", "switch-L1",
                                                              "heap+switch-L0", "heap+switch-L1"])
         rounds = {c.id: c.rounds for c in p5.commands}
         self.assertEqual({k for k, v in rounds.items() if v == 3},
-                         {"G.family_costs-1", "G.family_costs-15", "heap.gc_costs", "heap.d59-sched", "lto.build",
-                          "data.interp-reference", "data.suite-reference"})
+                         set(scaling) | {"heap.gc_costs", "heap.d59-sched", "lto.build", "data.interp-reference",
+                                         "data.suite-reference"})
         lto = ps.studies(RELEASE)["lever-lto"]
         self.assertEqual(lto.systems, ("macOS",))
         rounds = {c.id: c.rounds for c in lto.commands}
@@ -1721,13 +1729,67 @@ class FollowUpsKeepTests(unittest.TestCase):
         self.assertIn("--brackets", bench.args, "unbracketed, as P2.3 and P4.5 ran the scaling")
         # Without --build v0.2.0=… the hold leaves the inline gap's tree and rows out.
         bare = ps.without_unnamed(lto, ["base=K", "lto=measure/lto"])
-        self.assertEqual([b.name for b in bare.builds], ["base-L0", "base-L1", "lto-L0", "lto-L1"])
+        self.assertEqual([b.name for b in bare.builds], ["base-L0", "base-L1", "lto-L0", "lto-L1", "lto-fat-L0",
+                                                         "lto-fat-L1"])
         self.assertFalse([c.id for c in bare.commands if c.id.startswith("diag.")])
         self.assertIs(ps.without_unnamed(lto, ["base=K", "v0.2.0=v0.2.0"]), lto)
         self.assertEqual(ps.build_levers(["candidate:heap+lto=abc", "base=K"]), {"candidate": ["heap", "lto"]})
-        self.assertEqual(ps.build_levers([], p5), {"candidate": ["heap", "lto"]})
+        self.assertEqual(ps.build_levers([], p5), {"candidate": ["heap", "lto"], "candidate-fat": ["heap", "lto-fat"]})
         with self.assertRaisesRegex(RuntimeError, "ROLE:LEVER"):
             ps.build_levers(["candidate:=abc"])
+
+
+class BodySplitTests(unittest.TestCase):
+    """The scaling a body a command (the integrator's ruling for ADR-027 C.2, slice WS-P5.1): the
+    guard rows, each body's measured share of its worker count's invocation, a chain of splits
+    compounded, and keep reading thin and fat LTO side by side (the owner's decision D70)."""
+
+    def test_the_scaling_is_a_command_a_body_and_worker_count(self):
+        rows = ps.scaling_rows()
+        self.assertEqual([c.id for c in rows], ["G.family_costs-1-1us", "G.family_costs-1-10us",
+                                                "G.family_costs-1-100us", "G.family_costs-15-1us",
+                                                "G.family_costs-15-10us", "G.family_costs-15-100us"])
+        self.assertEqual(rows[1].args, ("--only", "scaling", "--workers", "1", "--bodies", "10"))
+        self.assertEqual({c.rounds for c in rows}, {3})
+        self.assertEqual(ps.split_chain("G.family_costs-1-10us", "Windows"),
+                         [("G.family_costs-1", 0.424), ("G.family_costs", 0.424 * 0.597)])
+        self.assertEqual(ps.split_chain("G.family_costs-15-1us", "Linux"),
+                         [("G.family_costs-15", 1 / 3), ("G.family_costs", 1 / 6)])
+        self.assertEqual(ps.split_chain("G.tx_costs", "macOS"), [])
+
+    def test_a_body_is_projected_from_its_worker_counts_runs_or_from_theirs(self):
+        family = ["C:\\k\\deps\\family_costs-0123456789abcdef.exe", "--bench"]
+        configs = ("base-L0", "base-L1", "lto-L0", "lto-L1")
+        study = ps.lever_study("lever-x", "stub", ps.lever_pair("base") + ps.lever_pair("lto"),
+                               ps.scaling_rows()[:3], ("lto",), ("Windows",))
+        shares = {"benches": {}, "suite": 0.0, "settle_readings": 0.0}
+        records = PlanSplitTests.runs("lever-p5", "G.family_costs-1", 167.3, family, configs)
+        plan = ps.plan_holds(study, records, "Windows", shares=shares, fixed=0.0)
+        seconds = {c["id"]: c["seconds"] for h in plan["holds"] for c in h["commands"]}
+        # Each body: its share of the bench's part, the driver's two readings whole, four builds,
+        # three rounds.
+        for body, share in (("1", 0.267), ("10", 0.424), ("100", 0.411)):
+            self.assertAlmostEqual(seconds[f"G.family_costs-1-{body}us"], 12 * (share * 167.3 + 4.0), delta=0.2)
+        self.assertEqual(plan["split_from"]["G.family_costs-1-1us"], {"parent": "G.family_costs-1", "share": 0.267})
+        older = PlanSplitTests.runs("lever-heap", "G.family_costs", 300.0, family, configs)
+        chained = ps.plan_holds(study, older, "Windows", shares=shares, fixed=0.0)
+        self.assertEqual(chained["split_from"]["G.family_costs-1-10us"],
+                         {"parent": "G.family_costs", "share": round(0.424 * 0.597, 4)})
+
+    def test_keep_reads_thin_and_fat_lto_side_by_side(self):
+        hold = {"kind": "hold", "set": "lever-lto", "machine": {"system": "macOS", "model": "Mac16,6"}}
+        records = [hold] + lever_runs("lever-lto", "G.interp-reference", at_both(base=50.0, lto=48.0, lto_fat=47.0))
+        report = ps.keep_verdicts(records)["macOS lever-lto"]
+        self.assertEqual({n: v["family"] for n, v in report["levers"].items()}, {"lto": "lto", "lto-fat": "lto"})
+        forms = report["lto_forms"]
+        self.assertEqual(sorted(forms["forms"]), ["lto", "lto-fat"])
+        self.assertTrue(forms["forms"]["lto-fat"]["i"])
+        self.assertAlmostEqual(forms["fat_over_thin"]["rho0"], 47.0 / 48.0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ps.print_verdicts({"macOS lever-lto": report})
+        self.assertIn("the LTO forms (D70): lto: (i) True, interp's mean 0.960 / 0.960; lto-fat: (i) True", out.getvalue())
+        self.assertIn("fat over thin: interp's mean 0.979 / 0.979", out.getvalue())
 
 
 class SameCodeTests(unittest.TestCase):

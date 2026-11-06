@@ -7,6 +7,7 @@
 //! - C.5: the soak's composition, [`support::image::soak_pass`], over a stub runner whose class run
 //!   ends at the step budget — every test counted, those run apart named.
 //! - C.6: the `- doit:` line's format, its command line's length and its environment's size.
+//! - The scaling's bodies (`--bodies`, the integrator's ruling for C.2): which bodies a run measures.
 
 #[path = "../benches/support/mod.rs"]
 mod support;
@@ -16,7 +17,7 @@ use std::collections::VecDeque;
 use std::process::Command;
 
 use support::image::{SoakRun, doit_line, invocation_size, label_of, soak_pass};
-use support::{Bracketer, bracketed_rounds};
+use support::{Args, Bracketer, bracketed_rounds, wants_body};
 
 thread_local! {
     /// The scripted readings, in per cent, the bracketer reads in turn.
@@ -177,4 +178,27 @@ fn a_doit_line_names_its_command_lines_length_and_its_environments_size() {
     // A larger environment: the size grows by the variable's bytes.
     command.env("MT_PAD", "x".repeat(1284));
     assert_eq!(invocation_size(&command).1, env + 1280);
+}
+
+#[test]
+fn the_scaling_measures_the_bodies_bodies_names() {
+    let args = |bodies: Option<&str>| Args {
+        quick: false,
+        warm: false,
+        runs: 1,
+        only: vec!["scaling".into()],
+        options: bodies
+            .map(|b| vec![("bodies".to_string(), b.to_string())])
+            .unwrap_or_default(),
+    };
+    for name in ["1 µs", "10 µs", "100 µs"] {
+        assert!(wants_body(&args(None), name), "every body without --bodies");
+    }
+    let some = args(Some("10, 100"));
+    assert!(!wants_body(&some, "1 µs"));
+    assert!(wants_body(&some, "10 µs") && wants_body(&some, "100 µs"));
+    assert!(
+        !wants_body(&args(Some("1")), "10 µs"),
+        "a body by its whole number"
+    );
 }

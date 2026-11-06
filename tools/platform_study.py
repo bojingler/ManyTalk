@@ -145,19 +145,25 @@ of the command it was split from (:data:`SPLIT_SHARES`: the scaling's one-worker
 whole command on the owner's Windows machine, 0.608 on the release machine), the driver's readings
 paid whole. B.2's check runs at every one-unit build's L1 (C.3), one unit read from what the build
 builds — its Cargo variables or its tree's ``Cargo.toml`` —, not from its role. The round's sets
-(C.8): ``lever-p5`` on the owner's Windows machine, one factorial session — the base, ``heap``,
-``lto`` and ``candidate`` (both levers: ``--build candidate:heap+lto=COMMIT``) at L0 and L1 on every
-target and guard row, the clean build at L0, and as data ``zeroed``, ``switch`` (the switch's
-commits alone, run with ``--zeroed-semispaces``) and ``heap+switch`` on ``interp`` under the
-reference executor, the reference suite and the commit charge —; ``lever-lto`` on the release
-machine — the base and ``lto``, thin LTO's targets at five rounds and the guard rows at three, the
-clean build at L0, and ``diag.inline-gap`` (C.6: the scaling bench on 15 workers unbracketed and
-G.5's cold doit, on the tag v0.2.0's tree and the base's, three rounds), which a hold runs only
-where ``--build v0.2.0=v0.2.0`` names that tree. ``--build ROLE:LEVERS=COMMIT`` names the levers a
+(C.8; with fat LTO measured beside thin, the owner's decision D70): ``lever-p5`` on the owner's
+Windows machine, one factorial session — the base, ``heap``, ``lto``, ``lto-fat`` and each LTO with
+the heap's form (``candidate``: ``--build candidate:heap+lto=COMMIT``, and ``candidate-fat``) at L0
+and L1 on every target and guard row, the clean build at L0, and as data ``zeroed``, ``switch``
+(the switch's commits alone, run with ``--zeroed-semispaces``) and ``heap+switch`` on ``interp``
+under the reference executor, the reference suite and the commit charge —; ``lever-lto`` on the
+release machine — the base, ``lto`` and ``lto-fat``, LTO's targets at five rounds and the guard
+rows at three, the clean build at L0, and ``diag.inline-gap`` (C.6: the scaling bench on 15
+workers unbracketed and G.5's cold doit, on the tag v0.2.0's tree and the base's, three rounds),
+which a hold runs only where ``--build v0.2.0=v0.2.0`` names that tree. The scaling's guard rows
+are one command a worker count and body (``G.family_costs-1-10us``: ``--bodies 10``; the
+integrator's ruling, since bracketed over a set's builds one command a worker count passed a
+hold), projected where no records of their own exist by each body's measured share of its worker
+count's command (``split_chain``: a chain of splits compounded). ``--build ROLE:LEVERS=COMMIT`` names the levers a
 candidate combines (C.4), recorded in every run's record; ``keep`` then prints beside the
 candidate's (ii) each named family's (i) and (iii) on its rows, reads each lever of a candidate
 over the other lever's pair as well (A.1's factorial), the heap and thin LTO against the base with
-zeroed-semispaces beside it as data, and the codegen unit's twice the build and 80 % share as
+zeroed-semispaces beside it as data, thin and fat LTO side by side (``lto_forms``: each one's
+(i) and ``interp``'s mean, fat over thin), and the codegen unit's twice the build and 80 % share as
 recorded (D64).
 
 Usage:
@@ -766,7 +772,8 @@ def guard_rows(facts: machine.Facts) -> list[Command]:
     C.1 loop and empty transaction, and ``family_costs``' scaling on 1 and 15 workers (three rounds:
     the scaling rows, C.3) — ``interp`` and the scaling one command an executor or a worker count,
     so that ``plan`` can put them in holds apart (each, with six builds, near a hold on the owner's
-    Windows machine)."""
+    Windows machine) — since slice WS-P5.1 the scaling one command a worker count and body
+    (:func:`scaling_rows`)."""
     default = default_workers(facts)
     return [
         bench("G.interp-reference", "platform_costs", "--only", "interp", "--executors", "reference",
@@ -775,9 +782,22 @@ def guard_rows(facts: machine.Facts) -> list[Command]:
         suite("G.suite-reference", None),
         suite(f"G.suite-{default}-default", default),
         bench("G.tx_costs", "tx_costs", "--only", "plain,rollback", workers="reference"),
-        bench("G.family_costs-1", "family_costs", "--only", "scaling", "--workers", "1", workers="1", rounds=3),
-        bench("G.family_costs-15", "family_costs", "--only", "scaling", "--workers", "15", workers="15", rounds=3),
-    ]
+    ] + scaling_rows()
+
+
+# The scaling's bodies (`family_costs --only scaling --bodies B`, µs): a command a body and worker
+# count since slice WS-P5.1 (ADR-027 C.2, the integrator's ruling): bracketed, the scaling over a
+# lever set's eight to twelve builds at three rounds passes a hold as one command (69 minutes on
+# one worker on the owner's Windows machine), which plan cannot split.
+SCALING_BODIES = (1, 10, 100)
+
+
+def scaling_rows() -> list[Command]:
+    """A.1's scaling guard rows, ``family_costs --only scaling`` on 1 and 15 workers, one command a
+    worker count and body (``G.family_costs-1-10us``), three rounds (C.3)."""
+    return [bench(f"G.family_costs-{w}-{b}us", "family_costs", "--only", "scaling", "--workers", str(w), "--bodies",
+                  str(b), workers=str(w), rounds=3)
+            for w in (1, 15) for b in SCALING_BODIES]
 
 
 def lever_targets(facts: machine.Facts) -> dict[str, tuple[str, ...]]:
@@ -950,13 +970,14 @@ GAP_ROLE = "v0.2.0"
 
 
 def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
-    """The levers' follow-ups' sets (ADR-027 A.2, C.6, C.8, D.3): ``lever-p5`` on the owner's
-    Windows machine — the factorial session of the heap's form and thin LTO, the base, ``heap``,
-    ``lto`` and their ``candidate`` (both levers) at L0 and L1 on every target and guard row, and
-    as data ``zeroed`` (the base with the feature ``zeroed-semispaces``), the heap under D62's
-    switch (``heap+switch``) and the switch alone (``switch``, run with the switch) on ``interp``
-    under the reference executor, the reference suite and the commit charge —; and ``lever-lto``
-    on the release machine — the base and ``lto`` on thin LTO's target rows at five rounds, the
+    """The levers' follow-ups' sets (ADR-027 A.2, C.6, C.8, D.3; the owner's decision D70: fat LTO
+    measured beside thin): ``lever-p5`` on the owner's Windows machine — the factorial session of
+    the heap's form and LTO, the base, ``heap``, ``lto``, ``lto-fat`` and each LTO with the heap's
+    form (``candidate``, ``candidate-fat``) at L0 and L1 on every target and guard row, and as data
+    ``zeroed`` (the base with the feature ``zeroed-semispaces``), the heap under D62's switch
+    (``heap+switch``) and the switch alone (``switch``, run with the switch) on ``interp`` under
+    the reference executor, the reference suite and the commit charge —; and ``lever-lto`` on the
+    release machine — the base, ``lto`` and ``lto-fat`` on LTO's target rows at five rounds, the
     guard rows at three (D63 item 2), the clean build at L0, and ``diag.inline-gap`` (C.6): the
     scaling bench on 15 workers (unbracketed, as P2.3 and P4.5 ran it) and P2.3's cold doit of
     G.5's 10 µs bodies, alternating, on the tag v0.2.0's tree and on the base's, three rounds, only
@@ -970,8 +991,11 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
         return Command("lto.build", "build", "cargo build --release -p manytalk (clean)", (), "-", rounds=3,
                        layouts=("L0",), skip=skip)
 
-    # lever-p5: four pairs over every target and guard row; the data configurations on three rows.
+    # lever-p5: six pairs over every target and guard row — the base, the heap's form, thin LTO, fat
+    # LTO (the owner's decision D70) and each LTO with the heap's form —; the data configurations on
+    # three rows.
     builds = (lever_pair("base") + lever_pair("heap") + lever_pair("lto") + lever_pair("candidate")
+              + lever_pair("lto-fat") + lever_pair("candidate-fat")
               + lever_pair("base", "zeroed", ZEROED_FEATURES) + lever_pair("switch"))
     configs = [Config(b.name, k, run_args=(ZEROED_SWITCH,) if b.role == "switch" else ())
                for k, b in enumerate(builds)]
@@ -989,7 +1013,7 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
               "1", workers="1", rounds=3, skip=data),
         bench("heap.d59-layers", "family_costs", "--only", "layers", workers="reference", skip=data),
         Command("heap.charge", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
-        build_time(("heap-L0", "candidate-L0") + data),
+        build_time(("heap-L0", "candidate-L0", "candidate-fat-L0") + data),
         # The data configurations' own rows, beside the pairs they are read against (zeroed and the
         # switch alone over the base, the heap under the switch over the heap), at three rounds.
         bench("data.interp-reference", "platform_costs", "--only", "interp", "--executors", "reference",
@@ -997,17 +1021,17 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
         replace(suite("data.suite-reference", None), configs=data_rows, rounds=3),
     ]
     out["lever-p5"] = replace(
-        lever_study("lever-p5", "the levers' follow-ups on the owner's Windows machine (ADR-027 A.1, A.2, D.3): the "
-                                "base, the heap's form for Windows alone, thin LTO and both (the candidate) at L0 and "
-                                "L1 on every target and guard row, one factorial session; zeroed-semispaces, the "
-                                "heap under D62's switch and the switch alone as data on interp, the reference suite "
-                                "and the commit charge",
-                    list(builds), rows, ("heap", "lto", "candidate"), ("Windows",)),
-        configs=tuple(configs), combines=(("candidate", ("heap", "lto")),))
+        lever_study("lever-p5", "the levers' follow-ups on the owner's Windows machine (ADR-027 A.1, A.2, D.3; D70): "
+                                "the base, the heap's form for Windows alone, thin LTO, fat LTO and each LTO with the "
+                                "heap's form (candidate, candidate-fat) at L0 and L1 on every target and guard row, "
+                                "one factorial session; zeroed-semispaces, the heap under D62's switch and the switch "
+                                "alone as data on interp, the reference suite and the commit charge",
+                    list(builds), rows, ("heap", "lto", "candidate", "lto-fat", "candidate-fat"), ("Windows",)),
+        configs=tuple(configs), combines=(("candidate", ("heap", "lto")), ("candidate-fat", ("heap", "lto-fat"))))
 
     # lever-lto: the release machine, thin LTO's targets at five rounds, the guard rows at three.
     targets = ("G.interp-reference", "G.interp-1", "G.suite-reference", f"G.suite-{default}-default",
-               "G.family_costs-1", "G.family_costs-15")
+               *(c.id for c in scaling_rows()))
     gap_configs = ("base-L0", f"{GAP_ROLE}-L0")
     rows = [c if c.id in targets else replace(c, rounds=min(c.rounds or 3, 3)) for c in guards]
     rows = [replace(c, skip=c.skip + (f"{GAP_ROLE}-L0",)) for c in rows]
@@ -1018,13 +1042,14 @@ def follow_ups_sets(facts: machine.Facts) -> dict[str, Study]:
         Command("diag.inline-gap.doit", "probe", "manytalk run --workers 15 (G.5's cold doit)",
                 ("--workers", "15", "--eval", g5_doit(50, 100_000)), "15", configs=gap_configs, rounds=3),
     ]
-    builds = lever_pair("base") + lever_pair("lto") + [Build(f"{GAP_ROLE}-L0", role=GAP_ROLE, layout="L0")]
+    builds = (lever_pair("base") + lever_pair("lto") + lever_pair("lto-fat")
+              + [Build(f"{GAP_ROLE}-L0", role=GAP_ROLE, layout="L0")])
     out["lever-lto"] = replace(
-        lever_study("lever-lto", "thin LTO on the release machine (ADR-027 A.2, B.3, D.3): the base and thin LTO at "
-                                 "L0 and L1, its target rows at five rounds and the guard rows at three, the clean "
-                                 "build at L0; diag.inline-gap (C.6) on the tag v0.2.0's tree and the base's, three "
-                                 "rounds (--build v0.2.0=v0.2.0)",
-                    builds, rows, ("lto",), ("macOS",)),
+        lever_study("lever-lto", "thin and fat LTO on the release machine (ADR-027 A.2, B.3, D.3; D70): the base, "
+                                 "thin LTO and fat LTO at L0 and L1, their target rows at five rounds and the guard "
+                                 "rows at three, the clean build at L0; diag.inline-gap (C.6) on the tag v0.2.0's "
+                                 "tree and the base's, three rounds (--build v0.2.0=v0.2.0)",
+                    builds, rows, ("lto", "lto-fat"), ("macOS",)),
         optional=(GAP_ROLE,))
     return out
 
@@ -2928,7 +2953,8 @@ def invocation_cost(record: dict, reading: float, shares: dict) -> float:
 # count of two).
 SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp", 0.5),
               "G.family_costs-1": ("G.family_costs", 0.5), "G.family_costs-15": ("G.family_costs", 0.5),
-              **{f"cache.level0-idle-{pad}": ("cache.level0-idle", 1 / 3) for pad in (0, 1280, 2560)}}
+              **{f"cache.level0-idle-{pad}": ("cache.level0-idle", 1 / 3) for pad in (0, 1280, 2560)},
+              **{f"G.family_costs-{w}-{b}us": (f"G.family_costs-{w}", 1 / 3) for w in (1, 15) for b in (1, 10, 100)}}
 # ADR-027 C.1 (P4.3's finding 1, P4.2's finding 1): each machine's measured share of a split
 # command — its invocation over its parent's, so that the halves sum above one (each pays the
 # bench's own start: the header's settle, the image, its warm-ups). The owner's Windows machine:
@@ -2937,11 +2963,22 @@ SPLIT_FROM = {"G.interp-reference": ("G.interp", 0.5), "G.interp-1": ("G.interp"
 # release machine: the scaling's 76.4 and 61.2 s in P4.2's holds over 125.6 s, P4.1's smoke's
 # `G.family_costs`; `interp`'s one-executor invocations in P4.2's holds, 62.2 s on one worker and
 # 68.2 s under the reference executor (their medians; 65 to 78 s a hold), over 89.0 s.
+#
+# The scaling's bodies (since the integrator's ruling, `G.family_costs-W-Bus`): each body's part of
+# the slice's smoke runs' invocations (2026-11-06) — its doits' own times from the table, a warm-up
+# and three rounds, its nine bracketed runs' readings, its twelve process starts —, with the bench's
+# own start, which each body's command pays: 0.31, 0.42 and 0.41 on one worker, 0.34, 0.41 and 0.41
+# on fifteen on the release machine; 0.27, 0.42 and 0.41, and 0.30, 0.42 and 0.40 on the owner's
+# Windows machine.
 SPLIT_SHARES = {
     "Windows": {"G.family_costs-1": 0.597, "G.family_costs-15": 0.451,
-                "G.interp-1": 0.595, "G.interp-reference": 0.593},
+                "G.interp-1": 0.595, "G.interp-reference": 0.593,
+                "G.family_costs-1-1us": 0.267, "G.family_costs-1-10us": 0.424, "G.family_costs-1-100us": 0.411,
+                "G.family_costs-15-1us": 0.296, "G.family_costs-15-10us": 0.420, "G.family_costs-15-100us": 0.404},
     "macOS": {"G.family_costs-1": 0.608, "G.family_costs-15": 0.487,
-              "G.interp-1": 0.699, "G.interp-reference": 0.766},
+              "G.interp-1": 0.699, "G.interp-reference": 0.766,
+              "G.family_costs-1-1us": 0.312, "G.family_costs-1-10us": 0.418, "G.family_costs-1-100us": 0.407,
+              "G.family_costs-15-1us": 0.336, "G.family_costs-15-10us": 0.412, "G.family_costs-15-100us": 0.406},
 }
 
 
@@ -2951,6 +2988,20 @@ def split_source(command: str, system: str) -> tuple[str | None, float]:
     one; ``(None, 1.0)`` for a command never split."""
     parent, share = SPLIT_FROM.get(command, (None, 1.0))
     return parent, SPLIT_SHARES.get(system, {}).get(command, share)
+
+
+def split_chain(command: str, system: str) -> list[tuple[str, float]]:
+    """The commands ``command`` was split from, nearest first, each with its share of ``command``'s
+    parent's parent… compounded (a body's command of the scaling, of the worker count's command, of
+    the two worker counts' one, since slice WS-P5.1); empty for a command never split."""
+    out, share, seen = [], 1.0, {command}
+    parent, part = split_source(command, system)
+    while parent and parent not in seen:
+        share *= part
+        out.append((parent, share))
+        seen.add(parent)
+        parent, part = split_source(parent, system)
+    return out
 
 
 def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | None = None, shares: dict | None = None,
@@ -3013,14 +3064,15 @@ def plan_holds(study: Study, records: list[dict], system: str, *, runs: int | No
             # A command split since the records were made (`G.interp-reference` from `G.interp`):
             # its machine's measured share of the run it was split from (split_source), the
             # driver's readings and settling paid whole.
-            parent, share = split_source(command.id, system)
-            if parent and by_command.get(parent):
-                seen = {config: scaled(pairs, share) for config, pairs in by_command[parent].items()}
-            elif parent and elsewhere.get(parent):
-                seen = {"*": scaled(elsewhere[parent], share)}
-                borrowed.append(command.id)
-            if seen:
-                split_from[command.id] = {"parent": parent, "share": share}
+            for parent, share in split_chain(command.id, system):
+                if by_command.get(parent):
+                    seen = {config: scaled(pairs, share) for config, pairs in by_command[parent].items()}
+                elif elsewhere.get(parent):
+                    seen = {"*": scaled(elsewhere[parent], share)}
+                    borrowed.append(command.id)
+                if seen:
+                    split_from[command.id] = {"parent": parent, "share": round(share, 4)}
+                    break
         if not seen:
             missing.append(command.id)
             continue
@@ -3544,6 +3596,13 @@ def keep_verdicts(records: list[dict]) -> dict:
                                        "commands": sorted({row.split(" | ")[0] for row in others})}
                 alone_v["ii_own"] = alone_v["ii"]
                 alone_v["ii"] = alone_v["ii"] and not hit
+        # D70: thin and fat LTO side by side, each by the lto family's rules, and fat over thin.
+        forms = {n: v for n, v in report["levers"].items() if v.get("family") == "lto"}
+        if len(forms) > 1:
+            interp = {row: t for row, t in rows.items() if row.startswith("G.interp") and "ms, median" in row}
+            report["lto_forms"] = {
+                "forms": {n: {"i": v.get("i"), "interp_mean": v.get("interp_mean")} for n, v in forms.items()},
+                "fat_over_thin": mean_row(interp, "lto-fat", "lto") if {"lto", "lto-fat"} <= set(forms) else None}
         if "cgu-all" in report["levers"] and "cgu-interp" in report["levers"]:
             whole, alone = (report["levers"][n].get("interp_mean") for n in ("cgu-all", "cgu-interp"))
             if whole and alone:
@@ -3614,6 +3673,16 @@ def print_verdicts(verdicts: dict) -> None:
                 hit = f"{len(proxy['rows_above'])} rows above 1 + σ" if proxy["rows_above"] else "none above 1 + σ"
                 print(f"(ii) on {', '.join(proxy['commands'])} read through {proxy['by']} (D63): {hit}; "
                       f"its own rows: {v['ii_own']}")
+        if report.get("lto_forms"):
+            lto = report["lto_forms"]
+            shown = "; ".join(f"{n}: (i) {f['i']}, interp's mean "
+                              + (f"{f['interp_mean']['rho0']:.3f} / {f['interp_mean']['rho1']:.3f}"
+                                 if f.get("interp_mean") else "not read")
+                              for n, f in lto["forms"].items())
+            over = lto.get("fat_over_thin")
+            print(f"\nthe LTO forms (D70): {shown}"
+                  + (f"; fat over thin: interp's mean {over['rho0']:.3f} / {over['rho1']:.3f}, σ {over['sigma']:.3f}"
+                     if over else ""))
         if "crate_alone_share" in report:
             print(f"\nthe crate-alone form's share of the whole build's gain (L0, L1): {report['crate_alone_share']}; "
                   "recorded (D64)")

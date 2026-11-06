@@ -51,13 +51,14 @@
 //!   C.2) every timed run of the section is bracketed by CPU readings as the bracketed benches'
 //!   are (`support::Bracketer`: a run read at the marking level repeated, `--tries N`, kept marked
 //!   when every try was), its brackets listed after each table; `--brackets off` runs them back
-//!   to back as before.
+//!   to back as before; `--bodies 1,10,100` measures those bodies alone (each a body's µs; all
+//!   by default), so that a lever set can run the section a body a command.
 //! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
 //!   (full conflict, serial by construction), 50 000 bodies of 10 µs.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
 //! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
-//! `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
+//! `--bodies 1,10,100` and `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
 
 mod support;
 #[path = "../tests/tm_support/mod.rs"]
@@ -619,6 +620,9 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
     let mut br = support::Bracketer::from_args(args);
     let mut bracket_rows: Vec<(String, Vec<support::Bracket>)> = Vec::new();
     for &(name, l, k) in bodies {
+        if !conflict && !support::wants_body(args, name) {
+            continue;
+        }
         let k = args.scaled(k);
         for &n in &worker_counts(args) {
             let mut doits = Vec::new();

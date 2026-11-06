@@ -669,6 +669,15 @@ impl Bracketer {
     }
 }
 
+/// Whether `family_costs`' scaling measures the body named `name` (`"10 µs"`): `--bodies 1,10,100`
+/// names the bodies a run measures by their µs, every one without it (ADR-027 C.2 as the integrator
+/// ruled for slice WS-P5.1: the scaling split by body, so that a lever set's command of it fits a
+/// hold).
+pub fn wants_body(args: &Args, name: &str) -> bool {
+    args.option("bodies")
+        .is_none_or(|list| list.split(',').any(|b| name == format!("{} µs", b.trim())))
+}
+
 /// One warm-up run of every doit, then `runs` rounds that run each once in turn (so that they share
 /// the machine's state), every timed run through `br` (ADR-027 C.2; slice WS-P5.1: before it the
 /// scaling section repeated nothing, P4.3's finding 2): a run read at the marking level is
