@@ -1648,6 +1648,23 @@ class FollowUpsKeepTests(unittest.TestCase):
         self.assertIn("the binary's size at L0: 5200000 bytes, 1.027 of the base's (recorded, D64)", out.getvalue())
         self.assertNotIn("twice", out.getvalue())
 
+    def test_a_doit_line_between_a_tables_rows_does_not_end_it(self):
+        # ADR-027 C.6: family_costs' scaling prints its header first and its rows as they come, every
+        # doit's line between them.
+        stdout = "\n".join([
+            "## scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`", "",
+            "| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop |",
+            "|---|---:|---|---:|---:|---:|",
+            "- doit: a7561fe156498e82 argv=970 env=2598",
+            "- doit: eca21c06e89a00cd argv=1017 env=2598",
+            "| 1 µs | 1 | outside a transaction (M4) | 96.0 | 140.0 | 0.69× |",
+            "- doit: a7561fe156498e82 argv=970 env=2598",
+            "| 1 µs | 1 | inside, window 0 | 96.0 | 190.0 | 0.51× |", "",
+            "Medians of 3."])
+        (_, header, body), = ps.bench_tables(stdout)
+        self.assertEqual(len(body), 2)
+        self.assertEqual(body[1][2], "inside, window 0")
+
     def test_a_hold_records_the_levers_a_candidate_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

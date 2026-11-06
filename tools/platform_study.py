@@ -3106,7 +3106,8 @@ def table_cells(line: str) -> list[str]:
 
 def bench_tables(stdout: str | None) -> list[tuple[str, list[str], list[list[str]]]]:
     """A bench's tables, each its section, its header's cells and its rows' — but a run's own
-    listings (the per-run and bracket tables)."""
+    listings (the per-run and bracket tables); a ``- doit:`` line between a table's rows is
+    skipped (since slice WS-P5.1)."""
     out = []
     section = ""
     lines = (stdout or "").splitlines()
@@ -3119,8 +3120,11 @@ def bench_tables(stdout: str | None) -> list[tuple[str, list[str], list[list[str
             header = table_cells(line)
             k += 2
             body = []
-            while k < len(lines) and lines[k].strip().startswith("|"):
-                body.append(table_cells(lines[k]))
+            # A doit's line inside a table's body (ADR-027 C.6: every doit prints one, and a bench
+            # that prints its rows as they come prints them between its rows) does not end it.
+            while k < len(lines) and (lines[k].strip().startswith("|") or lines[k].startswith("- doit: ")):
+                if lines[k].strip().startswith("|"):
+                    body.append(table_cells(lines[k]))
                 k += 1
             first = header[0].lower()
             if not (first == "run" or (first == "row" and any("bracket" in h.lower() for h in header))):
