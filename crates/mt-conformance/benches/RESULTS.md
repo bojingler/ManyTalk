@@ -19427,9 +19427,10 @@ alternating run by run, and per member the parks' cost and the two denials under
 **The parks stay flat in the family's size**: a park costs 1.0 µs a member on one worker at 2 000
 members and 1.1 at 10 000 at L0 (1.5 and 1.1 at L1; 0.2.0's 1.5 and 1.0). A layer costs 725 ns over
 the block at L0 (735 at L1; 0.2.0's 760) and a member 0.81 µs under window 16 on one worker (0.80;
-0.86): the image-level rows read 0.2.0's or less, the interpreter that runs them being faster, and
-the in-process rows read 0.2.0's within their noise at both layouts but where the table's last
-column says otherwise.
+0.86): the image-level rows read 0.2.0's or less, the interpreter that runs them being faster. Of
+the in-process rows, some of the acceptor's and the relabels moved both ways at both layouts alike
+("What moved", item 3); the fold, the family extensions and the witness read 0.2.0's within a few
+per cent.
 
 ### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
 
