@@ -235,6 +235,12 @@ from 0.1.0 on.
   the reference suite at 0.965 and 0.995, the suites at 15 and 63 workers at 0.97 to 0.99, and the
   probe's sleep 1.995 to 2.000 ms against the base's 15.8. Data, not checks: D39's checks are
   untouched, and the verdicts are WS-P4.4's.
+- The platform levers' final verdicts (ADR-026 A.1, D63; slice WS-P4.4, its second part),
+  documents only, in `crates/mt-conformance/benches/RESULTS.md`'s section "The platform levers
+  (ADR-026): the verdicts". The candidate's session on the owner's Windows machine leaves none of
+  its 140 rows, A.1's guard rows and the timer's, above their spread (D63), so one codegen unit in
+  the whole build's form and the timer are kept, and no lever was measured apart. The heap's
+  access path (D65), the segment heap and the method cache stay not kept.
 
 ### Changed
 
