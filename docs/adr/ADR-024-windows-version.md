@@ -357,6 +357,15 @@ call per 16 MiB. Verified by `mt-heap`'s tests and `MANYTALK_GC_STRESS` on the m
 Alternatives: a smaller reservation on Windows (a 512 MiB semispace would still charge 1 GiB per
 heap and refuse `gc_costs`' 1 GB heaps); fewer test threads on Windows (`RUST_TEST_THREADS`), which
 hides the charge from `cargo test` and leaves every `manytalk` process at 4 GiB.
+*Note 2026-11-06 (ADR-027 B.2, the owner's decisions D62 and D69; slice WS-N4.1):* the run-time
+option `--zeroed-semispaces` of the Windows build alone (`HeapConfig::zeroed_semispaces`, off by
+default) gives a process both semispaces as zeroed allocations instead of reservations — the arm
+the loader's from-space takes, `Words::Plain`, which the process heap commits when it makes it and
+whose carves and copies commit nothing ahead —: this item's 4 GiB of commit at the default
+reservation from the heap's creation, the process's choice, for `run`, `test`, `serve` and `verify
+--fixpoint`; `build` and `inspect` keep the reservation, and so does the image `run`, `test` and
+`serve` build when none is found. Every item of it is `cfg(windows)`: the macOS build does not
+know the option (a usage error, exit 2), so the Mac's code stays as it was (ADR-027 C.7).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more
