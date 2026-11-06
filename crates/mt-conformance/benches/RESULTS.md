@@ -19070,7 +19070,12 @@ and 63 workers (the timer's price).
 P4.4's):
 - *Rule (ii)'s reading*: 140 rows, every one paired across the four configurations, none unsplit
   or named twice. **No row lies above 1 + σ** on any of the nine commands, A.1's guard rows and
-  the timer's rows, read at the rounds as run (the integrator's pre-registration).
+  the timer's rows, read at the rounds as run (the integrator's pre-registration). The nearest
+  stand within 0.0003 of it: `ts.timer`'s waits through `thread::park_timeout` and
+  `Condvar::wait_timeout`, whose median overshoots sit on the system timer's tick (14 to 15 ms;
+  σ below 0.001). Next come two of the scaling's inline loops, within 0.002 and 0.005:
+  `G.family_costs-1`'s 10 µs body inside window 16 (1.017 / 1.010, σ 0.019) and
+  `G.family_costs-15`'s 100 µs body inside window 16 (1.000 / 1.010, σ 0.015).
 - *`interp`'s geometric mean* (the eight loops' `ms, median` rows, as `keep` reads cgu's rule (i)):
   over both executors ρ₀ 0.990, ρ₁ 0.991 (σ 0.012); under the reference executor 0.988 / 0.987
   (σ 0.021), on one worker 0.994 / 0.992 (σ 0.017).
