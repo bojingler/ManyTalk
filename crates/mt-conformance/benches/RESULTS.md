@@ -19119,7 +19119,7 @@ rows its fix could move and carried the others over.
 | context establishment | `sched_costs --only contexts` | `childCreate` 1.45 (1.45) µs, a future 1.65 (1.65); `futureUnder: #(a1)` 2.65 (2.70) µs; a fork under a read-only borrow 39.7 (40.1) µs, of it the plan 29.1 (28.9) | `childCreate` 1.55 µs, a future 1.75; `futureUnder: #(a1)` 2.75 µs; a fork under a read-only borrow 43 µs, of it the plan 31 | carried over |
 | ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | `Plain` 15.4 to 16.6 % (15.8 to 15.9 %) below e4b4bfb over three environment sizes; an owned read 259 (263) ns a loop iteration; collisions at most 0.000 656 % of the probes (the stage-6 soak's selection's) | `Plain` 10.9 to 11.8 % below e4b4bfb; an owned read 270 ns; collisions at most 0.000 81 % of the probes | `Plain` 8.9 to 9.3 % below e4b4bfb (the release tree d2be1fdf) |
 | transaction tracking | `tx_costs`, `tm_costs` | an empty transaction 0.81 (0.82) µs; a transactional read 12.3 (12.0) ns a binding, 11.4 (11.4) a stripe; an attempt's begin and read-only commit 5.2 to 7.0 (5.2 to 6.1) ns | an empty transaction 0.85 µs; a transactional read 13.7 ns a binding, 11.4 a stripe; an attempt's begin and read-only commit 5.1 to 5.3 ns | carried over |
-| speculative bookkeeping | `family_costs` | a layer L1 ns over the block; a member 0.81 (0.80) µs (window 16, one worker); an establishment 11.5 (10.7) ns and 6.9 (6.8) per read-set entry; a park 1.1 (1.1) µs a member at 10 000 members; Q.2's 100 µs bodies inside one transaction **8.72×** (8.94×) and D38's row **5.52×** (5.50×) on 15 workers | a layer 0.76 µs over the block; a member 0.86 µs; an establishment 10.8 ns and 6.2 per read-set entry; a park 1.0 µs a member at 10 000 members; Q.2's row 8.80×, D38's 5.60× | Q.2's row 9.20×, D38's 5.73×; the rest carried over |
+| speculative bookkeeping | `family_costs` | a layer 725 (735) ns over the block; a member 0.81 (0.80) µs (window 16, one worker); an establishment 11.5 (10.7) ns and 6.9 (6.8) per read-set entry; a park 1.1 (1.1) µs a member at 10 000 members; Q.2's 100 µs bodies inside one transaction **8.72×** (8.94×) and D38's row **5.52×** (5.50×) on 15 workers | a layer 0.76 µs over the block; a member 0.86 µs; an establishment 10.8 ns and 6.2 per read-set entry; a park 1.0 µs a member at 10 000 members; Q.2's row 8.80×, D38's 5.60× | Q.2's row 9.20×, D38's 5.73×; the rest carried over |
 | conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | a retry 0.08 (0.08) µs + 2.3 (2.3) ns per undo entry; 0.358 (0.359) aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 80.7 (81.6) µs (256 redo entries) | a retry 0.08 µs + 2.0 ns per undo entry; 0.356 aborts and extensions per commit; a re-execution 85.1 µs | carried over |
 | fallback progress | — | not applicable: a flag-off baseline, restricted Level 0 off by default (D49) and enabled only by `--level0` | not applicable | not applicable |
 | result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | a failure across a transaction's boundary 14.39 (14.68) µs; a future's result 1.75 (1.80) µs a round trip, its typed failure 6.75 (6.90) µs more, a transfer claim 12.65 (12.95) µs more | a failure across a transaction's boundary 14.30 µs; a future's result 1.9 µs, its typed failure 6.95 µs more, a transfer claim 12.8 µs more | a future's result 1.90 µs, a transfer claim 12.85–12.90 µs more |
@@ -19783,6 +19783,16 @@ and against WS-P4.2's controlled comparison of the levers with the round's base 
    layouts and on the round's base K alike — a kit finding for a later round, data only ("The tag
    budget's horizon" above) —, and its time makes the composition's pauses' share 4.3 % against
    0.2.0's 10.8 %, not comparable. The soak itself, each test seed by seed, passes the class.
+
+### `tools/baseline_check.py` on this section (J.1 step 5)
+
+Without `--with-benches`: "the §34.4 baseline is present, measured on this tree, every check holds"
+— 997a25b1 an ancestor of `HEAD` with nothing measured changed since, the release machine, the nine
+categories, the recorded checks 9.76×, 8.72× and 5.52× with the warm 10.85×, 8.85× and 5.77× and the
+reshuffle 9.42×, 8.94× and 5.50× beside them, reported and never checked. With `--with-benches`
+(2026-11-06, about 05:18 to 05:22, the tool under the lock itself after the holds): the same
+verdict, the gate's rerun of `family_costs --runs 3 --only scaling` (3.1 % before, 1.8 % after)
+reading 9.55×, 8.72×, 5.28×, each passing.
 
 ## Commands
 
