@@ -85,6 +85,9 @@ pub use inspect::{
     inspect_image, known_classes, open_image, open_image_bytes, persisted_actors,
     persisted_values_state, read_header, restore_values,
 };
+// ADR-027 B.2 (the owner's decision D62): an image opened into a configured heap, Windows' alone.
+#[cfg(windows)]
+pub use inspect::{open_image_bytes_with, open_image_with};
 pub use live::{
     LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, RuntimeClassSpec,
     assemble_method_into_image, boundary_table, compile_doit_into_image, compile_method_into_image,
