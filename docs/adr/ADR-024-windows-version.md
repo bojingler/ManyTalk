@@ -1323,6 +1323,10 @@ So every `compare_exchange_weak` of the workspace survives the spurious failures
 sequences allow, as far as these runs reach; the integrator repeats the run on the release
 candidate (point 5).
 
+*At 0.2.1* (the integrator, 2026-11-06): no such run on 0.2.0's candidate is recorded. On 0.2.1's
+release commit eccfd2cb, whose code is its candidate's, the run passed every step (ADR-026,
+"Verification at the release").
+
 **Departures.**
 1. *The reservation's slice is the crate's* (B.6, as D52 reads). B.6 put the slice over the
    committed words and the commits among `mt-heap`'s `unsafe`; D52 says that neither `mt-net` nor

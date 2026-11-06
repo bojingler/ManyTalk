@@ -1,16 +1,22 @@
 # ADR-026: The platform levers — five changes into the builds, each kept over two code layouts
 
-Status: Proposed (2026-11-04). Written in a design round between M8 and M9 by the owner's decisions
+Status: Accepted (2026-11-06) as built, with the departures in its slices' notes (D67): of the five
+levers two kept — the release build in one codegen unit, and on Windows a timer thread for the
+runtime's sleeps —, the heap's access path (D65), the segment heap and the method cache not, and
+D62's switch gone with the heap's path (D66); ManyTalk 0.2.1 released on 2026-11-06, verified by the
+release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows
+machine, and by ADR-024 D.4's run without the ARMv8.1 atomics ("Verification at the release" at the
+end). Proposed on 2026-11-04, written in a design round between M8 and M9 by the owner's decisions
 D60 and D61, documents only; its five questions (G) decided by the owner the same day (D62): as
 recommended, with a run-time switch for the zeroed semispaces on Windows in place of D61's fallback
-("Owner decisions (D62, 2026-11-04)" at the end), and its budget after the kit's smoke runs by D63
-(2026-11-05). It decides the round's levers and what each must show to ship, each lever's design,
-the measuring rule (d) and the protocol, the release, the documents and the slices. Date:
-2026-11-04. Spec: §34.4 (each cost measured separately), §27 (the scheduler, its timers, blocking
-services), §29 (one heap, its collector), §2.2 (identity hashes); ADR-025 (the platform study, its
-amendment "placement" and the decisions at its close), ADR-024 A.4, B.6, B.8, E.1, F and D52,
-ADR-021 E (the §34.4 baseline and E.4's rules), ADR-022 B.1, ADR-007, ADR-001; roadmap decisions
-D39, D45, D52, D55, D57, D60 and D61.
+("Owner decisions (D62, 2026-11-04)" at the end); its budget after the kit's smoke runs by D63 and
+execution time over build time for the release build by D64 (2026-11-05). It decides the round's
+levers and what each must show to ship, each lever's design, the measuring rule (d) and the
+protocol, the release, the documents and the slices. Date: 2026-11-04. Spec: §34.4 (each cost
+measured separately), §27 (the scheduler, its timers, blocking services), §29 (one heap, its
+collector), §2.2 (identity hashes); ADR-025 (the platform study, its amendment "placement" and the
+decisions at its close), ADR-024 A.4, B.6, B.8, E.1, F and D52, ADR-021 E (the §34.4 baseline and
+E.4's rules), ADR-022 B.1, ADR-007, ADR-001; roadmap decisions D39, D45, D52, D55, D57, D60 and D61.
 
 ## Context
 
@@ -2129,3 +2135,106 @@ files:
 
 **What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
 This record stays Proposed.
+
+## Verification at the release (integrator, 2026-11-06)
+
+Main eccfd2cb, pushed, on the release machine (Mac16,6: 12 performance and 4 efficiency cores, the
+machine of ADR-021 E.6, whose checks bind by D39) and on the owner's x86_64 Windows machine
+(ADR-024, D52). Its code is the release candidate's, 997a25b1: every commit after it changes
+documents alone, and `tools/baseline_check.py` finds no measured file changed since. It holds,
+since 0.2.0's tag (7f80d796), the merges of:
+- the platform study (ADR-025, measuring only): ADR-025 merged Proposed (fd0bcabd), D55, WS-P3.1,
+  WS-P3.4, WS-P3.3, WS-P3.2, WS-P3.5 and a serve test's wait (20150583); the amendment
+  "placement" (b5791519) with D58 and D59, WS-P3.7, WS-P3.10, WS-P3.8, WS-P3.9 and WS-P3.11
+  (e3e116b8); D60 and D61 (1ae1b3ee);
+- this round: this record (8851c996), D62 (f78360e5), WS-P4.1 (1ce847dd) with D63 and its two
+  follow-ups (0b883ad2, 24b572fb), D64, WS-P4.3 (ba39ea07), WS-P4.2 (8765d89b), D65 (284fc246),
+  WS-P4.4's verdicts (de2e2fa9), WS-H3.1's version 0.2.1 (aa6e7aaf), the two kept levers — one
+  codegen unit in the whole build (48f80873) and the timer thread, WS-N3.2 (7a1f8e59) —, the
+  timer's documents (997a25b1, the release candidate), WS-P4.3's session on the candidate
+  (c73fba70), WS-P4.4's final verdicts (8b9612a8), WS-P4.5's baseline on the candidate (96f91df9)
+  and the CHANGELOG's cut (eccfd2cb).
+
+D (a)'s release is met:
+- **ADR-024 D.4's run without the ARMv8.1 atomics** (point 5) on eccfd2cb, 2026-11-06 from 06:32
+  to 06:40 under the measuring lock, with Rust 1.99.1: `RUSTFLAGS="-C target-feature=-lse,-rcpc"`
+  in a target directory of its own over a `git archive` of the commit, as WS-N1.1 ran it (ADR-024's
+  notes of N1.1 and N1.3). Every step passed:
+  - the instructions, counted in the release binary by `otool`: `ldaxr` 481, `stlxr` 1 713,
+    `casal` 20 and `ldaddal` 1 — the last two the precompiled standard library's (point 8) —,
+    where the default build of the same archive has 0, 0, 316 and 101 (WS-N1.1's run at 1ca220c:
+    509, 2 263, 20 and 1 against 0, 0, 336 and 99);
+  - `cargo test --workspace --release`: 1 197 passed, 5 ignored, none failed;
+  - the image byte for byte the default build's (SHA-256 `d9f88bba…6fe724`);
+  - both suites, 1 817 tests each, 1 726 passed and 91 skipped;
+  - `Conformance-LevelZero` under `--level0`, 47 of 47 under each executor;
+  - the stage-6 soak's selection over parallel seeds 1 to 100 (15 workers, `--test-budget 100`):
+    993 tests, 902 passed, 91 skipped, none failed, in 220 s.
+
+  0.2.0's close recorded no such run on its candidate; WS-N1.1's was the only one before this.
+- **The release gate on the release machine.** `scripts/release-gate.sh --seeds 1000
+  --with-benches` (`MT_MEASURING_LOCK` the session's lock) passed every step on eccfd2cb in 3 h
+  11 min: step 0 the binaries and a fresh image; step 1 the stage-6 gate in 5 219 s — the soak's
+  993 tests, 902 passing and 91 skipped, over parallel seeds 1..1000 on 15 workers in 3 450 s, the
+  fault-injection soak's 234 tests in 247 s, the Rust rows, the exit tests, the model check, the
+  interleavings and the plans: stage gate 5 with all 240 rows, stage gate 6 with all 290, every
+  test over 1000 seeds —; step 1b the stage-7 gate in 4 605 s — the differential check of 3 259
+  test outcomes, 65 pass traces and 400 workload runs, none disagreeing with the reference executor
+  without the flag, the soak under `--level0` (993 tests, 949 passing and 44 skipped, in 4 089 s),
+  its fault-injection soak (234 tests in 255 s), the collector's stress and one worker under the
+  flag, and stage gate 7 with all 292 rows of stages 1 to 7 —; step 2 the fixpoint (6 964 methods,
+  7 861 blocks, 0 differences, 18 s); step 3 the statement under both executors, with and without
+  `--level0`; step 4 the thirteen browser legs (98 s, thirteen throw-away servers, each stopped by
+  its `stop` line with status 0); step 5 the baseline, WS-P4.5's section on the candidate with its
+  three checks at L0 (9.76×, 8.72× and 5.52× cold, 10.85×, 8.85× and 5.77× warm, the reshuffle's
+  9.42×, 8.94× and 5.50× beside them, reported), the bench's rerun reading 9.56×, 8.73× and 5.59×;
+  step 6 the clean-machine quickstart (73 s); step 7 `scripts/check.sh` (1 168 s); step 8 the
+  version, 0.2.1; step 9 the archive (9 316 666 bytes, its smoke test passing). No log held a
+  session token.
+- **The release gate on the owner's machine** (ADR-024's "verified", D52): a `git clone` of a bundle
+  of eccfd2cb into a fresh work directory, then `scripts/release-gate.sh --seeds 1000` at 63 workers
+  and 47 test threads, with Rust 1.99.1, in 5 h 06 min (0.2.0's run: 5 h 47 min). Every step passed
+  on the first run: step 1 the stage-6 gate in 8 393 s (0.2.0's: 9 556 s), the soak's 993 tests over
+  parallel seeds 1..1000 in 6 303 s, all 240 rows of stages 1 to 5 and all 290 of stages 1 to 6;
+  step 1b the stage-7 gate in 8 259 s (9 127 s), its differential check of 3 259 test outcomes, 65
+  traces and 400 workload runs disagreeing nowhere, the soak under `--level0` in 7 287 s and all 292
+  rows; step 2 the fixpoint at 0 differences; step 3 the statement; step 4 the thirteen browser legs
+  (130 s), none logging a console error; step 5 the baseline's three checks read as information, not
+  the release machine's (D39), without the bench's rerun of `--with-benches`, which 0.2.0's run had;
+  step 6 the quickstart; step 7 `scripts/check.sh` (1 385 s); step 8 the version, 0.2.1; step 9 the
+  archive `manytalk-0.2.1-windows-x86_64.zip` (9 736 946 bytes, its smoke test passing). No log held
+  a session token, and no process of the run was left.
+- **The suite.** 1817 SUnit tests, 1726 passing and 91 skipped, under each executor; 1773 passing
+  and 44 skipped with `--level0`; a fresh image of 580 classes and 6 964 methods (runtime layout
+  version 10), 12 810 912 bytes, its SHA-256 on both machines, as in D.4's run,
+  d9f88bbadba889b36f2a14166f3cee6470f14dda3449731a45bb2ee2d96fe724.
+- **The archives** (D (a); ADR-024 E): `manytalk-0.2.1-macos-arm64.tar.gz` and
+  `manytalk-0.2.1-windows-x86_64.zip`, each with its `.sha256`, which replace 0.2.0's as the
+  supported series' (D45); the tag's archives are built again on the tagged commit, since they
+  carry the documents this acceptance changes.
+
+The owner's decisions at the release (D67; the owner, 2026-11-06: "Accept and release"):
+
+1. **This record** accepted as built, with the departures in its slices' notes and the amendments
+   made at the merges — ADR-024's (B.8's timer thread, D52's list), ADR-007's (`mt-platform`'s
+   timer), ADR-011's (the note on sleeps) and ADR-021's (E.2, E.3 and E.4 (c)) —; 0.2.1 released:
+   the integrator tags the release commit `v0.2.1` and attaches both archives and their `.sha256`
+   to it in the repository (`CONTRIBUTING.md`, "The release").
+2. **The round's worktrees**: the slice worktrees of the platform levers removed, with the slice
+   branches merged into main, once the tag and the archives are out; the branches not merged —
+   the heap's path and D62's switch (D66), the levers not kept, the measured commits the records
+   cite — kept in the integrator's clone.
+3. **The owner's machine**: the work directories of the round's slices and of the gate's run there,
+   their toolchain overrides and the share's transfer folders removed by the integrator once the
+   Windows archive of the tag is built.
+
+Follow-ups recorded in the notes, none needed for 0.2.1:
+- D62's switch and a Windows-only form of the heap's access path (D65, D66), from WS-N3.1's
+  branches; thin LTO for the release build (D64, item 3).
+- The kit (WS-P4.3's and WS-P4.5's findings): `plan`'s even split under-costs the scaling bench's
+  one-worker half; the scaling bench repeats nothing; B.2's check of the first 32 functions does not
+  cover the candidate's one-unit pair; `keep` has no family for the candidate; `manytalk run`'s
+  step budget of 200 M ends `WeakReferencesTest` in the composition of one run per class, on
+  0.2.0's runtime too, where the gate's soak, seed by seed, passes it; why the gap between the
+  scaling bench's inline loop and its doit, 5 % in 0.2.0's session, closed in this one is not known
+  (WS-P4.5's notes).

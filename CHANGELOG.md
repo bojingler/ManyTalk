@@ -19,7 +19,9 @@ layouts: D39's three checks at 9.76×, 8.72× and 5.52× cold. Built with rustc 
 2026-10-13) on both platforms; the archives `manytalk-0.2.1-macos-arm64.tar.gz` and
 `manytalk-0.2.1-windows-x86_64.zip`, which replace 0.2.0's as the supported series' (D45), hold
 `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`, `corpus/`, `spec/` and the documents,
-each with its SHA-256 beside it.
+each with its SHA-256 beside it. The release gate over 1000 seeds passes every step on the release
+machine and, from a `git clone`, on the owner's x86_64 Windows machine, and so does ADR-024 D.4's
+run without the ARMv8.1 atomics on the Mac (ADR-026, "Verification at the release").
 
 ### Added
 
@@ -267,6 +269,9 @@ each with its SHA-256 beside it.
   dispatch-bound `Plain` loop takes 0.936 to 0.955 of 0.2.0's candidate's time at L0, one codegen
   unit's gain; a few of the transaction manager's in-process rows moved by nanoseconds either way,
   no image-level row with them.
+- ADR-026 accepted as built (the owner's decision D67): its two kept levers in 0.2.1, the
+  departures in its slices' notes, the release verified by both release gates and D.4's run
+  (ADR-026 "Verification at the release"); 0.2.1 tagged `v0.2.1` with both archives.
 
 ### Changed
 

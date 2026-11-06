@@ -1855,6 +1855,12 @@ follow-up's "…: placement" (ADR-025's amendment, slices WS-P3.10, WS-P3.8, WS-
 each machine's code, data and stack placement and its cores' clock with each row's placement range,
 and the three machines compared, whose update at the end of "…: the three machines compared" reads
 that section's factors again at boost and against placement (ADR-025 H.1, H.8); data, not checks.
+The platform levers (ADR-026; the owner's decisions D60 and D61) add four: "The platform levers
+(ADR-026): the release machine", "…: the owner's Windows machine" and "…: the verdicts" (slices
+WS-P4.2, WS-P4.3 and WS-P4.4), each lever against the round's base over two code layouts, data, not
+checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate 997a25b1)" (slice WS-P4.5),
+every category on 0.2.1's release candidate at both layouts with D39's checks, the last section
+naming the baseline, which step 5 reads (ADR-026 C.2, D (a)).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

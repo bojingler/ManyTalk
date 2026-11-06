@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D67 | ADR-026 accepted as built (the owner, 2026-11-06: "Accept and release"): the release build in one codegen unit and Windows' timer thread kept, with the departures in its slices' notes and the amendments made at the merges; the release verified by the release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows machine, and by ADR-024 D.4's run; 0.2.1 tagged `v0.2.1` with both archives, replacing 0.2.0's (D45); the round's worktrees and merged branches, and the work directories and transfer folders on the owner's machine, removed after the release | ADR-026 "Verification at the release" |
 | D66 | 0.2.1 without D62's switch (the owner, 2026-11-06, on the integrator's correction to D65: the switch `--zeroed-semispaces` had been built on WS-N3.1's branch with the heap's path and went with it, where D65's question had said it would remain; "Release without it", of two options, the other the switch ported alone onto WS-N1.3's path with the baseline re-taken and both gates run again, about a day): 0.2.1 ships as its two gates test it; the switch goes to the later round with the Windows-only form of the heap's path; D65's records corrected | ADR-026 "Owner decisions (D66, 2026-11-06)" |
 | D65 | The heap's access path not kept (the owner, 2026-11-05, on the integrator's three options after B.1 (d)'s rule (ii) read false on the release machine in five rounds: "I still confirm option 1 of P4.4"): neither B.1 path ships in 0.2.1 — (d)'s reference suite at 1.015 / 1.000 (σ 0.013) and empty transaction inside at 1.060 / 1.028 (σ 0.037) above 1 + σ, (c)'s 63 rows —; a Windows-only form a later round's question; D62's switch, built on the same branch, went with the path (D66) | WS-P4.4's verdicts; ADR-026 "Owner decisions (D65, 2026-11-05)" |
 | D64 | Execution time over build time (the owner, 2026-11-05, on the integrator's preliminary readings, the codegen unit's whole build at 2.1 times the base's clean build on both machines: "Please note (on the intermediate sideline) that execution time alsways outrules build time. However, we may apply this only on finaly checks and release builds. Intermediate tests should actually have the inverse approach, at least if they are unlikely affected by the build mode."): for the release build and the final checks execution time decides — the codegen unit's build-time price recorded, not checked, and the whole build's form kept unless the crate alone gains as much —; intermediate tests the build mode is unlikely to affect build for build time (`scripts/check.sh` debug as today; the optimised development commands on a profile with Cargo's default codegen units, should a form be kept) | WS-P4.4 reads the codegen unit by it; the lever's merge writes the profiles; thin LTO (ADR-021 E.4 (c)) a later round's question; ADR-026 A.2 as amended ("Owner decisions (D64, 2026-11-05)") |
@@ -2286,22 +2287,31 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   JIT compiler arrives; the amendment's question 3 (pinned placement as the measuring rule) was
   decided (d) with the next round's scope (D61). The study's work directories on the two x86
   machines, the share's transfer folders and its slice worktrees were removed.
-- **The platform levers** (next, between M8 and M9; the owner's decisions D60 and D61): the
-  platform study's levers carried into the builds, each change measured over two code layouts and
-  every baseline row with a reshuffle's range beside it (ADR-025's question 3, (d)) — the heap on
-  Windows committed as the allocator advances, for the zeroed semispaces' speed without their 4 GiB
-  of commit per process (ADR-024 B.6; zeroed semispaces for the `manytalk` binary alone otherwise),
-  the interpreter in one codegen unit (the whole build or the interpreter's crate), the segment heap
-  on Windows through the application manifest, a high-resolution timer for the runtime's own timed
-  waits on Windows, a larger or two-way method cache, and the measuring kit's three findings fixed;
-  `x86-64-v3` left to specific builds, not the released baseline; the stack band left out; these
-  optimizations revisited when a JIT compiler arrives. Its design first, on the owner's word:
-  ADR-026 (Proposed 2026-11-04), its five questions decided the same day as recommended (D62), with
-  a run-time switch for the zeroed semispaces on Windows in place of D61's fallback; ManyTalk 0.2.1
-  at the round's end. Slices WS-P4.1 and WS-N3.1 to N3.3 first, WS-A13.1 after P4.1's counts. The
-  measuring kit merged (WS-P4.1, 2026-11-04; B.5's counts answer 1 024 sets × 2 ways, the
-  selector's identity hash, the least recently used way); every lever is measured as its branch
-  merged onto the kit's merge.
+- **The platform levers** (done 2026-11-06, between M8 and M9; the owner's decisions D60 and D61):
+  the platform study's levers carried into the builds, each change measured over two code layouts
+  and every baseline row with a reshuffle's range beside it (ADR-025's question 3, (d)) — the heap
+  on Windows committed as the allocator advances, for the zeroed semispaces' speed without their 4
+  GiB of commit per process (ADR-024 B.6; zeroed semispaces for the `manytalk` binary alone
+  otherwise), the interpreter in one codegen unit (the whole build or the interpreter's crate), the
+  segment heap on Windows through the application manifest, a high-resolution timer for the
+  runtime's own timed waits on Windows, a larger or two-way method cache, and the measuring kit's
+  three findings fixed; `x86-64-v3` left to specific builds, not the released baseline; the stack
+  band left out; these optimizations revisited when a JIT compiler arrives. Its design first, on the
+  owner's word: ADR-026 (Proposed 2026-11-04), its five questions decided the same day as
+  recommended (D62), with a run-time switch for the zeroed semispaces on Windows in place of D61's
+  fallback; ManyTalk 0.2.1 at the round's end. Slices WS-P4.1 and WS-N3.1 to N3.3 first, WS-A13.1
+  after P4.1's counts. The measuring kit merged (WS-P4.1, 2026-11-04; B.5's counts answer 1 024 sets
+  × 2 ways, the selector's identity hash, the least recently used way); every lever is measured as
+  its branch merged onto the kit's merge. The budget decided after the kit's smoke runs (D63),
+  execution time over build time for the release build (D64); the levers measured on both machines
+  (WS-P4.3 and WS-P4.2, merged 2026-11-05) and their verdicts (WS-P4.4): one codegen unit in the
+  whole build and Windows' timer thread kept, the heap's access path not (D65; D62's switch with it,
+  D66), nor the segment heap or the method cache; the release candidate 997a25b1, its session on the
+  owner's Windows machine, WS-P4.5's baseline over two layouts (D39's checks 9.76×, 8.72× and 5.52×
+  cold), ADR-024 D.4's run without the ARMv8.1 atomics and the release gate over 1000 seeds on both
+  machines — the round is complete. ADR-026 was accepted as built on 2026-11-06 (D67) and ManyTalk
+  0.2.1 released, its archives replacing 0.2.0's (D45). The round's worktrees and the work
+  directories on the owner's machine were removed after the release.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
