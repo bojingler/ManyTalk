@@ -265,6 +265,9 @@ with one worker):
    is the process's out-of-memory report). The words are reached through the same `[AtomicU64]`
    slice, the reservation's committed prefix, so no access path changes; macOS keeps the zeroed
    allocation.
+   *Note 2026-11-06 (ADR-027 B.1 (ii); slice WS-N4.1):* on Windows the access path has changed
+   since: the reservation carves the chunks and lends the words below its bump pointer, which
+   every operation borrows once — ADR-024 B.6's note of this date. On macOS nothing changed.
 2. Every reader and plain writer takes `&self`: `slot`, `set_slot` (Relaxed; process-owned
    storage has one writer by authority), `set_slot_seqcst` and `compare_exchange_slot`
    (SeqCst; shared cells, see E), `set_tag`, `complete_value`, `object_id` (over

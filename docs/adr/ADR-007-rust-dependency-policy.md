@@ -97,6 +97,17 @@ would write ourselves.
   handles belong to the process, not to a thread): the wait of the scheduler's timer thread on
   Windows. `mt-sched` joins the crates that depend on `mt-platform` for Windows alone and holds no
   `unsafe` of its own. No normal dependency is added.*
+  *Note 2026-11-06 (ADR-027 B.1 (ii), the owner's decision D69; slice WS-N4.1):* one `unsafe`
+  block joins `mt-platform`, no foreign function. The reservation carves the heap's chunks off a
+  bump pointer of its own (`Reservation::carve`: the commit up to the carve's end and a step
+  beyond, then one compare-and-swap of the pointer, retried as ADR-024 D.4 point 5 asks) and lends
+  the words below it, `carved_words`, the block: its `// SAFETY:` comment states that every word
+  below the pointer lies in the committed prefix — every value the pointer holds was stored by a
+  carve's compare-and-swap after the carve's words were committed, or by a reset (zero) —, and
+  committed pages stay until the drop. `committed` and `committed_words` are `#[inline]` (ADR-026
+  B.1 (c)), and the measuring build `placement`'s reservation gains the same from its lent start.
+  `mt-heap` reaches the carved words through a view on Windows alone, in safe code; its list above
+  and the CLI's are unchanged, and no normal dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

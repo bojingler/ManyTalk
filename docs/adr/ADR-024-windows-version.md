@@ -366,6 +366,25 @@ reservation from the heap's creation, the process's choice, for `run`, `test`, `
 --fixpoint`; `build` and `inspect` keep the reservation, and so does the image `run`, `test` and
 `serve` build when none is found. Every item of it is `cfg(windows)`: the macOS build does not
 know the option (a usage error, exit 2), so the Mac's code stays as it was (ADR-027 C.7).
+*Note 2026-11-06 (ADR-027 B.1 (ii), the owner's decision D69; slice WS-N4.1):* "so no access
+path changes" held for the code, not for its cost. Every word access through the committed prefix
+was a call into `mt-platform` — `Reservation::committed_words`, neither `#[inline]` nor generic,
+under a release profile without LTO, where one codegen unit a crate changes no call into another —:
+the Windows target's assembly held 1 327 call sites in `mt-heap`, `mt-interp` and `mt-authority`,
+one a word in the allocator's fill and two a word in the collector's copy (WS-N3.1 counted 1 530 at
+sixteen units). On Windows alone — the reservation's arm, every build but the measuring one
+`zeroed-semispaces` — the reservation now carves: a reserved semispace's bump pointer is the
+reservation's own, `Reservation::carve` commits up to a carve's end and 16 MiB beyond before its
+compare-and-swap (the carve `Space::acquire` made, with its refusals), and `carved_words` lends the
+words below the pointer; plain words — the loader's from-space and the switch's semispaces — keep
+the space's own pointer and carve. Every operation borrows those words once through a view
+(`mt-heap`'s `View`, which off the arm is `&Space`) and indexes the borrow, so that its one load is
+the bump pointer's and an index is checked once, against the borrow's length; the fill writes one
+subslice of the object after its carve, and the copier views its to-space again after each carve.
+No call to `committed_words` is left on the path: the fill compiles to eight plain stores an
+iteration, the copy to load/store pairs unrolled by four. The commit ahead of the carves is as this
+item built it, the commit charge unchanged. On macOS the heap's code is what it was, shown by
+`platform_study.py same-code` (ADR-027 C.7).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more
