@@ -774,11 +774,33 @@ A.1, so that neither path is kept, (2) build the path for Windows alone, leaving
 machine's heap code unchanged, or (3) waive (ii) for the release machine's rows. The owner: "I
 still confirm option 1 of P4.4". So:
 
-1. Neither path ships in 0.2.1. The heap's access on Windows stays as WS-N1.3 built it, and D62's
-   run-time switch remains the way to the zeroed semispaces there, at their commit charge.
+1. Neither path ships in 0.2.1. The heap's access on Windows stays as WS-N1.3 built it. D62's
+   run-time switch, built on the same branch, went with the path (D66; this item said at first
+   that the switch remained the way to the zeroed semispaces there, at their commit charge).
 2. B.1 (d)'s gains against the base on Windows (the `interp` loops at 0.80 to 0.95 of its time,
    the reference suite at 0.91 and 0.90) and its remainder against `zeroed-semispaces` are data
    in WS-P4.4's verdicts. A Windows-only form is a later round's question.
+
+## Owner decisions (D66, 2026-11-06)
+
+D62's run-time switch, `--zeroed-semispaces`, was built by slice WS-N3.1 on its branch together
+with B.1 (c)'s path, and measured only on the path's builds (`heap+switch`, data). Asking D65's
+question, the integrator wrote that under option 1 the switch would remain Windows' way to the
+zeroed semispaces. It went with the path's branch instead: neither the release candidate
+(997a25b1) nor the release commit (eccfd2cb) holds it, and D65's record, the roadmap and the
+CHANGELOG repeated the error. The integrator put the correction to the owner on 2026-11-06, after
+the release machine's gate had passed and while the Windows gate ran, with two options: release
+0.2.1 as its two gates test it; or port the switch alone onto WS-N1.3's path, test it on the
+owner's Windows machine, re-take the baseline (any change to the code voids it,
+`tools/baseline_check.py`) and run both gates again, about a day, the switch unmeasured on that
+path. The owner chose the first, "Release without it":
+
+1. 0.2.1 ships without the switch. On Windows the heap's semispaces stay WS-N1.3's reservations,
+   committed as the allocator advances; the zeroed semispaces stay the measuring build
+   `zeroed-semispaces` (ADR-025 V4), never shipped.
+2. The switch goes to the later round with the Windows-only form of the heap's path (D65, item 2).
+   WS-N3.1's branches hold both.
+3. D65's item 1, the roadmap's row of D65 and the CHANGELOG's line are corrected.
 
 ## Implementation notes of slice N3.2 (ADR-026, 2026-11-04)
 

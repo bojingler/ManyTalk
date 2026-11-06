@@ -167,7 +167,8 @@ each with its SHA-256 beside it.
   the round's end, the owner's Windows machine for the round, A.2's keep rules, D39's checks with
   their reshuffle reported and never checked, the timer's six foreign functions —; D61's fallback
   in the release build dropped for a run-time switch of `manytalk` that gives a process the zeroed
-  semispaces on Windows, at their 4 GiB of commit.
+  semispaces on Windows, at their 4 GiB of commit (built with the heap's access path and not kept
+  with it: D65, D66).
 - The platform levers' measuring kit (ADR-026 B.6, B.2, B.5's counts, C.1, C.3, C.4; slice
   WS-P4.1), measuring only: `tools/platform_study.py`'s lever sets — `lever-cgu`, `lever-heap`,
   `lever-timer-segment`, `lever-cache` and `lever-candidate`, each its levers' target rows and A.1's
@@ -203,9 +204,11 @@ each with its SHA-256 beside it.
   and should a codegen form be kept, the optimised commands of development take a profile with
   Cargo's default codegen units; thin LTO is a later round's question.
 - The heap's access path not kept (the owner's decision D65): B.1 (d)'s rule (ii) read false on
-  the release machine in five rounds, so neither B.1 path ships in 0.2.1, D62's run-time switch
-  remains Windows' way to the zeroed semispaces, and a Windows-only form is a later round's
-  question (ADR-026 "Owner decisions (D65, 2026-11-05)").
+  the release machine in five rounds, so neither B.1 path ships in 0.2.1, and a Windows-only form
+  is a later round's question (ADR-026 "Owner decisions (D65, 2026-11-05)"). D62's run-time switch
+  was built on the same branch and does not ship either (the owner's decision D66, correcting
+  D65's record): on Windows the semispaces stay reservations committed as the allocator advances,
+  and the switch goes to that later round.
 - `tools/platform_study.py keep` reads the benches' tables by their rows' parameters (ADR-026 B.6
   item 4; slice WS-P4.1, after the holds' first records): a row is named by the cells its
   command's runs share and paired across every configuration of its part, or named as unpaired,
