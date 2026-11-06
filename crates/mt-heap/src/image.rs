@@ -302,9 +302,9 @@ impl Heap {
     /// default's, the hash salt, the ID key and the worker slots the image's. Windows' alone (D69
     /// question 3 (a)).
     ///
-    /// It is `load_with` with the semispaces' kind handed in on this thread
-    /// ([`LoadSemispaces`]): `load_with`'s body stays one text, the Mac's code as before
-    /// (ADR-027 C.7), and reads the kind where it makes the heap.
+    /// It is `load_with` with the semispaces' kind handed in on this thread (the private scope
+    /// `LoadSemispaces`): `load_with`'s body stays one text, the Mac's code as before (ADR-027
+    /// C.7), and reads the kind where it makes the heap.
     #[cfg(windows)]
     pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
         let _scope = LoadSemispaces::enter(config.zeroed_semispaces);
