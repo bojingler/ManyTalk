@@ -1863,9 +1863,14 @@ that section's factors again at boost and against placement (ADR-025 H.1, H.8); 
 The platform levers (ADR-026; the owner's decisions D60 and D61) add four: "The platform levers
 (ADR-026): the release machine", "…: the owner's Windows machine" and "…: the verdicts" (slices
 WS-P4.2, WS-P4.3 and WS-P4.4), each lever against the round's base over two code layouts, data, not
-checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate 997a25b1)" (slice WS-P4.5),
-every category on 0.2.1's release candidate at both layouts with D39's checks, the last section
-naming the baseline, which step 5 reads (ADR-026 C.2, D (a)).
+checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate 997a25b1)" (slice WS-P4.5), every
+category on 0.2.1's release candidate at both layouts with D39's checks (ADR-026 C.2, D (a)). The
+levers' follow-ups (ADR-027; the owner's decisions D68 to D71) add four more: "The levers'
+follow-ups (ADR-027): the release machine", "…: the owner's Windows machine" and "…: the verdicts"
+(slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the round's base over two code layouts,
+data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline (release candidate 1fdd6443)" (slice
+WS-P5.5), every category on 0.2.2's release candidate at both layouts with D39's checks, the last
+section naming the baseline, which step 5 reads (ADR-027 E (a)).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

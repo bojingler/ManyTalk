@@ -6,6 +6,23 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-07
+
+ManyTalk 0.2.2, a patch release of ManyTalk 0.2 at the end of the round "the levers' follow-ups"
+(ADR-027 E (a); the owner's decision D69): the language and the tools as in 0.2.1, with image format
+1, bytecode 2 and runtime layout 10 unchanged. One lever is kept, on Windows alone: the heap's
+access path, where a semispace's reservation lends the words below its bump pointer, so that a word
+access no longer calls into the platform crate — on the owner's Windows machine the interpreter's
+loops at 0.726 and 0.723 of 0.2.1's code at its two code layouts and the reference suite at 0.794
+and 0.793 —, with the Windows build's run-time option `--zeroed-semispaces`, off by default. The
+release machine compiles 0.2.1's code, its layout moved by the version's bump alone. Thin and fat
+LTO were measured on both machines and are not kept. The §34.4 baseline is re-taken on the release
+candidate over two code layouts: D39's three checks at 10.02×, 8.75× and 5.51× cold. Built with
+rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
+`manytalk-0.2.2-macos-arm64.tar.gz` and `manytalk-0.2.2-windows-x86_64.zip`, which replace 0.2.1's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+
 ### Added
 
 - The next round (the owner's decision D68): the follow-ups of the platform levers' release
@@ -63,6 +80,17 @@ from 0.1.0 on.
   at once — about 4 GiB of commit per process from its start, where by default the heap commits as
   it fills — for `run`, `test`, `serve` and `verify --fixpoint`; off by default, and unknown to the
   macOS build, whose code stays as it was.
+- The §34.4 baseline of 0.2.2 (ADR-027 E (a); the owner's decision D69; slice WS-P5.5), measuring
+  only, in `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.2: the §34.4 baseline
+  (release candidate 1fdd6443)", the one `tools/baseline_check.py` reads: every category measured
+  with the flag off on the release candidate over two code layouts, every number written L0 (L1),
+  the criteria binding L0 and the reshuffle reported, never checked. The release gate's three checks
+  hold cold at L0: 10.02× for 10 µs bodies on 15 workers, 8.75× for 100 µs bodies inside one
+  transaction and 5.51× for 10 µs bodies inside one transaction, against 8×, 7× and 5× (9.75×, 8.74×
+  and 5.47× at L1); 10.83×, 8.84× and 5.58× warm (0.2.1's 9.76×, 8.72× and 5.52× cold). The
+  version's bump alone re-lays out the release machine's one-unit build, so 0.2.2's two layouts are
+  a third and a fourth of 0.2.1's code: the interpreter's rows at L0 read 0.979 to 1.016 of 0.2.1's,
+  none moved by the stack band's size, and the rows beyond 0.2.1's range are named in the section.
 
 ### Changed
 

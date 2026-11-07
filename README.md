@@ -42,8 +42,8 @@ gain nothing in 0.2, and code that only looks pure pays: the corpus's own tests 
 under the flag (ADR-022 G.3; the section "ManyTalk 0.2: restricted Level 0 behind `--level0`
 (pass 3 …)" of `crates/mt-conformance/benches/RESULTS.md` in the repository). ManyTalk 0.2's §34.4
 performance baseline is measured with the flag off — every category, with the release gate's three
-checks — in the last of that file's sections naming it, "ManyTalk 0.2.1: the §34.4 baseline
-(release candidate 997a25b1)", over two code layouts (ADR-026 C.2), the flag's numbers in their
+checks — in the last of that file's sections naming it, "ManyTalk 0.2.2: the §34.4 baseline
+(release candidate 1fdd6443)", over two code layouts (ADR-026 C.2), the flag's numbers in their
 sibling sections "ManyTalk 0.2: restricted Level 0 behind `--level0` …", whose headings do not name
 the baseline (ADR-022 G.1). See [docs/roadmap.md](docs/roadmap.md) for scope
 and exit criteria of every milestone.
@@ -102,8 +102,8 @@ come back. `run`, `test` and `serve` take `--level0` to run restricted Level 0, 
 
 ## The release archive
 
-ManyTalk 0.2 for macOS on Apple Silicon also comes as `manytalk-0.2.1-macos-arm64.tar.gz`, built by
-`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.2.1`
+ManyTalk 0.2 for macOS on Apple Silicon also comes as `manytalk-0.2.2-macos-arm64.tar.gz`, built by
+`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.2.2`
 (ADR-021 G.1): the `manytalk` binary, a `kernel.mtimage` built from the `corpus/` it also carries,
 and this documentation — no installer, nothing to build. Its runtime layout is 10 (ADR-023 D.2):
 `verify` refuses an image of 0.1, and `run`, `test` and `serve` do not compare the layout, so
@@ -111,11 +111,11 @@ rebuild such an image — a checkout's `build/kernel.mtimage` among them — wit
 before a 0.2 binary runs it.
 
 ```sh
-shasum -a 256 -c manytalk-0.2.1-macos-arm64.tar.gz.sha256   # "manytalk-0.2.1-macos-arm64.tar.gz: OK"
-tar xzf manytalk-0.2.1-macos-arm64.tar.gz                   # unpacks into manytalk-0.2.1-macos-arm64/
-cd manytalk-0.2.1-macos-arm64
+shasum -a 256 -c manytalk-0.2.2-macos-arm64.tar.gz.sha256   # "manytalk-0.2.2-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.2.2-macos-arm64.tar.gz                   # unpacks into manytalk-0.2.2-macos-arm64/
+cd manytalk-0.2.2-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.2.1 (image format 1, bytecode 2, runtime layout 10)
+./manytalk --version                                        # manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -125,21 +125,21 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper then refuses
 to run `manytalk` ("cannot be opened because the developer cannot be verified" or "Apple could not
 verify …"). Either remove the attribute from the unpacked directory after checking the digest —
-`xattr -dr com.apple.quarantine manytalk-0.2.1-macos-arm64`, the line above — or, after the first
+`xattr -dr com.apple.quarantine manytalk-0.2.2-macos-arm64`, the line above — or, after the first
 refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the command
 again. A copy fetched with `curl` or `git`, or built from source as above, carries no quarantine
 attribute.
 
-For Windows 11 on x86_64 it comes as `manytalk-0.2.1-windows-x86_64.zip`, built by the same
+For Windows 11 on x86_64 it comes as `manytalk-0.2.2-windows-x86_64.zip`, built by the same
 script on Windows with the same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256
 beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In PowerShell:
 
 ```powershell
-(Get-FileHash .\manytalk-0.2.1-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.2.1-windows-x86_64.zip.sha256).Split(' ')[0]   # True
-Unblock-File .\manytalk-0.2.1-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
-Expand-Archive .\manytalk-0.2.1-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.2.1-windows-x86_64\
-cd manytalk-0.2.1-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.2.1 (image format 1, bytecode 2, runtime layout 10)
+(Get-FileHash .\manytalk-0.2.2-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.2.2-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.2.2-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.2.2-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.2.2-windows-x86_64\
+cd manytalk-0.2.2-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
