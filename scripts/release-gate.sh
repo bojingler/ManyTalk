@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/conformance.md "The release gate") as one
 # command — M7's exit for ManyTalk 0.1, extended by slice WS-D8.2 for M8's release, 0.2.0 (D47),
-# and the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62) —, derived from
-# scripts/stage6-gate.sh:
+# the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62), and of the levers'
+# follow-ups' release, 0.2.2 (ADR-027 E (a), D69) —, derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -64,11 +64,11 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.2.1 — the platform levers' release (ADR-026 D (a),
-#      the owner's decision D62) —, is the workspace version of Cargo.toml, manytalk --version
-#      prints it with the three format versions, and CHANGELOG.md has its "## [0.2.1]"
-#      heading — failing until the round sets the version and cuts the section (ADR-021 G.6;
-#      ADR-026 D (a)), as J.1 intends;
+#   8. the version: the release's version, 0.2.2 — the levers' follow-ups' release (ADR-027
+#      E (a), the owner's decision D69) —, is the workspace version of Cargo.toml, manytalk
+#      --version prints it with the three format versions, and CHANGELOG.md has its
+#      "## [0.2.2]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; ADR-027 E (a)), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -163,9 +163,9 @@ fi
 image=$out_abs/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
-# The release this gate admits: the platform levers' release, 0.2.1 (ADR-026 D (a), Found 7; the
-# owner's decision D62); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
-release_version=0.2.1
+# The release this gate admits: the levers' follow-ups' release, 0.2.2 (ADR-027 E (a); ADR-026
+# Found 7; the owner's decision D69); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.2.2
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
 # leg (ADR-021 D.9; the --cancel leg, cut by D37, question 6, for 0.1, since slice WS-E9.2; a
@@ -298,9 +298,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-026 D (a), D62)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-027 E (a), D69)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-026 D (a))" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-027 E (a))" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -315,7 +315,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-026 D (a))" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-027 E (a))" >&2
     exit 1
 fi
 '
@@ -381,7 +381,7 @@ run_step 6 quickstart 1800 scripts/quickstart-check.sh
 # 7. Every gate of a slice.
 run_step 7 check 3600 scripts/check.sh
 
-# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D62).
+# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (D69).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 9. The archive of step 0's binary and its smoke test (WS-H1.1: the smoke test is the script's).

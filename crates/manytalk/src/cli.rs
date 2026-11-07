@@ -25,7 +25,7 @@ use crate::session::{
 use crate::test::TestArgs;
 
 /// The general help text. Its first line names the release series from the crate's version
-/// (`ManyTalk 0.2` for `0.2.1`, ADR-021 G.2), so that it never goes stale.
+/// (`ManyTalk 0.2` for `0.2.2`, ADR-021 G.2), so that it never goes stale.
 pub const USAGE: &str = concat!(
     "\
 manytalk — a parallel Smalltalk (ManyTalk ",

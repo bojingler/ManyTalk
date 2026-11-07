@@ -4,7 +4,7 @@ test_stage6_gate.py tests the stage-6 gate: the script parses and answers --help
 the eleven steps of J.1 and K.4 — step 1b the stage-7 gate after the stage-6 gate, reading its
 results —, every one with its real command and its limit, and runs nothing; --with-benches,
 --no-browser and --no-build change what J.1 says they change; step 3 runs the statement with and
-without the flag; step 8 expects the release's version, 0.2.1 (D62), of Cargo.toml, the binary
+without the flag; step 8 expects the release's version, 0.2.2 (D69), of Cargo.toml, the binary
 and the CHANGELOG, which its shell checks against stand-ins; the browser step's flag list follows
 D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not offer yet
 is listed as not built yet; the statement's filter selects the statement's tests, which the corpus
@@ -46,7 +46,7 @@ FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers"]
 # The steps in their order: J.1's ten with K.4's 1b.
 STEPS = ["0", "1", "1b", "2", "3", "4", "5", "6", "7", "8", "9"]
-RELEASE_VERSION = "0.2.1"
+RELEASE_VERSION = "0.2.2"
 
 
 @functools.cache
@@ -108,7 +108,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn(flag, result.stdout)
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
-                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D62"):
+                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D69"):
             self.assertIn(part, result.stdout)
         for number in STEPS:
             self.assertRegex(result.stdout, rf"(?m)^\s*{number}\. ")
@@ -237,7 +237,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertRegex(command, r"--out (\S+)/stage7 .*--stage6-out \1/stage6")
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
-        # D62: 0.2.1, the platform levers' release (ADR-026 D (a)); the shell checks all three, in a scratch tree.
+        # D69: 0.2.2, the levers' follow-ups' release (ADR-027 E (a)); the shell checks all three, in a scratch tree.
         self.assertIn(f"release_version={RELEASE_VERSION}", script_text())
         program = re.search(r"^version_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -252,21 +252,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
-            good = "manytalk 0.2.1 (image format 1, bytecode 2, runtime layout 9)"
-            result = attempt("0.2.1", good, "## [0.2.1] - 2026-11-15")
+            good = "manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 9)"
+            result = attempt("0.2.2", good, "## [0.2.2] - 2026-11-15")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for part in ("workspace version 0.2.1 in Cargo.toml is the release version", "version line matches 0.2.1",
-                         "CHANGELOG.md has ## [0.2.1]"):
+            for part in ("workspace version 0.2.2 in Cargo.toml is the release version", "version line matches 0.2.2",
+                         "CHANGELOG.md has ## [0.2.2]"):
                 self.assertIn(part, result.stdout)
-            result = attempt("0.1.0", good, "## [0.2.1] - 2026-11-15")
+            result = attempt("0.1.0", good, "## [0.2.2] - 2026-11-15")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.2.1", result.stderr)
-            result = attempt("0.2.1", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.2.1]")
+            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.2.2", result.stderr)
+            result = attempt("0.2.2", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.2.2]")
             self.assertEqual(result.returncode, 1)
             self.assertIn("the version line is not", result.stderr)
-            result = attempt("0.2.1", good, "## [0.1.0] - 2026-10-28")
+            result = attempt("0.2.2", good, "## [0.1.0] - 2026-10-28")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("CHANGELOG.md has no ## [0.2.1] heading", result.stderr)
+            self.assertIn("CHANGELOG.md has no ## [0.2.2] heading", result.stderr)
 
     def test_no_browser_skips_step_4(self):
         result, _, _ = dry_run("--no-browser")
@@ -328,9 +328,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
-            "workspace version 0.2.1 in Cargo.toml is the release version (ADR-026 D (a), D62)",
-            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.2.1 (the round sets it, ADR-026 D (a))",
-            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-026 D (a))",
+            "workspace version 0.2.2 in Cargo.toml is the release version (ADR-027 E (a), D69)",
+            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.2.2 (the round sets it, ADR-027 E (a))",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-027 E (a))",
             "browser leg --edit: FAILED: edit.complete is false",
             "browser checks: 5 of 7 legs passed; failed: --edit, --inspect",
             "browser checks: 7 throw-away server(s), 7 stopped by a stop line with exit status 0",
