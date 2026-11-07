@@ -69,7 +69,7 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	statement := StagedConformance current.
 	self assert: statement isValue.
 	self assert: statement == StagedConformance current.
-	self assert: '0.2.1' equals: statement version.
+	self assert: '0.2.2' equals: statement version.
 	self assert: #(1 2 3 4 5 6) equals: statement stages.
 	self assert: mode equals: statement levelZero.
 	self assert: #absent equals: statement replay.
@@ -81,8 +81,8 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self assert: #absent equals: statement debugger.
 	self assert: #(#'macos-arm64' #'windows-x86_64') equals: statement platforms.
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
-	self assert: '0.2.1' equals: StagedConformance current version.
-	self assert: (statement printString includesSubstring: '0.2.1').
+	self assert: '0.2.2' equals: StagedConformance current version.
+	self assert: (statement printString includesSubstring: '0.2.2').
 	mode == #restricted
 		ifTrue: [
 			self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').
