@@ -95,7 +95,7 @@ and the production VM must agree on every row.
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | done (2026-10-28) |
 | [M8 Restricted Level 0](#m8-restricted-level-0-as-a-flagged-experiment) | 7 | L (ADR-022) | done (2026-11-02) |
-| M9 Broader Level 0 | 8 | — | in progress: design round (2026-11-07) |
+| [M9 Broader Level 0](#m9-broader-level-0-as-a-flagged-experiment) | 8 | L (ADR-028, Proposed) | in progress: design round (2026-11-07) |
 | M10 Extensions | 9 | — | after first outcome |
 
 ### M0 Foundation
@@ -2262,6 +2262,33 @@ step but step 4 in 5 h 47 min, step 4 passing when rerun alone after one console
 "Verification on the owner's machine"), which the owner counts as D52's "verified". ADR-022, ADR-023
 and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tagged `v0.2.0`.
 
+### M9 Broader Level 0 as a flagged experiment
+
+Specification stage 8 (§34: "mutable continuations, conditional predecessor views, adaptive
+tracking, and effective fallback"), built as stage 7 was, as a flagged experiment (D3): its rows
+`F-34.3-127` to `F-34.3-130`, `F-34.3-142`, `X-27.6.10-06`, `E-33.6-20` and `R-23.7.5-01`, behind a
+session flag off by default, nothing of it changing the reference language with the flag off, the
+flag-off rows and D39's checks holding. From M8's close and the levers' rounds (ADR-022
+"Verification at M8's close", ADR-026 and ADR-027 "Verification at the release"): every follow-up
+placed in a slice of M9 or deferred with its reason; two of them, the termination sweep's lock order
+and `ActorDiagnosticsTest` run twice in one image, a fix slice in the first round (D73).
+
+Progress (2026-11-07): started with a design round, on the owner's word (D73). ADR-028 (Proposed;
+its open questions the owner's, defaults applying until decided) proposes one form behind
+`--level0=broad`, beside `restricted`, off by default (its section A): while a process has live
+speculative attempts its continuation runs on as a chain of segments, one per attempt (B), owned
+stores in place under the undo log and its layers, shared reads recorded and shared writes buffered
+as the TM records them (C); at resolution the chain is validated whole, then each segment is
+released in issue order under segment-wide coordination or recovered to its issue's rewind point,
+so that a released segment is never retracted or repeated (D, E, F); §24 in its conservative form
+(G), deferred references stack-only (H), borrowed storage and speculation inside transactions out
+(I), fallback by inline execution with per-site lessons (J), a trace check of the projection beside
+the differential oracle (K), the go/no-go with conformance and no harm binding and the win published
+(L), thirty hand-overs decided (M), the stage-8 plan and gate (N), the streams and rounds (O: a
+vocabulary slice M9.0, then WS-L2 — Level 0, the critical path —, WS-D9, WS-P6, WS-H5 and the fix
+slice WS-K12 in two rounds, and an integrator's round 3 with the owner's go/no-go), ManyTalk 0.3.0
+at the close (P); size L.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: the section above; ADR-022. Done
@@ -2336,9 +2363,11 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   the release.
 - **M9 Broader Level 0** (stage 8; started 2026-11-07, the owner's decision D73): segments and
   recovery (§23), conditional views (§24), irrevocable prefix (§23.7.5), progress and fallback
-  (§26). Its design round first (ADR-028), which also places the follow-ups recorded at M8's
-  close and in the levers' rounds; a fix slice in its first round for two of them (the
-  termination sweep's lock order, `ActorDiagnosticsTest` run twice in one image).
+  (§26). Its design round first: [ADR-028](adr/ADR-028-m9-broader-level0.md) (Proposed,
+  2026-11-07) designs it as `--level0=broad` and places the follow-ups recorded at M8's close and
+  in the levers' rounds; a fix slice in its first round for two of them (the termination sweep's
+  lock order, `ActorDiagnosticsTest` run twice in one image) and six beside them (WS-K12). The
+  section above.
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
   reference mode, ADR-011), broader native integration, public `become:`, parcels, persisted
   non-quiescent images, Linux VM, debugger edit/restart.
