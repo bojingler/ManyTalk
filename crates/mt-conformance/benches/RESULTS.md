@@ -23155,8 +23155,11 @@ records, and against "Rows beyond 0.2.1's range" above:
 Without `--with-benches`: "the §34.4 baseline is present, measured on this tree, every check holds"
 — 1fdd6443 an ancestor of `HEAD` with nothing measured changed since, the release machine, the nine
 categories, the recorded checks 10.02×, 8.75× and 5.51× with the warm 10.83×, 8.84× and 5.58× and
-the reshuffle 9.75×, 8.74× and 5.47× beside them, reported and never checked. With `--with-benches`:
-PENDING.
+the reshuffle 9.75×, 8.74× and 5.47× beside them, reported and never checked. With `--with-benches`
+(11:25 to 11:36 on 2026-11-07, the tool under the lock itself after the holds, its start polled
+lightly as the holds' were): the same verdict, the gate's rerun of `family_costs --runs 3 --only
+scaling`, bracketed (C.2; 2.0 % before, 2.3 % after; 135 runs, 13 repeated, 10 kept marked), reading
+10.08×, 8.64×, 5.49×, each passing.
 
 ## Commands
 
