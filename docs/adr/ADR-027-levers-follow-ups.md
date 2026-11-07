@@ -1565,3 +1565,132 @@ on LTO and ADR-026's pointer from its "Verification at the release" to this reco
 their own); `docs/architecture.md`'s platform paragraph for the kept heap's form and its switch (a
 commit of its own, WS-H's file). No code changed, and `Cargo.toml` is untouched. This record stays
 Proposed.
+
+## Implementation notes of slice P5.5 (ADR-027, 2026-11-07)
+
+Slice WS-P5.5 re-took the §34.4 baseline on 0.2.2's release candidate on the release machine (E (a);
+G.2's row; the owner's decision D69, item 1), measuring only: no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.2.2: the §34.4 baseline (release
+candidate 1fdd6443)", the section `tools/baseline_check.py` reads from now on, placed before
+"Commands". The run records stay in the slice's scratch directory on the release machine (ADR-025
+E): a JSON line a try, every output beside it.
+
+**What ran.**
+
+- *The candidate*: main 1fdd6443, pushed at 07:29 on 2026-11-07 — 0.2.1's release with the round's
+  kit (e20529ff), its measurements and verdicts, the kept lever (the heap's access path for Windows
+  alone and D62's switch, WS-N4.1, merged as 20681422) and the version 0.2.2 (WS-H4.1).
+- *The builds* (07:34 to 07:36, under the lock), WS-P4.5's: `platform_study.py seed --build
+  base=1fdd6443 --max 1`; the seed moves `step::<Plain>` from page offset 6 308 to 11 252, so L1 is
+  `-C metadata=placement-1` (B.2's check; no `fn-32`). L0's `manytalk` is `f695cb07…` (5 062 448
+  bytes), L1's `6a97cfc5…`; both build the image `4a5c49ba…`; e4b4bfb rebuilt WS-P4.5's binary and
+  image byte for byte.
+- *The code against 0.2.1's* (the brief: "equal code is expected, not assumed"): not equal (finding
+  1). `same-code` located it, build-only under the lock (07:36 to 07:37): K′ `e20529ff` against
+  `393e6028` (main after WS-N4.1's and WS-P5.4's merges, still 0.2.1) the same, exit 0; `393e6028`
+  against the candidate different in code, symbols, hot offsets and image, exit 1. The integrator
+  was told with the plan (07:37) and ruled at 07:38: measure L0 as it is, state the cause and that
+  0.2.1's numbers are another layout of the same code, name every row beyond its range, and a move
+  of the stack band's rows at L0 to the integrator before the next hold.
+- *The plan* (sent 07:37, kept at 07:38): WS-P4.5's four holds and tools, three commands moved
+  (`strings` and `subdivisions` from H3 to H1, the futures demo from H2 to H4) so that the scaling's
+  brackets and the horizon's spread kept each hold within 48 projected minutes; 147.8 projected
+  minutes. At 07:40 the integrator added the stack band's rows read directly (departure 3), into H1
+  (43.6 projected minutes with them): 158.5 in all.
+- *The holds* (WS-P4.5's `hold.py` with WS-P5.2's light polling: a reading every 90 s while the Mac
+  read 5 % or more; started detached, back to back by WS-P4.5's chain): H1 08:07:55–08:49:02 (41.1
+  min), floor 2.99 %; H2 08:50:42–09:42:15 (51.5 min), floor 2.87 %; H3 09:48:48–10:28:54 (40.1
+  min), floor 3.00 %; H4 10:33:13–11:05:29 (32.3 min), floor 2.87 %; 165.0 minutes of the lock,
+  every command exiting 0, no hold void, no command deferred. H1's start waited 26.7 minutes of
+  readings (Spotlight, `mediaanalysisd`, `searchpartyd`, the readings near 5 %), H3's 6.5, H4's 4.3.
+  After H1 the slice read the band's rows before H2 began (a pause file held H2's pre-wait) and told
+  the integrator at 08:49: no move.
+- *Kept marked after two tries*: `plain-1280` (H1), `scaling@L1` (H2), `horizon@L0` and `horizon@L1`
+  (H3) and `futures-demo@L1` (H4), every one by readings at its section's edges; RESULTS.md's holds
+  table gives each reading.
+
+**The checks** (D39, D46; C.2: `L0 (L1)`, the `reshuffle` column reported, never checked), as
+`baseline_check.py` reads them: G.5's 10 µs bodies outside a transaction **10.02×** (9.75×) against
+8×, Q.2's 100 µs bodies inside one transaction **8.75×** (8.74×) against 7×, D38's row **5.51×**
+(5.47×) against 5×; warm 10.83× (10.69×), 8.84× (8.87×) and 5.58× (5.45×). 0.2.1's candidate read
+9.76× (9.42×), 8.72× (8.94×) and 5.52× (5.50×). At 1 280 and 2 560 bytes of environment every check
+holds at both layouts. `tools/baseline_check.py` is green against the section without
+`--with-benches`, and with it (its rerun of `family_costs --runs 3 --only scaling`, bracketed:
+10.08×, 8.64×, 5.49×).
+
+**Departures**, each the integrator's ruling or the slice's, recorded in its plan and progress
+files:
+
+1. *WS-P4.5's departure 1 again* (the integrator, 07:38): L0 and L1 alternate run by run where a
+   bench alternates builds itself and in the checks' doits; every other command ran one invocation
+   per layout, back to back, the pair's order reversed from command to command, so its reshuffle is
+   a back-to-back pair's.
+2. *The scaling bracketed* (C.2, the bench's default since WS-P5.1), where WS-P4.5's ran
+   unbracketed: as the gate's step 5 and `baseline_check.py --with-benches` run it. It took about 12
+   minutes an invocation against 4.4, and `--only conflict`, the same runner, 143 s against 52
+   (finding 5).
+3. *The stack band's rows, added* (the integrator, 07:40): `platform_costs --runs 3 --only interp
+   --mark-at 5.00 --warm-ms 300` under the reference executor and on one worker, one invocation a
+   layout, back to back, the order reversed between the two, at H1's end: WS-P5.2's driver's flags,
+   its three rounds as `--runs 3`, so that its base rows on K′ (0.2.1's layout) compare as data from
+   another session. These two commands alone ran with the warm rule.
+4. *H1's first pre-wait set aside* (07:38:50 to 07:40:38, the lock never taken), stopped by the
+   slice to add the band's rows; and a pause file that held H2's pre-wait from H1's end until the
+   slice had read the band's rows (36 s).
+5. *No smoke run*: WS-P4.5 ran every command once with `--quick` before its holds; here every
+   command was WS-P4.5's at its command line, the two benches the kit changed run as main has them,
+   and the morning's quiet moments went to the holds.
+6. *A marked command's second try is kept*, the wrapper's rule, also where the first read fewer runs
+   kept marked: `scaling@L1`'s second try kept 18 of its 135 bracketed runs marked, its first 7.
+7. *E.4 (a)'s counts at L0 alone*, as WS-P4.5's; `level0_costs`' flag-on sibling section not asked
+   for.
+8. *A row's range*: the brief's "a row that moves beyond its range" read as the span of its two
+   layouts (C.2), a row beyond it where 0.2.2's span and 0.2.1's do not meet; RESULTS.md names every
+   such row.
+
+**Findings**, for the integrator and the release's documents:
+
+1. *A version's bump re-lays out the release machine's build.* With one codegen unit, WS-H4.1's
+   change of the workspace version (0.2.1 to 0.2.2, `Cargo.toml` and `Cargo.lock`; nothing else of
+   it reaches the code) moved L0's code sections from `decaf01b…` to `3fe4ee10…` and `step::<Plain>`
+   from page offset 8 636 to 6 308; `__text` 3 241 660 bytes against 3 241 916. Cargo folds a
+   crate's version into the metadata of every crate of the workspace, as `-C metadata=placement-N`
+   does a seed, so every release is a reshuffle of its code: 0.2.2's L0 and L1 are a third and a
+   fourth layout of 0.2.1's code. The heap's form leaves the Mac's code as it was in its merged form
+   too (K′ against `393e6028`, the same), so A.1's proof holds for what ships; the candidate's code
+   differs from 0.2.1's by the version's layout alone.
+2. *No layout landed in the stack band*: `interp`'s loops at L0 read 0.979 to 1.016 of K′'s L0
+   (`object` 1.011 and 1.006), at L1 0.978 to 1.008 of K′'s L1; C.1's `Plain` loop through e4b4bfb
+   0.986 to 1.009 of 0.2.1's L0; the checks' inline loops 0.97 to 1.02 of 0.2.1's.
+3. *126 of the 521 values set beside 0.2.1's moved beyond their range*, 21 by 3 % or more
+   (RESULTS.md, "Rows beyond 0.2.1's range", every one named). Most of the large ones are in-process
+   rows of the TM that follow the version, not the seed: an establishment's 256 verdict entries
+   257.5 (267.0) ns against 434.3 (406.1), its 256 undo and redo entries, the relabels, a retry's
+   rollback of 1 001 and 10 001 entries (2.17 and 20.33 µs against 2.42 and 22.67) — each version's
+   two layouts agreeing, three of them back at 0.2.0's values. WS-P4.5's item 3 read their move from
+   0.2.0 as the new code's; with the code unchanged they moved back, so that reading does not hold,
+   and the records do not tell what they follow. No image-level row moved with them.
+4. *The rest beyond 3 %*: three differences of loops at the benches' resolution (a future's
+   overhead, an aborts-and-extensions rate of 0.003 against 0.002, a one-entry rollback of 0.12
+   against 0.08 µs), and single rows of a few per cent at both layouts — an ASCII String's `size`
+   with its last character not ASCII (+4.1 %), a commit's cost per further written cell (+4.1 %),
+   one worker's futures in the futures demo (−3.7 %), the serial run's 1 µs inline loop (−3.4 %) and
+   a few in-process rows of the TM by about 3 %.
+5. *The scaling with C.2's brackets costs time*: about 12 minutes an invocation of `--runs 3 --only
+   scaling --warm` (153 bracketed runs, each with a reading of about 2.3 s, repeats beside them),
+   where WS-P4.5's unbracketed invocations took 4.4; H2 held 51.5 minutes against 39.5 projected,
+   `scaling@L1` running twice. The release gate's step 5 and `baseline_check.py --with-benches`
+   rerun the section so (WS-P5.4's finding 7: `--brackets off` restores the earlier timing, the
+   gate's choice).
+6. *C.5's fix at work*: in `gc_costs`' soak pass WeakReferencesTest's run spent the step budget at
+   both layouts and its ten tests ran apart, so every selected test is counted (987, as 0.2.1's);
+   the share of the tests' time reads 4.29 % at L0, 0.2.1's 4.29 %. The horizon's composition, left
+   as it was, ends classes at the budget or at an unhandled `TestFailure` run by run, as WS-P5.1
+   read it.
+7. *The background decided the starts*: the morning's readings sat near the limit (the owner's
+   session, Spotlight, `mediaanalysisd`, `searchpartyd`, `biomesyncd`), H1's start waiting 27
+   minutes; inside the holds the marked commands' edges read up to 25 %, the benches repeating what
+   they read so.
+
+**What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
+This record stays Proposed.
