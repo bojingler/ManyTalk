@@ -44,6 +44,13 @@ from 0.1.0 on.
 - The holds' plan of the levers' follow-ups (the owner's decision D71): 15 holds on the owner's
   Windows machine and 5 on the release machine, the guard rows at three rounds, the heap's own rows
   read with thin LTO alone, the data configurations at one layout.
+- The levers' follow-ups measured (ADR-027 D; slices WS-P5.2 and WS-P5.3; measuring only): on
+  the release machine five holds, thin and fat LTO over today's main at both layouts, and C.6's
+  gap (the scaling bench's inline loop over its doit 1.032 on 0.2.0's tree, 0.925 on today's); on
+  the owner's Windows machine sixteen holds, the heap's form for Windows alone, thin and fat LTO
+  and both together in one factorial session, zeroed-semispaces and D62's switch as data, the
+  sixteenth re-measuring two of D59's rows at five rounds as pre-registered. Both sections are in
+  `crates/mt-conformance/benches/RESULTS.md`; the verdicts follow.
 
 ## [0.2.1] - 2026-11-06
 
