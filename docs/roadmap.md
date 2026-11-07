@@ -2323,7 +2323,10 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   build, where execution time decides and the build's time is recorded (D64, item 3); and the
   measuring kit's findings of WS-P4.3 and WS-P4.5 fixed or answered. Its design first, on the
   owner's word: ADR-027 (Proposed 2026-11-06), its five questions decided as
-  recommended the same day (D69).
+  recommended the same day (D69). Measured on both machines (WS-P5.2, WS-P5.3) and decided by the
+  rules (WS-P5.4, 2026-11-07): the heap's access path for Windows alone kept, with D62's switch
+  (Windows-only, off by default); neither LTO form, both slowing transactions' rows on the release
+  machine; so ManyTalk 0.2.2 follows (D69 item 1).
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

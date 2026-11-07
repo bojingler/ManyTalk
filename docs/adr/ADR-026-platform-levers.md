@@ -2238,3 +2238,8 @@ Follow-ups recorded in the notes, none needed for 0.2.1:
   0.2.0's runtime too, where the gate's soak, seed by seed, passes it; why the gap between the
   scaling bench's inline loop and its doit, 5 % in 0.2.0's session, closed in this one is not known
   (WS-P4.5's notes).
+
+*Pointer (ADR-027 F; slice WS-P5.4, 2026-11-07):* these follow-ups are ADR-027's — the heap's path
+for Windows alone and D62's switch (its B.1, B.2), thin LTO with fat LTO beside it (B.3; D70), the
+kit's findings (C) —, their verdicts in `RESULTS.md`'s section "The levers' follow-ups (ADR-027):
+the verdicts": the heap's form for Windows alone and the switch kept, neither LTO form.

@@ -21797,6 +21797,360 @@ Medians, at L0 / L1 where the build has both layouts:
 The clean builds' own peak commit: 906.0 MB (the base), 766.7 MB (`lto`), 807.5 MB (`lto-fat`). The
 gates' build steps are the release's to record (D64; WS-P5.4, WS-P5.5).
 
+## The levers' follow-ups (ADR-027): the verdicts
+
+*A.1's rules over the two sections above, each of the round's levers kept or not, the data beside
+them and what ships (slice WS-P5.4).*
+
+ADR-027's levers judged by A.1's rule over the release machine's and the owner's Windows machine's
+sections above (slice WS-P5.4; the owner's decisions D69 to D71), documents only: no hold ran and
+no code changed. Written on 2026-11-07 from main c90f946d, both machines' sections merged.
+
+**What the verdicts read.** Every ρ₀, ρ₁ and σ here is `tools/platform_study.py keep`'s, run from
+the slice's tree (main c90f946d, whose kit is K′'s, `e20529ff`), over the holds the sections name:
+- the release machine: `lever-lto` H1 to H5 as measured, the protocol's marked and repeated runs
+  in them, and beside it the same records without the seven runs a lasting disturbance touched
+  (WS-P5.2's departure 2). The prebuild part, the `--bodies` check and H1's three set-aside
+  attempts lie outside the holds and are not read;
+- the owner's Windows machine: `lever-p5` H01 to H15 together, and for the command
+  `heap.d59-sched-loops-publication` H16 alone, H06 alone beside it (the integrator's ruling of
+  2026-11-07 01:55, pre-registered before H16 ran). The preparation and the `--bodies` check are
+  not read. `keep`'s output over H01 to H15, over H06 and over H16 is, byte for byte, the one that
+  section was made from;
+- the release machine's proof for the heap's form (A.1, C.7): the integrator's `same-code` of
+  2026-11-07 01:23 on the merged trees, its two outputs read.
+
+The figures `keep` does not print — the heap's remainder against `zeroed-semispaces` at L0 and the
+scaling's added time inside a transaction — come from `keep --json`'s medians over the same
+records.
+
+**The rule** (A.1; A.2's thresholds and prices; the owner's decisions D69 item 4 and D70 item 2). A
+lever is kept when:
+- (i) on at least one machine it ships to, its threshold holds at both layouts, every gain the
+  threshold names below 1 − σ;
+- (ii) on every machine it ships to, no ρ₀ or ρ₁ of a target row or a guard row lies above 1 + σ;
+  for the heap's form, confined to Windows, the release machine's (ii) is C.7's proof that its code
+  did not change there;
+- (iii) its price holds: the heap's commit charge and the suites' peaks within 10 % of the base's
+  (D69 item 4 (iii)); LTO's clean build, binary and the gates' build steps recorded, not checked
+  (D64).
+
+Each lever's rules read its own pair over the base. The factorial's pairs (one lever over the other
+lever's pair) count only where that other lever is kept (A.1); neither LTO form is, so they are
+data below. Of thin and fat LTO the one kept would be the better by A.2's LTO row, the faster at
+both layouts should both pass (D70 item 2).
+
+### The verdicts at a glance
+
+| lever, form (measuring branch) | ships to | (i): the owner's Windows machine; the release machine | (ii): the owner's Windows machine | (ii): the release machine | (iii) | verdict |
+|---|---|---|---|---|---|---|
+| the heap's access path for Windows alone, B.1 (ii) (`measure/heap` `110de0b6`: WS-N4.1's `ws-n4.1` at `9441810e`, its fix `9f287e44` in it, onto K′) | the owner's Windows machine; the release machine by the proof | **true**: `interp`'s mean 0.726 / 0.723 (σ 0.014), the reference suite 0.794 / 0.793 (σ 0.019); — (A.2: the threshold is the Windows machine's) | **true**: none of the 153 rows of H01 to H15 outside D59's loops and publication above 1 + σ; that command read from H16 alone, as pre-registered: none of its 50 rows | **true, by the proof** (C.7): K′ and `measure/heap` have the same code, `same-code` exit 0 | the commit charge of `run --eval '3 + 4'` 118.0 MB, 1.000 / 1.000 of the base's; the suites' peaks 0.999 to 1.012 of the base's: within 10 % | **kept** |
+| D62's switch `--zeroed-semispaces` (on the heap's path; alone `measure/switch` `e0cafbcb`) | the owner's Windows machine | none of its own (A.2) | the default path's rows: the heap's form's, above | the switch alone has main's code (C.7); macOS does not know the option | 4 209.4 MB of commit under every switched configuration against the base's 118.0 (35.7 times): stated | **ships with the heap's form** (D69 item 3) |
+| thin LTO, B.3 (a) (`measure/lto` `4caec676`) | both | **true**: `interp`'s mean 0.842 / 0.834 (σ 0.013); **true**: 0.965 / 0.969 (σ 0.012) | true: none of its 184 rows above 1 + σ | **false**: 7 rows above 1 + σ, every one inside a transaction (8 without the disturbed runs) | the clean build 1.10 and 1.08 times the base's, the binary 1.038 and 0.996 of it: recorded (D64) | **not kept** (A.1 (ii)) |
+| fat LTO (`measure/lto-fat` `dc1adb71`; D70) | both | **true**: 0.760 / 0.754 (σ 0.016); **true**: 0.966 / 0.959 (σ 0.013) | true: none of its 89 rows | **false**: 3 rows above 1 + σ, every one inside a transaction (3 without) | 1.73 and 1.75 times; 1.006 and 0.912: recorded (D64) | **not kept** (A.1 (ii)) |
+
+**What ships**: the heap's access path for Windows alone and D62's switch with it, as WS-N4.1's
+branch has them; neither LTO form. A lever is kept, so ADR-027 E (a) follows (D69 item 1): ManyTalk
+0.2.2 at the round's end (below, "What ships").
+
+### The heap's access path for Windows alone (B.1 (ii); the owner's decisions D69 items 3 and 4)
+
+WS-N4.1's form, `measure/heap` (`110de0b6`, its branch at `9441810e` merged onto K′): on the
+reservation's arm alone every operation borrows the words the reservation has carved below its own
+bump pointer, through a view that is `&Space` off the arm; its fix `9f287e44` keeps the accessors'
+chain inlined on that arm (WS-N4.1's notes). Its threshold, its (ii) and its price are the owner's
+Windows machine's; on the release machine (ii) is C.7's proof (A.1).
+
+| rule | the owner's Windows machine | the release machine |
+|---|---|---|
+| (i): the reference suite or `interp`'s geometric mean at most 0.98 of the base's at both layouts, below 1 − σ (D69 item 4 (i)) | **true** at both layouts: `interp`'s mean over the sixteen loops 0.726 / 0.723 (σ 0.014; 1 − σ 0.986), every loop below 1 (0.441 to 0.855, `garbage` and its pauses the lowest); the reference suite 0.794 / 0.793 (σ 0.019; 32.85 / 32.77 s against 41.37 / 41.31) | — (A.2) |
+| (ii): no ρ above 1 + σ on its target and guard rows, its own pair over the base | **true**: H01 to H15 put no row of 18 of its 19 commands above 1 + σ (153 rows); the 19th, D59's `heap.d59-sched-loops-publication`, is read from H16 alone: none of its 50 rows (below) | **true, C.7's proof**: the release `manytalk` and image of K′ `e20529ff` and of `measure/heap` `110de0b6` have the same code sections (`decaf01bef4f0b03…`), the same 7 944 symbols with their sizes, `step::<Plain>` at `0x10009a1bc` (page offset 8 636) and `send_at::<Plain>` at `0x100080b40` (2 880) in both, and the same image (`d9f88bba…`): exit 0, the integrator, 2026-11-07 01:23. The files differ, printed and not checked (`096a6a30…` and `d1a60537…`, 5 063 408 bytes each: the panic locations' lines and the signature, WS-P5.1's finding 4). WS-N4.1 ran it on its branch too (its notes) |
+| (iii): the commit charge and the suites' peaks within 10 % of the base's (D69 item 4 (iii)) | **true**: `run --eval '3 + 4'`'s peak commit 118.0 MB at both layouts, 1.000 / 1.000; the reference suite's 1.000 / 0.999, the suite's on 63 workers 1.004 / 1.008, `data.suite-reference`'s 1.012 / 1.000 | — (A.2) |
+
+Its rows by command on the owner's Windows machine, `heap` over `base`, the lowest and highest ρ₀
+or ρ₁ (rows as `keep` reads them, a table's `ms` and per-iteration twins both):
+
+| command (rows) | ρ, lowest to highest | rows above 1 + σ |
+|---|---|---:|
+| `G.interp-reference` (17) | 0.446 to 0.855 | 0 |
+| `G.interp-1` (17) | 0.441 to 0.839 | 0 |
+| `G.suite-reference`: wall; peak commit | 0.794 / 0.793; 1.000 / 0.999 | 0 |
+| `G.suite-63-default`: wall; peak commit | 0.805 / 0.792; 1.004 / 1.008 | 0 |
+| `G.tx_costs` (13) | 0.743 to 0.805 | 0 |
+| `G.family_costs` on 1 and 15 workers, six commands (36) | 0.673 to 0.960 | 0 |
+| `heap.gc_costs`, ms of pause per MB live (9) | 0.342 to 0.435 | 0 |
+| `heap.commit` (9) | 0.160 to 1.056 | 0 |
+| `heap.d59-layers` (15) | 0.597 to 0.890 | 0 |
+| `heap.d59-sched-demo` (12) | 0.688 to 0.727 | 0 |
+| `heap.d59-sched-loops-publication` (50), H16 alone: the verdict's | 0.625 to 1.045 | **0** |
+| the same, H06 alone (three rounds), beside it | 0.625 to 1.094 | 4 |
+| `heap.charge`: wall; peak commit | 1.011 / 0.968 (σ 0.387); 1.000 / 1.000 | 0 |
+| `data.interp-reference` (17); `data.suite-reference`: wall, peak commit | 0.442 to 0.861; 0.800 / 0.787, 1.012 / 1.000 | 0 |
+
+**H16** (WS-P5.3's departure 5). Over H01 to H15 the heap's (ii) was false on exactly two rows, each
+in ms and in µs per iteration, both from H06's three rounds: D59's 15-worker round trips
+`(Task execute: [ i ]) value`, 1.090 / 1.000 (σ 0.087), and `([ i ] future) value`, 1.025 / 1.094
+(σ 0.079). H16 measured that command alone at five rounds, at the same layouts and seed, and read
+them 1.043 / 1.028 (σ 0.082) and 1.045 / 1.040 (σ 0.073): none of the command's 50 rows lies
+above 1 + σ. By the ruling, read from H16 alone and never combined with H06, (ii) on the owner's
+Windows machine is true.
+
+**The factorial's pairs, data** (A.1: they count only where an LTO form is kept; WS-P5.3's notes),
+`interp`'s mean and the reference suite, ρ₀ / ρ₁ (σ):
+
+| pair | `interp`'s mean | the reference suite | (ii) over the pair; its rows above 1 + σ |
+|---|---|---|---|
+| the heap with thin LTO over thin LTO's pair (`candidate` over `lto`) | 0.832 / 0.831 (0.019) | 0.878 / 0.887 (0.013) | false: two `heap.d59-layers` rows, ns per entry: a layer's write, undo-logged, its merge included, 1.306 / 1.656 (σ 0.484; 70.5 / 77.0 against 54.0 / 46.5 ns), and the attempt's write without a layer, 1.387 / 1.091 (σ 0.380; 64.5 / 60.0 against 46.5 / 55.0) |
+| the heap with fat LTO over fat LTO's pair (`candidate-fat` over `lto-fat`) | 0.930 / 0.920 (0.016) | 0.963 / 0.931 (0.020) | false: one row, `G.family_costs-15-10us` inside window 16, elapsed, 1.055 / 1.077 (σ 0.070; 287 / 293 against 272 / 272 ms) |
+| thin LTO with the heap over the heap's pair (`candidate` over `heap`) | 0.966 / 0.960 (0.019) | 0.963 / 0.972 (0.019) | false: two `heap.d59-layers` rows, ns per entry: a discarded layer's write and its replay, 1.481 / 1.506 (σ 0.367; 58.5 / 62.5 against 39.5 / 41.5), and the attempt's write without a layer, 1.697 / 1.519 (σ 0.380; 64.5 / 60.0 against 38.0 / 39.5) |
+| fat LTO with the heap over the heap's pair (`candidate-fat` over `heap`) | 0.974 / 0.960 (0.014) | 0.964 / 0.953 (0.019) | true |
+| both candidates over the base | 0.701 / 0.694 (0.019); 0.707 / 0.694 (0.011) | 0.765 / 0.771; 0.765 / 0.756 | true for both |
+
+The `heap.d59-layers` rows above are per-entry rows of a few tens of nanoseconds read in half
+nanoseconds, σ 0.37 to 0.48, on which the base's own layouts differ by up to −20.0 % and +18.8 %
+(WS-P5.3's finding 6). Should an LTO form be kept later, the heap's form would be read over its
+pair there, these rows among them.
+
+**The heap's remainder against `zeroed-semispaces`** (A.2, D62 item 4: recorded, not checked).
+`keep` reads it at both layouts, and with `zeroed` at L0 alone (D71) it reads no row (WS-P5.3's
+finding 5). From the same medians at L0, `heap-L0` over `zeroed-L0`: `data.interp-reference`'s
+geometric mean over its eight loops 1.027 (`loop` 1.026, `send` 1.038, `SmallInteger` 1.015,
+`Float` 1.075, `object` 1.032, `Array` 1.037, `garbage` 0.885, `Plain` 1.121), the reference
+suite's wall 1.080, the commit charge 0.028 of `zeroed`'s 4 209.4 MB and the reference suite's
+peak 0.042 of its. ADR-026's B.1 (d) read 1.035 / 1.024 and 1.121 / 1.070 against it.
+
+**Verdict: the heap's access path for Windows alone is kept.**
+- (i) holds on the owner's Windows machine at both layouts, `interp`'s mean 27 to 28 % below the
+  base's and the reference suite 21 %.
+- (ii) holds there, on every row of H01 to H15 but D59's loops and publication and on that
+  command's rows from H16 alone; on the release machine C.7's proof holds.
+- (iii) holds: its commit charge is the base's.
+
+### D62's switch (B.2; the owner's decisions D62 and D69 item 3)
+
+No keep rule of its own (A.2). Its commits come first on WS-N4.1's branch (to `8efd643c`, with its
+fix `12eafe2d`), every item under `cfg(windows)`, off by default, the option a usage error on
+macOS (D69 item 3 (i) (a)). Off, it is the heap's form, whose rows are read above; so it ships
+with the heap's form (D69 item 3). Alone on WS-N1.3's path it would have shipped only had the
+form not been kept (item 3 (ii)), and its own code on the release machine is main's: `same-code`
+read `measure/switch` `e0cafbcb` against K′ as the same code, exit 0 (the integrator, 01:23; its
+file `4a202fcd…`, printed, not checked).
+
+Its rows as data, at L0 (D71), each configuration's median over its reference's; under
+`--zeroed-semispaces` the heap's semispaces are zeroed allocations:
+
+| row | the heap under the switch over the base | the heap under the switch over the heap | the switch alone over the base | the switch alone over `zeroed` | `zeroed` over the base |
+|---|---:|---:|---:|---:|---:|
+| `interp`'s mean, the reference executor's eight loops | 0.731 | 1.012 | 0.887 | 1.260 | 0.703 |
+| the reference suite, wall | 0.808 | 1.011 | 0.922 | 1.245 | 0.741 |
+| the commit charge of `run --eval '3 + 4'` | 35.66 | 35.66 | 35.66 | 1.000 | 35.66 |
+| the reference suite's peak commit | 24.06 | 23.77 | 24.06 | 1.000 | 24.06 |
+
+**Its charge, stated**: 4 209.4 MB for every switched configuration, against the base's and the
+heap's 118.0 MB. The Windows build's help and getting-started's section 3 (WS-N4.1's paragraph,
+merged with its branch) say about 4 GiB of commit a process. Under the switch the heap's path runs
+`interp` at 1.012 of its own default and the reference suite at 1.011, and, by the same medians, at
+1.039 and 1.091 of `zeroed`'s.
+
+### Thin and fat LTO (B.3; the owner's decisions D64, D69 item 4 (ii) and D70)
+
+`[profile.release] lto = "thin"` (`measure/lto`) and `lto = "fat"` (`measure/lto-fat`), each with
+`[profile.optimised] lto = false`, onto K′. Both ship to both machines (A.2).
+
+| rule | thin LTO: the release machine | thin LTO: the owner's Windows machine | fat LTO: the release machine | fat LTO: the owner's Windows machine |
+|---|---|---|---|---|
+| (i): `interp`'s mean or a suite at most 0.98 at both layouts, below 1 − σ | **true**: `interp`'s mean 0.965 / 0.969 (σ 0.012); the reference suite 0.965 / 0.965 (σ 0.025); the suite on 15 workers 0.970 / 0.969 (σ 0.014) | **true**: 0.842 / 0.834 (σ 0.013); 0.871 / 0.869 (σ 0.011); on 63 workers 0.876 / 0.869 (σ 0.012) | **true**: 0.966 / 0.959 (σ 0.013); 0.974 / 0.956 (σ 0.025); 0.984 / 0.959 (σ 0.021) | **true**: 0.760 / 0.754 (σ 0.016); 0.795 / 0.812 (σ 0.020); 0.804 / 0.806 (σ 0.013) |
+| (ii) | **false**: 7 of its 85 rows above 1 + σ (below); without the seven disturbed runs 8 | true: none of its 184 rows, the heap's own target rows among them | **false**: 3 of 85; without the disturbed runs the same 3 | true: none of its 89 rows (the guard rows and the charge, D71) |
+| (iii), recorded (D64): the clean build at L0; `manytalk` at L0, its code sections | 17.1 s against 15.9 (1.08); 5 043 904 bytes (0.996), code 1.025 | 28.25 s against 25.62 (1.10); 5 280 768 bytes (1.038), code 1.052 | 27.7 s (1.75); 4 615 696 bytes (0.912), code 0.986 | 44.29 s (1.73); 5 117 440 bytes (1.006), code 1.032 |
+
+The release machine's rows above 1 + σ, as measured and without the seven disturbed runs, ρ₀ /
+ρ₁ / σ (bold above 1 + σ):
+
+| row | thin LTO | thin LTO, without | fat LTO | fat LTO, without |
+|---|---|---|---|---|
+| `G.family_costs-1-10us`, inside, window 0: elapsed | **1.037 / 1.044 / 0.024** | **the same** | **1.008 / 1.040 / 0.024** | **the same** |
+| `G.family_costs-1-10us`, inside, window 16: elapsed | **1.038 / 1.061 / 0.041** | **the same** | 1.022 / 1.009 / 0.041 | the same |
+| `G.family_costs-1-100us`, inside, window 0: elapsed | **1.040 / 1.049 / 0.046** | **the same** | 1.026 / 0.999 / 0.046 | the same |
+| `G.family_costs-1-100us`, inside, window 16: elapsed | **1.083 / 1.049 / 0.058** | **the same** | **1.059 / 1.031 / 0.058** | **the same** |
+| `G.family_costs-15-10us`, inside, window 0: elapsed | **1.058 / 1.037 / 0.020** | **1.058 / 1.038 / 0.020** | **1.037 / 1.030 / 0.029** | **1.029 / 1.031 / 0.029** |
+| `G.family_costs-15-100us`, inside, window 0: elapsed | **1.039 / 1.040 / 0.026** | **the same** | 1.004 / 1.010 / 0.068 | the same |
+| `G.family_costs-15-100us`, inside, window 16: elapsed | 1.010 / 1.010 / 0.020 | **1.015 / 1.010 / 0.010** | 1.010 / 1.000 / 0.020 | 1.015 / 1.000 / 0.020 |
+| `G.tx_costs`, owned read (3 000 × 1 000): inside | **1.023 / 1.018 / 0.018** | **the same** | 0.990 / 0.974 / 0.015 | the same |
+
+**Verdict: neither form of LTO is kept, by A.1 (ii) on the release machine.**
+- Both ship to both machines (A.2), so both need (ii) on both. On the release machine both read it
+  false, in the records as measured and without the disturbed runs alike. That decides, whatever
+  the owner's Windows machine reads.
+- (i) holds for both forms on both machines, and their prices are recorded (D64).
+- D70 item 2 chooses between forms that pass; neither passes, so thin against fat is data:
+  `lto_forms`' fat over thin reads 1.001 / 0.990 (σ 0.013) on the release machine and 0.902 /
+  0.904 (σ 0.016) on the owner's Windows machine.
+- The release profile stays main's, `lto = false` at one codegen unit; nothing changes in
+  `Cargo.toml`, and the gates' build steps have no LTO to record.
+
+**Every row above 1 + σ lies inside a transaction: a later round's question** (WS-P5.2's
+finding 1). The scaling's bodies run as the members of one transaction's family
+(`(1 to: k) parallelCollect:` inside `Transaction atomic:`), their inline loop outside it. The
+time a transaction adds over the inline loop, elapsed − inline loop at L0 / L1, ms, and thin LTO's
+extra per iteration of the body (K × L iterations: 1 000 000 for the 1 µs bodies, 5 000 000 for
+the 10 and 100 µs bodies):
+
+| body, workers, operation | `base` | `lto` | `lto-fat` | thin LTO's extra, ns an iteration |
+|---|---:|---:|---:|---:|
+| 1 µs, 1, inside, window 0 | 205 / 206 | 214 / 212 | 209 / 215 | 9.0 / 6.0 |
+| 1 µs, 1, inside, window 16 | 207 / 208 | 220 / 219 | 209 / 214 | 13.0 / 11.0 |
+| 1 µs, 15, inside, window 0 | 199 / 198 | 210 / 205 | 202 / 210 | 11.0 / 7.0 |
+| 10 µs, 1, inside, window 0 | 151 / 128 | 188 / 180 | 177 / 192 | 7.4 / 10.4 |
+| 10 µs, 1, inside, window 16 | 153 / 134 | 201 / 219 | 192 / 174 | 9.6 / 17.0 |
+| 10 µs, 15, inside, window 0 | 124 / 103 | 186 / 170 | 182 / 178 | 12.4 / 13.4 |
+| 100 µs, 1, inside, window 0 | 24 / 33 | 68 / 87 | 68 / 48 | 8.8 / 10.8 |
+| 100 µs, 1, inside, window 16 | 30 / 51 | 111 / 109 | 103 / 103 | 16.2 / 11.6 |
+| 100 µs, 15, inside, window 0 | 91 / 96 | 135 / 138 | 118 / 123 | 8.8 / 8.4 |
+
+What the records show of a cause:
+- thin LTO adds about 6 to 17 ns to every iteration a body runs inside the transaction, whatever
+  the body's length (fat LTO 2 to 15), while the same bodies' inline loops, outside any
+  transaction, read 0.92 to 1.02 of the base's (their median 0.986);
+- so the loss follows the iterations run inside an attempt, not the members' begin and commit. The
+  1 µs bodies' 1 000 000 iterations add 6 to 13 ms, within σ; the 10 and 100 µs bodies' 5 000 000
+  add 37 to 85 ms, thin LTO's six scaling rows above 1 + σ, where the members run one after another
+  (window 0, or one worker); on 15 workers in window 16 they run side by side, within 1 + σ;
+- `tx_costs`' owned read inside a transaction, thin LTO's seventh row, runs on the same path.
+
+The interpreter runs an attempt's steps in its in-attempt mode (`exec::step::<InAttempt>`, ADR-019
+C.1), whose placement the records do not hold: their hot functions are `step::<Plain>` and
+`send_at::<Plain>`. On the owner's Windows machine the same rows read 0.86 to 0.92 for thin LTO and
+0.74 to 0.87 for fat, so the loss is the release machine's. Nothing was measured for it.
+
+### Fat LTO on the owner's Windows machine: data, and a question for the owner
+
+ADR-027 ships LTO to both machines (A.2), so a form that passes on one machine alone is no verdict.
+On the owner's Windows machine both forms read (i) and (ii) true, and fat LTO gains the most of any
+form there:
+- `interp`'s mean 0.760 / 0.754 (σ 0.016), the suites 0.795 / 0.812 and 0.804 / 0.806; fat over
+  thin 0.902 / 0.904 (σ 0.016);
+- over the heap's pair (the factorial) 0.974 / 0.960 (σ 0.014), its (ii) true, so the heap with fat
+  LTO reads 0.707 / 0.694 of the base's; thin LTO over the heap's pair reads 0.966 / 0.960, its
+  (ii) false on two `heap.d59-layers` rows;
+- its clean build 1.73 times the base's (44.29 s against 25.62), its binary 1.006.
+
+**The question it raises, for the owner** (no design recommended): whether the Windows build alone
+should carry an LTO form, which would need a profile or a setting that the Windows build alone
+reads (Cargo's `[profile.release]` is one for every target, and its `lto` reaches every artifact
+the profile links: Found 4); and what the release machine's proof would then be. C.7's proof shows
+a change's Mac code unchanged; B.3 (c) refused a form whose shipped build is neither measured nor
+tested, so the Windows gates' and benches' builds would have to be the LTO'd ones.
+
+### The stack band (C.3)
+
+A row that moves by the band's size (ADR-025 H.5: 1.04 to 1.90) at one layout alone is named here
+with the slices' notes. Neither machine measured a layout again at the next seed: H16 measured a
+command again at the same layouts and seed, not a layout. The slice ran WS-P4.3's `band.py` over
+its own `keep` output and found the slices' lines.
+
+**The release machine** (WS-P5.2's finding 6): no lever's row above 1 + σ moves by the band's size
+at one layout alone. The six lines flagged are gains at one layout or the base's own move, none
+deciding a rule:
+- thin LTO's `G.family_costs-15-10us` inline loops outside a transaction, 0.934 / 0.995 (σ 0.084),
+  and inside window 16, 0.919 / 0.971 (σ 0.049);
+- fat LTO's the same outside, 0.921 / 0.972 (σ 0.058), and `tx_costs`' owned write repeated
+  outside, 0.999 / 0.946 (σ 0.039), in both its units;
+- the base's own layout move of +0.040 on `G.family_costs-1-100us`' inside window 16, elapsed.
+
+**The owner's Windows machine** (WS-P5.3's finding 6): 57 lines over H01 to H15.
+- 21 are lever rows that move by the band's size at one layout alone. Four lie above 1 + σ: the
+  heap's two D59 round trips on 15 workers, in two units each, which H16 read within 1 + σ (above).
+  The other 17 lie within it: 8 on D59's round trips, 4 on `heap.commit`'s rows, 3 on the commit
+  charge's wall, one on `heap.d59-layers` and one on the scaling.
+- 36 are the base's own layout moves: up to −20.0 % and +18.8 % on `heap.d59-layers`' per-entry
+  rows, −15.0 % on `heap.commit`'s zeroed `Vec`'s creation and +4.6 % on `G.interp-1`'s `object`
+  loop.
+- H16's own reading flags 24 lines. Two lie above 1 + σ, one row in two units of a configuration
+  that came along as data and is read for nothing (the ruling): the heap with thin LTO's
+  `([ i ] future) value` on 15 workers, 1.083 / 1.018 (σ 0.073). Thin LTO's own row there reads
+  1.071 / 0.993 (σ 0.091).
+
+### C.6: the inline loop's gap (WS-P5.2's finding 2)
+
+C.6's question: the scaling bench's inline loop of G.5's 10 µs bodies on 15 workers ran 5 % slower
+than the checks' runner's in P2.3's session (0.2.0's candidate) and alike in P4.5's (0.2.1's). Its
+rule, the two programs measured alternately in one hold on the tag v0.2.0's tree and on K′'s: "the
+gap back on 0.2.0's binary makes it 0.2.0's code; absent, P2.3's session". The doit is the checks'
+runner's, G.5's cold doit through `manytalk run` (`diag.inline-gap.doit`); the bench is each tree's
+own `family_costs --only scaling` on 15 workers (`diag.inline-gap.bench`).
+
+**Answered by its rule: 0.2.0's code.** On v0.2.0's tree, in H4, the bench's inline loop reads
+1.032 of the doit's (1.001, 1.028 and 1.041 by round), every round above it: the gap is back on
+0.2.0's binary, at 3.2 % against P2.3's 5 %. Both programs ran there as in P2.3's session, cold:
+v0.2.0's bench predates the warm rule (ADR-025 H.2), and its output names none. So the gap is not
+P2.3's session's. Which part of 0.2.0's code, the records do not show. The two programs differ in
+their invocation, which ADR-025 H.5's band (a process's stack placed by its command line and
+environment) would fit; the band is out (D60), and nothing measured it.
+
+**K′'s reading is not like with like** (a finding). On K′'s tree the bench reads 0.925 of the doit
+(0.922 to 0.974), its loop 837 ms against 905. There the bench's doits carry the warm rule: the
+driver passes `--warm-ms 300` to every bench, and K′'s bench inserts a busy-wait of 300 ms before
+the doit's clock (its command line 972 bytes against the doit's 840). The driver's doit, a probe,
+runs cold. So the records hold no cold reading of both programs on K′'s binary; P4.5's, on the
+same `manytalk` (WS-P4.5's L0), read them alike (888 against 890 ms). C.6's answer needs none: it
+rests on 0.2.0's binary. C.6's fix, every doit's `- doit:` line naming its command line's and
+environment's sizes, lets a later section compare its invocations.
+
+### The kit's findings (WS-P5.2's and WS-P5.3's)
+
+Each named, a follow-up or not:
+1. *`plan` under-costs the scaling's repeats* (WS-P5.2's finding 4, WS-P5.3's finding 2; WS-P5.1's
+   finding 2 foresaw it). No earlier hold bracketed the scaling, so `plan` costed its repeats at
+   zero: the release machine's H5 held 48.0 minutes against 34.8 projected, and the owner's Windows
+   machine's brackets repeated 0.20 to 0.42 of the scaling's timed runs. **No code follow-up**: the
+   round's holds are the bracketed records a later plan reads (`--repeats-from`).
+2. *D71 item 3's five rounds reach no row of `lever-lto`* (WS-P5.2's finding 3). On the release
+   machine thin LTO's target rows are A.1's guard rows, which D71 item 2 puts at three rounds; the
+   set as WS-P5.1 built it (1613f268), the projection the owner chose (5 holds, about 199 minutes),
+   reads them at three. The verdicts read the records as measured. **No follow-up for this round**:
+   a later round whose target rows are guard rows too states their rounds in its decision.
+3. *The smoke's heap stand-in made `plan` over-cost the heap's runs* (WS-P5.3's finding 3): the
+   form before its fix ran at 1.28 to 1.43 of the base's time. **No follow-up**: a plan projects
+   from what its smoke ran.
+4. *The driver cannot restrict a command to some of its configurations* (WS-P5.3's finding 4): H16
+   ran eight configurations for the heap's pair. **A follow-up for the kit**, should a later
+   re-measure need it; this round needs nothing of it.
+5. *`keep`'s heap remainder against `zeroed` needs both layouts* (WS-P5.3's finding 5): with
+   `zeroed` at L0 alone it reads no row, and both sections compute it at L0 from the medians. **A
+   follow-up for the kit**: a reading at L0 where the reference has L0 alone.
+6. *The background* (WS-P5.2's finding 5, WS-P5.3's finding 1): the owner's session and the Mac's
+   own services decided the release machine's starts; the owner's Windows machine's floors read
+   0.52 to 0.99 % against WS-P4.3's 0.40 to 0.70, 27.7 % of its bracketed runs kept marked.
+   **No follow-up**: recorded, never fought (D55).
+7. *`best`'s mask lands in either processor group* (WS-P5.3's finding 7, WS-P4.3's finding 7):
+   data. **No follow-up** of this round.
+8. *A follow-up script edited while it ran* (WS-P5.3's finding 8): the slice's own script.
+   **No follow-up**.
+
+### What ships, and what E says follows
+
+The round's levers, one form each:
+- **the heap's access path for Windows alone**, B.1 (ii): WS-N4.1's branch `ws-n4.1` at `9441810e`,
+  its fix `9f287e44` in it, as `measure/heap` measured it — on macOS the heap's code is main's
+  (C.7);
+- **D62's switch** `--zeroed-semispaces`, on the same branch before the path's commits, Windows
+  alone, off by default (D69 item 3 (i) (a)): it ships with the heap's form;
+- not thin LTO and not fat LTO: the release profile stays main's.
+
+A lever is kept, so **ADR-027 E (a) follows** (the owner's decision D69 item 1): ManyTalk 0.2.2 at
+the round's end.
+- The integrator merges WS-N4.1's branch with its documents.
+- WS-P5.5 re-takes the §34.4 baseline on the candidate, its reshuffle beside every row (ADR-026
+  C.2): `tools/baseline_check.py` refuses a baseline older than any code change, a Windows-only one
+  included.
+- ADR-024 D.4's run does not follow: the release profile does not change.
+- WS-H4.1 sets the version; the release gate runs over 1000 seeds on the release machine and, from
+  a `git clone`, on the owner's Windows machine; then the owner's acceptance, the tag and both
+  archives, replacing 0.2.1's (D45).
+- For the gates: their step 5 reruns `family_costs --only scaling`, whose brackets (C.2) nearly
+  double its invocation; `--brackets off` restores the earlier timing, the gate's choice (WS-P5.1's
+  finding 2).
+
 ## Commands
 
 ```

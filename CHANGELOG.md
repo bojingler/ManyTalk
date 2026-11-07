@@ -51,6 +51,13 @@ from 0.1.0 on.
   and both together in one factorial session, zeroed-semispaces and D62's switch as data, the
   sixteenth re-measuring two of D59's rows at five rounds as pre-registered. Both sections are in
   `crates/mt-conformance/benches/RESULTS.md`; the verdicts follow.
+- The levers' follow-ups' verdicts (ADR-027 A.1, A.2, E; slice WS-P5.4; documentation): the
+  heap's access path for Windows alone kept — on the owner's Windows machine `interp`'s mean 0.726
+  and 0.723 of the base's time at the two layouts, the reference suite 0.794 and 0.793, no row
+  slower, the commit charge unchanged, the release machine's code unchanged —, D62's switch
+  shipping with it; thin and fat LTO not kept: both gain on both machines, but on the release
+  machine both put rows inside a transaction above 1 + σ, so `lto` stays `false` (ADR-021 E.4 (c)'s
+  note). C.6's gap is 0.2.0's code. ManyTalk 0.2.2 follows (D69 item 1).
 - The runtime option `--zeroed-semispaces` of the Windows build (ADR-027 B.2; the owner's
   decisions D62 and D69; slice WS-N4.1): a process's two semispaces as zeroed allocations committed
   at once — about 4 GiB of commit per process from its start, where by default the heap commits as
