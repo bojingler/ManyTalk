@@ -364,24 +364,34 @@ policy's case (a), I.5) or tests `txn`.
 let a chain stay open for ever: a backward jump compares only the code epoch, `run_mode` spends a
 quantum and yields without resolving anything (`crates/mt-interp/src/lib.rs:1550–1563`), and the
 read set's filter keeps a polling loop from growing the logs (`tm.rs:455–459`). So in
-`f := self slowPure. flag value: 1. [ ack value = 1 ] whileFalse: [ ]`, against a process that
-waits for `flag` and then sets `ack`, `flag` would stay in the redo buffer and both processes would
-spin, where the reference execution finishes. The rule: when a quantum of the `Level0Chain` mode
-ends (`run_level0`, after `run_mode` answers `Step::Yield`, one compare per quantum), the chain is
+`f := self slowPure. flag value: 1. [ ack value = 1 ] whileFalse: [ ]`, against a process that waits
+for `flag` and then sets `ack`, `flag` would stay in the redo buffer and both processes would spin,
+where the reference execution finishes. The rule: when a quantum of the `Level0Chain` mode ends
+(`run_level0`, after `run_mode` answers `Step::Yield`, one compare per quantum), the chain is
 **resolved** — as a barrier resolves it, helping or waiting for its callees — when its redo buffer
 holds a write and the owner has run `LEVEL0_CHAIN_STEPS` steps since the chain's first buffered
 write (65 536 by default, the 64 quanta of 1 024 steps a pick runs: `RUN_ON_QUANTA`,
 `DEFAULT_QUANTUM`; a stream default WS-P6.2 sets), or when the owner is about to give its worker up
-(the pick's end, a preemption) with a write buffered, and in any case once the chain has been open
-for four times `LEVEL0_CHAIN_STEPS`. Soundness: a resolution is permitted at any instruction
-boundary — it is what every barrier does — and only shortens speculation. Progress: a buffered
-write is published within a bounded number of its owner's steps after its callees complete, and a
-callee's own completion is the reference execution's precondition for the write (a callee that
-does not terminate keeps the reference execution from reaching the write too, ADR-022 B.2); every
-wait a resolution makes is on the process's own attempts, which no Level 0 policy can starve
-(ADR-022 H.1), so no deadlock is manufactured (§26.4) and an infinite execution's projection holds
-every write its reference execution holds (§21.4). Test (corpus choice; N.3):
-`Level0ProgressTest >> testABufferedWriteReachesAPollingPeer`, the handshake above under both
+with a write buffered, and in any case once the chain has been open for four times
+`LEVEL0_CHAIN_STEPS`. The pick's end has its hook in the executor, not the interpreter (the
+re-check's finding 17): `run_quanta` decides it after `run_for` answered `Step::Yield`
+(`crates/mt-interp/src/executor.rs:714–723`: another quantum only while `ran < quanta`, no attention
+bit and `may_run_on`), so where it would return the yield for a process whose chain holds a buffered
+write it first calls the interpreter's chain resolution (`Interpreter::level0_end_of_pick`,
+WS-L2.1's), which resolves as a barrier does and answers either the yield, the chain closed, or
+`Step::Parked` when it must wait for a callee a helper runs, which `end_run` then parks under C.5's
+protocol — the yield turned into a park. When the attention word asks for a world stop the call is
+skipped — the stop comes first — and the next pick's end or the step bound resolves the chain.
+Soundness: a resolution is permitted at any instruction boundary — it is what every barrier does —
+and only shortens speculation. Progress: a buffered write is published within a bounded number of
+its owner's steps after its callees complete, and a callee's own completion is the reference
+execution's precondition for the write (a callee that does not terminate keeps the reference
+execution from reaching the write too, ADR-022 B.2); every wait a resolution makes is on the
+process's own attempts, which no Level 0 policy can starve (ADR-022 H.1), and an owner parked by it
+and woken at its callee's completion is runnable work that §27.2's general service guarantee
+entitles to a worker while its peers spin, so no deadlock is manufactured (§26.4) and an infinite
+execution's projection holds every write its reference execution holds (§21.4). Test (corpus choice;
+N.3): `Level0ProgressTest >> testABufferedWriteReachesAPollingPeer`, the handshake above under both
 executors, its chain resolved by the bound (`resolvedByBound`, R.1), finishing within the test's
 limit where the record as first written would deadlock.
 
@@ -426,18 +436,23 @@ sharing (`BoundaryViolation`) at the store's logical position, exactly as inside
 rules keep every segment's dependencies in its own range, which its release validates: **the read
 set's deduplication stops at a segment's boundary** — its 64-way filter (`ReadSet`, `tm.rs:449–466`)
 is cleared at every issue, as the undo log's is at a layer's entry (ADR-020 B.2), so a location an
-earlier segment read is recorded again in the later segment's range —; and **a read that the redo
-buffer would answer from an earlier, unreleased segment's write is a barrier**: the chain is
-resolved first and the read made after the earlier segment's release, since at the later release
-that location may hold another process's write, and nothing in the later segment's range would show
-it (a read of the segment's own buffered write needs no entry: the segment's events are placed
-together at its release, under that write's lock, D.3). A `Granted` cell — one the process borrows
-exclusively — is read plainly and written through `write_owned`'s undo, the holder's owner-only
-storage (`tm.rs:1348`). Because the reads go through the read version and its extension, the chain's
-provisional view of shared state is always one committed state (§24.2 item 1): a segment cannot
-compute on two fields from either side of another process's commit, so it cannot loop on a torn view
-or index out of bounds because of one (§24.4's memory safety; "zombie" execution excluded as TL2's
-opacity excludes it).
+earlier segment read is recorded again in the later segment's range —, and it is cleared again at
+the chain's first buffered shared write (the re-check's finding 15), so a location read before that
+write and read again after it is recorded again above `first_write`, where the release validates it
+(D.3 step 2): `ReadSet::record` skips an entry the filter shows recorded at the same version
+(`tm.rs:540–552`), which would leave `r2` of `r1 := L value. x value: 1. r2 := L value. y value: r2`
+on `r1`'s entry below `first_write`, unvalidated, and let a write of `L` between `r2`'s load and the
+release publish `y` from a stale read —; and **a read that the redo buffer would answer from an
+earlier, unreleased segment's write is a barrier**: the chain is resolved first and the read made
+after the earlier segment's release, since at the later release that location may hold another
+process's write, and nothing in the later segment's range would show it (a read of the segment's own
+buffered write needs no entry: the segment's events are placed together at its release, under that
+write's lock, D.3). A `Granted` cell — one the process borrows exclusively — is read plainly and
+written through `write_owned`'s undo, the holder's owner-only storage (`tm.rs:1348`). Because the
+reads go through the read version and its extension, the chain's provisional view of shared state is
+always one committed state (§24.2 item 1): a segment cannot compute on two fields from either side
+of another process's commit, so it cannot loop on a torn view or index out of bounds because of one
+(§24.4's memory safety; "zombie" execution excluded as TL2's opacity excludes it).
 
 **The chain's own allocations in a shared tag** (the review's finding 2). Inside a transaction,
 `AttemptAccess` treats an object of any label of the record as owner-only wherever it lives —
@@ -483,8 +498,8 @@ read, the read-version check (which maintains the tentative view, the condition 
 sentence asks for besides publication-time validation); at the resolution's start, the whole chain
 (D.2); and at each segment's release, under its coordination (D.3). Repeated accesses are
 deduplicated as the TM deduplicates them — the undo log's filter (one entry per first write of a
-unit while the filter remembers it), the read set's filter within a segment (C.2) — and a release
-validates each distinct orec once.
+unit while the filter remembers it), the read set's filter within a segment and on one side of the
+chain's first buffered write (C.2) — and a release validates each distinct orec once.
 
 **C.5 What M5 and M6 give, and the soundness argument.** The orecs cover shared storage only, and
 owned storage has rollback coverage only (§3.4.1) — which is all a segment needs, because nothing
@@ -549,16 +564,17 @@ between layer *k*'s marks and layer *k*+1's (the last layer's range ends at the 
    §4.15.6); an orec another holder has is settled by age as a commit's is (ADR-019 B.9), a
    give-way failing the release;
 2. **validate** every read entry of the segment made **after the chain's first buffered shared
-   write** — also when the segment itself wrote nothing: `Tx::commit`'s empty-buffer shortcut
-   places a transaction's reads at its `rv`, but such a read follows in program order a write that
-   is published only at a release after `rv`, so it must be current at its own segment's release
+   write** — also when the segment itself wrote nothing: `Tx::commit`'s empty-buffer shortcut places
+   a transaction's reads at its `rv`, but such a read follows in program order a write that is
+   published only at a release after `rv`, so it must be current at its own segment's release
    (§23.7.2: "each read at its justified position … the process's program order") —, and the code
    epoch. A read made before the chain's first buffered shared write needs no validation (the
    review's finding 8): nothing of the process is published between the chain's opening and it, so
    it is placed where it was made — a `Tx::read` current at its load —, as M8's continuation's reads
    were (ADR-022 E.3), and a chain that buffers no shared write never recovers by interference,
    where `restricted` tolerated it too. The record keeps the read set's length at the chain's first
-   `Tx::write` (`first_write`, B.2);
+   `Tx::write` (`first_write`, B.2), and the read set's filter is cleared there (C.2), so every read
+   made after that write has its entry above the mark;
 3. **write back** the segment's redo entries in program order (a unit of a byte or word object
    whole, SeqCst);
 4. **release** every orec as an ordinary write releases it, `Unlocked(max(GVC + 1, v + 1))`
@@ -637,7 +653,7 @@ y value: (self combine: r with: s).   "segment 2: write buffered"
 
 | Step | Transition (§23.7.5) | What ManyTalk does |
 |---|---|---|
-| 1 | validate the whole candidate | `#level0Validated`: both segments' reads current |
+| 1 | validate the whole candidate | `#level0Validated`: the reads after the chain's first buffered write — segment 2's read of `anotherInput` — current, the read of `input` before it placed where it was made (D.3 step 2) |
 | 2 | publish `x := 4`, retain a continuation after it | slot 1 accepted; segment 1 released (`x` written; the read of `input`, made before the chain's first buffered write, placed where it was made, D.3 step 2); slot 2's rewind point lies after it; `#level0Published` |
 | 3 | B writes `anotherInput := 20`, ordered before A's unestablished second read | the script holds A at `#level0Published` and lets B, a process started before the chain and parked at its own checkpoint, write |
 | 4 | revalidate the remaining suffix: the read of 10 is not justified | slot 2 accepted; segment 2's release fails at its step 2 |
@@ -967,16 +983,18 @@ Digests alone see that only when it changes an outcome. So M9 adds the recorder 
 `level0-stats` is not). Under `--reference` (one worker, so the recording order is the execution's
 order) and `--level0=broad`, the measuring binary records §21.2's first bullet for shared storage in
 **projection order**: an ordinary read or write of a cell, a `var` binding, a region-0 slot or a
-shared region's slot at its execution, by every process; a segment's reads and writes at its
-release, in program order; nothing of a recovered segment (§21.3 removes discarded provisional
-events). Each event is `(process, sequence, kind, location, value)` (the review's finding 5): the
-kind `init`, `read`, `write` or `final`; the sequence a per-process counter of the process's shared
-events taken at execution and carried to the release, never reused, so a recovered segment's numbers
-are skipped, not repeated; the location named by its object's identity hash and its unit; the value
-an immediate's bits or a referent's identity hash, both stable across collections. The trace
-workloads write **unique values** — each a SmallInteger encoding the writer, the program point and
-the iteration —, and the recorder logs every location's initial value when a workload declares it
-and its final value when the workload ends. The checker, `tools/level0_diff.py trace LOG…`, verifies
+shared region's slot at its execution, by every process; a segment's reads made before the chain's
+first buffered shared write at their execution too, where D.3 step 2 places them (the re-check's
+finding 16), and its later reads and its writes at its release, in program order; nothing of a
+recovered segment (§21.3 removes discarded provisional events). Each event is
+`(process, sequence, kind, location, value)` (the review's finding 5): the kind `init`, `read`,
+`write` or `final`; the sequence a per-process counter of the process's shared events taken at
+execution and carried to the release, never reused, so a recovered segment's numbers are skipped,
+not repeated; the location named by its object's identity hash and its unit; the value an
+immediate's bits or a referent's identity hash, both stable across collections. The trace workloads
+write **unique values** — each a SmallInteger encoding the writer, the program point and the
+iteration —, and the recorder logs every location's initial value when a workload declares it and
+its final value when the workload ends. The checker, `tools/level0_diff.py trace LOG…`, verifies
 that every read returns the value of the latest earlier `write` or `init` of its location in the log
 (a read of a location without one is an error, not "initial"); that every process's sequence numbers
 increase through the log (program order, §23.7.2); that no written value appears twice (a repeated
@@ -1226,11 +1244,18 @@ retracted, that a recovery never selects a checkpoint behind the frontier, that 
 locks is released, that an ordinary writer meeting a held orec waits and then writes with no
 ownership failure (`F-34.3-130`'s progress leg, which no script can order: no checkpoint lies inside
 the one-step release, and the reference executor has one worker; the review's finding 14), and that
-the transactional reader sees a release's writes all or none, with seeded defects (a release without
-step 2's validation, the empty-buffer shortcut, a recovery to slot 1 after slot 1's release) as
-`level0_model` has them. ADR-015 §6 asks a model check of a new hand-over primitive; the release is
-the TM's commit protocol with an ordinary release and the chain is the owner's alone, so the model
-checks the new composition, not a new hand-over.
+the transactional reader sees a release's writes all or none — **an implementation property of the
+coordinated release, not a guarantee** (§23.7.1's last sentence; E.2's first bullet: a segment is no
+atomic region), which the model checks to catch a release that breaks its own protocol, which no
+corpus test and no document asserts, and which is dropped with the coordination under O.6's off-ramp
+2 (the re-check's finding 18) —, with seeded defects (a release without step 2's validation, the
+empty-buffer shortcut, a recovery to slot 1 after slot 1's release, a filter left uncleared at the
+chain's first buffered write); and `level0_rows.rs`' leg of the re-check's finding 15:
+`r1 := L value. x value: 1. r2 := L value. y value: r2` in one segment, another process writing `L`
+after `r2`'s load and before the release, the release failing at step 2 and the segment recovered,
+`y` never published from the stale read as `level0_model` has them. ADR-015 §6 asks a model check of
+a new hand-over primitive; the release is the TM's commit protocol with an ordinary release and the
+chain is the owner's alone, so the model checks the new composition, not a new hand-over.
 
 **N.4 The stage-8 gate as one command**, `scripts/stage8-gate.sh [--seeds N] [--out DIR] [--dry-run]
 [--no-build] [--test-threads N] [--skip-stage7] [--stage7-out DIR]` (WS-D9.3), derived from
@@ -1414,13 +1439,15 @@ merges second rebases.
   set by the numbers, the go/no-go table); **WS-H5.2** (M). Merge order (the review's finding 9):
   WS-L2.4 first, then WS-L2.3 and WS-D9.2's recorder hooks, rebased on it — all three touch
   `mt-interp/src/level0.rs` —; D9.2 and D9.3 work beside L2.4 and merge after it, as the critical
-  path has them. **At the round's end, the Windows check** (the integrator, on the owner's
-  Windows machine; the review's finding 7): a `git clone` of a bundle of round 2's main, then
+  path has them. **At the round's end, the Windows check** (the integrator, on the owner's Windows
+  machine; the review's finding 7), once every round-2 slice but WS-P6.2 has merged — WS-P6.2
+  measures meanwhile, and its merge and its table's hand-over to the owner wait for the check (the
+  re-check's finding 19): a `git clone` of a bundle of round 2's main, then
   `scripts/stage8-gate.sh --seeds 50` at 63 workers and the machine's test threads, which runs the
   stage-6 and stage-7 gates inside it — about 1 h 30 min by 0.2.2's numbers there (the fixed parts
   of the stage-6 and stage-7 gates about 1 850 s and 680 s, their soaks about 4.5 s and 5.4 s a
-  seed, stage 8's like stage 7's, the build beside them; ADR-027 "Verification at the release"),
-  to be measured by the run —, so that a race at 63 workers or a Windows-only failure of the new
+  seed, stage 8's like stage 7's, the build beside them; ADR-027 "Verification at the release"), to
+  be measured by the run —, so that a race at 63 workers or a Windows-only failure of the new
   release protocol or the new gate is found before round 3, not at the candidate's gate. Its
   findings go into a fix before WS-P6.2's table goes to the owner.
 - **Round 3** (integrator): the merges; **the owner's go/no-go on WS-P6.2's table** (L.5); if kept:
@@ -1491,16 +1518,17 @@ machine's from a `git clone` (D52's "verified"), both over 1000 seeds with step 
 
 - **The release machine** binds every check (D39): every slice's measurement, WS-D9.3's rehearsal,
   WS-P6's sections and the release gate.
-- **The owner's Windows machine** is needed on **two days** (the review's finding 7): **first at
-  the end of round 2**, the day round 2's last slice has merged, for the Windows check of O.5 —
-  about 1 h 30 min, a `git clone` and `stage8-gate.sh --seeds 50` at 63 workers —; **then in round
-  3, on the day the release candidate's gate runs**, after WS-P6.3 has measured the candidate, for
-  the release gate over 1000 seeds from a `git clone` (about 5 h 30 min, N.4). No slice before the
-  first day needs it: WS-L2.1's code is portable (`mt-authority`'s TM and `mt-process`'s logs carry
-  no platform code), `scripts/check.sh` compiles and lints the Windows targets on the Mac (ADR-024
-  A.5), the 63-worker soak runs on the release machine (O.5), WS-K12's items are verified on the
-  Mac, and the processor-groups follow-up is deferred (M row 3b). The integrator names each date to
-  the owner a day ahead; between them the owner may keep the machine disconnected.
+- **The owner's Windows machine** is needed on **two days** (the review's finding 7): **first at the
+  end of round 2**, the day every round-2 slice but WS-P6.2 has merged, for the Windows check of
+  O.5, before WS-P6.2's table goes to the owner — about 1 h 30 min, a `git clone` and
+  `stage8-gate.sh --seeds 50` at 63 workers —; **then in round 3, on the day the release candidate's
+  gate runs**, after WS-P6.3 has measured the candidate, for the release gate over 1000 seeds from a
+  `git clone` (about 5 h 30 min, N.4). No slice before the first day needs it: WS-L2.1's code is
+  portable (`mt-authority`'s TM and `mt-process`'s logs carry no platform code), `scripts/check.sh`
+  compiles and lints the Windows targets on the Mac (ADR-024 A.5), the 63-worker soak runs on the
+  release machine (O.5), WS-K12's items are verified on the Mac, and the processor-groups follow-up
+  is deferred (M row 3b). The integrator names each date to the owner a day ahead; between them the
+  owner may keep the machine disconnected.
 - **The owner's Linux machine** is not a shipped platform and no M9 slice needs it.
 
 ### R. Primitives, checkpoints and diagnostics (ADR-022 N)
@@ -1550,9 +1578,9 @@ is; `docs/conformance.md`'s statement repeats it for them. The web tools need no
   segment by segment under coordination at resolution, a segment that lost its justification
   recovered to its issue and re-executed inline, a released one never retracted or repeated.
 - Soundness rests on two facts the record states and the model checks: the callee reads nothing the
-  continuation can write (M8's guards), so owned storage needs rollback coverage only; and a
-  release validates every read of its segment under the locks of its writes, so a stale suffix is
-  never published.
+  continuation can write (M8's guards), so owned storage needs rollback coverage only; and a release
+  validates every read of its segment made after the chain's first buffered write under the locks of
+  its writes, the earlier reads placed where they were made, so a stale suffix is never published.
 - The stage's eight rows become testable — five on the transition sequence of §23.7.5 under the
   deterministic form, one on coordination, two on resources — and the oracle gains a trace check of
   the projection's sequential consistency beside the differential.
@@ -1667,6 +1695,25 @@ integrator ruled on them the same day, and every one is applied here, none rejec
     `level0_chain_model`'s property, the corpus leg unordered under `--parallel`; J.4 item 1 says
     where a site's lesson lives (the predictor's record, consulted on the eligible path only) and
     what it costs (one key compare per candidacy).
+
+**The re-check** (2026-11-08, of c3749163): findings 1 to 7 and 9 to 14 resolved — B.7 and C.2
+tested adversarially and holding —, 8 applied but opening 15; the record mergeable as Proposed once
+15 is fixed, with 16 to 19 in the same pass, all applied here:
+
+15. *Major — a read after the first buffered write could escape validation.* C.2 and D.3 step 2:
+    the read set's filter is cleared at the chain's first buffered write as at an issue, so a
+    re-read after it records an entry above `first_write`; C.4 follows; a `level0_rows.rs` leg and a
+    seeded defect of `level0_chain_model`.
+16. *Minor — K.2, D.7 and the Consequences stale after 8.* The recorder logs reads before the
+    chain's first buffered write at their execution; D.7's step 1 and the Consequences say which
+    reads a release validates.
+17. *Minor — the pick's end had no hook.* B.7: `run_quanta`, where it would return the pick's
+    yield, calls the chain's resolution, a wait turning the yield into a park, a world stop
+    skipping it; progress after the park rests on §27.2's service guarantee.
+18. *Minor — the model's all-or-none reader.* N.3: labelled an implementation property of the
+    coordinated release, asserted by no corpus test or document, dropped under off-ramp 2.
+19. *Minor — the Windows check and WS-P6.2.* O.5 and Q: the check runs once every other round-2
+    slice has merged, and WS-P6.2's merge and its table wait for it.
 
 The review's appreciations — C.5's central argument, D.3's always-validating release without a
 clock tick, D.5's frontier, D.7's table, `broad` beside an unchanged `restricted`, the inventory of
