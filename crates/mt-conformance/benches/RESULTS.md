@@ -20287,6 +20287,513 @@ reshuffle 9.42×, 8.94× and 5.50× beside them, reported and never checked. Wit
 verdict, the gate's rerun of `family_costs --runs 3 --only scaling` (3.1 % before, 1.8 % after)
 reading 9.55×, 8.72×, 5.28×, each passing.
 
+## The levers' follow-ups (ADR-027): the release machine
+
+*ADR-027's LTO levers on the release machine (A.2, B.3, C.6, D.3; the owner's decisions D69 to
+D71): the set `lever-lto` over the base pair K′ and the pairs of thin and fat LTO at two code
+layouts, A.1's guard rows at three rounds, the clean build at L0, and C.6's diagnostic of the
+inline loop's gap on the tag v0.2.0's tree beside K′'s. Slice WS-P5.2's section. The heading names
+no baseline, so `tools/baseline_check.py` keeps reading the release tree's section.*
+
+ADR-027's levers on the release machine (D.3), slice WS-P5.2, measuring only: the kit's driver ran
+`lever-lto` as the owner's decision D71 has it — the base K′, thin LTO (`lto`) and, by the owner's
+decision D70, fat LTO (`lto-fat`), each at two code layouts (ADR-026 C.1), alternating run by run.
+On this machine thin LTO's target rows (A.2: `interp` under both executors, the reference suite,
+the suite at the default worker count, the scaling on 1 and 15 workers) are A.1's guard rows, and
+D71 item 2 puts the guard rows at three rounds, so every row here has three; `tx_costs` is a guard
+row alone. Five holds of the plan below, the inline gap's two programs (C.6) in one of them. This
+section gives numbers and `keep`'s output only; the verdicts are slice WS-P5.4's. The heap's form
+(B.1) is shown on this machine by its code (C.7's `same-code`, WS-N4.1's), not by holds.
+
+**The commits.** Each build is a `git archive` of the commit the driver's `--build ROLE=COMMIT`
+names, in a tree of its own. The measuring branches merge each lever's branch onto K′, so that every
+measured build contains the kit (D.1; P4.1's finding 2); they are never merged into main.
+
+| role | commit | what it is |
+|---|---|---|
+| `base` | K′ `e20529ff` | main with slice WS-P5.1 merged, no shipped code changed: its default build is main's byte for byte (below) |
+| `lto` | `measure/lto` `4caec676` | B.3 (a), thin LTO: `[profile.release] lto = "thin"` and `[profile.optimised] lto = false` (`lever-lto-thin` d35594d6 onto K′) |
+| `lto-fat` | `measure/lto-fat` `dc1adb71` | B.3 (b), fat LTO, measured beside thin by the owner's decision D70: `lto = "fat"`, the same `optimised` line (`lever-lto-fat` 0f569fa9 onto K′) |
+| `v0.2.0` | the tag `v0.2.0` `7f80d796` | C.6's diagnostic alone: 0.2.0's tree, built as Cargo builds it, its own image; in H4 only (`--build v0.2.0=v0.2.0`) |
+
+**The machine:** `hw.model` `Mac16,6`, as `tools/machine.py describe` names it: "Apple M4 Max
+(macOS, Mac16,6): 16 cores (12 performance, 4 efficiency), 16 logical processors
+(available_parallelism 16); 128 GiB of memory; caches performance cores: L1i 192 KiB, L1d 128 KiB,
+L2 16 MiB shared by 6, 128-byte lines; efficiency cores: L1i 128 KiB, L1d 64 KiB, L2 4 MiB shared by
+4, 128-byte lines" — the release machine of the sections above. It ran macOS 27.2 (build 26B123,
+Darwin 27.2.0) with 16 KiB pages, the driver's `state` reading the same at every hold, on AC power,
+the battery at 80 % and not charging. macOS's High Power mode was on (`pmset` `powermode 2`), and
+idle sleep was held off by `caffeinate` (the slice's own, gone with each hold).
+
+**The toolchain and the builds.** `rustc 1.99.1 (58cf8f9c3 2026-10-13)` (LLVM 23.1.1) and `cargo
+1.99.1 (5f94df478 2026-08-27)`, checked by the driver at every hold. Every tree was built before the
+first hold, 18:50 to 18:54 on 2026-11-06, by one `--only no-such-command --no-hold` part without the
+lock, and every hold found them fresh (no build, no image written). Every tree of K′, thin and fat
+LTO builds main's image `d9f88bbadba889b3…6fe724` (12 810 912 bytes) from its corpus; the tag
+v0.2.0's tree builds its own, `469685d6b76299dd…bfe8` (12 810 920 bytes). The base's L0 is main's
+`manytalk` byte for byte, `096a6a305cb31cab…`, 5 063 408 bytes, checked by the driver's
+`--expect-default 096a6a305cb31cab` at the prebuild part and every hold. L1 is each commit built
+with `-C metadata=placement-1`, C.1's N = 1 on this machine (ADR-027's notes of P5.1). Every build
+of K′, thin and fat LTO is one codegen unit by its `Cargo.toml` (D67), so B.2's check ran at each
+L1 (C.3) and found that the seed moves `step::<Plain>` within its page in all three: every L1 is the
+reseeded build (none is `fn-32`). The tag v0.2.0's tree predates D67 and builds at sixteen units,
+at L0 alone; its code sections are 0.2.0's (`2e0dcf22…`, the same as K's in "The platform levers
+(ADR-026): the release machine"). The code sections are `__TEXT`'s `__text`, `__stubs` and
+`__stub_helper`, the latter two 1 740 and 1 764 bytes in every build. The hot functions' addresses
+come from `nm`, with their offsets in a 16 KiB page; every binary is the one P5.1's smoke built from
+the same trees:
+
+| build | commit | flags | `manytalk` SHA-256, bytes | code sections' SHA-256; `__text`, bytes | `step::<Plain>` (offset in a 16 KiB page) | `send_at::<Plain>` (offset) |
+|---|---|---|---|---|---|---|
+| `base-L0` | `e20529ff` | none | `096a6a30…`, 5 063 408 | `decaf01b…`; 3 241 916 | `0x10009a1bc` (8 636) | `0x100080b40` (2 880) |
+| `base-L1` | `e20529ff` | `-C metadata=placement-1` | `49349ff0…`, 5 062 992 | `a198969d…`; 3 242 172 | `0x10009968c` (5 772) | `0x100080b40` (2 880) |
+| `lto-L0` | `4caec676` | none | `e88f824b…`, 5 043 904 | `e4743a1c…`; 3 324 236 | `0x1001805c8` (1 480) | `0x100165780` (6 016) |
+| `lto-L1` | `4caec676` | `-C metadata=placement-1` | `e542b819…`, 5 043 904 | `c46358d0…`; 3 324 684 | `0x10017fb20` (15 136) | `0x100165800` (6 144) |
+| `lto-fat-L0` | `dc1adb71` | none | `cefff5a4…`, 4 615 696 | `e534af1f…`; 3 194 964 | `0x100207470` (13 424) | `0x100187dc0` (15 808) |
+| `lto-fat-L1` | `dc1adb71` | `-C metadata=placement-1` | `c4650186…`, 4 616 944 | `a3f5f50f…`; 3 195 284 | `0x1002054b8` (5 304) | `0x100184e00` (3 584) |
+| `v0.2.0-L0` | `7f80d796` | none | `580d0f21…`, 6 070 560 | `2e0dcf22…`; 3 669 692 | `0x10010246c` (9 324) | `0x100099ec0` (7 872) |
+
+**The protocol** (D.3; ADR-026 C.3, ADR-025 D.4, D.5 and D.7 as the kit runs them). The plan is
+`platform_study.py plan lever-lto` from WS-P5.1's smoke and no-op records on this machine, the
+repeats from WS-P4.2's ten holds: 5 holds, 198.8 projected minutes, the largest 46.2 — D71's. Each
+hold is one invocation of `python3 tools/platform_study.py run lever-lto --only IDS` with
+`--seed 1 --warm-ms 300 --expect-default 096a6a305cb31cab`, `--build base=K′`,
+`--build lto=measure/lto`, `--build lto-fat=measure/lto-fat`, `[--build v0.2.0=v0.2.0]`,
+`--out DIR`, `--lock tmp/locks/MEASURING` and `--builds DIR` (the run line of P5.1's notes), run
+from the slice's worktree at K′, whose driver is main's; the `v0.2.0` role is named in H4 alone, the
+hold of `diag.inline-gap`. The slice's scratch wrapper (WS-P4.2's) started each one outside the lock
+once the lock was free, no `rustc` or `cargo` process ran on the Mac, the round's commits resolved
+as recorded, and every reading read below 5 % for 60 s in a row (WS-P4.2's start rule, D.3; a
+reading every 2.3 s, `top`'s second sample; from 19:47, at the integrator's word, one reading every
+90 s while the Mac read 5 % or more). It bounded each hold to 60 minutes from the driver's taking of
+the lock (never needed) and re-projected it once, after its first round, from that round's own
+times, to stop it at 57 minutes or more for a split by `--only` (none was split). The driver takes
+the lock (its pid inside), checks the toolchain, finds the builds fresh and checks the default
+build. It reads the hold's floor: ten readings of the total CPU usage, user + sys of
+`top -l 2 -n 0 -s 2`'s second sample, whose median must lie below the release machine's 5 % (D55); a
+part whose floor is refused retries once with `--no-build` (ADR-026 B.6 item 2). It runs its
+commands, each from a quiet reading (up to 60 s of settling) as a process tree, and records each run
+as one line of JSON. The builds alternate run by run between invocations, their order reversed every
+other round; every command has three rounds. `platform_costs` and, since ADR-027 C.2,
+`family_costs`' scaling bracket every timed run with a reading before and after it, repeat a run
+read at 5 % or more once, and keep it marked when the repeat reads so; the inline gap's bench runs
+unbracketed (`--brackets off`, as v0.2.0's bench and P2.3's, P4.5's runs). `tx_costs` marks a
+section and repeats nothing. The driver repeats a marked suite run once, both tries recorded, and
+`keep` reads the second. **The warm rule** (ADR-025 H.2): every doit busy-waits 300 ms before its
+clock, and every in-process timed run spins as long (`--warm-ms 300`). The records stay outside the
+repository (E).
+
+**Before the holds** (the brief's checks, outside the holds): the prebuild part
+(18:49:56 to 18:54:01, exit 0), the default build's check and the images as above; and one
+`family_costs --bodies` command end to end (18:54 to 19:01, under the lock, data): `run lever-lto
+--only G.family_costs-1-10us --no-hold --runs 1` over all six builds, each invocation about 56 s,
+the bench printing the 10 µs rows alone (three operations, inline loop and elapsed) and `keep`
+pairing all six rows across the six builds — the end-to-end check slice WS-P5.1 could not run.
+
+**The holds** (2026-11-06 to 07, CET). The lock column runs from the driver's taking of the lock
+to its release. The floor gives the median and range of the hold's ten readings. A command's
+readings are the driver's, before it (the last of its settling) and after it; **marked** means a
+reading of 5 % or more. Bracketed runs are `platform_costs`' and the scaling's timed runs, one
+figure per command. Suite runs repeated counts the second tries; `keep` reads the second.
+
+| hold | `--only` | the lock | the floor, % (ten readings) | commands: runs, seconds; the driver's readings before / after, % | bracketed runs: repeated, kept marked | suite runs repeated | exit |
+|---|---|---|---|---|---|---|---:|
+| H1 | `G.interp-reference,G.interp-1,lto.build` | 20:13–21:01 (48.4 min) | 5.81 refused; the retry 3.50 (3.18–4.62) | `G.interp-reference` 18 runs, 1 225 s, 3.5–4.9 / 3.1–18.2, 7 marked; `G.interp-1` 18 runs, 1 076 s, 2.8–5.0 / 3.1–9.9, 7 marked; `lto.build` 9 runs, 182 s, 3.6–5.0 / 3.3–5.5, 3 marked | 144: 60, 50; 144: 54, 47 | — | 0 |
+| H2 | `G.suite-reference,G.suite-15-default` | 21:56–22:20 (23.9 min) | 2.58 (1.85–10.53) | `G.suite-reference` 23 runs, 612 s, 2.0–4.8 / 1.9–15.4, 5 marked; `G.suite-15-default` 21 runs, 571 s, 1.9–4.3 / 2.0–15.6, 3 marked | — | 5 of 23; 3 of 21 | 0 |
+| H3 | `G.tx_costs,G.family_costs-1-1us,G.family_costs-15-1us` | 22:22–23:09 (47.6 min) | 2.39 (1.77–3.54) | `G.tx_costs` 18 runs, 834 s, 2.4–4.3 / 2.0–5.7, 3 marked; `G.family_costs-1-1us` 18 runs, 890 s, 2.1–8.2 / 2.1–13.4, 5 marked; `G.family_costs-15-1us` 18 runs, 774 s, 2.2–4.3 / 1.9–14.1, 2 marked | 162: 18, 17; 162: 11, 7 | — | 0 |
+| H4 | `G.family_costs-1-10us,G.family_costs-1-100us,diag.inline-gap.bench,diag.inline-gap.doit`; `--build v0.2.0=v0.2.0` | 23:11–23:57 (46.1 min) | 2.64 (1.97–3.48) | `G.family_costs-1-10us` 18 runs, 1 106 s, 2.1–4.9 / 1.8–9.5, 3 marked; `G.family_costs-1-100us` 18 runs, 1 065 s, 2.4–4.8 / 2.2–11.6, 2 marked; `diag.inline-gap.bench` 6 runs, 323 s, 2.3–3.8 / 2.6–3.6; `diag.inline-gap.doit` 6 runs, 7 s, 2.2–4.1 / 2.2–2.9 | 162: 22, 17; 162: 11, 8 | — | 0 |
+| H5 | `G.family_costs-15-10us,G.family_costs-15-100us` | 00:02–00:50 (48.0 min) | 2.71 (1.10–4.24) | `G.family_costs-15-10us` 18 runs, 1 240 s, 3.1–5.0 / 3.2–17.8, 8 marked; `G.family_costs-15-100us` 18 runs, 1 251 s, 3.2–4.9 / 3.0–22.9, 9 marked | 162: 73, 66; 162: 86, 75 | — | 0 |
+
+Five holds, 214.0 minutes of the lock (20:13 on 2026-11-06 to 00:50 on 2026-11-07), the longest
+48.4 minutes; every run of every hold exited 0 (227 runs), and every hold's floor read 2.39 to
+3.50 %, H1's after the driver's retry. Each hold re-projected itself after its first round at 39.6,
+25.7, 53.2, 47.6 and 42.4 minutes (the plan's 45.1, 27.0, 46.2, 45.7 and 34.8): none reached 57,
+none was split. Every hold's record names K′ as the checkout, the same builds and the same images,
+and the default build's check held at every hold.
+
+The Mac's background decided when the holds could start, and three times it reached into them:
+- the owner's session from 19:01 (WindowServer 15 to 35 % of a core, `coreaudiod` about 9 %,
+  Terminal about 5 %, `avconferenced` about 3 %), beside the session of the agents driving the round
+  (about 17 % of a core): readings of 5.0 to 22.9 %, median 6.0 %, for 45 minutes;
+- macOS's media analysis (`mediaanalysisd`, about 3.2 cores) about 19:54 to 20:05;
+- inside H1's second round, `runningboardd` (about 11 %), `homed` (about 7 %) and `coreaudiod`
+  (about 8 % of a core), about 20:29 to 20:38;
+- an XProtect scan (`XProtectRemediatorMRTv3` about 72 %, `trustd` about 28 % of a core) about
+  21:22 to 21:30, and Spotlight's knowledge updater (`spotlightknowledged.updater`, about 95 %)
+  about 21:44 to 21:54, before H2;
+- inside H3, Spotlight (`corespotlightd`, about 2 cores) about 22:32 to 22:36;
+- inside H5's last round, `mediaanalysisd` and WindowServer, about 00:32 to 00:47.
+
+So 40 % of H1's bracketed runs were repeated and 34 % kept marked, H5's 49 and 44 %, H3's 9 and 7 %,
+H4's 10 and 8 %. The runs a lasting disturbance touched — a settle of ten readings or more before
+the run (the slice's watch rule, WS-P4.2's) — are seven: two in H1 (`G.interp-reference` and
+`G.interp-1`, base-L0, round 1), one in H3 (`G.family_costs-1-1us`, lto-fat-L1, round 0) and four in
+H5 (`G.family_costs-15-10us` base-L1, lto-L0 and lto-fat-L0, `G.family_costs-15-100us` base-L0,
+round 2). `keep` read without them is given beside its reading below: no rule's outcome moves.
+
+*The attempts set aside*, not read (no lock taken in any; their logs kept beside the holds'):
+
+| hold, attempt | the wait | why |
+|---|---|---|
+| H1, 1 | 19:01:17–19:01:32 | stopped by the slice in its pre-wait, to start the wrapper detached from the session's tool |
+| H1, 2 | 19:01:43–19:46:41 | 45 minutes without 60 s below 5 % (the owner's session; the integrator told, who ruled: wait, the start rule unchanged) |
+| H1, 3 | 19:46:42–19:47:39 | stopped by the slice in its pre-wait, to read once every 90 s while not quiet (the integrator's word) |
+
+H1's fourth pre-wait began at 19:47:42 and met the start rule at 20:13:34, H2's at 21:02:14 and
+21:56:37 (54 minutes), H3's at 22:21:02 and 22:22:06, H4's at 23:10:20 and 23:11:24, H5's at
+23:58:13 and 00:02:35. H1's driver read a first floor of 5.81 % at the lock's taking and passed on
+its one retry with `--no-build` (3.50 %); no other floor was refused.
+
+### Every row at L0 and L1
+
+Every row's time at L0 and at L1 for every build, its median (its range) over the three rounds, ms
+or s as the row names, read as `keep` reads them (one try a run; a row named by its parameter
+cells). The `ns per iteration` and `ns per operation` rows repeat the `ms` rows in another unit and
+are left out. `interp`'s rows are each loop's total over its iterations; the scaling's are G.5's
+program (ADR-020 Q.1, Q.2) on 1 and 15 workers, one command a body (`--bodies`), each invocation
+itself the median of three runs (G.5's method). `diag.inline-gap`'s rows are C.6's, below.
+
+`G.interp-reference` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 434 (429–441) | 440 (438–451) | 420 (419–420) | 435 (430–436) | 420 (417–443) | 416 (413–425) |
+| `send` (`x := i yourself`, 4 000 000), ms | 707 (706–716) | 715 (711–717) | 672 (671–678) | 681 (676–690) | 675 (673–680) | 679 (675–743) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 564 (562–566) | 564 (563–571) | 552 (550–554) | 564 (556–605) | 545 (540–549) | 550 (542–555) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 637 (634–638) | 636 (634–643) | 599 (598–599) | 604 (601–605) | 593 (588–600) | 598 (594–600) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 358 (358–360) | 363 (361–365) | 344 (340–350) | 343 (342–346) | 341 (341–344) | 342 (341–344) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 614 (612–614) | 622 (621–627) | 593 (588–604) | 592 (589–602) | 585 (585–593) | 592 (580–593) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 277 (276–279) | 277 (277–278) | 273 (273–274) | 275 (274–277) | 275 (275–276) | 275 (272–280) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 829 (2 780–2 830) | 2 880 (2 795–2 885) | 2 711 (2 679–2 745) | 2 759 (2 747–2 789) | 2 773 (2 750–2 802) | 2 727 (2 706–2 754) |
+| `garbage`'s collections (61): their pauses, ms | 216 (215–217) | 215 (214–216) | 213 (212–214) | 215 (213–215) | 215 (213–216) | 214 (213–218) |
+
+`G.interp-1` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 429 (429–433) | 436 (435–442) | 425 (416–429) | 425 (423–432) | 415 (413–417) | 417 (415–418) |
+| `send` (`x := i yourself`, 4 000 000), ms | 707 (699–722) | 712 (706–714) | 671 (671–673) | 672 (666–675) | 669 (668–671) | 666 (666–674) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 562 (559–575) | 562 (558–562) | 550 (548–551) | 561 (553–571) | 543 (540–547) | 547 (541–549) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 638 (633–639) | 641 (638–641) | 600 (598–602) | 603 (599–609) | 595 (595–615) | 592 (584–593) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 358 (357–358) | 360 (359–383) | 342 (338–343) | 343 (341–347) | 341 (339–343) | 342 (339–342) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 608 (607–610) | 621 (617–624) | 585 (579–593) | 584 (582–588) | 587 (584–593) | 583 (581–584) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 280 (278–281) | 279 (275–282) | 279 (274–283) | 275 (273–278) | 276 (274–277) | 274 (272–275) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 820 (2 794–2 822) | 2 834 (2 793–2 865) | 2 690 (2 656–2 741) | 2 724 (2 719–2 732) | 2 748 (2 697–2 780) | 2 734 (2 715–2 778) |
+| `garbage`'s collections (61): their pauses, ms | 219 (216–220) | 217 (213–220) | 217 (213–221) | 216 (212–218) | 215 (214–215) | 213 (213–215) |
+
+`lto.build` — 3 rounds:
+
+| row | `base` L0 | `lto` L0 | `lto-fat` L0 |
+|---|---:|---:|---:|
+| wall, s | 15.9 (15.8–16.1) | 17.1 (17.1–17.1) | 27.7 (27.4–28.2) |
+
+`G.suite-reference` — 3 rounds; 5 of its 23 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 27.2 (26.8–27.5) | 27.5 (27.0–27.6) | 26.2 (26.2–26.6) | 26.5 (26.4–26.6) | 26.5 (26.3–26.6) | 26.3 (26.3–26.3) |
+
+`G.suite-15-default` — 3 rounds; 3 of its 21 runs a repeat's second try, the second read:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| wall, s | 27.6 (27.4–27.6) | 27.8 (27.7–28.1) | 26.7 (26.7–26.9) | 27.0 (26.8–27.0) | 27.1 (26.6–27.2) | 26.7 (26.6–26.8) |
+
+`G.tx_costs` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| empty transaction (400 000 × 1): outside, ms | 47.0 (47.0–48.0) | 48.0 (48.0–49.0) | 47.0 (47.0) | 47.0 (47.0–48.0) | 47.0 (46.0–47.0) | 47.0 (47.0–48.0) |
+| empty transaction (400 000 × 1): inside, ms | 373 (368–374) | 372 (367–376) | 359 (358–359) | 365 (361–366) | 362 (361–370) | 360 (359–364) |
+| owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 811 (810–819) | 827 (816–851) | 791 (786–798) | 792 (790–821) | 793 (790–795) | 791 (784–793) |
+| owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 906 (897–910) | 924 (921–926) | 915 (909–916) | 927 (927) | 900 (894–902) | 897 (892–899) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 852 (839–862) | 885 (875–886) | 842 (837–843) | 855 (845–856) | 851 (838–857) | 837 (827–849) |
+| owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 887 (872–889) | 880 (880–884) | 873 (872–881) | 889 (883–890) | 861 (859–862) | 865 (861–871) |
+| owned read (3 000 × 1 000): outside, ms | 762 (761–769) | 773 (767–777) | 744 (729–749) | 741 (733–742) | 741 (741–743) | 737 (728–745) |
+| owned read (3 000 × 1 000): inside, ms | 787 (786–788) | 799 (791–801) | 805 (800–808) | 813 (800–815) | 779 (773–782) | 778 (772–780) |
+| the `Plain` path: median, ms | 2 859 (2 854–2 875) | 2 891 (2 865–2 900) | 2 733 (2 728–2 740) | 2 767 (2 750–2 790) | 2 771 (2 765–2 793) | 2 758 (2 744–2 766) |
+
+`G.family_costs-1-1us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 218 (215–221) | 220 (218–225) | 214 (211–216) | 214 (214–216) | 212 (211–215) | 213 (212–215) |
+| 1 µs, outside a transaction: elapsed, ms | 315 (305–320) | 314 (309–331) | 300 (298–318) | 307 (304–312) | 298 (296–300) | 297 (295–304) |
+| 1 µs, inside, window 0: inline loop, ms | 217 (215–217) | 219 (219–220) | 214 (214–218) | 217 (214–217) | 211 (210–212) | 212 (211–213) |
+| 1 µs, inside, window 0: elapsed, ms | 422 (422–424) | 425 (417–429) | 428 (427–437) | 429 (427–435) | 420 (412–422) | 427 (422–429) |
+| 1 µs, inside, window 16: inline loop, ms | 217 (217–218) | 223 (219–223) | 212 (211–213) | 214 (214–216) | 210 (209–216) | 214 (213–214) |
+| 1 µs, inside, window 16: elapsed, ms | 424 (419–426) | 431 (427–435) | 432 (431–432) | 433 (424–438) | 419 (416–420) | 428 (422–433) |
+
+`G.family_costs-15-1us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 218 (217–230) | 221 (220–226) | 215 (214–216) | 220 (217–220) | 211 (210–213) | 213 (213–215) |
+| 1 µs, outside a transaction: elapsed, ms | 51.0 (51.0–52.0) | 52.0 (52.0–53.0) | 52.0 (52.0) | 52.0 (52.0) | 51.0 (50.0–51.0) | 51.0 (51.0) |
+| 1 µs, inside, window 0: inline loop, ms | 219 (216–220) | 221 (218–222) | 213 (212–215) | 219 (215–220) | 210 (210–213) | 215 (214–216) |
+| 1 µs, inside, window 0: elapsed, ms | 418 (418–424) | 419 (416–421) | 423 (422–427) | 424 (421–439) | 412 (411–420) | 425 (424–428) |
+| 1 µs, inside, window 16: inline loop, ms | 218 (216–218) | 221 (217–222) | 214 (212–215) | 218 (216–221) | 211 (211–214) | 213 (213–214) |
+| 1 µs, inside, window 16: elapsed, ms | 301 (300–301) | 297 (296–301) | 302 (298–303) | 295 (295) | 295 (293–296) | 297 (295–297) |
+
+`G.family_costs-1-10us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 µs, outside a transaction: inline loop, ms | 835 (823–842) | 840 (838–840) | 813 (811–814) | 823 (820–834) | 808 (802–809) | 812 (811–818) |
+| 10 µs, outside a transaction: elapsed, ms | 915 (896–923) | 915 (914–927) | 895 (890–906) | 895 (890–914) | 883 (875–887) | 900 (893–908) |
+| 10 µs, inside, window 0: inline loop, ms | 827 (826–832) | 837 (835–844) | 826 (825–829) | 827 (822–830) | 809 (808–814) | 812 (808–816) |
+| 10 µs, inside, window 0: elapsed, ms | 978 (958–981) | 965 (961–981) | 1 014 (1 003–1 015) | 1 007 (999–1 012) | 986 (981–990) | 1 004 (998–1 015) |
+| 10 µs, inside, window 16: inline loop, ms | 829 (826–838) | 848 (842–851) | 818 (818–848) | 823 (822–831) | 812 (805–817) | 817 (811–822) |
+| 10 µs, inside, window 16: elapsed, ms | 982 (951–991) | 982 (976–1 009) | 1 019 (1 016–1 026) | 1 042 (1 022–1 046) | 1 004 (974–1 008) | 991 (988–1 004) |
+
+`G.family_costs-1-100us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 µs, outside a transaction: inline loop, ms | 815 (814–831) | 824 (824–827) | 802 (800–814) | 816 (810–819) | 799 (792–799) | 798 (798–801) |
+| 100 µs, outside a transaction: elapsed, ms | 833 (830–891) | 845 (843–846) | 823 (822–841) | 837 (836–839) | 814 (812–819) | 823 (822–824) |
+| 100 µs, inside, window 0: inline loop, ms | 816 (814–821) | 820 (816–823) | 806 (801–811) | 808 (808–812) | 794 (793–800) | 804 (798–807) |
+| 100 µs, inside, window 0: elapsed, ms | 840 (826–865) | 853 (838–875) | 874 (871–879) | 895 (888–904) | 862 (852–887) | 852 (841–866) |
+| 100 µs, inside, window 16: inline loop, ms | 815 (814–824) | 828 (816–840) | 804 (798–805) | 813 (806–819) | 792 (792–801) | 803 (799–803) |
+| 100 µs, inside, window 16: elapsed, ms | 845 (845–860) | 879 (857–908) | 915 (910–943) | 922 (907–942) | 895 (888–914) | 906 (880–908) |
+
+`diag.inline-gap.bench` — 3 rounds:
+
+| row | `base` L0 | `v0.2.0` L0 |
+|---|---:|---:|
+| 1 µs, outside a transaction: inline loop, ms | 219 (219–220) | 256 (256–257) |
+| 1 µs, outside a transaction: elapsed, ms | 52.0 (52.0) | 54.0 (53.0–55.0) |
+| 1 µs, inside, window 0: inline loop, ms | 219 (218–220) | 258 (257–260) |
+| 1 µs, inside, window 0: elapsed, ms | 422 (419–426) | 461 (459–461) |
+| 1 µs, inside, window 16: inline loop, ms | 224 (223–225) | 258 (257–259) |
+| 1 µs, inside, window 16: elapsed, ms | 304 (303–305) | 303 (300–308) |
+| 10 µs, outside a transaction: inline loop, ms | 837 (836–862) | 991 (987–998) |
+| 10 µs, outside a transaction: elapsed, ms | 92.0 (89.0–93.0) | 98.0 (96.0–98.0) |
+| 10 µs, inside, window 0: inline loop, ms | 853 (851–878) | 990 (983–1 001) |
+| 10 µs, inside, window 0: elapsed, ms | 976 (960–985) | 1 075 (1 055–1 089) |
+| 10 µs, inside, window 16: inline loop, ms | 843 (841–875) | 983 (975–985) |
+| 10 µs, inside, window 16: elapsed, ms | 156 (156–162) | 168 (166–172) |
+| 100 µs, outside a transaction: inline loop, ms | 829 (826–892) | 972 (952–991) |
+| 100 µs, outside a transaction: elapsed, ms | 73.0 (72.0–74.0) | 82.0 (81.0–82.0) |
+| 100 µs, inside, window 0: inline loop, ms | 831 (828–838) | 983 (978–985) |
+| 100 µs, inside, window 0: elapsed, ms | 916 (914–921) | 1 031 (1 017–1 067) |
+| 100 µs, inside, window 16: inline loop, ms | 839 (834–844) | 992 (974–998) |
+| 100 µs, inside, window 16: elapsed, ms | 100 (100) | 107 (107–109) |
+
+`diag.inline-gap.doit` — 3 rounds:
+
+| row | `base` L0 | `v0.2.0` L0 |
+|---|---:|---:|
+| wall, s | 1.07 (1.05–1.07) | 1.14 (1.14–1.16) |
+
+`G.family_costs-15-10us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 µs, outside a transaction: inline loop, ms | 884 (841–892) | 851 (842–853) | 826 (821–890) | 847 (841–855) | 814 (811–828) | 827 (821–832) |
+| 10 µs, outside a transaction: elapsed, ms | 91.0 (89.0–91.0) | 91.0 (90.0–95.0) | 88.0 (88.0–91.0) | 90.0 (89.0–91.0) | 88.0 (87.0–88.0) | 87.0 (86.0–87.0) |
+| 10 µs, inside, window 0: inline loop, ms | 837 (826–863) | 869 (840–875) | 831 (824–844) | 838 (835–876) | 815 (811–822) | 823 (821–830) |
+| 10 µs, inside, window 0: elapsed, ms | 961 (960–966) | 972 (970–983) | 1 017 (1 016–1 035) | 1 008 (1 000–1 020) | 997 (974–1 003) | 1 001 (981–1 007) |
+| 10 µs, inside, window 16: inline loop, ms | 899 (889–899) | 870 (859–902) | 826 (823–832) | 845 (839–871) | 820 (819–824) | 831 (823–851) |
+| 10 µs, inside, window 16: elapsed, ms | 159 (158–159) | 158 (158–159) | 159 (156–159) | 160 (159–161) | 157 (155–158) | 158 (157–161) |
+
+`G.family_costs-15-100us` — 3 rounds:
+
+| row | `base` L0 | `base` L1 | `lto` L0 | `lto` L1 | `lto-fat` L0 | `lto-fat` L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 µs, outside a transaction: inline loop, ms | 830 (823–831) | 841 (839–891) | 821 (815–832) | 830 (828–841) | 803 (800–816) | 810 (810–835) |
+| 100 µs, outside a transaction: elapsed, ms | 74.0 (74.0) | 74.0 (74.0–75.0) | 72.0 (71.0–72.0) | 74.0 (72.0–74.0) | 71.0 (70.0–71.0) | 70.0 (70.0–71.0) |
+| 100 µs, inside, window 0: inline loop, ms | 827 (824–830) | 836 (830–892) | 819 (816–830) | 831 (829–836) | 804 (803–808) | 818 (814–824) |
+| 100 µs, inside, window 0: elapsed, ms | 918 (913–924) | 932 (929–940) | 954 (952–977) | 969 (969–986) | 922 (922–931) | 941 (931–995) |
+| 100 µs, inside, window 16: inline loop, ms | 830 (827–877) | 848 (838–897) | 846 (818–855) | 832 (830–833) | 808 (804–810) | 815 (809–846) |
+| 100 µs, inside, window 16: elapsed, ms | 100 (99.0–101) | 100 (100–101) | 101 (101) | 101 (101) | 101 (99.0–101) | 100 (100–101) |
+
+### `keep`'s readings (A.1's ρ₀, ρ₁ and σ; A.2's LTO row; D70's `lto_forms`)
+
+`python3 tools/platform_study.py keep --records DIR` over the five holds, the driver of K′ (main):
+for each row ρ₀ and ρ₁ the lever's median over the base's at L0 and at L1, σ the largest of the
+base's layout move, the lever's and the run-to-run range; a cell in bold lies above 1 + σ at one
+layout or both (rule (ii)). Every row paired across every configuration of its part.
+
+| command | row | `lto`: ρ₀ / ρ₁ / σ | `lto-fat`: ρ₀ / ρ₁ / σ |
+|---|---|---:|---:|
+| `G.interp-reference` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 0.968 / 0.989 / 0.036 | 0.968 / 0.945 / 0.062 |
+| `G.interp-reference` | `send` (`x := i yourself`, 4 000 000), ms | 0.950 / 0.952 / 0.021 | 0.955 / 0.950 / 0.100 |
+| `G.interp-reference` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 0.979 / 1.000 / 0.087 | 0.966 / 0.975 / 0.024 |
+| `G.interp-reference` | `Float` (`f := f + 1.5`, 2 000 000), ms | 0.940 / 0.950 / 0.014 | 0.931 / 0.940 / 0.020 |
+| `G.interp-reference` | `object` (`x := Message basicNew`, 2 000 000), ms | 0.961 / 0.945 / 0.029 | 0.953 / 0.942 / 0.014 |
+| `G.interp-reference` | `Array` (`x := Array new: 16`, 2 000 000), ms | 0.966 / 0.952 / 0.027 | 0.953 / 0.952 / 0.022 |
+| `G.interp-reference` | `garbage` (`x := Array new: 1000`, 100 000), ms | 0.986 / 0.993 / 0.011 | 0.993 / 0.993 / 0.029 |
+| `G.interp-reference` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 0.958 / 0.958 / 0.031 | 0.980 / 0.947 / 0.031 |
+| `G.interp-reference` | `garbage`'s collections (61): their pauses, ms | 0.986 / 1.000 / 0.009 | 0.995 / 0.995 / 0.023 |
+| `G.interp-1` | `loop` (`1 to: n do: [ :i \| x := i ]`, 4 000 000), ms | 0.991 / 0.975 / 0.031 | 0.967 / 0.956 / 0.016 |
+| `G.interp-1` | `send` (`x := i yourself`, 4 000 000), ms | 0.949 / 0.944 / 0.033 | 0.946 / 0.935 / 0.033 |
+| `G.interp-1` | `SmallInteger` (`x := x + i`, 4 000 000), ms | 0.979 / 0.998 / 0.032 | 0.966 / 0.973 / 0.028 |
+| `G.interp-1` | `Float` (`f := f + 1.5`, 2 000 000), ms | 0.940 / 0.941 / 0.017 | 0.933 / 0.924 / 0.034 |
+| `G.interp-1` | `object` (`x := Message basicNew`, 2 000 000), ms | 0.955 / 0.953 / 0.067 | 0.953 / 0.950 / 0.067 |
+| `G.interp-1` | `Array` (`x := Array new: 16`, 2 000 000), ms | 0.962 / 0.940 / 0.024 | 0.965 / 0.939 / 0.021 |
+| `G.interp-1` | `garbage` (`x := Array new: 1000`, 100 000), ms | 0.996 / 0.986 / 0.032 | 0.986 / 0.982 / 0.025 |
+| `G.interp-1` | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 0.954 / 0.961 / 0.032 | 0.974 / 0.965 / 0.030 |
+| `G.interp-1` | `garbage`'s collections (61): their pauses, ms | 0.991 / 0.995 / 0.037 | 0.982 / 0.982 / 0.032 |
+| `G.suite-reference` | wall, s | 0.965 / 0.965 / 0.025 | 0.974 / 0.956 / 0.025 |
+| `G.suite-15-default` | wall, s | 0.970 / 0.969 / 0.014 | 0.984 / 0.959 / 0.021 |
+| `G.tx_costs` | empty transaction (400 000 × 1): outside, ms | 1.000 / 0.979 / 0.021 | 1.000 / 0.979 / 0.021 |
+| `G.tx_costs` | empty transaction (400 000 × 1): inside, ms | 0.962 / 0.981 / 0.024 | 0.971 / 0.968 / 0.025 |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): outside, ms | 0.975 / 0.958 / 0.042 | 0.978 / 0.956 / 0.042 |
+| `G.tx_costs` | owned write, first (undo-logged; 3 000 × 1 000): inside, ms | 1.010 / 1.003 / 0.020 | 0.993 / 0.971 / 0.020 |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): outside, ms | 0.988 / 0.966 / 0.039 | 0.999 / 0.946 / 0.039 |
+| `G.tx_costs` | owned write, repeated (the filter's hit; 3 000 × 1 000): inside, ms | 0.984 / 1.010 / 0.019 | 0.971 / 0.983 / 0.019 |
+| `G.tx_costs` | owned read (3 000 × 1 000): outside, ms | 0.976 / 0.959 / 0.027 | 0.972 / 0.953 / 0.023 |
+| `G.tx_costs` | owned read (3 000 × 1 000): inside, ms | **1.023 / 1.018 / 0.018** | 0.990 / 0.974 / 0.015 |
+| `G.tx_costs` | the `Plain` path: median, ms | 0.956 / 0.957 / 0.014 | 0.969 / 0.954 / 0.012 |
+| `G.family_costs-1-1us` | 1 µs, outside a transaction: inline loop, ms | 0.982 / 0.973 / 0.032 | 0.972 / 0.968 / 0.032 |
+| `G.family_costs-1-1us` | 1 µs, outside a transaction: elapsed, ms | 0.952 / 0.978 / 0.070 | 0.946 / 0.946 / 0.070 |
+| `G.family_costs-1-1us` | 1 µs, inside, window 0: inline loop, ms | 0.986 / 0.991 / 0.019 | 0.972 / 0.968 / 0.009 |
+| `G.family_costs-1-1us` | 1 µs, inside, window 0: elapsed, ms | 1.014 / 1.009 / 0.028 | 0.995 / 1.005 / 0.028 |
+| `G.family_costs-1-1us` | 1 µs, inside, window 16: inline loop, ms | 0.977 / 0.960 / 0.028 | 0.968 / 0.960 / 0.033 |
+| `G.family_costs-1-1us` | 1 µs, inside, window 16: elapsed, ms | 1.019 / 1.005 / 0.032 | 0.988 / 0.993 / 0.026 |
+| `G.family_costs-1-10us` | 10 µs, outside a transaction: inline loop, ms | 0.974 / 0.980 / 0.023 | 0.968 / 0.967 / 0.023 |
+| `G.family_costs-1-10us` | 10 µs, outside a transaction: elapsed, ms | 0.978 / 0.978 / 0.030 | 0.965 / 0.984 / 0.030 |
+| `G.family_costs-1-10us` | 10 µs, inside, window 0: inline loop, ms | 0.999 / 0.988 / 0.012 | 0.978 / 0.970 / 0.012 |
+| `G.family_costs-1-10us` | 10 µs, inside, window 0: elapsed, ms | **1.037 / 1.044 / 0.024** | **1.008 / 1.040 / 0.024** |
+| `G.family_costs-1-10us` | 10 µs, inside, window 16: inline loop, ms | 0.987 / 0.971 / 0.037 | 0.979 / 0.963 / 0.023 |
+| `G.family_costs-1-10us` | 10 µs, inside, window 16: elapsed, ms | **1.038 / 1.061 / 0.041** | 1.022 / 1.009 / 0.041 |
+| `G.family_costs-1-100us` | 100 µs, outside a transaction: inline loop, ms | 0.984 / 0.990 / 0.021 | 0.980 / 0.968 / 0.021 |
+| `G.family_costs-1-100us` | 100 µs, outside a transaction: elapsed, ms | 0.988 / 0.991 / 0.073 | 0.977 / 0.974 / 0.073 |
+| `G.family_costs-1-100us` | 100 µs, inside, window 0: inline loop, ms | 0.988 / 0.985 / 0.012 | 0.973 / 0.980 / 0.013 |
+| `G.family_costs-1-100us` | 100 µs, inside, window 0: elapsed, ms | **1.040 / 1.049 / 0.046** | 1.026 / 0.999 / 0.046 |
+| `G.family_costs-1-100us` | 100 µs, inside, window 16: inline loop, ms | 0.987 / 0.982 / 0.029 | 0.972 / 0.970 / 0.029 |
+| `G.family_costs-1-100us` | 100 µs, inside, window 16: elapsed, ms | **1.083 / 1.049 / 0.058** | **1.059 / 1.031 / 0.058** |
+| `G.family_costs-15-1us` | 1 µs, outside a transaction: inline loop, ms | 0.986 / 0.995 / 0.060 | 0.968 / 0.964 / 0.060 |
+| `G.family_costs-15-1us` | 1 µs, outside a transaction: elapsed, ms | 1.020 / 1.000 / 0.020 | 1.000 / 0.981 / 0.020 |
+| `G.family_costs-15-1us` | 1 µs, inside, window 0: inline loop, ms | 0.973 / 0.991 / 0.028 | 0.959 / 0.973 / 0.024 |
+| `G.family_costs-15-1us` | 1 µs, inside, window 0: elapsed, ms | 1.012 / 1.012 / 0.042 | 0.986 / 1.014 / 0.032 |
+| `G.family_costs-15-1us` | 1 µs, inside, window 16: inline loop, ms | 0.982 / 0.986 / 0.023 | 0.968 / 0.964 / 0.023 |
+| `G.family_costs-15-1us` | 1 µs, inside, window 16: elapsed, ms | 1.003 / 0.993 / 0.023 | 0.980 / 1.000 / 0.017 |
+| `G.family_costs-15-10us` | 10 µs, outside a transaction: inline loop, ms | 0.934 / 0.995 / 0.084 | 0.921 / 0.972 / 0.058 |
+| `G.family_costs-15-10us` | 10 µs, outside a transaction: elapsed, ms | 0.967 / 0.989 / 0.055 | 0.967 / 0.956 / 0.055 |
+| `G.family_costs-15-10us` | 10 µs, inside, window 0: inline loop, ms | 0.993 / 0.964 / 0.049 | 0.974 / 0.947 / 0.044 |
+| `G.family_costs-15-10us` | 10 µs, inside, window 0: elapsed, ms | **1.058 / 1.037 / 0.020** | **1.037 / 1.030 / 0.029** |
+| `G.family_costs-15-10us` | 10 µs, inside, window 16: inline loop, ms | 0.919 / 0.971 / 0.049 | 0.912 / 0.955 / 0.049 |
+| `G.family_costs-15-10us` | 10 µs, inside, window 16: elapsed, ms | 1.000 / 1.013 / 0.019 | 0.987 / 1.000 / 0.025 |
+| `G.family_costs-15-100us` | 100 µs, outside a transaction: inline loop, ms | 0.989 / 0.987 / 0.062 | 0.967 / 0.963 / 0.062 |
+| `G.family_costs-15-100us` | 100 µs, outside a transaction: elapsed, ms | 0.973 / 1.000 / 0.028 | 0.959 / 0.946 / 0.014 |
+| `G.family_costs-15-100us` | 100 µs, inside, window 0: inline loop, ms | 0.990 / 0.994 / 0.074 | 0.972 / 0.978 / 0.074 |
+| `G.family_costs-15-100us` | 100 µs, inside, window 0: elapsed, ms | **1.039 / 1.040 / 0.026** | 1.004 / 1.010 / 0.068 |
+| `G.family_costs-15-100us` | 100 µs, inside, window 16: inline loop, ms | 1.019 / 0.981 / 0.070 | 0.973 / 0.961 / 0.070 |
+| `G.family_costs-15-100us` | 100 µs, inside, window 16: elapsed, ms | 1.010 / 1.010 / 0.020 | 1.010 / 1.000 / 0.020 |
+
+`keep`'s rules, as it prints them (A.2's LTO row: `interp`'s geometric mean or a suite at most 0.98
+at both layouts on one machine; ADR-021 E.4 a's 2 %; the prices recorded, D64):
+
+```
+### lto — interp's geometric mean or a suite at most 0.98 at both layouts on one machine
+(ii) no row above 1 + σ: False (7 rows above); read on: G.family_costs-1-100us,
+     G.family_costs-1-10us, G.family_costs-1-1us, G.family_costs-15-100us, G.family_costs-15-10us,
+     G.family_costs-15-1us, G.interp-1, G.interp-reference, G.suite-15-default, G.suite-reference,
+     G.tx_costs
+interp's geometric mean: ρ₀ 0.965, ρ₁ 0.969, σ 0.012
+G.suite-15-default | wall, s: ρ₀ 0.970, ρ₁ 0.969, σ 0.014
+G.suite-reference | wall, s: ρ₀ 0.965, ρ₁ 0.965, σ 0.025
+(i) threshold: True; (iii) prices: lto.build | wall, s: 1.08 of the base's (recorded, D64);
+     the binary's size at L0: 5043904 bytes, 0.996 of the base's (recorded, D64)
+### lto-fat — interp's geometric mean or a suite at most 0.98 at both layouts on one machine
+(ii) no row above 1 + σ: False (3 rows above); read on: (the same commands)
+interp's geometric mean: ρ₀ 0.966, ρ₁ 0.959, σ 0.013
+G.suite-15-default | wall, s: ρ₀ 0.984, ρ₁ 0.959, σ 0.021
+G.suite-reference | wall, s: ρ₀ 0.974, ρ₁ 0.956, σ 0.025
+(i) threshold: True; (iii) prices: lto.build | wall, s: 1.75 of the base's (recorded, D64);
+     the binary's size at L0: 4615696 bytes, 0.912 of the base's (recorded, D64)
+the LTO forms (D70): lto: (i) True, interp's mean 0.965 / 0.969; lto-fat: (i) True, interp's
+     mean 0.966 / 0.959; fat over thin: interp's mean 1.001 / 0.990, σ 0.013
+rows not paired across every configuration of their part: none
+```
+
+(`keep`'s lines are wrapped here at 100 columns, their text unchanged.) The rows above 1 + σ:
+
+| lever | row | ρ₀ / ρ₁ / σ |
+|---|---|---:|
+| `lto` | `G.family_costs-1-10us`, 10 µs, inside, window 0: elapsed | 1.037 / 1.044 / 0.024 |
+| `lto` | `G.family_costs-1-10us`, 10 µs, inside, window 16: elapsed | 1.038 / 1.061 / 0.041 |
+| `lto` | `G.family_costs-1-100us`, 100 µs, inside, window 0: elapsed | 1.040 / 1.049 / 0.046 |
+| `lto` | `G.family_costs-1-100us`, 100 µs, inside, window 16: elapsed | 1.083 / 1.049 / 0.058 |
+| `lto` | `G.family_costs-15-10us`, 10 µs, inside, window 0: elapsed | 1.058 / 1.037 / 0.020 |
+| `lto` | `G.family_costs-15-100us`, 100 µs, inside, window 0: elapsed | 1.039 / 1.040 / 0.026 |
+| `lto` | `G.tx_costs`, owned read (3 000 × 1 000): inside | 1.023 / 1.018 / 0.018 |
+| `lto-fat` | `G.family_costs-1-10us`, 10 µs, inside, window 0: elapsed | 1.008 / 1.040 / 0.024 |
+| `lto-fat` | `G.family_costs-1-100us`, 100 µs, inside, window 16: elapsed | 1.059 / 1.031 / 0.058 |
+| `lto-fat` | `G.family_costs-15-10us`, 10 µs, inside, window 0: elapsed | 1.037 / 1.030 / 0.029 |
+
+Every row above 1 + σ is a transaction's: the scaling's elapsed times inside `Transaction atomic:`
+on 10 and 100 µs bodies and `tx_costs`' owned read inside one. Every other row read at 1 or more at
+one layout lies within 1 + σ: the scaling's other elapsed rows inside a transaction (up to 1.026),
+its 1 µs rows (up to 1.020), thin LTO's 100 µs rows on 15 workers outside a transaction (elapsed,
+1.000 at L1) and inside window 16 (the inline loop, 1.019 at L0), and `tx_costs`' empty transaction
+and owned writes (up to 1.010). `interp`'s rows read at most 1.000 and both suites below 1 at both
+layouts for both forms.
+
+**Without the seven disturbed runs** (above; the records copied without them, `keep` the same):
+`interp`'s mean 0.965 / 0.969 for thin LTO and 0.966 / 0.959 for fat (the base's L0 median moves
+from 609.319 to 609.394), the suites unchanged, (i) True for both; (ii) False for both, thin LTO 8
+rows above 1 + σ (the seven above and `G.family_costs-15-100us`' inside window 16 elapsed, 1.015 /
+1.010, σ 0.010, its σ narrowed from the run-to-run range of the dropped run), fat LTO the same 3.
+No rule's outcome moves.
+
+**The stack band** (ADR-026 C.3; WS-P4.3's `band.py` over `keep`'s output): no lever's row above
+1 + σ moves by the band's size (0.04 or more) at one layout alone. Flagged, each a gain at one
+layout, none decisive: thin LTO's `G.family_costs-15-10us` inline loops outside a transaction
+(0.934 / 0.995, σ 0.084) and inside window 16 (0.919 / 0.971, σ 0.049); fat LTO's the same outside
+(0.921 / 0.972, σ 0.058) and `tx_costs`' owned write repeated outside (0.999 / 0.946, σ 0.039, both
+its units); and the base's own layout move of +0.040 on `G.family_costs-1-100us`' inside window 16
+elapsed. No layout was measured again.
+
+### The prices (A.2, D64: recorded, not checked)
+
+| | `base` | `lto` | `lto-fat` |
+|---|---:|---:|---:|
+| the clean build at L0 (`lto.build`: `cargo build --release -p manytalk` into an empty target, three rounds), s | 15.9 (15.8–16.1) | 17.1 (17.1–17.1) | 27.7 (27.4–28.2) |
+| the same, over the base's | 1 | 1.08 | 1.75 |
+| `manytalk` at L0, bytes | 5 063 408 | 5 043 904 (0.996) | 4 615 696 (0.912) |
+| its code sections, bytes | 3 245 420 | 3 327 740 (1.025) | 3 198 468 (0.986) |
+
+The gates' build steps are the release's to record (B.3), not this section's.
+
+### C.6: the inline loop's gap (`diag.inline-gap`, H4)
+
+In P2.3's session (0.2.0's candidate) the scaling bench's inline loop of G.5's 10 µs bodies on 15
+workers read 987 ms against the checks' runner's 938, 5 % slower; in P4.5's (0.2.1's) 888 against
+890, alike (ADR-026's notes of P4.5, finding 2). C.6 measures it again: the bench
+(`diag.inline-gap.bench`: `family_costs --only scaling --workers 15 --brackets off`, each tree's
+own bench, its row "10 µs / 15 / outside a transaction (M4)", the median of the invocation's three
+runs) and G.5's cold doit (`diag.inline-gap.doit`: `manytalk run --workers 15 --eval` with
+`family_costs`' `g5` text character for character, the doit's `{ inline. elapsed }`), alternating
+run by run on the tag v0.2.0's tree and on K′'s, three rounds, in H4 (23:11 to 23:57; none of these
+twelve runs marked):
+
+| tree | round | bench: inline loop, ms | bench: elapsed, ms | doit: inline loop, ms | doit: elapsed, ms | bench inline / doit inline |
+|---|---:|---:|---:|---:|---:|---:|
+| `base` | 0 | 836 | 89 | 905 | 91 | 0.924 |
+| `base` | 1 | 862 | 93 | 885 | 89 | 0.974 |
+| `base` | 2 | 837 | 92 | 908 | 90 | 0.922 |
+| `v0.2.0` | 0 | 991 | 98 | 990 | 100 | 1.001 |
+| `v0.2.0` | 1 | 987 | 96 | 960 | 101 | 1.028 |
+| `v0.2.0` | 2 | 998 | 98 | 959 | 101 | 1.041 |
+
+The medians over the three rounds:
+
+| tree | bench: inline loop, ms | doit: inline loop, ms | bench over doit (its rounds) | bench: elapsed, ms | doit: elapsed, ms |
+|---|---:|---:|---:|---:|---:|
+| the tag v0.2.0 (`7f80d796`, sixteen units) | 991 (987–998) | 960 (959–990) | 1.032 (1.001–1.041) | 98 (96–98) | 101 (100–101) |
+| K′ (`e20529ff`, one unit) | 837 (836–862) | 905 (885–908) | 0.925 (0.922–0.974) | 92 (89–93) | 90 (89–91) |
+
+On v0.2.0's tree the bench's inline loop reads 3.2 % above the doit's, every round above it (P2.3's
+5 %); on K′'s it reads 7.5 % below it, every round below (P4.5 read them alike). The doit's inline
+loop reads 960 ms on v0.2.0's tree (P2.3's runner 938) and 905 on K′'s (P4.5's 890). The two
+programs' invocations differ in size: the bench's G.5 doit starts with a command line of 972 bytes
+(its `- doit:` line on K′'s tree, C.6's fix; v0.2.0's bench predates it) and an environment of
+2 586, the driver's doit with a command line of 840 bytes and the driver's environment. The
+reading of these numbers against C.6's rule is WS-P5.4's.
+
 ## Commands
 
 ```
