@@ -1185,3 +1185,133 @@ WS-P5.4's):
 8. *A follow-up script edited while it ran* (the slice's own, H02): bash re-read the changed file
    and ran the hold's waiter a second time, which returned at once and fetched the same archive
    again; nothing else repeated, and no script was edited while running after it.
+
+## Implementation notes of slice P5.4 (ADR-027, 2026-11-07)
+
+Slice WS-P5.4 stated the round's verdicts (G.2's row; A.1, A.2, E; the owner's decisions D69 to
+D71), documents only: no hold ran on either machine and no code changed. The verdicts are in
+`crates/mt-conformance/benches/RESULTS.md`, section "The levers' follow-ups (ADR-027): the
+verdicts", written from main c90f946d, both machines' sections merged.
+
+**What was read.**
+- This record whole, with D69 to D71 and the notes of P5.1, P5.2 and P5.3, and WS-N4.1's notes on
+  its branch (`ws-n4.1` at 9441810e: the form, its slowdown on Windows and the fix 9f287e44).
+- Both machines' sections of RESULTS.md; ADR-026's notes of P4.4 and its verdicts' section, the
+  precedent of form; `tools/platform_study.py`'s module documentation (`keep`, `same-code`) and
+  `docs/development.md`'s rows of it.
+- `keep`, run from the slice's tree, whose kit is K′'s (no file of it changed since `e20529ff`):
+  - the release machine's `lever-lto` H1 to H5 as measured, and the same holds without the seven
+    disturbed runs (WS-P5.2's departure 2). The prebuild part, the `--bodies` check and H1's
+    three set-aside attempts lie outside the holds and were left out;
+  - the owner's Windows machine's `lever-p5` H01 to H15 together, H06 alone and H16 alone, the
+    preparation and the `--bodies` check left out. All three outputs equal WS-P5.3's own byte for
+    byte, as text and as JSON.
+- The integrator's two `same-code` outputs of 2026-11-07 01:23: K′ against `measure/heap` and
+  against `measure/switch`.
+- WS-P4.3's `band.py` over the slice's own `keep` output on both machines: the slices' lines.
+- Where a reading asks for a figure `keep` does not print, the slice computed it from the
+  medians of `keep --json` in its scratch directory: the heap's remainder against
+  `zeroed-semispaces` at L0, and the time the scaling's transaction adds over its inline loop.
+
+**Each reading applied** (the brief's, each recorded in the slice's progress file):
+1. *LTO by A.1.* Both forms ship to both machines (A.2), so each needs (ii) on both. On the release
+   machine both read (i) true and (ii) false, in the records as measured (thin LTO 7 rows above
+   1 + σ, fat 3) and without the disturbed runs (8 and 3): neither is kept, whatever the owner's
+   Windows machine reads. (ii) was true in neither reading, so no message went to the integrator.
+   Both machines' (i) to (iii) and `lto_forms` are stated as data.
+2. *D70 item 2* chooses between forms that pass. Neither passes, so thin against fat is data: fat
+   over thin 1.001 / 0.990 (σ 0.013) on the release machine, 0.902 / 0.904 (σ 0.016) on the owner's
+   Windows machine.
+3. *The heap's (ii) on the owner's Windows machine*, by the integrator's ruling of 2026-11-07 01:55,
+   pre-registered before H16 ran: `heap.d59-sched-loops-publication` from H16 alone, H06 beside it,
+   never combined; every other row from H01 to H15. Verified: over H01 to H15 the heap's (ii) is
+   false on exactly H06's two 15-worker round trips (four of `keep`'s lines, each row in ms and in
+   µs per iteration), and none of its other 153 rows lies above 1 + σ; H16 alone puts none of the
+   command's 50 rows above it. So (ii) is true there.
+4. *The heap's (ii) on the release machine is C.7's proof* (A.1): `same-code` read K′ `e20529ff`
+   against `measure/heap` `110de0b6` and against `measure/switch` `e0cafbcb` as the same code, exit
+   0 both times — the code sections `decaf01bef4f0b03…`, 7 944 symbols, `step::<Plain>` at page
+   offset 8 636, `send_at::<Plain>` at 2 880, the image `d9f88bba…` —, the files' SHA-256s
+   differing, printed and not checked (`096a6a30…`, `d1a60537…`, `4a202fcd…`, 5 063 408 bytes each).
+5. *The heap's (i) and (iii)* by D69 item 4: `interp`'s mean 0.726 / 0.723 (σ 0.014) and the
+   reference suite 0.794 / 0.793 (σ 0.019) at most 0.98 at both layouts; the commit charge of
+   `run --eval '3 + 4'` 118.0 MB, the base's, and the suites' peaks 0.999 to 1.012 of the base's.
+   Its remainder against `zeroed-semispaces` recorded at L0 (departure 1). **The heap's form is
+   kept.**
+6. *The factorial* (A.1): with neither LTO form kept, its pairs count for no verdict and are given
+   as data, among them WS-P5.3's two `heap.d59-layers` rows of the heap over thin LTO's pair.
+7. *D69 item 3*: the switch ships with the heap's form, its default path read through the heap's
+   verdict, its charge (4 209.4 MB against 118.0) stated, its rows at L0 as data.
+8. *The stack band* (ADR-026 C.3): the rows named with the slices' notes; neither machine measured
+   a layout again (H16 measured a command at the same layouts and seed).
+9. *C.6* answered by its own rule from the v0.2.0 tree's reading (finding 2).
+10. *E (a)* (D69 item 1): a lever is kept, so ManyTalk 0.2.2 at the round's end. ADR-024 D.4's run
+    does not follow: no LTO line is kept, so the release profile does not change.
+
+**Departures**:
+1. *The heap's remainder against `zeroed-semispaces` at L0 alone*, from `keep --json`'s medians,
+   since `keep` reads it at both layouts and `zeroed` ran at L0 alone (D71; WS-P5.3's finding 5):
+   `interp`'s mean over the reference executor's eight loops 1.027, the reference suite 1.080:
+   WS-P5.3's figures.
+2. *The time a transaction adds over the inline loop* (elapsed − inline loop, the scaling's rows),
+   computed from the same medians to name what the records show of WS-P5.2's finding 1's cause:
+   arithmetic over the records, not a measurement.
+3. *No CHANGELOG line*: round-rules asks for one, but the brief makes `README.md`,
+   `docs/roadmap.md` and `CHANGELOG.md` the integrator's.
+4. *The kept lever's sentence written before its merge*: `docs/architecture.md`'s platform
+   paragraph (WS-H's file) in a commit of its own, to be merged with WS-N4.1's branch, as ADR-026's
+   notes of P4.4 (departure 3) wrote theirs.
+
+**Findings**, for the integrator and the owner:
+1. *Every LTO row above 1 + σ follows the iterations run inside an attempt* (WS-P5.2's finding 1, a
+   later round's question). The scaling's bodies run as members of one transaction's family, their
+   inline loop outside it. Thin LTO adds about 6 to 17 ns to each iteration a body runs inside the
+   transaction, about alike for the three bodies (fat LTO 2 to 15), while the inline loops read
+   0.92 to 1.02 of the base's. So the 1 µs bodies' 1 000 000 iterations stay within σ, and the 10
+   and 100 µs bodies' 5 000 000 lie above it where the members run one after another (window 0, or
+   one worker), not where 15 workers run them side by side; `tx_costs`' owned read inside a
+   transaction is the same path. The interpreter runs an attempt's steps under
+   `exec::step::<InAttempt>`, whose placement the records do not hold: they hold `step::<Plain>`'s
+   and `send_at::<Plain>`'s. On the owner's Windows machine the same rows read 0.86 to 0.92 for
+   thin LTO. Nothing was measured for the cause.
+2. *C.6's K′ reading is warm against cold*. The driver passes `--warm-ms 300` to every bench, so
+   K′'s bench inserts a busy-wait of 300 ms before each doit's clock (its command line of 972
+   bytes), while `diag.inline-gap.doit`, a probe, runs cold (840 bytes). On v0.2.0's tree both ran
+   cold: v0.2.0's bench predates the warm rule and its output names none. So C.6's answer rests on
+   v0.2.0's tree alone — the gap back on 0.2.0's binary, 1.032 (1.001 to 1.041 by round): 0.2.0's
+   code, not P2.3's session —, and K′'s 0.925 compares a warm doit with a cold one. The records
+   hold no cold reading of both programs on K′'s binary; P4.5's on the same `manytalk` read them
+   alike (888 against 890 ms).
+3. *Fat LTO on the owner's Windows machine, a question for the owner.* There both forms read (i) and
+   (ii) true, fat LTO at `interp`'s mean 0.760 / 0.754 and over thin 0.902 / 0.904; over the
+   heap's pair 0.974 / 0.960 with (ii) true, the heap with fat LTO 0.707 / 0.694 of the base's.
+   A.2 ships LTO to both machines, so this is no verdict. It raises whether the Windows build alone
+   should carry an LTO form — a profile or setting the Windows build alone reads, where Cargo's
+   `[profile.release]` is one for every target (Found 4) — and what the release machine's proof
+   would then be, B.3 (c) having refused a shipped build that is neither measured nor tested. No
+   design is recommended.
+4. *The factorial's `heap.d59-layers` rows*: should an LTO form be kept later, the heap's form over
+   its pair would be read there, and over thin LTO's pair two of those per-entry rows lie above
+   1 + σ (1.306 / 1.656, σ 0.484; 1.387 / 1.091, σ 0.380), rows of tens of nanoseconds on which the
+   base's own layouts differ by up to 20 %.
+5. *D59's 15-worker round trips move between holds by about the band's size*: the heap's
+   `(Task execute: [ i ]) value` read 1.090 / 1.000 in H06 and 1.043 / 1.028 in H16, its
+   `([ i ] future) value` 1.025 / 1.094 and 1.045 / 1.040; in H16 the heap with thin LTO, read for
+   nothing, put the latter at 1.083 / 1.018 (σ 0.073). Rows whose spread reaches their σ.
+6. *The kit's findings*, each named in the section with whether it is a follow-up: `plan`'s
+   under-costing of the scaling's repeats (no code follow-up: a later plan reads this round's
+   bracketed holds with `--repeats-from`); D71 item 3's five rounds reaching no row of `lever-lto`
+   (no follow-up for this round; a later decision states the rounds of a target row that is a guard
+   row too); the smoke's heap stand-in over-costing the plan (none); the driver unable to restrict a
+   command to some of its configurations (a kit follow-up, should a re-measure need it); `keep`'s
+   remainder against `zeroed` at L0 alone (a kit follow-up); the background, `best`'s mask and the
+   slice's edited script (none).
+7. *For 0.2.2's gates*: their step 5 reruns `family_costs --only scaling`, whose brackets (C.2)
+   nearly double its invocation (WS-P5.1's finding 2); `--brackets off` restores the earlier
+   timing, the gate's choice.
+
+**What the slice changed**: RESULTS.md's verdicts' section and these notes; ADR-021 E.4 (c)'s note
+on LTO and ADR-026's pointer from its "Verification at the release" to this record (a commit of
+their own); `docs/architecture.md`'s platform paragraph for the kept heap's form and its switch (a
+commit of its own, WS-H's file). No code changed, and `Cargo.toml` is untouched. This record stays
+Proposed.
