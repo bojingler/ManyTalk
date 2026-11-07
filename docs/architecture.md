@@ -1756,6 +1756,16 @@ candidate and the release tree, meet every criterion too: 3.1× and 5.1×, the i
 the release tree ("ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 3 …)" and "ManyTalk 0.2:
 the §34.4 baseline, re-checked after slice WS-K11 (8336b21f)").
 
+**Broader Level 0 (stage 8), M9's: in design** ([ADR-028](adr/ADR-028-m9-broader-level0.md),
+Proposed 2026-11-07; the owner's decision D73). The record proposes `--level0=broad` beside
+`restricted`, off by default: while a process has live speculative attempts, its continuation runs
+on as a chain of segments, one per attempt — owned stores in place under the undo log and the
+layers of section 5's transactions, shared reads recorded and shared writes buffered as the TM
+records them —; at resolution the chain is validated whole and each segment released in issue
+order under segment-wide coordination, or recovered to its issue's rewind point and re-executed
+inline, a released segment never retracted or repeated. Nothing of it is built yet; the paragraphs
+above describe restricted Level 0 as shipped.
+
 ## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
 
 The image is built from the Tonel sources in three phases, each handing a heap to the next:

@@ -445,6 +445,20 @@ every row, so every row is a guard), hook 11's `LEVEL0_CHUNK_WORDS` (2⁸) and
 (`AttemptKind::Transaction` for every record). Nothing of it speculates: under `--level0` every send
 runs inline as without it.
 
+## Note (2026-11-07): ADR-028 continues "Level 0 staging" for stage 8
+
+M9's design round, [ADR-028](ADR-028-m9-broader-level0.md) (Proposed; its open questions the
+owner's, defaults applying until then), continues "Level 0 staging" for stage 8, broader Level 0,
+behind `--level0=broad` beside restricted Level 0's `--level0`, off by default: the continuation of
+a process with live speculative attempts runs as a chain of segments whose owned stores are
+undo-logged in place and whose shared accesses are recorded and buffered, released at resolution
+segment by segment under coordination or recovered, the irrevocable prefix preserved (§23.7). For
+stage 8 the section's "Both ship only with a measured §34.4 win" would read as ADR-028 L.5's rule
+decides it (proposed: conformance and no harm binding, the win published). It uses hooks 4 (the
+store hooks log a segment's stores), 8 (the code epoch as the chain's metadata dependency) and 11
+(a label per segment); hook 10 holds. The section stays accepted as ADR-022 built it; this note's
+part follows ADR-028's status.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

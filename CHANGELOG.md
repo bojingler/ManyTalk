@@ -12,6 +12,19 @@ from 0.1.0 on.
   ordered segments and recovery (§23), conditional provisional views (§24), the irrevocable
   prefix (§23.7.3–23.7.5) and Level 0 progress with its fallback (§26). Its design first; a fix
   slice in its first round for two follow-ups of M8's close.
+- ADR-028 (Proposed, 2026-11-07), the design of M9 by the owner's decision D73
+  ([ADR-028](docs/adr/ADR-028-m9-broader-level0.md)): broader Level 0 behind `--level0=broad`, off
+  by default, bare `--level0` staying restricted; segments over the continuation of a speculative
+  send, chained at most eight to a process, owned stores in place under the undo log and shared
+  writes buffered (§23.3–23.5); at each resolution the chain validated whole, then released in
+  issue order under segment-wide coordination or recovered to its issue point, a released segment
+  never retracted or repeated (§23.6, §23.7); a chain holding a buffered write resolved within a
+  bound of its owner's steps (§26); §24 in its conservative form; a trace check beside the
+  differential oracle; the stage-8 plan for its eight rows and a stage-8 gate; the go/no-go with
+  conformance and no harm binding, the win measured; the streams `WS-L2`, `WS-D9`, `WS-P6`,
+  `WS-H5` and the fix slice `WS-K12`; ManyTalk 0.3.0 at the close; thirty follow-ups placed; ten
+  questions for the owner. Revised after an independent review and its re-check. Documentation
+  only.
 
 ## [0.2.2] - 2026-11-07
 
