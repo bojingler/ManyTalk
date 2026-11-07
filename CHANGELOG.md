@@ -6,6 +6,13 @@ from 0.1.0 on.
 
 ## [Unreleased]
 
+### Added
+
+- The next milestone (the owner's decision D73): M9, broader Level 0 (specification stage 8) —
+  ordered segments and recovery (§23), conditional provisional views (§24), the irrevocable
+  prefix (§23.7.3–23.7.5) and Level 0 progress with its fallback (§26). Its design first; a fix
+  slice in its first round for two follow-ups of M8's close.
+
 ## [0.2.2] - 2026-11-07
 
 ManyTalk 0.2.2, a patch release of ManyTalk 0.2 at the end of the round "the levers' follow-ups"
