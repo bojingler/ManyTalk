@@ -56,12 +56,17 @@ roots, and the sources writer refuses Windows' device names; the blocking-servic
 read with `WSAPoll` and never lets a receive time out, and a write takes one timeout of at most
 30 s, failing the connection when a send times out (Windows does not say how many of its bytes
 left); the heap's semispaces are reserved and committed ahead of use, since Windows' process heap
-would charge a heap's whole reservation at once (ADR-011 A.2's note); a sleep's deadline on the
-monotonic clock ends through a timer thread of the scheduler's own, which waits on that timer for
-the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts about 2 ms in place
-of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the idle workers more
-often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and pinned to the ARMv8.1
-atomics the macOS suites run (ADR-024 A.4, D.4).
+would charge a heap's whole reservation at once (ADR-011 A.2's note): the reservation carves,
+committing up to a carve's end and beyond before it moves its own bump pointer, and every heap
+operation borrows the words carved below that pointer once, through a view that is `&Space` off
+Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's note, ADR-027 B.1); the
+Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process zeroed
+semispaces instead, about 4 GiB of commit from the heap's creation (ADR-027 B.2); a sleep's
+deadline on the monotonic clock ends through a timer thread of the scheduler's own, which waits on
+that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
+about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the
+idle workers more often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and
+pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4).
 
 ## 2. Object header (ADR-001)
 
