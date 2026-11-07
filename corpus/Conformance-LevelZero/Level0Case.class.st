@@ -4,8 +4,10 @@ order, processes named for their roles, class-side bodies so that no block sent 
 operation captures the test case — and adds what speculation needs:
 
 - The flag (ADR-022 A.1, K.1's flag level0): requireLevelZero skips a test unless the session runs
-  restricted Level 0 (RuntimeDiagnostics levelZeroMode #restricted), so the package passes or
-  skips in the oracle's run without the flag, as a test flagged level0 may (K.4).
+  restricted Level 0 (RuntimeDiagnostics levelZeroMode #restricted) or, since slice M9.0, broader
+  Level 0 (#broad, manytalk --level0=broad; ADR-028 A.2: restricted Level 0 with the chain, under
+  which the stage-7 rows pass as under restricted), so the package passes or skips in the
+  oracle's run without the flag, as a test flagged level0 may (K.4).
 - The predictor forgotten (H.2): forgetPredictions moves the code-modification epoch — a method
   installed into Level0Fixture and removed again —, with which every worker's method cache entry,
   and the predictor's record of the method beside its summary, is reset; a test that needs an
@@ -48,8 +50,9 @@ Class {
 
 { #category : #counts }
 Level0Case class >> fields [
-	"The fields of RuntimeDiagnostics levelZero, in the record's order (ADR-022 N.1)."
-	^ #(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts)
+	"The fields of RuntimeDiagnostics levelZero, in the record's order (ADR-022 N.1; since slice
+	M9.0 with ADR-028 R.1's chain counts after them)."
+	^ #(#mode #candidates #attempts #accepted #dropped #droppedByGuard #droppedByException #droppedByEpoch #droppedByCancellation #droppedByPressure #helped #waited #rewinds #suppressed #liveAttempts #segments #released #recovered #recoveredByInterference #recoveredByDrop #recoveredByEpoch #recoveredByAuthority #recoveredByCancellation #recoveredByExhaustion #storesLogged #sharedReads #sharedWrites #writesReleased #resolvedByBound)
 ]
 
 { #category : #roles }
@@ -91,8 +94,9 @@ Level0Case class >> end: aSymbol [
 Level0Case >> requireLevelZero [
 	"Skip the test unless the session runs restricted Level 0, manytalk --level0 (ADR-022 A.1):
 	the row runs only under the flag (K.1's flag level0), and the oracle's run without it skips
-	it (K.4)."
-	RuntimeDiagnostics levelZeroMode == #restricted ifFalse: [
+	it (K.4). Broader Level 0, --level0=broad, is restricted Level 0 with the chain (ADR-028 A.2),
+	so a test of restricted Level 0 runs under it too (slice M9.0)."
+	(#(#restricted #broad) includes: RuntimeDiagnostics levelZeroMode) ifFalse: [
 		self skip: 'needs manytalk --level0 (ADR-022 A.1, K.1: a level0 test runs under the flag only)' ]
 ]
 

@@ -801,6 +801,19 @@ full collection has proved that no live object carries it, never before.**
   limit bounds the tags held at once. A11.5's batches keep their retirement scan (a holder's
   record leaves the tables when its holder is forgotten, census or none) and no index by holder.
 
+## Amendment (ADR-028: no change to the barrier, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) changes nothing here: the access of its `Level0Chain`
+mode is `AttemptAccess`, the `InAttempt` mode's, over the chain's record outside a transaction, so
+no access type is added (ADR-028 B.5); `dispatch` and its cache are the release's; the refusals
+the access raises for a transaction (`REGION_ZERO_OWNED_STORE`, `COMPLETION_OF_OLDER_STORAGE`) are
+barriers of the chain — resolved first, the instruction run again in the `Level0` mode —, never a
+`TransactionEffectError` outside a transaction.
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the mode
+constant `Mode::CHAIN` is declared in `mt-interp`, false on the four modes.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

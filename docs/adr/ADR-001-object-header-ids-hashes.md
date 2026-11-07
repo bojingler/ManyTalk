@@ -409,3 +409,15 @@ runtime layout version stays 10. A Symbol is a value (§1.1): its hash is its se
 in its header from completion (`identityHash = hash`), so a spelling interned again after its
 Symbol went answers a Symbol `==` to every Symbol of it with the same hash, and nothing records
 which allocation a Symbol was.
+
+## Amendment (ADR-028: no change; a recovered segment's hashes, `objectId`, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) changes nothing here: the hashes of a recovered
+segment's allocations are never observed outside their process (§2.3) — a segment's objects are its
+own process's, discarded with its label at its recovery (ADR-028 C.1, D.4) —, and `objectId` stays a
+barrier of the continuation (§2.5; ADR-028 I.1 row 15: a recovery would abandon a reservation). No
+header change: H0's bits 6–7 stay reserved and unused, and runtime layout 10 is unchanged (ADR-028
+P.2).
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.

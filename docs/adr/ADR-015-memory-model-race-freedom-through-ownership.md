@@ -372,6 +372,22 @@ domain is inside a transaction attempt at the stop (C.3 a: owner-only reads insi
 not validated, §16.3). §2's table gains no row: the round's release is H2's, and the policy's inputs
 — the tables' grants and the traced processes' attempt ids — are read with the world stopped.
 
+## Amendment (ADR-028: §1's chain row, a fifth mode, the chain's model check, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: §1's table gains the
+`Level0Chain` row — a segment's owned writes made in place and undo-logged, its owned reads plain,
+its shared reads through the TM's read set under the chain's read version, its shared writes
+buffered and released under segment-wide coordination as ordinary writes, at ordinary versions and
+without a tick of the clock (ADR-028 C, D.3) —; §4 gains the `Level0Chain` mode beside the four,
+its access `AttemptAccess` over the chain's record (B.5); §6 gains `level0_chain_model` (N.3), the
+model of a chain's issue, segment stores, release and recovery against an interfering writer, a
+cancellation and a transactional reader. §2 gains no hand-over: the chain is its owner's alone.
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* the constant
+`Mode::CHAIN`, false on the four modes, and the record kind `AttemptKind::Level0Chain`, made by
+nothing; the mode and the model are slice WS-L2.1's.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

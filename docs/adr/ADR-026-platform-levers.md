@@ -2243,3 +2243,15 @@ Follow-ups recorded in the notes, none needed for 0.2.1:
 for Windows alone and D62's switch (its B.1, B.2), thin LTO with fat LTO beside it (B.3; D70), the
 kit's findings (C) —, their verdicts in `RESULTS.md`'s section "The levers' follow-ups (ADR-027):
 the verdicts": the heap's form for Windows alone and the switch kept, neither LTO form.
+
+## Amendment (ADR-028: the follow-ups placed, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) places "Verification at the release"'s follow-ups (its
+M rows 4a to 4f): none is left of this record's own — ADR-027 B.1–B.3 and C.1–C.6 answered every one
+(the heap's path and D62's switch, thin and fat LTO, the kit's six findings) —, their remainders
+being ADR-028 M rows 4a to 4e (ADR-027's amendment); the two-layout rule of C.1 binds M9's
+measurements (ADR-028 L.3).
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the slice
+measured the `Plain` loop at L0 only, WS-P6.1 measuring both layouts.

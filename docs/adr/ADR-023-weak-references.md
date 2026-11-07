@@ -2027,3 +2027,16 @@ actor stays, and two actors left in a request cycle stay deadlocked, busy, never
 table's capacity (`--ledger-actors`, 4096) still bounds the actors alive at once, a self-inflicted
 exhaustion as before. Symbols an evaluation interns no longer accumulate either: the symbol table
 drops those nothing uses.
+
+## Amendment (ADR-028: C.3 (a) covers a process with an open chain, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: C.3 (a) covers a process with an
+open chain under `--level0=broad` (ADR-028 I.5) — a weak slot a segment writes is undo-logged as any
+owned slot, the log a root holding the old referent, and the collector's report
+`mt_heap::note_inside_attempt`, made today when `txn` is set, is extended by slice WS-L2.1 to a
+`Level0Chain` record, so that the process's weak structures hold strongly for each collection during
+the chain —; C.4 is unchanged.
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; no chain
+exists before WS-L2.1.

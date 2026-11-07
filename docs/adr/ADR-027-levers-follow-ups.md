@@ -1788,3 +1788,16 @@ Follow-ups recorded in the notes, none needed for 0.2.2:
   release's version change acts as a reseed, so its baseline is taken after the bump, as here; the
   transaction manager's in-process rows that followed the version rather than the seed (WS-P5.5's
   notes) are not traced.
+
+## Amendment (ADR-028: the follow-ups placed, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) places "Verification at the release"'s follow-ups: fat
+LTO for the Windows build alone (M row 4a, the owner's "Record for later", D72 item 4) and the cause
+of the transaction rows both LTO forms slowed on the release machine (4b) are deferred to a later
+platform round, and P5.4's finding 6 (4c) with them; P5.4's finding 7, `--brackets off` for the
+release gate's step 5 (4d), is slice WS-D9.3's; P5.5's finding 1 (4e) is applied as a rule — the
+close's baseline taken on the candidate after the version's bump (ADR-028 L.3, slice WS-P6.3) —, its
+cause deferred with 4b.
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.

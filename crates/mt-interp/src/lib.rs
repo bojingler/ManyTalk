@@ -132,6 +132,15 @@
 //!   the send, which executes inline), and the `Speculative` mode runs the shell under its guards
 //!   (tag-1 reads and the attempt's own chunks, a primitive only through its row's third column;
 //!   [`level0`], `primitives::speculative`). Without the flag nothing of it runs.
+//! - **Broader Level 0 is declared** (ADR-028 O.3, A.2, B, R; §23–26; slice M9.0, nothing of which
+//!   opens a chain): the session's form ([`Level0Form`]; `--level0=broad` beside `--level0`),
+//!   [`World::level0_form`] beside [`World::level0`], which answers either form as on, so that
+//!   `run_for` dispatches both to the [`transactions::Level0`] mode and every send under `broad`
+//!   behaves as under `restricted`; `levelZeroMode`'s `#broad`; the chain's record kind
+//!   (`mt_process::AttemptKind::Level0Chain`), an issue's segment layer and the table's frontier;
+//!   [`transactions::Mode::CHAIN`], false on every mode; the three checkpoints of the chain, its
+//!   counters (zero) and stream defaults, and the placeholder `level0ResetPredictor` ([`level0`]).
+//!   The `Level0Chain` mode and the release's step in the TM are slice WS-L2.1's.
 //!
 //! # Hosts
 //!
@@ -160,6 +169,7 @@ mod invocations;
 pub mod level0;
 #[cfg(feature = "level0-stats")]
 pub mod level0_stats;
+pub use level0::Level0Form;
 pub mod local_grants;
 pub mod placeholders;
 mod plans;
@@ -173,7 +183,7 @@ pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use mt_authority::SharedTables;
@@ -497,13 +507,15 @@ pub struct World {
     /// How many families live: the lookups of a non-transactional operation's paths ask without
     /// the lock.
     family_count: AtomicUsize,
-    /// The session's restricted Level 0 switch (ADR-022 A.1, C.4; `--level0`, off by default):
-    /// set by the session before anything runs (`manytalk`'s `Session::over_with`), never by the
-    /// boot phase, and read once per quantum by `Interpreter::run_for`'s dispatch, which runs a
-    /// logical process outside a transaction in the [`transactions::Level0`] mode while it is
-    /// set. `RuntimeDiagnostics levelZeroMode` answers it (N.1). Slice M8.0: the mode is a
-    /// skeleton, so under the switch every send runs inline as without it.
-    level0: AtomicBool,
+    /// The session's Level 0 switch (ADR-022 A.1, C.4; `--level0`, off by default): set by the
+    /// session before anything runs (`manytalk`'s `Session::over_with`), never by the boot phase,
+    /// and read once per quantum by `Interpreter::run_for`'s dispatch, which runs a logical process
+    /// outside a transaction in the [`transactions::Level0`] mode while it is set.
+    /// `RuntimeDiagnostics levelZeroMode` answers it (N.1). Slice M8.0: the mode is a skeleton, so
+    /// under the switch every send runs inline as without it. Since slice M9.0 (ADR-028 A.2) the
+    /// session's form as its byte ([`Level0Form`]: `Off`, `Restricted`, `Broad`), which
+    /// [`World::level0_form`] reads and [`World::level0`] answers as "not `Off`".
+    level0: AtomicU8,
     /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; [`level0::SessionCounters`]:
     /// one record per worker on its own cache line since slice WS-L1.1), what `RuntimeDiagnostics
     /// levelZero` answers summed.
@@ -686,7 +698,7 @@ impl World {
             speculation_window: AtomicU32::new(DEFAULT_SPECULATION_WINDOW),
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
-            level0: AtomicBool::new(false),
+            level0: AtomicU8::new(Level0Form::Off as u8),
             level0_counters: level0::SessionCounters::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
@@ -722,19 +734,41 @@ impl World {
         self.speculation_window.store(window, Ordering::Relaxed);
     }
 
-    /// Whether the session runs restricted Level 0 (ADR-022 A.1, C.4; `--level0`): one relaxed
-    /// load, which `Interpreter::run_for`'s dispatch makes once per quantum for a logical process
-    /// outside a transaction. The family window's speculation (`speculation_window`, §16.7) is
-    /// another thing (A.5: the two vocabularies).
+    /// Whether the session runs Level 0 in either form (ADR-022 A.1, C.4; `--level0`; since slice
+    /// M9.0 also `--level0=broad`, ADR-028 A.2): one relaxed load, which `Interpreter::run_for`'s
+    /// dispatch makes once per quantum for a logical process outside a transaction. The family
+    /// window's speculation (`speculation_window`, §16.7) is another thing (A.5: the two
+    /// vocabularies). The byte compared with `Off`'s, as the switch's bool was tested before
+    /// slice M9.0: only a form's byte is ever stored ([`World::set_level0_form`]), so this is
+    /// `level0_form().is_on()`.
     #[inline]
     pub fn level0(&self) -> bool {
-        self.level0.load(Ordering::Relaxed)
+        self.level0.load(Ordering::Relaxed) != Level0Form::Off as u8
     }
 
-    /// Sets the restricted Level 0 switch (`--level0`, ADR-022 A.1), before anything runs: the
-    /// session's (`Session::over_with`); `manytalk build` never sets it.
+    /// The session's Level 0 form (ADR-028 A.2; slice M9.0): `Off` without the flag, `Restricted`
+    /// under `--level0` (`--level0=restricted`), `Broad` under `--level0=broad`. One relaxed load;
+    /// `RuntimeDiagnostics levelZeroMode` answers it.
+    #[inline]
+    pub fn level0_form(&self) -> Level0Form {
+        Level0Form::from_u8(self.level0.load(Ordering::Relaxed))
+    }
+
+    /// Sets the restricted Level 0 switch (`--level0`, ADR-022 A.1), before anything runs: on is
+    /// [`Level0Form::Restricted`], off [`Level0Form::Off`] — M8's setter, which its tests call;
+    /// the session sets the form with [`World::set_level0_form`]; `manytalk build` sets neither.
     pub fn set_level0(&self, on: bool) {
-        self.level0.store(on, Ordering::Relaxed);
+        self.set_level0_form(if on {
+            Level0Form::Restricted
+        } else {
+            Level0Form::Off
+        });
+    }
+
+    /// Sets the session's Level 0 form (`--level0`, `--level0=broad`; ADR-028 A.2, slice M9.0),
+    /// before anything runs: the session's (`Session::over_with`).
+    pub fn set_level0_form(&self, form: Level0Form) {
+        self.level0.store(form as u8, Ordering::Relaxed);
     }
 
     /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; `RuntimeDiagnostics
@@ -1497,7 +1531,10 @@ impl Interpreter {
     /// modes are skeletons whose access and steps are `Plain`'s, run out of line so that the
     /// loop's `Plain` and `InAttempt` arms stay as they were; with the flag off no process runs in
     /// them, and no process is a shell. Since slice WS-L1.1 the two modes are restricted Level
-    /// 0's (the candidacy, the guards; [`level0`]).
+    /// 0's (the candidacy, the guards; [`level0`]). Since slice M9.0 (ADR-028 A.2, B.5) the
+    /// switch is the session's form, either form on: a process of a `--level0=broad` session runs
+    /// in [`transactions::Level0`] too, as under `--level0`, until slice WS-L2.1 adds the
+    /// `Level0Chain` mode inside `run_level0`; the flag-off branch is unchanged.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);

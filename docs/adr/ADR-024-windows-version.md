@@ -1969,3 +1969,17 @@ which passed when rerun alone, and the owner counts "verified" as met (D53, 2026
   run since slice N2.1.
 - **The archive** of this run, 9 674 868 bytes, is not the release's: the tag's is built again on
   the tagged commit, which carries the documents of M8's close.
+
+## Amendment (ADR-028: K11's rows and N2.1's findings placed, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: slice K11's three rows for the
+integrator are answered by the fix slice WS-K12 (ADR-028 O.4, items 1, 4 and 5: the termination's
+sweep in ADR-018 D.1's order, a transfer-mode child refused by fault injection taking its endpoint
+step, the documents naming the window); slice N2.1's finding 6, `run --eval`'s step budget counting
+a helper's steps, by item 3, its processor groups deferred to a later Windows round (ADR-028 M row
+3b: a foreign function D52 did not list, and the owner's Windows machine to measure); its findings 4
+and 5 recorded (M rows 3d and 3e: the integrator's rulings stand, and M9's Windows gate reports the
+quickstart's times).
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.

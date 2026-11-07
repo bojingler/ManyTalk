@@ -3615,6 +3615,31 @@ its recipient and its producer
 the mark, the code before the fix moved into the ledger, the first fails and four schedules of the
 second, each with the recipient's termination between the producer's step and its settlement.
 
+*Follow-up (ADR-028 M row 3f, 2026-11-08):* the rows these notes left for the integrator are slice
+WS-K12's (ADR-028 O.4): the sweep reading the producer's child record inside the endpoint slab's
+lock, against ADR-018 D.1's order, by the owner's decision D73 (item 1); a transfer-mode child
+refused by fault injection leaving its endpoint `Pending`, and the documents naming the window
+(items 4 and 5). The amendment below records them.
+
+## Amendment (ADR-028: the chain's checkpoints, the step budget, the sweep's order, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: the reference executor's seeded
+decisions include the arrivals at its three runtime-internal checkpoints of R.2 —
+`#level0Validated`, `#level0Published`, `#level0Recovered`, each before or after an effect,
+recorded and never rolled back (A.1 rule 5) —, through which seeds and scripts interleave a writer
+with a chain (ADR-028 K.2, K.4); `run --eval`'s step budget (`STEP_BUDGET`) counts the doit
+process's own steps, not those its worker ran for other work while the process helped (slice
+WS-K12, item 3); and the termination's sweep takes its locks in ADR-018 D.1's order, the endpoint
+slab's lock never held while a child shard's is taken (WS-K12, item 1; the "Fix notes (WS-K11,
+M8)" above).
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* the three checkpoint
+names, `mt_interp::level0::VALIDATED`, `PUBLISHED` and `RECOVERED`, after N.2's seven in
+`mt_interp::level0::CHECKPOINTS`, arrived at by nothing; `run_for`'s dispatch unchanged,
+`World::level0` answering either form of the flag as on. The step budget and the sweep are
+WS-K12's.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

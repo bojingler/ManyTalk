@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
-use mt_interp::PrimitiveRegistry;
+use mt_interp::{Level0Form, PrimitiveRegistry};
 
 use crate::fixpoint::FixpointArgs;
 use crate::run::RunArgs;
@@ -104,8 +104,13 @@ Runtime options (before or after the command; ADR-011 A):
   --level0                  run restricted Level 0, off by default (ADR-022; spec stage 7): a
                             send of a pure method may run as a speculative attempt on a helper
                             worker (`run`, `test`, `serve`, `verify --fixpoint`; not `build`);
-                            also `--level0=restricted`, no other form; the answers are the
-                            flag-off answers, `RuntimeDiagnostics levelZero` counts the attempts
+                            also `--level0=restricted`; the answers are the flag-off answers,
+                            `RuntimeDiagnostics levelZero` counts the attempts
+  --level0=broad            run broader Level 0, off by default (ADR-028; spec stage 8):
+                            restricted Level 0 whose continuation runs on past stores as
+                            segments, released or recovered at resolution (built in M9: until
+                            then it runs as restricted), for the same commands; no other value
+                            of --level0 is accepted
 "
 );
 
@@ -181,7 +186,7 @@ Options:
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
   --package <name>           recompile this package only (requires --fixpoint)
   --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
-                             off by default
+                             off by default; --level0=broad under broader Level 0 (ADR-028 A.2)
 ";
 
 /// Help of `manytalk run`.
@@ -204,7 +209,7 @@ Options:
   --image <image>            the image to load
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default
+                             by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
 ";
 
 /// Help of `manytalk test`.
@@ -244,7 +249,7 @@ Options:
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default
+                             by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -298,7 +303,8 @@ Options:
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
-                             also --level0=restricted), off by default
+                             also --level0=restricted), off by default; --level0=broad runs
+                             broader Level 0 (ADR-028 A.2)
 "
         )
     };
@@ -502,17 +508,20 @@ fn parse_runtime_flag(
                     .map_err(|_| "--speculation-window is too large".to_string())?;
         }
         // ADR-022 A.1 (slice M8.0): restricted Level 0, off by default, `--level0=restricted` its
-        // explicit form; any other value (`broad`, M9's) is not built, and `--level-0` stays an
-        // unknown option. Handed to the session's `World` (`Session::over_with`).
-        "--level0" | "--level0=restricted" => runtime.level0 = true,
+        // explicit form; since slice M9.0 (ADR-028 A.2) `--level0=broad` beside it, broader Level
+        // 0, which behaves as restricted until WS-L2.1; any other value is a usage error, and
+        // `--level-0` stays an unknown option. Handed to the session's `World`
+        // (`Session::over_with`).
+        "--level0" | "--level0=restricted" => runtime.level0 = Level0Form::Restricted,
+        "--level0=broad" => runtime.level0 = Level0Form::Broad,
         // ADR-027 B.2, D62: the session's heap on zeroed semispaces, the Windows build's option
         // alone (D69 question 3 (a)). Handed to the image's load (`Session::open_with`).
         #[cfg(windows)]
         "--zeroed-semispaces" => runtime.zeroed_semispaces = true,
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
-                "`{flag}` is not built: restricted Level 0 is the only form (`--level0`, \
-                 `--level0=restricted`; ADR-022 A.1)"
+                "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
+                 `--level0=broad` (ADR-022 A.1, ADR-028 A.2)"
             ));
         }
         _ => return Ok(false),
@@ -557,8 +566,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "help" => Ok(Command::Help(rest.first().map(|s| s.to_string()))),
         "version" => Ok(Command::Version),
         // ADR-022 A.1, I (slice M8.0): `build` takes no `--level0` — the boot phase never
-        // speculates —, given before the command as after it (`parse_build` refuses it there).
-        "build" if runtime.level0 => Err(
+        // speculates —, given before the command as after it (`parse_build` refuses it there);
+        // since slice M9.0 in either form (ADR-028 A.2).
+        "build" if runtime.level0.is_on() => Err(
             "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
                 .to_string(),
         ),
@@ -1562,10 +1572,16 @@ mod tests {
     #[test]
     fn the_level0_switch_is_parsed_for_run_test_serve_and_verify_and_refused_by_build() {
         // ADR-022 A.1 (slice M8.0): `--level0` and `--level0=restricted`, off by default, for the
-        // global position and every command that runs Smalltalk; any other value is not built,
-        // `--level-0` stays unknown, and `build` refuses it before the command as after it.
-        assert!(!RuntimeOptions::default().level0);
-        for flag in ["--level0", "--level0=restricted"] {
+        // global position and every command that runs Smalltalk; since slice M9.0 (ADR-028 A.2)
+        // `--level0=broad` beside them, the session's form; any other value is a usage error,
+        // `--level-0` stays unknown, and `build` refuses either form before the command as after
+        // it.
+        assert_eq!(RuntimeOptions::default().level0, Level0Form::Off);
+        for (flag, form) in [
+            ("--level0", Level0Form::Restricted),
+            ("--level0=restricted", Level0Form::Restricted),
+            ("--level0=broad", Level0Form::Broad),
+        ] {
             for command in ["run", "test", "serve"] {
                 let runtime = match parse(&args(&[command, flag])).unwrap() {
                     Command::Run(r) => r.runtime,
@@ -1573,11 +1589,11 @@ mod tests {
                     Command::Serve(s) => s.runtime,
                     other => panic!("{other:?}"),
                 };
-                assert!(runtime.level0, "{command} {flag}");
+                assert_eq!(runtime.level0, form, "{command} {flag}");
             }
             let before = parse(&args(&[flag, "run", "--eval", "3"])).unwrap();
             assert!(
-                matches!(before, Command::Run(r) if r.runtime.level0),
+                matches!(before, Command::Run(r) if r.runtime.level0 == form),
                 "{flag} global"
             );
             let verify = parse(&args(&[
@@ -1588,31 +1604,42 @@ mod tests {
                 flag,
             ]));
             assert!(
-                matches!(&verify, Ok(Command::Verify { fixpoint: Some(f), .. }) if f.runtime.level0),
+                matches!(&verify, Ok(Command::Verify { fixpoint: Some(f), .. }) if f.runtime.level0 == form),
                 "{verify:?}"
             );
             assert_eq!(
                 parse(&args(&[flag, "build", "corpus", "-o", "k.mtimage"])).unwrap_err(),
                 "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
             );
+            assert_eq!(
+                parse(&args(&["build", "corpus", "-o", "k.mtimage", flag])).unwrap_err(),
+                format!("unknown build option `{flag}`")
+            );
         }
-        assert!(!matches!(parse(&args(&["run"])), Ok(Command::Run(r)) if r.runtime.level0));
-        for bad in ["broad", "", "restricted,broad", "Restricted"] {
+        assert!(
+            matches!(parse(&args(&["run"])), Ok(Command::Run(r)) if r.runtime.level0 == Level0Form::Off)
+        );
+        for bad in [
+            "wide",
+            "",
+            "restricted,broad",
+            "Restricted",
+            "Broad",
+            "full",
+            "off",
+        ] {
             let flag = format!("--level0={bad}");
             let message = parse(&args(&["run", &flag])).unwrap_err();
-            assert!(message.contains("is not built"), "{message}");
+            assert!(message.contains("is not a form of Level 0"), "{message}");
             assert!(message.contains(&format!("`{flag}`")), "{message}");
         }
         assert_eq!(
             parse(&args(&["run", "--level-0"])).unwrap_err(),
             "unknown run option `--level-0`"
         );
-        assert_eq!(
-            parse(&args(&["build", "corpus", "-o", "k.mtimage", "--level0"])).unwrap_err(),
-            "unknown build option `--level0`"
-        );
         for text in [USAGE, RUN_USAGE, TEST_USAGE, SERVE_USAGE, VERIFY_USAGE] {
             assert!(text.contains("--level0"), "{text}");
+            assert!(text.contains("--level0=broad"), "{text}");
         }
         assert!(!BUILD_USAGE.contains("--level0"));
     }

@@ -7401,3 +7401,26 @@ Follow-ups recorded in the notes, none needed for 0.2:
   machine.
 - The browser check: a console error about a resource that failed to load could name the resource's
   path, without its token; step 4's on the owner's machine named none.
+
+## Amendment (ADR-028: `broad` beside `restricted`, the chain, the follow-ups placed, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: A.1's reserved value `broad` is
+built (ADR-028 A.2), `World.level0` becoming the session's form; A.3's lists split as ADR-028 A.4
+says; C.6 and D.5 under `broad`: every resolution is whole-chain, the issuing frame's return
+included (D.1); C.7's rewind is a recovery's step 4 (D.4); under `broad` an accepted slot is held
+until its segment's release (D.1), slice L1.5's freeing at the acceptance applying after it; E.1 row
+11 is every `CreateBlock`, as built; C.8's cancellation rewinds to the earliest unreleased live send
+(D.8); E.1 row 10 is logged or buffered under `broad` (I.1); E.3 holds; F.1's recorder is built
+(K.2); H.2 gains per-site records, recovery lessons and lessons kept until the method changes (J.4;
+WS-L1.7's row 3), and WS-L1.7's row 2 is slice WS-L2.2; D.2, B.2 and C.9 stand, their alternatives
+deferred (ADR-028 H.2, I.3, I.4) — D40's placements of questions 10 to 12 changed by D74, items 4 to
+6 —; the follow-ups of "Verification at M8's close" are placed by ADR-028 M.
+
+*Declared in slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* `--level0=broad`
+parsed beside `--level0` (`RuntimeOptions.level0: Level0Form`, `World::level0_form` and
+`World::set_level0_form`, `World::level0` answering "not `Off`"), `levelZeroMode`'s `#broad`; under
+it `run_for` dispatches to the `Level0` mode as under `--level0`, so every send behaves as under
+`restricted`; N.1's record goes on with the chain's fourteen counts and N.2's seven checkpoints are
+followed by R.2's three; `Level0Issue.layer` and `Level0Table::frontier` are declared, read by
+nothing. Restricted Level 0's paths are unchanged.

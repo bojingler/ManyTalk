@@ -169,11 +169,13 @@ pub struct RuntimeOptions {
     pub speculation_window: u32,
     /// `--level0` (`--level0=restricted`): the session runs restricted Level 0 (ADR-022 A.1;
     /// spec stage 7), off by default — handed to the session's `World` before anything runs
-    /// (`World::set_level0`). `manytalk build` takes no runtime option, so the boot phase never
-    /// speculates. Under it `RuntimeDiagnostics levelZeroMode` answers `#restricted` and
+    /// (`World::set_level0_form`). `manytalk build` takes no runtime option, so the boot phase
+    /// never speculates. Under it `RuntimeDiagnostics levelZeroMode` answers `#restricted` and
     /// `run_for` dispatches to the `Level0` mode, whose candidate sends run as speculative
-    /// attempts on helper workers (slices M8.0, WS-L1.1).
-    pub level0: bool,
+    /// attempts on helper workers (slices M8.0, WS-L1.1). Since slice M9.0 the session's form
+    /// (ADR-028 A.2): `--level0=broad` runs broader Level 0 (stage 8), `levelZeroMode` answering
+    /// `#broad`, every send behaving as under `restricted` until slice WS-L2.1 builds the chain.
+    pub level0: mt_interp::Level0Form,
     /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
     /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
     /// about 4 GiB of commit per process — instead of the reservation committed as the heap fills
@@ -205,7 +207,7 @@ impl Default for RuntimeOptions {
             secondary_pool: None,
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
             speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
-            level0: false,
+            level0: mt_interp::Level0Form::Off,
             #[cfg(windows)]
             zeroed_semispaces: false,
             clock: Clock::Virtual,
@@ -524,9 +526,10 @@ impl Session {
         interp
             .world
             .set_speculation_window(options.speculation_window);
-        // ADR-022 A.1, C.4 (slice M8.0): the restricted Level 0 switch, read by `run_for`'s
-        // dispatch and `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world.
-        interp.world.set_level0(options.level0);
+        // ADR-022 A.1, C.4 (slice M8.0): the Level 0 switch, read by `run_for`'s dispatch and
+        // `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world. Since slice
+        // M9.0 the session's form (ADR-028 A.2: off, restricted or broad).
+        interp.world.set_level0_form(options.level0);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         // ADR-023 B.2, C (slice WS-W2.1): the collection hooks — the tag census and the weak

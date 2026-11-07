@@ -1,4 +1,4 @@
-"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 7 here; stage
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 8 here; stage
 2 through tools/stage2_plan.py in test_stage2_plan.py)."""
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
-        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5, 6, 7])
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5, 6, 7, 8])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
         # ADR-018 I: #actorClosed after the closing transition, C-6-009's release point since M4.
@@ -335,6 +335,77 @@ class CommittedStage7PlanTests(unittest.TestCase):
         report = stage_plan.render_report([row], stage7)
         self.assertIn("Flagged level0: 1", report)
         self.assertIn("Flagged deterministic: 1", report)
+
+
+class CommittedStage8PlanTests(unittest.TestCase):
+    """ADR-028 N.1, N.2, O.3: slice M9.0 adds the stage-8 vocabulary and commits an empty plan,
+    which WS-D9.1 fills in M9's round 1 with the eight rows' skeletons; until then every stage-8
+    row of the matrix is reported as unplanned."""
+
+    ROWS = ["E-33.6-20", "F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "F-34.3-142",
+            "R-23.7.5-01", "X-27.6.10-06"]
+
+    def test_the_committed_plan_is_empty_and_every_stage8_row_unplanned(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage8-plan.toml")
+        self.assertEqual(rows, [])
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 8]
+        self.assertEqual(sorted(stage_ids), self.ROWS)
+        self.assertEqual({r.status for r in reqs if r.stage == 8}, {"missing"})
+        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(8))
+        self.assertEqual(problems, [f"{rid}: stage-8 row without a plan entry" for rid in stage_ids])
+        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "8", "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("stage_plan: 8 problem(s)", err)
+
+    def test_the_stage8_vocabulary(self):
+        # N.1: nine facilities; the Level 0 package, the exhaustion package (row 6 of §27.6.10),
+        # the examples, the statement's and the Rust package; the streams of O.2; stage 7's fifteen
+        # checkpoints and R.2's three; the flags level0, deterministic and broad; the forms of
+        # FORMS — fault-injection among them, which stage 7's left out — with differential and
+        # trace.
+        stage8 = stage_plan.vocabulary(8)
+        self.assertEqual(stage8.facilities, (
+            "level0-segments", "level0-tracking", "level0-recovery", "level0-prefix",
+            "level0-coordination", "level0-resources", "level0-views", "level0-fallback",
+            "level0-statement"))
+        self.assertEqual(stage8.packages, ("Conformance-LevelZero", "Conformance-Exhaustion",
+                                           "Examples-ProgrammingModel", "Conformance-Statement",
+                                           stage_plan.RUST_PACKAGE))
+        self.assertEqual(stage8.streams, ("WS-L", "WS-D9", "WS-P6"))
+        self.assertEqual(stage8.checkpoints[:15], stage_plan.vocabulary(7).checkpoints)
+        self.assertEqual(stage8.checkpoints[15:],
+                         ("level0Validated", "level0Published", "level0Recovered"))
+        self.assertEqual(stage8.flags, ("level0", "deterministic", "broad"))
+        self.assertEqual(stage8.forms, stage_plan.FORMS + ("differential", "trace"))
+        row = entry("R-23.7.5-01", form="interleaving", package="Conformance-LevelZero",
+                    facility="level0-prefix", streams=["WS-L", "WS-D9"],
+                    checkpoints=["level0Validated", "level0Published", "level0Recovered"],
+                    level0=True, broad=True, deterministic=True)
+        self.assertEqual(stage_plan.check_row(row, stage8), [])
+        self.assertIn("R-23.7.5-01: unknown field 'broad'",
+                      stage_plan.check_row(row, stage_plan.vocabulary(7)))
+        injection = entry("X-27.6.10-06", form="fault-injection", package="Conformance-Exhaustion",
+                          facility="level0-resources", streams=["WS-L", "WS-D9"], level0=True,
+                          broad=True,
+                          injection={"point": "afterLevel0EffectPublished", "class": "admission"})
+        self.assertEqual(stage_plan.check_row(injection, stage8), [])
+        trace = entry("E-33.6-20", form="trace", package="Examples-ProgrammingModel",
+                      facility="level0-recovery", streams=["WS-D9"], level0=True, broad=True)
+        self.assertEqual(stage_plan.check_row(trace, stage8), [])
+        # Without the stage-8 flag, the stage-7 vocabulary refuses the new form and checkpoints.
+        stage7 = stage_plan.vocabulary(7)
+        unflagged = lambda e: {k: v for k, v in e.items() if k != "broad"}  # noqa: E731
+        self.assertIn("E-33.6-20: form 'trace' is not one of " + ", ".join(stage7.forms),
+                      stage_plan.check_row(unflagged(trace), stage7))
+        self.assertIn("R-23.7.5-01: checkpoints must be distinct names drawn from "
+                      + ", ".join(stage7.checkpoints),
+                      stage_plan.check_row(unflagged(row), stage7))
+        self.assertIn("R-23.7.5-01: broad, when present, is true",
+                      stage_plan.check_row(dict(row, broad="yes"), stage8))
+        report = stage_plan.render_report([row, injection, trace], stage8)
+        self.assertIn("Flagged broad: 3", report)
+        self.assertIn("By runtime checkpoint", report)
 
 
 class CommittedStage5PlanTests(unittest.TestCase):

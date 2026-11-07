@@ -61,11 +61,13 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	WS-D8.1): #disabled without manytalk --level0 and #restricted with it — read here from
 	RuntimeDiagnostics levelZeroMode, which statement.rs holds to the flag under both executors —,
 	and printOn: says which; every other field is the boot-time record's with or without the flag,
-	stages 1 to 6 among them (stage 7 runs behind the flag, not in every execution)."
+	stages 1 to 6 among them (stage 7 runs behind the flag, not in every execution). Since slice
+	M9.0 (ADR-028 A.4) the mode is #broad under --level0=broad, printOn: saying so; the new legs
+	of the statement are slice WS-D9.1's."
 	<conforms: 'R-21.1-01'>
 	| statement mode |
 	mode := RuntimeDiagnostics levelZeroMode.
-	self assert: (#(#disabled #restricted) includes: mode).
+	self assert: (#(#disabled #restricted #broad) includes: mode).
 	statement := StagedConformance current.
 	self assert: statement isValue.
 	self assert: statement == StagedConformance current.
@@ -83,13 +85,16 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
 	self assert: '0.2.2' equals: StagedConformance current version.
 	self assert: (statement printString includesSubstring: '0.2.2').
-	mode == #restricted
-		ifTrue: [
-			self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').
-			self deny: (statement printString includesSubstring: 'Level 0 disabled') ]
-		ifFalse: [
-			self assert: (statement printString includesSubstring: 'Level 0 disabled').
-			self deny: (statement printString includesSubstring: 'restricted Level 0') ]
+	mode == #restricted ifTrue: [
+		self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').
+		self deny: (statement printString includesSubstring: 'Level 0 disabled') ].
+	mode == #broad ifTrue: [
+		self assert: (statement printString includesSubstring: 'broader Level 0 (--level0=broad)').
+		self deny: (statement printString includesSubstring: 'Level 0 disabled') ].
+	mode == #disabled ifTrue: [
+		self assert: (statement printString includesSubstring: 'Level 0 disabled').
+		self deny: (statement printString includesSubstring: 'restricted Level 0').
+		self deny: (statement printString includesSubstring: 'broader Level 0') ]
 ]
 
 { #category : #tests }
@@ -128,8 +133,8 @@ StagedConformanceTest >> testLevelZeroIsOffByDefaultAndHasOneEntryPoint [
 			self deny: (((behavior >> selector) primitiveName ifNil: [ '' ]) beginsWith: 'level0') ] ].
 	mode := RuntimeDiagnostics levelZeroMode.
 	record := RuntimeDiagnostics levelZero.
-	self assert: (#(#disabled #restricted) includes: mode).
-	self assert: 15 equals: record size.
+	self assert: (#(#disabled #restricted #broad) includes: mode).
+	self assert: 29 equals: record size.
 	self assert: mode equals: record first.
 	self assert: mode equals: StagedConformance current levelZero.
 	self assert: (record allButFirst allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]).

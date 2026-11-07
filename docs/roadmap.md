@@ -2288,7 +2288,11 @@ differential oracle (K), the go/no-go with conformance and no harm binding and t
 (L), thirty hand-overs decided (M), the stage-8 plan and gate (N), the streams and rounds (O: a
 vocabulary slice M9.0, then WS-L2 — Level 0, the critical path —, WS-D9, WS-P6, WS-H5 and the fix
 slice WS-K12 in two rounds, and an integrator's round 3 with the owner's go/no-go), ManyTalk 0.3.0
-at the close (P); size L.
+at the close (P); size L. Slice M9.0 (2026-11-08, ADR-028 O.3) laid down the vocabulary every
+round-1 stream branches from: `--level0=broad` accepted and answered as `#broad`, every send under
+it running as under `--level0` until WS-L2.1; the chain's declarations, checkpoints, counters and
+the placeholder `level0ResetPredictor`; the stage-8 vocabulary with an empty plan and the
+statement's lists split; the flag off and `--level0` unchanged.
 
 ### After the first outcome
 

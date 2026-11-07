@@ -34,15 +34,17 @@ Level0DiagnosticsTest >> testTheRecordCountsAnAcceptedAttempt [
 	"ADR-022 N.1, N.3: the record's shape — fifteen fields, the mode #restricted first, then counts,
 	each a non-negative Integer; the drops by cause sum to the drops, accepted and dropped attempts
 	are attempts, attempts are candidates — and a pure send accepted: candidates, attempts and
-	accepted grew."
+	accepted grew. Since slice M9.0 (ADR-028 R.1) the record has 29 fields, the chain's counts
+	after liveAttempts, and the mode is #broad under --level0=broad."
 	self requireLevelZero.
 	self forgetPredictions.
 	before := RuntimeDiagnostics levelZero.
 	sum := Level0Fixture sumTo: 1000.
 	after := RuntimeDiagnostics levelZero.
 	self assert: 500500 equals: sum.
-	self assert: 15 equals: after size.
-	self assert: #restricted equals: (self count: #mode in: after).
+	self assert: self class fields size equals: after size.
+	self assert: RuntimeDiagnostics levelZeroMode equals: (self count: #mode in: after).
+	self assert: (#(#restricted #broad) includes: (self count: #mode in: after)).
 	self assert: (after allButFirst allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]).
 	self
 		assert: (self count: #dropped in: after)

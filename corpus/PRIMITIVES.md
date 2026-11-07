@@ -6,8 +6,9 @@ ADR-017, the structured-execution rows of M4, ADR-018 J, the transaction rows of
 ADR-019 O, the closed-child rows of M6, ADR-020 O, and the rows of M7's first outcome,
 ADR-021 — `compilerCompile` built and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h)
 declared by slice M7.0; B.2's six built by slice WS-B6.2 beside `primitiveEffect`;
-`behaviorInstanceShape` added by slice WS-E8.4 —, and the diagnostics of restricted Level 0,
-ADR-022 N.1, declared by slice M8.0): every
+`behaviorInstanceShape` added by slice WS-E8.4 —, the diagnostics of restricted Level 0,
+ADR-022 N.1, declared by slice M8.0, and broader Level 0's placeholder, ADR-028 R.1, declared by
+slice M9.0): every
 `<primitive: #name>`
 pragma in `corpus/` (outside the `Web-*` packages, which document their own — the file
 primitives `fileRead` and, since slice WS-E8.4, `fileWrite` among them, in
@@ -71,7 +72,9 @@ Conventions:
   `RuntimeDiagnostics class >> withoutLevelZeroDo:` arrived with the primitive (WS-L1.2, which
   removed the mark): a façade over an always-failing primitive would make the image use a
   primitive this binary does not implement, which `crates/manytalk/tests/statement.rs` refuses
-  (R-21.1-04).
+  (R-21.1-04). Slice M9.0 (ADR-028 O.3, R.1) marked `level0ResetPredictor` the same way, its
+  façade `RuntimeDiagnostics class >> resetLevelZeroPredictor` slice WS-L2.3's with the
+  primitive.
 - Every row has a transaction class (slice M5.0; ADR-019 H.1–H.2, `mt_interp::TxClass`), which
   an attempt's send applies before effect since WS-T1.3 (the effect gate) — ordinary execution
   tests nothing:
@@ -662,7 +665,10 @@ and `StagedConformance current` reads it (A.3); `level0Stats` built over the ses
 which slice WS-L1.1's attempts move; and `level0WithoutDo` a **Placeholder** without its façade
 until slice WS-L1.2 built the primitive with its façade `RuntimeDiagnostics withoutLevelZeroDo:`
 (the placeholder mark removed). Slice WS-L1.2 also lists Level 0 attempts in `attemptsSnapshot`
-(its row in the transactions' table above, N.1).
+(its row in the transactions' table above, N.1). **Slice M9.0** (ADR-028 R.1; broader Level 0,
+stage 8, `manytalk --level0=broad`) adds `#broad` to `level0Mode`'s answers and the chain's
+fourteen counts to `level0Stats`' record, zero until slice WS-L2.1, and registers the fourth row,
+`level0ResetPredictor`, a **Placeholder** without its façade until slice WS-L2.3 builds both.
 
 **Inside a speculative attempt (slice WS-L1.1; ADR-022 B.2, C.4).** A primitive runs there only
 through its row's third function (`fun_speculative`); a row without one is a guard — the attempt
@@ -714,6 +720,7 @@ other), and the send re-executes inline. Every row's third column is one of thre
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
-| `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | A.3, N.1 (slice M8.0): the session's Level 0 mode as a Symbol — `#restricted` when the session runs restricted Level 0 (`--level0`, `--level0=restricted`), `#disabled` otherwise — read from the session's switch (`World::level0`); the one fact of the staged-conformance statement that is the session's, which `StagedConformance current` reads. Diagnostic. | never | diagnostics |
-| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location. **As built (WS-L1.1):** each worker counts into a padded record of its own, relaxed, and the read sums them (the live gauge's parts wrap, their sum is exact); a candidate is a send whose method's summary byte says it may speculate and whose cost hint holds, counted before the predictor's say, so `suppressed` ≤ `candidates`; `dropped` is the sum of the five causes, `droppedByCancellation` including the later slots a rewind abandons and a terminated owner's; `helped` and `waited` count an attempt once at most; a session without `--level0` counts nothing. Diagnostic. | never | diagnostics |
+| `level0Mode` | `RuntimeDiagnostics class >> levelZeroMode` | A.3, N.1 (slice M8.0): the session's Level 0 mode as a Symbol — `#restricted` when the session runs restricted Level 0 (`--level0`, `--level0=restricted`), since slice M9.0 `#broad` when it runs broader Level 0 (`--level0=broad`; ADR-028 A.2, R.1), `#disabled` otherwise — read from the session's form (`World::level0_form`); the one fact of the staged-conformance statement that is the session's, which `StagedConformance current` reads. Diagnostic. | never | diagnostics |
+| `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location. **As built (WS-L1.1):** each worker counts into a padded record of its own, relaxed, and the read sums them (the live gauge's parts wrap, their sum is exact); a candidate is a send whose method's summary byte says it may speculate and whose cost hint holds, counted before the predictor's say, so `suppressed` ≤ `candidates`; `dropped` is the sum of the five causes, `droppedByCancellation` including the later slots a rewind abandons and a terminated owner's; `helped` and `waited` count an attempt once at most; a session without `--level0` counts nothing. **Since slice M9.0** (ADR-028 R.1) the record goes on after `liveAttempts` with broader Level 0's chain counts `{ … segments. released. recovered. recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority. recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites. writesReleased. resolvedByBound }` — the segments opened, released and recovered, the recoveries by cause, the owned stores logged, the shared reads recorded and writes buffered, the writes released, the chains B.7's bound resolved —, 29 fields in all, the new ones 0 until slice WS-L2.1 opens a chain. Diagnostic. | never | diagnostics |
 | `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` | F.2, N.1 (slice M8.0 registered it as a placeholder; **built by WS-L1.2** with its façade): evaluates `aBlock`, a block without arguments, with candidacy off for its extent in the calling process, and answers its value. The process's count `Process.level0_off` is raised and a `Level0Without` native frame (`RuntimeCleanup`) pushed over the receiver and argument, the block evaluated above it; the count is tested at the head of a candidate send's consideration (`Interpreter::level0_consider`), before anything is counted, and the frame's drop hook lowers it on every exit — the block's return into the frame, a non-local return, an exception's unwinding, a cancellation. A barrier of the `Level0` mode (E.1 row 12): the caller's live attempts are resolved before it runs. Other processes, the block's children included, keep their candidacy. Both runs of a workload, with and without it, are reference executions, so it changes no reference semantics; without `--level0` it evaluates the block all the same. | anything but a block without arguments fails into the body, which signals `InvalidArgument` before effect | diagnostics |
+| `level0ResetPredictor` | `RuntimeDiagnostics class >> resetLevelZeroPredictor` (corpus choice; slice WS-L2.3) | **Placeholder** (slice M9.0; ADR-028 R.1, J.4 item 3; registered as the always-failing primitive without its façade): every worker's predictor records forgotten and the workers' shared table emptied, so that no test or seed inherits an earlier one's lessons; answers `nil`. Candidacy is no part of the reference language, so it changes no reference semantics (R.3). Diagnostic: `TxClass::Diagnostic`, a guard inside a speculative attempt. | never | diagnostics |

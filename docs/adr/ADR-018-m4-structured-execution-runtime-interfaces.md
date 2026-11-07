@@ -4652,3 +4652,14 @@ refusals and their order are unchanged; step 2 (`reserve_grants`) also secures t
 and the sweep's room, so the acceptance's re-validation and installation allocate nothing, and each
 holder's list is reserved by the grants it takes — M4 reserved the plan's length for every holder,
 the square of a family's size —, a holder's list leaving the table with its last grant.
+
+## Amendment (ADR-028: D.1's lock order restored in the termination's sweep, 2026-11-08)
+
+ADR-028 (M9, broader Level 0 as a flagged experiment, Proposed; its ten questions decided as
+recommended by the owner on 2026-11-08, D74) amends this record: D.1's lock order — actor, scope,
+child shard, lease, endpoint — is restored in the termination's sweep,
+`Ledger::abandon_endpoints_of` deciding whether an endpoint awaits its producer without taking a
+child shard's lock inside the endpoint slab's (ADR-028 O.4 item 1, M row 3f; the owner's decision
+D73), by slice WS-K12 with its test.
+
+*Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.

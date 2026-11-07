@@ -737,6 +737,12 @@ pub struct Census {
 /// ranges serve it unchanged, every log of the record left empty (§22.1: an attempt belongs to
 /// one process and to no transaction). Every constructor makes a `Transaction` record; the
 /// interpreter's issue of a speculative attempt makes the `Level0` one (slice WS-L1.1).
+///
+/// Since slice M9.0 (ADR-028 B.2, A.6) a third kind is declared, [`AttemptKind::Level0Chain`]:
+/// the record of a process's chain of segments under broader Level 0 (`--level0=broad`), held in
+/// `Process.attempt` while the chain is open with `Process.txn` `None` — the process is in no
+/// transaction (§22.1) —, each segment one [`Layer`] of it. No record of that kind exists before
+/// slice WS-L2.1 opens the first chain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AttemptKind {
     /// A transaction's attempt (ADR-019 B).
@@ -744,6 +750,11 @@ pub enum AttemptKind {
     Transaction,
     /// A speculative attempt of restricted Level 0 (ADR-022 C).
     Level0,
+    /// The chain of a continuation's segments under broader Level 0 (ADR-028 B.2; declared by
+    /// slice M9.0, made by nothing until WS-L2.1): its undo log holds the segments' owned stores,
+    /// its read set and redo buffer their shared reads and buffered writes, and its layers are
+    /// the segments, one per live speculative attempt, in issue order.
+    Level0Chain,
 }
 
 /// One attempt of a transaction (ADR-019 B.3); see the module documentation.
