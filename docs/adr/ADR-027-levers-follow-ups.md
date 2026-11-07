@@ -933,3 +933,157 @@ file:
    cost lies in what both arms share in that form. WS-N3.1's (d) read 0.80 to 0.95 of the base's.
    WS-N4.1's fix is its commit 9f287e44 (the accessor chain `#[inline(always)]` on the reservation
    arm alone; `same-code` the same, the integrator's word), its final head WS-P5.3's builds take.
+
+## Implementation notes of slice P5.3 (ADR-027, 2026-11-07)
+
+Slice WS-P5.3 measured the round's levers on the owner's Windows machine (D.3; the owner's decisions
+D69, D70 and D71). The set is `lever-p5`: one factorial session over the base, the heap's path for
+Windows alone, thin and fat LTO and each LTO with the heap, every build at two layouts, and the data
+configurations at L0. Measuring only: no code changed. The numbers are in
+`crates/mt-conformance/benches/RESULTS.md`'s section "The levers' follow-ups (ADR-027): the owner's
+Windows machine", `keep`'s output beside them. The run records stay in the slice's scratch directory
+on the release machine (ADR-025 E): a directory for each hold, every command's output and the
+suites' results files beside them, every `token=` redacted on the machine. The verdicts are
+WS-P5.4's.
+
+**The commits** (the integrator's launch): K′ = `e20529ff` (main with WS-P5.1 merged); measure/heap
+`110de0b6` (WS-N4.1's branch at `9441810e`, with its fix `9f287e44`, onto K′); measure/lto
+`4caec676`; measure/lto-fat `dc1adb71`; measure/heap+lto `0250e1f5`; measure/heap+lto-fat
+`c0ea3489`; measure/switch `e0cafbcb`; the seed 1; `--expect-default a914afa36ec1d799`.
+
+**The preparation** (2026-11-06, 18:50 to 19:17; data, no hold):
+- One `git bundle` of the seven commits went to the machine over the ssh link and was cloned in the
+  slice's work directory. The clone's `HEAD` is K′, every commit resolved, and the toolchain is
+  rustc 1.99.1.
+- The plan is `plan lever-p5` from WS-P5.1's Windows smoke records, with WS-P4.3's holds' repeats:
+  D71's fifteen holds, 588.2 projected minutes, the largest 47.9, none to split. It was copied into
+  the slice's plan.
+- `lever-p5`'s no-op part (`--only no-such-command --no-hold --no-clock-probe`, 18:53 to 19:07)
+  built the set's 14 trees and checked them:
+  - the default build's code sections are main's, `a914afa36ec1d799…`;
+  - every image is main's, `d9f88bba…6fe724`;
+  - every `manytalk.exe` passed its own commit's `tools/pe_imports.py --check`;
+  - B.2's check ran at every L1 (C.3: every build is one codegen unit), and the seed moved
+    `step::<Plain>` in each, so every L1 is the reseeded build.
+- The dry runs of the fifteen hold lines selected exactly the plan's commands.
+- **One `family_costs --bodies` command end to end** (the brief; WS-P5.1's "not done"), 19:08 to
+  19:17: `G.family_costs-15-1us`, `--runs 1 --no-hold`, over the set's twelve configurations. The
+  driver passed `--only scaling --workers 15 --bodies 1`, the bench printed the 1 µs rows alone with
+  their brackets, and `keep` read their 30 rows, every row paired and none unsplit.
+
+**What ran.** Sixteen holds back to back, 2026-11-06 19:17 to 2026-11-07 05:00: 9 h 32 min of them
+in 9 h 42 min.
+- The plan's fifteen took 549.7 minutes against its 588.2, the longest, H13, 44.0. H16 took 22.6
+  minutes: the integrator's extra hold, below.
+- Each hold was one job started detached through WMI, under the work directory's lock, and one
+  driver invocation: the plan's line verbatim, `--limit 3300`, the tree limited to what was left of
+  3 600 s.
+- Every command exited 0, and every hold ended within its 60 minutes.
+- No part was refused at its start (floors 0.52 to 0.99 %), so the driver's retry never ran.
+- Every build was the prepared one in every hold, and the default build's check held in each. No
+  hold rebuilt a build or rewrote an image.
+- Of the bracketed benches' 2 880 timed runs, 944 were repeated and 798 kept marked (27.7 %).
+- ProBalance was off before every hold (`OocOn=false`), and its log names nothing in any hold's
+  window. The link held, and the machine did not reboot.
+
+Nothing of the slice runs on the machine and no lock of it is left (read at 05:00). The work
+directory and the share's folder stay for the integrator to remove.
+
+**`keep`'s readings in brief** (H01 to H15, ρ₀ / ρ₁ of the base's time; data, the verdicts
+WS-P5.4's):
+- `heap`: `interp`'s mean 0.726 / 0.723 (σ 0.014), the reference suite 0.794 / 0.793; (i) True; the
+  commit charge 118.0 MB as the base's.
+  - Its (ii) is False on two rows alone, D59's 15-worker round trips in
+    `heap.d59-sched-loops-publication` (H06).
+  - Read from H16 alone, as pre-registered, no row of that command lies above 1 + σ.
+- Thin LTO: `interp` 0.842 / 0.834, the suites 0.871 / 0.869 and 0.876 / 0.869; (i) and (ii) True;
+  the clean build 1.10 times the base's, the binary 1.038.
+- Fat LTO: `interp` 0.760 / 0.754, the suites 0.795 / 0.812 and 0.804 / 0.806; (i) and (ii) True;
+  the clean build 1.73, the binary 1.006. Fat over thin (`lto_forms`): `interp` 0.902 / 0.904.
+- The factorial (A.1), `interp`'s mean:
+  - `candidate` over `lto`'s pair 0.832 / 0.831, its (ii) False on two `heap.d59-layers` rows;
+  - over `heap`'s pair 0.966 / 0.960, its (ii) False on two `heap.d59-layers` rows;
+  - `candidate-fat` over `lto-fat`'s pair 0.930 / 0.920, its (ii) False on one scaling row;
+  - `candidate-fat` over `heap`'s pair 0.974 / 0.960, its (ii) True.
+  - Both candidates' own (ii) is True over the base.
+- The data at L0 (D71), `interp`'s mean:
+  - `zeroed` over the base 0.703;
+  - the switch alone over the base 0.887, and over `zeroed` 1.260;
+  - the heap under the switch over the heap 1.012;
+  - every switched configuration's commit charge 4 209.4 MB.
+
+**Departures**, each recorded in the slice's plan and progress files:
+
+1. *The transfer over the ssh link* (the brief): the bundle, the job scripts and the records went by
+   `scp` to and from the share's folder on the machine, every `token=` redacted there before
+   anything came back; no other folder was touched.
+2. *The preparation's no-op part without the short clock probe* (`--no-clock-probe`, as WS-P3.9's
+   and WS-P4.3's preparations): a part that runs no command needs no probe.
+3. *Each hold followed by a `Wait-Process` waiter* (the integrator's launch), not WS-P4.3's silence
+   until the projected end. One `ssh` session a hold, opened at the job's start, before its floor,
+   held `Wait-Process` on the job's process until its end, then read the job's marker and the
+   system's boot time. Nothing else reached the machine during a hold.
+4. *The window re-projected from its own records* (`plan`'s model, the slice's script). After H01
+   the bracketed benches repeated half their timed runs (finding 1), and the scaling, which no
+   earlier hold had bracketed, was costed at `platform_costs`' share. That put H07 and H08, one
+   command each, at 60.5 and 58.8 minutes. The integrator ruled (2026-11-06 20:04) that a hold still
+   at 57 or more after H06's re-projection should run with its limit raised to 90 minutes for that
+   one command (the machine's standing grant of 2026-11-02 18:15). After H06 (the scaling's own
+   share, 0.20) they stood at about 51.5 and 50.1 and ran under 60 (42.9 and 42.3): the grant was
+   not used.
+5. *H16, a sixteenth hold* (the integrator's ruling of 2026-11-07 01:55, its option chosen at 01:56;
+   ADR-026 C.3's band read per set, here on a target row). The rows were H06's two D59 15-worker
+   round trips, whose ρ moved by about the band's size at one layout alone and lay above 1 + σ:
+   `(Task execute: [ i ]) value` (ρ₀ 1.090, ρ₁ 1.000, σ 0.087) and `([ i ] future) value` (1.025 /
+   1.094, σ 0.079).
+   - The condition: `keep` over H01 to H15 still found them the only rows that made the heap's (ii)
+     False while its (i) was True. It did.
+   - The hold: `run lever-p5 --only heap.d59-sched-loops-publication --runs 5 --no-build`, the
+     command's eight prepared configurations (the driver selects commands, not configurations:
+     finding 4), `lto` and `candidate` as data, read for nothing.
+   - Pre-registered: the heap's (ii) on the command's rows read from H16's records alone, H06's
+     beside it, never combined; no further re-measure; the rest of H06 stands. H16 read 1.043 /
+     1.028 (σ 0.082) and 1.045 / 1.040 (σ 0.073), no row of the command above 1 + σ.
+6. *`keep` between holds deferred while the Mac's measuring lock was held* by WS-P5.2's holds
+   (`keep` over the window's records is seconds of a core). It ran after H01, H03, H04 and H10 to
+   H15, each time over every hold so far, with the band's check; the summaries and the builds' check
+   (a fraction of a second) ran after every hold.
+7. *The section's `keep` reading is over H01 to H15*, H16's apart (departure 5).
+
+**Findings**, none acted on (the slice measures only):
+
+1. *The background was higher than in WS-P4.3's window*: the floors read 0.52 to 0.99 % against
+   0.40 to 0.70 %, and 27.7 % of the bracketed timed runs were kept marked against 11.0 % (H01: 130
+   of 290). No process of ours or of the study was there; the rest is the owner's, recorded, never
+   fought. One reading of 9.69 % followed H08's round-2 run under `candidate-fat-L0` (the run
+   marked, the next one's start 0.57 %).
+2. *The plan under-costs the scaling's repeats*: no earlier hold bracketed the scaling, so `plan`
+   reads its share as zero (WS-P5.1's finding 2 foresaw it). Here its brackets repeated 0.20 to
+   0.27 of their timed runs on one worker and 0.29 to 0.42 on fifteen. A later plan can take its
+   repeats from this window's holds (`--repeats-from`).
+3. *The smoke's heap stand-in made the plan over-cost the heap's runs*. WS-P5.1's smoke ran
+   WS-N4.1's 29798942, the form before its fix, at 1.28 to 1.43 of the base's time, while the
+   measured heap runs at 0.72 to 0.79. Every heap and candidate run was so projected too long: the
+   suites' holds ran 26.1 and 36.5 minutes against 35.1 and 47.6, D59's demo with the clean build
+   34.4 against 47.9.
+4. *The driver cannot restrict a command to some of its configurations*. `--only` selects commands;
+   a role `--build` leaves unnamed is built from the checkout's `HEAD` under its own name, not
+   dropped (only a set's optional roles are; `lever-p5` declares none). So H16 ran its command's
+   eight configurations for the heap's pair (for the kit, should a later re-measure need it).
+5. *`keep`'s heap remainder against `zeroed` reads no row when `zeroed` runs at L0 alone* (D71):
+   `against_zeroed` needs both layouts. The section computes it at L0 from the same medians:
+   `interp`'s mean 1.027 (`garbage` 0.885, `Plain` 1.121), the reference suite 1.080 (for the kit).
+6. *The band* (C.3) over H01 to H15: 57 lines.
+   - 21 are lever rows whose ρ moves by the band's size at one layout alone. Four of them lie above
+     1 + σ: the two D59 rows above, in ms and µs, measured again in H16 and within 1 + σ there. The
+     rest lie within it, most on `heap.d59-layers`, D59's round trips and the commit charge's wall.
+   - 36 are the base's own layout moves: `heap.d59-layers`' per-entry rows up to −20.0 % and
+     +18.8 % (σ up to 0.23), `heap.commit`'s system-allocator rows up to −15.0 %, and `G.interp-1`'s
+     `object` loop +4.6 %.
+   - None was measured again but H16's.
+7. *`best`'s mask lands in either group* (WS-P4.3's finding 7): the short probe's best-ranked
+   processor ran in group 1 at about 5.04 GHz in 9 holds and in group 0 at about 5.33 GHz in 7. The
+   unpinned load ran on group 0's processors 6 to 8 (5.29 to 5.66 GHz).
+8. *A follow-up script edited while it ran* (the slice's own, H02): bash re-read the changed file
+   and ran the hold's waiter a second time, which returned at once and fetched the same archive
+   again; nothing else repeated, and no script was edited while running after it.
