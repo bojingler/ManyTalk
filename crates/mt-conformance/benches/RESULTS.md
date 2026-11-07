@@ -22162,7 +22162,7 @@ at least 5× cold) — over two code layouts (ADR-021 E.2 and E.3 as ADR-026 C.1
 criteria bind L0; the checks table's `reshuffle` column, L1's number, is reported and never checked
 (the owner's decision D62, question 3), as the `warm` column is (D40, question 4). 0.2.1's numbers
 stand beside every category, `L0 (L1)` as well: WS-P4.5's section on 0.2.1's candidate (997a25b1)
-below, read from its holds' records. **They are another layout of the same code**: the version's
+above, read from its holds' records. **They are another layout of the same code**: the version's
 bump alone re-laid out this machine's one-unit build ("The builds"), so beside every row stand four
 layouts of one code — 0.2.1's two and 0.2.2's two —, and a row that moves beyond 0.2.1's range is
 named ("Rows beyond 0.2.1's range"), not explained away: nothing of the round's kept lever runs on
@@ -22181,11 +22181,12 @@ with the levers' follow-ups round's kit (WS-P5.1, merged as e20529ff: `same-code
 scaling's brackets, the soak's tests run apart, every doit's line naming its sizes; measuring only,
 the release build main's byte for byte), the round's measurements and verdicts (documents), the
 lever WS-P5.4's verdicts kept — **the heap's access path for Windows alone and D62's switch**
-(WS-N4.1, merged as 20681422; ADR-027 B.1, B.2), every item of it under `cfg(windows)`, so that the
-macOS build compiles none of it — and the version 0.2.2 (slice WS-H4.1, the merge 1fdd6443). Thin
-and fat LTO were not kept, so the release profile is 0.2.1's. The counts are 0.2.1's: 1 817 SUnit
-tests under each executor, 1 726 passing and 91 skipped; 580 classes, 6 964 methods, runtime layout
-10; `manytalk 0.2.2 (image format 1, bytecode 2, runtime layout 10)`.
+(WS-N4.1, merged as 20681422; ADR-027 B.1, B.2), which leaves the macOS build's code as it was
+(WS-P5.4's verdicts; "The builds" below) — and the version 0.2.2 (slice WS-H4.1, the merge
+1fdd6443). Thin and fat LTO were not kept, so the release profile is 0.2.1's. The counts are
+0.2.1's: 1 817 SUnit tests under each executor, 1 726 passing and 91 skipped (L0, after the holds);
+580 classes, 6 964 methods, runtime layout 10; `manytalk 0.2.2 (image format 1, bytecode 2, runtime
+layout 10)`.
 
 **The builds** (2026-11-07, 07:34 to 07:36, under the measuring lock), as WS-P4.5's: every binary a
 release build of a `git archive` of its commit in a tree of its own, the trees' names of one length
@@ -22337,14 +22338,14 @@ section measured it, cold and warm (J row 2: the cold doit's inline loop, then t
 the doit's top level, the first discarded and the median of the other two — reported, never checked;
 D40, question 4), at both layouts (C.2: the criteria bind L0; the `reshuffle` column, L1's number,
 is reported and never checked; D62, question 3). Two programs: `family_costs --runs 3 --only scaling
---warm` at each layout (Hold H2, L1's invocation 09:03, then L0's 09:15; every timed run bracketed,
-C.2), whose scaling table gives the cold rows and whose table "The checks warm" the warm ones; and
-the same doits through `manytalk run --workers 15 [--speculation-window 16]`, L0 and L1 alternating
-run by run, their order reversed every other round, one warm-up each, medians of 5, every run
-bracketed and a marked run repeated once (Hold H1, 08:08–08:16; 120 runs over the three sizes, 9
-repeated, 5 kept marked, readings 1.6 to 22.7 %). The `measured` column is L0's, as WS-P4.5 took it:
-the ratified rows' `scaling` figure and the target row's medians of 5, L1's in parentheses; 0.2.1's
-in the last column, `L0 (L1)` too.
+--warm` at each layout (Hold H2, L1's invocation 09:03 — its second try, the first marked —, then
+L0's 09:15; every timed run bracketed, C.2), whose scaling table gives the cold rows and whose table
+"The checks warm" the warm ones; and the same doits through `manytalk run --workers 15
+[--speculation-window 16]`, L0 and L1 alternating run by run, their order reversed every other
+round, one warm-up each, medians of 5, every run bracketed and a marked run repeated once (Hold H1,
+08:08–08:16; 120 runs over the three sizes, 9 repeated, 5 kept marked, readings 1.6 to 22.7 %). The
+`measured` column is L0's, as WS-P4.5 took it: the ratified rows' `scaling` figure and the target
+row's medians of 5, L1's in parentheses; 0.2.1's in the last column, `L0 (L1)` too.
 
 | check | measured | criterion | reshuffle: the measured number at L1 | warm: `scaling --warm`, operations 2 and 3 (its first operation) | `scaling`, medians of 3 | medians of 5 | warm, medians of 5 | 0.2.1's candidate (997a25b1): measured (its reshuffle); warm `scaling --warm` (its first operation) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -22960,9 +22961,9 @@ most of the rest lies within what two sessions spread.
 
 | table | row | column (value) | 0.2.2: L0 (L1) | 0.2.1: L0 (L1) | 0.2.2's span beyond 0.2.1's |
 |---|---|---|---:|---:|---:|
-| futures demo | 100 µs (10 000, 10 000) · 1 worker | µs of overhead per future | 0.700 (0.700) | −4.10 (−1.90) | +136.8 % |
+| futures demo | 100 µs (10 000, 10 000) · 1 worker | µs of overhead per future | 0.70 (0.70) | −4.10 (−1.90) | +136.8 % |
 | commit_clock | stripes, disjoint · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) | 0.003 (0.003) | 0.002 (0.002) | +50.0 % |
-| retry | 1 undo entry | rollback, µs: L0 (L1) | 0.120 (0.120) | 0.080 (0.080) | +50.0 % |
+| retry | 1 undo entry | rollback, µs: L0 (L1) | 0.12 (0.12) | 0.08 (0.08) | +50.0 % |
 | family_costs | an establishment: 16 / 256 verdict entries, ns | L0 (L1) (2.) | 257.5 (267.0) | 434.3 (406.1) | −34.3 % |
 | futures demo | 10 µs (100 000, 10 000) · 1 worker | µs of overhead per future | 2.54 (2.43) | 3.23 (2.97) | −14.5 % |
 | family_costs | an establishment: 16 / 256 undo entries, ns | L0 (L1) (2.) | 567.9 (544.0) | 665.6 (637.0) | −10.8 % |
@@ -22976,7 +22977,7 @@ most of the rest lies within what two sessions spread.
 | tm_costs | a commit, per further written location | cell: L0 (L1) | 13.38 (12.81) | 12.31 (12.07) | +4.1 % |
 | strings | ASCII but the last (`ä` last) · `size` · 16 384 | ns per call: L0 (L1) | 4 699.7 (4 699.7) | 4 516.6 (4 516.6) | +4.1 % |
 | futures demo | 10 µs (100 000, 10 000) · 1 worker | futures, ms | 1 168.0 (1 156.0) | 1 217.0 (1 213.0) | −3.7 % |
-| family_costs | the witness: a datum recorded / dropped; D.2's item 3 / item 2 per entry, ns | L0 (L1) (3.) | 0.540 (0.530) | 0.560 (0.560) | −3.6 % |
+| family_costs | the witness: a datum recorded / dropped; D.2's item 3 / item 2 per entry, ns | L0 (L1) (3.) | 0.54 (0.53) | 0.56 (0.56) | −3.6 % |
 | gc serial | 1 µs · 15 workers | inline, ms | 230.0 (230.0) | 238.0 (242.0) | −3.4 % |
 | tm_costs | an attempt's begin and read-only commit | stripe | 5.34 (6.03) | 5.15 (5.17) | +3.3 % |
 | tm_costs | a read-version extension at a read set of 1 / 8 / 64 | binding (3.) | 208.6 (182.1) | 176.3 (167.4) | +3.3 % |
@@ -22986,13 +22987,13 @@ most of the rest lies within what two sessions spread.
 
 | table | row | column (value) | 0.2.2: L0 (L1) | 0.2.1: L0 (L1) | 0.2.2's span beyond 0.2.1's |
 |---|---|---|---:|---:|---:|
-| futures demo | 100 µs (10 000, 10 000) · 1 worker | speed-up | 0.990 (0.990) | 1.05 (1.02) | −2.9 % |
+| futures demo | 100 µs (10 000, 10 000) · 1 worker | speed-up | 0.99 (0.99) | 1.05 (1.02) | −2.9 % |
 | futures demo | 10 µs (100 000, 10 000) · reference | µs of overhead per future | 3.09 (2.88) | 2.78 (2.80) | +2.9 % |
 | parks | 2 000 · 15 | predecessor's slot, window 0, ms | 34.00 (33.00) | 35.00 (35.00) | −2.9 % |
 | parks | 2 000 · 15 | the predecessor's denial (window 0), µs per member | 17.00 (16.50) | 17.50 (17.50) | −2.9 % |
 | horizon | G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) · 1 | operation, ms: L0 (L1) | 959.0 (958.0) | 914.0 (933.0) | +2.7 % |
 | scaling, M4 | 100 µs (10 000) · 15 | elapsed, ms: L0 (L1) | 73.00 (73.00) | 75.00 (76.00) | −2.7 % |
-| futures demo | 10 µs (100 000, 10 000) · 1 worker | speed-up | 0.780 (0.790) | 0.730 (0.760) | +2.6 % |
+| futures demo | 10 µs (100 000, 10 000) · 1 worker | speed-up | 0.78 (0.79) | 0.73 (0.76) | +2.6 % |
 | tm_costs | an attempt's begin and read-only commit | binding | 6.33 (6.29) | 6.06 (6.13) | +2.6 % |
 | tm_costs | a commit, per further written location | stripe | 8.63 (8.51) | 8.86 (9.07) | −2.6 % |
 | family_costs | a candidate's 16 / 256 reads with their datums, ns | L0 (L1) | 337.3 (339.4) | 352.0 (348.1) | −2.5 % |
@@ -23002,7 +23003,7 @@ most of the rest lies within what two sessions spread.
 | family_costs | an establishment: 16 / 256 verdict entries, ns | L0 (L1) | 24.20 (23.30) | 22.80 (22.30) | +2.2 % |
 | subdivisions | 1 workers | share | 103.7 (105.4) | 99.30 (101.5) | +2.2 % |
 | horizon | G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) · 15 | operation, ms: L0 (L1) | 90.00 (91.00) | 93.00 (94.00) | −2.2 % |
-| scaling, M4 | 10 µs (100 000) · 1 | speed-up | 0.980 (0.980) | 0.960 (0.950) | +2.1 % |
+| scaling, M4 | 10 µs (100 000) · 1 | speed-up | 0.98 (0.98) | 0.96 (0.95) | +2.1 % |
 | gc serial | 10 µs · 4 workers | pauses, ms | 5.17 (4.91) | 4.76 (4.81) | +2.1 % |
 | tm_costs | an ordinary read (`plain_read`) | stripe | 5.21 (5.07) | 5.40 (5.31) | −1.9 % |
 | round trips | a fork of one scope of 20 000, one `join` (per fork) | 1 worker | 2.60 (2.65) | 2.70 (2.75) | −1.9 % |
@@ -23018,7 +23019,7 @@ most of the rest lies within what two sessions spread.
 | checks-warm | G.5's 10 µs bodies outside a transaction | first operation, ms | 136.0 (138.0) | 142.0 (140.0) | −1.4 % |
 | round trips | an actor request, `(ref request: #yourself) value` | 1 worker | 2.92 (2.92) | 2.96 (3.00) | −1.4 % |
 | futures demo | 1 ms (1 000, 1 000) · 15 workers | futures, ms | 75.00 (73.00) | 76.00 (76.00) | −1.3 % |
-| futures demo | 10 µs (100 000, 10 000) · reference | speed-up | 0.750 (0.760) | 0.770 (0.770) | −1.3 % |
+| futures demo | 10 µs (100 000, 10 000) · reference | speed-up | 0.75 (0.76) | 0.77 (0.77) | −1.3 % |
 | tm_costs | a re-read of a recorded location | binding | 10.05 (10.10) | 10.30 (10.23) | −1.3 % |
 | futures demo | 100 µs (10 000, 10 000) · 1 worker | futures, ms | 885.0 (896.0) | 853.0 (875.0) | +1.1 % |
 | round trips | `([ i ] future) value` | reference: L0 (L1) | 1.72 (1.74) | 1.76 (1.80) | −1.1 % |
@@ -23031,7 +23032,7 @@ most of the rest lies within what two sessions spread.
 | family_costs | a flattened `atomic:` inside the attempt over the block, ns | L0 (L1) | 495.0 (490.0) | 500.0 (500.0) | −1.0 % |
 | futures demo | 10 µs (100 000, 10 000) · 15 workers | speed-up | 2.00 (1.98) | 2.02 (2.03) | −1.0 % |
 | scaling, M4 | 100 µs (10 000) · 1 | speed-up | 1.04 (1.02) | 1.06 (1.05) | −1.0 % |
-| commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) | 0.320 (0.320) | 0.315 (0.317) | +0.9 % |
+| commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) | 0.32 (0.32) | 0.32 (0.32) | +0.9 % |
 | futures demo | 1 ms (1 000, 1 000) · 2 workers | speed-up | 2.12 (2.10) | 2.14 (2.16) | −0.9 % |
 | family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) (5.) | 25 074.6 (25 307.2) | 25 544.6 (25 611.3) | −0.9 % |
 | gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 3.64 (3.62) | 3.59 (3.59) | +0.8 % |
@@ -23074,9 +23075,9 @@ most of the rest lies within what two sessions spread.
 | checks-warm | Q.2's 100 µs bodies inside one transaction | inline loop, ms | 880.0 (883.0) | 885.0 (904.0) | −0.2 % |
 | gc serial | 100 µs · 15 workers | inline, ms | 904.0 (902.0) | 906.0 (916.0) | −0.2 % |
 | checks-warm | G.5's 10 µs bodies inside one transaction | inline loop, ms | 907.0 (885.0) | 923.0 (909.0) | −0.2 % |
-| commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.493 (0.493) | 0.488 (0.492) | +0.2 % |
+| commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.49 (0.49) | 0.49 (0.49) | +0.2 % |
 | gc serial | 1 µs · 15 workers | pauses, ms | 5.32 (5.30) | 5.38 (5.33) | −0.2 % |
-| commit_clock | cells, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.534 (0.536) | 0.537 (0.537) | −0.2 % |
+| commit_clock | cells, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.53 (0.54) | 0.54 (0.54) | −0.2 % |
 | gc rate | allocating futures · 1 worker | elapsed, ms: L0 (L1) | 1 611.0 (1 577.0) | 1 614.0 (1 622.0) | −0.2 % |
 | checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 5.58 (5.45) | 5.77 (5.59) | −0.2 % |
 | commit_clock | stripes, disjoint · 15 | tick, M/s: L0 (L1) | 13.13 (12.88) | 13.25 (13.15) | −0.2 % |
