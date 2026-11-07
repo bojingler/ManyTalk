@@ -21,7 +21,9 @@ candidate over two code layouts: D39's three checks at 10.02×, 8.75× and 5.51�
 rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.2.2-macos-arm64.tar.gz` and `manytalk-0.2.2-windows-x86_64.zip`, which replace 0.2.1's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it. The release gate over
+1000 seeds passes every step on the release machine and, from a `git clone`, on the owner's x86_64
+Windows machine (ADR-027, "Verification at the release").
 
 ### Added
 
@@ -91,6 +93,10 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   version's bump alone re-lays out the release machine's one-unit build, so 0.2.2's two layouts are
   a third and a fourth of 0.2.1's code: the interpreter's rows at L0 read 0.979 to 1.016 of 0.2.1's,
   none moved by the stack band's size, and the rows beyond 0.2.1's range are named in the section.
+- ADR-027 accepted as built (the owner's decision D72): its kept lever in 0.2.2, the heap's access
+  path for Windows alone with D62's switch, the departures in its slices' notes, the release
+  verified by both release gates (ADR-027 "Verification at the release"); 0.2.2 tagged `v0.2.2` with
+  both archives; fat LTO for the Windows build alone recorded for a later round.
 
 ### Changed
 

@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D72 | ADR-027 accepted as built (the owner, 2026-11-07: "Accept and release"): the heap's access path for Windows alone kept with D62's switch, thin and fat LTO not, with the departures in its slices' notes and the amendments made at the merges; the release verified by the release gate over 1000 seeds on the release machine and, from a `git clone`, on the owner's Windows machine; 0.2.2 tagged `v0.2.2` with both archives, replacing 0.2.1's (D45); the round's worktrees and merged branches, and the work directories and transfer folders on the owner's machine, removed after the release. Fat LTO for the Windows build alone (on the owner's machine `interp`'s mean at 0.760 / 0.754 of the base's): "Record for later", an open question for a later round, nothing designed or measured now | ADR-027 "Verification at the release" |
 | D71 | The holds' plan (the owner, 2026-11-06: "E5: 15 holds, ~9.8 h"), after `plan` put the sets with fat LTO's pairs at 24 holds on the owner's Windows machine and 6 on the release machine: on the owner's Windows machine A.1's guard commands at three rounds, the heap's own target rows over the thin group alone, D59's rows at three rounds and the data configurations at L0 alone — 15 holds, about 9.8 hours —; on the release machine the guard rows at three rounds — 5 holds, about 3.3 hours —; the levers' target rows at five rounds, the rules unchanged | ADR-027 "Owner decisions (D71, 2026-11-06)" |
 | D70 | Fat LTO measured (the owner, 2026-11-06: "Measure fat beside thin"), on WS-P5.1's smoke data — fat LTO's `interp` mean at 0.752 / 0.747 of the base's on the owner's Windows machine against thin's 0.834 / 0.815, 0.946 / 0.945 against 0.987 / 0.952 on the release machine —: `lto = "fat"` a lever pair beside thin in both sets, the heap's form read with each; the better of the two kept by A.2's LTO row; build times recorded (D64); D69 item 5 replaced | ADR-027 "Owner decisions (D70, 2026-11-06)" |
 | D69 | ADR-027's five questions (the owner, 2026-11-06: "All as recommended"): ManyTalk 0.2.2 at the round's end should a lever be kept — the baseline re-taken on the candidate, D.4's run if the profile changed, both release gates —, no release when none is kept (1); the owner's Windows machine needed again — WS-N4.1's tests and WS-P5.1's smoke as data, about ten holds in one window, with a release the gate and the archive —, the Linux machine not needed (2); D62's switch for Windows alone, off by default, macOS refusing the option, shipping alone on WS-N1.3's path should the heap's form not be kept (3); 2 % at both layouts for the heap's form (the reference suite or `interp`'s mean, the owner's Windows machine) and for thin LTO (on one machine it ships to), the commit charge within 10 %, the form measured on the release machine should the proof of its unchanged code fail (4); fat LTO named, its smoke as data (5) | ADR-027 "Owner decisions (D69, 2026-11-06)" |
@@ -2316,17 +2317,22 @@ and ADR-024 were accepted as built on 2026-11-02 (D49, D53); ManyTalk 0.2 is tag
   machines — the round is complete. ADR-026 was accepted as built on 2026-11-06 (D67) and ManyTalk
   0.2.1 released, its archives replacing 0.2.0's (D45). The round's worktrees and the work
   directories on the owner's machine were removed after the release.
-- **The levers' follow-ups** (next, between M8 and M9; the owner's decision D68): what the platform
-  levers' release left (ADR-026, "Verification at the release") — on Windows, D62's run-time switch
-  for the zeroed semispaces and a form of the heap's access path for Windows alone, the release
-  machine's heap code unchanged (D65, D66; WS-N3.1's branches hold both); thin LTO for the release
-  build, where execution time decides and the build's time is recorded (D64, item 3); and the
-  measuring kit's findings of WS-P4.3 and WS-P4.5 fixed or answered. Its design first, on the
-  owner's word: ADR-027 (Proposed 2026-11-06), its five questions decided as
-  recommended the same day (D69). Measured on both machines (WS-P5.2, WS-P5.3) and decided by the
-  rules (WS-P5.4, 2026-11-07): the heap's access path for Windows alone kept, with D62's switch
-  (Windows-only, off by default); neither LTO form, both slowing transactions' rows on the release
-  machine; so ManyTalk 0.2.2 follows (D69 item 1).
+- **The levers' follow-ups** (done 2026-11-07, between M8 and M9; the owner's decision D68): what
+  the platform levers' release left (ADR-026, "Verification at the release") — on Windows, D62's
+  run-time switch for the zeroed semispaces and a form of the heap's access path for Windows alone,
+  the release machine's heap code unchanged (D65, D66; WS-N3.1's branches hold both); thin LTO for
+  the release build, where execution time decides and the build's time is recorded (D64, item 3);
+  and the measuring kit's findings of WS-P4.3 and WS-P4.5 fixed or answered. Its design first, on
+  the owner's word: ADR-027 (Proposed 2026-11-06), its five questions decided as recommended the
+  same day (D69). Measured on both machines (WS-P5.2, WS-P5.3) and decided by the rules (WS-P5.4,
+  2026-11-07): the heap's access path for Windows alone kept, with D62's switch (Windows-only, off
+  by default); neither LTO form, both slowing transactions' rows on the release machine; the release
+  candidate 1fdd6443 (the version 0.2.2), WS-P5.5's baseline over two layouts (D39's checks 10.02×,
+  8.75× and 5.51× cold) and the release gate over 1000 seeds on both machines — the round is
+  complete. ADR-027 was accepted as built on 2026-11-07 (D72) and ManyTalk 0.2.2 released, its
+  archives replacing 0.2.1's (D45); fat LTO for the Windows build alone is recorded for a later
+  round. The round's worktrees and the work directories on the owner's machine were removed after
+  the release.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in

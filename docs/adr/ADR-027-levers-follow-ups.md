@@ -1,12 +1,17 @@
 # ADR-027: The levers' follow-ups — a Windows-only heap path and its switch, thin LTO, the kit
 
-Status: Proposed (2026-11-06), written in a design round after ManyTalk 0.2.1's release by the
-owner's decision D68, documents only; its five questions (H) decided as recommended (D69,
-2026-11-06). Date: 2026-11-06. Spec: §34.4 (each cost measured separately), §29 (one
-heap, its collector), §28.4 (weak references); ADR-026 (A.1, B.1, B.2, C, D, the decisions D62 to
-D67, its slices' notes and "Verification at the release"), WS-N3.1's notes on its branch, ADR-024
-(Context item 7, B.6, D.4), ADR-021 E.4 (c), ADR-007, ADR-025 H.3; roadmap decisions D39, D45, D55,
-D61 to D68.
+Status: Accepted (2026-11-07) as built, with the departures in its slices' notes (D72): of the
+round's levers one kept — the heap's access path for Windows alone, with D62's switch
+`--zeroed-semispaces` for Windows alone and off by default —, thin and fat LTO not; ManyTalk 0.2.2
+released on 2026-11-07, verified by the release gate over 1000 seeds on the release machine and,
+from a `git clone`, on the owner's Windows machine; fat LTO for the Windows build alone recorded for
+a later round ("Verification at the release" at the end). Proposed on 2026-11-06, written in a
+design round after ManyTalk 0.2.1's release by the owner's decision D68, documents only; its five
+questions (H) decided as recommended (D69, 2026-11-06). Date: 2026-11-06. Spec: §34.4 (each cost
+measured separately), §29 (one heap, its collector), §28.4 (weak references); ADR-026 (A.1, B.1,
+B.2, C, D, the decisions D62 to D67, its slices' notes and "Verification at the release"), WS-N3.1's
+notes on its branch, ADR-024 (Context item 7, B.6, D.4), ADR-021 E.4 (c), ADR-007, ADR-025 H.3;
+roadmap decisions D39, D45, D55, D61 to D68.
 
 ## Context
 
@@ -1694,3 +1699,92 @@ files:
 
 **What the slice changed.** RESULTS.md's section and these notes; no code, no default, no check.
 This record stays Proposed.
+
+## Verification at the release (integrator, 2026-11-07)
+
+Main 34786023, pushed, on the release machine (Mac16,6: 12 performance and 4 efficiency cores, the
+machine of ADR-021 E.6, whose checks bind by D39) and on the owner's x86_64 Windows machine
+(ADR-024, D52). Its code is the release candidate's, 1fdd6443: every commit after it changes
+documents alone, and `tools/baseline_check.py` finds no measured file changed since. It holds,
+since 0.2.1's release (b99789ef), the merges of this round: D68 (d1927981), this record
+(4131c4d4), D69 (59fdbe2d), D70 (0eee448d), WS-P5.1's kit and the LTO levers' branches with D71
+(e20529ff, K′), WS-P5.2 (edd10159), WS-P5.3 (c90f946d), the kept lever — the heap's access path
+for Windows alone and D62's switch, WS-N4.1 (20681422) —, WS-P5.4's verdicts (393e6028), WS-H4.1's
+version 0.2.2 (1fdd6443, the release candidate), WS-P5.5's baseline on the candidate (a9154365)
+and the CHANGELOG's cut (34786023). The release profile is 0.2.1's, so ADR-024 D.4's run without
+the ARMv8.1 atomics, which 0.2.1's release made on its new profile, was not repeated.
+
+E (a)'s release is met:
+- **The release gate on the release machine.** `scripts/release-gate.sh --seeds 1000
+  --with-benches` (`MT_MEASURING_LOCK` the session's lock) passed every step on 34786023 in 3 h
+  18 min: step 0 the binaries and a fresh image; step 1 the stage-6 gate in 5 240 s — the soak's
+  993 tests, 902 passing and 91 skipped, over parallel seeds 1..1000 on 15 workers in 3 461 s, the
+  fault-injection soak's 234 tests in 254 s, the Rust rows, the exit tests, the model check, the
+  interleavings and the plans: stage gate 5 with all 240 rows, stage gate 6 with all 290, every
+  test over 1000 seeds —; step 1b the stage-7 gate in 4 613 s — the differential check of 3 259
+  test outcomes, 65 pass traces and 400 workload runs, none disagreeing with the reference executor
+  without the flag, the soak under `--level0` (993 tests, 949 passing and 44 skipped, in 4 093 s),
+  its fault-injection soak (234 tests in 255 s), the collector's stress and one worker under the
+  flag, and stage gate 7 with all 292 rows of stages 1 to 7 —; step 2 the fixpoint (6 964 methods,
+  7 861 blocks, 0 differences, 17 s); step 3 the statement under both executors, with and without
+  `--level0`; step 4 the thirteen browser legs (95 s); step 5 the baseline, WS-P5.5's section on
+  the candidate with its three checks at L0 (10.02×, 8.75× and 5.51× cold, 10.83×, 8.84× and 5.58×
+  warm, the reshuffle's 9.75×, 8.74× and 5.47× beside them, reported), the bench's rerun reading
+  9.79×, 8.81× and 5.67× (627 s, the scaling's brackets included: WS-P5.4's finding 7); step 6 the
+  clean-machine quickstart (73 s); step 7 `scripts/check.sh` (1 165 s); step 8 the version, 0.2.2;
+  step 9 the archive (9 377 233 bytes, its smoke test passing). No log held a session token.
+- **The release gate on the owner's machine** (ADR-024's "verified", D52): a `git clone` of a bundle
+  of 34786023 into a fresh work directory, then `scripts/release-gate.sh --seeds 1000` at 63 workers
+  and 47 test threads, with Rust 1.99.1, in 3 h 51 min (0.2.1's run: 5 h 06 min). Every step passed
+  on the first run: step 1 the stage-6 gate in 6 390 s (0.2.1's: 8 393 s), the soak's 993 tests over
+  parallel seeds 1..1000 in 4 546 s (6 303 s), all 240 rows of stages 1 to 5 and all 290 of stages 1
+  to 6; step 1b the stage-7 gate in 6 060 s (8 259 s), its differential check of 3 259 test
+  outcomes, 65 traces and 400 workload runs disagreeing nowhere, the soak under `--level0` in 5 377
+  s (7 287 s) and all 292 rows; step 2 the fixpoint at 0 differences; step 3 the statement; step 4
+  the thirteen browser legs (121 s), none logging a console error; step 5 the baseline's three
+  checks read as information, not the release machine's (D39); step 6 the quickstart; step 7
+  `scripts/check.sh` (1 084 s); step 8 the version, 0.2.2; step 9 the archive
+  `manytalk-0.2.2-windows-x86_64.zip` (9 780 040 bytes, its smoke test passing). The gate is no
+  measurement: its shorter times are one session's, beside the kept lever's rows (WS-P5.3),
+  not in their place. No log held a session token, and no process of the run was left.
+- **The suite.** 1817 SUnit tests, 1726 passing and 91 skipped, under each executor; 1773 passing
+  and 44 skipped with `--level0`; a fresh image of 580 classes and 6 964 methods (runtime layout
+  version 10), 12 810 912 bytes, its SHA-256 the same on both machines,
+  4a5c49ba02254bac34f7d4c240f281b4906fbca01eee8760b353cf154edfac90.
+- **The archives** (E (a); ADR-024 E): `manytalk-0.2.2-macos-arm64.tar.gz` and
+  `manytalk-0.2.2-windows-x86_64.zip`, each with its `.sha256`, which replace 0.2.1's as the
+  supported series' (D45); the tag's archives are built again on the tagged commit, since they
+  carry the documents this acceptance changes.
+
+The owner's decisions at the release (D72; the owner, 2026-11-07: "Accept and release", and on fat
+LTO for the Windows build alone "Record for later"):
+
+1. **This record** accepted as built, with the departures in its slices' notes and the amendments
+   made at the merges — F's pointers in ADR-024 (B.6), ADR-026 (its follow-ups), ADR-021 (E.4 (c)),
+   ADR-007 (the note on `mt-platform`) and ADR-011 (A.2's note) —; 0.2.2 released: the integrator
+   tags the release commit `v0.2.2` and attaches both archives and their `.sha256` to it in the
+   repository (`CONTRIBUTING.md`, "The release").
+2. **The round's worktrees**: the slice worktrees of the levers' follow-ups removed, with the slice
+   branches merged into main, once the tag and the archives are out; the branches not merged — the
+   LTO levers' branches and the measured commits the records cite (`measure/*`) — kept in the
+   integrator's clone.
+3. **The owner's machine**: the work directories of the round's slices and of the gate's run there,
+   their toolchain overrides and the share's transfer folders removed by the integrator once the
+   Windows archive of the tag is built.
+4. **Fat LTO for the Windows build alone** (WS-P5.4's finding 3: on the owner's Windows machine fat
+   LTO read (i) and (ii) true, `interp`'s mean at 0.760 / 0.754 of the base's and 0.902 / 0.904 of
+   thin LTO's): recorded for a later round as an open question — a profile or setting the Windows
+   build alone reads, and what the release machine's proof would then be (B.3 (c)); nothing is
+   designed or measured now.
+
+Follow-ups recorded in the notes, none needed for 0.2.2:
+- Fat LTO for the Windows build alone (item 4); the cause of the transaction rows both LTO forms put
+  above 1 + σ on the release machine (WS-P5.2's finding 1, WS-P5.4's finding 1), unmeasured.
+- The kit (WS-P5.4's finding 6): the driver cannot restrict a command to some of its
+  configurations; `keep`'s remainder against `zeroed-semispaces` reads L0 alone. The gate's step 5
+  with the scaling's brackets nearly doubled (WS-P5.4's finding 7), `--brackets off` the gate's
+  choice.
+- The version's bump re-lays out the release machine's one-unit build (WS-P5.5's finding 1): a
+  release's version change acts as a reseed, so its baseline is taken after the bump, as here; the
+  transaction manager's in-process rows that followed the version rather than the seed (WS-P5.5's
+  notes) are not traced.
