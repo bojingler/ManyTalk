@@ -25,6 +25,11 @@ from 0.1.0 on.
   `WS-H5` and the fix slice `WS-K12`; ManyTalk 0.3.0 at the close; thirty follow-ups placed; ten
   questions for the owner. Revised after an independent review and its re-check. Documentation
   only.
+- ADR-028's ten questions decided as recommended (the owner's decision D74): `--level0=broad` beside
+  `restricted`; `broad` kept, off by default, on the stage-8 gate and no harm, the win published,
+  not required; §24 in its conservative form; heap-slot deferred references, borrowed storage and
+  speculation inside transactions deferred past M9; coordination at every release; ManyTalk 0.3.0
+  at the close; the follow-ups as tabled.
 
 ## [0.2.2] - 2026-11-07
 

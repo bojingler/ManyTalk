@@ -1,19 +1,19 @@
 # ADR-028: M9 — broader Level 0 (stage 8) as a flagged experiment: segments over the continuation, private-storage tracking, coordinated release and recovery, the irrevocable prefix, progress, the oracle, and the follow-ups M8 and the levers' rounds left
 
-Status: Proposed (2026-11-07) — defaults apply until the owner decides (Open questions); revised the
-same day after the independent review's fourteen findings and its re-check's five ("Review and
-revision" at the end). Written as the design round of milestone M9 by the owner's decision D73
-("Please go on.", 2026-11-07, after ManyTalk 0.2.2's release), as ADR-022 was M8's, ADR-021 M7's and
-ADR-020 M6's; documents only, no code changed. M9 is specification stage 8, **broader Level 0**
-(§34: "mutable continuations, conditional predecessor views, adaptive tracking, and effective
-fallback"), built, as stage 7 was, **as a flagged experiment** (decision D3; ADR-006 "Level 0
-staging"; the battle plan's M9, "Research-grade"): nothing of it changes the reference language's
-behaviour with the flag off, and the flag-off build's rows and D39's checks must hold. This record
-fixes the form and its flag, the segment, the tracking, the release and the recovery, the oracle,
-the measurement and its rule, the tests and the stage-8 gate, the streams and the release, and it
-places every follow-up that M8's close (ADR-022 "Verification at M8's close") and the levers' rounds
-(ADR-026, ADR-027) left — among them the fix slice D73 puts into M9's first round. It leaves M10
-(extensions, stage 9) open.
+Status: Proposed (2026-11-07); its ten open questions decided as recommended on 2026-11-08 (D74,
+"Owner decisions" at the end); revised the same day after the independent review's fourteen findings
+and its re-check's five ("Review and revision" at the end). Written as the design round of milestone
+M9 by the owner's decision D73 ("Please go on.", 2026-11-07, after ManyTalk 0.2.2's release), as
+ADR-022 was M8's, ADR-021 M7's and ADR-020 M6's; documents only, no code changed. M9 is
+specification stage 8, **broader Level 0** (§34: "mutable continuations, conditional predecessor
+views, adaptive tracking, and effective fallback"), built, as stage 7 was, **as a flagged
+experiment** (decision D3; ADR-006 "Level 0 staging"; the battle plan's M9, "Research-grade"):
+nothing of it changes the reference language's behaviour with the flag off, and the flag-off build's
+rows and D39's checks must hold. This record fixes the form and its flag, the segment, the tracking,
+the release and the recovery, the oracle, the measurement and its rule, the tests and the stage-8
+gate, the streams and the release, and it places every follow-up that M8's close (ADR-022
+"Verification at M8's close") and the levers' rounds (ADR-026, ADR-027) left — among them the fix
+slice D73 puts into M9's first round. It leaves M10 (extensions, stage 9) open.
 Date: 2026-11-07. Spec: Part VI entirely — §21.1–21.6 (the reference language, traces, the
 committed projection, refinement, schedule freedom, diagnostics), §22.1–22.6 (domains and
 barriers; §22.6 irrevocable effects), **§23 entirely** (segment state, continuation speculation,
@@ -1721,7 +1721,7 @@ thirty items, L.5 stated before measuring, the off-ramps in order — stand as w
 
 ## Open questions (defaults apply until decided)
 
-The owner's:
+The owner's, decided as recommended by D74 ("Owner decisions (D74, 2026-11-08)" below):
 
 1. **The form and the flag's spelling** (A.1, A.2): default — one form, `broad`, as A.1 builds it
    (segments over the continuation, the callee M8's), behind `--level0=broad` beside `restricted`,
@@ -1811,3 +1811,38 @@ field names (R.1); `RuntimeDiagnostics resetLevelZeroPredictor`; `levelZeroMode`
 test classes `LevelZeroPrefixTest`, `Level0SegmentTest`, `ConformanceLevel0ExhaustionTest`,
 `Example20Level0SuffixRecovery` and the workload `Level0InterferenceWorkload`; the segment states of
 `attemptsSnapshot`.
+
+## Owner decisions (D74, 2026-11-08)
+
+The owner, on the ten open questions, put to them as four (the go/no-go rule; the three levers D40
+had placed in M9; the release with the owner's Windows machine's two days; the other six together),
+each answered with its recommended option ("Conformance + no harm", "Defer all three", "As
+proposed", "All as recommended"). So:
+
+1. **The form and the flag**: one form, `broad`, behind `--level0=broad` beside `restricted`, bare
+   `--level0` staying `restricted` in 0.3 (A.1, A.2).
+2. **The go/no-go**: `broad` kept, off by default, when the stage-8 gate passes and L.5's no-harm
+   criteria hold; the win measured and published, not required, so that M9 can close on
+   conformance alone; ADR-006's "only with a measured §34.4 win" amended for stage 8 with M9.0
+   (L.5).
+3. **§24**: the chain's conditional view in its conservative form, §24.6's freedom for the rest
+   (G).
+4. **Heap-slot deferred references**: stack-only kept in M9; heap slots in the Level 0 levers' round
+   after 0.3.0, D40's placement of ADR-022's question 10 changed (H.2).
+5. **Borrowed storage**: out in M9; in under validation a lever of that round, D40's placement of
+   question 11 changed (I.3).
+6. **Speculation inside transactions**: off in M9; deferred, with ADR-020's finer recovery, to a
+   round that designs Level 0 inside transactions, D40's placement of question 12 changed (I.4).
+7. **Segment-wide coordination**: at every release (E).
+8. **§23.7.5's reading**: `R-23.7.5-01` realised as two segments with a candidate send between
+   `x := r` and `s := read anotherInput`, the row testing the transition sequence and its outcome
+   (D.7, N.2).
+9. **The release**: ManyTalk 0.3.0 at M9's close if `broad` is kept, 0.2.3 if it is not, none before
+   the close (P.1); the owner's Windows machine needed twice, the owner told before each: about 1 h
+   30 min at the end of round 2 (the Windows check, O.5) and about 5 h 30 min for the release gate
+   in round 3 (Q).
+10. **The hand-overs**: as tabled (M) — WS-L1.7 folded into M9 (WS-L2.2, WS-L2.3), D51's placement
+    changed as D73 allows; WS-K12 with D73's two items and six beside them; the Windows and LTO
+    items to a later platform round; the Level 0 levers to a round after 0.3.0.
+
+The stream defaults and the corpus choices stand as listed above.
