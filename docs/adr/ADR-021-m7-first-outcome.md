@@ -958,6 +958,12 @@ the owner is told; a rule's outcome that changes a layout goes through the amend
 
   The line arrives in `Cargo.toml` with the lever's merge. D64's profile for the optimised
   intermediate tests comes with it: it inherits the release profile with Cargo's default units.
+
+  *Note (ADR-027 A.1, A.2, B.3; the owner's decisions D64, D69 and D70; slice WS-P5.4,
+  2026-11-07):* thin LTO, and fat LTO measured beside it, are not kept for the one-unit release
+  build: both pass A.2's 2 % on both machines, but on the release machine both put rows above
+  1 + σ, every one inside a transaction, so `lto` stays `false`. The numbers are in `RESULTS.md`'s
+  section "The levers' follow-ups (ADR-027): the verdicts".
 - (d) **Q.2's levers and WS-F4.3's bottlenecks** (ADR-020; D35 question 7: "levers to M7", no target
   for finer bodies). *Experiment:* `family_costs --only scaling,conflict` rerun on the M7.0 base.
   *Decision:* the owner set no target for 1 and 10 µs bodies, so the structural levers (a head
