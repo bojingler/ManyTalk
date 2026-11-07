@@ -69,6 +69,9 @@ impl Fx {
             id_key: mix64(seed),
             hash_salt: mix64(seed ^ 0x5A17),
             gc_stress: false,
+            // ADR-027 B.2 (D62): Windows' switch, off — the reservation, as before.
+            #[cfg(windows)]
+            zeroed_semispaces: false,
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);

@@ -16,6 +16,17 @@
 //! read at every word access: for `manytalk` runs only, since one process bears the 4 GiB the
 //! process heap then commits for its two semispaces at once (ADR-024 Context item 7), where a
 //! `cargo test` binary holding a heap on every thread could exhaust the commit limit.
+//!
+//! **The access path on Windows** (ADR-027 B.1 (ii); the reservation's arm, every build of Windows
+//! but `zeroed-semispaces`): a reserved semispace's chunks are carved off the reservation's own
+//! bump pointer, which commits before it moves (`Reservation::carve`), and every operation borrows
+//! the words below that pointer once — a [`View`] — and indexes the borrow, so that its one load is
+//! the bump pointer's and an index is checked once, against the borrow's length. The loader's
+//! from-space and the switch's semispaces are plain words carved by the space's own pointer, viewed
+//! alike. Whoever carves borrows again after the carve: the allocator's fill, the copier after
+//! each copy chunk. Off the arm a `View` is `&Space`, every body the code the platform compiled
+//! before (C.7's proof); an index past the borrow — a stale or forged oop, a misread header —
+//! panics before anything is read on every arm.
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -317,6 +328,13 @@ mod words {
         super::zeroed_words(n)
     }
 
+    /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) in the
+    /// measuring build `zeroed-semispaces` on Windows: the zeroed allocation [`reserve`] makes.
+    #[cfg(windows)]
+    pub(super) fn zeroed(n: usize) -> Words {
+        reserve(n)
+    }
+
     /// Words allocated already (the loader's from-space).
     pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
         words
@@ -341,7 +359,7 @@ mod words {
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 mod words {
     use std::alloc::{Layout, handle_alloc_error};
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use mt_platform::Reservation;
 
@@ -349,17 +367,15 @@ mod words {
     /// that a system call commits 16 MiB of carves at a time.
     pub(crate) const COMMIT_STEP_WORDS: usize = (16 << 20) / 8;
 
-    /// A semispace's reservation, committed ahead of its carves (`Space::acquire`), or the words
-    /// the loader allocated already (`Space::over`). Either dereferences to the `[AtomicU64]`
-    /// slice every access path indexes: a reservation's committed prefix, so that no word is
-    /// reachable before its page is committed.
+    /// A semispace's reservation, which carves its chunks off its own bump pointer and commits
+    /// ahead of them (`Reservation::carve`; ADR-027 B.1 (ii), ADR-026 B.1 (d)), or the words the
+    /// loader — or the switch `zeroed_semispaces` — allocated whole (`Space::over`,
+    /// `Space::zeroed`), carved by the space's bump pointer. Operations borrow the words below
+    /// either bump pointer ([`carved`]), so no word is reachable before its page is committed; the
+    /// dereference is the committed prefix, or the allocation, for the tests and the measuring
+    /// build `placement`'s report.
     pub(crate) enum Words {
-        Reserved {
-            reservation: Reservation,
-            /// Words past which a commit is refused as the system refuses one at its commit
-            /// limit: the reservation's words, fewer in the tests of a refused commit.
-            commit_limit: usize,
-        },
+        Reserved(Reservation),
         Plain(Box<[AtomicU64]>),
     }
 
@@ -369,7 +385,7 @@ mod words {
         #[inline]
         fn deref(&self) -> &[AtomicU64] {
             match self {
-                Words::Reserved { reservation, .. } => reservation.committed_words(),
+                Words::Reserved(reservation) => reservation.committed_words(),
                 Words::Plain(words) => words,
             }
         }
@@ -386,18 +402,26 @@ mod words {
         reserve_with_commit_limit(n, n)
     }
 
-    /// `n` words reserved whose commits past `commit_limit` words are refused.
+    /// `n` words reserved whose commits past `commit_limit` words are refused, as the system
+    /// refuses one at its commit limit (`Reservation::with_commit_limit`).
     pub(super) fn reserve_with_commit_limit(n: usize, commit_limit: usize) -> Words {
         if n == 0 {
             return Words::Plain(Box::new([]));
         }
-        match n.checked_mul(8).map(Reservation::new) {
-            Some(Ok(reservation)) => Words::Reserved {
-                reservation,
-                commit_limit,
-            },
+        match n
+            .checked_mul(8)
+            .map(|bytes| Reservation::with_commit_limit(bytes, commit_limit.saturating_mul(8)))
+        {
+            Some(Ok(reservation)) => Words::Reserved(reservation),
             _ => handle_alloc_error(layout(n)),
         }
+    }
+
+    /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, the owner's
+    /// decision D62): a zeroed allocation, which the process heap commits when it makes it, in the
+    /// arm the loader's from-space takes — no commit ahead of a carve, the whole charge at once.
+    pub(super) fn zeroed(n: usize) -> Words {
+        Words::Plain(super::zeroed_words(n))
     }
 
     /// Words allocated already (the loader's from-space).
@@ -409,47 +433,181 @@ mod words {
     #[inline]
     pub(super) fn reserved(words: &Words) -> usize {
         match words {
-            Words::Reserved { reservation, .. } => reservation.len() / 8,
+            Words::Reserved(reservation) => reservation.len() / 8,
             Words::Plain(words) => words.len(),
         }
     }
 
-    /// Commits the words below `end` ahead of a carve, and [`COMMIT_STEP_WORDS`] beyond within
-    /// the reservation; false when the system refuses even the words below `end`.
-    #[inline]
-    pub(super) fn commit_below(words: &Words, end: usize) -> bool {
-        end <= words.len() || commit(words, end, COMMIT_STEP_WORDS).is_ok()
+    /// The words below the bump pointer — the reservation's carved part, lent by it (ADR-027 B.1
+    /// (ii)), or the plain words below the space's own —: what an operation borrows.
+    #[inline(always)]
+    pub(super) fn carved<'w>(words: &'w Words, bump: &AtomicUsize) -> &'w [AtomicU64] {
+        match words {
+            Words::Reserved(reservation) => reservation.carved_words(),
+            Words::Plain(words) => &words[..bump.load(Ordering::Relaxed)],
+        }
     }
 
-    /// Commits the words below `end` and up to `step` words beyond, within the reservation, unless
-    /// they are committed; when the system refuses the step, the words below `end` alone. Answers
-    /// the words asked of the system when it refuses those too.
+    /// The bump pointer: the reservation's own, or the space's for plain words.
+    #[inline]
+    pub(super) fn top(words: &Words, bump: &AtomicUsize) -> usize {
+        match words {
+            Words::Reserved(reservation) => reservation.carved(),
+            Words::Plain(_) => bump.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Carves `n` words below `limit`: the reservation's carve, which commits up to the carve's
+    /// end and [`COMMIT_STEP_WORDS`] beyond before it moves its bump pointer (the carve's own
+    /// words alone when the system refuses the step) and answers `None`, carving nothing, when the
+    /// system refuses those; plain words are carved by the space's bump pointer ([`carve_bump`]).
+    #[inline]
+    pub(super) fn carve(
+        words: &Words,
+        bump: &AtomicUsize,
+        n: usize,
+        limit: usize,
+    ) -> Option<usize> {
+        match words {
+            Words::Reserved(reservation) => reservation.carve(n, limit, COMMIT_STEP_WORDS),
+            Words::Plain(_) => carve_bump(bump, n, limit),
+        }
+    }
+
+    /// Carves `n` words off `bump` below `limit`: plain words' carve, which needs no commit — one
+    /// compare-and-swap of the space's bump pointer, retried while another carve moved it (ADR-024
+    /// D.4 point 5), as `Space::acquire` carves off the arm.
+    #[inline]
+    fn carve_bump(bump: &AtomicUsize, n: usize, limit: usize) -> Option<usize> {
+        let mut start = bump.load(Ordering::Relaxed);
+        loop {
+            let end = start.checked_add(n)?;
+            if end > limit {
+                return None;
+            }
+            match bump.compare_exchange_weak(start, end, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(_) => return Some(start),
+                Err(seen) => start = seen,
+            }
+        }
+    }
+
+    /// Empties the space; a reservation keeps its pages committed.
+    pub(super) fn reset(words: &Words, bump: &AtomicUsize) {
+        match words {
+            Words::Reserved(reservation) => reservation.reset(),
+            Words::Plain(_) => bump.store(0, Ordering::Release),
+        }
+    }
+
+    /// Commits the words below `end` ahead of a copy (`Space::commit_for_copy`) unless they are
+    /// committed; answers the words asked of the system when it refuses them.
     #[cold]
-    pub(super) fn commit(words: &Words, end: usize, step: usize) -> Result<(), usize> {
-        let Words::Reserved {
-            reservation,
-            commit_limit,
-        } = words
-        else {
+    pub(super) fn commit(words: &Words, end: usize) -> Result<(), usize> {
+        let Words::Reserved(reservation) = words else {
             return Ok(());
         };
         let committed = reservation.committed() / 8;
         if end <= committed {
             return Ok(());
         }
-        let commit_to = |to: usize| {
-            if to > *commit_limit {
-                return Err(to - committed);
-            }
-            reservation.commit_to(to * 8).map_err(|_| to - committed)
+        reservation.commit_to(end * 8).map_err(|_| end - committed)
+    }
+}
+
+/// The words of a space an operation borrows once (ADR-027 B.1 (ii)): off the reservation's arm
+/// the space itself, so that every body reads its words as the platform compiled it before (C.7).
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+pub(crate) type View<'a> = &'a Space;
+
+/// The words of a space an operation borrows once on the reservation's arm (ADR-027 B.1 (ii)):
+/// the words below the bump pointer — the reservation's carved part, every word of it committed,
+/// or the plain words below the space's own — and the space's base, with the methods the
+/// operations call on `&Space` elsewhere, so that one text of every accessor serves both arms
+/// (`space.words[b + index]`, `space.load(i)`, `space.shape_at(i)`). A view covers what was
+/// carved when it was made: whoever carves takes a new one ([`Space::view`]).
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+#[derive(Clone, Copy)]
+pub(crate) struct View<'a> {
+    /// The words below the bump pointer when the view was made.
+    pub(crate) words: &'a [AtomicU64],
+    /// The space's virtual base.
+    pub(crate) base: u64,
+}
+
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+impl View<'_> {
+    /// The words carved when the view was made: the length of its borrow.
+    #[inline(always)]
+    pub(crate) fn top(&self) -> usize {
+        self.words.len()
+    }
+
+    /// Whether `addr` lies in the space's address range.
+    #[inline]
+    pub(crate) fn covers(&self, addr: u64) -> bool {
+        addr >= self.base && addr - self.base < SPACE_STRIDE
+    }
+
+    /// Word index of a reference into the space, checked once against the borrow (the copier's
+    /// from-space index: the bump pointer does not move during a collection).
+    #[inline]
+    pub(crate) fn index(&self, oop: Oop) -> usize {
+        let addr = oop.raw();
+        assert!(
+            oop.is_reference() && addr >= self.base,
+            "{oop:?} is not a reference into the space at {:#x}",
+            self.base
+        );
+        let i = ((addr - self.base) >> 3) as usize;
+        assert!(
+            i < self.words.len(),
+            "{oop:?} lies above the allocated part of the space"
+        );
+        i
+    }
+
+    #[inline]
+    pub(crate) fn address(&self, index: usize) -> Oop {
+        Oop::from_address(self.base + (index as u64) * 8)
+    }
+
+    #[inline(always)]
+    pub(crate) fn load(&self, i: usize) -> u64 {
+        self.words[i].load(Ordering::Relaxed)
+    }
+
+    #[inline(always)]
+    pub(crate) fn store(&self, i: usize, w: u64) {
+        self.words[i].store(w, Ordering::Relaxed);
+    }
+
+    /// [`Space::shape_at`] over the borrow (inlined across crates: every slot accessor of
+    /// `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c), always: out of line its
+    /// answer would go through memory (WS-N4.1's finding 6). `None` past the borrow.
+    #[inline(always)]
+    pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
+        let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
+        let format = header.live_format()?;
+        let (body_offset, len) = if header.overflow_length() {
+            (
+                HEADER_WORDS + 1,
+                usize::try_from(
+                    self.words
+                        .get(index + HEADER_WORDS)?
+                        .load(Ordering::Relaxed),
+                )
+                .ok()?,
+            )
+        } else {
+            (HEADER_WORDS, header.size() as usize)
         };
-        let stepped = end.saturating_add(step).min(reserved(words));
-        commit_to(stepped).or_else(|refused| {
-            if stepped > end {
-                commit_to(end)
-            } else {
-                Err(refused)
-            }
+        Some(Shape {
+            header,
+            format,
+            body_offset,
+            len,
+            body_words: body_words(format, len),
         })
     }
 }
@@ -473,6 +631,23 @@ impl Space {
         );
         Space {
             words: words::reserve(max_words),
+            base,
+            bump: AtomicUsize::new(0),
+        }
+    }
+
+    /// A space whose words are a zeroed allocation: the switch `HeapConfig::zeroed_semispaces`
+    /// (ADR-027 B.2, the owner's decision D62; Windows only). The process heap commits the
+    /// allocation when it makes it, the arm the loader's from-space takes, whose carves commit
+    /// nothing ahead.
+    #[cfg(windows)]
+    pub(crate) fn zeroed(base: u64, max_words: usize) -> Space {
+        assert!(
+            base != 0 && base & 7 == 0,
+            "a space base is a non-zero multiple of 8"
+        );
+        Space {
+            words: words::zeroed(max_words),
             base,
             bump: AtomicUsize::new(0),
         }
@@ -504,6 +679,19 @@ impl Space {
         words::reserved(&self.words)
     }
 
+    /// The words below the bump pointer and the base, borrowed once by an operation that indexes
+    /// the borrow (ADR-027 B.1 (ii); the reservation's arm): the reservation's carved part — every
+    /// word of it committed, since its carve commits before it moves the pointer — or the plain
+    /// words below the space's own pointer. A view covers what was carved when it was made.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[inline(always)]
+    pub(crate) fn view(&self) -> View<'_> {
+        View {
+            words: words::carved(&self.words, &self.bump),
+            base: self.base,
+        }
+    }
+
     /// Commits the words below `end` (at most the reservation) before a copy carves its chunks off
     /// this space, its to-space (ADR-024 B.6): a refusal is the process's out-of-memory report,
     /// `std::alloc::handle_alloc_error` with the bytes asked of the system, before anything moves;
@@ -511,15 +699,24 @@ impl Space {
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn commit_for_copy(&self, end: usize) {
         let end = end.min(self.max_words());
-        if let Err(asked) = words::commit(&self.words, end, 0) {
+        if let Err(asked) = words::commit(&self.words, end) {
             std::alloc::handle_alloc_error(words::layout(asked));
         }
     }
 
     /// Words handed out to chunks so far.
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
     #[inline]
     pub(crate) fn top(&self) -> usize {
         self.bump.load(Ordering::Relaxed)
+    }
+
+    /// Words handed out to chunks so far: the bump pointer, a reserved space's the reservation's
+    /// own (ADR-027 B.1 (ii)).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[inline]
+    pub(crate) fn top(&self) -> usize {
+        words::top(&self.words, &self.bump)
     }
 
     /// Whether `addr` lies in this space's address range.
@@ -528,7 +725,9 @@ impl Space {
         addr >= self.base && addr - self.base < SPACE_STRIDE
     }
 
-    /// Word index of a reference into this space.
+    /// Word index of a reference into this space (on the reservation's arm the tests'; the
+    /// operations index a [`View`]).
+    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
     #[inline]
     pub(crate) fn index(&self, oop: Oop) -> usize {
         let addr = oop.raw();
@@ -550,11 +749,13 @@ impl Space {
         Oop::from_address(self.base + (index as u64) * 8)
     }
 
+    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
     #[inline]
     pub(crate) fn load(&self, i: usize) -> u64 {
         self.words[i].load(Ordering::Relaxed)
     }
 
+    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
     #[inline]
     pub(crate) fn store(&self, i: usize, w: u64) {
         self.words[i].store(w, Ordering::Relaxed);
@@ -564,6 +765,7 @@ impl Space {
     /// after a collection); `None` when they do not fit. On Windows the words are committed before
     /// they are carved (ADR-024 B.6), and a commit the system refuses answers `None` before
     /// anything is carved, as a carve beyond the reservation does.
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
     pub(crate) fn acquire(&self, words: usize, limit: usize) -> Option<usize> {
         let limit = limit.min(self.max_words());
         let mut start = self.bump.load(Ordering::Relaxed);
@@ -582,16 +784,35 @@ impl Space {
         }
     }
 
+    /// Carves on the reservation's arm (ADR-027 B.1 (ii)): a reserved space's chunks off the
+    /// reservation's own bump pointer, which commits up to the carve's end and 16 MiB beyond
+    /// before its compare-and-swap (`Reservation::carve`), plain words off the space's own; `None`
+    /// as above.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn acquire(&self, words: usize, limit: usize) -> Option<usize> {
+        words::carve(&self.words, &self.bump, words, limit.min(self.max_words()))
+    }
+
     /// Empties the space (the to-space before a collection).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
     pub(crate) fn reset(&self) {
         self.bump.store(0, Ordering::Release);
+    }
+
+    /// Empties the space (the to-space before a collection); a reservation keeps its pages
+    /// committed, so a view made before stays one of committed words (ADR-027 B.1 (ii)).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn reset(&self) {
+        words::reset(&self.words, &self.bump);
     }
 
     /// Reads the shape of the object whose H0 is at `index` (inlined across crates: every slot
     /// accessor of `SharedHeap` that another crate inlines calls it; ADR-021 E.4 c). The format
     /// is the runtime's decode of a header the heap holds, `Header0::live_format` — the ASCII
     /// kind of ADR-021 E.4 b at no cost to the decode of the others —; the image loader
-    /// validates every header with the exact `Header0::format` ([`shape_at`]).
+    /// validates every header with the exact `Header0::format` ([`shape_at`]). On the
+    /// reservation's arm the tests'; the operations read a [`View`]'s.
+    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
     #[inline]
     pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
         let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
@@ -831,6 +1052,61 @@ mod tests {
         assert_eq!(zeroed_words(5).len(), 5);
     }
 
+    /// ADR-027 B.1 (ii), ADR-026 B.1 (d) (Windows only): the carve exists twice — the space's own
+    /// over its bump pointer (`carve_bump`: on Windows the loader's from-space and the switch
+    /// `zeroed_semispaces`, `Words::Plain`) and the reservation's (`Reservation::carve`, a reserved
+    /// semispace) —, so the same requests to a space of each kind must get the same answers: the
+    /// same starts, the same refusals past the limit and past the space, the same top and the same
+    /// views, before and after a reset. In the measuring build `zeroed-semispaces` both spaces take
+    /// the zeroed arm.
+    #[cfg(windows)]
+    #[test]
+    fn the_two_carves_answer_alike() {
+        let n = 1 << 16;
+        let (reserved, zeroed) = (Space::new(0x1000, n), Space::zeroed(0x1000, n));
+        let requests = [
+            (3, 8),
+            (3, 8),
+            (3, 8),
+            (10, 16),
+            (100, 64),
+            (1000, usize::MAX),
+            (n, usize::MAX),
+            (n - 1017, n),
+            (1, usize::MAX),
+        ];
+        let len = |space: &Space| -> usize {
+            #[cfg(not(feature = "zeroed-semispaces"))]
+            let len = space.view().words.len();
+            #[cfg(feature = "zeroed-semispaces")]
+            let len = space.top();
+            len
+        };
+        for round in 0..2 {
+            for (k, &(words, limit)) in requests.iter().enumerate() {
+                let (a, b) = (reserved.acquire(words, limit), zeroed.acquire(words, limit));
+                assert_eq!(
+                    a, b,
+                    "round {round}, request {k}: {words} words below {limit}"
+                );
+                assert_eq!(reserved.top(), zeroed.top(), "round {round}, request {k}");
+                assert_eq!(len(&reserved), len(&zeroed));
+                assert_eq!(
+                    len(&reserved),
+                    reserved.top(),
+                    "a view ends at the bump pointer"
+                );
+            }
+            assert_eq!(reserved.top(), n, "the requests fill both spaces");
+            reserved.store(n - 1, round);
+            assert_eq!(reserved.load(n - 1), round);
+            reserved.reset();
+            zeroed.reset();
+            assert_eq!((reserved.top(), zeroed.top()), (0, 0));
+            assert_eq!((len(&reserved), len(&zeroed)), (0, 0));
+        }
+    }
+
     /// ADR-024 B.6: on Windows a semispace reserves its words and commits them ahead of its
     /// carves, a step at a time; the words are reached through the committed prefix.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
@@ -883,6 +1159,61 @@ mod tests {
         assert!(Space::new(0x1000, 0).words.is_empty());
     }
 
+    /// ADR-027 B.1 (ii), ADR-026 B.1 (c), (d): a view of a semispace's words covers what was
+    /// carved when it was made — the reservation lends the words below its bump pointer, all
+    /// committed. A fresh chunk lies within a view made after its carve; a view made before a carve
+    /// does not cover the chunk — why the allocator views after its carve and the copier views its
+    /// to-space again after each (`Copier::open`). The words stored through an earlier view are a
+    /// later one's.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[test]
+    fn a_borrow_covers_what_was_committed_when_it_was_made() {
+        use words::COMMIT_STEP_WORDS as STEP;
+        let s = Space::new(0x1000, 4 * STEP);
+        let before = s.view();
+        assert!(
+            before.words.is_empty(),
+            "nothing carved before the first carve"
+        );
+        let first = s.acquire(100, usize::MAX).unwrap();
+        assert!(
+            before.words.get(first).is_none(),
+            "a view made before a carve does not cover its chunk"
+        );
+        let after = s.view();
+        assert!(
+            after.words.len() >= first + 100,
+            "a fresh chunk lies within a view made after its carve"
+        );
+        after.store(first + 99, 7);
+        let second = s.acquire(STEP + 1, usize::MAX).unwrap();
+        assert!(
+            after.words.get(second + STEP).is_none(),
+            "a carve past the committed prefix passes the earlier view"
+        );
+        let again = s.view();
+        assert!(
+            again.words.len() > second + STEP,
+            "and lies within the next one"
+        );
+        again.store(second + STEP, 9);
+        assert_eq!(again.load(first + 99), 7);
+        assert_eq!(after.load(first + 99), 7);
+        assert_eq!(s.load(second + STEP), 9);
+        assert_eq!(
+            again.shape_at(again.words.len()),
+            None,
+            "no shape past the view"
+        );
+        assert_eq!(
+            again.shape_at(first).map(|shape| shape.total_words()),
+            Some(HEADER_WORDS),
+            "a zeroed header word reads as an empty object, within the view"
+        );
+        assert_eq!(again.index(again.address(second)), second);
+        assert!(again.covers(0x1000) && !again.covers(0x800));
+    }
+
     /// ADR-024 B.6: a commit the system refuses answers `None` before anything is carved, as a
     /// carve beyond the reservation does, and a refused step leaves the carve its own words.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
@@ -905,7 +1236,7 @@ mod tests {
         assert_eq!(s.acquire(1, usize::MAX), None, "the commit refused");
         assert_eq!((s.top(), s.words.len()), (5000, 5000), "nothing carved");
         assert_eq!(
-            words::commit(&s.words, 6000, 0),
+            words::commit(&s.words, 6000),
             Err(1000),
             "the words asked of the system, for the out-of-memory report"
         );

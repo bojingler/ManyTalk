@@ -151,6 +151,15 @@ error.
 On Windows, output written to a console shows any text; text that PowerShell captures or pipes is
 decoded with `[Console]::OutputEncoding`, the console's code page unless you set it to UTF-8
 (ADR-024 B.9).
+
+On Windows a heap's two semispaces are address space that `manytalk` commits as the heap fills
+(ADR-024 B.6), so `run --eval '3 + 4'` charges about 120 MB against the system's commit limit. The
+Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62) makes
+them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of commit
+per process from its start, so that on a machine with little memory a few such processes at once
+can reach the commit limit. `run`, `test`, `serve` and `verify --fixpoint` take it, before the
+command or after it, `build` does not; it is off by default, and the macOS build does not know it.
+
 ## 4. Change the corpus
 
 Every class is one Tonel file (`corpus/<Package>/<Class>.class.st`): an optional class comment as

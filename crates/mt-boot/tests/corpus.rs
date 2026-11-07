@@ -101,6 +101,27 @@ fn repository_corpus_plans_and_builds() {
         )
         .expect("Fraction is declared");
     assert_eq!(fraction_descriptor.field_names.len(), 2);
+    // ADR-027 B.2, the owner's decision D62 (Windows only): the image opens into a heap of the
+    // caller's configuration, the switch `zeroed_semispaces` among it (a smaller reservation keeps
+    // the test's commit charge small).
+    #[cfg(windows)]
+    {
+        let switched = mt_heap::HeapConfig {
+            max_words: 1 << 24,
+            zeroed_semispaces: true,
+            ..mt_heap::HeapConfig::default()
+        };
+        let zeroed =
+            mt_boot::open_image_with(&path, switched).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(zeroed.heap.config().max_words, switched.max_words);
+        assert!(zeroed.heap.config().zeroed_semispaces);
+        assert!(!opened.heap.config().zeroed_semispaces, "off by default");
+        assert_eq!(
+            zeroed.heap.raw_words(),
+            opened.heap.raw_words(),
+            "the same heap"
+        );
+    }
     println!(
         "value classes declared: {value_classes}; next nominal domain id {}",
         opened.values.state().next_domain

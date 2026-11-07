@@ -149,7 +149,7 @@ use mt_core::{
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
-use crate::space::{ChunkTable, Shape, Space};
+use crate::space::{ChunkTable, Shape, Space, View};
 
 #[cfg(target_endian = "big")]
 compile_error!(
@@ -193,6 +193,16 @@ pub struct HeapConfig {
     pub hash_salt: u64,
     /// Collect at every allocation (stress mode; a full handshake per allocation).
     pub gc_stress: bool,
+    /// Both semispaces zeroed allocations, committed at once, instead of address space committed
+    /// as the heap fills (ADR-027 B.2; the owner's decision D62; `manytalk --zeroed-semispaces`,
+    /// the Windows build's option alone): the arm the loader's from-space takes, whose carves
+    /// commit nothing ahead, at a commit charge of both semispaces from the heap's creation on —
+    /// 4 GiB at the default [`max_words`](Self::max_words), ADR-024 Context item 7's price. A
+    /// run-time choice, unlike the measuring feature `zeroed-semispaces` (ADR-025 V4): the test
+    /// binaries keep the reservation unless a test asks. Windows' alone (D69 question 3 (a)):
+    /// elsewhere a semispace is a zeroed allocation mapped lazily already.
+    #[cfg(windows)]
+    pub zeroed_semispaces: bool,
 }
 
 impl Default for HeapConfig {
@@ -208,6 +218,8 @@ impl Default for HeapConfig {
             id_key: 0x4D54_6865_6170_4B31,
             hash_salt: 0x4D54_5361_6C74_3031,
             gc_stress: false,
+            #[cfg(windows)]
+            zeroed_semispaces: false,
         }
     }
 }
@@ -321,11 +333,23 @@ impl SharedHeap {
             "a semispace must fit below SPACE_STRIDE"
         );
         assert!(config.workers > 0, "at least one worker");
+        // ADR-027 B.2, D62: on Windows the switch's zeroed semispaces, or the reservation.
+        #[cfg(windows)]
+        let space = |base| {
+            if config.zeroed_semispaces {
+                Space::zeroed(base, config.max_words)
+            } else {
+                Space::new(base, config.max_words)
+            }
+        };
         let heap = SharedHeap {
+            #[cfg(not(windows))]
             spaces: [
                 Space::new(config.base, config.max_words),
                 Space::new(config.base + SPACE_STRIDE, config.max_words),
             ],
+            #[cfg(windows)]
+            spaces: [space(config.base), space(config.base + SPACE_STRIDE)],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
             chunks: Mutex::new(ChunkTable::default()),
@@ -633,6 +657,9 @@ impl SharedHeap {
     /// and tests (image comparisons); never for interpreter code.
     pub fn raw_words(&self) -> Vec<u64> {
         let space = self.active_space();
+        // ADR-027 B.1 (ii): on the reservation's arm one view of the carved words for the walk.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         (0..space.top()).map(|i| space.load(i)).collect()
     }
 
@@ -644,9 +671,16 @@ impl SharedHeap {
             && (((oop.raw() - space.base) >> 3) as usize) < space.top()
     }
 
-    /// The space holding `oop` and its word index.
-    #[inline]
-    fn locate(&self, oop: Oop) -> (&Space, usize) {
+    /// The space holding `oop` and its word index: on the reservation's arm a view of its words
+    /// below the bump pointer, borrowed once for the operation, the index checked once against
+    /// the borrow's length (ADR-027 B.1 (ii)); off it the space itself. On the arm this function
+    /// and `object`, `body` and `oop_body` are always inlined into the accessor that calls them, so
+    /// that the view — three words where `&Space` is one — never crosses a call: out of line,
+    /// `object`'s answer went through memory at every heap operation of the interpreter (WS-N4.1's
+    /// finding 6).
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
+    fn locate(&self, oop: Oop) -> (View<'_>, usize) {
         let addr = oop.raw();
         let base = self.spaces[0].base;
         assert!(
@@ -662,6 +696,8 @@ impl SharedHeap {
         );
         let space = &self.spaces[which];
         let i = ((off & (SPACE_STRIDE - 1)) >> 3) as usize;
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         assert!(
             i < space.top(),
             "{oop:?} lies above the allocated part of the space"
@@ -674,8 +710,9 @@ impl SharedHeap {
         self.locate(oop).1
     }
 
-    #[inline]
-    fn object(&self, oop: Oop) -> (&Space, usize, Shape) {
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
+    fn object(&self, oop: Oop) -> (View<'_>, usize, Shape) {
         let (space, i) = self.locate(oop);
         let shape = space
             .shape_at(i)
@@ -862,8 +899,9 @@ impl SharedHeap {
         }
     }
 
-    #[inline]
-    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (&Space, usize) {
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
+    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
             wants.contains(&shape.format),
@@ -881,8 +919,9 @@ impl SharedHeap {
     /// The body of an object of one of the four oop formats — pointers, compiled code, weak and,
     /// since slice WS-W2.2, ephemeron ([`Format::holds_oops`]; ADR-023 D.1) —, decided by one test
     /// of the decoded format, as many oop formats as there are.
-    #[inline]
-    fn oop_body(&self, oop: Oop, index: usize) -> (&Space, usize) {
+    #[cfg_attr(any(not(windows), feature = "zeroed-semispaces"), inline)]
+    #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), inline(always))]
+    fn oop_body(&self, oop: Oop, index: usize) -> (View<'_>, usize) {
         let (space, i, shape) = self.object(oop);
         assert!(
             shape.format.holds_oops(),
@@ -1078,7 +1117,7 @@ impl SharedHeap {
 
     /// The space, the word index and the mask of the bits within the object of unit `unit` of a
     /// byte or word object.
-    fn unit_word(&self, oop: Oop, unit: usize) -> (&Space, usize, u64) {
+    fn unit_word(&self, oop: Oop, unit: usize) -> (View<'_>, usize, u64) {
         let (space, i, shape) = self.object(oop);
         let (units, valid) = match shape.format {
             Format::Bytes => {
@@ -1112,7 +1151,7 @@ impl SharedHeap {
     }
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
-    fn byte_view<'s>(space: &'s Space, i: usize, shape: &Shape) -> &'s [u8] {
+    fn byte_view<'s>(space: View<'s>, i: usize, shape: &Shape) -> &'s [u8] {
         let words = &space.words[i + shape.body_offset..i + shape.total_words()];
         // SAFETY: `AtomicU64` has the layout of `u64`; `u8` has alignment 1 and no invalid bit
         // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
@@ -1706,6 +1745,139 @@ mod tests {
         );
         for (i, &o) in roots.iter().enumerate() {
             assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
+        }
+    }
+
+    /// ADR-027 B.2, the owner's decision D62 (Windows only, D69 question 3 (a)): a heap made with
+    /// the switch `zeroed_semispaces` runs — allocates, collects, saves and loads — as one without
+    /// it; both semispaces are then zeroed allocations (`Words::Plain` on the reservation's arm),
+    /// whole from the heap's creation, which no carve and no copy commits ahead, where the default
+    /// reservation commits nothing before its first carve. The switch reaches a loaded image's heap
+    /// too (`Heap::load_configured`). The default is off.
+    #[cfg(windows)]
+    #[test]
+    fn the_switch_makes_both_semispaces_zeroed_allocations() {
+        assert!(!HeapConfig::default().zeroed_semispaces);
+        let config = HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 20,
+            zeroed_semispaces: true,
+            ..HeapConfig::default()
+        };
+        let whole = |heap: &Heap| {
+            heap.shared
+                .spaces
+                .iter()
+                .all(|space| space.words.len() == config.max_words && is_plain(space))
+        };
+        let mut heap = Heap::new(config);
+        assert!(
+            whole(&heap),
+            "both semispaces whole from the heap's creation"
+        );
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for i in 0..1000 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+            roots.push(o);
+        }
+        heap.collect(&mut [&mut roots]);
+        assert!(whole(&heap), "carves and the copy committed nothing more");
+        for (i, &o) in roots.iter().enumerate() {
+            assert_eq!(heap.slot(o, 0), Oop::small_integer(i as i64).unwrap());
+        }
+        let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+        let loaded = Heap::load_configured(&image, config).unwrap();
+        assert!(
+            whole(&loaded.heap),
+            "the loaded image's heap takes the switch"
+        );
+        assert!(loaded.heap.config().zeroed_semispaces);
+        for (i, &o) in loaded.roots.iter().enumerate() {
+            assert_eq!(
+                loaded.heap.slot(o, 0),
+                Oop::small_integer(i as i64).unwrap()
+            );
+        }
+        let default = Heap::load_with(&image, config.base, config.max_words).unwrap();
+        assert!(!default.heap.config().zeroed_semispaces);
+        #[cfg(not(feature = "zeroed-semispaces"))]
+        for space in &Heap::new(HeapConfig {
+            zeroed_semispaces: false,
+            ..config
+        })
+        .shared
+        .spaces
+        {
+            assert!(
+                !is_plain(space) && space.words.is_empty(),
+                "the reservation, nothing committed"
+            );
+        }
+    }
+
+    /// Whether a semispace's words are the zeroed allocation's arm (`Words::Plain`) on the
+    /// reservation's arm of Windows.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn is_plain(space: &Space) -> bool {
+        matches!(space.words, space::Words::Plain(_))
+    }
+
+    /// In the measuring build `zeroed-semispaces` a semispace's words are a zeroed allocation always.
+    #[cfg(all(windows, feature = "zeroed-semispaces"))]
+    fn is_plain(_space: &Space) -> bool {
+        true
+    }
+
+    /// ADR-027 B.1 (ii), ADR-024 B.6 (every platform): a copy that carves past its to-space's
+    /// bound (`copy_bound`) — on Windows committing on demand — needs the copier's view of its
+    /// to-space taken again after each carve (`Copier::open`), so that the chunks carved past the
+    /// first view are reachable. Pairs of a 24-word and a 40-word object fill the mutator's
+    /// 64-word chunks without a tail; copied with every large object first, each leaves a tail in
+    /// its copy chunk, so the copy carves more words than the from-space holds and the bound
+    /// counts. Without the second view on the reservation's arm the copy panics at its subslice
+    /// (the negative control, ADR-027 B.1 "Tests").
+    #[test]
+    fn a_copy_past_its_to_space_bound_borrows_again_after_each_carve() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 12,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let (mut small, mut large) = (Vec::new(), Vec::new());
+        for i in 0..10 {
+            for (slots, list) in [(22, &mut small), (38, &mut large)] {
+                let request = AllocRequest::pointers(class, slots);
+                let o = heap.alloc(heap.worker(), &mut roots, request).unwrap();
+                heap.set_slot(o, 0, Oop::small_integer(i).unwrap());
+                list.push(o);
+                roots.push(o);
+            }
+        }
+        let carved = heap.used_words();
+        assert_eq!(
+            (heap.collections(), carved),
+            (0, 20 * 32),
+            "packed, no tail"
+        );
+        roots.oops = large.iter().chain(&small).copied().collect();
+        heap.collect(&mut [&mut roots]);
+        let to = heap.shared().active_space();
+        let bound = carved + space::copy_chunk_words_for(heap.config().max_words);
+        assert!(
+            to.top() > bound,
+            "the copy carved past its bound: {}",
+            to.top()
+        );
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        assert!(to.words.len() >= to.top(), "committed on demand");
+        for (k, &o) in roots.iter().enumerate() {
+            let expected = Oop::small_integer((k % 10) as i64).unwrap();
+            assert_eq!(heap.slot(o, 0), expected, "root {k}");
+            assert_eq!(heap.len(o), if k < 10 { 38 } else { 22 });
         }
     }
 

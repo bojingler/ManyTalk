@@ -79,6 +79,8 @@ fn main() -> ExitCode {
         Err(message) => {
             errln!("manytalk: {message}\n");
             err!("{}", cli::USAGE);
+            #[cfg(windows)]
+            err!("{}", cli::ZEROED_SEMISPACES_USAGE);
             ExitCode::from(2)
         }
     };

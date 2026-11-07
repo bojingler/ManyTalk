@@ -934,6 +934,256 @@ file:
    WS-N4.1's fix is its commit 9f287e44 (the accessor chain `#[inline(always)]` on the reservation
    arm alone; `same-code` the same, the integrator's word), its final head WS-P5.3's builds take.
 
+## Implementation notes of slice N4.1 (ADR-027, 2026-11-06)
+
+Slice WS-N4.1 built B.2's switch and B.1 (ii)'s access path on branch `ws-n4.1` from main 59fdbe2d
+(D69), the switch first, in commits that build and pass alone, so that either can merge without the
+other (D69 question 3 (ii)). The Mac served the code, the proof and the Windows target's assembly,
+the owner's Windows machine the tests and the commit charge — data, not measurements. Commits, each
+stream's files apart:
+
+- the switch (B.2): `mt-heap` 27a1b5fc (WS-A's files), `mt-values` 37b459d2 (a test's literal),
+  `mt-boot` ad1bf284, `manytalk` 646457e6 (`session.rs`, the measuring build `placement`), `cli.rs`
+  with `main.rs` f87de854 (the integrator's file), getting-started e6f1cb20 (WS-H's), ADR-024 B.6's
+  note fad68c05 and the CHANGELOG's line 8efd643c — the switch's last commit;
+- the path (B.1 (ii)): `mt-platform` d3ef7901, `mt-heap` bcde2b58, the notes of ADR-024 B.6, ADR-007
+  and ADR-011 29798942, the CHANGELOG's line cccf66e9, and these notes;
+- a fix of the switch, after them (fixes are new commits once the commits were named, departure
+  7): 12eafe2d, `load_configured`'s documentation without its link to a private item, which
+  `scripts/check.sh`'s rustdoc for Windows refuses. Merged alone, the switch takes it too;
+- a fix of the path after WS-P5.1's smoke on the owner's Windows machine: 9f287e44, the accessors'
+  chain always inlined on the reservation's arm (finding 6, and the section after the findings).
+
+**The switch as built** (B.2; D69 question 3 (a)). WS-N3.1's four commits ported onto WS-N1.3's
+path, every item under `cfg(windows)`, off by default: `HeapConfig::zeroed_semispaces`;
+`Space::zeroed` — on the reservation's arm the loader's arm, `Words::Plain`, a zeroed allocation the
+process heap commits when it makes it, in the measuring build `zeroed-semispaces` that build's own
+allocation —, chosen by `SharedHeap::new`; `Heap::load_configured`; `mt_boot::open_image_with` and
+`open_image_bytes_with`; `RuntimeOptions::zeroed_semispaces` with `heap_config()`, the heap
+`Session::open_with` opens the image into; the option in `parse_runtime_flag`, so that `run`,
+`test`, `serve` and `verify --fixpoint` take it before the command or after it, `build` refusing it
+after the command and `inspect` taking no runtime option; the help's lines
+(`ZEROED_SEMISPACES_USAGE`: the charge, about 4 GiB of commit per process), printed after `USAGE` by
+the general help, the help of an unknown command and `main.rs`'s usage error. On macOS the option
+is a usage error with exit 2 (`unknown global option`, `unknown run option`) and the help does not
+name it. The measuring build `placement` opens the image through an `open_image_with` of its own
+on Windows, `measure/n3.1-d`'s resolution, its `open_image` the Mac's.
+
+**The access path as built** (B.1 (ii)), under the reservation's arm, `cfg(all(windows,
+not(feature = "zeroed-semispaces")))`:
+
+- `mt-platform`'s `Reservation` carves, WS-N3.1's two commits with this record's citations: its own
+  bump pointer (`carved`); `carve(words, limit, step)`, the commit up to the carve's end and a step
+  beyond — the carve's own words alone when the step is refused — before one compare-and-swap of
+  the pointer, retried in a loop (ADR-024 D.4 point 5); `reset`; `carved_words`, the words below the
+  pointer, the one `unsafe` block added, with its `// SAFETY:` comment; `with_commit_limit` for the
+  tests of a refused commit. `committed`, `committed_words`, `carved` and `carved_words` are
+  `#[inline]`; the measuring build `placement`'s reservation gains the same from its lent start.
+- `mt-heap`'s `space.rs`: off the arm `View<'a>` is `&'a Space`; on it a `Copy` struct of the words
+  below the bump pointer and the base, with the methods the operations call on a space — `load`,
+  `store`, `shape_at`, `address`, `index`, `covers` and `top`, the borrow's length —, so that
+  `space.words[b + index]`, `space.load(i)` and `space.shape_at(i)` read alike under both;
+  `Space::view` answers it. `Space::top`, `acquire` and `reset` are twins: off the arm main's text,
+  on it the reservation's bump pointer, carve and reset for a reserved space and the space's own
+  for plain words (`carve_bump`, its compare-and-swap retried). The arm's `words` module is
+  WS-N3.1's (d).
+- The operations: `SharedHeap::locate` views the space before main's check, which on the arm
+  checks the index once, against the borrow; `object`, `body`, `oop_body`, `unit_word` and
+  `byte_view` spell their borrow `View<'_>`; `raw_words` and the image's save view once; on the arm
+  the allocator's fill writes through one subslice of the object after its carve (WS-N3.1's
+  departure 3); the copier's `from` and `to` are views — on the arm the to-space viewed again after
+  each carve in `Copier::open`, the to-space itself an arm-only field, and the copy a pair of
+  subslices —; `SymbolTable::find` and the ephemeron index take views. Every other body is main's
+  text. `mt-heap` holds no `unsafe` of Windows.
+
+*Tests*: on Windows `the_two_carves_answer_alike` (a reserved and a zeroed space get the same
+starts, refusals, tops and views before and after a reset) and
+`a_borrow_covers_what_was_committed_when_it_was_made` (a view made before a carve does not cover
+its chunk, one made after does), with the reservation's tests of the heap adapted
+(`a_semispace_commits_ahead_of_its_carves`, `a_refused_commit_carves_nothing`) and `mt-platform`'s
+two of the carve; on every platform `a_copy_past_its_to_space_bound_borrows_again_after_each_carve`;
+the switch's test of the heap (a heap made with it allocates, collects, saves and loads as one
+without it, its semispaces whole from the start), of `mt-boot`'s corpus image and of the CLI's
+grammar, all Windows-only, and off Windows a test that the option is unknown. On the Mac `cargo
+test --workspace` passes at both the switch's last commit and the path's code.
+
+**The proof** (A.1, C.7): WS-P5.1's `same-code` (3e5173fb, run from a detached worktree of it), the
+base main 59fdbe2d.
+
+| lever | code sections | symbols | `step::<Plain>` | `send_at::<Plain>` | image | the file |
+|---|---|---|---|---|---|---|
+| 8efd643c, the switch's last commit | the same, `decaf01bef4f0b03…` | the same, 7 944 | the same, offset 8636 | the same, offset 2880 | the same, `d9f88bba…` | differs |
+| 29798942, the path's code | the same | the same | the same | the same | the same | differs |
+
+So did 37b459d2, 012a3d48 and 17e5e161, the same code before the history's one rewrite (departure
+7). The files differ in 107 bytes of `__DATA_CONST,__const` — the panic locations, whose lines the
+inserted `cfg` lines moved — and in the ad-hoc code signature, which hashes the file's pages; every
+code section is main's byte for byte. B.1's "to be verified" is so answered: a shared file's moved
+lines change the panic locations' data alone, and the files differ while the code does not.
+
+**Found 7, verified.** D62's form (b) of the switch — one Mac-visible match arm in
+`parse_runtime_flag` accepting the option without effect, a throw-away commit (8e7858d4) never on
+the branch — reads different: `parse_runtime_flag` 64 bytes longer, `step::<Plain>` at offset 8700
+for 8636, `send_at::<Plain>` at 2944 for 2880, 2 343 symbols moved or resized, the image the same. A
+Mac-visible line of the switch in `cli.rs` moves the functions linked behind it, the hot loops among
+them, so the switch is Windows-only for the proof to hold.
+
+**The Windows target's assembly** (the brief's step 4: `cargo rustc --release -p <crate> --lib
+--target x86_64-pc-windows-msvc -- --emit asm` on the Mac, without linking, in archived trees of
+59fdbe2d and 17e5e161, whose code is 29798942's but for a test; the release profile, one codegen
+unit):
+
+| | main | the path |
+|---|---:|---:|
+| calls to `committed_words` in `mt-heap`, `mt-interp`, `mt-authority` | 107, 1 083, 137 | 0, 0, 0 |
+| of them in `Copier::fwd` | 10 | 0 |
+| `step::<Plain>`: calls to `committed_words`; calls in all | 3; 127 | 0; 117 |
+
+What calls into the reservation are left are a chunk's: `carve`, `reset`, `commit_to`. The fill
+(`Heap::alloc_with`) paid on main per word the arm's test, a call, the bounds check and the store,
+and on the path writes eight plain stores an iteration with one add, compare and branch, and a
+one-word loop for the rest. The copy paid per word two tests, two calls, two checks, the load and
+the store, and on the path is load/store pairs unrolled by four. An accessor
+(`SharedHeap::class_index_of`, 93 instructions on main, 88 on the path) pays the arm's test, the
+loads of the reservation's bump pointer and base and one compare of the index, no call: the zeroed
+arm's count, as WS-N3.1 found for (d).
+
+**What ran on the owner's Windows machine** (data; a work directory of the slice's own, a clone of a
+bundle of the branch at 29798942, Rust 1.99.1 set for it, every command under a time limit, while
+WS-P5.1 prepared there; nothing of the slice runs there any more, and its work directory stays for
+the integrator to remove):
+
+- `mt-heap`'s and `mt-platform`'s tests, the Windows-only ones among them: debug 42, 1 (and 1
+  ignored), 35 and 9; the measuring build `placement` 43, 1, 35 and 10; `zeroed-semispaces` 38, 1
+  and 35; `mt-heap` in release 39, 1 and 35; the CLI's unit tests 47; `mt-boot`'s corpus test with
+  the switch. The first run, at 17e5e161, failed two tests (departure 7).
+- The negative control: with the copier's view after each carve removed, the copy test panics at
+  the copy's first store ("the len is 0 but the index is 1"); the tree restored after it.
+- Both suites, 1 817 tests, 1 726 passed and 91 skipped each time: under the reference executor
+  (61.4 s) and on 63 workers (60.9 s), and so with `--zeroed-semispaces` (62.3 s, 62.2 s).
+- `MANYTALK_GC_STRESS=7` under the reference executor: `Conformance-Execution` (19 tests, 37.8 s),
+  `Kernel-Tests.Ephemeron` (12), `Kernel-Tests.Weak` (99), `Conformance-Transfer` (31),
+  `Conformance-Values` (11) and `Conformance-Allocation` (45), all passing; with the switch
+  `Conformance-Execution`, `Kernel-Tests.Weak` and `Conformance-Allocation`, and so on 63 workers
+  with `--timeout 120`, all passing. `MANYTALK_GC_STRESS=97` with `--level0` over
+  `Conformance-LevelZero`: 47 passing, with the switch 47.
+- The commit charge of `run --eval '3 + 4'` (`tools/proctree.py`'s peak, three runs each, the same
+  each time): the base 59fdbe2d 118 MB, the path 118 MB, the path with `--zeroed-semispaces`
+  4 209 MB — ADR-024's notes of N2.1 read 118 and 4 209.
+- Data timings left to WS-P5.1's smoke and WS-P5.3's holds, by the integrator.
+
+**"To be verified by the slice"**, the slice's items:
+
+- *Found 7*, whether a Mac-visible line of the switch changes the Mac's code: yes (above).
+- *B.1, the files' SHA-256s*: the files differ by the panic locations' data and the code signature,
+  the code not at all (above).
+
+**Departures.**
+
+1. *`Heap::load_configured` hands the semispaces' kind to `load_with` through a thread-local scope*
+   (`LoadSemispaces` in `image.rs`), which `load_with`'s heap configuration reads under
+   `cfg(windows)`, where WS-N3.1 moved `load_with`'s body of 240 lines into `load_configured`: that
+   is a Mac-visible change C.7 refuses, and a Windows twin of the body would be two texts. The
+   configuration's base, reservation and semispaces are honoured; its threshold and stress mode
+   are the default's, as `load_with`'s are, and no caller passes others.
+2. *`open_image_with` and `open_image_bytes_with` are Windows twins* of `open_image` and
+   `open_image_bytes` (their few statements twice), for the same reason.
+3. *`USAGE` keeps its text*: the Windows help line is a constant of its own printed after it, not a
+   template of the whole text (`SERVE_USAGE`'s form), so that the hunk in the integrator's file
+   stays small.
+4. *`View` has `index`, `covers` and `top` beside B.1's four methods*: `index` is
+   `Copier::index_in_from` — the from-space's view ends at its bump pointer, which the collection
+   does not move —, `covers` and `top` keep `SymbolTable::find`'s text. `View::shape_at` is the
+   arm's text of `Space::shape_at`, one of the two compiled at a time.
+5. *On the arm `Space::load`, `store`, `shape_at` and `index` are the tests' alone*
+   (`cfg(any(test, …))`), since every operation reads a view there.
+6. *The fill and the copy have twins of their loops on the arm* (the subslices); the copier's other
+   passes keep main's text through the views, every access checked.
+7. *The history was rewritten once*, before hand-back and with the integrator's acceptance: the
+   first Windows run, at 17e5e161, failed a test of the help — a `"\` continuation at the start of
+   `ZEROED_SEMISPACES_USAGE` had swallowed its two leading spaces — and an assertion of
+   `a_borrow_covers_…` that a zeroed header word is no shape (it reads as an empty pointer object).
+   The fixes went into their commits (f87de854, bcde2b58) and the switch's documents before the
+   path; nothing was measured or merged from the old commits.
+8. *The brief's data timings* (its step 5's last item) were not taken, by the integrator.
+
+**Findings.**
+
+1. *One codegen unit keeps the calls*: main's Windows build holds 1 327 calls to `committed_words`
+   at one unit, where WS-N3.1 counted 1 530 at sixteen, as Found 3 says.
+2. *A Windows `Space` grew from 48 to 56 bytes* (the reservation's commit limit and bump pointer;
+   the space's own pointer stays for plain words), visible in `SharedHeap`'s field offsets in the
+   assembly; nothing else of the layout changed.
+3. *On the arm every copy needs the view after each carve*, not only one past `copy_bound`: the
+   to-space's view after its reset is empty, so the negative control fails at the copy's first
+   store, and every collection test pins the view.
+4. *A Windows-only test caught a Windows-only text*: `scripts/check.sh` compiles the Windows tests
+   (clippy) but runs none, so the help's misalignment showed only on the owner's machine.
+5. WS-N3.1's finding 2 (`copy_bound` a bound of the usual case, not of every copy) stands; the copy
+   past it is now a test on every platform.
+6. *A view of three words broke the accessors' inlining at one codegen unit*: out of line,
+   `SharedHeap::object`'s answer went through memory at nearly every heap operation, and the path
+   ran the interpreter's loops at 1.28 of the base's time on the owner's Windows machine — the
+   section below, with its fix. The assembly of the fill, the copy and `class_index_of` above was
+   right and missed it: it read functions, not which of them the interpreter calls out of line.
+
+**After the hand-back: the slowdown on the owner's Windows machine and its cause** (2026-11-06).
+WS-P5.1's smoke there (data, one round a configuration) read the path at 29798942 slower than the
+base — `interp`'s mean 1.281 / 1.256, every loop 1.20 to 1.67 but `garbage` 0.48, the reference
+suite 1.43 — and as slow under `--zeroed-semispaces`, where the words are plain: so the cost lay in
+what both arms share, not in the reservation's carved words. The Windows target's assembly gave the
+cause. `SharedHeap::object` (`locate`, the view and the shape) was no longer inlined:
+`mt-interp` called it out of line 1 314 times and `mt-authority` 99 times, its answer `(View,
+usize, Shape)`, nine words, written to memory and read back at nearly every heap operation. On
+main, and in the measuring build `zeroed-semispaces`, the pieces out of line are `oop_body` (578
+and 560 calls) and `locate`, whose `(&Space, usize)` comes back in two registers. The view is three
+words where `&Space` is one, which took the chain past what the inliner keeps at one codegen unit.
+The fix (9f287e44): on the reservation's arm alone `locate`, `object`, `body` and `oop_body` are
+`#[inline(always)]` (a `cfg_attr` pair, main's `#[inline]` off the arm), and so are the arm's
+`Space::view`, `words::carved` and `View`'s `top`, `load`, `store` and `shape_at`. The chain
+collapses into each public accessor, whose answer is a word in a register: no call to `object`,
+`oop_body`, `locate` or `shape_at` is left in `mt-interp` or `mt-authority`; out of line stay
+`slot` (683 calls), `header1` (367) and `set_slot` (260), each self-contained. The proof holds
+(`same-code`: 9f287e44 has main's code).
+
+*The data* (the owner's Windows machine; `platform_costs --only interp`, three timed runs a build
+after a warm-up, the builds alternating over two rounds in reverse orders, the machine at 1 to 2 %;
+data, not measurements), the geometric means over the eight loops against the base 59fdbe2d,
+reference executor / one worker:
+
+| build | first session | second session |
+|---|---:|---:|
+| d3ef7901 alone (`mt-platform`'s `#[inline]`s on WS-N1.3's path) | 0.772 / 0.767 | 0.777 / 0.769 |
+| 29798942, the path before the fix | 1.284 / 1.287 | — |
+| 9f287e44, the fix | — | 0.717 / 0.720 |
+
+With the fix every loop runs faster than the base: `loop` 0.748 / 0.752, `send` 0.775 / 0.780,
+`SmallInteger` 0.707 / 0.702, `Float` 0.827 / 0.837, `object` 0.795 / 0.793, `Array` 0.716 / 0.714,
+`garbage` 0.455 / 0.460, `Plain` 0.796 / 0.804 — about the measuring build `zeroed-semispaces`'
+level (0.702 / 0.733 of the base in WS-P5.1's smoke). WS-P5.3's holds measure it.
+
+*The tests again, at 9f287e44* (the owner's Windows machine, data): `mt-heap`'s and `mt-platform`'s
+tests in every form as before (debug 42, 1, 35 and 9; `placement` 43, 1, 35 and 10;
+`zeroed-semispaces` 38, 1 and 35; release 39, 1 and 35), the CLI's 47 and the corpus test; the
+negative control failing as it must; both suites under both executors with and without the switch,
+1 726 passed and 91 skipped each time (33.5 s, 34.2 s; with the switch 33.7 s, 34.4 s — WS-P5.1's
+smoke read the base's reference suite at 41.3 s); `MANYTALK_GC_STRESS=7` over the six packages and
+the switch's and 63 workers' three, all passing; `Conformance-LevelZero` at 97 under `--level0`, 47
+and 47; the commit charge 118 MB, 118 MB and 4 209 MB with the switch, as before.
+
+**The integrator's review at the merge** (2026-11-07). An independent read-only review of the branch
+at 8b84a5cd (2026-11-06; 9f287e44 adds only the `#[inline(always)]`s of the reservation's arm) found
+no critical, high or medium defect. One low finding, not a regression: should an oop pass between
+workers only through a Relaxed `set_slot` and a Relaxed `slot`, no happens-before exists, and the
+reader's acquire load of the carved mark could, in the abstract memory model, miss the carve and
+panic at the view's bounds check; main's check (`i < space.top()` over a Relaxed bump pointer) has
+the same exposure, so the view adds none, and x86-64 cannot show it. Two informational: a stale TLAB
+index, were `refresh` ever skipped, now panics where it wrote into the new space before;
+`Reservation::with_commit_limit` is public on the shipped type, for the tests, and can only refuse
+commits. The code merged is the code measured: the merge's tree outside the documents equals
+`measure/heap`'s (110de0b6), and `same-code` shows the release machine's code unchanged (WS-P5.4's
+verdicts).
+
 ## Implementation notes of slice P5.2 (ADR-027, 2026-11-07)
 
 Slice WS-P5.2 measured the round's LTO levers and C.6's gap on the release machine (D.3, G.2's

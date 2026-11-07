@@ -64,7 +64,7 @@ use std::sync::Arc;
 
 use mt_core::{Header0, Oop};
 
-use crate::space::Space;
+use crate::space::View;
 
 /// A holder of ephemeron roots (ADR-023 D.4; slice WS-W2.2): told, after the fixpoint of each
 /// collection that took pairs it named ([`EphemeronRoots::name`]), which of their keys were
@@ -311,7 +311,7 @@ impl EphemeronIndex {
     /// Defers `waiter` on the key whose H0 lies at word `key` of `from`, an identity object not yet
     /// copied: the key's first waiter marks its H0 and saves its H1, every waiter becomes the head
     /// of the key's list.
-    pub(crate) fn defer(&mut self, from: &Space, key: usize, waiter: Waiter) {
+    pub(crate) fn defer(&mut self, from: View<'_>, key: usize, waiter: Waiter) {
         let h0 = Header0::from_raw(from.load(key));
         debug_assert!(
             h0.forwarding_address().is_none(),
@@ -355,7 +355,7 @@ impl EphemeronIndex {
     /// Takes every waiter still deferred — those whose key nothing else reached, its H0 in `from`
     /// still marked rather than forwarded —, keys in the order of their first deferral; empties the
     /// index.
-    pub(crate) fn drain(&mut self, from: &Space) -> Vec<Waiter> {
+    pub(crate) fn drain(&mut self, from: View<'_>) -> Vec<Waiter> {
         let mut left = Vec::new();
         for &(key, _) in &self.keys {
             if !Header0::from_raw(from.load(key)).gc_mark() {
@@ -378,6 +378,7 @@ impl EphemeronIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::space::Space;
     use std::sync::Mutex;
 
     #[test]
@@ -402,10 +403,16 @@ mod tests {
         );
         let mut index = EphemeronIndex::default();
         assert!(index.is_empty());
-        index.defer(&from, 0, Waiter::Heap(7));
-        index.defer(&from, 0, Waiter::Root(0));
-        index.defer(&from, 4, Waiter::Heap(11));
-        index.defer(&from, 2, Waiter::Heap(3));
+        // The copier's view of its from-space (ADR-027 B.1 (ii)): the space itself off the
+        // reservation's arm.
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        let view = &from;
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let view = from.view();
+        index.defer(view, 0, Waiter::Heap(7));
+        index.defer(view, 0, Waiter::Root(0));
+        index.defer(view, 4, Waiter::Heap(11));
+        index.defer(view, 2, Waiter::Heap(3));
         assert!(!index.is_empty());
         assert!(
             Header0::from_raw(from.load(0)).gc_mark(),
@@ -423,7 +430,7 @@ mod tests {
         // The copy overwrites the key's H0 with its forwarding word, unmarking it.
         from.store(0, Header0::forwarding(0x8_0000).raw());
         assert!(!index.is_empty());
-        assert_eq!(index.drain(&from), vec![Waiter::Heap(11), Waiter::Heap(3)]);
+        assert_eq!(index.drain(view), vec![Waiter::Heap(11), Waiter::Heap(3)]);
         assert!(index.is_empty());
     }
 

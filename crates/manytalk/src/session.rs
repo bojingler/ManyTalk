@@ -174,6 +174,15 @@ pub struct RuntimeOptions {
     /// `run_for` dispatches to the `Level0` mode, whose candidate sends run as speculative
     /// attempts on helper workers (slices M8.0, WS-L1.1).
     pub level0: bool,
+    /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
+    /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
+    /// about 4 GiB of commit per process — instead of the reservation committed as the heap fills
+    /// (ADR-024 B.6; `HeapConfig::zeroed_semispaces`, [`RuntimeOptions::heap_config`]). `run`,
+    /// `test`, `serve` and `verify --fixpoint` load their image so; `build` takes no runtime
+    /// option, and the image `run`, `test` and `serve` build when none is found ([`ensure_image`])
+    /// is built on the reservation, as `build` builds it.
+    #[cfg(windows)]
+    pub zeroed_semispaces: bool,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -197,6 +206,8 @@ impl Default for RuntimeOptions {
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
             speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
             level0: false,
+            #[cfg(windows)]
+            zeroed_semispaces: false,
             clock: Clock::Virtual,
         }
     }
@@ -208,6 +219,16 @@ impl RuntimeOptions {
         match self.seeds {
             Some((a, b)) => a..=b,
             None => self.seed..=self.seed,
+        }
+    }
+
+    /// The heap a session's image is loaded into on Windows: the default heap, its semispaces as
+    /// [`zeroed_semispaces`](Self::zeroed_semispaces) asks (ADR-027 B.2, D62).
+    #[cfg(windows)]
+    pub fn heap_config(&self) -> mt_heap::HeapConfig {
+        mt_heap::HeapConfig {
+            zeroed_semispaces: self.zeroed_semispaces,
+            ..mt_heap::HeapConfig::default()
         }
     }
 
@@ -564,7 +585,12 @@ impl Session {
         echo: bool,
         options: &RuntimeOptions,
     ) -> Result<Session, String> {
+        #[cfg(not(windows))]
         let opened = open_image(image).map_err(|e| format!("{}: {e}", image.display()))?;
+        // ADR-027 B.2: on Windows into the heap the options configure (`heap_config`).
+        #[cfg(windows)]
+        let opened = open_image_with(image, options.heap_config())
+            .map_err(|e| format!("{}: {e}", image.display()))?;
         let OpenedImage {
             heap,
             values,
@@ -925,11 +951,19 @@ impl Session {
     }
 }
 
-// The `placement` build's own.
+// The `placement` build's own; on Windows the image opens into a configured heap (ADR-027 B.2).
 #[cfg(feature = "placement")]
-use crate::placement::{Executor, open_image};
+use crate::placement::Executor;
+#[cfg(all(feature = "placement", not(windows)))]
+use crate::placement::open_image;
+#[cfg(all(feature = "placement", windows))]
+use crate::placement::open_image_with;
+#[cfg(all(not(feature = "placement"), not(windows)))]
+use mt_boot::open_image;
+#[cfg(all(not(feature = "placement"), windows))]
+use mt_boot::open_image_with;
 #[cfg(not(feature = "placement"))]
-use {mt_boot::open_image, mt_interp::Executor};
+use mt_interp::Executor;
 
 #[cfg(test)]
 mod tests {

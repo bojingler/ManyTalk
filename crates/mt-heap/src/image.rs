@@ -252,6 +252,10 @@ impl Heap {
             hp.u64(c.start as u64);
             hp.u64(c.top as u64);
         }
+        // ADR-027 B.1 (ii): on the reservation's arm one view of the active space's carved words
+        // for the walk; every chunk lies below its bump pointer and the world stays stopped.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
         for c in &chunks {
             for k in c.start..c.top {
                 hp.u64(space.load(k));
@@ -290,6 +294,21 @@ impl Heap {
     /// one worker slot per saved hash stream; worker 0 is attached.
     pub fn load(bytes: &[u8], base: u64) -> Result<LoadedImage, ImageError> {
         Heap::load_with(bytes, base, HeapConfig::default().max_words)
+    }
+
+    /// [`Heap::load`] into a heap made as `config` says — its base, its reservation and its
+    /// semispaces' kind ([`HeapConfig::zeroed_semispaces`]; ADR-027 B.2, the owner's decision D62)
+    /// —, the rest as [`Heap::load_with`] makes it: the initial threshold and the stress mode the
+    /// default's, the hash salt, the ID key and the worker slots the image's. Windows' alone (D69
+    /// question 3 (a)).
+    ///
+    /// It is `load_with` with the semispaces' kind handed in on this thread (the private scope
+    /// `LoadSemispaces`): `load_with`'s body stays one text, the Mac's code as before (ADR-027
+    /// C.7), and reads the kind where it makes the heap.
+    #[cfg(windows)]
+    pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
+        let _scope = LoadSemispaces::enter(config.zeroed_semispaces);
+        Heap::load_with(bytes, config.base, config.max_words)
     }
 
     /// [`Heap::load`] into a heap whose semispaces reserve `max_words` words each (the default
@@ -479,6 +498,9 @@ impl Heap {
             id_key,
             workers: streams.len() as u32,
             max_words,
+            // ADR-027 B.2: the semispaces `Heap::load_configured` asked for, on Windows alone.
+            #[cfg(windows)]
+            zeroed_semispaces: LoadSemispaces::zeroed(),
             ..HeapConfig::default()
         };
         if used >= config.max_words {
@@ -535,6 +557,42 @@ impl Heap {
             roots: persisted.oops,
             meta,
         })
+    }
+}
+
+/// The semispaces' kind of the loads on this thread (ADR-027 B.2; Windows only): zeroed
+/// allocations while a [`Heap::load_configured`] that asked for them runs, the reservation
+/// otherwise. A scope, not a parameter, so that [`Heap::load_with`]'s body — the Mac's code —
+/// stays as it is; the scope's drop restores what it found, a panicking load's too.
+#[cfg(windows)]
+struct LoadSemispaces {
+    outer: bool,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static LOAD_ZEROED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+impl LoadSemispaces {
+    /// The loads on this thread make zeroed semispaces when `zeroed` says so, until the drop.
+    fn enter(zeroed: bool) -> LoadSemispaces {
+        LoadSemispaces {
+            outer: LOAD_ZEROED.replace(zeroed),
+        }
+    }
+
+    /// Whether a load on this thread makes zeroed semispaces.
+    fn zeroed() -> bool {
+        LOAD_ZEROED.get()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for LoadSemispaces {
+    fn drop(&mut self) {
+        LOAD_ZEROED.set(self.outer);
     }
 }
 

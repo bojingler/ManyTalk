@@ -51,6 +51,21 @@ from 0.1.0 on.
   and both together in one factorial session, zeroed-semispaces and D62's switch as data, the
   sixteenth re-measuring two of D59's rows at five rounds as pre-registered. Both sections are in
   `crates/mt-conformance/benches/RESULTS.md`; the verdicts follow.
+- The runtime option `--zeroed-semispaces` of the Windows build (ADR-027 B.2; the owner's
+  decisions D62 and D69; slice WS-N4.1): a process's two semispaces as zeroed allocations committed
+  at once — about 4 GiB of commit per process from its start, where by default the heap commits as
+  it fills — for `run`, `test`, `serve` and `verify --fixpoint`; off by default, and unknown to the
+  macOS build, whose code stays as it was.
+
+### Changed
+
+- On Windows the heap's access path (ADR-027 B.1 (ii); the owner's decision D69; slice WS-N4.1): a
+  semispace's reservation carves its chunks off a bump pointer of its own and lends the words below
+  it, which every heap operation borrows once through a view, so that a word access is no longer a
+  call into the platform crate (the Windows build's assembly: 1 327 such calls in three crates, none
+  left; the allocator's fill and the collector's copy now plain stores and load/store pairs);
+  `mt-heap` gains no `unsafe`, `mt-platform` one lent slice. On macOS the heap's code is unchanged,
+  shown by the measuring kit's `same-code`.
 
 ## [0.2.1] - 2026-11-06
 

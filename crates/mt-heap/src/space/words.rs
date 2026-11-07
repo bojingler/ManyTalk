@@ -74,6 +74,14 @@ pub(super) fn reserve(n: usize) -> Words {
     Words::lend(whole, (lent - start) / 8, n)
 }
 
+/// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) where this file
+/// serves Windows (the measuring builds `placement` and `zeroed-semispaces` together): what
+/// [`reserve`] makes, the offset included.
+#[cfg(windows)]
+pub(super) fn zeroed(n: usize) -> Words {
+    reserve(n)
+}
+
 /// Words allocated already (the loader's from-space), lent whole.
 pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
     let n = words.len();
